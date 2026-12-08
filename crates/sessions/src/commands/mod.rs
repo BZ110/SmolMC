@@ -14,6 +14,7 @@ mod bench;
 #[cfg(all(test, unix, feature = "vanilla-likeness"))]
 mod capture;
 pub mod dispatch;
+pub(crate) mod gamerule;
 mod handlers;
 pub mod ops;
 pub mod reader;
@@ -136,8 +137,15 @@ impl Ctx<'_> {
     pub fn raw(&self, name: &str) -> Option<&str> {
         self.entry(name).map(|e| &self.input[e.start..e.end])
     }
+    /// Feedback rules of the source's world: `send_command_feedback` and
+    /// `log_admin_commands` come from its game rules.
     pub fn rules(&self) -> FeedbackRules {
-        self.svc.commands.rules
+        let rules = crate::gamerules::of(self.src.world.id);
+        FeedbackRules {
+            send_command_feedback: rules.bool(crate::gamerules::Rule::SendCommandFeedback),
+            log_admin_commands: rules.bool(crate::gamerules::Rule::LogAdminCommands),
+            ..self.svc.commands.rules
+        }
     }
     /// `CommandSourceStack.sendSuccess`.
     pub fn success(&mut self, message: Component, broadcast: bool) {
@@ -281,9 +289,12 @@ pub fn resolve_coords(c: &Coords, origin: [f64; 3], rot: [f32; 2]) -> [f64; 3] {
 static HANDLERS: &[(&str, Handler)] = &[
     ("bossbar", handlers::bossbar),
     ("clear", handlers::clear),
+    ("defaultgamemode", gamerule::defaultgamemode),
     ("deop", handlers::deop),
+    ("difficulty", gamerule::difficulty),
     ("effect", handlers::effect),
     ("gamemode", handlers::gamemode),
+    ("gamerule", gamerule::gamerule),
     ("give", handlers::give),
     ("help", handlers::help),
     ("kill", handlers::kill),

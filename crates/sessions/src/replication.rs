@@ -171,6 +171,8 @@ pub enum WorldOp {
     },
     /// Current clock of the world (`/time`), read on the world's task.
     QueryClock { reply: oneshot::Sender<ClockState> },
+    /// The `advance_time` game rule changed (`onGameRuleChanged`).
+    AdvanceTime { enabled: bool },
 }
 
 /// A world's clock as `/time` sees it.
@@ -448,6 +450,10 @@ struct InstanceDir {
     time_sync_ticks: u8,
     clock_id: i32,
     shared_clock: Option<crate::SharedWorldClock>,
+    /// This world's game rules (one atomic load per read).
+    pub(super) rules: Arc<crate::gamerules::GameRules>,
+    /// `advance_time` is false: the clock holds `day_time`.
+    time_frozen: bool,
     item_packets: HashMap<i32, Vec<Vec<u8>>>,
     item_dirty: HashSet<i32>,
     item_equipment: HashSet<i32>,
@@ -584,6 +590,8 @@ impl Directory {
                 index.item_count = Arc::clone(&self.item_count);
                 index.reliable_bytes = Arc::clone(&self.reliable_bytes);
                 index.sender = self.sender.clone();
+                index.rules = crate::gamerules::of(instance);
+                index.time_frozen = !index.rules.bool(crate::gamerules::Rule::AdvanceTime);
                 if let Some((target_id, clock)) = default_clock
                     && instance == target_id
                 {
@@ -823,6 +831,8 @@ impl InstanceDir {
             time_sync_ticks: 0,
             clock_id: 0,
             shared_clock: None,
+            rules: Arc::clone(&crate::gamerules::DEFAULT),
+            time_frozen: false,
             item_packets: HashMap::new(),
             item_dirty: HashSet::new(),
             item_equipment: HashSet::new(),
@@ -933,7 +943,11 @@ impl InstanceDir {
                             clock_id,
                             ticks,
                             0.0,
-                            self.time_rate,
+                            if self.time_frozen {
+                                0.0
+                            } else {
+                                self.time_rate
+                            },
                         )],
                     ),
                 );

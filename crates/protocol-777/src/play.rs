@@ -33,6 +33,13 @@ pub enum Event {
     Input(u8),
     Chat(String),
     Command(String),
+    /// `ServerboundChangeDifficultyPacket` (`Difficulty.STREAM_CODEC`:
+    /// `ByIdMap.continuous(..., WRAP)` over ids 0-3).
+    ChangeDifficulty(u8),
+    /// `ServerboundLockDifficultyPacket`.
+    LockDifficulty(bool),
+    /// `ServerboundSetGameRulePacket`: (rule identifier, value) entries.
+    SetGameRules(Vec<(String, String)>),
     Ignored,
 }
 fn double(r: &mut Reader<'_>, require_finite: bool) -> Result<f64, ProtocolError> {
@@ -194,6 +201,23 @@ pub fn decode(bytes: &[u8]) -> Result<Event, ProtocolError> {
             Event::Ignored // the scoped recipe book sends no highlights
         }
         0x2c => Event::Loaded,
+        0x04 => Event::ChangeDifficulty(r.varint()?.rem_euclid(4) as u8),
+        0x1d => Event::LockDifficulty(r.boolean()?),
+        0x3a => {
+            let count = r.varint()?;
+            // Each entry needs at least two bytes; a larger count cannot
+            // fit the frame.
+            if count < 0 || count as usize > r.remaining().len() / 2 {
+                return Err(ProtocolError::InvalidLength);
+            }
+            let mut entries = Vec::with_capacity(count as usize);
+            for _ in 0..count {
+                let key = r.string(32767)?.to_owned();
+                let value = r.string(32767)?.to_owned();
+                entries.push((key, value));
+            }
+            Event::SetGameRules(entries)
+        }
         0x0d | 0x2e => Event::Ignored,
         0x0a => {
             login::discard_chat_session(bytes)?;

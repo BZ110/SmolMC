@@ -167,6 +167,6 @@ a `Deferred` variant and its completion in `Service::complete_commands`.
 - Parse-time registry checks cover the registries SmolMC knows:
   `resource` for entity types, mob effects, timelines and world clocks;
   item and block ids; particles; selector `type=`.
-- The game rules `send_command_feedback` and `log_admin_commands` and the
-  property `broadcast-console-to-ops` use vanilla defaults until a
-  `/gamerule` family exists.
+- `send_command_feedback` and `log_admin_commands` come from the source
+  world's game rules (`crate::gamerules`, set by `/gamerule`). The
+  property `broadcast-console-to-ops` keeps its vanilla default.

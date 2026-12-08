@@ -257,6 +257,14 @@ impl InstanceDir {
                     let _ = tx.send(spawned);
                 }
             }
+            // `ServerClockManager.tick` stops while `advance_time` is
+            // false; `onGameRuleChanged` broadcasts a full clock sync.
+            WorldOp::AdvanceTime { enabled } => {
+                let now = Instant::now();
+                let current = self.current_day_time(now);
+                self.time_frozen = !enabled;
+                self.set_world_time(self.clock_id, current);
+            }
             WorldOp::QueryClock { reply } => {
                 let now = Instant::now();
                 let _ = reply.send(super::ClockState {

@@ -233,7 +233,11 @@ impl InstanceDir {
             None
         };
         let mut extra_drops = Vec::new();
-        if !pickup && old.is_fragile_for_fluid() && !old.air() {
+        if !pickup
+            && old.is_fragile_for_fluid()
+            && !old.air()
+            && self.rules.bool(crate::gamerules::Rule::BlockDrops)
+        {
             let stack = items::loot(old, Item::Empty);
             if stack != Item::Empty {
                 let Some(reservation) = self.reserve_item(game.item_config) else {

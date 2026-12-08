@@ -291,6 +291,41 @@ pub fn play_login_with_mode(
     max_players: i32,
     mode: i32,
 ) -> Vec<u8> {
+    play_login_with_rules(
+        entity_id,
+        dimension_type,
+        max_players,
+        mode,
+        LoginRules::default(),
+    )
+}
+
+/// Game-rule flags of `ClientboundLoginPacket` (`PlayerList.placeNewPlayer`:
+/// `reduced_debug_info`, `!immediate_respawn`, `limited_crafting`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LoginRules {
+    pub reduced_debug_info: bool,
+    pub show_death_screen: bool,
+    pub limited_crafting: bool,
+}
+
+impl Default for LoginRules {
+    fn default() -> Self {
+        Self {
+            reduced_debug_info: false,
+            show_death_screen: true,
+            limited_crafting: false,
+        }
+    }
+}
+
+pub fn play_login_with_rules(
+    entity_id: i32,
+    dimension_type: i32,
+    max_players: i32,
+    mode: i32,
+    rules: LoginRules,
+) -> Vec<u8> {
     let mut out = Encoder::new(0x32);
     out.raw(&entity_id.to_be_bytes());
     out.boolean(false);
@@ -299,9 +334,9 @@ pub fn play_login_with_mode(
     out.varint(max_players);
     out.varint(2);
     out.varint(2);
-    out.boolean(false);
-    out.boolean(true);
-    out.boolean(false);
+    out.boolean(rules.reduced_debug_info);
+    out.boolean(rules.show_death_screen);
+    out.boolean(rules.limited_crafting);
     out.varint(dimension_type);
     out.string("smolmc:bootstrap");
     out.raw(&0i64.to_be_bytes());

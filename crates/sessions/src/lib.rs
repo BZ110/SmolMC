@@ -16,6 +16,7 @@ pub mod control;
 mod crafting;
 pub mod effects;
 mod furnace;
+pub mod gamerules;
 #[cfg(all(test, unix))]
 extern crate self as smolmc_sessions;
 pub mod gameplay;
@@ -657,6 +658,11 @@ impl Service {
         Ok(())
     }
     fn world_mode(&self, world: WorldHandle) -> i32 {
+        // `/defaultgamemode` (`MinecraftServer.setDefaultGameType`); SmolMC
+        // has no spectator mode to give.
+        if let Some(mode) = gamerules::of(world.id).default_mode().filter(|&m| m <= 2) {
+            return i32::from(mode);
+        }
         if self.imported.is_some() {
             if self
                 .worlds
@@ -1328,17 +1334,23 @@ impl Service {
             .worlds
             .route(self.next_route.fetch_add(1, Relaxed))
             .map_err(|_| invalid("no ready world"))?;
+        let handle = self
+            .worlds
+            .handle(instance)
+            .map_err(|_| invalid("unknown world"))?;
+        let rules = gamerules::of(instance);
         deadline(
             5,
-            connection.outbound.send(&login::play_login_with_mode(
+            connection.outbound.send(&login::play_login_with_rules(
                 entity,
                 self.registries.dimension_id,
                 MAX_PLAYERS as i32,
-                self.world_mode(
-                    self.worlds
-                        .handle(instance)
-                        .map_err(|_| invalid("unknown world"))?,
-                ),
+                self.world_mode(handle),
+                login::LoginRules {
+                    reduced_debug_info: rules.bool(gamerules::Rule::ReducedDebugInfo),
+                    show_death_screen: !rules.bool(gamerules::Rule::ImmediateRespawn),
+                    limited_crafting: rules.bool(gamerules::Rule::LimitedCrafting),
+                },
             )),
         )
         .await?;
@@ -1548,6 +1560,7 @@ impl Service {
             state.survival = self.crafting && mode == 0;
             state.clock_id = self.registries.clock_id;
             state.damage_types = self.registries.damage_types;
+            state.rules = gamerules::of(instance);
             Arc::new(Mutex::new(state))
         });
         let damage_type = if config.enabled {
@@ -1615,6 +1628,9 @@ impl Service {
             None => Vec::new(),
         };
         deadline(5, async {
+            // `PlayerList.placeNewPlayer`: ChangeDifficulty right after Login.
+            let difficulty = gamerules::of(membership.handle.id).difficulty_packet();
+            connection.outbound.send(&difficulty).await?;
             let event = commands::permission_event(entity, permission);
             connection.outbound.send(&event).await?;
             let tree = commands::tree_packet(permission, &bridge_names);
@@ -1797,6 +1813,9 @@ impl Service {
                         .move_to(target)
                         .map_err(|_| invalid("switch target expired"))?;
                     op_session.cell.world.store(membership.handle.id.0, Relaxed);
+                    if let Some(game) = &game {
+                        game.lock().unwrap().rules = gamerules::of(membership.handle.id);
+                    }
                     if let Some(commands) = membership.commands.as_mut() {
                         commands.borrow_and_update();
                         bridge_names = self.worlds.command_names(membership.handle, profile.uuid);
@@ -1976,6 +1995,11 @@ impl Service {
                     connection
                         .outbound
                         .send(&play::default_spawn(spawn_point.map(|v| v as i32)))
+                        .await?;
+                    // `PlayerList.respawn` / `ServerPlayer.teleport`.
+                    connection
+                        .outbound
+                        .send(&gamerules::of(target.id).difficulty_packet())
                         .await?;
                     connection.outbound.send(&play::start_loading()).await?;
                     connection
@@ -2532,6 +2556,18 @@ impl Service {
                         return Err(invalid("command spam"));
                     }
                 }
+                play::Event::ChangeDifficulty(_)
+                | play::Event::LockDifficulty(_)
+                | play::Event::SetGameRules(_) => {
+                    let own = commands::gamerule::handle_packet(
+                        self,
+                        membership.handle,
+                        profile.uuid,
+                        permission,
+                        event,
+                    );
+                    deadline(5, send_packets(&mut connection.outbound, &own)).await?;
+                }
                 play::Event::Teleport {
                     id,
                     position,
@@ -3077,10 +3113,11 @@ mod tests {
         client.inbound.set_work_limit(8 * 1024 * 1024).unwrap();
         client.enable_encryption(&key).unwrap();
         client.enable_compression(256).unwrap();
-        // The fixed join sequence: permission EntityEvent and the level-0
-        // Commands tree (`PlayerList.sendPlayerPermissionLevel`), then the
-        // eight spawn/position/info packets.
-        for _ in 0..10 {
+        // The fixed join sequence: ChangeDifficulty, permission EntityEvent
+        // and the level-0 Commands tree (`PlayerList.placeNewPlayer`,
+        // `sendPlayerPermissionLevel`), then the eight spawn/position/info
+        // packets.
+        for _ in 0..11 {
             let packet = client.inbound.read_packet().await.unwrap();
             if packet[0] == 0x49 {
                 let mut ack = vec![0, 1];

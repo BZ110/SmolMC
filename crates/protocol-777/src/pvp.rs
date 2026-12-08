@@ -618,10 +618,15 @@ pub fn entity_event(id: i32, event: u8) -> Vec<u8> {
     out.finish()
 }
 pub fn killed(id: i32) -> Vec<u8> {
+    killed_message(id, "You were defeated in the arena.")
+}
+/// `ClientboundPlayerCombatKillPacket` with a plain-text message (an NBT
+/// string tag; `""` is `CommonComponents.EMPTY`).
+pub fn killed_message(id: i32, text: &str) -> Vec<u8> {
     let mut o = Encoder::new(0x45);
     o.varint(id);
     o.byte(8);
-    let text = b"You were defeated in the arena.";
+    let text = &text.as_bytes()[..text.len().min(u16::MAX as usize)];
     o.raw(&(text.len() as u16).to_be_bytes());
     o.raw(text);
     o.finish()

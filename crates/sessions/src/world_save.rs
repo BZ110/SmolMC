@@ -1,5 +1,6 @@
 //! Optional operator checkpoints of one imported world's committed block overlay.
 mod item_section;
+mod level_rules;
 use crate::{Material, Service, WorldHandle, wire::PROTOCOL_VERSION};
 use item_section::Items;
 use openssl::sha::{Sha256, sha256};
@@ -200,6 +201,7 @@ impl WorldSave {
             in_flight: Arc::default(),
             _lock: lock,
         };
+        level_rules::restore(&store.directory, &crate::gamerules::of(handle.id))?;
         let (mut edits, items) = store.read()?;
         let restored_edits = edits.len();
         let had_item_section = items.is_some();
@@ -361,10 +363,13 @@ impl WorldSave {
                 )
             };
         let edits = snapshot.edit_count();
+        let level = level_rules::encode(&crate::gamerules::of(world.id));
         let store = Arc::clone(self);
         let bytes = tokio::task::spawn_blocking(move || {
             let _in_flight = in_flight;
-            store.write(&snapshot, items.as_ref())
+            let bytes = store.write(&snapshot, items.as_ref())?;
+            level_rules::write(&store.directory, &level)?;
+            Ok::<_, io::Error>(bytes)
         })
         .await
         .map_err(io::Error::other)??;

@@ -661,9 +661,14 @@ impl InstanceDir {
         packets.push(pvp::metadata(id, mob.health));
         if mob.health <= 0.0 {
             mob.death_at = Some(now + Duration::from_secs(1));
-            let mut drops = mob.kind.drops(mob.next_random(), mob.on_fire_flag);
-            if let Some(wool) = mob.coat.as_ref().and_then(husbandry::SheepCoat::wool) {
-                drops.push(wool);
+            // `LivingEntity.dropAllDeathLoot`: the loot table only when
+            // `shouldDropLoot` (`mob_drops`).
+            let mut drops = Vec::new();
+            if self.rules.bool(crate::gamerules::Rule::MobDrops) {
+                drops = mob.kind.drops(mob.next_random(), mob.on_fire_flag);
+                if let Some(wool) = mob.coat.as_ref().and_then(husbandry::SheepCoat::wool) {
+                    drops.push(wool);
+                }
             }
             packets.push(pvp::death(id));
             self.broadcast_mob(&viewers, packets);
@@ -724,12 +729,15 @@ impl InstanceDir {
             })
             .collect();
 
+        let peaceful = self.rules.difficulty() == 0;
         for id in ids {
             let Some(mut mob) = self.mobs.entities.remove(&id) else {
                 continue;
             };
+            // `Mob.checkDespawn`: Peaceful discards mobs not allowed in it.
             if mob.death_at.is_some_and(|at| now >= at)
                 || mob.position[1] < f64::from(ctx.terrain.base.bounds.min[1]) - 16.0
+                || (peaceful && mob.kind.is_hostile())
             {
                 self.mob_despawn(id, mob.viewers);
                 continue;
@@ -925,7 +933,8 @@ impl InstanceDir {
             }
             if let Some(ep) = explode_pos {
                 self.mob_despawn(id, mob.viewers);
-                self.sim_explode_radius(ep, 3.0, ctx, now);
+                let griefing = self.rules.bool(crate::gamerules::Rule::MobGriefing);
+                self.sim_explode_radius(ep, 3.0, griefing, ctx, now);
                 continue;
             }
             let drawing = mob
@@ -1016,7 +1025,11 @@ impl InstanceDir {
             let mob_position = mob.position;
             self.mobs.entities.insert(id, mob);
 
-            if let Some((pid, dmg, dtype, kb)) = melee_hit {
+            // `mob_attack` scales `when_caused_by_living_non_player`.
+            if let Some((pid, dmg, dtype, kb)) = melee_hit
+                .map(|(p, d, t, k)| (p, self.rules.scale_damage(d), t, k))
+                .filter(|h| h.1 > 0.0)
+            {
                 self.apply_survival_damage(pid, dmg, dtype, true);
                 self.critical(
                     pid,

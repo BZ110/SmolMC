@@ -45,6 +45,22 @@ pub struct DamageTypes {
     pub mob_attack: i32,
     pub thrown: i32,
 }
+impl DamageTypes {
+    /// The game-rule damage tag of a damage type SmolMC deals
+    /// (`is_fall`, `is_fire`, `is_drowning`).
+    pub(crate) fn class(&self, id: i32) -> crate::gamerules::DamageClass {
+        use crate::gamerules::DamageClass;
+        if id == self.fall {
+            DamageClass::Fall
+        } else if id == self.drown {
+            DamageClass::Drowning
+        } else if id == self.in_fire || id == self.on_fire || id == self.lava {
+            DamageClass::Fire
+        } else {
+            DamageClass::Other
+        }
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UseKind {
     Eat,
@@ -154,6 +170,8 @@ pub struct State {
     pub(crate) survival: bool,
     pub(crate) clock_id: i32,
     pub(crate) damage_types: DamageTypes,
+    /// Game rules of the player's current world.
+    pub(crate) rules: Arc<crate::gamerules::GameRules>,
     pub(crate) mode: i32,
     pub terrain: Option<smolmc_world::collision::TerrainSnapshot>,
     pub(crate) notices: Option<Notices>,
@@ -283,6 +301,7 @@ impl State {
             survival: false,
             clock_id: 0,
             damage_types: DamageTypes::default(),
+            rules: Arc::clone(&crate::gamerules::DEFAULT),
             mode: 2,
             terrain: None,
             notices: None,
@@ -563,16 +582,26 @@ impl State {
             self.regen_at = None;
             return;
         }
-        if self.food >= 20 && self.saturation > 0. && self.health < 20. {
+        // `FoodData.tick`: both healing branches need
+        // `natural_health_regeneration`; starvation does not.
+        let natural = self.natural_regeneration();
+        if natural && self.food >= 20 && self.saturation > 0. && self.health < 20. {
             let fast = now + Duration::from_millis(500);
             self.regen_at = Some(self.regen_at.map_or(fast, |t| t.min(fast)));
-        } else if (self.food >= 18 && self.health < 20.) || (self.food == 0 && self.health > 1.) {
+        } else if (natural && self.food >= 18 && self.health < 20.)
+            || (self.food == 0 && self.health > 1.)
+        {
             if self.regen_at.is_none() {
                 self.regen_at = Some(now + Duration::from_millis(4000));
             }
         } else {
             self.regen_at = None;
         }
+    }
+    /// `GameRules.NATURAL_HEALTH_REGENERATION` of the current world.
+    pub(crate) fn natural_regeneration(&self) -> bool {
+        self.rules
+            .bool(crate::gamerules::Rule::NaturalHealthRegeneration)
     }
     pub fn add_exhaustion(&mut self, amount: f32, now: Instant) -> bool {
         if !self.survival || self.dead || !amount.is_finite() || amount <= 0. {
@@ -611,6 +640,7 @@ impl State {
         let survival = self.survival;
         let clock_id = self.clock_id;
         let damage_types = self.damage_types;
+        let rules = Arc::clone(&self.rules);
         let respawn_pos = self.respawn_pos;
         let mode = self.mode;
         let trace = self.trace;
@@ -630,11 +660,16 @@ impl State {
         self.survival = survival;
         self.clock_id = clock_id;
         self.damage_types = damage_types;
+        // `ServerPlayer.restoreFrom`: `keep_inventory` keeps the inventory
+        // whatever the configured death policy.
+        let keep = item_config.policy != InventoryPolicy::ArenaKit
+            && rules.bool(crate::gamerules::Rule::KeepInventory);
+        self.rules = rules;
         self.respawn_pos = respawn_pos;
         self.mode = mode;
         self.item_config = item_config;
         self.account = account;
-        if item_config.policy == InventoryPolicy::ItemsKeep {
+        if item_config.policy == InventoryPolicy::ItemsKeep || keep {
             self.inventory = inventory;
         } else if item_config.policy == InventoryPolicy::ItemsClear {
             self.inventory.slots.fill(Item::Empty);

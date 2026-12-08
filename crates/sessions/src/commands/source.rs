@@ -13,9 +13,9 @@ use smolmc_protocol_777::text::{Color, Component, system_chat};
 use smolmc_world::WorldHandle;
 use std::sync::Arc;
 
-/// Game rules the feedback path reads. SmolMC has no `/gamerule` yet, so
-/// these are vanilla's defaults (`GameRules.SEND_COMMAND_FEEDBACK`,
-/// `LOG_ADMIN_COMMANDS`, `broadcast-console-to-ops`).
+/// Settings the feedback path reads: `GameRules.SEND_COMMAND_FEEDBACK` and
+/// `LOG_ADMIN_COMMANDS` of the source world ([`super::Ctx::rules`]) and the
+/// `broadcast-console-to-ops` property (vanilla default here).
 #[derive(Clone, Copy, Debug)]
 pub struct FeedbackRules {
     pub send_command_feedback: bool,

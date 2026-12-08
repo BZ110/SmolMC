@@ -368,7 +368,7 @@ pub fn help(ctx: &mut Ctx<'_>) -> R {
 // GameModeCommand.
 // ---------------------------------------------------------------------------
 
-const GAME_MODE_KEYS: [&str; 4] = [
+pub(super) const GAME_MODE_KEYS: [&str; 4] = [
     "gameMode.survival",
     "gameMode.creative",
     "gameMode.adventure",
@@ -780,6 +780,10 @@ pub fn summon(ctx: &mut Ctx<'_>) -> R {
     let Some(kind) = crate::replication::mobs::MobKind::from_name(&path) else {
         return Err(CommandError::new("commands.summon.failed"));
     };
+    // `SummonCommand.createEntity`: Peaceful refuses types not allowed in it.
+    if kind.is_hostile() && crate::gamerules::of(ctx.src.world.id).difficulty() == 0 {
+        return Err(CommandError::new("commands.summon.failed.peaceful"));
+    }
     world_op(
         ctx,
         WorldOp::SpawnMob {

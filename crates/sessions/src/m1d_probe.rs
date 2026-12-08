@@ -1434,6 +1434,13 @@ async fn pump(
                 r.finish().unwrap();
                 observation.lock().unwrap().abilities_flags = Some(flags);
             }
+            // ChangeDifficulty (join, respawn, `/difficulty`): VarInt id,
+            // locked flag.
+            0x0a => {
+                assert!(r.varint().unwrap() <= 3);
+                r.boolean().unwrap();
+                r.finish().unwrap();
+            }
             0x63 | 0x60 | 0x0c => {}
             other => panic!("unexpected probe packet {other:x}"),
         }

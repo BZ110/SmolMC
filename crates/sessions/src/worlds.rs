@@ -349,6 +349,7 @@ impl Worlds {
             return Err(WorldError::FeatureDisabled);
         }
         c.manager.destroy(handle)?;
+        crate::gamerules::forget(handle.id);
         c.light_pending.remove(&handle.id);
         c.chests.remove(&handle.id);
         c.furnaces.remove(&handle.id);

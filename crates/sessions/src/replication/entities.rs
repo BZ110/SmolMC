@@ -1347,6 +1347,12 @@ impl InstanceDir {
                 }
             }
             tnt.fuse -= 1;
+            // `PrimedTnt.explode`: `tnt_explodes` gates the explosion; the
+            // entity is discarded either way.
+            if tnt.fuse <= 0 && !self.rules.bool(crate::gamerules::Rule::TntExplodes) {
+                self.sim_despawn(id, tnt.viewers);
+                continue;
+            }
             if tnt.fuse <= 0 {
                 if !self.sim_explode(tnt.position, ctx, now) {
                     tnt.fuse = 1;
@@ -1378,13 +1384,18 @@ impl InstanceDir {
     }
 
     fn sim_explode(&mut self, pos: [f64; 3], ctx: &WorldCtx, now: Instant) -> bool {
-        self.sim_explode_radius(pos, 4.0, ctx, now)
+        self.sim_explode_radius(pos, 4.0, true, ctx, now)
     }
 
+    /// `ServerExplosion.explode`. `break_blocks` is false for
+    /// `BlockInteraction.KEEP` (a mob explosion without `mob_griefing`,
+    /// `ServerLevel.explode` / `getDestroyType`): the block count is still
+    /// reported, nothing is destroyed.
     pub(super) fn sim_explode_radius(
         &mut self,
         pos: [f64; 3],
         radius: f32,
+        break_blocks: bool,
         ctx: &WorldCtx,
         now: Instant,
     ) -> bool {
@@ -1449,6 +1460,12 @@ impl InstanceDir {
         let mut popped_drops = Vec::new();
         append_surrounding_updates(&ctx.terrain, &mut edits, &mut popped_drops, true);
         let crater_count = edits.len() as i32;
+        if !break_blocks {
+            edits.clear();
+            broken_mats.clear();
+            chain_tnt.clear();
+            popped_drops.clear();
+        }
         if !edits.is_empty()
             && let Err(smolmc_world::WorldError::Busy) = ctx
                 .blocks
@@ -1491,6 +1508,11 @@ impl InstanceDir {
                     stacks.push((bp, drop.with_count(left)));
                 }
             };
+            // `Block.popResource` drops nothing without `block_drops`.
+            if !self.rules.bool(crate::gamerules::Rule::BlockDrops) {
+                broken_mats.clear();
+                popped_drops.clear();
+            }
             for (bp, mat) in broken_mats {
                 push_drop(&mut stacks, bp, items::explosion_loot(mat));
             }

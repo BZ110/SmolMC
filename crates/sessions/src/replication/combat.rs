@@ -310,7 +310,7 @@ impl InstanceDir {
         if dead {
             self.critical(
                 target,
-                gameplay::Delivery::packets(None, vec![pvp::killed(target)]),
+                gameplay::Delivery::packets(None, vec![self.killed_packet(target)]),
             );
             self.critical(target, gameplay::Delivery::Died);
         }
@@ -343,6 +343,14 @@ impl InstanceDir {
             if !game.item_active {
                 return false;
             }
+            // `Player.isInvulnerableTo`: `fall_damage`, `fire_damage`,
+            // `drowning_damage` and `freeze_damage` reject their tags.
+            if game
+                .rules
+                .blocks_damage(game.damage_types.class(damage_type))
+            {
+                return false;
+            }
             let old_inv = game.inventory.revision;
             let Some((_, fresh)) = game.hurt_with_armor(damage, now, use_armor) else {
                 return false;
@@ -364,6 +372,16 @@ impl InstanceDir {
         true
     }
 
+    /// `ServerPlayer.die`: the death message only while
+    /// `show_death_messages`, otherwise `CommonComponents.EMPTY`.
+    fn killed_packet(&self, target: i32) -> Vec<u8> {
+        if self.rules.bool(crate::gamerules::Rule::ShowDeathMessages) {
+            pvp::killed(target)
+        } else {
+            pvp::killed_message(target, "")
+        }
+    }
+
     pub(super) fn apply_arrow_hit(
         &mut self,
         shooter: i32,
@@ -376,6 +394,15 @@ impl InstanceDir {
         let Some(shared) = self.members.get(&target).and_then(|m| m.game.clone()) else {
             return false;
         };
+        // `arrow` scales `when_caused_by_living_non_player`: a mob's shot.
+        let damage = if self.mobs.entities.contains_key(&shooter) {
+            self.rules.scale_damage(damage)
+        } else {
+            damage
+        };
+        if damage <= 0.0 {
+            return false;
+        }
         let target_pose = self.members[&target].pending.lock().unwrap().latest;
         let (old_inv, dmg_type, fresh, next_vel) = {
             let mut game = shared.lock().unwrap();
@@ -498,7 +525,7 @@ impl InstanceDir {
     }
 
     pub(super) fn current_day_time(&self, now: Instant) -> i64 {
-        if self.time_rate <= 0.0 || self.time_paused {
+        if self.time_rate <= 0.0 || self.time_paused || self.time_frozen {
             return self.day_time;
         }
         let elapsed_ticks = (now
@@ -511,7 +538,8 @@ impl InstanceDir {
     }
 
     pub(super) fn tick_world_time(&mut self, now: Instant) {
-        if self.members.is_empty() || self.time_rate <= 0.0 || self.time_paused {
+        if self.members.is_empty() || self.time_rate <= 0.0 || self.time_paused || self.time_frozen
+        {
             return;
         }
         self.time_sync_ticks = self.time_sync_ticks.wrapping_add(1);
@@ -568,7 +596,9 @@ impl InstanceDir {
         self.clock_id = clock_id;
         self.time_sync_ticks = 0;
         self.sync_shared_clock(self.day_time, true);
-        let rate = if self.time_paused {
+        // `ServerClockInstance.packNetworkState`: rate 0 while paused or
+        // while `advance_time` is false.
+        let rate = if self.time_paused || self.time_frozen {
             0.0
         } else {
             self.time_rate
@@ -877,6 +907,11 @@ impl InstanceDir {
         context: DamageContext,
     ) -> bool {
         let now = Instant::now();
+        // `ServerPlayer.hurtServer` → `canHarmPlayer` → `isPvpAllowed`
+        // (`GameRules.PVP`): a player-caused hit on a player does nothing.
+        if !self.rules.bool(crate::gamerules::Rule::Pvp) && self.members.contains_key(&source) {
+            return false;
+        }
         let attacker_is_axe = self
             .members
             .get(&source)
@@ -1047,7 +1082,7 @@ impl InstanceDir {
         if dead {
             self.critical(
                 target,
-                gameplay::Delivery::packets(None, vec![pvp::killed(target)]),
+                gameplay::Delivery::packets(None, vec![self.killed_packet(target)]),
             );
             self.critical(target, gameplay::Delivery::Died);
         }
@@ -1458,7 +1493,11 @@ impl InstanceDir {
                         packets.extend(smolmc_protocol_777::presence::system(
                             "[System] Respawn point set.",
                         ));
-                        if (12541..23459).contains(&(self.current_day_time(Instant::now()) % 24000))
+                        // `ServerLevel.tick`: waking moves the clock only while
+                        // `advance_time` holds.
+                        if self.rules.bool(crate::gamerules::Rule::AdvanceTime)
+                            && (12541..23459)
+                                .contains(&(self.current_day_time(Instant::now()) % 24000))
                         {
                             self.set_world_time(game.clock_id, 1000);
                             packets.extend(smolmc_protocol_777::presence::system(
@@ -2279,6 +2318,8 @@ impl InstanceDir {
                         && ignite_tnt.is_none()
                         && chest.is_none()
                         && furnace.is_none()
+                        // `Block.dropResources` / `popResource`: `block_drops`.
+                        && self.rules.bool(crate::gamerules::Rule::BlockDrops)
                     {
                         super::items::loot(geometry.block(target), game.inventory.main())
                     } else {
@@ -2645,6 +2686,7 @@ impl InstanceDir {
                 }
                 let action = if game.survival && !game.dead {
                     if game.health < 20.
+                        && game.natural_regeneration()
                         && ((game.food >= 20 && game.saturation > 0.) || game.food >= 18)
                     {
                         game.health = (game.health + 1.0).min(20.0);
