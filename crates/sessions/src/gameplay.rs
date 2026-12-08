@@ -457,6 +457,15 @@ impl State {
     pub fn tick(&self, now: Instant) -> u64 {
         (now.saturating_duration_since(self.origin).as_nanos() / 50_000_000) as u64
     }
+    /// Start of instance tick `tick`, the boundary at which `tick(now)`
+    /// reaches `tick`. Players share the service epoch (`align_clock`), so
+    /// these boundaries are the instance's tick phase. A packet handled
+    /// between two boundaries sees the count of the last one, as vanilla
+    /// packets handled between server ticks see
+    /// `ServerPlayerGameMode.gameTicks` (incremented once in `tick()`).
+    pub(crate) fn tick_deadline(&self, tick: u64) -> Instant {
+        self.origin + std::time::Duration::from_millis(tick.saturating_mul(50))
+    }
 
     pub fn attack_strength(&self, now: Instant) -> f32 {
         let speed = 4.0 + self.inventory.main().speed_modifier().map_or(0., f64::from);

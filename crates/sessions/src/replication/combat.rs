@@ -1568,6 +1568,9 @@ impl InstanceDir {
                     pvp::Action::Dig { action, face, .. } => {
                         target = clicked;
                         let now = Instant::now();
+                        // One instance tick count per packet: START, STOP and the
+                        // delayed destroy all use the tick phase of this packet.
+                        let tick = game.tick(now);
                         let material = clicked_mat;
                         let item = game.inventory.main();
                         if action == 2 {
@@ -1620,14 +1623,18 @@ impl InstanceDir {
                                         false,
                                     );
                                 }
+                                // VANILLA ServerPlayerGameMode.handleBlockBreakAction:
+                                // START records `destroyProgressStart = gameTicks`;
+                                // the per-tick stage update runs in `tick()` at the
+                                // next instance tick boundary.
                                 game.mining = Some(gameplay::Mining {
                                     pos: clicked,
                                     material,
                                     item,
-                                    start: game.tick(now),
+                                    start: tick,
                                     last_stage: -1,
                                     face,
-                                    feedback_at: Some(now + std::time::Duration::from_millis(50)),
+                                    feedback_at: Some(game.tick_deadline(tick + 1)),
                                     feedback_count: 0,
                                 });
                             } else if action == 3
@@ -1645,8 +1652,7 @@ impl InstanceDir {
                                     material,
                                     item,
                                     source.state.on_ground,
-                                ) * (game.tick(now).saturating_sub(mining.start) + 1)
-                                    as f32;
+                                ) * (tick.saturating_sub(mining.start) + 1) as f32;
                                 if progress >= if action == 0 { 1. } else { 0.7 } {
                                     desired = Some(Material::Air);
                                     game.mining = None;
@@ -1675,16 +1681,20 @@ impl InstanceDir {
                                             let ticks = (1. / per_tick).ceil() as u64;
                                             let remaining = ticks
                                                 .saturating_sub(
-                                                    game.tick(now).saturating_sub(mining.start) + 1,
+                                                    tick.saturating_sub(mining.start) + 1,
                                                 )
                                                 .clamp(1, 6000);
+                                            // VANILLA ServerPlayerGameMode: the delayed
+                                            // destroy completes inside `tick()` of tick
+                                            // `tick + remaining`, which runs after that
+                                            // tick's `ServerChunkCache.broadcastChangedChunks`
+                                            // (ServerLevel.tick: chunk source before entity
+                                            // ticks), so clients see it at the next boundary.
+                                            let at = game.tick_deadline(tick + remaining + 1);
                                             if game.delayed_block.len()<8&&!game.delayed_block.iter().any(|d|matches!(d.action,pvp::Action::Dig{pos,..}if pos==clicked)) {
                                                 game.delayed_block.push(gameplay::DelayedBlock {
                                                     mining: Some(mining),
-                                                    at: now
-                                                        + std::time::Duration::from_millis(
-                                                            remaining * 50,
-                                                        ),
+                                                    at,
                                                     action: pvp::Action::Dig {
                                                         pos: clicked,
                                                         face: 1,
@@ -2824,7 +2834,9 @@ impl InstanceDir {
             mining.last_stage = stage;
         }
         self.broadcast_critical(id, nearby, false);
-        mining.feedback_at = Some(now + std::time::Duration::from_millis(50));
+        // Next `ServerPlayerGameMode.tick()` stage update, on the instance
+        // tick boundary rather than 50 ms after this (possibly late) wake-up.
+        mining.feedback_at = Some(game.tick_deadline(game.tick(now) + 1));
         game.mining = Some(mining);
     }
     pub(super) fn action(
