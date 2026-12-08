@@ -1,11 +1,34 @@
 # vanilla-likeness HANDOFF (resume here)
 
-Last updated 2026-12-08. Start with the World production checkpoint.
+Last updated 2026-12-08.
+
+## Command core and full registries, 2026-12-08
+
+- `719b1ed` adds persistent operator permissions, a local console command
+  source, permission-filtered vanilla command trees, and harness operator
+  and console hooks. Handler coverage is listed in the
+  [command core guide](../COMMAND_CORE.md).
+- `a3f6b09` adds 1,658 item IDs and 35,723 states across 1,286 blocks.
+  Numeric lookups use indexed tables. The generators and reference checks
+  remain in `scripts/` and `reference-tests/`.
+- The parity snapshot for these commits uses the pre-existing
+  `target/vanilla-likeness-opt` directory with `CARGO_INCREMENTAL=0`. The
+  compilation, registration list, tested revision, and run log are under
+  `target/vl-status/command-core-registries/`.
+
+The [full snapshot](test-status/README.md) took 700.43 s. It passed 4,325
+of 12,328 executed tests (35.1%) and recorded 7,703 red, 300 gray, and
+1,691 ignored. Compared with the previous snapshot, 1,477 tests became
+passing and six mining-matrix tests went from passing to failing. The
+focused rerun reproduced all six early-stop failures with hoes. The
+failure index has zero operator or console prerequisite failures. The
+named differences and focused rerun are in `outcome-changes.tsv` and
+`mining-rerun.log` alongside the run log.
 
 ## World production implementation, 2026-12-08
 
 The user authorized production changes to World, with throughput and resource
-use ahead of parity. The working tree applies these changes over `7ecf851`.
+use ahead of parity. The changes landed in `ebe6937` over `7ecf851`.
 
 - **Chunk interest and flow control.** `ChunkView` keeps sent and missing
   masks, so settled views avoid scanning. It sends by squared chunk distance
@@ -93,7 +116,7 @@ together with its protocol probe changes. Operator grants, broader view
 distance negotiation, environmental simulation, and periodic latency
 broadcasts remain open. The largest remaining test groups are game rules
 (116), the command matrix (42), score arithmetic (28), and experience
-boundaries (27). The production changes are in the main working tree.
+boundaries (27) in that snapshot.
 
 ## World edge-case coverage COMPLETE, 2026-12-08
 

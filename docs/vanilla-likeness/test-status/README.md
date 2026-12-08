@@ -12,16 +12,16 @@ Percentages use the number of executed tests in the row. Ignored cases, includin
 
 | Category | Executed | Passed | Re-implementation required (red) | Possibly missing (gray) | Ignored |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Blocks | 3,844 | 1,123 (29.2%) | 271 (7.0%) | 2,450 (63.7%) | 45 |
-| Combat | 2,668 | 634 (23.8%) | 646 (24.2%) | 1,388 (52.0%) | 957 |
-| Crafting | 2,620 | 117 (4.5%) | 1,218 (46.5%) | 1,285 (49.0%) | 0 |
-| Entities | 245 | 59 (24.1%) | 111 (45.3%) | 75 (30.6%) | 10 |
-| Items | 1,387 | 596 (43.0%) | 231 (16.7%) | 560 (40.4%) | 49 |
-| Protocol | 97 | 19 (19.6%) | 71 (73.2%) | 7 (7.2%) | 30 |
-| Survival | 369 | 104 (28.2%) | 154 (41.7%) | 111 (30.1%) | 0 |
-| World | 1,056 | 160 (15.2%) | 237 (22.4%) | 659 (62.4%) | 594 |
+| Blocks | 3,844 | 1,833 (47.7%) | 1,949 (50.7%) | 62 (1.6%) | 45 |
+| Combat | 2,668 | 854 (32.0%) | 1,727 (64.7%) | 87 (3.3%) | 957 |
+| Crafting | 2,620 | 117 (4.5%) | 2,502 (95.5%) | 1 (0.0%) | 0 |
+| Entities | 245 | 59 (24.1%) | 122 (49.8%) | 64 (26.1%) | 10 |
+| Items | 1,387 | 1,080 (77.9%) | 307 (22.1%) | 0 (0.0%) | 49 |
+| Protocol | 97 | 21 (21.6%) | 76 (78.4%) | 0 (0.0%) | 30 |
+| Survival | 369 | 104 (28.2%) | 227 (61.5%) | 38 (10.3%) | 0 |
+| World | 1,056 | 215 (20.4%) | 793 (75.1%) | 48 (4.5%) | 594 |
 | Harness & core | 42 | 42 (100.0%) | 0 (0.0%) | 0 (0.0%) | 6 |
-| **Total** | **12,328** | **2,854 (23.2%)** | **2,939 (23.8%)** | **6,535 (53.0%)** | **1,691** |
+| **Total** | **12,328** | **4,325 (35.1%)** | **7,703 (62.5%)** | **300 (2.4%)** | **1,691** |
 
 ## Run history
 
@@ -40,6 +40,7 @@ Bars are numbered in run order. Dates use America/Toronto.
 | 7 | 2026-12-08 | Combat edge-case coverage complete | 11,690 | 2,761 (23.6%) | 2,778 (23.8%) | 6,151 (52.6%) | 1,096 | [TSV](runs/combat-edge-complete.tsv) |
 | 8 | 2026-12-08 | World edge-case coverage complete | 12,328 | 2,813 (22.8%) | 2,980 (24.2%) | 6,535 (53.0%) | 1,691 | [TSV](runs/world-edge-complete.tsv) |
 | 9 | 2026-12-08 | World production optimization | 12,328 | 2,854 (23.2%) | 2,939 (23.8%) | 6,535 (53.0%) | 1,691 | [TSV](runs/world-production-optimization.tsv) |
+| 10 | 2026-12-08 | Command core and full registries (a3f6b09) | 12,328 | 4,325 (35.1%) | 7,703 (62.5%) | 300 (2.4%) | 1,691 | [TSV](runs/command-core-registries.tsv) |
 
 TSVs use test IDs without the shared `vanilla_likeness::` prefix. Older runs with aggregate evidence have no named results here. Source log names and checksums are in [history.json](history.json). See the [suite handoff](../HANDOFF.md) for the original validation records.
 

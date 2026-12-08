@@ -17,8 +17,9 @@
 
 **Green** Passed · **Red** Re-implementation required · **Gray** Failed, possible missing functionality
 
-The December 8 run passed **2,854 of 12,328** executed tests (**23.2%**).
-World improved from **117 to 160 passes** out of 1,056 (**11.1% to 15.2%**).
+The December 8 run passed **4,325 of 12,328** executed tests (**35.1%**),
+up from 2,854 (**23.2%**). Blocks reached **47.7%**, Items **77.9%**,
+and World **20.4%**.
 
 [Open run history and individual test results](docs/vanilla-likeness/test-status/README.md)
 
@@ -122,26 +123,33 @@ simulation loop.
 - Online-mode login, creative flight over a stone world, multiplayer
   presence, and world-scoped system chat.
 - Isolated arenas with shared templates, bounded edits, clone and reset.
-  Imported Anvil terrain supports a bounded set of blocks, collisions,
-  placement and held mining. The original save is read-only.
+  Imported Anvil terrain supports collision, placement, and held mining
+  within bounded maps. The original save is read-only.
+- The 26.3 catalogs represent **1,658 items** and **35,723 states across
+  1,286 blocks**, with constant-time numeric ID lookups. The parity grid
+  tracks gameplay behavior separately.
+- Vanilla command trees are filtered by operator level. Start with
+  `--console` for server commands and `--ops-file ops.json` to persist
+  operator grants. Supported commands include `/give`, `/teleport`, and
+  `/time`. [Command core](docs/COMMAND_CORE.md)
 - Opt-in arena PvP with server-authoritative combat, death and respawn.
   Imported maps can opt into counted inventories, dropped items, supported
   loot, durability and armor.
 - An optional Java SDK for managing arenas through local IPC. The Rust
   server runs on its own. [Java example](java/examples/TinyArena.java)
 - An imported arena can opt into operator-triggered checkpoints for block
-  edits, one shared chest, and player inventories.
+  edits, containers, and player inventories.
   [Running guide](docs/RUNNING.md#save-an-imported-arenas-block-edits)
-- Imported build worlds can opt into 2×2 inventory crafting and 3×3 tables
-  with six recipes, including wooden, stone and iron pickaxes, in the stock
-  recipe book. Item checkpoints can restore unfinished crafting inputs.
+- Imported build worlds can opt into 2×2 inventory crafting, 3×3 tables,
+  and a stock-client recipe book. Item checkpoints can restore unfinished
+  crafting inputs.
   [Crafting setup](docs/RUNNING.md#craft-in-your-inventory-or-at-a-table)
-- The same imported world can host one shared furnace for charcoal, glass
-  and iron ingots. Checkpoints include the furnace's slots and progress.
-  [Furnace setup](docs/RUNNING.md#smelt-in-the-shared-furnace)
+- Imported build worlds support independently craftable chests and
+  furnaces. Furnace checkpoints include slots and cooking progress.
+  [Furnace setup](docs/RUNNING.md#smelt-in-independent-or-shared-furnaces)
 
-The supported subset is aimed at arenas. Enchanting, mobs, general
-redstone and fluids, and Bukkit/Paper plugin loading are deferred.
+The supported gameplay subset is aimed at arenas. The test history tracks
+the remaining parity gaps.
 [M4B engineering report](docs/M4B_ENGINEERING_REPORT.md)
 
 ## Quick start

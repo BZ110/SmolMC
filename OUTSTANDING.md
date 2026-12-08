@@ -6,20 +6,20 @@ lists completed milestones and direction. The vanilla-likeness
 This page holds the decisions and the order of work. Update it when an item
 lands or a priority changes.
 
-**Snapshot:** 2026-12-08, run `world-edge-complete`. The
+The December 8 snapshot is `command-core-registries`. The
 [test-status page](docs/vanilla-likeness/test-status/README.md) has the
 per-category grid.
 
 | Measure | Value |
 | --- | --- |
 | Vanilla-likeness registrations | 14,019 (12,328 executed, 1,691 opt-in stock witnesses) |
-| Passing | 2,813 (22.8% of executed) |
-| Failing at a missing prerequisite | 6,535 |
-| Failing an assertion | 2,980 |
+| Passing | 4,325 (35.1% of executed) |
+| Possibly missing functionality (gray) | 300 |
+| Re-implementation required (red) | 7,703 |
 
 Status words: **Blocked** means it needs a maintainer decision.
 **Ready** means it can start once authorized. **Open** means it needs
-research first.
+research first. **Landed** means the scoped change is on main.
 
 ## 1. Maintainer decisions
 
@@ -28,27 +28,27 @@ Every item in section 2 is milestone work.
 
 | # | Decision | Why it matters | Status |
 | --- | --- | --- | --- |
-| D1 | Authorize a vanilla-parity milestone, starting with items P1–P3 below | These unblock about 6,300 failing tests | Blocked |
+| D1 | Set the scope of the next vanilla-parity milestone | Item components, recipes, command handlers, and gameplay behavior still account for many failures | Blocked |
 | D2 | POLICY defects: keep or drop the arena starter kit, the "You were defeated in the arena." death message, and `ItemsKeep` death drops | Each is a deliberate difference from vanilla, and tests flag every one (CMB-06, CMB-10, CMB-edge_death-02/06) | Blocked |
 | D3 | Existing tests the stock witnesses suggest are wrong. Combat: about ten, listed in [combat.md](docs/vanilla-likeness/areas/combat.md#existing-tests-the-slices-believe-are-wrong-not-edited). World: about nine, listed in [world.md](docs/vanilla-likeness/areas/world.md#existing-tests-the-slices-believe-are-wrong-not-edited). Examples: zero-motion knockback, `clocks[0]` readers, interior LightUpdate, the speed-limit boundary, difficulty after restart | AUTHORING.md forbids silent edits. An independent reviewer must decide. | Blocked |
 | D4 | Project license | Needed before claiming reuse rights or shipping release artifacts (ROADMAP open work) | Blocked |
 | D5 | Signed chat: the harness runs `enforce-secure-profile=false`, while vanilla's dedicated default is `true`. Decide which mode SmolMC targets | Unsigned-chat World tests assume `false` | Blocked |
 
-## 2. SmolMC parity blockers, ranked by tests unblocked
+## 2. SmolMC parity blockers
 
-Counts come from the first-failure index of the snapshot run
-(`target/vl-status/failures.tsv`). A test unblocked here can still fail on a
-later assertion.
+Counts come from the [snapshot](docs/vanilla-likeness/test-status/README.md)
+and its first-failure index in `target/vl-status/command-core-registries/`.
+A test unblocked here can still fail on a later assertion.
 
 | # | Work | First-failure tests | Notes | Status |
 | --- | --- | ---: | --- | --- |
-| P1 | **Represent the full item registry.** `scripts/generate_item_catalog.py` keeps an allowlist. Facts for all 1,658 items already exist in `.tools/m4b/items.json`. | 3,503 | Biggest cluster: honeycomb, the copper, golden and netherite tool tiers, bowl, trident. Representation alone unblocks fixtures. Mining tiers, attack values and durability then come from the generated facts. | Ready |
-| P2 | **Represent more blocks.** Note block (545), composter (139), pumpkin, cauldrons, jukebox, cake, lever, flower pot, candle, powder snow, campfires, soul sand, magma, sculk sensor, respawn anchor | 1,441 | Most are placement and state only. Behaviour can follow per block. | Ready |
-| P3 | **Operator list and console command source,** plus the vanilla commands the tests use: `/gamerule`, `/damage`, `/difficulty`, `/enchant`, `/summon` with NBT, `/item`, `/effect … true`, `/ride`, `/tp`, `/kill`, `/attribute`, `/weather`, `/spawnpoint`. Then wire `harness::grant_operator` and the console hooks. | 1,383 | PRM-01. Dominant in combat (730 of its failures) and World. | Ready |
-| P4 | **Crafting results.** Recipes produce an empty result slot. | 984 | Mostly items from P1. Re-measure after P1. | Open |
-| P5 | **Item data components:** enchantments, custom names, potion contents, `weapon`, `blocks_attacks`, `death_protection` and others. The current `Item` stores only id, count and damage. | about 200 behind P1/P3 | The creative-slot decoder drops any stack with an unsupported component (CMB-edge_enchant-01). | Open |
-| P6 | **Mobs, effects and game modes:** spectator mode; effects such as haste, mining fatigue, slow falling, levitation, darkness, health boost, oozing, wind charged and weaving; mobs such as husk, wither skeleton, guardians, iron golem, wolf, bee and warden | 217 | CMB-26, CMB-05, CMB-edge_effects-01, CMB-edge_mobcfg-04 | Ready |
-| P7 | **Protocol join and respawn sequence:** dimension key `smolmc:bootstrap`; missing ChangeDifficulty, SetHeldSlot, ServerData and other join packets; respawn packet order and the last death location | 71 red in Protocol | JOIN-01–05, CMB-11, CMB-edge_death-07/09 | Ready |
+| P1 | **Represent the full item registry.** | — | `a3f6b09` adds all 1,658 item IDs and generated profiles. Item behavior and components have their own gaps. | Landed |
+| P2 | **Represent all block states.** | — | `a3f6b09` adds 35,723 states across 1,286 blocks. Placement, updates, and interactions still need per-block validation. | Landed |
+| P3 | **Expand vanilla command handlers.** | — | `719b1ed` adds operators, console, permission-filtered command trees, and harness hooks. Further command families include `/gamerule`, `/damage`, `/weather`, `/enchant`, `/item`, and `/ride`. [Command core](docs/COMMAND_CORE.md) | Open |
+| P4 | **Crafting results.** Recipes produce an empty result slot. | 1,900 | Recheck pending recipes against the expanded item registry. | Open |
+| P5 | **Item data components:** enchantments, custom names, potion contents, `weapon`, `blocks_attacks`, `death_protection` and others. The current `Item` stores only id, count and damage. | — | The creative-slot decoder drops any stack with an unsupported component (CMB-edge_enchant-01). | Open |
+| P6 | **Mobs, effects and game modes:** spectator mode; effects such as haste, mining fatigue, slow falling, levitation, darkness, health boost, oozing, wind charged and weaving; mobs such as husk, wither skeleton, guardians, iron golem, wolf, bee and warden | — | CMB-26, CMB-05, CMB-edge_effects-01, CMB-edge_mobcfg-04 | Ready |
+| P7 | **Protocol join and respawn sequence:** dimension key `smolmc:bootstrap`; missing ChangeDifficulty, SetHeldSlot, ServerData and other join packets; respawn packet order and the last death location | 76 red in Protocol | JOIN-01–05, CMB-11, CMB-edge_death-07/09 | Ready |
 
 ## 3. Combat behaviour discrepancies (already reachable)
 

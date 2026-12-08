@@ -195,5 +195,29 @@
       }
     },
     "results": "runs/world-production-optimization.tsv"
+  },
+  {
+    "id": "command-core-registries",
+    "date": "2026-12-08",
+    "label": "Command core and full registries (a3f6b09)",
+    "passed": 4325,
+    "failed": 7703,
+    "missing": 300,
+    "ignored": 1691,
+    "evidence": {
+      "log": {
+        "path": "target/vl-status/command-core-registries/run.log",
+        "sha256": "e7b5a93ea43a37906922d3a2f5d5111b7ecb9c562125e2ea9553748064bef78e"
+      },
+      "failure_index": {
+        "path": "target/vl-status/command-core-registries/failures.tsv",
+        "sha256": "b7de279012d3b1d2a7ad39da803893eab6d6ce64dee4b6642092bdada0379f7a"
+      },
+      "registrations": {
+        "path": "target/vl-status/command-core-registries/tests.txt",
+        "sha256": "8da8599051972cf322c48fddcd306b5aad146c5bf96b065e3f592a617844f546"
+      }
+    },
+    "results": "runs/command-core-registries.tsv"
   }
 ]
