@@ -29,7 +29,10 @@ use tokio::{
 
 mod combat;
 mod entities;
+mod fluids;
 pub(crate) mod items;
+pub(super) mod mobs;
+pub(crate) mod ui;
 
 const COMMAND_CAPACITY: usize = MAX_PLAYERS * 4;
 const CHAT_CAPACITY: usize = 32;
@@ -121,10 +124,14 @@ enum Command {
         damage: f32,
         damage_type: i32,
     },
-    SetTime {
+    ControlWorld {
         instance: WorldId,
-        clock_id: i32,
-        ticks: i64,
+        op: WorldOp,
+    },
+    ControlPlayer {
+        entity: i32,
+        instance: WorldId,
+        op: PlayerOp,
     },
     SyncDeadline {
         entity: i32,
@@ -133,6 +140,73 @@ enum Command {
     },
     Leave(WorldId, i32, u64),
     Stop,
+}
+
+pub enum WorldOp {
+    SetScoreboard {
+        title: String,
+        lines: Vec<(String, i32)>,
+    },
+    SetBossBar {
+        key: String,
+        title: String,
+        progress: f32,
+        color: i32,
+        overlay: i32,
+        remove: bool,
+    },
+    BroadcastTitle {
+        title: String,
+        subtitle: String,
+        fade_in: i32,
+        stay: i32,
+        fade_out: i32,
+    },
+    BroadcastActionBar(String),
+    SetTimeFull {
+        clock_id: i32,
+        ticks: Option<i64>,
+        add: Option<i64>,
+        paused: Option<bool>,
+    },
+    SpawnMob {
+        kind: mobs::MobKind,
+        pos: [f64; 3],
+        reply: Option<oneshot::Sender<i32>>,
+    },
+    WorldInfo {
+        reply: oneshot::Sender<(usize, usize, i64)>,
+    },
+}
+
+pub enum PlayerOp {
+    SendTitle {
+        title: String,
+        subtitle: String,
+        fade_in: i32,
+        stay: i32,
+        fade_out: i32,
+    },
+    SendActionBar(String),
+    GiveEffect {
+        kind: crate::effects::EffectKind,
+        amplifier: u8,
+        duration_ticks: i32,
+    },
+    ClearEffects,
+    SetGameMode(u8),
+    TeleportPos([f64; 3]),
+    TeleportToPlayer(i32),
+    Kill,
+    GiveItem {
+        item: pvp::Item,
+        potion_kind: u8,
+    },
+    ClearInventory,
+    SummonHere {
+        kind: mobs::MobKind,
+        pos: Option<[f64; 3]>,
+    },
 }
 pub struct Hub {
     sender: mpsc::Sender<Command>,
@@ -222,15 +296,6 @@ impl Lease {
             })
             .map_err(|_| io::Error::new(io::ErrorKind::WouldBlock, "gameplay ingress full/closed"))
     }
-    pub fn set_time(&self, clock_id: i32, ticks: i64) -> io::Result<()> {
-        self.sender
-            .try_send(Command::SetTime {
-                instance: self.instance,
-                clock_id,
-                ticks,
-            })
-            .map_err(|_| io::Error::new(io::ErrorKind::WouldBlock, "gameplay ingress full/closed"))
-    }
     pub fn sync_deadline(&self) -> io::Result<()> {
         self.sender
             .try_send(Command::SyncDeadline {
@@ -240,12 +305,59 @@ impl Lease {
             })
             .map_err(|_| io::Error::new(io::ErrorKind::WouldBlock, "gameplay ingress full/closed"))
     }
+    pub fn control_world_self(&self, op: WorldOp) -> io::Result<()> {
+        self.sender
+            .try_send(Command::ControlWorld {
+                instance: self.instance,
+                op,
+            })
+            .map_err(|_| io::Error::new(io::ErrorKind::WouldBlock, "gameplay ingress full/closed"))
+    }
+    pub fn control_player_self(&self, op: PlayerOp) -> io::Result<()> {
+        self.sender
+            .try_send(Command::ControlPlayer {
+                entity: self.entity,
+                instance: self.instance,
+                op,
+            })
+            .map_err(|_| io::Error::new(io::ErrorKind::WouldBlock, "gameplay ingress full/closed"))
+    }
 }
 impl Hub {
+    pub fn control_world(&self, instance: WorldId, op: WorldOp) -> io::Result<()> {
+        self.sender
+            .try_send(Command::ControlWorld { instance, op })
+            .map_err(|_| io::Error::new(io::ErrorKind::WouldBlock, "gameplay ingress full/closed"))
+    }
+    pub fn control_player(&self, entity: i32, instance: WorldId, op: PlayerOp) -> io::Result<()> {
+        self.sender
+            .try_send(Command::ControlPlayer {
+                entity,
+                instance,
+                op,
+            })
+            .map_err(|_| io::Error::new(io::ErrorKind::WouldBlock, "gameplay ingress full/closed"))
+    }
+    #[cfg(test)]
     pub fn start(metrics: Arc<Metrics>) -> Self {
         let (sender, receiver) = mpsc::channel(COMMAND_CAPACITY);
         let mut directory = Directory::new(Arc::clone(&metrics));
         directory.sender = Some(sender.clone());
+        Self {
+            sender,
+            serial: AtomicU64::new(1),
+            task: Mutex::new(Some(tokio::spawn(directory.run(receiver)))),
+        }
+    }
+    pub fn start_with_clock(
+        metrics: Arc<Metrics>,
+        clock_world: WorldId,
+        world_clock: crate::SharedWorldClock,
+    ) -> Self {
+        let (sender, receiver) = mpsc::channel(COMMAND_CAPACITY);
+        let mut directory = Directory::new(Arc::clone(&metrics));
+        directory.sender = Some(sender.clone());
+        directory.default_clock = Some((clock_world, world_clock));
         Self {
             sender,
             serial: AtomicU64::new(1),
@@ -338,7 +450,17 @@ struct InstanceDir {
     fanout_at: Instant,
     drops: items::Drops,
     sim: entities::SimEntities,
+    fluids: fluids::FluidSim,
+    pub(super) mobs: mobs::MobStore,
+    ui: ui::UiState,
     day_time: i64,
+    time_rate: f32,
+    time_paused: bool,
+    time_anchor: Instant,
+    game_time: i64,
+    time_sync_ticks: u8,
+    clock_id: i32,
+    shared_clock: Option<crate::SharedWorldClock>,
     item_packets: HashMap<i32, Vec<Vec<u8>>>,
     item_dirty: HashSet<i32>,
     item_equipment: HashSet<i32>,
@@ -361,6 +483,7 @@ struct Directory {
     reliable_bytes: Arc<std::sync::atomic::AtomicUsize>,
     item_due: std::collections::BTreeSet<(Instant, WorldId)>,
     item_scheduled: HashMap<WorldId, Instant>,
+    default_clock: Option<(WorldId, crate::SharedWorldClock)>,
     metrics: Arc<Metrics>,
 }
 impl Directory {
@@ -374,6 +497,7 @@ impl Directory {
             reliable_bytes: Arc::default(),
             item_due: Default::default(),
             item_scheduled: HashMap::new(),
+            default_clock: None,
             metrics,
         }
     }
@@ -386,7 +510,25 @@ impl Directory {
                     let now=Instant::now();
                     if let Some((_,world))=self.item_due.pop_first(){
                         self.item_scheduled.remove(&world);
-                        if let Some(index)=self.instances.get_mut(&world){index.critical_batch.replace(Some(HashMap::new()));index.process_block_deadlines(now);if now>=index.item_next{index.item_tick(now);index.sim_tick(now);index.item_next=now+std::time::Duration::from_millis(50);}index.flush_critical_batch();index.flush_items(world);}
+                        if let Some(index)=self.instances.get_mut(&world){
+                            index.critical_batch.replace(Some(HashMap::new()));
+                            index.process_block_deadlines(now);
+                            if let Some(ctx) = index.world_ctx() {
+                                index.sim_tick_fluids(&ctx, now);
+                            }
+                            if now>=index.item_next{
+                                index.item_tick(now);
+                                index.sim_tick(now);
+                                if let Some(ctx) = index.world_ctx() {
+                                    index.sim_tick_mobs(&ctx, now);
+                                }
+                                index.sim_tick_hazards(now);
+                                index.tick_world_time(now);
+                                index.item_next=now+std::time::Duration::from_millis(50);
+                            }
+                            index.flush_critical_batch();
+                            index.flush_items(world);
+                        }
                         self.prune_empty(world);
                         self.schedule_items(world);
                     }
@@ -425,12 +567,14 @@ impl Directory {
                 // or pickup ticks are needed while the instance is empty.
                 return i.drops.next_expiry();
             }
-            let items = (!i.drops.entities.is_empty() || !i.sim.is_empty()).then_some(i.item_next);
+            let items = (!i.drops.entities.is_empty()
+                || !i.sim.is_empty()
+                || !i.mobs.is_empty()
+                || i.has_active_hazards())
+            .then_some(i.item_next);
+            let fluid = i.fluids.next_due();
             let block = i.block_deadlines.first().map(|e| e.0);
-            match (items, block) {
-                (Some(a), Some(b)) => Some(a.min(b)),
-                (a, b) => a.or(b),
-            }
+            [items, fluid, block].into_iter().flatten().min()
         });
         let old = self.item_scheduled.get(&world).copied();
         if old == desired {
@@ -444,12 +588,36 @@ impl Directory {
             self.item_scheduled.insert(world, due);
         }
     }
+    fn ensure_instance(&mut self, instance: WorldId) -> &mut InstanceDir {
+        let default_clock = self.default_clock.clone();
+        match self.instances.entry(instance) {
+            std::collections::hash_map::Entry::Occupied(o) => o.into_mut(),
+            std::collections::hash_map::Entry::Vacant(v) => {
+                let mut index = InstanceDir::new(Arc::clone(&self.metrics));
+                index.item_count = Arc::clone(&self.item_count);
+                index.reliable_bytes = Arc::clone(&self.reliable_bytes);
+                index.sender = self.sender.clone();
+                if let Some((target_id, clock)) = default_clock
+                    && instance == target_id
+                {
+                    let (day_time, paused, _) = *clock.lock().unwrap();
+                    index.day_time = day_time;
+                    index.time_paused = paused;
+                    index.shared_clock = Some(clock);
+                }
+                v.insert(index)
+            }
+        }
+    }
     fn prune_empty(&mut self, world: WorldId) {
-        if self
-            .instances
-            .get(&world)
-            .is_some_and(|i| i.members.is_empty() && !i.drops.keeps_instance())
-        {
+        if self.instances.get(&world).is_some_and(|i| {
+            i.members.is_empty()
+                && !i.drops.keeps_instance()
+                && i.ui.is_empty()
+                && i.mobs.is_empty()
+                && i.day_time == 6000
+                && !i.time_paused
+        }) {
             self.instances.remove(&world);
             if let Some(due) = self.item_scheduled.remove(&world) {
                 self.item_due.remove(&(due, world));
@@ -464,7 +632,8 @@ impl Directory {
             | Command::Action { instance, .. }
             | Command::BlockComplete { instance, .. }
             | Command::SurvivalDamage { instance, .. }
-            | Command::SetTime { instance, .. }
+            | Command::ControlWorld { instance, .. }
+            | Command::ControlPlayer { instance, .. }
             | Command::SyncDeadline { instance, .. } => Some(*instance),
             Command::Leave(instance, ..) => Some(*instance),
             Command::Stop => None,
@@ -483,16 +652,7 @@ impl Directory {
                     let _ = reply.send(Err(invalid("global replica capacity")));
                     return true;
                 }
-                let index = match self.instances.entry(instance) {
-                    std::collections::hash_map::Entry::Occupied(o) => o.into_mut(),
-                    std::collections::hash_map::Entry::Vacant(v) => {
-                        let mut index = InstanceDir::new(Arc::clone(&self.metrics));
-                        index.item_count = Arc::clone(&self.item_count);
-                        index.reliable_bytes = Arc::clone(&self.reliable_bytes);
-                        index.sender = self.sender.clone();
-                        v.insert(index)
-                    }
-                };
+                let index = self.ensure_instance(instance);
                 let _ = reply.send(index.join_with_game(entity, token, profile, pending, game));
             }
             Command::Update {
@@ -551,13 +711,13 @@ impl Directory {
                 token,
                 game,
                 ok,
-                outcome,
+                mut outcome,
             } => {
-                if items::complete_inventory(&game, ok, &outcome)
+                if items::complete_inventory(&game, ok, &mut outcome)
                     && let Some(index) = self.instances.get_mut(&instance)
                 {
                     let attached = index.members.get(&entity).is_some_and(|m| m.token == token);
-                    if attached || outcome.furnace.is_some() {
+                    if attached || outcome.furnace.is_some() || outcome.bucket.is_some() {
                         index.critical_batch.replace(Some(HashMap::new()));
                         index.block_committed(attached.then_some(entity), ok, outcome);
                         if attached {
@@ -583,14 +743,21 @@ impl Directory {
                     index.flush_critical_batch();
                 }
             }
-            Command::SetTime {
+            Command::ControlWorld { instance, op } => {
+                let index = self.ensure_instance(instance);
+                index.critical_batch.replace(Some(HashMap::new()));
+                index.handle_world_op(op);
+                index.flush_critical_batch();
+                self.prune_empty(instance);
+            }
+            Command::ControlPlayer {
+                entity,
                 instance,
-                clock_id,
-                ticks,
+                op,
             } => {
                 if let Some(index) = self.instances.get_mut(&instance) {
                     index.critical_batch.replace(Some(HashMap::new()));
-                    index.set_world_time(clock_id, ticks);
+                    index.handle_player_op(entity, op);
                     index.flush_critical_batch();
                 }
             }
@@ -658,7 +825,17 @@ impl InstanceDir {
             subscribers: HashMap::new(),
             drops: items::Drops::default(),
             sim: entities::SimEntities::default(),
+            fluids: fluids::FluidSim::default(),
+            mobs: mobs::MobStore::default(),
+            ui: ui::UiState::default(),
             day_time: 6000,
+            time_rate: 0.0,
+            time_paused: false,
+            time_anchor: Instant::now(),
+            game_time: 0,
+            time_sync_ticks: 0,
+            clock_id: 0,
+            shared_clock: None,
             item_packets: HashMap::new(),
             item_dirty: HashSet::new(),
             item_equipment: HashSet::new(),
@@ -715,6 +892,7 @@ impl InstanceDir {
         } else {
             (None, None)
         };
+        let resume_fluids = self.members.is_empty();
         self.members.insert(
             entity,
             Member {
@@ -738,29 +916,49 @@ impl InstanceDir {
                 critical,
             },
         );
+        if resume_fluids && let Some(ctx) = self.world_ctx() {
+            self.fluids.resume(&ctx.terrain, Instant::now());
+        }
         self.metrics.active_replicas.fetch_add(1, Relaxed);
-        if self.day_time != 6000
-            && let Some(clock_id) = self
-                .members
-                .get(&entity)
-                .and_then(|m| m.game.as_ref())
-                .map(|g| g.lock().unwrap().clock_id)
+        if let Some((clock_id, survival)) = self
+            .members
+            .get(&entity)
+            .and_then(|m| m.game.as_ref())
+            .map(|g| {
+                let g = g.lock().unwrap();
+                (g.clock_id, g.survival)
+            })
         {
-            self.critical(
-                entity,
-                gameplay::Delivery::packets(
-                    None,
-                    vec![smolmc_protocol_777::play::set_time(
-                        clock_id,
-                        self.day_time,
-                        0.0,
-                    )],
-                ),
-            );
+            self.clock_id = clock_id;
+            if survival && self.time_rate == 0.0 && !self.time_paused {
+                self.time_rate = 1.0;
+                self.time_anchor = Instant::now();
+            }
+            if self.day_time != 6000 || self.time_rate != 0.0 {
+                let now = Instant::now();
+                let ticks = self.current_day_time(now);
+                self.critical(
+                    entity,
+                    gameplay::Delivery::packets(
+                        None,
+                        vec![smolmc_protocol_777::play::set_time_full(
+                            self.current_game_time(now),
+                            clock_id,
+                            ticks,
+                            0.0,
+                            self.time_rate,
+                        )],
+                    ),
+                );
+            }
         }
         self.index_add(entity, initial);
         self.reconcile(entity);
         self.reconcile_target(entity);
+        let ui_pkts = self.ui.sync_to_joiner();
+        if !ui_pkts.is_empty() {
+            self.critical(entity, gameplay::Delivery::packets(None, ui_pkts));
+        }
         Ok(Inbox {
             roster: roster_rx,
             chat: chat_rx,
@@ -845,6 +1043,9 @@ impl InstanceDir {
         }
         for viewer in &self.members[&id].viewers {
             self.members[viewer].wake.notify_one();
+        }
+        if next.ready && (old.state.position != next.state.position || !old.ready) {
+            self.sim_player_fluid_contact(id, next.state);
         }
         self.metrics.replica_updates.fetch_add(1, Relaxed);
     }
@@ -976,6 +1177,7 @@ impl InstanceDir {
         self.item_equipment.remove(&id);
         self.item_refill.remove(&id);
         self.sim.remove_viewer(id);
+        self.mobs.remove_viewer(id);
         if let Some(at) = self.block_keys.remove(&id) {
             self.block_deadlines.remove(&(at, id));
         }
@@ -1193,7 +1395,19 @@ impl View {
                         .await?;
                 }
                 if old.crouching != r.state.crouching || old.sprinting != r.state.sprinting {
-                    self.packet(output, presence::pose(id, r.state)).await?;
+                    let flags = peer
+                        .game
+                        .as_ref()
+                        .map_or(0, |g| g.lock().unwrap().shared_flags());
+                    self.packet(
+                        output,
+                        presence::pose_with_flags(
+                            id,
+                            r.state,
+                            (flags & !10) | presence::pose_flags(r.state),
+                        ),
+                    )
+                    .await?;
                 }
                 #[cfg(test)]
                 {
@@ -1212,7 +1426,17 @@ impl View {
                 output
                     .send(&presence::spawn(id, &peer.uuid, r.state))
                     .await?;
-                output.send(&presence::pose(id, r.state)).await?;
+                let flags = peer
+                    .game
+                    .as_ref()
+                    .map_or(0, |g| g.lock().unwrap().shared_flags());
+                output
+                    .send(&presence::pose_with_flags(
+                        id,
+                        r.state,
+                        (flags & !10) | presence::pose_flags(r.state),
+                    ))
+                    .await?;
                 if let Some(game) = &peer.game {
                     let (equipment, health) = {
                         let g = game.lock().unwrap();

@@ -19,6 +19,8 @@ static NEXT_SIM: AtomicI32 = AtomicI32::new(1_500_000_000);
 const MAX_ARROWS: usize = 64;
 const MAX_FALLING: usize = 64;
 const MAX_TNT: usize = 32;
+const MAX_THROWABLES: usize = 64;
+const MAX_BOBBERS: usize = 32;
 const MAX_GRAVITY_QUEUE: usize = 256;
 
 fn alloc_sim_id() -> Option<i32> {
@@ -50,12 +52,63 @@ pub(super) struct SimEntities {
     pub arrows: HashMap<i32, Arrow>,
     pub falling: HashMap<i32, FallingBlock>,
     pub tnts: HashMap<i32, PrimedTnt>,
+    pub throwables: HashMap<i32, Throwable>,
+    pub bobbers: HashMap<i32, FishingBobber>,
     pub pending_gravity: VecDeque<[i32; 3]>,
     pub detaching: HashSet<[i32; 3]>,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum ThrowableKind {
+    EnderPearl,
+    Snowball,
+    Egg,
+    SplashPotion(u8),
+    FireCharge,
+}
+
+impl ThrowableKind {
+    fn entity_type(self) -> i32 {
+        match self {
+            Self::EnderPearl => pvp::ENTITY_ENDER_PEARL,
+            Self::Snowball => pvp::ENTITY_SNOWBALL,
+            Self::Egg => pvp::ENTITY_EGG,
+            Self::SplashPotion(_) => pvp::ENTITY_SPLASH_POTION,
+            Self::FireCharge => pvp::ENTITY_SMALL_FIREBALL,
+        }
+    }
+    fn item(self) -> Option<Item> {
+        match self {
+            Self::EnderPearl => Some(Item::EnderPearl),
+            Self::Snowball => Some(Item::Snowball),
+            Self::Egg => Some(Item::Egg),
+            Self::SplashPotion(_) => Some(Item::SplashPotion),
+            Self::FireCharge => None,
+        }
+    }
+}
+
+pub(super) struct Throwable {
+    owner: i32,
+    kind: ThrowableKind,
+    position: [f64; 3],
+    velocity: [f64; 3],
+    despawn_at: Instant,
+    viewers: HashSet<i32>,
+}
+
+pub(super) struct FishingBobber {
+    caster: i32,
+    hooked: Option<i32>,
+    position: [f64; 3],
+    velocity: [f64; 3],
+    expires_at: Instant,
+    viewers: HashSet<i32>,
+}
+
 pub(super) struct Arrow {
     shooter: i32,
+    pickup_allowed: bool,
     position: [f64; 3],
     velocity: [f64; 3],
     damage: f32,
@@ -83,12 +136,12 @@ pub(super) struct PrimedTnt {
     viewers: HashSet<i32>,
 }
 
-struct WorldCtx {
-    terrain: TerrainSnapshot,
-    blocks: gameplay::BlockOwner,
-    item_config: gameplay::ItemConfig,
-    chests: Option<Arc<crate::storage::Chests>>,
-    furnaces: Option<Arc<crate::furnace::Furnaces>>,
+pub(super) struct WorldCtx {
+    pub(super) terrain: TerrainSnapshot,
+    pub(super) blocks: gameplay::BlockOwner,
+    pub(super) item_config: gameplay::ItemConfig,
+    pub(super) chests: Option<Arc<crate::storage::Chests>>,
+    pub(super) furnaces: Option<Arc<crate::furnace::Furnaces>>,
 }
 
 impl SimEntities {
@@ -96,6 +149,8 @@ impl SimEntities {
         self.arrows.is_empty()
             && self.falling.is_empty()
             && self.tnts.is_empty()
+            && self.throwables.is_empty()
+            && self.bobbers.is_empty()
             && self.pending_gravity.is_empty()
             && self.detaching.is_empty()
     }
@@ -116,11 +171,17 @@ impl SimEntities {
         for e in self.tnts.values_mut() {
             e.viewers.remove(&viewer);
         }
+        for e in self.throwables.values_mut() {
+            e.viewers.remove(&viewer);
+        }
+        for e in self.bobbers.values_mut() {
+            e.viewers.remove(&viewer);
+        }
     }
 }
 
 impl InstanceDir {
-    fn world_ctx(&self) -> Option<WorldCtx> {
+    pub(super) fn world_ctx(&self) -> Option<WorldCtx> {
         let game = self.members.values().find_map(|m| m.game.as_ref())?;
         let mut g = game.lock().unwrap();
         g.refresh_terrain();
@@ -191,7 +252,7 @@ impl InstanceDir {
         }
     }
 
-    fn sim_sound_near(&self, center: [f64; 3], name: &'static str, volume: f32) {
+    pub(super) fn sim_sound_near(&self, center: [f64; 3], name: &str, volume: f32) {
         let mut seed = [0u8; 8];
         let _ = openssl::rand::rand_bytes(&mut seed);
         let block = [
@@ -204,6 +265,19 @@ impl InstanceDir {
         } else {
             pvp::block_sound(name, block, i64::from_be_bytes(seed), volume)
         };
+        self.sim_send_sound(center, pkt);
+    }
+
+    pub(super) fn sim_mob_sound(&self, center: [f64; 3], name: &str, hostile: bool, pitch: f32) {
+        let mut seed = [0u8; 8];
+        let _ = openssl::rand::rand_bytes(&mut seed);
+        self.sim_send_sound(
+            center,
+            pvp::mob_sound(name, center, i64::from_be_bytes(seed), hostile, pitch),
+        );
+    }
+
+    fn sim_send_sound(&self, center: [f64; 3], pkt: Vec<u8>) {
         let packets: Arc<[Vec<u8>]> = Arc::from([pkt]);
         let at = Instant::now();
         for (&viewer, member) in &self.members {
@@ -255,6 +329,7 @@ impl InstanceDir {
             id,
             Arrow {
                 shooter,
+                pickup_allowed: self.members.contains_key(&shooter),
                 position,
                 velocity,
                 damage,
@@ -315,7 +390,472 @@ impl InstanceDir {
         self.sim_tick_falling(&ctx);
         self.sim_process_gravity(&ctx);
         self.sim_tick_arrows(&ctx, now);
+        self.sim_tick_throwables(&ctx, now);
+        self.sim_tick_bobbers(&ctx, now);
         self.sim_tick_tnts(&ctx, now);
+    }
+
+    pub(super) fn sim_spawn_throwable(
+        &mut self,
+        owner: i32,
+        kind: ThrowableKind,
+        position: [f64; 3],
+        velocity: [f64; 3],
+        now: Instant,
+    ) -> bool {
+        if self.sim.throwables.len() >= MAX_THROWABLES {
+            return false;
+        }
+        let Some(id) = alloc_sim_id() else {
+            return false;
+        };
+        let (pitch, yaw) = dir_angles(velocity);
+        let mut spawn = vec![pvp::spawn_entity(
+            id,
+            kind.entity_type(),
+            position,
+            velocity,
+            pitch,
+            yaw,
+            owner,
+        )];
+        if let Some(item) = kind.item() {
+            spawn.push(pvp::throwable_item_meta(id, item));
+        }
+        let mut viewers = HashSet::new();
+        self.sim_sync_viewers(id, position, &mut viewers, &spawn, &[]);
+        self.sim.throwables.insert(
+            id,
+            Throwable {
+                owner,
+                kind,
+                position,
+                velocity,
+                despawn_at: now + Duration::from_secs(30),
+                viewers,
+            },
+        );
+        true
+    }
+
+    /// Casts a bobber if none active for `caster`, otherwise reels it in (returns `true` if hooked entity pulled).
+    pub(super) fn sim_toggle_bobber(
+        &mut self,
+        caster: i32,
+        position: [f64; 3],
+        velocity: [f64; 3],
+        now: Instant,
+    ) -> bool {
+        let existing_id = self
+            .sim
+            .bobbers
+            .iter()
+            .find_map(|(&id, b)| (b.caster == caster).then_some(id));
+        if let Some(bid) = existing_id
+            && let Some(b) = self.sim.bobbers.remove(&bid)
+        {
+            self.sim_despawn(bid, b.viewers);
+            self.sim_sound_near(position, "minecraft:entity.fishing_bobber.retrieve", 1.0);
+            if let Some(target) = b.hooked
+                && let Some(member) = self.members.get(&target)
+            {
+                let tpose = member.pending.lock().unwrap().latest;
+                if tpose.ready {
+                    let tp = tpose.state.position;
+                    let dx = position[0] - tp[0];
+                    let dy = position[1] - tp[1];
+                    let dz = position[2] - tp[2];
+                    let dist = (dx * dx + dy * dy + dz * dz).sqrt().max(0.01);
+                    let kb = [
+                        dx / dist * 1.1,
+                        (dy / dist * 0.5 + 0.35).min(1.0),
+                        dz / dist * 1.1,
+                    ];
+                    self.critical(
+                        target,
+                        gameplay::Delivery::packets(
+                            None,
+                            vec![pvp::velocity(target, gameplay::classic_velocity(kb))],
+                        ),
+                    );
+                }
+                return true;
+            }
+            return false;
+        }
+        if self.sim.bobbers.len() >= MAX_BOBBERS {
+            return false;
+        }
+        let Some(id) = alloc_sim_id() else {
+            return false;
+        };
+        let (pitch, yaw) = dir_angles(velocity);
+        let spawn = vec![pvp::spawn_entity(
+            id,
+            pvp::ENTITY_FISHING_BOBBER,
+            position,
+            velocity,
+            pitch,
+            yaw,
+            caster,
+        )];
+        let mut viewers = HashSet::new();
+        self.sim_sync_viewers(id, position, &mut viewers, &spawn, &[]);
+        self.sim.bobbers.insert(
+            id,
+            FishingBobber {
+                caster,
+                hooked: None,
+                position,
+                velocity,
+                expires_at: now + Duration::from_secs(60),
+                viewers,
+            },
+        );
+        self.sim_sound_near(position, "minecraft:entity.fishing_bobber.throw", 1.0);
+        false
+    }
+
+    fn sim_tick_throwables(&mut self, ctx: &WorldCtx, now: Instant) {
+        let ids: Vec<i32> = self.sim.throwables.keys().copied().collect();
+        for id in ids {
+            let Some(mut t) = self.sim.throwables.remove(&id) else {
+                continue;
+            };
+            if now >= t.despawn_at || t.position[1] < -128.0 {
+                self.sim_despawn(id, t.viewers);
+                continue;
+            }
+            let mut hit: Option<([f64; 3], [i32; 3], Option<i32>)> = None;
+            let mut prev_pos = t.position;
+            let mut prev_air = [
+                t.position[0].floor() as i32,
+                t.position[1].floor() as i32,
+                t.position[2].floor() as i32,
+            ];
+            for step in 1..=4 {
+                let frac = f64::from(step) / 4.0;
+                let probe = [
+                    t.position[0] + t.velocity[0] * frac,
+                    t.position[1] + t.velocity[1] * frac,
+                    t.position[2] + t.velocity[2] * frac,
+                ];
+                if let Some(target) = self
+                    .sim_find_arrow_target(t.owner, probe)
+                    .or_else(|| self.sim_find_mob_target(t.owner, probe))
+                {
+                    hit = Some((probe, prev_air, Some(target)));
+                    break;
+                }
+                let bp = [
+                    probe[0].floor() as i32,
+                    probe[1].floor() as i32,
+                    probe[2].floor() as i32,
+                ];
+                let mat = ctx.terrain.block(bp);
+                let rel = [
+                    probe[0] - bp[0] as f64,
+                    probe[1] - bp[1] as f64,
+                    probe[2] - bp[2] as f64,
+                ];
+                let inside = mat.info().boxes.iter().any(|b| {
+                    rel[0] >= b[0]
+                        && rel[0] <= b[3]
+                        && rel[1] >= b[1]
+                        && rel[1] <= b[4]
+                        && rel[2] >= b[2]
+                        && rel[2] <= b[5]
+                });
+                if inside {
+                    hit = Some((prev_pos, prev_air, None));
+                    break;
+                }
+                prev_pos = probe;
+                if ctx.terrain.base.bounds.contains(bp) && mat.info().replaceable {
+                    prev_air = bp;
+                }
+            }
+            if let Some((impact, air_cell, target_player)) = hit {
+                match t.kind {
+                    ThrowableKind::EnderPearl => {
+                        let land = [
+                            impact[0],
+                            impact[1].max(f64::from(ctx.terrain.base.bounds.min[1]) + 1.0),
+                            impact[2],
+                        ];
+                        if let Some(member) = self.members.get(&t.owner) {
+                            let dmg_type = member
+                                .game
+                                .as_ref()
+                                .map_or(0, |g| g.lock().unwrap().damage_types.fall);
+                            self.critical(t.owner, gameplay::Delivery::Teleport(land));
+                            self.sim_sound_near(land, "minecraft:entity.player.teleport", 1.0);
+                            self.apply_survival_damage(t.owner, 5.0, dmg_type, false);
+                        }
+                    }
+                    ThrowableKind::Snowball | ThrowableKind::Egg => {
+                        if let Some(target) = target_player {
+                            let horiz = (t.velocity[0].powi(2) + t.velocity[2].powi(2))
+                                .sqrt()
+                                .max(0.01);
+                            let kb = [
+                                t.velocity[0] / horiz * 0.4,
+                                0.32,
+                                t.velocity[2] / horiz * 0.4,
+                            ];
+                            if self.mobs.entities.contains_key(&target) {
+                                self.mob_hurt(target, 0.01, kb, now);
+                            } else {
+                                let thrown_type = self
+                                    .members
+                                    .get(&target)
+                                    .and_then(|m| m.game.as_ref())
+                                    .map_or(0, |g| g.lock().unwrap().damage_types.thrown);
+                                self.broadcast_critical(
+                                    target,
+                                    vec![
+                                        pvp::damage(target, t.owner, thrown_type),
+                                        pvp::hurt(target, 0.),
+                                    ],
+                                    true,
+                                );
+                                self.critical(
+                                    target,
+                                    gameplay::Delivery::packets(
+                                        None,
+                                        vec![pvp::velocity(target, gameplay::classic_velocity(kb))],
+                                    ),
+                                );
+                            }
+                        }
+                    }
+                    ThrowableKind::SplashPotion(kind) => {
+                        self.sim_sound_near(impact, "minecraft:entity.splash_potion.break", 1.0);
+                        let specs = crate::effects::potion_effects(kind);
+                        let candidates: Vec<i32> = self.members.keys().copied().collect();
+                        for pid in candidates {
+                            let pose = self.members[&pid].pending.lock().unwrap().latest;
+                            if !pose.ready {
+                                continue;
+                            }
+                            let p = pose.state.position;
+                            let dist_sq = (p[0] - impact[0]).powi(2)
+                                + (p[1] + 0.9 - impact[1]).powi(2)
+                                + (p[2] - impact[2]).powi(2);
+                            if dist_sq <= 16.0 {
+                                for spec in specs {
+                                    self.apply_effect(
+                                        pid,
+                                        spec.kind,
+                                        spec.amplifier,
+                                        spec.duration_ticks,
+                                        now,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    ThrowableKind::FireCharge => {
+                        let mut placed_fire = 0;
+                        if ctx.terrain.base.bounds.contains(air_cell)
+                            && ctx.terrain.block(air_cell).info().replaceable
+                            && ctx
+                                .blocks
+                                .worlds
+                                .try_system_edit(
+                                    ctx.blocks.handle,
+                                    vec![(air_cell, Material::Fire)],
+                                )
+                                .is_ok()
+                        {
+                            placed_fire = 1;
+                        }
+                        let candidates: Vec<i32> = self.members.keys().copied().collect();
+                        for pid in candidates {
+                            let pose = self.members[&pid].pending.lock().unwrap().latest;
+                            if !pose.ready {
+                                continue;
+                            }
+                            let p = pose.state.position;
+                            let dx = p[0] - impact[0];
+                            let dy = (p[1] + 0.9) - impact[1];
+                            let dz = p[2] - impact[2];
+                            let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+                            if dist <= 32.0 {
+                                let kb = if dist <= 2.5 && dist > 1e-6 {
+                                    let exposure = 1.0 - dist / 2.5;
+                                    let kb = [
+                                        dx / dist * exposure * 0.9,
+                                        (dy / dist * exposure * 0.5 + 0.35).min(0.9),
+                                        dz / dist * exposure * 0.9,
+                                    ];
+                                    let dtype = self
+                                        .members
+                                        .get(&pid)
+                                        .and_then(|m| m.game.as_ref())
+                                        .map_or(0, |g| g.lock().unwrap().damage_types.in_fire);
+                                    self.apply_survival_damage(
+                                        pid,
+                                        (exposure * 4.0) as f32,
+                                        dtype,
+                                        true,
+                                    );
+                                    Some(kb)
+                                } else {
+                                    None
+                                };
+                                self.critical(
+                                    pid,
+                                    gameplay::Delivery::packets(
+                                        None,
+                                        vec![pvp::explode(impact, 2.0, placed_fire, kb)],
+                                    ),
+                                );
+                            }
+                        }
+                    }
+                }
+                self.sim_despawn(id, t.viewers);
+                continue;
+            }
+            for i in 0..3 {
+                t.position[i] += t.velocity[i];
+                if !matches!(t.kind, ThrowableKind::FireCharge) {
+                    t.velocity[i] *= 0.99;
+                }
+            }
+            if !matches!(t.kind, ThrowableKind::FireCharge) {
+                t.velocity[1] -= 0.03;
+            }
+            let (pitch, yaw) = dir_angles(t.velocity);
+            let mut spawn = vec![pvp::spawn_entity(
+                id,
+                t.kind.entity_type(),
+                t.position,
+                t.velocity,
+                pitch,
+                yaw,
+                t.owner,
+            )];
+            if let Some(item) = t.kind.item() {
+                spawn.push(pvp::throwable_item_meta(id, item));
+            }
+            let snap = EntitySnapshot {
+                position: t.position,
+                rotation: [0.; 2],
+                on_ground: false,
+                crouching: false,
+                sprinting: false,
+            };
+            let update = vec![presence::position(id, snap), pvp::velocity(id, t.velocity)];
+            self.sim_sync_viewers(id, t.position, &mut t.viewers, &spawn, &update);
+            self.sim.throwables.insert(id, t);
+        }
+    }
+
+    fn sim_tick_bobbers(&mut self, ctx: &WorldCtx, now: Instant) {
+        let ids: Vec<i32> = self.sim.bobbers.keys().copied().collect();
+        for id in ids {
+            let Some(mut b) = self.sim.bobbers.remove(&id) else {
+                continue;
+            };
+            let Some(caster_member) = self.members.get(&b.caster) else {
+                self.sim_despawn(id, b.viewers);
+                continue;
+            };
+            let cpose = caster_member.pending.lock().unwrap().latest;
+            let held_rod = caster_member.game.as_ref().is_some_and(|g| {
+                let g = g.lock().unwrap();
+                !g.dead
+                    && (g.inventory.main().id() == Item::FishingRod.id()
+                        || g.inventory.off().id() == Item::FishingRod.id())
+            });
+            if now >= b.expires_at || !held_rod || !cpose.ready {
+                self.sim_despawn(id, b.viewers);
+                continue;
+            }
+            let cp = cpose.state.position;
+            let dist_sq = (cp[0] - b.position[0]).powi(2)
+                + (cp[1] - b.position[1]).powi(2)
+                + (cp[2] - b.position[2]).powi(2);
+            if dist_sq > 32.0 * 32.0 {
+                self.sim_despawn(id, b.viewers);
+                continue;
+            }
+            let mut hook_meta = None;
+            if let Some(target) = b.hooked {
+                if let Some(tpose) = self
+                    .members
+                    .get(&target)
+                    .map(|m| m.pending.lock().unwrap().latest)
+                    .filter(|p| p.ready)
+                {
+                    b.position = [
+                        tpose.state.position[0],
+                        tpose.state.position[1] + 0.9,
+                        tpose.state.position[2],
+                    ];
+                    b.velocity = [0.; 3];
+                } else {
+                    b.hooked = None;
+                    hook_meta = Some(pvp::fishing_hook_meta(id, 0));
+                }
+            } else {
+                let bp = [
+                    (b.position[0] + b.velocity[0]).floor() as i32,
+                    (b.position[1] + b.velocity[1]).floor() as i32,
+                    (b.position[2] + b.velocity[2]).floor() as i32,
+                ];
+                if let Some(target) = self.sim_find_arrow_target(b.caster, b.position) {
+                    b.hooked = Some(target);
+                    b.velocity = [0.; 3];
+                    hook_meta = Some(pvp::fishing_hook_meta(id, target + 1));
+                } else if ctx.terrain.block(bp).solid() {
+                    b.velocity = [0.; 3];
+                } else {
+                    for i in 0..3 {
+                        b.position[i] += b.velocity[i];
+                        b.velocity[i] *= 0.92;
+                    }
+                    let cur_cell = [
+                        b.position[0].floor() as i32,
+                        b.position[1].floor() as i32,
+                        b.position[2].floor() as i32,
+                    ];
+                    if ctx.terrain.block(cur_cell).is_water() {
+                        b.velocity[1] += 0.04;
+                    } else {
+                        b.velocity[1] -= 0.03;
+                    }
+                }
+            }
+            let (pitch, yaw) = dir_angles(b.velocity);
+            let mut spawn = vec![pvp::spawn_entity(
+                id,
+                pvp::ENTITY_FISHING_BOBBER,
+                b.position,
+                b.velocity,
+                pitch,
+                yaw,
+                b.caster,
+            )];
+            if let Some(target) = b.hooked {
+                spawn.push(pvp::fishing_hook_meta(id, target + 1));
+            }
+            let snap = EntitySnapshot {
+                position: b.position,
+                rotation: [0.; 2],
+                on_ground: false,
+                crouching: false,
+                sprinting: false,
+            };
+            let mut update = vec![presence::position(id, snap), pvp::velocity(id, b.velocity)];
+            if let Some(meta) = hook_meta {
+                update.push(meta);
+            }
+            self.sim_sync_viewers(id, b.position, &mut b.viewers, &spawn, &update);
+            self.sim.bobbers.insert(id, b);
+        }
     }
 
     fn sim_process_gravity(&mut self, ctx: &WorldCtx) {
@@ -550,7 +1090,9 @@ impl InstanceDir {
                     arrow.stuck = false;
                     arrow.velocity = [0., -0.05, 0.];
                 } else if now >= arrow.stuck_at + Duration::from_millis(500) {
-                    if let Some(picker) = self.sim_try_pickup_arrow(arrow.position) {
+                    if arrow.pickup_allowed
+                        && let Some(picker) = self.sim_try_pickup_arrow(arrow.position)
+                    {
                         let viewers = std::mem::take(&mut arrow.viewers);
                         for v in &viewers {
                             self.critical(
@@ -578,7 +1120,10 @@ impl InstanceDir {
                     arrow.position[1] + arrow.velocity[1] * frac,
                     arrow.position[2] + arrow.velocity[2] * frac,
                 ];
-                if let Some(target) = self.sim_find_arrow_target(arrow.shooter, probe) {
+                if let Some(target) = self
+                    .sim_find_arrow_target(arrow.shooter, probe)
+                    .or_else(|| self.sim_find_mob_target(arrow.shooter, probe))
+                {
                     hit_player = Some((target, probe));
                     break;
                 }
@@ -614,10 +1159,29 @@ impl InstanceDir {
                 let dmg = (spd * f64::from(arrow.damage) + if arrow.crit { 1.0 } else { 0.0 })
                     .max(1.0)
                     .ceil() as f32;
-                let blocked =
-                    self.apply_arrow_hit(arrow.shooter, target, probe, arrow.velocity, dmg, now);
-                if !blocked {
+                if self.mobs.entities.contains_key(&target) {
+                    let h = (arrow.velocity[0].powi(2) + arrow.velocity[2].powi(2))
+                        .sqrt()
+                        .max(0.01);
+                    let kb = [
+                        arrow.velocity[0] / h * 0.4,
+                        0.35,
+                        arrow.velocity[2] / h * 0.4,
+                    ];
+                    self.mob_hurt(target, dmg, kb, now);
                     self.sim_sound_near(probe, "minecraft:entity.arrow.hit", 1.0);
+                } else {
+                    let blocked = self.apply_arrow_hit(
+                        arrow.shooter,
+                        target,
+                        probe,
+                        arrow.velocity,
+                        dmg,
+                        now,
+                    );
+                    if !blocked {
+                        self.sim_sound_near(probe, "minecraft:entity.arrow.hit", 1.0);
+                    }
                 }
                 self.sim_despawn(id, arrow.viewers);
                 continue;
@@ -814,17 +1378,29 @@ impl InstanceDir {
     }
 
     fn sim_explode(&mut self, pos: [f64; 3], ctx: &WorldCtx, now: Instant) -> bool {
+        self.sim_explode_radius(pos, 4.0, ctx, now)
+    }
+
+    pub(super) fn sim_explode_radius(
+        &mut self,
+        pos: [f64; 3],
+        radius: f32,
+        ctx: &WorldCtx,
+        now: Instant,
+    ) -> bool {
         let center = [pos[0], pos[1] + 0.49, pos[2]];
         let cx = center[0].floor() as i32;
         let cy = center[1].floor() as i32;
         let cz = center[2].floor() as i32;
+        let r_i = radius.ceil() as i32;
+        let r_sq = (radius - 0.5).powi(2);
         let mut edits = Vec::new();
         let mut broken_mats = Vec::new();
         let mut chain_tnt = Vec::new();
-        for dx in -3..=3 {
-            for dy in -3..=3 {
-                for dz in -3..=3 {
-                    if dx * dx + dy * dy + dz * dz > 9 {
+        for dx in -r_i..=r_i {
+            for dy in -r_i..=r_i {
+                for dz in -r_i..=r_i {
+                    if ((dx * dx + dy * dy + dz * dz) as f32) > r_sq {
                         continue;
                     }
                     let bp = [cx + dx, cy + dy, cz + dz];
@@ -934,7 +1510,6 @@ impl InstanceDir {
                 );
             }
         }
-        self.sim_sound_near(center, "minecraft:entity.generic.explode", 4.0);
         let members: Vec<i32> = self.members.keys().copied().collect();
         for mid in members {
             let pose = self.members[&mid].pending.lock().unwrap().latest;
@@ -967,9 +1542,30 @@ impl InstanceDir {
                     mid,
                     gameplay::Delivery::packets(
                         None,
-                        vec![pvp::explode(center, 4.0, crater_count, kb)],
+                        vec![pvp::explode(center, radius, crater_count, kb)],
                     ),
                 );
+            }
+        }
+        let mob_ids: Vec<i32> = self.mobs.entities.keys().copied().collect();
+        for mob_id in mob_ids {
+            let Some(m) = self.mobs.entities.get(&mob_id) else {
+                continue;
+            };
+            let mp = m.position;
+            let dx = mp[0] - center[0];
+            let dy = (mp[1] + 0.8) - center[1];
+            let dz = mp[2] - center[2];
+            let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+            if dist <= f64::from(radius * 2.0) && dist > 1e-6 {
+                let exposure = 1.0 - dist / f64::from(radius * 2.0);
+                let dmg = (exposure * 14.0) as f32;
+                let kb = [
+                    dx / dist * exposure * 1.2,
+                    (dy / dist * exposure * 0.8 + 0.4).min(1.2),
+                    dz / dist * exposure * 1.2,
+                ];
+                self.mob_hurt(mob_id, dmg, kb, now);
             }
         }
         true

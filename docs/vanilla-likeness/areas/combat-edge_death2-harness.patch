@@ -1,0 +1,40 @@
+--- a/scripts/vanilla_likeness/reference_server.py	2026-12-07 23:13:42
++++ b/scripts/vanilla_likeness/reference_server.py	2026-12-07 23:13:42
+@@ -13,6 +13,8 @@
+                 (grass at y = 63, dirt 61-62, bedrock 60, air below), so harness
+                 scenarios written for `Spec::survival()` coordinates transfer.
+   vanilla-flat  minecraft:flat with the default preset layers.
++  smolmc-flat-hardcore  smolmc-flat with server.properties hardcore=true
++                (combat-edge_death2 harness request: hardcore respawn tests).
+ 
+ Common overrides, each needed for a harness client to behave like a test:
+   online-mode=false, enforce-secure-profile=false  (no Mojang session; the
+@@ -113,7 +115,9 @@
+         "level-name": "world",
+         "level-type": "minecraft:flat",
+     }
+-    if profile == "smolmc-flat":
++    if profile == "smolmc-flat-hardcore":
++        props["hardcore"] = "true"
++    if profile.startswith("smolmc-flat"):
+         props["generator-settings"] = json.dumps(SMOLMC_FLAT, separators=(",", ":"))
+     with open(os.path.join(work, "server.properties"), "w") as f:
+         for k, v in props.items():
+@@ -139,7 +143,7 @@
+         )
+         threading.Thread(target=self._pump, daemon=True).start()
+         self.wait_for("Done (", timeout)
+-        if self.profile == "smolmc-flat":
++        if self.profile.startswith("smolmc-flat"):
+             self.command("setworldspawn 0 64 0")
+         self.command("gamerule respawn_radius 0")
+         time.sleep(1)
+@@ -187,7 +191,7 @@
+     ap = argparse.ArgumentParser()
+     ap.add_argument("mode", choices=["smoke", "serve"])
+     ap.add_argument("--port", type=int, default=25599)
+-    ap.add_argument("--profile", default="smolmc-flat", choices=["smolmc-flat", "vanilla-flat"])
++    ap.add_argument("--profile", default="smolmc-flat", choices=["smolmc-flat", "vanilla-flat", "smolmc-flat-hardcore"])
+     a = ap.parse_args()
+     ref = Reference(a.port, a.profile)
+     ref.start()

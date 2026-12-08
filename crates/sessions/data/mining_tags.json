@@ -361,6 +361,7 @@
     39,
     41,
     42,
+    252,
     325,
     327,
     330,
@@ -722,5 +723,34 @@
     575,
     985,
     986
+  ],
+  "minecraft:fire": [
+    240
+  ],
+  "minecraft:fall_damage_resetting": [
+    266
+  ],
+  "minecraft:replaceable": [
+    0,
+    37,
+    38,
+    140,
+    141,
+    142,
+    143,
+    144,
+    240,
+    325,
+    615,
+    616,
+    884,
+    885,
+    1233
+  ],
+  "minecraft:crops": [
+    251
+  ],
+  "minecraft:saplings": [
+    26
   ]
 }

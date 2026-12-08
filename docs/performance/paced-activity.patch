@@ -1,0 +1,148 @@
+--- a/crates/sessions/src/m1d_probe.rs
++++ b/crates/sessions/src/m1d_probe.rs
+@@ -164,7 +164,7 @@
+         (self.service.metrics.snapshot(), self.network.snapshot())
+     }
+ }
+-static FULL_LOAD: std::sync::OnceLock<(usize, u64, tokio::sync::watch::Receiver<bool>)> =
++static FULL_LOAD: std::sync::OnceLock<(usize, u64, tokio::sync::watch::Receiver<bool>, u64)> =
+     std::sync::OnceLock::new();
+ 
+ #[derive(Default, Debug)]
+@@ -294,6 +294,38 @@
+         (data[i / 2] >> ((i % 2) * 4)) & 15
+     }
+ }
++struct SourcePorts {
++    next: std::sync::atomic::AtomicUsize,
++    stride: usize,
++}
++
++static SOURCE_PORTS: std::sync::OnceLock<SourcePorts> = std::sync::OnceLock::new();
++
++async fn connect_probe(address: std::net::SocketAddr) -> io::Result<TcpStream> {
++    let Some(ports) = SOURCE_PORTS.get() else { return TcpStream::connect(address).await; };
++    assert!(address.ip().is_loopback());
++    loop {
++        let port = ports.next.fetch_add(ports.stride, Relaxed);
++        if port >= 49_152 {
++            return Err(io::Error::new(io::ErrorKind::AddrNotAvailable, "probe source port range exhausted"));
++        }
++        let (socket, ip) = if address.is_ipv4() {
++            (tokio::net::TcpSocket::new_v4()?, std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST))
++        } else {
++            (tokio::net::TcpSocket::new_v6()?, std::net::IpAddr::V6(std::net::Ipv6Addr::LOCALHOST))
++        };
++        socket.set_reuseaddr(true)?;
++        match socket.bind(std::net::SocketAddr::new(ip, port as u16)) {
++            Ok(()) => match socket.connect(address).await {
++                Err(e) if matches!(e.kind(), io::ErrorKind::AddrInUse | io::ErrorKind::AddrNotAvailable) => continue,
++                outcome => return outcome,
++            },
++            Err(e) if e.kind() == io::ErrorKind::AddrInUse => continue,
++            Err(e) => return Err(e),
++        }
++    }
++}
++
+ struct Client {
+     observation: Arc<Mutex<Observation>>,
+     stop: oneshot::Sender<()>,
+@@ -314,7 +346,7 @@
+         moving: bool,
+     ) -> Self {
+         let budget = ByteBudget::new(1024 * 1024);
+-        let mut connection = Connection::new(TcpStream::connect(address).await.unwrap(), budget);
++        let mut connection = Connection::new(connect_probe(address).await.unwrap(), budget);
+         connection.inbound.receive_server_packets().unwrap();
+         connection.inbound.set_work_limit(8 * 1024 * 1024).unwrap();
+         connection.enable_encryption(&[7; 16]).unwrap();
+@@ -393,6 +425,7 @@
+     let mut activity_interval = tokio::time::interval(period);
+     let mut started_dig = None;
+     let mut next_dig = 0;
++    let mut next_swing = 0;
+     let mut sequence = 0;
+     loop {
+         let packet = tokio::select! {
+@@ -406,21 +439,23 @@
+                 return Ok(stats);
+             },
+             _=async { full.as_mut().unwrap().2.changed().await },if full.is_some() && !activity_active=>{
+-                let (_, hz, mark) = full.as_ref().unwrap();
++                let (_, hz, mark, spread) = full.as_ref().unwrap();
+                 activity_active = *mark.borrow();
+                 if activity_active {
+                     period = Duration::from_nanos(1_000_000_000 / hz);
+                     let entity = self_id.expect("joined client has an entity ID") as u64;
+                     let phase = entity.wrapping_mul(104729) % period.as_micros() as u64;
+                     activity_interval = tokio::time::interval_at(Instant::now() + Duration::from_micros(phase), period);
+-                    next_dig = 1 + entity % (hz * 2);
++                    next_dig = if *spread == 0 { 1 + entity % (hz * 2) }
++                        else { 1 + entity.wrapping_mul(104729) % (hz * spread) };
++                    next_swing = next_dig;
+                     activity_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                 }
+                 continue;
+             },
+             _=activity_interval.tick(),if activity_active && ready.is_none()=>{
+                 let entity = self_id.unwrap();
+-                let (worlds, hz, _) = full.as_ref().unwrap();
++                let (worlds, hz, _, spread) = full.as_ref().unwrap();
+                 let target = activity_target(entity, *worlds);
+                 activity_tick += 1;
+                 let jumping = activity_tick.is_multiple_of(4);
+@@ -437,7 +472,8 @@
+                 if activity_tick % 4 != 1 || activity_tick == 1 {
+                     packets.push(vec![0x2b, if jumping {16} else if crouching {32} else {0}]);
+                 }
+-                let swinging = (activity_tick + entity as u64).is_multiple_of(*hz);
++                let swinging = if *spread == 0 { (activity_tick + entity as u64).is_multiple_of(*hz) }
++                    else { activity_tick == next_swing };
+                 if swinging {
+                     packets.push(vec![0x2e]);
+                 }
+@@ -446,7 +482,7 @@
+                     if let Some(start) = started_dig {
+                         if activity_tick >= start + hz * 2 {
+                             started_dig = None;
+-                            next_dig = activity_tick + hz * 2;
++                            next_dig = if *spread == 0 { activity_tick + hz * 2 } else { u64::MAX };
+                             digging = Some(3);
+                         }
+                     } else if activity_tick >= next_dig {
+@@ -565,7 +601,7 @@
+                 ));
+                 let state = r.varint().unwrap();
+                 r.finish().unwrap();
+-                if let Some((worlds, _, _)) = &full
++                if let Some((worlds, _, _, _)) = &full
+                     && let Some(entity) = self_id
+                     && stats.activity.dig_starts > 0
+                     && state == Material::Air.state()
+@@ -1674,6 +1710,15 @@
+     } else {
+         let meta: serde_json::Value =
+             serde_json::from_str(&std::fs::read_to_string(&ready).unwrap()).unwrap();
++        if let Ok(value) = std::env::var("SMOLMC_PROBE_SOURCE_PORT_SHARD") {
++            let (index, stride) = value.split_once('/').unwrap();
++            let index: usize = index.parse().unwrap();
++            let stride: usize = stride.parse().unwrap();
++            assert!(index < stride && stride <= 16);
++            assert!(SOURCE_PORTS.set(SourcePorts {
++                next: std::sync::atomic::AtomicUsize::new(2048 + index), stride,
++            }).is_ok());
++        }
+         let address_index: usize = std::env::var("SMOLMC_PROBE_ADDRESS_INDEX")
+             .map_or(0, |value| value.parse().unwrap());
+         let address = meta["addresses"][address_index].as_str().unwrap().parse().unwrap();
+@@ -1687,7 +1732,8 @@
+             let worlds = std::env::var("SMOLMC_PROBE_WORLDS").unwrap().parse().unwrap();
+             let hz = std::env::var("SMOLMC_PROBE_FULL_HZ").unwrap().parse().unwrap();
+             let (start, receive) = tokio::sync::watch::channel(false);
+-            FULL_LOAD.set((worlds, hz, receive)).unwrap();
++            let spread = std::env::var("SMOLMC_PROBE_ACTIVITY_SPREAD").map_or(0, |value| value.parse().unwrap());
++            FULL_LOAD.set((worlds, hz, receive, spread)).unwrap();
+             let path = start_file.unwrap();
+             tokio::spawn(async move {
+                 while !path.exists() {

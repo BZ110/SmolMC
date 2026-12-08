@@ -6,7 +6,12 @@ no assets, JSON bodies or Mojang implementation are copied into deliverables.
 import argparse,json,re
 from pathlib import Path
 p=argparse.ArgumentParser();p.add_argument('--candidates',type=Path,required=True);p.add_argument('--reference',type=Path,default=Path('unz'));a=p.parse_args()
-extra=({4926,4927,4928,4929,4930,5544,5550,5556,5562,6884,6886,6888,6890,24195,24197,3834}
+extra=({4926,4927,4928,4929,4930,4962,30,6875,6882,5544,5550,5556,5562,6884,6886,6888,6890,24195,24197,3834}
+       |{15177,15179,15249,15251,15273,15275}
+       |set(range(89,98))
+       |set(range(105,114))
+       |set(range(5544,5567,2))
+       |set(range(6867,6875))
        |set(range(7244,7308,2))
        |set(range(7308,7316,2))
        |set(range(8787,8851,4))
@@ -30,6 +35,7 @@ names=[
     'climbable','fences','wooden_fences','fence_gates',
     'doors','wooden_doors','trapdoors','wooden_trapdoors',
     'beds','leaves','slabs','wooden_slabs','stairs','wooden_stairs',
+    'fire','fall_damage_resetting','replaceable','crops','saplings',
 ]
 tags={n:tag(n)for n in names};ids={r['name']:r['block_id']for r in rows}
 Path('crates/sessions/data/mining_tags.json').write_text(json.dumps({'minecraft:'+n:sorted(ids[name]for name in tags[n]if name in ids)for n in names},indent=2)+'\n')

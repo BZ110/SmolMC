@@ -228,6 +228,31 @@ def main():
             _, _, client, world, _ = run
             assert read(client, world, [positions[0]]) == [0]
 
+        gen_dir = root / "generated-autosave"
+        gen_command = [
+            str(args.binary.resolve()),
+            "--bind",
+            "127.0.0.1:0",
+            "--generate",
+            "islands",
+            "--world-profile",
+            "build",
+            "--crafting",
+            "--inventory-policy",
+            "items-keep",
+            "--world-save",
+            str(gen_dir),
+            "--autosave-secs",
+            "1",
+        ]
+        with running(gen_command, root / "gen-first") as run:
+            process, log, client, world, _ = run
+            edit(client, world, [((0, 64, 0), 1)])
+            profile["autosave_log"] = wait_log(process, log, "world_save status=saved")
+        with running(gen_command, root / "gen-restarted") as run:
+            _, _, client, world, _ = run
+            assert read(client, world, [(0, 64, 0)]) == [1]
+
         refuse([*base_command, "--world-save", str(source / "forbidden")], "outside the source")
         assert not (source / "forbidden").exists()
         assert region.read_bytes() == original

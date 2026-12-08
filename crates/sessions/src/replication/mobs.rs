@@ -1,0 +1,1366 @@
+//! Bounded zero-idle mobs, collision physics, AI, combat, and loot drops.
+mod husbandry;
+use super::entities::WorldCtx;
+use super::*;
+use smolmc_protocol_777::{
+    presence::{self, EntitySnapshot},
+    pvp::{self, Item},
+    ui,
+};
+use smolmc_world::{
+    ChunkPos,
+    collision::{Aabb, TerrainSnapshot, resolve_box},
+};
+use std::{
+    cmp::Reverse,
+    collections::{BinaryHeap, HashMap, HashSet, VecDeque},
+    sync::atomic::AtomicI32,
+    time::Duration,
+};
+use tokio::time::Instant;
+
+pub(crate) const MAX_MOBS: usize = 64;
+static NEXT_MOB: AtomicI32 = AtomicI32::new(1_800_000_000);
+
+fn alloc_mob_id() -> Option<i32> {
+    NEXT_MOB
+        .try_update(Relaxed, Relaxed, |n| n.checked_add(1))
+        .ok()
+}
+
+fn mob_cell(pos: [f64; 3]) -> ChunkPos {
+    ChunkPos {
+        x: (pos[0].floor() as i32).div_euclid(16),
+        z: (pos[2].floor() as i32).div_euclid(16),
+    }
+}
+
+fn angle_u8(deg: f32) -> u8 {
+    (f64::from(deg) * (256.0 / 360.0)).floor() as i32 as u8
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MobKind {
+    Cow,
+    Pig,
+    Sheep,
+    Zombie,
+    Skeleton,
+    Creeper,
+}
+
+impl MobKind {
+    pub fn from_name(name: &str) -> Option<Self> {
+        let stripped = name.strip_prefix("minecraft:").unwrap_or(name);
+        match stripped {
+            "cow" => Some(Self::Cow),
+            "pig" => Some(Self::Pig),
+            "sheep" => Some(Self::Sheep),
+            "zombie" => Some(Self::Zombie),
+            "skeleton" => Some(Self::Skeleton),
+            "creeper" => Some(Self::Creeper),
+            _ => None,
+        }
+    }
+
+    pub fn from_entity_type(id: i32) -> Option<Self> {
+        match id {
+            pvp::ENTITY_COW => Some(Self::Cow),
+            pvp::ENTITY_PIG => Some(Self::Pig),
+            pvp::ENTITY_SHEEP => Some(Self::Sheep),
+            pvp::ENTITY_ZOMBIE => Some(Self::Zombie),
+            pvp::ENTITY_SKELETON => Some(Self::Skeleton),
+            pvp::ENTITY_CREEPER => Some(Self::Creeper),
+            _ => None,
+        }
+    }
+
+    pub const fn entity_type(self) -> i32 {
+        match self {
+            Self::Cow => pvp::ENTITY_COW,
+            Self::Pig => pvp::ENTITY_PIG,
+            Self::Sheep => pvp::ENTITY_SHEEP,
+            Self::Zombie => pvp::ENTITY_ZOMBIE,
+            Self::Skeleton => pvp::ENTITY_SKELETON,
+            Self::Creeper => pvp::ENTITY_CREEPER,
+        }
+    }
+
+    pub const fn max_health(self) -> f32 {
+        match self {
+            Self::Cow | Self::Pig => 10.0,
+            Self::Sheep => 8.0,
+            Self::Zombie | Self::Skeleton | Self::Creeper => 20.0,
+        }
+    }
+
+    pub const fn dims(self) -> (f64, f64) {
+        match self {
+            Self::Cow => (0.45, 1.4),
+            Self::Pig => (0.45, 0.9),
+            Self::Sheep => (0.45, 1.3),
+            Self::Zombie => (0.3, 1.95),
+            Self::Skeleton => (0.3, 1.99),
+            Self::Creeper => (0.3, 1.7),
+        }
+    }
+
+    pub const fn is_hostile(self) -> bool {
+        matches!(self, Self::Zombie | Self::Skeleton | Self::Creeper)
+    }
+
+    pub const fn burns_in_daylight(self) -> bool {
+        matches!(self, Self::Zombie | Self::Skeleton)
+    }
+
+    pub const fn sound_prefix(self) -> &'static str {
+        match self {
+            Self::Cow => "cow",
+            Self::Pig => "pig",
+            Self::Sheep => "sheep",
+            Self::Zombie => "zombie",
+            Self::Skeleton => "skeleton",
+            Self::Creeper => "creeper",
+        }
+    }
+
+    fn drops(self, rng: u32, burning: bool) -> Vec<Item> {
+        let rng = rng.to_ne_bytes();
+        let count = 1 + rng[0] % 3;
+        match self {
+            Self::Cow => {
+                let beef = if burning {
+                    Item::CookedBeef
+                } else {
+                    Item::Beef
+                };
+                let mut drops = vec![beef.with_count(count)];
+                let leather = rng[1] % 3;
+                if leather > 0 {
+                    drops.push(Item::Leather.with_count(leather));
+                }
+                drops
+            }
+            Self::Pig => {
+                let porkchop = if burning {
+                    Item::CookedPorkchop
+                } else {
+                    Item::Porkchop
+                };
+                vec![porkchop.with_count(count)]
+            }
+            Self::Sheep => {
+                let mutton = if burning {
+                    Item::CookedMutton
+                } else {
+                    Item::Mutton
+                };
+                vec![mutton.with_count(1 + rng[0] % 2)]
+            }
+            Self::Zombie => vec![Item::RottenFlesh.with_count(1 + (rng[0] % 2))],
+            Self::Skeleton => vec![Item::Bone, Item::Arrow],
+            Self::Creeper => vec![Item::Gunpowder],
+        }
+    }
+}
+
+pub(super) struct Mob {
+    pub kind: MobKind,
+    pub position: [f64; 3],
+    pub velocity: [f64; 3],
+    pub yaw: f32,
+    pub pitch: f32,
+    pub health: f32,
+    pub on_ground: bool,
+    coat: Option<husbandry::SheepCoat>,
+    hurt_until: Instant,
+    last_damage: f32,
+    motion_sync: MotionSync,
+    death_at: Option<Instant>,
+    path: VecDeque<[i32; 3]>,
+    repath_at: Instant,
+    fire_ticks: i32,
+    next_fire_damage: Instant,
+    on_fire_flag: bool,
+    panic_until: Option<Instant>,
+    wander_dir: [f64; 2],
+    wander_until: Instant,
+    attack_cd_until: Instant,
+    chasing_since: Option<Instant>,
+    aggressive: bool,
+    bow: Option<BowGoal>,
+    swell_ticks: i32,
+    swelling: bool,
+    pub viewers: HashSet<i32>,
+    rng: u64,
+}
+
+struct MotionSync {
+    pose: EntitySnapshot,
+    velocity: [f64; 3],
+    next: Instant,
+    impact: bool,
+}
+
+#[derive(Default)]
+struct BowGoal {
+    visible_ticks: i32,
+    drawing_since: Option<Instant>,
+    strafe_ticks: u8,
+    right: bool,
+    retreat: bool,
+}
+
+impl Mob {
+    fn next_u8(&mut self) -> u8 {
+        self.next_random() as u8
+    }
+    fn next_random(&mut self) -> u32 {
+        self.rng = self
+            .rng
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (self.rng >> 32) as u32
+    }
+
+    fn random_fraction(&mut self) -> f64 {
+        f64::from(self.next_random()) / (f64::from(u32::MAX) + 1.0)
+    }
+
+    fn tick_fire(&mut self, now: Instant, sun: bool, water: bool, lava: bool) -> Option<f32> {
+        if water {
+            self.fire_ticks = 0;
+        } else if lava || sun {
+            if self.fire_ticks == 0 || lava {
+                self.next_fire_damage = now + Duration::from_secs(1);
+            }
+            self.fire_ticks = self.fire_ticks.max(if lava { 300 } else { 160 });
+        } else if self.fire_ticks > 0 {
+            self.fire_ticks -= 1;
+        }
+        if lava {
+            Some(4.0)
+        } else if self.fire_ticks > 0 && now >= self.next_fire_damage {
+            self.next_fire_damage = now + Duration::from_secs(1);
+            Some(1.0)
+        } else {
+            None
+        }
+    }
+
+    fn skeleton_arrow(&mut self, target: [f64; 3]) -> ([f64; 3], [f64; 3]) {
+        let origin = [self.position[0], self.position[1] + 1.64, self.position[2]];
+        let dx = target[0] - origin[0];
+        let dz = target[2] - origin[2];
+        let dy = target[1] + 0.6 - origin[1] + dx.hypot(dz) * 0.2;
+        let length = dx.hypot(dz).hypot(dy).max(0.01);
+        let velocity = [dx, dy, dz].map(|axis| {
+            let uncertainty = (self.random_fraction() - self.random_fraction()) * (0.0172275 * 6.0);
+            (axis / length + uncertainty) * 1.6
+        });
+        (origin, velocity)
+    }
+
+    fn accepts_damage(&self, damage: f32, now: Instant) -> bool {
+        self.death_at.is_none()
+            && damage.is_finite()
+            && damage > 0.0
+            && (now >= self.hurt_until || damage > self.last_damage)
+    }
+
+    fn movement_packets(&mut self, id: i32, now: Instant) -> Vec<Vec<u8>> {
+        let pose = EntitySnapshot {
+            position: self.position,
+            rotation: [self.yaw, self.pitch],
+            on_ground: self.on_ground,
+            crouching: false,
+            sprinting: false,
+        };
+        let sync = &mut self.motion_sync;
+        if now < sync.next && !sync.impact && sync.pose.on_ground == pose.on_ground {
+            return Vec::new();
+        }
+        sync.next = now + Duration::from_millis(150);
+        sync.impact = false;
+        let mut packets = Vec::new();
+        let velocity_delta = (0..3)
+            .map(|i| (sync.velocity[i] - self.velocity[i]).powi(2))
+            .sum::<f64>();
+        if velocity_delta > 1.0e-7 || (velocity_delta > 0.0 && self.velocity == [0.0; 3]) {
+            packets.push(pvp::velocity(id, self.velocity));
+            sync.velocity = self.velocity;
+        }
+        if sync.pose.rotation[0] != pose.rotation[0] {
+            packets.push(ui::rotate_head(id, self.yaw));
+        }
+        if sync.pose != pose {
+            packets.push(presence::position(id, pose));
+            sync.pose = pose;
+        }
+        packets
+    }
+
+    fn aabb(&self) -> Aabb {
+        mob_box(self.kind, self.position)
+    }
+
+    fn spawn_packets(&self, id: i32) -> Vec<Vec<u8>> {
+        let mut packets = vec![
+            pvp::spawn_entity(
+                id,
+                self.kind.entity_type(),
+                self.position,
+                self.velocity,
+                angle_u8(self.pitch),
+                angle_u8(self.yaw),
+                0,
+            ),
+            pvp::metadata(id, self.health),
+            ui::rotate_head(id, self.yaw),
+        ];
+        if self.on_fire_flag {
+            packets.push(pvp::entity_shared_flags(id, 1));
+        }
+        if self.aggressive {
+            packets.push(pvp::mob_aggressive(id, true));
+        }
+        if let Some(bow) = &self.bow {
+            packets.push(pvp::equipment(id, Item::Bow, Item::Empty));
+            if bow.drawing_since.is_some() {
+                packets.push(pvp::living_flags(id, 1));
+            }
+        }
+        if self.swelling {
+            packets.push(pvp::creeper_meta(id, 1, false, false));
+        }
+        if let Some(coat) = &self.coat {
+            packets.push(coat.packet(id));
+            if coat.is_grazing() {
+                packets.push(pvp::sheep_grazing(id));
+            }
+        }
+        packets
+    }
+
+    pub(super) fn can_be_hit(
+        &self,
+        source: EntitySnapshot,
+        terrain: Option<&TerrainSnapshot>,
+        reach: f64,
+    ) -> bool {
+        if self.death_at.is_some() {
+            return false;
+        }
+        let mut eye = source.position;
+        eye[1] += if source.crouching { 1.27 } else { 1.62 };
+        let bounds = self.aabb();
+        let closest: [f64; 3] = std::array::from_fn(|i| eye[i].clamp(bounds.min[i], bounds.max[i]));
+        let mut center = self.position;
+        center[1] = eye[1].clamp(bounds.min[1] + 0.1, bounds.max[1] - 0.1);
+        (0..3).map(|i| (eye[i] - closest[i]).powi(2)).sum::<f64>() <= reach.powi(2)
+            && terrain.is_none_or(|terrain| visible_line(terrain, eye, center))
+    }
+}
+
+#[derive(Default)]
+pub(super) struct MobStore {
+    pub entities: HashMap<i32, Mob>,
+}
+
+impl MobStore {
+    pub(super) fn is_empty(&self) -> bool {
+        self.entities.is_empty()
+    }
+
+    pub(super) fn remove_viewer(&mut self, viewer: i32) {
+        for m in self.entities.values_mut() {
+            m.viewers.remove(&viewer);
+        }
+    }
+}
+
+impl InstanceDir {
+    pub(super) fn sim_spawn_mob(
+        &mut self,
+        kind: MobKind,
+        position: [f64; 3],
+        now: Instant,
+    ) -> Option<i32> {
+        if self.mobs.entities.len() >= MAX_MOBS {
+            return None;
+        }
+        let id = alloc_mob_id()?;
+        let mut seed_bytes = [0u8; 8];
+        let _ = openssl::rand::rand_bytes(&mut seed_bytes);
+        let rng = u64::from_le_bytes(seed_bytes).max(1);
+        let health = kind.max_health();
+        let mob = Mob {
+            kind,
+            position,
+            velocity: [0.0; 3],
+            yaw: 0.0,
+            pitch: 0.0,
+            health,
+            on_ground: false,
+            coat: (kind == MobKind::Sheep).then(husbandry::SheepCoat::default),
+            hurt_until: now,
+            last_damage: 0.0,
+            motion_sync: MotionSync {
+                pose: EntitySnapshot {
+                    position,
+                    rotation: [0.0; 2],
+                    on_ground: false,
+                    crouching: false,
+                    sprinting: false,
+                },
+                velocity: [0.0; 3],
+                next: now + Duration::from_millis(150),
+                impact: false,
+            },
+            death_at: None,
+            path: VecDeque::new(),
+            repath_at: now,
+            fire_ticks: 0,
+            next_fire_damage: now,
+            on_fire_flag: false,
+            panic_until: None,
+            wander_dir: [0.0, 0.0],
+            wander_until: now + Duration::from_secs(2),
+            attack_cd_until: now,
+            chasing_since: None,
+            aggressive: false,
+            bow: (kind == MobKind::Skeleton).then(BowGoal::default),
+            swell_ticks: 0,
+            swelling: false,
+            viewers: HashSet::new(),
+            rng,
+        };
+        let spawn = mob.spawn_packets(id);
+        self.mobs.entities.insert(id, mob);
+        let mut viewers = self.mobs.entities[&id].viewers.clone();
+        self.sync_mob_viewers(id, position, &mut viewers, &spawn, &[]);
+        if let Some(m) = self.mobs.entities.get_mut(&id) {
+            m.viewers = viewers;
+        }
+        Some(id)
+    }
+
+    fn sync_mob_viewers(
+        &self,
+        id: i32,
+        pos: [f64; 3],
+        viewers: &mut HashSet<i32>,
+        spawn_packets: &[Vec<u8>],
+        update_packets: &[Vec<u8>],
+    ) {
+        let cell_pos = mob_cell(pos);
+        let mut candidates: Vec<i32> = self
+            .subscribers
+            .get(&cell_pos)
+            .into_iter()
+            .flatten()
+            .copied()
+            .collect();
+        candidates.extend(viewers.iter().copied());
+        candidates.sort_unstable();
+        candidates.dedup();
+        let now = Instant::now();
+        for viewer in candidates {
+            let Some(member) = self.members.get(&viewer) else {
+                viewers.remove(&viewer);
+                continue;
+            };
+            let pose = member.pending.lock().unwrap().latest;
+            let visible = pose.ready && pose.view.contains(cell_pos);
+            let had = viewers.contains(&viewer);
+            if visible && !had {
+                viewers.insert(viewer);
+                self.critical(
+                    viewer,
+                    gameplay::Delivery::Packets {
+                        entity: None,
+                        packets: Arc::from(spawn_packets.to_vec()),
+                        at: now,
+                    },
+                );
+            } else if !visible && had {
+                viewers.remove(&viewer);
+                self.critical(
+                    viewer,
+                    gameplay::Delivery::packets(None, vec![presence::entity_remove(id)]),
+                );
+            } else if visible && !update_packets.is_empty() {
+                self.critical(
+                    viewer,
+                    gameplay::Delivery::Packets {
+                        entity: None,
+                        packets: Arc::from(update_packets.to_vec()),
+                        at: now,
+                    },
+                );
+            }
+        }
+    }
+
+    fn mob_despawn(&self, id: i32, viewers: HashSet<i32>) {
+        if viewers.is_empty() {
+            return;
+        }
+        let pkt: Arc<[Vec<u8>]> = Arc::from([presence::entity_remove(id)]);
+        let now = Instant::now();
+        for viewer in viewers {
+            if self.members.contains_key(&viewer) {
+                self.critical(
+                    viewer,
+                    gameplay::Delivery::Packets {
+                        entity: None,
+                        packets: Arc::clone(&pkt),
+                        at: now,
+                    },
+                );
+            }
+        }
+    }
+
+    fn broadcast_mob(&self, viewers: &HashSet<i32>, packets: Vec<Vec<u8>>) {
+        let pkt: Arc<[Vec<u8>]> = Arc::from(packets);
+        let now = Instant::now();
+        for &v in viewers {
+            if self.members.contains_key(&v) {
+                self.critical(
+                    v,
+                    gameplay::Delivery::Packets {
+                        entity: None,
+                        packets: Arc::clone(&pkt),
+                        at: now,
+                    },
+                );
+            }
+        }
+    }
+
+    pub(super) fn sim_find_mob_target(&self, shooter: i32, probe: [f64; 3]) -> Option<i32> {
+        for (&id, mob) in &self.mobs.entities {
+            if id == shooter || mob.death_at.is_some() {
+                continue;
+            }
+            let aabb = mob.aabb();
+            if probe[0] >= aabb.min[0] - 0.1
+                && probe[0] <= aabb.max[0] + 0.1
+                && probe[1] >= aabb.min[1] - 0.1
+                && probe[1] <= aabb.max[1] + 0.1
+                && probe[2] >= aabb.min[2] - 0.1
+                && probe[2] <= aabb.max[2] + 0.1
+            {
+                return Some(id);
+            }
+        }
+        None
+    }
+
+    pub(super) fn mob_hurt(
+        &mut self,
+        id: i32,
+        damage: f32,
+        impulse: [f64; 3],
+        now: Instant,
+    ) -> bool {
+        self.hurt_mob(id, damage, now, |mob, fresh| {
+            let velocity = if fresh {
+                std::array::from_fn(|i| mob.velocity[i] + impulse[i])
+            } else {
+                mob.velocity
+            };
+            (velocity, Vec::new())
+        })
+    }
+
+    pub(super) fn mob_melee(
+        &mut self,
+        id: i32,
+        attacker: i32,
+        source: EntitySnapshot,
+        damage: f32,
+        damage_type: i32,
+        kind: gameplay::AttackKind,
+    ) -> bool {
+        self.hurt_mob(id, damage, Instant::now(), |mob, fresh| {
+            let mut velocity = mob.velocity;
+            if fresh {
+                velocity = gameplay::directed_knockback(
+                    velocity,
+                    [
+                        mob.position[0] - source.position[0],
+                        mob.position[2] - source.position[2],
+                    ],
+                    mob.on_ground,
+                    f64::from(0.4_f32),
+                );
+            }
+            if kind == gameplay::AttackKind::Knockback {
+                velocity = gameplay::directed_knockback(
+                    velocity,
+                    gameplay::yaw_axes(source.rotation[0]),
+                    mob.on_ground,
+                    0.5,
+                );
+            }
+            let mut effects = Vec::new();
+            if fresh {
+                effects.push(pvp::damage(id, attacker, damage_type));
+            }
+            if kind == gameplay::AttackKind::Critical {
+                effects.push(pvp::critical(id));
+            }
+            (velocity, effects)
+        })
+    }
+
+    fn hurt_mob(
+        &mut self,
+        id: i32,
+        damage: f32,
+        now: Instant,
+        impact: impl FnOnce(&Mob, bool) -> ([f64; 3], Vec<Vec<u8>>),
+    ) -> bool {
+        let Some(mob) = self.mobs.entities.get_mut(&id) else {
+            return false;
+        };
+        if !mob.accepts_damage(damage, now) {
+            return false;
+        }
+        let fresh = now >= mob.hurt_until;
+        let actual_damage = if fresh {
+            damage
+        } else {
+            damage - mob.last_damage
+        };
+        let (velocity, mut packets) = impact(mob, fresh);
+        if fresh {
+            mob.hurt_until = now + Duration::from_millis(500);
+            if packets.is_empty() {
+                packets.push(pvp::hurt(id, 0.0));
+            }
+        }
+        mob.last_damage = damage;
+        mob.health = (mob.health - actual_damage).max(0.0);
+        if mob.velocity != velocity {
+            mob.velocity = velocity;
+            mob.motion_sync.impact = true;
+            mob.motion_sync.velocity = velocity;
+            packets.push(pvp::velocity(id, velocity));
+        }
+        mob.panic_until = Some(now + Duration::from_secs(3));
+        mob.wander_until = now;
+        mob.repath_at = now;
+        mob.path.clear();
+        let pos = mob.position;
+        let prefix = mob.kind.sound_prefix();
+        let hostile = mob.kind.is_hostile();
+        let viewers = mob.viewers.clone();
+        packets.push(pvp::metadata(id, mob.health));
+        if mob.health <= 0.0 {
+            mob.death_at = Some(now + Duration::from_secs(1));
+            let mut drops = mob.kind.drops(mob.next_random(), mob.on_fire_flag);
+            if let Some(wool) = mob.coat.as_ref().and_then(husbandry::SheepCoat::wool) {
+                drops.push(wool);
+            }
+            packets.push(pvp::death(id));
+            self.broadcast_mob(&viewers, packets);
+            self.sim_mob_sound(
+                pos,
+                &format!("minecraft:entity.{prefix}.death"),
+                hostile,
+                1.0,
+            );
+            if let Some(ctx) = self.world_ctx() {
+                for stack in drops {
+                    if let Some(res) = self.reserve_item(ctx.item_config) {
+                        self.item_spawn(
+                            stack,
+                            [pos[0], pos[1] + 0.5, pos[2]],
+                            [0.0, 0.2, 0.0],
+                            Duration::from_millis(250),
+                            res,
+                        );
+                    }
+                }
+            }
+        } else {
+            self.broadcast_mob(&viewers, packets);
+            if fresh {
+                self.sim_mob_sound(
+                    pos,
+                    &format!("minecraft:entity.{prefix}.hurt"),
+                    hostile,
+                    1.0,
+                );
+            }
+        }
+        true
+    }
+
+    pub(super) fn sim_tick_mobs(&mut self, ctx: &WorldCtx, now: Instant) {
+        if self.members.is_empty() || self.mobs.entities.is_empty() {
+            return;
+        }
+        let daytime = !(12542..23460).contains(&self.current_day_time(now).rem_euclid(24000));
+        let ids: Vec<i32> = self.mobs.entities.keys().copied().collect();
+
+        // Collect living survival/non-invisible player targets once per tick
+        let targets: Vec<(i32, [f64; 3], i32)> = self
+            .members
+            .iter()
+            .filter_map(|(&pid, member)| {
+                let pose = member.pending.lock().unwrap().latest;
+                if !pose.ready {
+                    return None;
+                }
+                let game = member.game.as_ref()?.lock().unwrap();
+                if game.dead || game.mode != 0 || game.effects.is_invisible() {
+                    return None;
+                }
+                Some((pid, pose.state.position, game.damage_types.mob_attack))
+            })
+            .collect();
+
+        for id in ids {
+            let Some(mut mob) = self.mobs.entities.remove(&id) else {
+                continue;
+            };
+            if mob.death_at.is_some_and(|at| now >= at)
+                || mob.position[1] < f64::from(ctx.terrain.base.bounds.min[1]) - 16.0
+            {
+                self.mob_despawn(id, mob.viewers);
+                continue;
+            }
+
+            let (half_width, height) = mob.kind.dims();
+            let [water, lava] =
+                gameplay::fluid_depths(&ctx.terrain, mob.position, half_width, height);
+            let in_water = water > 0.0;
+            let in_lava = lava > 0.0;
+
+            let sun = mob.death_at.is_none()
+                && daytime
+                && mob.kind.burns_in_daylight()
+                && !in_water
+                && mob.random_fraction() < 0.04
+                && exposed_to_sky(&ctx.terrain, mob.position);
+            let fire_damage = mob.tick_fire(now, sun, in_water, in_lava);
+            let burning = mob.fire_ticks > 0;
+            if burning != mob.on_fire_flag {
+                mob.on_fire_flag = burning;
+                self.broadcast_mob(
+                    &mob.viewers,
+                    vec![pvp::entity_shared_flags(
+                        id,
+                        if burning { 0x01 } else { 0x00 },
+                    )],
+                );
+            }
+            if let Some(damage) = fire_damage.filter(|&damage| mob.accepts_damage(damage, now)) {
+                self.mobs.entities.insert(id, mob);
+                self.mob_hurt(id, damage, [0.0; 3], now);
+                mob = self.mobs.entities.remove(&id).unwrap();
+            }
+
+            // AI goal decision
+            let mut desired_xz = [0.0, 0.0];
+            let mut melee_hit: Option<(i32, f32, i32, [f64; 3])> = None;
+            let mut shoot_arrow: Option<([f64; 3], [f64; 3])> = None;
+            let mut explode_pos: Option<[f64; 3]> = None;
+            let mut acting = Vec::new();
+
+            let mut navigation_goal = None;
+            let grazing = mob.tick_grazing(id, ctx, now);
+            if !grazing.is_empty() {
+                self.broadcast_mob(&mob.viewers, grazing);
+            }
+            let was_drawing = mob
+                .bow
+                .as_ref()
+                .is_some_and(|bow| bow.drawing_since.is_some());
+            let able_to_move = mob.death_at.is_none()
+                && !mob.motion_sync.impact
+                && !mob
+                    .coat
+                    .as_ref()
+                    .is_some_and(husbandry::SheepCoat::is_grazing);
+            let mut swelling = mob.swelling && !able_to_move && mob.death_at.is_none();
+            let mut aggressive = mob.aggressive && !able_to_move && mob.death_at.is_none();
+            if able_to_move && mob.kind.is_hostile() {
+                let nearest = targets
+                    .iter()
+                    .map(|&(pid, tp, dt)| {
+                        let d2 = (tp[0] - mob.position[0]).powi(2)
+                            + (tp[1] - mob.position[1]).powi(2)
+                            + (tp[2] - mob.position[2]).powi(2);
+                        (d2, pid, tp, dt)
+                    })
+                    .filter(|&(d2, _, _, _)| d2 <= 256.0)
+                    .min_by(|a, b| a.0.total_cmp(&b.0));
+
+                if let Some((d2, pid, tp, dtype)) = nearest {
+                    let dist = d2.sqrt().max(0.01);
+                    let dx = (tp[0] - mob.position[0]) / dist;
+                    let dz = (tp[2] - mob.position[2]) / dist;
+                    mob.yaw = (-dx).atan2(dz).to_degrees() as f32;
+                    let dy = (tp[1] + 1.0) - (mob.position[1] + 1.2);
+                    mob.pitch = (-dy).atan2(dist).to_degrees() as f32;
+
+                    let eye = [
+                        mob.position[0],
+                        mob.position[1] + mob.kind.dims().1 * 0.85,
+                        mob.position[2],
+                    ];
+                    let target_eye = [tp[0], tp[1] + 1.4, tp[2]];
+                    let can_see = visible_line(&ctx.terrain, eye, target_eye);
+                    match mob.kind {
+                        MobKind::Zombie => {
+                            let since = *mob.chasing_since.get_or_insert(now);
+                            if dist > 1.2 || !can_see {
+                                navigation_goal = Some((tp, 0.13));
+                            }
+                            if can_see && dist <= 1.7 && now >= mob.attack_cd_until {
+                                mob.attack_cd_until = now + Duration::from_millis(1000);
+                                melee_hit = Some((pid, 3.0, dtype, [dx * 0.4, 0.35, dz * 0.4]));
+                            }
+                            aggressive = now >= since + Duration::from_millis(250)
+                                && mob.attack_cd_until.saturating_duration_since(now)
+                                    < Duration::from_millis(500);
+                        }
+                        MobKind::Skeleton => {
+                            aggressive = true;
+                            let mut bow = mob.bow.take().expect("skeleton bow goal");
+                            bow.visible_ticks = if can_see {
+                                (bow.visible_ticks.max(0) + 1).min(20)
+                            } else {
+                                (bow.visible_ticks.min(0) - 1).max(-61)
+                            };
+                            if dist <= 15.0 && bow.visible_ticks >= 20 {
+                                bow.strafe_ticks += 1;
+                                if bow.strafe_ticks >= 20 {
+                                    bow.right ^= mob.random_fraction() < 0.3;
+                                    bow.retreat ^= mob.random_fraction() < 0.3;
+                                    bow.strafe_ticks = 0;
+                                }
+                                if d2 < 225.0 * 0.25 {
+                                    bow.retreat = true;
+                                } else if d2 > 225.0 * 0.75 {
+                                    bow.retreat = false;
+                                }
+                                let forward = if bow.retreat { -0.05 } else { 0.05 };
+                                let side = if bow.right { 0.05 } else { -0.05 };
+                                desired_xz = [dx * forward - dz * side, dz * forward + dx * side];
+                            } else {
+                                bow.strafe_ticks = 0;
+                                navigation_goal = Some((tp, 0.12));
+                            }
+                            if let Some(since) = bow.drawing_since {
+                                if bow.visible_ticks < -60 {
+                                    bow.drawing_since = None;
+                                } else if can_see && now >= since + Duration::from_secs(1) {
+                                    bow.drawing_since = None;
+                                    mob.attack_cd_until = now + Duration::from_secs(2);
+                                    shoot_arrow = Some(mob.skeleton_arrow(tp));
+                                }
+                            } else if now >= mob.attack_cd_until && bow.visible_ticks >= -60 {
+                                bow.drawing_since = Some(now);
+                            }
+                            mob.bow = Some(bow);
+                        }
+                        MobKind::Creeper => {
+                            swelling = can_see && dist <= if mob.swelling { 7.0 } else { 3.0 };
+                            if swelling {
+                                mob.path.clear();
+                                mob.repath_at = now;
+                            } else {
+                                navigation_goal = Some((tp, 0.12));
+                            }
+                        }
+                        _ => {}
+                    }
+                } else {
+                    mob.chasing_since = None;
+                    if let Some(bow) = &mut mob.bow {
+                        *bow = BowGoal::default();
+                    }
+                    step_wander(&mut mob, now);
+                    desired_xz = mob.wander_dir;
+                }
+            } else if able_to_move {
+                step_wander(&mut mob, now);
+                let speed = if mob.panic_until.is_some_and(|u| now < u) {
+                    2.2
+                } else {
+                    1.0
+                };
+                desired_xz = [mob.wander_dir[0] * speed, mob.wander_dir[1] * speed];
+            }
+
+            if mob.aggressive != aggressive {
+                mob.aggressive = aggressive;
+                acting.push(pvp::mob_aggressive(id, aggressive));
+            }
+            if mob.swelling != swelling {
+                mob.swelling = swelling;
+                acting.push(pvp::creeper_meta(
+                    id,
+                    if swelling { 1 } else { -1 },
+                    false,
+                    false,
+                ));
+            }
+            if swelling {
+                if mob.swell_ticks == 0 {
+                    self.sim_mob_sound(mob.position, "minecraft:entity.creeper.primed", true, 0.5);
+                }
+                mob.swell_ticks += 1;
+                if mob.swell_ticks >= 30 {
+                    explode_pos = Some(mob.position);
+                }
+            } else {
+                mob.swell_ticks = (mob.swell_ticks - 1).max(0);
+            }
+            if let Some(ep) = explode_pos {
+                self.mob_despawn(id, mob.viewers);
+                self.sim_explode_radius(ep, 3.0, ctx, now);
+                continue;
+            }
+            let drawing = mob
+                .bow
+                .as_ref()
+                .is_some_and(|bow| bow.drawing_since.is_some());
+            if drawing != was_drawing {
+                acting.push(pvp::living_flags(id, u8::from(drawing)));
+            }
+
+            let mut jump = false;
+            if let Some((goal, speed)) = navigation_goal {
+                if now >= mob.repath_at && (mob.on_ground || in_water) {
+                    mob.path = path_to(&ctx.terrain, mob.kind, mob.position, goal);
+                    mob.repath_at = now + Duration::from_millis(400);
+                }
+                while let Some(&node) = mob.path.front() {
+                    let point = node_center(node);
+                    let dx = point[0] - mob.position[0];
+                    let dz = point[2] - mob.position[2];
+                    let distance = dx.hypot(dz);
+                    if distance < 0.17 && (point[1] - mob.position[1]).abs() < 0.2 {
+                        mob.path.pop_front();
+                        continue;
+                    }
+                    if distance > 0.0001 {
+                        desired_xz = [dx * speed / distance, dz * speed / distance];
+                        jump = mob.on_ground
+                            && mob.velocity[1] <= 0.0
+                            && point[1] > mob.position[1] + 0.5;
+                    }
+                    break;
+                }
+                // Finish the chase at the player's position instead of the center of their block.
+                if mob.path.is_empty() && (goal[1] - mob.position[1]).abs() < 0.3 {
+                    let dx = goal[0] - mob.position[0];
+                    let dz = goal[2] - mob.position[2];
+                    let distance = dx.hypot(dz);
+                    if (0.01..=1.5).contains(&distance)
+                        && safe_foothold(
+                            &ctx.terrain,
+                            mob.kind,
+                            [goal[0], mob.position[1], goal[2]],
+                        )
+                        && resolve_box(mob.aabb(), [dx, 0.0, dz], false, |p| ctx.terrain.block(p))
+                            .is_some_and(|result| !result.collided)
+                    {
+                        desired_xz = [dx * speed / distance, dz * speed / distance];
+                    }
+                }
+                if mob.kind == MobKind::Zombie && desired_xz != [0.0; 2] {
+                    mob.yaw = (-desired_xz[0]).atan2(desired_xz[1]).to_degrees() as f32;
+                }
+            } else if able_to_move && mob.on_ground && desired_xz != [0.0; 2] {
+                let mut ahead = mob.position;
+                let speed = desired_xz[0].hypot(desired_xz[1]);
+                ahead[0] += desired_xz[0] / speed * 0.63;
+                ahead[2] += desired_xz[1] / speed * 0.63;
+                if !safe_foothold(&ctx.terrain, mob.kind, ahead) {
+                    desired_xz = [0.0; 2];
+                    mob.wander_until = now + Duration::from_millis(200);
+                }
+            }
+
+            step_mob_motion(
+                &mut mob,
+                &ctx.terrain,
+                desired_xz,
+                jump,
+                able_to_move,
+                [water, lava],
+            );
+
+            let spawn = mob.spawn_packets(id);
+            let mut update = mob.movement_packets(id, now);
+            update.append(&mut acting);
+            // A client entering range during the brief death animation has no live mob to spawn.
+            if mob.death_at.is_some() {
+                if !update.is_empty() {
+                    self.broadcast_mob(&mob.viewers, update);
+                }
+                self.mobs.entities.insert(id, mob);
+                continue;
+            }
+            self.sync_mob_viewers(id, mob.position, &mut mob.viewers, &spawn, &update);
+            let shoot_pitch =
+                shoot_arrow.map(|_| (1.0 / (mob.random_fraction() * 0.4 + 0.8)) as f32);
+            let mob_position = mob.position;
+            self.mobs.entities.insert(id, mob);
+
+            if let Some((pid, dmg, dtype, kb)) = melee_hit {
+                self.apply_survival_damage(pid, dmg, dtype, true);
+                self.critical(
+                    pid,
+                    gameplay::Delivery::packets(
+                        None,
+                        vec![pvp::velocity(pid, gameplay::classic_velocity(kb))],
+                    ),
+                );
+            }
+            if let Some(((eye, vel), pitch)) = shoot_arrow.zip(shoot_pitch)
+                && self.sim_spawn_arrow(id, eye, vel, 2.0, false, now)
+            {
+                self.sim_mob_sound(mob_position, "minecraft:entity.skeleton.shoot", true, pitch);
+            }
+        }
+    }
+}
+
+fn step_mob_motion(
+    mob: &mut Mob,
+    terrain: &TerrainSnapshot,
+    desired_xz: [f64; 2],
+    jump: bool,
+    able_to_move: bool,
+    [water, lava]: [f64; 2],
+) {
+    let grounded = mob.on_ground;
+    let drag = if water > 0.0 {
+        f64::from(0.8_f32)
+    } else if lava > 0.0 {
+        0.5
+    } else if grounded {
+        f64::from(0.6_f32 * 0.91_f32)
+    } else {
+        f64::from(0.91_f32)
+    };
+    // The input acceleration and damage impulse share one velocity vector.
+    let vertical = if jump {
+        f64::from(0.42_f32)
+    } else {
+        mob.velocity[1]
+    };
+    let vertical = if grounded && vertical.abs() < 0.003 {
+        -0.08
+    } else {
+        vertical
+    };
+    let motion = [
+        mob.velocity[0] + desired_xz[0] * (1.0 - drag),
+        vertical,
+        mob.velocity[2] + desired_xz[1] * (1.0 - drag),
+    ];
+    if let Some(resolved) = resolve_box(mob.aabb(), motion, grounded && able_to_move, |p| {
+        terrain.block(p)
+    }) {
+        mob.velocity = motion;
+        for (axis, requested) in motion.into_iter().enumerate() {
+            mob.position[axis] += resolved.delta[axis];
+            if (resolved.delta[axis] - requested).abs() > 1e-6 {
+                mob.velocity[axis] = 0.0;
+            }
+        }
+        mob.on_ground = resolved.grounded;
+    }
+    mob.velocity[1] = if water > 0.0 {
+        // FloatGoal gets an upward impulse only while swimming.
+        (mob.velocity[1] + 0.04) * f64::from(0.8_f32)
+    } else if lava > 0.0 {
+        mob.velocity[1] * 0.5 - 0.02
+    } else {
+        (mob.velocity[1] - 0.08) * f64::from(0.98_f32)
+    };
+    for axis in [0, 2] {
+        mob.velocity[axis] *= drag;
+        if mob.velocity[axis].abs() < 0.003 {
+            mob.velocity[axis] = 0.0;
+        }
+    }
+}
+
+fn mob_box(kind: MobKind, p: [f64; 3]) -> Aabb {
+    let (half_width, height) = kind.dims();
+    Aabb {
+        min: [p[0] - half_width, p[1], p[2] - half_width],
+        max: [p[0] + half_width, p[1] + height, p[2] + half_width],
+    }
+}
+
+fn exposed_to_sky(terrain: &TerrainSnapshot, position: [f64; 3]) -> bool {
+    let [x, y, z] = position.map(|axis| axis.floor() as i32);
+    let eyes = (position[1] + 1.74).floor() as i32;
+    (y.max(eyes)..=terrain.base.bounds.max[1])
+        .all(|height| terrain.block([x, height, z]).info().opacity == 0)
+}
+
+fn clear_box(terrain: &TerrainSnapshot, body: Aabb) -> bool {
+    for y in ((body.min[1] - 0.5).floor() as i32)..=(body.max[1].floor() as i32) {
+        for x in (body.min[0].floor() as i32)..=(body.max[0].floor() as i32) {
+            for z in (body.min[2].floor() as i32)..=(body.max[2].floor() as i32) {
+                let cell = [f64::from(x), f64::from(y), f64::from(z)];
+                if terrain.block([x, y, z]).info().boxes.iter().any(|shape| {
+                    body.intersects(Aabb {
+                        min: std::array::from_fn(|i| cell[i] + shape[i]),
+                        max: std::array::from_fn(|i| cell[i] + shape[i + 3]),
+                    })
+                }) {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
+fn safe_foothold(terrain: &TerrainSnapshot, kind: MobKind, point: [f64; 3]) -> bool {
+    let node = point.map(|v| v.floor() as i32);
+    let feet = terrain.block(node);
+    if !terrain.base.bounds.contains(node) || feet.is_lava() || feet.is_fire() {
+        return false;
+    }
+    let body = mob_box(kind, point);
+    clear_box(terrain, body)
+        && resolve_box(body, [0.0, -0.15, 0.0], false, |p| terrain.block(p))
+            .is_some_and(|r| r.grounded)
+}
+
+fn node_center(cell: [i32; 3]) -> [f64; 3] {
+    [
+        f64::from(cell[0]) + 0.5,
+        f64::from(cell[1]),
+        f64::from(cell[2]) + 0.5,
+    ]
+}
+
+fn path_to(
+    terrain: &TerrainSnapshot,
+    kind: MobKind,
+    start: [f64; 3],
+    goal: [f64; 3],
+) -> VecDeque<[i32; 3]> {
+    let start = [
+        start[0].floor() as i32,
+        start[1].round() as i32,
+        start[2].floor() as i32,
+    ];
+    let goal = goal.map(|v| v.floor() as i32);
+    let distance = |cell: [i32; 3]| {
+        let [dx, dy, dz] = std::array::from_fn(|axis| (goal[axis] - cell[axis]).abs());
+        10 * dx.max(dz) + 4 * dx.min(dz) + 10 * dy
+    };
+    let mut frontier = BinaryHeap::from([Reverse((distance(start), 0_i32, start))]);
+    let mut visited = HashMap::from([(start, (0_i32, start))]);
+    let mut nearest = start;
+    for _ in 0..96 {
+        let Some(Reverse((_, cost, cell))) = frontier.pop() else {
+            break;
+        };
+        if cost != visited[&cell].0 {
+            continue;
+        }
+        if distance(cell) < distance(nearest) {
+            nearest = cell;
+        }
+        if cell == goal {
+            break;
+        }
+        for [dx, dz] in [
+            [1, 0],
+            [-1, 0],
+            [0, 1],
+            [0, -1],
+            [1, 1],
+            [-1, 1],
+            [1, -1],
+            [-1, -1],
+        ] {
+            let diagonal = dx != 0 && dz != 0;
+            for dy in [0_i32, 1, -1] {
+                let next = [cell[0] + dx, cell[1] + dy, cell[2] + dz];
+                let cost = cost + if diagonal { 14 } else { 10 } + 10 * dy.abs();
+                if (diagonal
+                    && (dy != 0
+                        || !safe_foothold(terrain, kind, node_center([next[0], cell[1], cell[2]]))
+                        || !safe_foothold(terrain, kind, node_center([cell[0], cell[1], next[2]]))))
+                    || visited.get(&next).is_some_and(|&(old, _)| old <= cost)
+                    || !safe_foothold(terrain, kind, node_center(next))
+                {
+                    continue;
+                }
+                let mut high = node_center(cell);
+                high[1] += f64::from(dy.max(0));
+                let body = mob_box(kind, high);
+                if !clear_box(terrain, body)
+                    || !resolve_box(body, [f64::from(dx), 0.0, f64::from(dz)], false, |p| {
+                        terrain.block(p)
+                    })
+                    .is_some_and(|r| !r.collided)
+                {
+                    continue;
+                }
+                visited.insert(next, (cost, cell));
+                frontier.push(Reverse((cost + distance(next), cost, next)));
+                break;
+            }
+        }
+    }
+    let mut path = VecDeque::new();
+    while nearest != start {
+        path.push_front(nearest);
+        nearest = visited[&nearest].1;
+    }
+    path
+}
+
+fn visible_line(terrain: &TerrainSnapshot, from: [f64; 3], to: [f64; 3]) -> bool {
+    let steps = ((0..3)
+        .map(|i| (to[i] - from[i]).powi(2))
+        .sum::<f64>()
+        .sqrt()
+        * 12.0)
+        .ceil() as u32;
+    (1..steps).all(|step| {
+        let t = f64::from(step) / f64::from(steps);
+        let p: [f64; 3] = std::array::from_fn(|i| from[i] + (to[i] - from[i]) * t);
+        let cell = p.map(|v| v.floor() as i32);
+        let inside = std::array::from_fn::<_, 3, _>(|i| p[i] - f64::from(cell[i]));
+        !terrain
+            .block(cell)
+            .info()
+            .boxes
+            .iter()
+            .any(|shape| (0..3).all(|i| (shape[i]..shape[i + 3]).contains(&inside[i])))
+    })
+}
+
+fn step_wander(mob: &mut Mob, now: Instant) {
+    if now >= mob.wander_until {
+        let secs = 2 + (mob.next_u8() % 3) as u64;
+        mob.wander_until = now + Duration::from_secs(secs);
+        let choice = mob.next_u8() % 3;
+        if choice == 0 {
+            mob.wander_dir = [0.0, 0.0];
+        } else {
+            let angle = f64::from(mob.next_u8()) * (std::f64::consts::TAU / 256.0);
+            mob.wander_dir = [angle.cos() * 0.08, angle.sin() * 0.08];
+            mob.yaw = (-mob.wander_dir[0]).atan2(mob.wander_dir[1]).to_degrees() as f32;
+        }
+    }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn navigation_routes_around_a_closed_door() {
+    use smolmc_world::Material;
+    let edits = (-1..=1)
+        .flat_map(|z| {
+            (64..=65).map(move |y| {
+                let state = if z == 0 {
+                    Material::oak_door(3, y == 64, false, false)
+                } else {
+                    Material::Stone
+                };
+                ([8, y, 8 + z], state)
+            })
+        })
+        .collect();
+    let terrain = crate::m1d_probe::terrain_with_edits(edits).await;
+    let start = [6.5, 64.0, 8.5];
+    let goal = [10.5, 64.0, 8.5];
+    assert!(!visible_line(&terrain, [6.5, 65.2, 8.5], [10.5, 65.2, 8.5]));
+    let path = path_to(&terrain, MobKind::Zombie, start, goal);
+    assert_eq!(path.back(), Some(&[10, 64, 8]));
+    assert!(
+        path.iter()
+            .any(|&[x, y, z]| x == 8 && y == 64 && (z <= 6 || z >= 10))
+    );
+    assert!(!path.contains(&[8, 64, 8]));
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn zombie_chase_is_diagonal_on_open_ground() {
+    let terrain = crate::m1d_probe::terrain_with_edits(Vec::new()).await;
+    let path = path_to(
+        &terrain,
+        MobKind::Zombie,
+        [6.5, 64.0, 6.5],
+        [9.5, 64.0, 9.5],
+    );
+    assert_eq!(path, [[7, 64, 7], [8, 64, 8], [9, 64, 9]]);
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn grounded_hit_uses_ground_drag_and_sends_the_first_displacement_promptly() {
+    let terrain = crate::m1d_probe::terrain_with_edits(Vec::new()).await;
+    let now = Instant::now();
+    let mut index = InstanceDir::new(Arc::default());
+    let id = index
+        .sim_spawn_mob(MobKind::Cow, [8.5, 64.0, 8.5], now)
+        .unwrap();
+    {
+        let mob = index.mobs.entities.get_mut(&id).unwrap();
+        mob.on_ground = true;
+        mob.motion_sync.pose.on_ground = true;
+        mob.velocity[1] = -0.08 * f64::from(0.98_f32);
+    }
+    let source = EntitySnapshot {
+        position: [7.5, 64.0, 8.5],
+        rotation: [-90.0, 0.0],
+        on_ground: true,
+        crouching: false,
+        sprinting: false,
+    };
+    assert!(index.mob_melee(id, 1, source, 2.0, 0, gameplay::AttackKind::Strong));
+    let mob = index.mobs.entities.get_mut(&id).unwrap();
+    assert!(mob.motion_sync.impact);
+    assert!((mob.velocity[1] - 0.3608).abs() < 1e-7);
+    step_mob_motion(mob, &terrain, [0.0; 2], false, false, [0.0; 2]);
+    assert!((mob.position[0] - 8.9).abs() < 1e-7);
+    assert!((mob.velocity[0] - 0.2184).abs() < 1e-7);
+    let packets = mob.movement_packets(id, now + Duration::from_millis(50));
+    assert!(packets.iter().any(|packet| packet.first() == Some(&0x23)));
+    assert!(
+        mob.movement_packets(id, now + Duration::from_millis(100))
+            .is_empty()
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn stronger_mob_hit_during_the_cooldown_only_deals_the_difference() {
+    let now = Instant::now();
+    let mut index = InstanceDir::new(Arc::default());
+    let id = index
+        .sim_spawn_mob(MobKind::Cow, [8.5, 64.0, 8.5], now)
+        .unwrap();
+    let impulse = [0.4, 0.0, 0.0];
+    assert!(index.mob_hurt(id, 2.0, impulse, now));
+    let second = now + Duration::from_millis(50);
+    assert!(!index.mob_hurt(id, 2.0, impulse, second));
+    assert!(index.mob_hurt(id, 3.0, impulse, second));
+    assert_eq!(index.mobs.entities[&id].health, 7.0);
+    assert_eq!(index.mobs.entities[&id].velocity, impulse);
+    assert!(index.mob_hurt(id, 3.0, impulse, now + Duration::from_millis(500)));
+    assert_eq!(index.mobs.entities[&id].health, 4.0);
+}

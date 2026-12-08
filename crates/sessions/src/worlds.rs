@@ -723,6 +723,42 @@ impl Worlds {
     pub fn empty(&self) -> bool {
         self.catalog.lock().unwrap().players.is_empty()
     }
+    pub(crate) fn validate_world(&self, handle: WorldHandle) -> Result<WorldId, ControlError> {
+        let c = self.catalog.lock().unwrap();
+        c.manager.validate(handle)?;
+        Ok(handle.id)
+    }
+    pub(crate) fn validate_player(
+        &self,
+        entity: i32,
+        uuid: [u8; 16],
+    ) -> Result<(WorldHandle, WorldId), ControlError> {
+        let c = self.catalog.lock().unwrap();
+        let p = c.players.get(&entity).ok_or(WorldError::UnknownPlayer)?;
+        let (profile, _) = p.control.as_ref().ok_or(ControlError::Disabled)?;
+        if profile.uuid != uuid {
+            return Err(WorldError::StaleHandle.into());
+        }
+        let handle = c.manager.handle(p.world)?;
+        Ok((handle, p.world))
+    }
+    pub(crate) fn find_player_by_name(&self, name: &str) -> Option<(i32, WorldId)> {
+        let c = self.catalog.lock().unwrap();
+        c.players.iter().find_map(|(&id, p)| {
+            let (profile, _) = p.control.as_ref()?;
+            (profile.name.eq_ignore_ascii_case(name)).then_some((id, p.world))
+        })
+    }
+    /// Test-only, read-only: true while any world has a lighting job in
+    /// flight (`light_pending`), or while the catalog is locked (reported as
+    /// pending so callers retry). The vanilla-likeness harness's `settle()`
+    /// waits on it. Never blocks and changes no state or scheduling.
+    #[cfg(test)]
+    pub(crate) fn test_light_pending(&self) -> bool {
+        self.catalog
+            .try_lock()
+            .map_or(true, |c| !c.light_pending.is_empty())
+    }
     #[cfg(test)]
     pub(crate) fn test_game(&self, entity: i32) -> Option<crate::gameplay::Shared> {
         self.catalog

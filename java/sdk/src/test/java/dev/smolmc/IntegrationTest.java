@@ -130,6 +130,12 @@ public final class IntegrationTest {
             "resume test child");
       }
       get(CompletableFuture.allOf(stalled.toArray(CompletableFuture<?>[]::new)));
+      check(MinecraftRustServer.API_VERSION.equals("0.6.0"), "api version");
+      get(s.worlds().setWorldTime(fresh, 13000L, false));
+      get(s.worlds().setScoreboard(fresh, "Arena", List.of(Map.entry("Kills", 5))));
+      get(s.worlds().setBossBar(fresh, "boss1", "Boss", 0.75f, 2, 0, false));
+      check(get(s.worlds().spawnMob(fresh, "cow", 8.5, 64.0, 8.5)) > 0, "spawnMob");
+      get(s.worlds().setBossBar(fresh, "boss1", "", 0f, 0, 0, true));
       error(
           Code.NOT_FOUND,
           s.players().message(new PlayerHandle(s.serverId(), 123, new UUID(0, 1)), "hello"));

@@ -1,0 +1,427 @@
+//! Interactions and grazing for the passive animals already owned by the directory.
+use super::{InstanceDir, Mob, MobKind, WorldCtx};
+use crate::gameplay::{Delivery, InventoryPolicy, State};
+use crate::worlds::lighting::Reply;
+use smolmc_protocol_777::{
+    presence::EntitySnapshot,
+    pvp::{self, Item},
+};
+use smolmc_world::{Material, WorldError, collision::TerrainSnapshot};
+use std::time::Duration;
+use tokio::{sync::oneshot, time::Instant};
+
+const FIRST_DYE: i32 = 1199;
+const FIRST_WOOL: i32 = 250;
+
+#[derive(Default)]
+pub(super) struct SheepCoat {
+    color: u8,
+    shorn: bool,
+    grazing: Option<Grazing>,
+}
+
+struct Grazing {
+    end: Instant,
+    phase: GrazePhase,
+}
+
+enum GrazePhase {
+    Chewing,
+    Committing {
+        position: [i32; 3],
+        old: Material,
+        result: oneshot::Receiver<Result<(), WorldError>>,
+    },
+    Done,
+}
+
+impl SheepCoat {
+    pub(super) fn packet(&self, id: i32) -> Vec<u8> {
+        pvp::sheep_coat(id, self.color, self.shorn)
+    }
+
+    pub(super) fn wool(&self) -> Option<Item> {
+        (!self.shorn).then(|| Item::new(FIRST_WOOL + i32::from(self.color), 1, 0).unwrap())
+    }
+
+    pub(super) fn is_grazing(&self) -> bool {
+        self.grazing.is_some()
+    }
+}
+
+fn grazing_block(
+    terrain: &TerrainSnapshot,
+    position: [f64; 3],
+) -> Option<([i32; 3], Material, Material)> {
+    let feet = position.map(|axis| axis.floor() as i32);
+    let above = terrain.block(feet);
+    if matches!(
+        above.info().name,
+        "minecraft:short_grass"
+            | "minecraft:short_dry_grass"
+            | "minecraft:tall_dry_grass"
+            | "minecraft:fern"
+    ) {
+        return Some((feet, above, Material::Air));
+    }
+    let ground = [feet[0], feet[1] - 1, feet[2]];
+    (terrain.block(ground) == Material::GrassBlock).then_some((
+        ground,
+        Material::GrassBlock,
+        Material::Dirt,
+    ))
+}
+
+impl Mob {
+    pub(super) fn tick_grazing(&mut self, id: i32, ctx: &WorldCtx, now: Instant) -> Vec<Vec<u8>> {
+        if self.death_at.is_some() {
+            return Vec::new();
+        }
+        let Some(coat) = &mut self.coat else {
+            return Vec::new();
+        };
+        if let Some(grazing) = &mut coat.grazing {
+            if matches!(grazing.phase, GrazePhase::Chewing) {
+                if now < self.hurt_until {
+                    coat.grazing = None;
+                    return Vec::new();
+                }
+                if now >= grazing.end - Duration::from_millis(200) {
+                    grazing.phase = GrazePhase::Done;
+                    if let Some((position, old, new)) = grazing_block(&ctx.terrain, self.position) {
+                        let (tx, result) = oneshot::channel();
+                        if ctx
+                            .blocks
+                            .worlds
+                            .submit_terrain(
+                                ctx.blocks.handle,
+                                vec![(position, new)],
+                                false,
+                                Some(vec![old]),
+                                Reply::Control(tx),
+                            )
+                            .is_ok()
+                        {
+                            grazing.phase = GrazePhase::Committing {
+                                position,
+                                old,
+                                result,
+                            };
+                        }
+                    }
+                }
+            }
+            let mut packets = Vec::new();
+            if let GrazePhase::Committing {
+                position,
+                old,
+                result,
+            } = &mut grazing.phase
+            {
+                match result.try_recv() {
+                    Ok(Ok(())) => {
+                        packets.push(pvp::block_break_effect(*position, old.state()));
+                        grazing.phase = GrazePhase::Done;
+                        if coat.shorn {
+                            coat.shorn = false;
+                            packets.push(coat.packet(id));
+                            return packets;
+                        }
+                    }
+                    Ok(Err(_)) | Err(oneshot::error::TryRecvError::Closed) => {
+                        grazing.phase = GrazePhase::Done
+                    }
+                    Err(oneshot::error::TryRecvError::Empty) => {}
+                }
+            }
+            if now >= grazing.end && matches!(grazing.phase, GrazePhase::Done) {
+                coat.grazing = None;
+            }
+            return packets;
+        }
+        if self.on_ground
+            && now >= self.hurt_until
+            && self.next_random().is_multiple_of(1000)
+            && grazing_block(&ctx.terrain, self.position).is_some()
+        {
+            self.coat.as_mut().unwrap().grazing = Some(Grazing {
+                end: now + Duration::from_secs(2),
+                phase: GrazePhase::Chewing,
+            });
+            return vec![pvp::sheep_grazing(id)];
+        }
+        Vec::new()
+    }
+}
+
+impl InstanceDir {
+    pub(in crate::replication) fn mob_interact(
+        &mut self,
+        player: i32,
+        target: i32,
+        hand: u8,
+        pose: EntitySnapshot,
+        game: &mut State,
+    ) -> bool {
+        if !game.crafting
+            || !matches!(game.mode, 0..=2)
+            || game.item_config.policy == InventoryPolicy::ArenaKit
+        {
+            return false;
+        }
+        let Some(mob) = self.mobs.entities.get(&target) else {
+            return false;
+        };
+        let reach = if game.mode == 1 { 5.0 } else { 3.0 };
+        if !mob.viewers.contains(&player) || !mob.can_be_hit(pose, game.terrain.as_ref(), reach) {
+            return false;
+        }
+        let slot = if hand == 0 {
+            36 + usize::from(game.inventory.selected)
+        } else {
+            45
+        };
+        let held = game.inventory.slots[slot];
+        if mob.kind == MobKind::Cow && held.id() == Item::Bucket.id() {
+            return self.milk_cow(player, target, slot, pose, game);
+        }
+        let Some(coat) = &mob.coat else {
+            return false;
+        };
+        let Some(wool) = coat.wool() else {
+            return false;
+        };
+        if held.id() == Item::Shears.id() {
+            return self.shear_sheep(player, target, hand, slot, wool, game);
+        }
+        let Ok(color) = u8::try_from(held.id() - FIRST_DYE) else {
+            return false;
+        };
+        if color > 15 || color == coat.color {
+            return false;
+        }
+        let mob = self.mobs.entities.get_mut(&target).unwrap();
+        let coat = mob.coat.as_mut().unwrap();
+        coat.color = color;
+        let coat_packet = coat.packet(target);
+        let position = mob.position;
+        let viewers = mob.viewers.clone();
+        if game.mode != 1 {
+            game.inventory.slots[slot].take(1);
+            game.inventory.changed();
+        }
+        self.broadcast_mob(&viewers, vec![coat_packet]);
+        self.livestock_sound(&viewers, player, "minecraft:item.dye.use", position);
+        true
+    }
+
+    fn milk_cow(
+        &mut self,
+        player: i32,
+        target: i32,
+        slot: usize,
+        pose: EntitySnapshot,
+        game: &mut State,
+    ) -> bool {
+        if game.mode == 1 {
+            if !game.inventory.slots[9..46].contains(&Item::MilkBucket) {
+                game.inventory.insert(Item::MilkBucket);
+            }
+        } else if game.inventory.slots[slot].count() == 1 {
+            game.inventory.slots[slot] = Item::MilkBucket;
+            game.inventory.changed();
+        } else if game.inventory.slots[9..45].contains(&Item::Empty) {
+            game.inventory.slots[slot].take(1);
+            game.inventory.insert(Item::MilkBucket);
+        } else {
+            let Some(reservation) = self.reserve_item(game.item_config) else {
+                return false;
+            };
+            game.inventory.slots[slot].take(1);
+            game.inventory.changed();
+            let direction = crate::gameplay::yaw_axes(pose.rotation[0]);
+            self.item_spawn(
+                Item::MilkBucket,
+                [pose.position[0], pose.position[1] + 1.32, pose.position[2]],
+                [direction[0] * 0.3, 0.1, direction[1] * 0.3],
+                Duration::from_secs(2),
+                reservation,
+            );
+        }
+        let viewers = &self.mobs.entities[&target].viewers;
+        self.livestock_sound(viewers, player, "minecraft:entity.cow.milk", pose.position);
+        true
+    }
+
+    fn shear_sheep(
+        &mut self,
+        player: i32,
+        target: i32,
+        hand: u8,
+        slot: usize,
+        wool: Item,
+        game: &mut State,
+    ) -> bool {
+        let count = 1 + self.mobs.entities.get_mut(&target).unwrap().next_random() % 3;
+        // Reserve the entire shear before changing the coat or spending durability.
+        let Some(reservations) = (0..count)
+            .map(|_| self.reserve_item(game.item_config))
+            .collect::<Option<Vec<_>>>()
+        else {
+            return false;
+        };
+        let mob = self.mobs.entities.get_mut(&target).unwrap();
+        let coat = mob.coat.as_mut().unwrap();
+        coat.shorn = true;
+        let coat_packet = coat.packet(target);
+        let viewers = mob.viewers.clone();
+        let position = mob.position;
+        let mut velocities = [[0.; 3]; 3];
+        for velocity in velocities.iter_mut().take(count as usize) {
+            let jitter = |value| f64::from(value) / 255.0;
+            *velocity = [
+                (jitter(mob.next_u8()) - jitter(mob.next_u8())) * 0.1,
+                0.2 + jitter(mob.next_u8()) * 0.05,
+                (jitter(mob.next_u8()) - jitter(mob.next_u8())) * 0.1,
+            ];
+        }
+        if game.mode != 1 {
+            game.inventory.slots[slot].wear(1);
+            game.inventory.changed();
+        }
+        self.broadcast_mob(&viewers, vec![coat_packet]);
+        self.broadcast_critical(player, vec![pvp::swing(player, hand)], true);
+        self.sim_sound_near(position, "minecraft:entity.sheep.shear", 1.0);
+        for (reservation, velocity) in reservations.into_iter().zip(velocities) {
+            self.item_spawn(
+                wool,
+                [position[0], position[1] + 1.0, position[2]],
+                velocity,
+                Duration::from_millis(500),
+                reservation,
+            );
+        }
+        true
+    }
+
+    fn livestock_sound(
+        &self,
+        viewers: &std::collections::HashSet<i32>,
+        except: i32,
+        sound: &str,
+        position: [f64; 3],
+    ) {
+        // These interactions play their sound immediately on the interacting stock client.
+        let mut seed = [0; 8];
+        let _ = openssl::rand::rand_bytes(&mut seed);
+        let packet: std::sync::Arc<[Vec<u8>]> =
+            std::sync::Arc::from([pvp::sound(sound, position, i64::from_be_bytes(seed))]);
+        let now = Instant::now();
+        for &viewer in viewers {
+            if viewer != except && self.members.contains_key(&viewer) {
+                self.critical(
+                    viewer,
+                    Delivery::Packets {
+                        entity: None,
+                        packets: packet.clone(),
+                        at: now,
+                    },
+                );
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gameplay::{BlockOwner, ItemConfig};
+    use smolmc_world::{BuiltinPreset, WorldProfile, generate_world};
+    use std::sync::Arc;
+
+    #[tokio::test]
+    async fn grazing_waits_for_the_grass_edit_before_regrowing_wool() {
+        let (base, _) = generate_world(BuiltinPreset::Flat, 0).unwrap();
+        let position = [8.5, 64., 8.5];
+        let ground = [8, 63, 8];
+        let service = crate::Service::with_terrain_instances(
+            1,
+            WorldProfile::builder(),
+            base.clone(),
+            position,
+        )
+        .unwrap();
+        let world = service.default_world().unwrap();
+        let membership = service.worlds.attach(1, world).unwrap();
+        let ctx = WorldCtx {
+            terrain: TerrainSnapshot {
+                base,
+                overlay: membership.terrain.borrow().clone(),
+            },
+            blocks: BlockOwner {
+                terrain: membership.terrain.clone(),
+                worlds: service.worlds.clone(),
+                handle: world,
+            },
+            item_config: ItemConfig::default(),
+            chests: None,
+            furnaces: None,
+        };
+        let now = Instant::now();
+        let mut dir = InstanceDir::new(Arc::default());
+        let sheep = dir.sim_spawn_mob(MobKind::Sheep, position, now).unwrap();
+        let mob = dir.mobs.entities.get_mut(&sheep).unwrap();
+        let deadline = now + Duration::from_millis(200);
+        let coat = mob.coat.as_mut().unwrap();
+        coat.color = 14;
+        coat.shorn = true;
+        coat.grazing = Some(Grazing {
+            end: deadline,
+            phase: GrazePhase::Chewing,
+        });
+
+        assert!(mob.tick_grazing(sheep, &ctx, now).is_empty());
+        assert!(mob.coat.as_ref().unwrap().shorn);
+        let packets = tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                let packets = mob.tick_grazing(sheep, &ctx, Instant::now());
+                if !packets.is_empty() {
+                    break packets;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            packets,
+            vec![
+                pvp::block_break_effect(ground, Material::GrassBlock.state()),
+                pvp::sheep_coat(sheep, 14, false)
+            ]
+        );
+        assert_eq!(
+            membership.terrain.borrow().override_at(ground),
+            Some(Material::Dirt)
+        );
+        assert_eq!(
+            mob.coat.as_ref().unwrap().wool(),
+            Item::named("minecraft:red_wool", 1)
+        );
+
+        // Force the next attempt to read the old grass snapshot. The commit must reject it.
+        let now = Instant::now();
+        let coat = mob.coat.as_mut().unwrap();
+        coat.shorn = true;
+        coat.grazing = Some(Grazing {
+            end: now + Duration::from_millis(200),
+            phase: GrazePhase::Chewing,
+        });
+        assert!(mob.tick_grazing(sheep, &ctx, now).is_empty());
+        assert!(mob.coat.as_ref().unwrap().shorn);
+        assert_eq!(
+            membership.terrain.borrow().override_at(ground),
+            Some(Material::Dirt)
+        );
+    }
+}

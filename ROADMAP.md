@@ -25,6 +25,9 @@ resource measurements.
 
 ## Open work
 
+The prioritized list of unfinished work, including vanilla-parity blockers and
+the decisions they wait on, is in [OUTSTANDING.md](OUTSTANDING.md).
+
 - Broaden verification. Make stock-client checks easier to repeat, add portable
   synthetic terrain fixtures where useful, and measure longer mixed workloads
   on modest Linux hosts. Capture resource use and cleanup after repeated

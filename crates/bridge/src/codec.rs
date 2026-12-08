@@ -29,6 +29,15 @@ impl<'a> Reader<'a> {
     pub fn i32(&mut self) -> io::Result<i32> {
         Ok(i32::from_be_bytes(self.take(4)?.try_into().unwrap()))
     }
+    pub fn i64(&mut self) -> io::Result<i64> {
+        Ok(i64::from_be_bytes(self.take(8)?.try_into().unwrap()))
+    }
+    pub fn f32(&mut self) -> io::Result<f32> {
+        Ok(f32::from_be_bytes(self.take(4)?.try_into().unwrap()))
+    }
+    pub fn f64(&mut self) -> io::Result<f64> {
+        Ok(f64::from_be_bytes(self.take(8)?.try_into().unwrap()))
+    }
     pub fn string(&mut self, max: usize) -> io::Result<&'a str> {
         let n = self.u16()? as usize;
         if n > max {

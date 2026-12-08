@@ -14,14 +14,14 @@ import java.util.concurrent.atomic.*;
 import java.util.function.*;
 
 /**
- * Optional local SmolMC SDK 0.5.0 (schema 1.4), Java 17+. Every operation is async. close()
+ * Optional local SmolMC SDK 0.6.0 (schema 1.5), Java 17+. Every operation is async. close()
  * disconnects this control peer; launched process ownership is separate. Dependent actions may run
  * on bounded completion workers or the attaching caller (standard CompletableFuture behavior).
  * Never block waiting for another SDK future inside such an action; compose with thenCompose
  * instead.
  */
 public final class MinecraftRustServer implements AutoCloseable {
-  public static final String API_VERSION = "0.5.0";
+  public static final String API_VERSION = "0.6.0";
   static final int MAX_FRAME = 131072, MAX_PENDING = 64;
 
   public enum Profile {
@@ -253,7 +253,7 @@ public final class MinecraftRustServer implements AutoCloseable {
                 d.writeLong(1);
                 d.writeByte(0);
                 d.writeShort(1);
-                d.writeShort(4);
+                d.writeShort(5);
                 d.write(token);
               });
       try {
@@ -268,7 +268,7 @@ public final class MinecraftRustServer implements AutoCloseable {
       int status = r.u16();
       if (status != 0) throw error(status, r.string(1024));
       UUID id = r.uuid();
-      if (r.u16() != 1 || r.u16() != 4 || !r.string(32).equals(API_VERSION))
+      if (r.u16() != 1 || r.u16() != 5 || !r.string(32).equals(API_VERSION))
         throw new IOException("unsupported SDK/schema version");
       boolean control = r.u8() == 1;
       r.end();
@@ -505,6 +505,75 @@ public final class MinecraftRustServer implements AutoCloseable {
             return List.copyOf(result);
           });
     }
+
+    /** Schema 1.5: updates or clears (empty title) the world scoreboard sidebar. */
+    public CompletableFuture<Void> setScoreboard(
+        WorldHandle w, String title, List<Map.Entry<String, Integer>> lines) {
+      Objects.requireNonNull(w);
+      Objects.requireNonNull(title);
+      Objects.requireNonNull(lines);
+      if (lines.size() > 15) throw new IllegalArgumentException("max 15 scoreboard lines");
+      List<Map.Entry<String, Integer>> copy = List.copyOf(lines);
+      return empty(
+          28,
+          d -> {
+            putWorld(d, w);
+            putString(d, title, 64);
+            d.writeShort(copy.size());
+            for (Map.Entry<String, Integer> e : copy) {
+              putString(d, e.getKey(), 64);
+              d.writeInt(e.getValue());
+            }
+          });
+    }
+
+    /** Schema 1.5: creates, updates, or removes a world bossbar. */
+    public CompletableFuture<Void> setBossBar(
+        WorldHandle w,
+        String key,
+        String title,
+        float progress,
+        int color,
+        int overlay,
+        boolean remove) {
+      return empty(
+          29,
+          d -> {
+            putWorld(d, w);
+            putString(d, key, 32);
+            putString(d, title, 128);
+            d.writeFloat(progress);
+            d.writeInt(color);
+            d.writeInt(overlay);
+            d.writeBoolean(remove);
+          });
+    }
+
+    /** Schema 1.5: sets world day time and daylight pause state. */
+    public CompletableFuture<Void> setWorldTime(WorldHandle w, long ticks, boolean paused) {
+      return empty(
+          30,
+          d -> {
+            putWorld(d, w);
+            d.writeLong(ticks);
+            d.writeBoolean(paused);
+          });
+    }
+
+    /** Schema 1.5: spawns a bounded server-simulated mob at the given position. */
+    public CompletableFuture<Integer> spawnMob(
+        WorldHandle w, String kind, double x, double y, double z) {
+      return request(
+          31,
+          d -> {
+            putWorld(d, w);
+            putString(d, kind, 32);
+            d.writeDouble(x);
+            d.writeDouble(y);
+            d.writeDouble(z);
+          },
+          Wire::i32);
+    }
   }
 
   public final class Players {
@@ -551,6 +620,54 @@ public final class MinecraftRustServer implements AutoCloseable {
           d -> {
             putPlayer(d, p);
             putString(d, text, 1024);
+          });
+    }
+
+    /** Schema 1.5: displays title and subtitle on a player screen. */
+    public CompletableFuture<Void> sendTitle(
+        PlayerHandle p, String title, String subtitle, int fadeIn, int stay, int fadeOut) {
+      return empty(
+          26,
+          d -> {
+            putPlayer(d, p);
+            putString(d, title, 256);
+            putString(d, subtitle, 256);
+            d.writeInt(fadeIn);
+            d.writeInt(stay);
+            d.writeInt(fadeOut);
+          });
+    }
+
+    /** Schema 1.5: displays actionbar text above hotbar. */
+    public CompletableFuture<Void> sendActionBar(PlayerHandle p, String text) {
+      return empty(
+          27,
+          d -> {
+            putPlayer(d, p);
+            putString(d, text, 256);
+          });
+    }
+
+    /** Schema 1.5: applies a bounded status effect to a player. */
+    public CompletableFuture<Void> giveEffect(
+        PlayerHandle p, String effect, int amplifier, int durationTicks) {
+      return empty(
+          32,
+          d -> {
+            putPlayer(d, p);
+            putString(d, effect, 32);
+            d.writeByte(amplifier);
+            d.writeInt(durationTicks);
+          });
+    }
+
+    /** Schema 1.5: sets player game mode (0 survival, 1 creative, 2 adventure). */
+    public CompletableFuture<Void> setGameMode(PlayerHandle p, int mode) {
+      return empty(
+          33,
+          d -> {
+            putPlayer(d, p);
+            d.writeByte(mode);
           });
     }
   }

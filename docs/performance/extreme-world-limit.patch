@@ -1,0 +1,11 @@
+--- a/crates/world/src/instance.rs
++++ b/crates/world/src/instance.rs
+@@ -34,7 +34,7 @@
+     pub generation: u64,
+ }
+ static NEXT_WORLD: AtomicU64 = AtomicU64::new(1);
+-pub const MAX_INSTANCES: usize = 4096;
++pub const MAX_INSTANCES: usize = 20_000;
+ pub const MAX_TEMPLATES: usize = 16;
+ 
+ /// Process-unique identifier for an immutable world template.

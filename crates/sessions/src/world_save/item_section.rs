@@ -4,7 +4,7 @@ use super::{Format, input, invalid};
 use crate::{
     Service, WorldHandle,
     furnace::{MAX_FURNACES, SavedSet, Snapshot},
-    inventory::{AccountEntry, Inventory},
+    inventory::{AccountEntry, Inventory, SavedPlayerState},
     storage::{CHEST_SLOTS, MAX_CHESTS, SavedSet as SavedChests},
 };
 use smolmc_protocol_777::pvp::Item;
@@ -16,6 +16,7 @@ const INVENTORY_BYTES: usize = 16 + 1 + 47 * STACK_BYTES;
 const GRID_BYTES: usize = 9 * STACK_BYTES;
 const CHEST_BYTES: usize = 12 + CHEST_SLOTS * STACK_BYTES;
 const FURNACE_RECORD_BYTES: usize = 12 + 3 * STACK_BYTES + 6;
+const SURVIVAL_PLAYER_MAX_BYTES: usize = 4 + 4 + 4 + 1 + 24 + 1 + crate::effects::MAX_EFFECTS * 9;
 pub(super) const MAX_ACCOUNTS: usize = 1024;
 pub(super) const MAX_BYTES: usize = 1
     + 12
@@ -25,7 +26,8 @@ pub(super) const MAX_BYTES: usize = 1
     + 2
     + MAX_FURNACES * FURNACE_RECORD_BYTES
     + 2
-    + MAX_ACCOUNTS * (INVENTORY_BYTES + GRID_BYTES);
+    + MAX_ACCOUNTS * (INVENTORY_BYTES + GRID_BYTES + SURVIVAL_PLAYER_MAX_BYTES)
+    + 12;
 
 pub(super) struct Items {
     pub chest_anchor: Option<[i32; 3]>,
@@ -33,6 +35,10 @@ pub(super) struct Items {
     pub furnace_origin: Option<[i32; 3]>,
     pub furnaces: Vec<([i32; 3], Snapshot)>,
     players: BTreeMap<[u8; 16], Inventory>,
+    day_time: i64,
+    time_rate: f32,
+    clock_custom: bool,
+    player_survival: BTreeMap<[u8; 16], SavedPlayerState>,
 }
 
 impl Items {
@@ -43,11 +49,23 @@ impl Items {
             furnace_origin: None,
             furnaces: Vec::new(),
             players: BTreeMap::new(),
+            day_time: 6000,
+            time_rate: 1.0,
+            clock_custom: false,
+            player_survival: BTreeMap::new(),
         }
     }
 
+    pub fn has_v7_state(&self) -> bool {
+        self.clock_custom
+            || (self.time_rate - 1.0).abs() > 1.0e-4
+            || self.player_survival.values().any(|s| !s.is_default())
+    }
+
     pub fn format(&self, crafting: bool) -> Format {
-        if self.chests.len() > 1
+        if self.has_v7_state() {
+            Format::V7
+        } else if self.chests.len() > 1
             || self
                 .chests
                 .first()
@@ -65,18 +83,25 @@ impl Items {
         }
     }
 
-    pub fn restore_containers_and_players(self, service: &mut Service) -> (SavedChests, SavedSet) {
+    pub fn restore_containers_and_players(
+        mut self,
+        service: &mut Service,
+    ) -> (SavedChests, SavedSet) {
+        *service.world_clock.lock().unwrap() =
+            (self.day_time, self.time_rate <= 0.0, self.clock_custom);
         service
             .item_accounts
             .lock()
             .unwrap()
             .extend(self.players.into_iter().map(|(uuid, inventory)| {
+                let survival = self.player_survival.remove(&uuid).unwrap_or_default();
                 (
                     uuid,
                     AccountEntry {
                         inventory,
                         pending: false,
                         live: None,
+                        survival,
                     },
                 )
             }));
@@ -126,16 +151,30 @@ impl Items {
         {
             return Err(busy());
         }
+        let now = tokio::time::Instant::now();
         let mut players = entries
             .iter()
             .filter(|(_, entry)| entry.live.is_none())
             .map(|(uuid, entry)| (*uuid, entry.inventory.clone()))
+            .collect::<BTreeMap<_, _>>();
+        let mut player_survival = entries
+            .iter()
+            .filter(|(_, entry)| entry.live.is_none())
+            .map(|(uuid, entry)| (*uuid, entry.survival.clone()))
             .collect::<BTreeMap<_, _>>();
         players.extend(
             games
                 .iter()
                 .map(|(uuid, game)| (*uuid, game.inventory.clone())),
         );
+        player_survival.extend(
+            games
+                .iter()
+                .map(|(uuid, game)| (*uuid, SavedPlayerState::from_state(game, now))),
+        );
+        let (day_time, paused, custom) = *service.world_clock.lock().unwrap();
+        let time_rate = if paused { 0.0 } else { 1.0 };
+        let clock_custom = custom || (day_time - 6000).abs() >= 1200;
         let overlay = service
             .worlds
             .terrain_snapshot(world)
@@ -145,7 +184,7 @@ impl Items {
             saved_chests.map_or((None, Vec::new()), |s| (s.anchor, s.entries));
         let saved_furnaces = persistent_furnaces
             .as_ref()
-            .map(|furnaces| furnaces.save(tokio::time::Instant::now()));
+            .map(|furnaces| furnaces.save(now));
         let (furnace_origin, furnaces) =
             saved_furnaces.map_or((None, Vec::new()), |s| (s.origin, s.entries));
         Ok((
@@ -156,6 +195,10 @@ impl Items {
                 furnace_origin,
                 furnaces,
                 players,
+                day_time,
+                time_rate,
+                clock_custom,
+                player_survival,
             },
         ))
     }
@@ -234,7 +277,7 @@ impl Items {
                 }
                 write_furnaces(out, &self.furnaces);
             }
-            Format::V6 => {
+            Format::V6 | Format::V7 => {
                 out.push(
                     u8::from(self.chest_anchor.is_some())
                         | (u8::from(crafting) << 1)
@@ -268,6 +311,32 @@ impl Items {
             if crafting {
                 for stack in inventory.crafting_grid() {
                     write_stack(out, *stack);
+                }
+            }
+        }
+        if format == Format::V7 {
+            out.extend(self.day_time.to_be_bytes());
+            out.extend(self.time_rate.to_be_bytes());
+            for uuid in self.players.keys() {
+                let state = self.player_survival.get(uuid).cloned().unwrap_or_default();
+                out.extend(state.health.to_be_bytes());
+                out.extend(state.food.to_be_bytes());
+                out.extend(state.saturation.to_be_bytes());
+                match state.respawn_pos {
+                    Some(pos) => {
+                        out.push(1);
+                        for v in pos {
+                            out.extend(v.to_be_bytes());
+                        }
+                    }
+                    None => out.push(0),
+                }
+                let cap = state.effects.len().min(crate::effects::MAX_EFFECTS);
+                out.push(cap as u8);
+                for &(id, amp, ticks) in state.effects.iter().take(cap) {
+                    out.extend(id.to_be_bytes());
+                    out.push(amp);
+                    out.extend(ticks.to_be_bytes());
                 }
             }
         }
@@ -331,7 +400,7 @@ impl Items {
                 let chests = chest.map(|c| vec![c]).unwrap_or_default();
                 (chest_anchor, chests, furnace_origin, furnaces)
             }
-            Format::V6 => {
+            Format::V6 | Format::V7 => {
                 let [flags] = take_bytes::<1>(&mut bytes)?;
                 if flags & !7 != 0 {
                     return Err(invalid("invalid world save item flags"));
@@ -368,11 +437,17 @@ impl Items {
             }
         };
         let count = u16::from_be_bytes(take_bytes(&mut bytes)?) as usize;
-        let records = bytes;
         let record_bytes = INVENTORY_BYTES + if crafting { GRID_BYTES } else { 0 };
-        if count > MAX_ACCOUNTS || records.len() != count * record_bytes {
+        let needed = count
+            .checked_mul(record_bytes)
+            .ok_or_else(|| invalid("invalid world save item account count"))?;
+        if count > MAX_ACCOUNTS
+            || (format != Format::V7 && bytes.len() != needed)
+            || (format == Format::V7 && bytes.len() < needed)
+        {
             return Err(invalid("invalid world save item account count"));
         }
+        let (records, mut trailer) = bytes.split_at(needed);
         let mut players = BTreeMap::new();
         for record in records.chunks_exact(record_bytes) {
             let uuid: [u8; 16] = record[..16].try_into().unwrap();
@@ -409,12 +484,66 @@ impl Items {
             }
             players.insert(uuid, inventory);
         }
+        let mut day_time = 6000i64;
+        let mut time_rate = 1.0f32;
+        let mut player_survival = BTreeMap::new();
+        if format == Format::V7 {
+            day_time = i64::from_be_bytes(take_bytes(&mut trailer)?);
+            time_rate = f32::from_be_bytes(take_bytes(&mut trailer)?);
+            if day_time < 0 || !time_rate.is_finite() || !(0.0..=100.0).contains(&time_rate) {
+                return Err(invalid("invalid world save clock metadata"));
+            }
+            for &uuid in players.keys() {
+                let health = f32::from_be_bytes(take_bytes(&mut trailer)?);
+                let food = i32::from_be_bytes(take_bytes(&mut trailer)?);
+                let saturation = f32::from_be_bytes(take_bytes(&mut trailer)?);
+                let [has_respawn] = take_bytes::<1>(&mut trailer)?;
+                let respawn_pos = match has_respawn {
+                    0 => None,
+                    1 => Some([
+                        f64::from_be_bytes(take_bytes(&mut trailer)?),
+                        f64::from_be_bytes(take_bytes(&mut trailer)?),
+                        f64::from_be_bytes(take_bytes(&mut trailer)?),
+                    ]),
+                    _ => return Err(invalid("invalid world save respawn flag")),
+                };
+                let [effect_count] = take_bytes::<1>(&mut trailer)?;
+                if usize::from(effect_count) > crate::effects::MAX_EFFECTS {
+                    return Err(invalid("invalid world save effect count"));
+                }
+                let mut effects = Vec::with_capacity(usize::from(effect_count));
+                for _ in 0..effect_count {
+                    let id = i32::from_be_bytes(take_bytes(&mut trailer)?);
+                    let [amp] = take_bytes::<1>(&mut trailer)?;
+                    let ticks = i32::from_be_bytes(take_bytes(&mut trailer)?);
+                    effects.push((id, amp, ticks));
+                }
+                let state = SavedPlayerState {
+                    health,
+                    food,
+                    saturation,
+                    respawn_pos,
+                    effects,
+                };
+                if !state.valid() {
+                    return Err(invalid("invalid world save survival state"));
+                }
+                player_survival.insert(uuid, state);
+            }
+            if !trailer.is_empty() {
+                return Err(invalid("trailing bytes in world save V7 survival section"));
+            }
+        }
         Ok(Self {
             chest_anchor,
             chests,
             furnace_origin,
             furnaces,
             players,
+            day_time,
+            time_rate,
+            clock_custom: format == Format::V7,
+            player_survival,
         })
     }
 }

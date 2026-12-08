@@ -38,9 +38,21 @@ pub struct Outcome {
     pub(super) chest: Option<Box<ChestChange>>,
     pub(super) furnace: Option<Box<FurnaceChange>>,
     pub(super) extra_drops: Vec<([i32; 3], Item, Reservation)>,
+    pub(super) hand_swing: Option<u8>,
     pub(super) block_sound: Option<(&'static str, [i32; 3])>,
     pub(super) trigger_gravity: Vec<[i32; 3]>,
     pub(super) spawn_tnt: Option<[i32; 3]>,
+    pub(super) bucket: Option<Box<BucketExchange>>,
+    pub replace_slot: Option<(usize, Item)>,
+    pub(super) notify_fluids: Vec<([i32; 3], Material)>,
+}
+
+#[derive(Debug)]
+pub(super) struct BucketExchange {
+    pub(super) hand_slot: Option<(usize, Item)>,
+    pub(super) result: Item,
+    pub(super) overflow: Option<Reservation>,
+    pub(super) drop_pos: [i32; 3],
 }
 
 #[derive(Debug)]
@@ -92,7 +104,11 @@ impl Completion {
         });
     }
 }
-pub(super) fn complete_inventory(shared: &gameplay::Shared, ok: bool, outcome: &Outcome) -> bool {
+pub(super) fn complete_inventory(
+    shared: &gameplay::Shared,
+    ok: bool,
+    outcome: &mut Outcome,
+) -> bool {
     let mut game = shared.lock().unwrap();
     if !game.pending_block {
         return false;
@@ -100,7 +116,34 @@ pub(super) fn complete_inventory(shared: &gameplay::Shared, ok: bool, outcome: &
     game.pending_block = false;
     game.pending_commit = false;
     if ok {
-        if let Some(slot) = outcome.consume {
+        if let Some(exchange) = &mut outcome.bucket {
+            if let Some((slot, expected)) = exchange.hand_slot {
+                if game.inventory.slots[slot] == expected {
+                    game.inventory.slots[slot].take(1);
+                    game.inventory.potion_kinds[slot] = 0;
+                    if game.inventory.slots[slot] == Item::Empty {
+                        game.inventory.slots[slot] = exchange.result;
+                    } else {
+                        let left = game.inventory.insert(exchange.result);
+                        if left != Item::Empty {
+                            let reservation = exchange
+                                .overflow
+                                .take()
+                                .expect("stacked bucket reserves overflow before commit");
+                            outcome
+                                .extra_drops
+                                .push((exchange.drop_pos, left, reservation));
+                        }
+                    }
+                    game.inventory.changed();
+                }
+            } else if !game.inventory.slots[9..46].contains(&exchange.result) {
+                game.inventory.insert(exchange.result);
+            }
+        } else if let Some((slot, replacement)) = outcome.replace_slot {
+            game.inventory.slots[slot] = replacement;
+            game.inventory.changed();
+        } else if let Some(slot) = outcome.consume {
             game.inventory.slots[slot].take(1);
             game.inventory.changed();
         } else if let Some((slot, wear)) = outcome.wear_slot {
@@ -121,12 +164,15 @@ pub(super) fn complete_inventory(shared: &gameplay::Shared, ok: bool, outcome: &
     if !game.item_active
         && let Some((accounts, uuid)) = &game.account
     {
+        let survival =
+            crate::inventory::SavedPlayerState::from_state(&game, tokio::time::Instant::now());
         accounts.lock().unwrap().insert(
             *uuid,
             crate::inventory::AccountEntry {
                 inventory: game.inventory.clone(),
                 pending: false,
                 live: None,
+                survival,
             },
         );
     }
@@ -198,10 +244,29 @@ fn lookup_loot(material: Material, tool: Option<Item>) -> Item {
             Item::Gravel
         };
     }
+    if let Some(age) = material.wheat_age() {
+        return if age >= 7 {
+            Item::Wheat
+        } else {
+            Item::WheatSeeds
+        };
+    }
+    if matches!(info.name, "minecraft:short_grass" | "minecraft:tall_grass") {
+        let mut roll = [0u8; 1];
+        if openssl::rand::rand_bytes(&mut roll).is_ok() && roll[0] < 32 {
+            return Item::WheatSeeds;
+        }
+        return Item::Empty;
+    }
     if info.name == "minecraft:oak_leaves" {
         let mut roll = [0u8; 1];
-        if openssl::rand::rand_bytes(&mut roll).is_ok() && roll[0] < 13 {
-            return Item::Apple;
+        if openssl::rand::rand_bytes(&mut roll).is_ok() {
+            if roll[0] < 13 {
+                return Item::Apple;
+            }
+            if roll[0] < 26 {
+                return Item::OakSapling;
+            }
         }
         return Item::Empty;
     }
@@ -477,9 +542,9 @@ impl InstanceDir {
         self.broadcast_critical(id, vec![equipment], false);
     }
     #[cfg(test)]
-    fn block_complete(&mut self, id: i32, ok: bool, outcome: Outcome) {
+    fn block_complete(&mut self, id: i32, ok: bool, mut outcome: Outcome) {
         let game = self.members[&id].game.clone().unwrap();
-        if complete_inventory(&game, ok, &outcome) {
+        if complete_inventory(&game, ok, &mut outcome) {
             self.block_committed(Some(id), ok, outcome);
         }
     }
@@ -531,6 +596,9 @@ impl InstanceDir {
                     reservation,
                 );
             }
+            if let (Some(id), Some(hand)) = (recipient, outcome.hand_swing) {
+                self.broadcast_critical(id, vec![smolmc_protocol_777::pvp::swing(id, hand)], true);
+            }
             if let Some((sound, pos)) = outcome.block_sound {
                 let mut seed = [0; 8];
                 let _ = openssl::rand::rand_bytes(&mut seed);
@@ -572,6 +640,20 @@ impl InstanceDir {
             if let Some(pos) = outcome.spawn_tnt {
                 let now = Instant::now();
                 self.sim_spawn_tnt(pos, 80, false, now);
+            }
+            if !outcome.notify_fluids.is_empty()
+                && let Some(terrain) = self
+                    .members
+                    .values()
+                    .find_map(|m| m.game.as_ref())
+                    .and_then(|g| {
+                        let mut g = g.lock().unwrap();
+                        g.refresh_terrain();
+                        g.terrain.clone()
+                    })
+            {
+                self.fluids
+                    .notify_neighbors_from(&outcome.notify_fluids, &terrain, Instant::now());
             }
         }
         if let Some(id) = recipient {
@@ -740,8 +822,84 @@ impl InstanceDir {
         }
     }
 }
+fn fluid_current(terrain: &TerrainSnapshot, position: [f64; 3]) -> [f64; 3] {
+    let cell = position.map(|n| n.floor() as i32);
+    let Some((lava, surface)) = gameplay::fluid_surface(terrain, cell) else {
+        return [0.0; 3];
+    };
+    if surface <= position[1] {
+        return [0.0; 3];
+    }
+    let material = terrain.block(cell);
+    let level = material
+        .water_level()
+        .or_else(|| material.lava_level())
+        .unwrap_or(0);
+    let height = |level: u8| f64::from(if level >= 8 { 8 } else { 8 - level }) / 9.0;
+    let own_height = height(level);
+    let fluid_level = |pos| {
+        let neighbor = terrain.block(pos);
+        if lava {
+            neighbor.lava_level()
+        } else {
+            neighbor
+                .water_level()
+                .or_else(|| (neighbor.has_fluid_state() && !neighbor.is_lava()).then_some(0))
+        }
+    };
+    let mut flow = [0.0, 0.0, 0.0];
+    let mut ledge = false;
+    for [dx, dz] in [[1, 0], [-1, 0], [0, 1], [0, -1]] {
+        let next = [cell[0] + dx, cell[1], cell[2] + dz];
+        let neighbor = terrain.block(next);
+        let difference = if let Some(level) = fluid_level(next) {
+            own_height - height(level)
+        } else if !neighbor.has_fluid_state() && neighbor.info().boxes.is_empty() {
+            fluid_level([next[0], next[1] - 1, next[2]])
+                .map_or(0.0, |level| own_height + 8.0 / 9.0 - height(level))
+        } else {
+            ledge |= neighbor.solid() || terrain.block([next[0], next[1] + 1, next[2]]).solid();
+            0.0
+        };
+        flow[0] += f64::from(dx) * difference;
+        flow[2] += f64::from(dz) * difference;
+    }
+    let horizontal = flow[0].hypot(flow[2]);
+    if horizontal > 0.0 {
+        flow[0] /= horizontal;
+        flow[2] /= horizontal;
+    }
+    if level == 8 && ledge {
+        flow[1] = -6.0;
+    }
+    let length = flow[0].hypot(flow[2]).hypot(flow[1]);
+    if length <= 1e-6 {
+        return [0.0; 3];
+    }
+    let scale = if lava { 0.0045 } else { 0.014 };
+    flow.map(|n| n * scale / length)
+}
+
 fn step(item: &mut DropItem, terrain: Option<&TerrainSnapshot>) {
-    item.velocity[1] -= 0.04;
+    let [water, lava] = terrain.map_or([0.0; 2], |terrain| {
+        gameplay::fluid_depths(terrain, item.position, 0.125, 0.25)
+    });
+    let drag = if water > 0.1 {
+        Some(f64::from(0.99_f32))
+    } else if lava > 0.1 {
+        Some(f64::from(0.95_f32))
+    } else {
+        None
+    };
+    if let Some(drag) = drag {
+        item.velocity[0] *= drag;
+        item.velocity[2] *= drag;
+        if item.velocity[1] < 0.06 {
+            item.velocity[1] += 0.0005;
+        }
+    } else {
+        item.velocity[1] -= 0.04;
+    }
     let b = Aabb {
         min: [
             item.position[0] - 0.125,
@@ -775,6 +933,12 @@ fn step(item: &mut DropItem, terrain: Option<&TerrainSnapshot>) {
     item.velocity[0] *= friction;
     item.velocity[2] *= friction;
     item.velocity[1] *= 0.98_f32 as f64;
+    if let Some(terrain) = terrain
+        && (water > 0.0 || lava > 0.0)
+    {
+        let current = fluid_current(terrain, item.position);
+        item.velocity = std::array::from_fn(|i| item.velocity[i] + current[i]);
+    }
     if r.grounded && item.velocity[0].abs() + item.velocity[2].abs() < 0.003 {
         item.velocity = [0.; 3];
     }
@@ -785,6 +949,31 @@ mod tests {
     use super::*;
     fn block(n: u8) -> Item {
         Item::named("minecraft:cobblestone", n).unwrap()
+    }
+
+    #[tokio::test]
+    async fn submerged_drop_rises_without_lateral_drift_in_still_water() {
+        let terrain = crate::m1d_probe::terrain_with_edits(vec![
+            ([8, 64, 8], Material::water(0)),
+            ([8, 65, 8], Material::water(0)),
+        ])
+        .await;
+        let (mut dir, _, _) = fixture();
+        let reservation = dir.reserve_item(gameplay::ItemConfig::default()).unwrap();
+        let start = [8.5, 64.15, 8.5];
+        dir.item_spawn(
+            Item::IronPickaxe,
+            start,
+            [0.0; 3],
+            Duration::from_secs(2),
+            reservation,
+        );
+        let item = dir.drops.entities.values_mut().next().unwrap();
+        for _ in 0..100 {
+            step(item, Some(&terrain));
+        }
+        assert_eq!([item.position[0], item.position[2]], [start[0], start[2]]);
+        assert!(item.position[1] > 65.0 && item.position[1] < 66.0);
     }
 
     #[test]
@@ -889,9 +1078,7 @@ mod tests {
         let id = spawn(&mut d, block(8), [8., 64., 8.], Duration::from_secs(1));
         {
             let mut g = g.lock().unwrap();
-            for i in 9..45 {
-                g.inventory.slots[i] = block(64);
-            }
+            g.inventory.slots[9..45].fill(block(64));
             g.inventory.slots[36] = block(61);
         }
         d.item_pickup(id, now);
@@ -1013,7 +1200,7 @@ mod tests {
                 crate::inventory::AccountLease::attach(accounts.clone(), [7; 16], fresh.clone())
                     .is_err()
             );
-            let outcome = Outcome {
+            let mut outcome = Outcome {
                 pos: [10, 64, 8],
                 loot: Item::Empty,
                 cost: 1,
@@ -1021,8 +1208,8 @@ mod tests {
                 reservation: None,
                 ..Default::default()
             };
-            assert!(complete_inventory(&g, ok, &outcome));
-            assert!(!complete_inventory(&g, ok, &outcome));
+            assert!(complete_inventory(&g, ok, &mut outcome));
+            assert!(!complete_inventory(&g, ok, &mut outcome));
             let _lease =
                 crate::inventory::AccountLease::attach(accounts, [7; 16], fresh.clone()).unwrap();
             assert_eq!(
@@ -1059,7 +1246,7 @@ mod tests {
                     assert!(complete_inventory(
                         game,
                         ok,
-                        &Outcome {
+                        &mut Outcome {
                             pos: [10, 64, 8],
                             loot: Item::Empty,
                             cost: 1,

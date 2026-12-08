@@ -1,6 +1,10 @@
 //! Authoritative arena actions on the existing instance directory owner. No IO,
 //! new task, idle-world iteration or blocking Java callback occurs here.
+mod bucket;
+#[cfg(test)]
+mod fluid_tests;
 use super::*;
+use smolmc_world::Material;
 #[derive(Clone, Copy)]
 struct DamageContext {
     source: EntitySnapshot,
@@ -231,7 +235,7 @@ impl InstanceDir {
 
     fn finish_direct_damage(&mut self, shared: gameplay::Shared, info: DirectDamage) {
         let target = info.target;
-        let (health, dead, health_pkt, inv_update) = {
+        let (health, dead, health_pkt, inv_update, abs_pkt, cleared) = {
             let mut game = shared.lock().unwrap();
             let closed_menu = if game.dead { game.close_menu() } else { None };
             let inv_changed = info.old_inv != game.inventory.revision || closed_menu.is_some();
@@ -243,12 +247,44 @@ impl InstanceDir {
                 own.extend([game.inventory_packet(), game.inventory.attributes(target)]);
                 (game.inventory.equipment(target), own)
             });
-            (game.health, game.dead, game.health_packet(), inv_update)
+            let cleared = if game.dead {
+                let ids = game.effects.clear();
+                game.fire_ticks = 0;
+                game.on_fire_flag = false;
+                Some((ids, game.speed_packet(target)))
+            } else {
+                None
+            };
+            let abs_pkt = if (game.effects.absorption - game.last_synced_absorption).abs() > 1e-4 {
+                game.last_synced_absorption = game.effects.absorption;
+                Some(pvp::player_absorption(target, game.effects.absorption))
+            } else {
+                None
+            };
+            (
+                game.health,
+                game.dead,
+                game.health_packet(),
+                inv_update,
+                abs_pkt,
+                cleared,
+            )
         };
         let mut packets = vec![pvp::metadata(target, health)];
+        if let Some(pkt) = abs_pkt {
+            packets.push(pkt);
+        }
         if let Some((equip, own)) = inv_update {
             packets.push(equip);
             self.critical(target, gameplay::Delivery::packets(None, own));
+        }
+        if let Some((ids, speed_pkt)) = cleared {
+            let mut own = vec![speed_pkt];
+            for eid in ids {
+                own.push(smolmc_protocol_777::ui::remove_mob_effect(target, eid));
+            }
+            self.critical(target, gameplay::Delivery::packets(None, own));
+            packets.push(pvp::entity_shared_flags(target, 0));
         }
         if info.fresh {
             packets.extend([
@@ -288,18 +324,28 @@ impl InstanceDir {
         damage_type: i32,
         use_armor: bool,
     ) {
+        self.apply_survival_damage_at(target, damage, damage_type, use_armor, Instant::now());
+    }
+
+    fn apply_survival_damage_at(
+        &mut self,
+        target: i32,
+        damage: f32,
+        damage_type: i32,
+        use_armor: bool,
+        now: Instant,
+    ) -> bool {
         let Some(shared) = self.members.get(&target).and_then(|m| m.game.clone()) else {
-            return;
+            return false;
         };
-        let now = Instant::now();
         let (old_inv, fresh) = {
             let mut game = shared.lock().unwrap();
             if !game.item_active {
-                return;
+                return false;
             }
             let old_inv = game.inventory.revision;
             let Some((_, fresh)) = game.hurt_with_armor(damage, now, use_armor) else {
-                return;
+                return false;
             };
             game.schedule_regen(now);
             (old_inv, fresh)
@@ -315,6 +361,7 @@ impl InstanceDir {
                 old_inv,
             },
         );
+        true
     }
 
     pub(super) fn apply_arrow_hit(
@@ -441,11 +488,65 @@ impl InstanceDir {
         false
     }
 
-    pub(super) fn set_world_time(&mut self, clock_id: i32, ticks: i64) {
-        self.day_time = ticks;
-        let pkt =
-            Arc::<[Vec<u8>]>::from([smolmc_protocol_777::play::set_time(clock_id, ticks, 0.0)]);
-        let at = Instant::now();
+    pub(super) fn current_game_time(&self, now: Instant) -> i64 {
+        let elapsed_ticks = (now
+            .saturating_duration_since(self.time_anchor)
+            .as_secs_f64()
+            * 20.0)
+            .floor() as i64;
+        self.game_time.saturating_add(elapsed_ticks)
+    }
+
+    pub(super) fn current_day_time(&self, now: Instant) -> i64 {
+        if self.time_rate <= 0.0 || self.time_paused {
+            return self.day_time;
+        }
+        let elapsed_ticks = (now
+            .saturating_duration_since(self.time_anchor)
+            .as_secs_f64()
+            * 20.0
+            * f64::from(self.time_rate))
+        .floor() as i64;
+        self.day_time.saturating_add(elapsed_ticks)
+    }
+
+    pub(super) fn tick_world_time(&mut self, now: Instant) {
+        if self.members.is_empty() || self.time_rate <= 0.0 || self.time_paused {
+            return;
+        }
+        self.time_sync_ticks = self.time_sync_ticks.wrapping_add(1);
+        if self.time_sync_ticks < 20 {
+            return;
+        }
+        self.time_sync_ticks = 0;
+        let ticks = self.current_day_time(now);
+        let gtime = self.current_game_time(now);
+        self.sync_shared_clock(ticks, false);
+        self.broadcast_world_time(gtime, self.clock_id, ticks, self.time_rate, now);
+    }
+
+    pub(super) fn sync_shared_clock(&self, ticks: i64, explicit: bool) {
+        if let Some(clock) = &self.shared_clock {
+            let mut guard = clock.lock().unwrap();
+            guard.0 = ticks;
+            guard.1 = self.time_paused;
+            if explicit {
+                guard.2 = true;
+            }
+        }
+    }
+
+    fn broadcast_world_time(
+        &mut self,
+        game_time: i64,
+        clock_id: i32,
+        ticks: i64,
+        rate: f32,
+        at: Instant,
+    ) {
+        let pkt = Arc::<[Vec<u8>]>::from([smolmc_protocol_777::play::set_time_full(
+            game_time, clock_id, ticks, 0.0, rate,
+        )]);
         let members: Vec<i32> = self.members.keys().copied().collect();
         for id in members {
             self.critical(
@@ -457,6 +558,315 @@ impl InstanceDir {
                 },
             );
         }
+    }
+
+    pub(super) fn set_world_time(&mut self, clock_id: i32, ticks: i64) {
+        let now = Instant::now();
+        self.game_time = self.current_game_time(now);
+        self.day_time = ticks.max(0);
+        self.time_anchor = now;
+        self.clock_id = clock_id;
+        self.time_sync_ticks = 0;
+        self.sync_shared_clock(self.day_time, true);
+        let rate = if self.time_paused {
+            0.0
+        } else {
+            self.time_rate
+        };
+        self.broadcast_world_time(self.game_time, clock_id, self.day_time, rate, now);
+    }
+
+    pub(super) fn has_active_hazards(&self) -> bool {
+        if self.members.is_empty() {
+            return false;
+        }
+        let Some(ctx) = self.world_ctx() else {
+            return false;
+        };
+        for member in self.members.values() {
+            let Some(shared) = &member.game else {
+                continue;
+            };
+            let game = shared.lock().unwrap();
+            if !game.survival || game.dead || !game.item_active {
+                continue;
+            }
+            if game.air_supply < 300 || game.fire_ticks > 0 || game.on_fire_flag {
+                return true;
+            }
+            let pose = member.pending.lock().unwrap().latest.state;
+            let (_, lava, fire) = hazard_contact(&ctx.terrain, pose);
+            if lava || fire || eyes_in_water(&ctx.terrain, pose) {
+                return true;
+            }
+        }
+        false
+    }
+
+    pub(super) fn sim_tick_hazards(&mut self, now: Instant) {
+        if self.members.is_empty() {
+            return;
+        }
+        let Some(ctx) = self.world_ctx() else {
+            return;
+        };
+        let ids: Vec<i32> = self.members.keys().copied().collect();
+        for id in ids {
+            let Some(member) = self.members.get(&id) else {
+                continue;
+            };
+            let Some(shared) = member.game.clone() else {
+                continue;
+            };
+            let pose = member.pending.lock().unwrap().latest.state;
+            let p = pose.position;
+            let (water, lava, in_fire) = hazard_contact(&ctx.terrain, pose);
+            let in_water_eye = eyes_in_water(&ctx.terrain, pose);
+            self.sync_fluid_hazards(id, p, water, lava, now);
+
+            let mut own_pkts: Vec<Vec<u8>> = Vec::new();
+            let mut bcast_pkts: Vec<Vec<u8>> = Vec::new();
+            let mut damages: Vec<(f32, i32, bool, Option<&'static str>)> = Vec::new();
+
+            {
+                let mut game = shared.lock().unwrap();
+                if !game.survival || game.dead || !game.item_active {
+                    continue;
+                }
+
+                // Drowning / air supply
+                if in_water_eye && !game.effects.has_water_breathing() {
+                    game.air_supply -= 1;
+                    if game.air_supply <= -20 {
+                        game.air_supply = 0;
+                        damages.push((
+                            2.0,
+                            game.damage_types.drown,
+                            false,
+                            Some("minecraft:entity.player.hurt_drown"),
+                        ));
+                    }
+                } else if game.air_supply < 300 {
+                    game.air_supply = (game.air_supply + 4).min(300);
+                }
+                if (game.last_synced_air - game.air_supply).abs() >= 10
+                    || (game.last_synced_air < 300 && game.air_supply == 300)
+                    || (game.last_synced_air > 0 && game.air_supply <= 0)
+                {
+                    game.last_synced_air = game.air_supply;
+                    own_pkts.push(pvp::entity_air_supply(id, game.air_supply.max(0)));
+                }
+
+                let fire_res = game.effects.has_fire_resistance();
+                if lava {
+                    if !fire_res {
+                        damages.push((
+                            4.0,
+                            game.damage_types.lava,
+                            true,
+                            Some("minecraft:entity.generic.burn"),
+                        ));
+                    }
+                } else if in_fire && !water {
+                    game.fire_ticks = game.fire_ticks.max(160);
+                    if !fire_res {
+                        damages.push((1.0, game.damage_types.in_fire, true, None));
+                    }
+                } else if game.fire_ticks > 0 {
+                    game.fire_ticks -= 1;
+                    if !fire_res && game.fire_ticks % 20 == 0 && game.fire_ticks > 0 {
+                        damages.push((1.0, game.damage_types.on_fire, false, None));
+                    }
+                }
+
+                let burning = game.fire_ticks > 0;
+                if burning != game.on_fire_flag {
+                    game.on_fire_flag = burning;
+                    bcast_pkts.push(pvp::entity_shared_flags(id, game.shared_flags()));
+                }
+            }
+
+            if !own_pkts.is_empty() {
+                self.critical(id, gameplay::Delivery::packets(None, own_pkts));
+            }
+            if !bcast_pkts.is_empty() {
+                self.broadcast_critical(id, bcast_pkts, true);
+            }
+            for (dmg, dtype, use_armor, sound) in damages {
+                if self.apply_survival_damage_at(id, dmg, dtype, use_armor, now)
+                    && let Some(sound) = sound
+                {
+                    if sound == "minecraft:entity.generic.burn" {
+                        self.fluid_fire_sound(id, sound, p, true);
+                    } else {
+                        self.sound(id, sound, p);
+                    }
+                }
+            }
+        }
+    }
+
+    pub(super) fn sim_player_fluid_contact(&mut self, id: i32, pose: EntitySnapshot) {
+        if let Some(ctx) = self.world_ctx() {
+            let (water, lava, _) = hazard_contact(&ctx.terrain, pose);
+            self.sync_fluid_hazards(id, pose.position, water, lava, Instant::now());
+        }
+    }
+
+    fn sync_fluid_hazards(
+        &mut self,
+        id: i32,
+        position: [f64; 3],
+        water: bool,
+        lava: bool,
+        now: Instant,
+    ) {
+        let Some(shared) = self.members.get(&id).and_then(|m| m.game.clone()) else {
+            return;
+        };
+        let mut game = shared.lock().unwrap();
+        if !game.survival || game.dead || !game.item_active {
+            return;
+        }
+        let was_burning = game.on_fire_flag;
+        let entered_lava = lava && !game.in_lava && !game.effects.has_fire_resistance();
+        let lava_type = game.damage_types.lava;
+        if water {
+            game.fire_ticks = 0;
+        } else if lava {
+            game.fire_ticks = game.fire_ticks.max(300);
+        }
+        game.in_lava = lava;
+        game.on_fire_flag = game.fire_ticks > 0;
+        let burning = game.on_fire_flag;
+        let flags = game.shared_flags();
+        drop(game);
+
+        if was_burning != burning {
+            self.broadcast_critical(id, vec![pvp::entity_shared_flags(id, flags)], true);
+        }
+        // Clients generate their own bubble and splash particles on water entry.
+        if was_burning && water {
+            self.fluid_fire_sound(
+                id,
+                "minecraft:entity.generic.extinguish_fire",
+                position,
+                false,
+            );
+        }
+        if entered_lava && self.apply_survival_damage_at(id, 4.0, lava_type, true, now) {
+            self.fluid_fire_sound(id, "minecraft:entity.generic.burn", position, true);
+        }
+    }
+
+    fn fluid_fire_sound(&self, id: i32, sound: &str, position: [f64; 3], lava: bool) {
+        let mut random = [0u8; 8];
+        let _ = openssl::rand::rand_bytes(&mut random);
+        let a = f32::from(random[0]) / 256.0;
+        let b = f32::from(random[1]) / 256.0;
+        let (volume, pitch) = if lava {
+            (0.4, 2.0 + a * 0.4)
+        } else {
+            (0.7, 1.6 + (a - b) * 0.4)
+        };
+        self.effects(
+            id,
+            position,
+            16.0,
+            vec![pvp::player_sound(
+                sound,
+                position,
+                i64::from_be_bytes(random),
+                volume,
+                pitch,
+            )],
+        );
+    }
+
+    pub(super) fn apply_effect(
+        &mut self,
+        id: i32,
+        kind: crate::effects::EffectKind,
+        amplifier: u8,
+        duration_ticks: i32,
+        now: Instant,
+    ) {
+        let Some(shared) = self.members.get(&id).and_then(|m| m.game.clone()) else {
+            return;
+        };
+        let mut own = Vec::new();
+        let mut bcast = Vec::new();
+        let mut dmg = None;
+        {
+            let mut game = shared.lock().unwrap();
+            if game.dead || !game.item_active {
+                return;
+            }
+            let res = game.effects.apply(id, kind, amplifier, duration_ticks, now);
+            if let Some(pkt) = res.packet {
+                own.push(pkt);
+            }
+            if res.instant_heal > 0.0 && game.health < 20.0 {
+                game.health = (game.health + res.instant_heal).min(20.0);
+                own.push(game.health_packet());
+                bcast.push(pvp::metadata(id, game.health));
+            }
+            if res.instant_damage > 0.0 {
+                dmg = Some((res.instant_damage, game.damage_types.magic));
+            }
+            if res.absorption_changed {
+                game.last_synced_absorption = game.effects.absorption;
+                bcast.push(pvp::player_absorption(id, game.effects.absorption));
+            }
+            if res.speed_changed {
+                own.push(game.speed_packet(id));
+            }
+            if res.invis_changed {
+                bcast.push(pvp::entity_shared_flags(id, game.shared_flags()));
+            }
+        }
+        if !own.is_empty() {
+            self.critical(id, gameplay::Delivery::packets(None, own));
+        }
+        if !bcast.is_empty() {
+            self.broadcast_critical(id, bcast, true);
+        }
+        if let Some((amount, dtype)) = dmg {
+            self.apply_survival_damage(id, amount, dtype, false);
+        }
+        self.sync_block_deadline(id);
+    }
+
+    #[allow(dead_code)]
+    pub(super) fn clear_effects(&mut self, id: i32) {
+        let Some(shared) = self.members.get(&id).and_then(|m| m.game.clone()) else {
+            return;
+        };
+        let (ids, speed_pkt, abs_pkt, flags_pkt) = {
+            let mut game = shared.lock().unwrap();
+            let ids = game.effects.clear();
+            let abs_pkt = (game.last_synced_absorption != 0.0).then(|| {
+                game.last_synced_absorption = 0.0;
+                pvp::player_absorption(id, 0.0)
+            });
+            (
+                ids,
+                game.speed_packet(id),
+                abs_pkt,
+                pvp::entity_shared_flags(id, game.shared_flags()),
+            )
+        };
+        let mut own = vec![speed_pkt];
+        for eid in ids {
+            own.push(smolmc_protocol_777::ui::remove_mob_effect(id, eid));
+        }
+        self.critical(id, gameplay::Delivery::packets(None, own));
+        let mut bcast = vec![flags_pkt];
+        if let Some(pkt) = abs_pkt {
+            bcast.push(pkt);
+        }
+        self.broadcast_critical(id, bcast, true);
+        self.sync_block_deadline(id);
     }
 
     fn damage_target(
@@ -844,6 +1254,27 @@ impl InstanceDir {
                     play::block_correction(clicked, clicked_mat.state()),
                     play::block_ack(sequence),
                 ];
+                let partner = clicked_mat
+                    .chest_partner_offset()
+                    .map(|off| {
+                        [
+                            clicked[0] + off[0],
+                            clicked[1] + off[1],
+                            clicked[2] + off[2],
+                        ]
+                    })
+                    .filter(|&p| {
+                        geometry.base.bounds.contains(p)
+                            && geometry.block(p).chest_type_dir().is_some_and(|(pd, pt)| {
+                                clicked_mat
+                                    .chest_type_dir()
+                                    .is_some_and(|(cd, ct)| cd == pd && ct + pt == 3)
+                                    && game.chests.as_ref().is_some_and(|c| c.contains(p))
+                            })
+                    });
+                let partner_blocked =
+                    partner.is_some_and(|p| geometry.block([p[0], p[1] + 1, p[2]]).solid());
+                let left_first = clicked_mat.chest_type_dir().is_none_or(|(_, ty)| ty != 1);
                 if fresh
                     && distance < 30.25
                     && gameplay::block_in_reach(
@@ -854,8 +1285,9 @@ impl InstanceDir {
                     && !geometry
                         .block([clicked[0], clicked[1] + 1, clicked[2]])
                         .solid()
+                    && !partner_blocked
                 {
-                    if let Some(open) = game.open_chest(clicked) {
+                    if let Some(open) = game.open_chest_with(clicked, partner, left_first) {
                         packets.extend(open);
                     } else if game.menu.is_none() {
                         packets.extend(smolmc_protocol_777::presence::system(
@@ -912,19 +1344,26 @@ impl InstanceDir {
             let mut desired = None;
             let mut extra_edits: Vec<([i32; 3], Material)> = Vec::new();
             let mut block_sound: Option<(&'static str, [i32; 3])> = None;
+            let mut hand_swing = None;
             let mut toggle_action = false;
-            let mut ignite_tnt: Option<(usize, [i32; 3])> = None;
-            if let pvp::Action::Place { hand, .. } = action
+            let mut ignite_tnt: Option<[i32; 3]> = None;
+            let mut wear_slot: Option<(usize, u16)> = None;
+            let mut held_slot_used = 36 + game.inventory.selected as usize;
+            if let pvp::Action::Place { hand, face, .. } = action
                 && !bypass_use
-                && game.mode == 0
+                && (game.mode == 0 || game.mode == 1)
             {
                 let held_slot = if hand == 0 {
                     36 + game.inventory.selected as usize
                 } else {
                     45
                 };
+                held_slot_used = held_slot;
                 let held = game.inventory.slots[held_slot];
-                if clicked_mat == Material::Tnt && held.id() == pvp::Item::FlintAndSteel.id() {
+                if game.mode == 0
+                    && clicked_mat == Material::Tnt
+                    && held.id() == pvp::Item::FlintAndSteel.id()
+                {
                     if !(fresh && distance < 30.25 && geometry.base.bounds.contains(clicked)) {
                         return Some(vec![
                             play::block_correction(clicked, clicked_mat.state()),
@@ -934,9 +1373,10 @@ impl InstanceDir {
                     target = clicked;
                     desired = Some(Material::Air);
                     toggle_action = true;
-                    ignite_tnt = Some((held_slot, clicked));
+                    ignite_tnt = Some(clicked);
+                    wear_slot = Some((held_slot, 1));
                     block_sound = Some(("minecraft:entity.tnt.primed", clicked));
-                } else if clicked_mat.is_oak_door() {
+                } else if game.mode == 0 && clicked_mat.is_oak_door() {
                     if !(fresh && distance < 30.25 && geometry.base.bounds.contains(clicked)) {
                         return Some(vec![
                             play::block_correction(clicked, clicked_mat.state()),
@@ -965,7 +1405,7 @@ impl InstanceDir {
                     {
                         extra_edits.push((paired, geometry.block(paired).oak_door_toggle()));
                     }
-                } else if clicked_mat.is_oak_trapdoor() {
+                } else if game.mode == 0 && clicked_mat.is_oak_trapdoor() {
                     if !(fresh && distance < 30.25 && geometry.base.bounds.contains(clicked)) {
                         return Some(vec![
                             play::block_correction(clicked, clicked_mat.state()),
@@ -984,7 +1424,7 @@ impl InstanceDir {
                         },
                         clicked,
                     ));
-                } else if clicked_mat.is_oak_fence_gate() {
+                } else if game.mode == 0 && clicked_mat.is_oak_fence_gate() {
                     if !(fresh && distance < 30.25 && geometry.base.bounds.contains(clicked)) {
                         return Some(vec![
                             play::block_correction(clicked, clicked_mat.state()),
@@ -1003,7 +1443,7 @@ impl InstanceDir {
                         },
                         clicked,
                     ));
-                } else if clicked_mat.is_white_bed() {
+                } else if game.mode == 0 && clicked_mat.is_white_bed() {
                     let mut packets = vec![
                         play::block_correction(clicked, clicked_mat.state()),
                         play::block_ack(sequence),
@@ -1018,7 +1458,8 @@ impl InstanceDir {
                         packets.extend(smolmc_protocol_777::presence::system(
                             "[System] Respawn point set.",
                         ));
-                        if (12541..23459).contains(&self.day_time) {
+                        if (12541..23459).contains(&(self.current_day_time(Instant::now()) % 24000))
+                        {
                             self.set_world_time(game.clock_id, 1000);
                             packets.extend(smolmc_protocol_777::presence::system(
                                 "[System] Skipped to morning.",
@@ -1027,6 +1468,60 @@ impl InstanceDir {
                         self.broadcast_critical(id, vec![pvp::swing(id, hand)], false);
                     }
                     return Some(packets);
+                } else if held.id() == pvp::Item::BoneMeal.id()
+                    && clicked_mat.wheat_age().is_some_and(|age| age < 7)
+                {
+                    if fresh && distance < 30.25 && geometry.base.bounds.contains(clicked) {
+                        let age = clicked_mat.wheat_age().unwrap_or(0);
+                        let mut b = [0u8; 1];
+                        let _ = openssl::rand::rand_bytes(&mut b);
+                        target = clicked;
+                        desired = Some(Material::wheat((age + 2 + (b[0] % 4)).min(7)));
+                        block_sound = Some(("minecraft:item.bone_meal.use", clicked));
+                        hand_swing = Some(hand);
+                        if game.mode != 0
+                            || game.item_config.policy == gameplay::InventoryPolicy::ArenaKit
+                        {
+                            toggle_action = true;
+                        }
+                    }
+                } else if held.id() == pvp::Item::BoneMeal.id()
+                    && clicked_mat == Material::OakSapling
+                {
+                    if fresh && distance < 30.25 && geometry.base.bounds.contains(clicked) {
+                        target = clicked;
+                        desired = Some(Material::OakLog);
+                        extra_edits.extend(grow_oak_tree(&geometry, clicked));
+                        block_sound = Some(("minecraft:item.bone_meal.use", clicked));
+                        hand_swing = Some(hand);
+                        if game.mode != 0
+                            || game.item_config.policy == gameplay::InventoryPolicy::ArenaKit
+                        {
+                            toggle_action = true;
+                        }
+                    }
+                } else if held.is_hoe()
+                    && face != 0
+                    && matches!(clicked_mat, Material::Dirt | Material::GrassBlock)
+                    && geometry.base.bounds.contains(clicked)
+                    && geometry
+                        .block([clicked[0], clicked[1] + 1, clicked[2]])
+                        .info()
+                        .replaceable
+                    && fresh
+                    && distance < 30.25
+                {
+                    target = clicked;
+                    desired = Some(if has_nearby_water(&geometry, clicked) {
+                        Material::FarmlandWet
+                    } else {
+                        Material::FarmlandDry
+                    });
+                    toggle_action = true;
+                    if game.mode == 0 {
+                        wear_slot = Some((held_slot, 1));
+                    }
+                    block_sound = Some(("minecraft:item.hoe.till", clicked));
                 }
             }
             if desired.is_none() {
@@ -1069,6 +1564,16 @@ impl InstanceDir {
                             && !material.air()
                         {
                             if action == 0 {
+                                if material == Material::Fire
+                                    && game.mode == 0
+                                    && fresh
+                                    && distance < 30.25
+                                {
+                                    desired = Some(Material::Air);
+                                    toggle_action = true;
+                                    block_sound =
+                                        Some(("minecraft:block.fire.extinguish", clicked));
+                                }
                                 if let Some(old) = game.mining.filter(|old| old.pos != clicked) {
                                     self.broadcast_critical(
                                         id,
@@ -1242,6 +1747,11 @@ impl InstanceDir {
                                     smolmc_world::SlabHalf::Bottom
                                 };
                                 let slab = Material::slab_state(kind, half);
+                                let slab = if geometry.block(target).water_level() == Some(0) {
+                                    slab.waterlog_slab().unwrap_or(slab)
+                                } else {
+                                    slab
+                                };
                                 if !self.block_occupied_boxes(target, slab.info().boxes) {
                                     desired = Some(slab);
                                 }
@@ -1332,7 +1842,132 @@ impl InstanceDir {
                                 && !clicked_block.air()
                                 && !self.block_occupied(target)
                             {
-                                desired = Some(Material::chest_facing((facing_dir + 2) & 3));
+                                let dir = (facing_dir + 2) & 3;
+                                let mut mat = Material::chest_facing(dir);
+                                let candidates = if source.state.crouching {
+                                    // A sneak-place on the side of a single chest adopts its facing.
+                                    if (2..=5).contains(&face) {
+                                        clicked_block
+                                            .chest_type_dir()
+                                            .filter(|&(_, ty)| ty == 0)
+                                            .map(|(dir, _)| [(dir, 1), (dir, 2)])
+                                    } else {
+                                        None
+                                    }
+                                } else {
+                                    Some([(dir, 1), (dir, 2)])
+                                };
+                                for (dir, ty) in candidates.into_iter().flatten() {
+                                    let paired = Material::chest_with_type(dir, ty);
+                                    let offset = paired.chest_partner_offset().unwrap();
+                                    let neighbor = std::array::from_fn(|i| target[i] + offset[i]);
+                                    if (!source.state.crouching || neighbor == clicked)
+                                        && geometry.base.bounds.contains(neighbor)
+                                        && geometry.block(neighbor).chest_type_dir()
+                                            == Some((dir, 0))
+                                        && game
+                                            .chests
+                                            .as_ref()
+                                            .is_some_and(|c| c.contains(neighbor))
+                                    {
+                                        mat = paired;
+                                        extra_edits.push((
+                                            neighbor,
+                                            Material::chest_with_type(dir, 3 - ty),
+                                        ));
+                                        break;
+                                    }
+                                }
+                                desired = Some(mat);
+                            }
+                        } else if held.id() == pvp::Item::FlintAndSteel.id() {
+                            let supported = geometry
+                                .block([target[0], target[1] - 1, target[2]])
+                                .solid()
+                                || [[0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0], [0, 1, 0]]
+                                    .iter()
+                                    .any(|o| {
+                                        geometry
+                                            .block([
+                                                target[0] + o[0],
+                                                target[1] + o[1],
+                                                target[2] + o[2],
+                                            ])
+                                            .solid()
+                                    });
+                            if geometry.block(target).info().replaceable
+                                && !clicked_block.air()
+                                && supported
+                            {
+                                desired = Some(Material::Fire);
+                                toggle_action = true;
+                                if game.mode == 0 {
+                                    wear_slot = Some((held_slot_used, 1));
+                                }
+                                block_sound = Some(("minecraft:item.flintandsteel.use", target));
+                            }
+                        } else if held.id() == pvp::Item::WheatSeeds.id() {
+                            if face == 1
+                                && matches!(
+                                    clicked_block,
+                                    Material::FarmlandDry | Material::FarmlandWet
+                                )
+                                && geometry.block(target).info().replaceable
+                            {
+                                desired = Some(Material::wheat(0));
+                                block_sound = Some(("minecraft:item.crop.plant", target));
+                                if let pvp::Action::Place { hand, .. } = action {
+                                    hand_swing = Some(hand);
+                                }
+                            }
+                        } else if let Some(entity_type) = held.spawn_egg_entity()
+                            && let Some(kind) = super::mobs::MobKind::from_entity_type(entity_type)
+                        {
+                            if fresh
+                                && distance < 30.25
+                                && geometry.base.bounds.contains(target)
+                                && !clicked_block.air()
+                            {
+                                let pos = [
+                                    target[0] as f64 + 0.5,
+                                    target[1] as f64,
+                                    target[2] as f64 + 0.5,
+                                ];
+                                let now = Instant::now();
+                                let spawned = self.sim_spawn_mob(kind, pos, now).is_some();
+                                let mut packets = vec![
+                                    play::block_correction(
+                                        target,
+                                        game.rendered_block(target, geometry.block(target)),
+                                    ),
+                                    play::block_ack(sequence),
+                                ];
+                                if spawned
+                                    && game.mode == 0
+                                    && game.item_config.policy
+                                        != gameplay::InventoryPolicy::ArenaKit
+                                {
+                                    game.inventory.slots[held_slot_used].take(1);
+                                    game.inventory.changed();
+                                    packets.push(game.inventory_packet());
+                                    packets.push(game.inventory.attributes(id));
+                                    let equip = game.inventory.equipment(id);
+                                    self.broadcast_critical(id, vec![equip], false);
+                                }
+                                return Some(packets);
+                            }
+                        } else if held.id() == pvp::Item::OakSapling.id() {
+                            if face == 1
+                                && matches!(
+                                    clicked_block,
+                                    Material::Dirt
+                                        | Material::GrassBlock
+                                        | Material::FarmlandDry
+                                        | Material::FarmlandWet
+                                )
+                                && geometry.block(target).info().replaceable
+                            {
+                                desired = Some(Material::OakSapling);
                             }
                         } else if held.id() == pvp::Item::Furnace.id() {
                             if game.furnaces.is_some()
@@ -1381,9 +2016,14 @@ impl InstanceDir {
                 && let Some(material) = desired
                 && let Some(sender) = &self.members[&id].critical
             {
-                let mut edits = vec![(target, material)];
-                edits.extend(extra_edits);
                 let old = geometry.block(target);
+                let replacement = if material.air() && old.drain_slab().is_some() {
+                    Material::water(0)
+                } else {
+                    material
+                };
+                let mut edits = vec![(target, replacement)];
+                edits.extend(extra_edits);
                 let chest = if material.is_chest()
                     || old.is_chest() && game.chests.as_ref().is_some_and(|c| c.contains(target))
                 {
@@ -1505,11 +2145,40 @@ impl InstanceDir {
                         edits.push((paired, Material::Air));
                     }
                 }
+                if material.air()
+                    && let Some((dir, ty)) = old.chest_type_dir()
+                    && ty != 0
+                    && let Some(off) = old.chest_partner_offset()
+                {
+                    let partner = [target[0] + off[0], target[1] + off[1], target[2] + off[2]];
+                    if geometry.base.bounds.contains(partner) && geometry.block(partner).is_chest()
+                    {
+                        edits.push((partner, Material::chest_facing(dir)));
+                    }
+                }
                 let mut trigger_gravity = Vec::new();
                 if material.is_gravity_block() {
                     trigger_gravity.push(target);
                 }
                 let mut extra_drops = Vec::new();
+                if material.air()
+                    && old.wheat_age() == Some(7)
+                    && game.item_config.policy != gameplay::InventoryPolicy::ArenaKit
+                {
+                    let Some(r) = self.reserve_item(game.item_config) else {
+                        return Some(vec![
+                            play::block_correction(target, game.rendered_block(target, old)),
+                            play::block_ack(sequence),
+                        ]);
+                    };
+                    let mut roll = [0u8; 1];
+                    let _ = openssl::rand::rand_bytes(&mut roll);
+                    extra_drops.push((
+                        target,
+                        pvp::Item::WheatSeeds.with_count(1 + (roll[0] & 1)),
+                        r,
+                    ));
+                }
                 if material.air() && ignite_tnt.is_none() {
                     for offset in [
                         [0, 1, 0],
@@ -1628,7 +2297,7 @@ impl InstanceDir {
                     } else {
                         None
                     };
-                    let consume = if toggle_action {
+                    let consume = if toggle_action || wear_slot.is_some() {
                         None
                     } else if let pvp::Action::Place { hand, .. } = action {
                         Some(if hand == 0 {
@@ -1639,9 +2308,9 @@ impl InstanceDir {
                     } else {
                         None
                     };
-                    let wear_slot = ignite_tnt.map(|(slot, _)| (slot, 1));
                     let cost = if !toggle_action
                         && consume.is_none()
+                        && wear_slot.is_none()
                         && geometry.block(target).info().hardness != 0.
                     {
                         game.inventory.main().info().map_or(0, |i| i.mine_cost)
@@ -1659,22 +2328,23 @@ impl InstanceDir {
                         furnace,
                         extra_drops,
                         block_sound,
+                        hand_swing,
                         trigger_gravity,
-                        spawn_tnt: ignite_tnt.map(|(_, pos)| pos),
+                        spawn_tnt: ignite_tnt,
+                        replace_slot: None,
+                        bucket: None,
+                        notify_fluids: edits.clone(),
                     })
-                } else if block_sound.is_some()
-                    || !trigger_gravity.is_empty()
-                    || ignite_tnt.is_some()
-                {
+                } else {
                     Some(super::items::Outcome {
                         pos: target,
                         block_sound,
+                        hand_swing,
                         trigger_gravity,
-                        spawn_tnt: ignite_tnt.map(|(_, pos)| pos),
+                        spawn_tnt: ignite_tnt,
+                        notify_fluids: edits.clone(),
                         ..Default::default()
                     })
-                } else {
-                    None
                 };
                 let pending = outcome.is_some();
                 let completion = if let Some(outcome) = outcome {
@@ -1817,36 +2487,151 @@ impl InstanceDir {
                     45
                 };
                 let held = game.inventory.slots[slot];
+                let potion_kind = game.inventory.potion_kinds[slot];
                 game.active_use = None;
                 let mut own = vec![pvp::finish_using_item(id)];
                 let mut broadcast = vec![pvp::living_flags(id, 0)];
-                let mut ate_pos = None;
-                if !game.dead
-                    && held.id() == active.item.id()
-                    && let Some((nutr, sat, heal_gap)) = held.food_stats()
-                {
-                    if game.item_config.policy != gameplay::InventoryPolicy::ArenaKit {
-                        game.inventory.slots[slot].take(1);
-                        game.inventory.changed();
+                let mut consumed_sound = None;
+                let mut drank_milk = false;
+                let mut post_effects: Vec<(crate::effects::EffectKind, u8, i32)> = Vec::new();
+                if !game.dead && held.id() == active.item.id() {
+                    if held.id() == pvp::Item::MilkBucket.id() {
+                        if game.mode != 1
+                            && game.item_config.policy != gameplay::InventoryPolicy::ArenaKit
+                        {
+                            game.inventory.slots[slot] = pvp::Item::Bucket;
+                            game.inventory.potion_kinds[slot] = 0;
+                            game.inventory.changed();
+                        }
+                        drank_milk = true;
+                        own.push(game.inventory_packet());
+                        broadcast.push(game.inventory.equipment(id));
+                    } else if held.id() == pvp::Item::Potion.id() {
+                        if game.mode == 0
+                            && game.item_config.policy != gameplay::InventoryPolicy::ArenaKit
+                        {
+                            game.inventory.slots[slot].take(1);
+                            game.inventory.potion_kinds[slot] = 0;
+                            game.inventory.changed();
+                        }
+                        for spec in crate::effects::potion_effects(potion_kind) {
+                            post_effects.push((spec.kind, spec.amplifier, spec.duration_ticks));
+                        }
+                        own.push(game.inventory_packet());
+                        own.push(game.inventory.attributes(id));
+                        broadcast.push(game.inventory.equipment(id));
+                        consumed_sound =
+                            Some(("minecraft:entity.generic.drink", source.state.position));
+                    } else if let Some((nutr, sat, _)) = held.food_stats() {
+                        if game.mode == 0
+                            && game.item_config.policy != gameplay::InventoryPolicy::ArenaKit
+                        {
+                            game.inventory.slots[slot].take(1);
+                            game.inventory.changed();
+                        }
+                        game.food = (game.food + nutr).min(20);
+                        game.saturation = (game.saturation + sat).min(game.food as f32);
+                        if held.id() == pvp::Item::GoldenApple.id() {
+                            post_effects.push((crate::effects::EffectKind::Regeneration, 1, 100));
+                            post_effects.push((crate::effects::EffectKind::Absorption, 0, 2400));
+                        } else if held.id() == pvp::Item::EnchantedGoldenApple.id() {
+                            post_effects.push((crate::effects::EffectKind::Regeneration, 1, 400));
+                            post_effects.push((crate::effects::EffectKind::Absorption, 3, 2400));
+                            post_effects.push((crate::effects::EffectKind::Resistance, 0, 6000));
+                            post_effects.push((
+                                crate::effects::EffectKind::FireResistance,
+                                0,
+                                6000,
+                            ));
+                        } else if held.id() == pvp::Item::RottenFlesh.id() {
+                            let mut roll = [0u8; 1];
+                            let _ = openssl::rand::rand_bytes(&mut roll);
+                            if roll[0] < 204 {
+                                post_effects.push((crate::effects::EffectKind::Hunger, 0, 600));
+                            }
+                        }
+                        game.schedule_regen(now);
+                        own.push(game.health_packet());
+                        own.push(game.inventory_packet());
+                        own.push(game.inventory.attributes(id));
+                        broadcast.push(game.inventory.equipment(id));
+                        broadcast.push(pvp::metadata(id, game.health));
+                        consumed_sound =
+                            Some(("minecraft:entity.player.burp", source.state.position));
                     }
-                    game.food = (game.food + nutr).min(20);
-                    game.saturation = (game.saturation + sat).min(game.food as f32);
-                    if heal_gap {
-                        game.health = (game.health + 4.0).min(20.0);
-                    }
-                    game.schedule_regen(now);
-                    own.push(game.health_packet());
-                    own.push(game.inventory_packet());
-                    own.push(game.inventory.attributes(id));
-                    broadcast.push(game.inventory.equipment(id));
-                    broadcast.push(pvp::metadata(id, game.health));
-                    ate_pos = Some(source.state.position);
                 }
                 drop(game);
                 self.critical(id, gameplay::Delivery::packets(None, own));
                 self.broadcast_critical(id, broadcast, false);
-                if let Some(pos) = ate_pos {
-                    self.sound(id, "minecraft:entity.player.burp", pos);
+                if drank_milk {
+                    self.clear_effects(id);
+                }
+                for (ek, amp, dur) in post_effects {
+                    self.apply_effect(id, ek, amp, dur, now);
+                }
+                if let Some((sfx, pos)) = consumed_sound {
+                    self.sound(id, sfx, pos);
+                }
+                self.sync_block_deadline(id);
+                continue;
+            }
+            if game.effects.next_due().is_some_and(|t| t <= now) {
+                let mut own = Vec::new();
+                let mut bcast = Vec::new();
+                let mut poison_dmg = None;
+                let mut wither_dmg = None;
+                let tick = game.effects.tick(now);
+                for eid in tick.expired_ids {
+                    own.push(smolmc_protocol_777::ui::remove_mob_effect(id, eid));
+                }
+                if !game.dead && tick.heal > 0.0 && game.health < 20.0 {
+                    game.health = (game.health + tick.heal).min(20.0);
+                    own.push(game.health_packet());
+                    bcast.push(pvp::metadata(id, game.health));
+                }
+                if !game.dead && tick.poison_damage > 0.0 && game.health > 1.0 {
+                    let dmg = (game.health - 1.0).min(tick.poison_damage);
+                    poison_dmg = Some((dmg, game.damage_types.magic));
+                }
+                if !game.dead && tick.wither_damage > 0.0 {
+                    wither_dmg = Some((tick.wither_damage, game.damage_types.wither));
+                }
+                let mut food_dirty = false;
+                if tick.exhaustion > 0.0 {
+                    food_dirty |= game.add_exhaustion(tick.exhaustion, now);
+                }
+                if tick.saturation_food > 0 {
+                    let prev = (game.food, game.saturation);
+                    game.food = (game.food + tick.saturation_food).min(20);
+                    game.saturation =
+                        (game.saturation + tick.saturation_food as f32 * 2.0).min(game.food as f32);
+                    food_dirty |= prev != (game.food, game.saturation);
+                }
+                if food_dirty {
+                    own.push(game.health_packet());
+                }
+                if tick.absorption_changed {
+                    game.last_synced_absorption = game.effects.absorption;
+                    bcast.push(pvp::player_absorption(id, game.effects.absorption));
+                }
+                if tick.speed_changed {
+                    own.push(game.speed_packet(id));
+                }
+                if tick.invis_changed {
+                    bcast.push(pvp::entity_shared_flags(id, game.shared_flags()));
+                }
+                drop(game);
+                if !own.is_empty() {
+                    self.critical(id, gameplay::Delivery::packets(None, own));
+                }
+                if !bcast.is_empty() {
+                    self.broadcast_critical(id, bcast, true);
+                }
+                if let Some((d, dtype)) = poison_dmg {
+                    self.apply_survival_damage(id, d, dtype, false);
+                }
+                if let Some((d, dtype)) = wither_dmg {
+                    self.apply_survival_damage(id, d, dtype, false);
                 }
                 self.sync_block_deadline(id);
                 continue;
@@ -2018,6 +2803,9 @@ impl InstanceDir {
         damage_type: i32,
         admit: bool,
     ) {
+        if matches!(action, pvp::Action::ClientCommand) {
+            return;
+        }
         let now = Instant::now();
         let Some(shared) = self.members[&id].game.clone() else {
             return;
@@ -2043,7 +2831,9 @@ impl InstanceDir {
             game.admit_build_action(now)
         } else if matches!(
             action,
-            pvp::Action::Click { .. } | pvp::Action::MenuClick { .. }
+            pvp::Action::Click { .. }
+                | pvp::Action::MenuClick { .. }
+                | pvp::Action::CreativeSlot { .. }
         ) {
             game.admit_menu_action(now)
         } else {
@@ -2079,6 +2869,46 @@ impl InstanceDir {
         game.advance_motion(now);
         source.state.on_ground = game.motion_state().2;
         match action {
+            pvp::Action::CreativeSlot { slot, item } => {
+                if game.mode != 1 {
+                    return;
+                }
+                let index = slot as usize;
+                if let Some(item) = item {
+                    if slot < 0 && item != pvp::Item::Empty {
+                        if let Some(reservation) = self.reserve_item(game.item_config) {
+                            let origin = game.motion_state().0;
+                            let yaw = f64::from(source.state.rotation[0]).to_radians();
+                            self.item_spawn(
+                                item,
+                                [origin[0], origin[1] + 1.2, origin[2]],
+                                [-yaw.sin() * 0.3, 0.1, yaw.cos() * 0.3],
+                                std::time::Duration::from_secs(2),
+                                reservation,
+                            );
+                        }
+                        return;
+                    }
+                    if (9..46).contains(&index)
+                        || ((5..9).contains(&index)
+                            && (item == pvp::Item::Empty || item.armor_slot() == Some(index)))
+                    {
+                        let main = game.inventory.main();
+                        game.inventory.slots[index] = item;
+                        game.inventory.potion_kinds[index] = 0;
+                        game.inventory.changed();
+                        if main != game.inventory.main() {
+                            self.main_changed(id, &mut game, now);
+                        }
+                        drop(game);
+                        self.inventory_sync(id);
+                        return;
+                    }
+                }
+                let packet = game.inventory_packet();
+                drop(game);
+                self.critical(id, gameplay::Delivery::packets(None, vec![packet]));
+            }
             pvp::Action::MenuClick {
                 window,
                 state,
@@ -2190,7 +3020,61 @@ impl InstanceDir {
                     return;
                 }
                 self.metrics.combat_attacks.fetch_add(1, Relaxed);
-                if id == target || !self.members[&id].visible.contains(&target) {
+                if id == target {
+                    return;
+                }
+                if let Some(mob) = self.mobs.entities.get(&target) {
+                    let reach = if game.mode == 1 { 8.0 } else { 6.0 };
+                    if !mob.viewers.contains(&id)
+                        || !mob.can_be_hit(source.state, game.terrain.as_ref(), reach)
+                    {
+                        return;
+                    }
+                    let mut kind = game.classify(source.state, now);
+                    if kind == gameplay::AttackKind::Critical
+                        && game.terrain.as_ref().is_some_and(|terrain| {
+                            gameplay::fluid_depths(terrain, source.state.position, 0.3, 1.8)
+                                .into_iter()
+                                .any(|depth| depth > 0.0)
+                        })
+                    {
+                        kind = gameplay::AttackKind::Strong;
+                    }
+                    let damage = game.attack_damage(now)
+                        * if kind == gameplay::AttackKind::Critical {
+                            1.5
+                        } else {
+                            1.0
+                        };
+                    drop(game);
+                    self.broadcast_critical(id, vec![pvp::swing(id, 0)], false);
+                    if self.mob_melee(target, id, source.state, damage, damage_type, kind) {
+                        let mut game = shared.lock().unwrap();
+                        if kind == gameplay::AttackKind::Knockback {
+                            game.velocity[0] *= 0.6;
+                            game.velocity[2] *= 0.6;
+                        }
+                        if game.mode == 0
+                            && game.item_config.policy != gameplay::InventoryPolicy::ArenaKit
+                        {
+                            let cost = game.inventory.main().info().map_or(0, |i| i.attack_cost);
+                            game.inventory.wear_main(cost);
+                        }
+                        let hunger_pkt =
+                            game.add_exhaustion(0.1, now).then(|| game.health_packet());
+                        drop(game);
+                        self.inventory_sync(id);
+                        if let Some(pkt) = hunger_pkt {
+                            self.critical(id, gameplay::Delivery::packets(None, vec![pkt]));
+                        }
+                        self.sound(id, kind.sound(), source.state.position);
+                        if kind == gameplay::AttackKind::Knockback {
+                            self.critical(id, gameplay::Delivery::SprintStopped);
+                        }
+                    }
+                    return;
+                }
+                if !self.members[&id].visible.contains(&target) {
                     return;
                 }
                 let Some(victim) = self.members.get(&target) else {
@@ -2391,22 +3275,35 @@ impl InstanceDir {
                 hand,
                 ..
             } => {
-                if self.members[&id].visible.contains(&target)
-                    && let Some(target) = self.members.get(&target)
-                {
-                    let target = target.pending.lock().unwrap().latest;
-                    if gameplay::in_reach(source.state, target.state) {
-                        let _ = hand; /* Supported swords have no player right-click effect. */
+                let old_main = game.inventory.main();
+                if self.mob_interact(id, target, hand, source.state, &mut game) {
+                    if old_main != game.inventory.main() {
+                        self.main_changed(id, &mut game, now);
                     }
+                    drop(game);
+                    self.inventory_sync(id);
                 }
             }
-            pvp::Action::Use { hand, sequence } => {
+            pvp::Action::Use {
+                hand,
+                sequence,
+                rotation,
+            } => {
                 let index = if hand == 0 {
                     36 + game.inventory.selected as usize
                 } else {
                     45
                 };
                 let held = game.inventory.slots[index];
+                if bucket::is_bucket(held) {
+                    let use_item = bucket::BucketUse {
+                        slot: index,
+                        sequence,
+                        rotation,
+                    };
+                    self.use_bucket(id, &mut game, source.state, use_item);
+                    return;
+                }
                 let mut equipped_armor = false;
                 let mut flags_pkt = None;
                 if game.item_config.policy != gameplay::InventoryPolicy::ArenaKit
@@ -2442,9 +3339,122 @@ impl InstanceDir {
                         finish_at: None,
                     });
                     flags_pkt = Some(pvp::living_flags(id, if hand == 1 { 0x03 } else { 0x01 }));
+                } else if held.id() == pvp::Item::Potion.id()
+                    || (held.id() == pvp::Item::MilkBucket.id()
+                        && game.crafting
+                        && matches!(game.mode, 0..=2))
+                {
+                    let drink_at = now + std::time::Duration::from_millis(1600);
+                    game.active_use = Some(gameplay::ActiveUse {
+                        hand,
+                        item: held,
+                        kind: gameplay::UseKind::Eat,
+                        started: now,
+                        finish_at: Some(drink_at),
+                    });
+                    flags_pkt = Some(pvp::living_flags(id, if hand == 1 { 0x03 } else { 0x01 }));
+                } else if held.id() == pvp::Item::SplashPotion.id()
+                    || held.id() == pvp::Item::Snowball.id()
+                    || held.id() == pvp::Item::Egg.id()
+                    || held.id() == pvp::Item::FireCharge.id()
+                    || (held.id() == pvp::Item::EnderPearl.id()
+                        && game
+                            .ender_pearl_cooldown_until
+                            .is_none_or(|until| now >= until))
+                {
+                    let potion_kind = game.inventory.potion_kinds[index];
+                    let tkind = if held.id() == pvp::Item::EnderPearl.id() {
+                        crate::replication::entities::ThrowableKind::EnderPearl
+                    } else if held.id() == pvp::Item::Snowball.id() {
+                        crate::replication::entities::ThrowableKind::Snowball
+                    } else if held.id() == pvp::Item::Egg.id() {
+                        crate::replication::entities::ThrowableKind::Egg
+                    } else if held.id() == pvp::Item::SplashPotion.id() {
+                        crate::replication::entities::ThrowableKind::SplashPotion(potion_kind)
+                    } else {
+                        crate::replication::entities::ThrowableKind::FireCharge
+                    };
+                    let mut own_pkts = vec![smolmc_protocol_777::play::block_ack(sequence)];
+                    if game.mode == 0
+                        && game.item_config.policy != gameplay::InventoryPolicy::ArenaKit
+                    {
+                        game.inventory.slots[index].take(1);
+                        game.inventory.changed();
+                        own_pkts.push(game.inventory_packet());
+                        own_pkts.push(game.inventory.attributes(id));
+                    }
+                    if held.id() == pvp::Item::EnderPearl.id() {
+                        game.ender_pearl_cooldown_until =
+                            Some(now + std::time::Duration::from_secs(1));
+                        own_pkts.push(pvp::cooldown("minecraft:ender_pearl", 20));
+                    }
+                    let bcast_equip = game.inventory.equipment(id);
+                    let eye_y = source.state.position[1]
+                        + if source.state.crouching { 1.27 } else { 1.62 }
+                        - 0.1;
+                    let origin = [source.state.position[0], eye_y, source.state.position[2]];
+                    let yr = f64::from(source.state.rotation[0]).to_radians();
+                    let pr = f64::from(source.state.rotation[1]).to_radians();
+                    let dir = [-yr.sin() * pr.cos(), -pr.sin(), yr.cos() * pr.cos()];
+                    let speed = match tkind {
+                        crate::replication::entities::ThrowableKind::SplashPotion(_) => 0.5,
+                        crate::replication::entities::ThrowableKind::FireCharge => 1.1,
+                        _ => 1.5,
+                    };
+                    let vel = [dir[0] * speed, dir[1] * speed, dir[2] * speed];
+                    drop(game);
+                    self.sim_spawn_throwable(id, tkind, origin, vel, now);
+                    let throw_sfx = match tkind {
+                        crate::replication::entities::ThrowableKind::EnderPearl => {
+                            "minecraft:entity.ender_pearl.throw"
+                        }
+                        crate::replication::entities::ThrowableKind::Snowball => {
+                            "minecraft:entity.snowball.throw"
+                        }
+                        crate::replication::entities::ThrowableKind::Egg => {
+                            "minecraft:entity.egg.throw"
+                        }
+                        crate::replication::entities::ThrowableKind::SplashPotion(_) => {
+                            "minecraft:entity.splash_potion.throw"
+                        }
+                        crate::replication::entities::ThrowableKind::FireCharge => {
+                            "minecraft:entity.blaze.shoot"
+                        }
+                    };
+                    self.sound(id, throw_sfx, origin);
+                    self.critical(id, gameplay::Delivery::packets(None, own_pkts));
+                    self.broadcast_critical(id, vec![bcast_equip], false);
+                    return;
+                } else if held.id() == pvp::Item::FishingRod.id() {
+                    let eye_y = source.state.position[1]
+                        + if source.state.crouching { 1.27 } else { 1.62 }
+                        - 0.1;
+                    let origin = [source.state.position[0], eye_y, source.state.position[2]];
+                    let yr = f64::from(source.state.rotation[0]).to_radians();
+                    let pr = f64::from(source.state.rotation[1]).to_radians();
+                    let dir = [-yr.sin() * pr.cos(), -pr.sin(), yr.cos() * pr.cos()];
+                    let vel = [dir[0] * 1.1, dir[1] * 1.1 + 0.1, dir[2] * 1.1];
+                    drop(game);
+                    let reeled = self.sim_toggle_bobber(id, origin, vel, now);
+                    let mut own_pkts = vec![smolmc_protocol_777::play::block_ack(sequence)];
+                    if reeled {
+                        let mut g = self.members[&id].game.as_ref().unwrap().lock().unwrap();
+                        if g.mode == 0
+                            && g.item_config.policy != gameplay::InventoryPolicy::ArenaKit
+                        {
+                            g.inventory.slots[index].wear(1);
+                            g.inventory.changed();
+                            own_pkts.push(g.inventory_packet());
+                            own_pkts.push(g.inventory.attributes(id));
+                        }
+                    }
+                    self.critical(id, gameplay::Delivery::packets(None, own_pkts));
+                    return;
                 } else if held.food_stats().is_some()
                     && game.survival
-                    && (game.food < 20 || held.id() == pvp::Item::GoldenApple.id())
+                    && (game.food < 20
+                        || held.id() == pvp::Item::GoldenApple.id()
+                        || held.id() == pvp::Item::EnchantedGoldenApple.id())
                 {
                     let eat_at = now + std::time::Duration::from_millis(1600);
                     game.active_use = Some(gameplay::ActiveUse {
@@ -2530,7 +3540,7 @@ impl InstanceDir {
                     self.sound(id, "minecraft:entity.arrow.shoot", origin);
                 }
             }
-            pvp::Action::Respawn => unreachable!(),
+            pvp::Action::Respawn | pvp::Action::ClientCommand => unreachable!(),
         }
     }
 
@@ -2544,6 +3554,29 @@ impl InstanceDir {
         }
         game.reset_charge(now);
     }
+}
+
+fn eyes_in_water(terrain: &smolmc_world::collision::TerrainSnapshot, pose: EntitySnapshot) -> bool {
+    let mut eye = pose.position;
+    eye[1] += if pose.crouching { 1.27 } else { 1.62 };
+    gameplay::fluid_surface(terrain, eye.map(|v| v.floor() as i32))
+        .is_some_and(|(lava, top)| !lava && top >= eye[1])
+}
+
+fn hazard_contact(
+    terrain: &smolmc_world::collision::TerrainSnapshot,
+    pose: EntitySnapshot,
+) -> (bool, bool, bool) {
+    let p = pose.position;
+    let height = if pose.crouching { 1.5 } else { 1.8 };
+    let [water, lava] = gameplay::fluid_depths(terrain, p, 0.3, height);
+    let feet = p.map(|v| v.floor() as i32);
+    let body = [feet[0], (p[1] + height * 0.8).floor() as i32, feet[2]];
+    (
+        water > 0.0,
+        lava > 0.0,
+        terrain.block(feet).is_fire() || terrain.block(body).is_fire(),
+    )
 }
 
 fn horizontal_dir(yaw: f32) -> u8 {
@@ -2635,4 +3668,51 @@ fn door_hinge(
     } else {
         true
     }
+}
+
+fn has_nearby_water(geometry: &smolmc_world::collision::TerrainSnapshot, pos: [i32; 3]) -> bool {
+    for dy in 0..=1 {
+        for dx in -4..=4 {
+            for dz in -4..=4 {
+                let p = [pos[0] + dx, pos[1] + dy, pos[2] + dz];
+                if geometry.base.bounds.contains(p) && geometry.block(p).is_water() {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn grow_oak_tree(
+    geometry: &smolmc_world::collision::TerrainSnapshot,
+    base: [i32; 3],
+) -> Vec<([i32; 3], Material)> {
+    let mut edits = Vec::new();
+    let trunk_height = 5i32;
+    for dy in 1..trunk_height {
+        let p = [base[0], base[1] + dy, base[2]];
+        if !geometry.base.bounds.contains(p) || !geometry.block(p).info().replaceable {
+            return Vec::new();
+        }
+        edits.push((p, Material::OakLog));
+    }
+    for dy in 2..=trunk_height {
+        let radius: i32 = if dy <= 3 { 2 } else { 1 };
+        for dx in -radius..=radius {
+            for dz in -radius..=radius {
+                if dx == 0 && dz == 0 && dy < trunk_height {
+                    continue;
+                }
+                if dy == trunk_height && dx.abs() == 1 && dz.abs() == 1 {
+                    continue;
+                }
+                let p = [base[0] + dx, base[1] + dy, base[2] + dz];
+                if geometry.base.bounds.contains(p) && geometry.block(p).info().replaceable {
+                    edits.push((p, Material::OakLeaves));
+                }
+            }
+        }
+    }
+    edits
 }

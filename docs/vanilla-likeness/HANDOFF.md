@@ -1,0 +1,1606 @@
+# vanilla-likeness HANDOFF (resume here)
+
+Last updated 2026-12-08 UTC. Start with the combat edge-case COMPLETE
+checkpoint below. Earlier sections record provenance.
+
+## Combat edge-case coverage COMPLETE, 2026-12-08 (latest)
+
+Goal (user): completely cover combat vanilla-likeness edge cases from `unz/`.
+Done in three waves (14 slices, brief: [COMBAT_EDGE_BRIEF.md](COMBAT_EDGE_BRIEF.md)).
+The completion record is the audit matrix in
+[areas/combat-edge_audit.md](areas/combat-edge_audit.md): every combat-relevant
+item is covered by a named test, or is not coverable (RNG without a useful
+bound, or no wire effect) with the reason given. The summary, harness changes
+and new defect groups are in [areas/combat.md](areas/combat.md#edge-case-expansion-waves-2-and-3-2026-12-08-gap-closure).
+
+- Integrated combat run (`target/vl-status/combat-final.log`, 8 threads):
+  3,625 registrations, 635 pass, 2,033 fail, 957 ignored. Waves 2–3 added
+  482 SmolMC cases (20 pass) and 466 stock witnesses (all pass on vanilla
+  26.3, some only on a rerun alone after multi-agent load, as each slice doc
+  records).
+- Harness: component decoders, `harness-2026-12-08.patch` (dimension-aware
+  chunks, vibration particle, stock port leases and identity check, applied),
+  hardcore stock profile.
+- Durable copies of all slice working files: `target/vl-recovered/combat-wave2/`.
+- Next work is SmolMC parity, not more combat tests. The largest unlock is
+  PRM-01 (operator grant and console), then item components, the missing
+  items, blocks and mobs.
+
+## Combat edge-case expansion checkpoint, 2026-12-07 (latest)
+
+Seven parallel slices, each authored in an isolated copy under
+`/tmp/vl-work/combat-<slice>` from `unz/` only, added 798 SmolMC cases and
+341 stock vanilla 26.3 witnesses to `combat::edge_*`. No production code,
+shared harness file or existing test was edited. Main's `combat/mod.rs`
+registers the new modules at the end of the file.
+
+- Integrated run (`target/vl-status/combat-expanded.log`, 8 threads):
+  2,677 combat registrations, 614 pass, 1,572 fail, 491 ignored. The new
+  cases: 118 pass, 680 fail. Every stock witness passed in its slice's
+  final stock run (see each slice doc for reruns after `INFRA:` guard trips).
+- The 46 failures in the default-thread baseline that had passed before
+  were load-induced ENV failures; all pass at 4 and 8 threads.
+- Slice docs: `areas/combat-edge_{melee,enchant,defense,death,mobs,proj,effects}.md`.
+  Summary, root causes, suspected-wrong existing tests and harness requests:
+  [areas/combat.md](areas/combat.md#edge-case-expansion-2026-12-07-seven-slices).
+- Not refreshed: the README status grid and `test-status/` history. Those need
+  a full named suite run (`test-status/README.md`, "Record another run").
+- Biggest blockers for SmolMC parity on the new cases: PRM-01 (operator
+  grant/console, ~300 cases), item components (enchantments, 180 cases),
+  CMB-01 items, unsupported effects.
+
+## README status snapshot, 2026-12-07 America/Toronto
+
+The full named run selected 10,534 registrations and finished in 403.79 s.
+It recorded 2,612 passes, 7,711 failures, and 211 ignored cases. The README
+grid shows each category in green, red, and gray order. It splits the
+failures into 2,440 red and 5,271 gray squares using the
+diagnostics from `index_failures.py`. The run log, registration list, and
+failure index are under `target/vl-recovered/logs/visual-status/`. The
+[status history](test-status/README.md) records the snapshot, links the
+per-test outcomes, and gives the refresh commands.
+
+## PvP completion checkpoint, 2026-12-07 (native PvP, second pass)
+
+### Latest verified state
+
+- Every item on the "Remaining PvP work" list in
+  [areas/combat.md](areas/combat.md) now has tests. Eight new area modules:
+  `pvp_support` (exact-tick driver and helpers), `pvp_quick_charge`,
+  `pvp_ammo`, `pvp_trident`, `pvp_kinetic_motion`, `pvp_mace_tiers`,
+  `pvp_death_routing` and `pvp_scoreboard`. Together they add 77 SmolMC
+  scenarios, 77 stock witnesses running the same code, and 4 arithmetic
+  port tests. Status: **Awaiting independent validation**.
+- Stock vanilla 26.3: all 77 witnesses pass in their final logs.
+  Quick Charge 8/8, ammo 13/13, trident 13/13 and kinetic 11/11 ran
+  after the driver guard was added; mace 18/18, death routing 8/8 and
+  scoreboard 6/6 ran in the consolidated pass. Before the guard, one
+  consolidated run gave a false contact at ticksUsed 316: a catch-up
+  tick closed the exact-tick window. The driver now fails with `INFRA:`
+  on such windows.
+- SmolMC: the 4 port tests pass and all 77 scenarios fail at their first
+  check. 51 stop at unrepresentable items (CMB-01), 19 at the operator
+  fixture (PRM-01) and 1 at the spectator fixture (CMB-26). Six reach
+  vanilla assertions: CMB-29 (creative target takes arrow damage), CMB-30
+  (creative shooter's bow wears), CMB-31 (arrow DamageEvent names the
+  shooter as direct entity), CMB-32 (two cases: no advancement
+  announcement). One case is open: `fixture_vitals(5.0)` is not visible to
+  the client. Per-case first failures are in `smolmc-outcomes.tsv`.
+- Oracle mutations, two, reverted and checked with `diff -q`: windup
+  `>= 0` → `>= 1` and the mace mid-tier slope 2.0 → 2.1 each failed their
+  stock witness.
+- The traps found in vanilla source are listed in areas/combat.md:
+  head-yaw lag for spears, the resting motion of server players, a
+  knockback-only stab sending no motion, spears breaking boats, Wind
+  Burst's inclusive 1.5 versus the smash's exclusive 1.5, held-item death
+  messages, and blocked arrows still awarding Take Aim. Two existing
+  expectation sets may conflict with these and are listed as open
+  questions there: the SmolMC-only windup cases in `pvp_kinetic`, and
+  zero resting motion in `knockback.rs`. Neither was changed.
+- Not covered: cross-dimension persistence. The harness cannot decode
+  Nether chunk packets (play 0x2e), which needs a shared-harness fix.
+
+### Exact player-tick driver
+
+`tick freeze` leaves players ticking, so the driver in `pvp_support` sets
+`tick rate 4` and uses each `time query gametime` reply as one tick
+boundary. Packets sent right after a reply are handled before the next
+player tick. A gap under half a period between replies, or a send later
+than 80% of a period, fails with `INFRA:`. `begin_exact`, `send_exact`, `ticks_exact`, `settle_exact`
+and `end_exact` fall back to the virtual clock on SmolMC.
+
+### How this was run
+
+Isolated copy `/tmp/vl-work/pvp` (`scripts/vanilla_likeness/isolated_copy.sh pvp`),
+with the main checkout's `.tools`, `CARGO_TARGET_DIR=/tmp/vl-work/pvp/target`,
+`VL_REFERENCE_ROOT=$REPO_ROOT` and
+`VL_JAVA=/opt/homebrew/opt/openjdk@25/bin/java`:
+
+    scripts/vanilla_likeness/test.sh 'vanilla_likeness::combat::pvp_mace_tiers::' --offline -- --test-threads=8
+    scripts/vanilla_likeness/test.sh 'vanilla_likeness::combat::pvp_mace_tiers::stock_' --offline -- --ignored --test-threads=4
+
+Logs are in `target/vl-recovered/logs/pvp-completion/` (`final-stock-*.log`,
+`smolmc-pvp_*.log`, `mutation-*.log`, `smolmc-outcomes.tsv`). Only
+`crates/sessions/src/vanilla_likeness/combat/` and these docs were
+copied back. No production source was changed. Nothing is committed.
+
+## Native PvP continuation, 2026-12-07
+
+### Latest verified state
+
+- This pass added 46 SmolMC PvP cases, 41 stock reference witnesses, and
+  one codec self-test. All 41 stock witnesses passed on the latest version
+  of their scenarios. The decoder self-test also passed. On SmolMC, all
+  46 cases executed. Thirty-two stopped at unsupported weapons and eleven
+  at the operator fixture. Three reached the combat assertions and then
+  received no AwardStats. The exact named outcomes and first failure
+  sites are in `target/vl-recovered/logs/codex-pvp/native-pvp-outcomes.tsv`.
+  The latest binary also repeated Piercing I, the stronger repeat spear
+  hit, and Riptide player contact. All three passed in 63.57 s. See
+  `contact-repeat-stock.log`.
+- The native full parity snapshot ran 10,520 registrations in 405.37 s.
+  It reported 2,613 passed, 7,702 failed, and 205 opt-in registrations
+  ignored by the default runner, with no harness watchdog or deadline
+  trips. See `full-parity.log`, `full-parity-failures.tsv`, and
+  `full-parity-index.log`. The 14 later spear, bow and mitigation-stat
+  registrations ran separately in `native-named.log`, `final-stock.log`,
+  and `mitigation-stats.log`. The final build lists 10,534 parity tests
+  including 1,380 combat registrations. These are two different snapshots.
+- The new source is in the working tree and remains unstaged. This pass
+  touched only the test suite and its documentation. The only temporary
+  production edit was in the restored isolated cooldown mutation copy.
+- Next priorities are matching Quick Charge and tipped/firework ammo
+  contracts, spear vehicle/dismount and moving-opponent interactions,
+  scored kills and named/indirect deaths, and a stock driver for exact
+  player-tick boundaries. See the [combat inventory](areas/combat.md#remaining-pvp-work)
+  for the detailed open branches and the masks on existing tests.
+
+### Work and source evidence
+
+- Resumed the imported batch 27 tree on macOS. The unsharded crate compiled
+  using `CARGO_BUILD_JOBS=2 CARGO_PROFILE_DEV_DEBUG=0` and the normal
+  optimized-geometry test runner, with all module registrations enabled.
+  The inherited combat run executed 1,261 SmolMC cases, with 492 passes,
+  769 failures, and 32 separate stock-only witnesses filtered by `#[ignore]`.
+  It took 73.90 seconds. See `compile.log` and `baseline-combat.log` under
+  `target/vl-recovered/logs/codex-pvp/`. This removes the previous inability
+  to compile the full tree. The rest of the suite still needs execution.
+- Added crossbow load and shot cases for shield deflection, one-player
+  hits, Piercing I–IV, the disabled PvP rule, and early release. Added the
+  charged projectile template codec and a nested component self-test.
+  The first stock run exposed an author timing error. `TickRateManager`
+  leaves players ticking while frozen, so the shared scenario verifies a
+  completed load and the test that asserts ten ticks runs in virtual time.
+  `crossbow-stock-initial.log` preserves the initial failures. All seven
+  revised witnesses passed in 174.70 s in `crossbow-stock-revised.log`.
+  A later Multishot case checks three independent arrow templates, the
+  intangible component on both side copies, and three distinct target hits.
+  Stock passed after correcting the harness codec for the anonymous NBT
+  compound on `intangible_projectile`. See `multishot-stock-revised.log`.
+- Added typed damage totals, shield-block statistics, kill/death counts,
+  and dirty-stat consumption via the actual RequestStats packet. Added
+  death-message routing for four team visibility modes and the global
+  show-death-messages rule, with a real three-strike kill. SmolMC received
+  both tested strike outcomes but sent no AwardStats. Crossbow tests are
+  blocked at item setup and team tests at the operator gate. See
+  `new-smol.log` for exact test names and first failures. The codec guard
+  passed. All seven stock witnesses passed in 145.38 s in
+  `statistics-visibility-stock.log`. The new cases still await independent review.
+- Added sustained wooden-spear contacts. Four stock witnesses passed in
+  70.83 s, covering both sides of the relative-speed threshold, release,
+  and PvP protection. The exact windup cases use virtual time and stop on
+  the unsupported spear prerequisite. Logs `kinetic-stock.log` and
+  `kinetic-smol.log`. Riptide covers all three activation levels, dry
+  rejection and player contact with both PvP settings. All six Riptide
+  witnesses passed in `riptide-multishot-stock.log`; the corrected
+  Multishot witness has its own later log. The first wet-spin observation
+  failed before the fixture observed the spin packet. Preserve
+  `riptide-stock-initial.log` with the corrected run.
+- All eight mace cases passed on stock, including Breach I–IV, Density I/V,
+  and the grounded and falling Wind Burst controls. Both team arrow cases
+  passed on stock and distinguished collision filtering from shield
+  deflection. See `mace-stock.log` and `team-projectiles-stock.log`.
+- Flame I preserves its arrow fire flag, ignites an exposed player, and
+  leaves protected or shielded targets unlit. Infinity preserves plain
+  ammo while launching and wearing the bow. The same-target spear cooldown
+  prevents a stronger early repeat and lets it act later. All passed on
+  stock in `final-stock.log`. The stock mitigation stats witness verifies
+  separate resisted, absorbed and actual-damage amounts.
+- The unsharded combat recheck before the final candidate additions
+  selected 1,347 registrations including the charged projectile self-test. It
+  recorded 493 passes, 797 failures and 57 stock-only registrations in
+  75.12 seconds. Explicit comparison of all 1,293 inherited combat
+  outcomes found zero flips. See `current-combat.log` and
+  `combat-baseline-changes.tsv`. All eight inherited projectile outcomes
+  also matched after the final bow harness changes, in `native-named.log`.
+- The bundled Java runtime verified the exact wooden-spear limits and
+  thresholds, relevant statistics registry IDs, and network NBT encoding
+  for intangible arrows. See `PvpSourceProbe.java` and `source-probe.log`
+  under the native PvP logs. The first probe stopped without initializing
+  item components; the final probe creates the vanilla registry lookup.
+- Mutation evidence is in `mutation-*.log`. Both exact cooldown baselines
+  passed. Changing the damage eligibility boundary from 10 ticks to 9 in
+  `/tmp/vl-work/pvp-cooldown.XIOa7s` made the 9-tick case fail at health
+  18 instead of 19. The 10-tick control still passed. The isolated source
+  was restored and the main production file remained byte-identical.
+- Build and rerun using the commands below. Use one stock worker. Tests
+  added in this section are under `combat::{pvp_crossbow,pvp_statistics,
+  pvp_death_visibility,pvp_kinetic,pvp_riptide,pvp_mace,pvp_team_projectiles,
+  pvp_projectiles}`. All production mechanics remain unchanged.
+
+```sh
+export CARGO_BUILD_JOBS=2 CARGO_PROFILE_DEV_DEBUG=0
+scripts/vanilla_likeness/test.sh vanilla_likeness::combat:: --offline --locked -- --test-threads=8
+scripts/vanilla_likeness/test.sh vanilla_likeness::combat::pvp_crossbow --offline --locked -- --ignored --test-threads=1
+scripts/vanilla_likeness/test.sh vanilla_likeness::combat::pvp_statistics --offline --locked -- --ignored --test-threads=1
+scripts/vanilla_likeness/test.sh vanilla_likeness::combat::pvp_death_visibility --offline --locked -- --ignored --test-threads=1
+scripts/vanilla_likeness/test.sh vanilla_likeness::combat::pvp_kinetic --offline --locked -- --ignored --test-threads=1
+scripts/vanilla_likeness/test.sh vanilla_likeness::combat::pvp_riptide --offline --locked -- --ignored --test-threads=1
+```
+
+## PvP priority continuation checkpoint — batches 18–27 (2026-12-07)
+
+Resume from this checkpoint, not the historical sections below. Original archive +
+batch17 delta reconstructed after runtime reset. All 92 outer bundle checksums,
+121 locked dependency checksums verified. Exact pinned Rust 1.99.1, JDK25,
+stock 26.3. Main `/mnt/data/pvp-work`, isolated registration-only shard
+`/mnt/data/pvp-shard`, mutant `/mnt/data/pvp-mut`, env `pvp-logs/env.sh`.
+All 81 original production files unchanged (verified during packaging). No
+approved behavioral assertions edited. New candidates remain Awaiting independent
+validation; no distinct reviewer was available. Stock runs and cross-checks of
+row generation are not independent approval. Previous whole-suite build OOM
+(4 GiB cap); full combat module is compiled together, with only selected block and
+item modules included in the shard. Do not infer a full-tree registration count.
+
+### Latest targeted execution (named logs and ledger)
+
+| Batch/module | SmolMC pass | Candidate mismatch | Blocked prereq | Stock final pass/total |
+|---|---:|---:|---:|---:|
+| 18 pvp_layers |95|63|0|9/9|
+| 19 pvp_breaks |33|71|81|6/6|
+| 20 pvp_selection |17|35|30|2/2|
+| 21 pumpkin_carve |0|0|52|3/3|
+| 22 pvp_projectiles |2|3|0|3/3|
+| 23 pvp_spear |0|0|35|3/3|
+| 24 pvp_shield_tools |46|42|66|6/6|
+| 25 copper_wax |0|0|132|3/3|
+| 25 entity_merge_matrix |19|3|0|3/3|
+| 26 pvp_teams |0|0|7|3/3|
+| 27 entity_merge_matrix larger-second exact stock witness |—|—|—|1/1|
+
+All main rows executed: 832 (626 combat, 184 block, 22 item), 212 pass,
+217 candidate mismatches, 403 blocked prerequisites. Final new stock results: 42/42 passed (initial candidate failures separately preserved). See `target/vl-recovered/logs/chatgpt-pvp/pvp-new-outcomes.tsv`
+and `.json`: named outcome, exact first panic location/message/actual and expected
+where logged, category, mask, source methods, stock/approval/mutation statuses,
+reproduction filter. `fullcombat-named-outcomes.tsv` is a separate historical
+integrated run, not added to those targeted counts. `fullcombat.log` contains
+1,123 registered combat tests, 446 passed, 654 failed, 23 stock-only ignored in
+237.03s (batch23 binary before candidate spear revision and batches24/26).
+Latest shard with full combat and selected block/item modules built at 1,640
+registrations (batch25 list), not a full authoritative count. Final batch27 shard compiled with 1,641 registrations (including non-parity production unit tests); final stock larger-second witness passed.
+
+### Important findings and masks
+
+- Batch18: 30 absorption metadata mismatches (later wear masked), five exact
+  float HP mismatches, 14 fist shield wear (expected0 observed2), 14 blocked
+  sword wear (expected0 observed1). See pvp_layers rows/stock. Possible production
+  locations `replication/combat.rs::damage_target/try_block_shield`,
+  `effects.rs::resistance_multiplier`. No fixes applied.
+- Batch19: 81 item fixture blocks; nine breaking-hit health mismatches
+  (wood/stone/iron axe); 62 missing self break events (observer notification
+  masked). Batch20: 30 unsupported items, 12 invalid hotbar slot disconnects,
+  23 HP mismatches (20 damaged-component switches reset charge; three pristine
+  axes differ); later wear masked. Source: Player.tick/itemAttackInteraction,
+  ServerGamePacketListenerImpl.handleSetCarriedItem, ItemStack.isSameItem.
+- Batch21: 52 unsupported pumpkin block fixtures. Initial stock0/3 due to new
+  candidate's sound identifier lookup, revised local normalization only; stock
+  3/3 and repeated Smol fixture failures. Exact carving state, wear, seeds and
+  sound still masked on SmolMC. Do not classify as carving defect.
+- Batch22: real bow draw/launch, stationary two-player collision, catch wall,
+  typed arrow IDs, shield and PvP gate. 2 shield cases pass; PvP-disabled arrow
+  damages player (13 rather than20); disabled shield arrow absent at catch wall;
+  enabled damage direct ID uses shooter rather than projectile. Later lodged
+  arrow/hit-marker/removal assertions masked by first failure as applicable.
+- Batch23: 35 spear cases blocked at unsupported item. Initial stock0/3 was an
+  author error: LivingEntity.stabAttack is overridden by Player.stabAttack,
+  which calls itemAttackInteraction -> ItemStack.hurtEnemy -> postHurtEnemy,
+  charging one durability point. Candidate corrected to 1; original contract
+  damage_types_deep::spear_stab_action_deals_spear_damage_and_wears_durability
+  untouched. Revised stock3/3; 35 fixture blocks repeated. Explicit reach/wall
+  controls and normal Attack vs Player Action stab packet covered.
+- Batch24: 70 source-derived tool/hand rows, separate wear and disable tests
+  (140), 14 axe cooldown lifecycle tests. 66 unsupported item fixtures,
+  24 candidate mismatches at required positive block sound after full block health,
+  18 shield threshold/floor wear mismatches. Later cooldown/expiry/re-use
+  masked where earlier sound fails. Lifecycle stock diamond offhand verified.
+- Batch25: 44 source-derived copper mappings × survival, creative, occupied
+  already-waxed rejection then positive =132. All blocked unsupported honeycomb
+  before block interaction. Door/chest/trapdoor/statue fixtures deferred.
+  Item merge matrix22: 19 pass, three larger-second survivor ID discrepancies
+  (stone, egg, pearl) after exact combined count. Removal notification and
+  actor/observer agreement masked. Negative cases check contact before asserting
+  no merge; cap1/16/64. Stock opposite-order, over-cap, and dedicated larger-second witnesses all pass.
+- Batch26: seven team relationships/gate/sweep tests stop at operator grant
+  prerequisite (PRM-01), not evidence of team combat defects. Stock console
+  commands verified via feedback; subsequent gates and membership transitions
+  must be evaluated from named stock outcomes, not assumed.
+
+### Isolated mutation and cross-check
+
+Exact baseline target `vanilla_likeness::combat::pvp_layers::layer_iron_res_1`
+passed; exact baseline control `...::layer_iron_res_0` passed. Mutation isolated
+`gameplay.rs` removed resistance multiplication, `mutation-build.exit=0`;
+target failed expected16.976 actual16.220001; exact control passed. Main and clean
+shard unchanged SHA256 32735a19c0f9afed046c07afdfc8e3c2477bfa375b5f8ce692fe1066c6f08974;
+mutant differs. Exact selected-test count1 in all four logs. Patch/hash evidence
+in `resistance-mutation.patch`, `mutation-*.log`, `mutation-hashes-*.txt`.
+Static cross-check (without executing row generators) confirms 185 break, 82
+selection, 52 pumpkin, 70 shield tool/hand, 44 wax mappings. This is author-side
+cross-check, not separate reviewer approval. Earlier initial candidate stock
+failures preserved (pumpkin lookup, spear dynamic dispatch).
+
+### Reproduction and scope
+
+In offline environment: `source /mnt/data/pvp-logs/env.sh`; from shard:
+`cargo test --offline --locked -p smolmc-sessions --features vanilla-likeness
+--no-run --config 'profile.dev.package.smolmc-world.opt-level=2' --config
+'profile.dev.package.smolmc-chunks.opt-level=2'` (one line). Use actual test binary
+from compiler output, run `<binary> <exact-name> --exact --test-threads=1`, add
+`--ignored` for stock tests. Use `current-shard-registration.patch` only in a
+separate copy (registration-only). Never apply it to authoritative tree.
+Stock Java and Rust compilation sequential, one cargo job, debug symbols off.
+`pvp-ledger.py` validates named outcomes against test runner summary (including
+ignored), not list minus failure. Source cross-check and batch wrapper scripts
+are in logs; historical paths are intentional. Rebuild full tree on higher-memory
+host and reconcile named outcomes; do not confuse integrated older run with
+latest targeted run.
+
+### Next PvP, block and item work — not exhaustive completion
+
+1. PvP crossbow piercing: `LivingEntity.applyItemBlocking` returns 0 blocked
+   damage for `AbstractArrow.getPierceLevel()>0`; `AbstractArrow.onHitEntity`
+   tracks ignored IDs and piercing limit, and normal stuck-arrow/removed-arrow
+   behavior differs. Need strict CHARGED_PROJECTILES stack component decoder,
+   verify actual ammo and charged state, real load/release, multiple targets,
+   shield pierce, direct IDs, nonpiercing positive control. Do not bypass missing
+   decoder or operator/enchantment precondition. Existing deep crossbow test
+   does not cover these interactions. `KineticWeapon` ongoing use thresholds,
+   repeat-target timing and cancellation; trident riptide, mace with enchantments,
+   projectile enchantment combinations and team death visibility; deterministic
+   real player tick timing; stat/advancement assertions. Existing totem, mace,
+   trident, enchantment candidates need strict stock and independent re-review,
+   not duplication or broad approval. Teams are only partially covered.
+2. Blocks: multi-block copper door/chest/trapdoor/statue/sign waxing, axe wax-off
+   and weathering interactions, compound state placement/neighbor updates,
+   scheduled/random and block-entity interactions, remaining generated state and
+   drop branches. Items: metadata-preserving pickup/merge components, owner,
+   pickup delay/age minimum, despawn, stack equality, consumable and use lifecycle,
+   every remaining component and equipment interaction. Audit against `unz/`
+   first, avoid mere count inflation.
+3. Independent reviewers unavailable; do not promote any candidate. Mutate
+   individual mechanics in isolated shard after baseline exact pass; control
+   must execute exactly one matching test. Further mutation coverage pending.
+4. Previously inherited stock observer (+2 tick powered-state) and survival
+   creative-packet count100 failures remain unresolved. Preserve original
+   assertions and historical pressure/fishing evidence (later exact reruns
+   passed but initial failures not erased). No authorization to weaken any
+   approved contracts.
+5. The full authoritative integration build is still outstanding due to the
+   prior demonstrated 4 GiB monolith OOM. Sharding is not proof full suite compiles.
+   User requested prioritizing PvP but neither PvP nor block/item coverage is
+   exhaustively established; this checkpoint is an executable increment.
+
+## PvP priority checkpoint — batches 18–19 (2026-12-07)
+
+Reconstructed batch17 source from original archive + cumulative patch, after runtime reset.
+Verified 92 bundle hashes and all 121 locked dependency archives; pinned Rust 1.99.1,
+Java25, stock 26.3 runtime installed separately. Main tree `/mnt/data/pvp-work`;
+isolated registration-only `/mnt/data/pvp-shard`; env `/mnt/data/pvp-logs/env.sh`.
+Reproduction: `source /mnt/data/pvp-logs/env.sh; cd /mnt/data/pvp-shard; cargo test
+--offline --locked -p smolmc-sessions --features vanilla-likeness --no-run --config
+'profile.dev.package.smolmc-world.opt-level=2' --config
+'profile.dev.package.smolmc-chunks.opt-level=2'` (one line). Use executable path
+from cargo output. No full-tree registration count inferred. Evidence in
+`target/vl-recovered/logs/chatgpt-pvp/` in delta archive.
+
+Batch18: `combat/pvp_layers.rs` + row includes; 158 main +9 stock. Build exit0
+20.44s; named main95 pass/63 fail 83.71s; all9 stock pass 233.21s. 30 absorption
+metadata mismatches (wear checks masked),5 exact float HP (later checks masked),
+14 fist shield wear (expected0 got2),14 blocked sword wear (expected0 got1).
+Source `Player.attack/actuallyHurt`, `LivingEntity.getDamageAfterArmorAbsorb/
+getDamageAfterMagicAbsorb/doHurtEquipment/applyItemBlocking`, `BlocksAttacks`,
+`Items.SHIELD`, `MobEffects`, `ArmorMaterials`, `AbsorptionMobEffect`.
+Production investigation: `replication/combat.rs::damage_target` lacks direct
+route's absorption metadata sync, `try_block_shield` applies ceil+1 regardless
+of threshold and returns true (successful attack); `effects.rs::resistance_multiplier`
+uses different arithmetic from vanilla multiply then divide. Hypotheses, not fixes.
+Batch19 `combat/pvp_breaks.rs` + generated rows + `pvp_break_derive.py`: 185 main
++6 stock, build exit0 20.84s. Main33 pass/152 fail 94.47s:81 missing item fixtures,
+9 breaking-hit HP mismatches,62 missing self break events (observer masked).
+Stock6/6 passed,159.01s. Source `ArmorType`, `ArmorMaterials`,
+`Items`, `ToolMaterial`, `LivingEntity.doHurtEquipment`, `ItemStack.hurtAndBreak`,
+`onEquippedItemBroken`, `Player.itemAttackInteraction`. All new candidates awaiting
+independent approval; separate reviewer unavailable. No approved contracts changed.
+Original unresolved stock observer and count100 cases remain open. PvP coverage
+not exhaustive. Batch20 selection (82 main+2 stock), batch21 pumpkin (52 main+3 stock)
+compiled with full existing combat module enabled, 26.29s, 1,077 combat registrations.
+Selection17 pass/65 fail:30 missing item fixtures,12 invalid slots disconnect,
+23 health mismatches (20 damaged-component resets;3 pristine axe values), wear masked.
+Pumpkin0/52; all missing pumpkin block fixture, all carve behavior masked.
+Selection stock and pumpkin stock in progress at this checkpoint. Source:
+Player.tick, ItemStack.matches/isSameItem, handleSetCarriedItem;
+PumpkinBlock.useItemOn, Direction.fromYRot, ItemStack.hurtAndBreak,
+loot_table/carve/pumpkin.json. Full combat shard compilation succeeded, no full-tree
+count or execution asserted. Next projectile PvP, isolated mutation, full combat execution.
+
+## COVERAGE CONTINUATION CHECKPOINT — batch 17 isolated execution; full build OOM
+
+Last successful full-tree compile: batch16, 9,541 registered parity tests
+(9,667 whole crate). Batch17 adds 26 main +5 stock registrations in source,
+NOT a verified new monolithic count. Both ordinary one-job build and
+`cargo rustc --profile test --lib -- -C codegen-units=512` were SIGKILLed;
+cgroup `memory.max=4294967296`, `oom_kill` advanced from 2 to 4 over the
+continuation. Java stopped during each build. Batch15 earlier one-job retry
+succeeded; batch17 two single-job failures persisted. Last batch16 binary
+`smolmc_sessions-f769cce78a7bebfb` remains intact. Full integration blocked.
+
+Isolated `/mnt/data/test-shard17` only changes test module registration
+(see `batch17-shard-registration.patch`), NOT production or authoritative
+working tree. `cargo rustc --profile test --lib -- -C codegen-units=128`
+compiled both initial and revised candidate (17.65/17.59s). Shard binary
+`smolmc_sessions-d46bb17ce6093281`, 37 parity registrations (31 new +6
+other, 163 whole crate). Initial main 26 failed on unrelated ping gate;
+12 over-cap cases had reached negative inventory check but masked at-cap
+positive control; 6 empty-count cases reached inventory checks; 8 invalid
+count packets never injected. Revised only NEW candidate to use fresh full
+inventory responses as liveness (existing ping contract unchanged).
+Revised main: 18 pass (12 over-cap,6 empty-count),8 candidate disconnect
+mismatch (connected, no decode error; reason/closure/peer response masked).
+Stock revised4/5, matching initial4/5. Count100 survival slot36 remains
+connected through five world steps; max signed positive creative drop
+passes exact genericReason + closure + peer response. Both logs retained.
+Do not label count100 survival a confirmed production defect. Next isolate
+count vs mode vs slot with crossed stock variants (100 creative, MAX survival,
+100 drop, MAX set) and inspect decoder and actual stock packet trace; do not
+weaken contract on unexplained mismatch. Source: ItemStack.MAP_CODEC
+intRange(1,99), createOptionalStreamCodec (<=0 empty), validatedStreamCodec,
+ServerboundSetCreativeModeSlotPacket, handler, Connection.exceptionCaught.
+
+Latest cumulative continuation: 494 full-build additions (459 main,
+35 stock); 31 additional shard registrations (26 main,5 stock). Main final
+observations on these 485 new cases: 98 pass,105 earlier candidate
+mismatches +8 unresolved count disconnect failures,274 fixture-blocked.
+39/40 new stock cases passed, one unresolved. No full-tree rerun at this
+size. Historical monolithic ledger batch16 from82 complete named runs:
+9,541 registered; 2,502 last-observed passes,7,038 failures,1 ignored-only.
+Separate shard ledger preserves original/revised runs; not merged as full
+registration. Independent reviewer absent. All new contracts Awaiting
+independent validation. Isolated shared table mutation killed with green
+exact control. No approved contracts modified; no production changes.
+
+Resume with more available RAM for full build (8 GiB suggested starting
+point, not measured requirement), or explicit isolated test sharding with
+complete integration deferred; never drop tests from authoritative suite.
+`source /mnt/data/offline-env.sh; export CARGO_BUILD_JOBS=1` then run the
+recorded `build17.sh` command from `/mnt/data/offline-build` after syncing
+new test source. `build17-shard-revised.sh` and `run-batch17-shard-revised.sh`
+record exact isolated reproduction. The original three stock issues are
+not silently closed: plate/fishing diagnostics and inherited reruns pass,
+observer isolated placement diagnostic passes but inherited idle baseline
+still fails (batch8, no powered observation reached). Preserve all contracts.
+Pending: complete independent review, resolve both inherited observer and
+new count100 stock fixture/contract discrepancies; extend isolated mutation
+validation, missing prerequisites, masked drain/cost/sound branches, remaining
+vanilla source survey and full run. Exhaustive completion NOT established.
+
+## COVERAGE CONTINUATION CHECKPOINT — batch 16 executed / batch 17 building
+
+Batch16 full offline compile exit0 (1m23s, one job), 9,541 parity tests.
+All 138 compost main cases blocked at unsupported composter state; no
+interaction assertions reached. Seven stock counterparts pass, including
+exact +20 world-tick readiness, extraction, partial random branch and
+creative cost exemption. Waterlog 18 main: 12 unsupported dry state,
+4 actor wet-state mismatch (stairs, fence, lantern), 2 slabs reach successful
+wet state/witness, exact empty bucket and witness sound, then fail actor
+exclusion. Drain and stray-fluid checks masked in all 18. Stock3/3.
+Source cross-check `audit_batch15_16.py`: 45 legal slot mappings, all 122
+compost item/provider rows (low50, low_medium11, medium47, medium_high12,
+always_add_one2); separate row derivation, NOT independent reviewer approval.
+Batch17 now building `items/creative_count_matrix.rs`: 26 main cases and
+5 stock counterparts. Explicit codec count 1..99 vs handler item cap;
+nonpositive raw count (no item/patch), creative/survival clear, >99 codec
+exception and peer liveness. Do not modify original hands contract.
+Next: execute batch17 and stock, resolve any new candidate fixture issues,
+continue uncovered behavior; one-job sequential builds and Java. All Awaiting
+independent validation; original 81 production files unchanged per packaging.
+
+## COVERAGE CONTINUATION CHECKPOINT — batch 15 executed / batch 16 building
+
+Batch15 first build SIGKILL at cgroup 4GiB, prior binary intact; retry
+`CARGO_BUILD_JOBS=1` succeeds (1m30s). 9,375 registrations (9,501 whole
+crate). Creative slot matrix 48/52 pass; four grid slots 1..4 reject legal
+creative write, masking replace/clear and later survival-clear tests. All six
+stock cases pass, including grid1 and negative signed minimum. Spyglass
+10/10 blocked missing item fixture, all lifecycle checks masked; all three
+stock cases pass. Sheep isolated rejection 8/8 pass, stock2/2 (same dye and
+sheared sheep), unblocks previous masked checks. No original contracts changed.
+Batch16 adds 122 source-derived first-layer compostable rows, 13 partial
+provider cases, 3 ready/extract scenarios plus 7 stock counterparts; 18 bucket
+waterlog/drain cases across distinct classes (including lit candle/campfires)
+plus 3 stock. Compiling build16.sh with one job; `compost_derive.py` reads exact
+Items registrations, ItemIds/BlockItemIds, and provider JSON. Random provider
+outcome restricted to 0/1 only; no distribution claim. Remaining: execute
+batch16, source cross-check, separate main/stock masks, continued new branches.
+Independent reviewer unavailable; all Awaiting independent validation.
+
+## COVERAGE CONTINUATION CHECKPOINT — batch 14 executed / batch 15 building
+
+Batch14: 9,294 registered (9,420 whole crate). Ten result-exclusion cases:
+6 pass, 4 descending non-full mismatch; all 2 stock pass. All 64 sheep-dye
+cases reached exact color and cost assertions but failed witness entity-bound
+sound: positional packet seen. Actor exclusion and same-color retry masked.
+All 4 stock dye cases pass (85.02s). Production husbandry sends positional
+`livestock_sound`; no changes. Exact original table mutation target/control
+both pass. Isolated `inventory::pickup_all` full-stack pass removal detected
+(target slot39 remains64 rather than6), control passes; main and original
+hashes identical. Logs `table-{original,mutant}-*.log`, patch, hash files.
+Batch15: 52 creative slot cases +6 stock (45 valid slots, 4 invalid nonnegative,
+3 negative drop); 10 spyglass lifecycle +3 stock; 8 isolated same-color/sheared
+rejections +2 stock. Compiling build15.sh. Source references: handler, InventoryMenu,
+Slot, Inventory, LivingEntity.drop; SpyglassItem, ItemUtils, LivingEntity release
+and stop, Player.playSound; DyeItem and Sheep.shear. All Awaiting independent
+validation. No production changes. Next: execute batch15, verify stock, continue
+new source branches; update ledger, defects, coverage, mutation records.
+
+## COVERAGE CONTINUATION CHECKPOINT — batch 13 executed / batch 14 building
+
+Batch13 registration 9,214 (9,340 whole crate). 45 main table collection cases:
+18 pass, 27 mismatch, zero fixture blocks. 3 ascending occupied-gate cases
+collected despite occupied clicked slot (positive collection masked); 24
+nonzero-button non-full-cursor cases left grid/inventory unchanged instead of
+collecting; cursor check after slot mismatch masked. All four stock cases pass
+(82.38 s), including signed negative button and occupied gate. Source:
+AbstractContainerMenu.doClick PICKUP_ALL, CraftingMenu and Slot.safeTake.
+New batch14: 10 table-result exclusion cases plus 2 stock reps (oak planks
+output must not be collected), 64 sheep dye cases + 4 stock reps (all dye IDs,
+main/off hand, survival/creative, cost, metadata, observer sound and retry).
+Compiling with build14.sh. Static row cross-check: 37 pot mappings, 111 pot
+rows, 45 table collection arithmetic rows, 64 dye ID/hand/mode rows, using
+scripts/vanilla_likeness/audit_batch12_14.py; NOT independent reviewer approval.
+Next: complete batch14 targeted stock and main; isolated shared pickup helper
+mutation with exact passing controls; sheared sheep and other uncovered
+branches. All candidates Awaiting independent validation. No production changes.
+
+## COVERAGE CONTINUATION CHECKPOINT — batch 12 executed / batch 13 building
+
+Batch12 compiled registration 9,165 (9,291 whole crate). All 114 new main
+cases blocked by fixtures (44 cannot represent plant item, 70 cannot represent
+flower pot or potted state); all interaction, exact-state, inventory and
+positive-control assertions masked. All four exact stock representatives pass
+(71.94 s); this is not independent approval of other rows. Logs and exit files
+in continuation-evidence. Batch13 shared crafting-table collection matrix now
+compiling; no results claimed. Continue additional source-derived scenarios
+while compiling; run main then stock sequentially. No production changes.
+
+## COVERAGE CONTINUATION CHECKPOINT — batch 12 compiled / batch 13 authoring
+
+Batch12: potted_matrix.rs, generated stable potted rows (37 registered plant
+pairs × insertion/removal/occupied rejection), three creative cases and four
+stock representatives. Source: Blocks.java, FlowerPotBlock.useItemOn and
+useWithoutItem, ItemStack.consume, Inventory.add. Eyeblossoms deferred because
+random environment transitions need controlled fixtures. First compile failed
+E0521 (scenario plant lifetime); corrected to static; second build exit 0.
+Targeted main/stock run launched with run-batch12.sh; no outcomes claimed yet.
+Batch13: table_collection.rs + rows, 45 main cases, four stock reps; shared
+3x3 collection path, explicit exact layout, empty/occupied gate, signed
+button scan, cap and two-pass priority. Awaiting compilation/execution. Both
+new modules Awaiting independent validation; no independent reviewer tool
+available. Next: finish batch12 stock before batch13 compile, audit both sets,
+run isolated mutation if passing table target/control; continue coverage.
+No production modifications.
+
+## COVERAGE CONTINUATION CHECKPOINT — batch 11 executed and audited
+
+Latest source tree registers 9,047 parity tests (9,173 whole-crate), compiled
+successfully with pinned offline Rust, locked crates. 30 new SmolMC clone
+rows: 15 survival pass, 15 creative fail at authoritative cursor mismatch
+(mode and response prerequisites pass); 4/4 stock representatives pass.
+Invalid motion candidate missing freeze corrected; all 16 stock rows pass in
+one group, all 16 SmolMC rows fail at absent disconnect, masking reason/close.
+Source audit and direct row cross-checks in SOURCE_AUDIT_CONTINUATION.md,
+`audit_inventory_rows.py`, `audit_generated_rows.py`; no independent reviewer
+available and all candidates remain Awaiting independent validation.
+Pickup mutation first attempt targeted wrong shared container helper and
+survived (not negative validation); second targets window-0 `Inventory::transact`
+kind=6 capacity gate, exact target fails as intended, exact under-cap control
+passes, original exact target/control green, source hashes unchanged.
+Historical ledger batch11 aggregates 64 completed named runs: 2387 last-observed
+passes, 6659 failures, 1 ignored-only, no full latest suite run. Report selftests
+9/9. All runtime evidence under /mnt/data/continuation-evidence; reproduce with
+build11.sh, run-batch11.sh, run-pickup-personal-mutation.sh. No active tests,
+Rust or Java processes at checkpoint. Production unchanged. Inherited stock
+plate/fishing intermittent (reruns pass), observer failed initial idle setup;
+no unauthorized established-contract changes. Next independent-review queue,
+container pickup-all shared helper, cake comparator/live control, waterlogged
+candle/lighting/sound, and remaining source coverage. No exhaustive completion
+or approval claimed.
+
+## COVERAGE CONTINUATION CHECKPOINT — batch 11 source audit / build
+
+User reiterated `unz/` as absolute source authority and independent validation
+requirement. Re-read exact vanilla source for drag, pickup-all, shield selection,
+XP, invalid motion, and clone. See SOURCE_AUDIT_CONTINUATION.md. No independent
+reviewer tool available; none approved, no claims of independent approval.
+Stock invalid motion batch10 timeout explicitly caused by missing tick freeze;
+new candidate setup corrected, original behavioral assertions unchanged. Added
+30 clone matrix cases plus 4 stock representatives, signed buttons and item
+caps, explicit mode and fresh authoritative response prerequisite. Batch11
+build launched (build11.sh), no outcomes claimed yet. Main production untouched.
+Next: targeted compilation/execution, stock rerun, isolated pickup mutation,
+independent reviewer queue. Evidence in /mnt/data/continuation-evidence.
+
+## COVERAGE CONTINUATION CHECKPOINT — batch 10 executed (2026-12-07 06:31 UTC)
+
+Recovered after interruption: no active Rust/Java/test process. Batch10 build
+completed in 68s. List contains 9,013 vanilla-likeness registrations (9,139
+whole-crate tests). XP: 27 SmolMC cases blocked by missing operator grant;
+all downstream XP checks masked; sequential stock group passed. Invalid motion:
+16 SmolMC cases did not observe exact invalid-movement disconnect within three
+ticks; stock group blocked by reference `tick step 1` console timeout (20s),
+then cleanup mutex poison/broken pipe; do not infer stock behavioral failure
+or success. Shield diagnostic rerun: 10 pass, 8 fail at actor connection EOF
+before downstream tracking/flags assertions; stock representatives 4/4 pass.
+Exact outputs and exit codes under continuation-evidence, batch10-list.txt.
+No full expanded-suite run; latest structured ledger remains batch8, so use
+batch9/10 logs directly. Pickup mutation prepared but execution not verified.
+No independent reviewers; new contracts Awaiting independent validation.
+Next: investigate stock tick timeout and invalid motion separately, run isolated
+pickup mutation, refresh ledger and continue source-grounded coverage. No
+production gameplay changes authorized.
+
+## COVERAGE CONTINUATION CHECKPOINT — batch 9 complete / batch 10 (2026-12-07 06:24 UTC)
+
+Batch 9 stock: note instrument corrected namespace filter 4/4; shield active-use
+4/4. Main note rerun 544 fixture blocked. Shield 10 pass, 8 lost tracking after
+invalid slot; candidate diagnostic adds connection health check before tracking
+assertion, awaiting batch10 rerun. Original and unaffected pickup mutation
+controls both exact pass. Batch10 adds 27 XP and 16 invalid motion cases, two
+stock groups; current compiling. No results claimed. Stock motion tests cover
+NaN position and nonfinite rotations only; infinite positions are clamped in
+vanilla and intentionally separate. Continue mutation build after stock exits.
+No independent reviewers; all new contracts Awaiting independent validation.
+
+## COVERAGE CONTINUATION CHECKPOINT — batch 9 target results (2026-12-07 06:22 UTC)
+
+Batch 9 targeted shield selection: 10 passed, 8 invalid selection cases failed
+because witness no longer tracks actor/flags after verified active shield use.
+New candidate now checks actor and witness connection health immediately after
+selection, before state assertion, to distinguish disconnect from metadata loss.
+Recompile/rerun required for this diagnostic refinement. Corrected note matrix
+rerun still 544 blocked fixture cases. Stock batch9 currently in progress;
+first invalid-slot stock case passes. XP boundary module still uncompiled.
+All five source row generators reproduced their files byte-for-byte. Nine
+report-tool regression tests pass. Isolated pickup original target and control
+both rerun exact and passed; mutant source prepared, build pending. Latest
+compiled list batch9-list.txt, 8,968 names; no latest full suite run. No
+production changes. No independent reviewer available.
+
+## COVERAGE CONTINUATION CHECKPOINT — batch 9 compiled / batch 10 authoring (2026-12-07 06:20 UTC)
+
+Batch 9 compiled 8,968 registrations (64s). Active shield-selection matrix 18
+SmolMC + 4 stock cases, corrected note candidate rerun underway. Batch 10
+authored 27 XP boundary cases and one sequential stock group, source
+ExperienceCommand, Player.giveExperiencePoints/Levels and ServerPlayer setters.
+Not yet compiled. Isolated pickup mutation copy prepared, original source
+hashes recorded; mutation not yet compiled or tested. No sensitivity claim.
+Run stock sequentially with compilation. Next: complete batch9, compile and run
+batch10, verify isolated pickup capacity mutation, update cumulative ledger.
+All new candidates Awaiting independent validation; no production changes.
+
+## COVERAGE CONTINUATION CHECKPOINT — batch 8 / batch 9 (2026-12-07 06:18 UTC)
+
+Batch 8 compiled 8,946 registrations (65s). 544 note cases all blocked by
+unrepresentable note-block fixture (later selection, pitch and sound masked).
+Stock 1/4 initially passed; audible cases saw no sound because the candidate
+filtered only minecraft:-prefixed names but registry lookup is bare. Corrected
+new candidate to normalize both, including covered silence filter; rerun pending.
+Inherited observer diagnostic reproduced exact original setup and confirms
+initial idle baseline failed on both authoritative observer and bulb after two
+setup ticks, despite accepted stone placement. Subsequent +1/+2/+4 observations
+show no new powered pulse; the controlled idle-verified diagnostic passed.
+This localizes an upstream fixture error; do not edit inherited contract
+without authorization. Plate and fishing observations retained above.
+Batch 9: 18 shield active-use selection/cancellation cases and 4 stock
+representatives authored, plus note candidate fix. Compiling. No outcomes
+claimed. Next run selected cases and corrected stock note; isolated pickup
+mutation with exact original and unaffected control. All Awaiting independent
+validation. No production changes.
+
+## COVERAGE CONTINUATION CHECKPOINT — batch 7 and batch 8 authoring (2026-12-07 06:14 UTC)
+
+Batch 7 compiled 8,397 registrations (62s); 470 SmolMC cases ran, 128 passed,
+342 failed (275 fixture, 32 exchange, 32 empty-slot positive control, 3 observer
+replication). Stock 10/10 passed, including exact witness equipment packets.
+Batch 8 candidates authored: 544 note-block cases (500 exact pitch and instrument,
+24 head override, 20 covered silence), 4 stock representatives and one separate
+stock observer inherited-setup diagnostic. NoteBlockInstrument enum and block
+properties mapped by source generator. Compiling. No outcomes yet. Custom-head
+sound component remains a gap. All candidates Awaiting independent validation.
+Evidence path /mnt/data/continuation-evidence. No production changes.
+
+## COVERAGE CONTINUATION CHECKPOINT — batch 6 / batch 7 authoring (2026-12-07 06:08 UTC)
+
+Batch 6 compiled 7,917 registrations. 32 drop-statistics cases reached their
+inventory-drop prerequisite, but no statistics response (later exact map,
+accumulation and dirty clearing masked); raw decoder selfcheck passed; stock
+3/3. 136 cauldron cases blocked (80 block, 32 glass bottle, 24 powder snow
+bucket fixtures); stock 6/6. Exact frog stock rerun passed; scoreboard 28/28
+stock cases in batch 5. Inherited exact plate and fishing stock reruns passed;
+observer still failed at +2. Separate authoritative probes pass and establish
+20 game ticks, actual ground-dependent wear, and accepted placement pulse
+respectively. This does not validate or authorize altering inherited contracts.
+
+Batch 7 authored 360 armor/elytra use cases (old empty/same/other, each hand,
+survival/creative), 106 restricted gear cases (53 items each hand), four
+observer witness cases, ten stock representatives. Source-derived table and
+generator in items/equip_use_matrix_rows.rs and scripts/vanilla_likeness/
+equip_use_matrix_derive.py. Compiling now; no outcome asserted. All candidates
+Awaiting independent validation. Evidence /mnt/data/continuation-evidence.
+No production changes. Next: targeted compile/run, stock exact, further
+observer diagnosis, isolated pickup-all mutation and source expansion.
+The batch7 launch inadvertently reused batch6-build.log filename; its former
+successful outcome survives in batch6-list.txt and run logs; preserve new
+build output under batch7 after completion.
+
+## COVERAGE CONTINUATION CHECKPOINT — batch 5 (2026-12-07 05:58 UTC)
+
+Batch 4 final stock: candles 4/4, inventory collection 3/3, soil 2/2,
+stock diagnostics 3/3. Candles 255/255 blocked by unrepresentable block or item fixture
+states (see raw logs; inventory and sound checks masked). Pickup-all 6/30
+pass (full-cursor cases only), 24/30 occupied-click gate fails. New separate
+positive cases deliberately bypass the gate, not weaken the original candidate.
+Stock diagnostics: plate remains powered +19, releases +20; observer
+verified placement, idle at +1, powered +2, off +4; bulb follows pulse;
+fishing ground flag must agree with authoritative OnGround, wear 2 in revised
+probe. Earlier fishing ground disagreement remains real, not a resolved root
+cause. Inherited contracts remain unchanged. No independent reviewer available.
+
+Batch 5: compiled 7,739 parity tests (54.52s). Added 24 separate positive
+pickup-all cases plus 1 stock; 36 adult animal food-tag/hand cases plus 4 stock;
+40 snow-layer replacement/support cases plus 5 stock. Pickup positives 6 pass,
+18 fail (partial-first and reverse traversal); full module 12 pass, 42 fail.
+Animal 30 fixture failures, 6 food-consumption mismatches (cow/sheep/pig where
+representable; consult raw exact IDs), love events and repeat gate masked.
+Stock 3/4; frog query Age unavailable because Frog.canBeABaby=false and
+AgeableMob.addAdditionalSaveData omits tag; corrected only unapproved new
+candidate, rerun pending. Snow 2 pass (layer1 other item replacement), 32
+behavioral mismatches, 6 missing support fixtures. Subsequent wear/support
+checks masked. Stock snow 5/5 and collection 4/4. Scoreboard stock batch5
+running; corrected candidate checks exact red wrapper translation for div0.
+
+Batch 6 candidates authored (not yet compiled): 32 drop-statistics cases +
+3 stock + local raw-codec selfcheck, 136 cauldron bucket/bottle dispatch cases
++6 stock, covering exact state, survival/creative inventory exchange, stack
+counts, underwater gate, potion component and sound. Source references in
+modules. Stat IDs checked against Stats.java declaration order. All Awaiting
+independent validation. Next: compile once stock Java exits, run targeted and
+stock cases sequentially, record failures, continue source-driven expansion.
+Evidence directory `/mnt/data/continuation-evidence`, scripts `build5.sh`,
+`run-batch5.sh` and logs. No production edits.
+
+## COVERAGE CONTINUATION CHECKPOINT — batches 3–4 (2026-12-07 UTC)
+
+Batch 3 compiled 7,337 parity cases. Soil transforms 6 passed, 22 transition
+mismatches, 2 unsupported fixture states; later wear assertions masked by
+transition failures. Stock axe 4/4 passed; stock soil 1/2, covered hoe's
+positive control observed stale air-above state. Added one explicit step after
+fixture removal in the unapproved candidate; rerun pending. Stock scoreboard
+7 sequential cases passed before zero score setup hit the wrong translation
+key. CommandResponseTracker NON_ZERO vs ANY explains it; new candidate now
+requires multiple success for zero-valued set. Stock pressure plate confirmed
+authoritative release +20 (not +19) from frozen activation. Observer diagnostic
+failed due test-local nested state lock, now fixed. Fishing diagnostic observed
+client grounded flag while authoritative OnGround=0b; new probe now polls
+server flag and logs packet/model disagreement, does not modify inherited test.
+Isolated drag mutation: original target+control each pass, floor -> ceiling
+mutation detects wrong [3,3] vs [2,2] allocation, right drag control passed.
+Source hashes match on original and build copies. Evidence: continuation-evidence
+batch3 logs, drag-mutation patch/hashes/build/exact logs.
+
+Batch 4: added 255 generated candle transition cases across 17 colors and counts
+1–4 (ignite, extinguish, fire charge, stack 1–3) and 4 live stock counterparts;
+30 pickup-all boundary cases across two directions, 5 layouts, 3 items and
+3 stock counterparts. Both modules compile in 57.00s; targeted and stock runs
+started, no outcomes claimed yet. Existing production and approved contracts
+unchanged. Candidate revisions only. All awaiting independent review. Exact
+build/run scripts and logs in /mnt/data/continuation-evidence. Next: adult
+animal feed-tag interactions, inspect remaining stock diagnostics, record masked
+checks, then continue coverage by subsystem.
+
+## COVERAGE CONTINUATION CHECKPOINT — batch 2 (2026-12-07 UTC)
+
+Batch 2 built successfully; 7,302 parity registrations (100 added). 96 axe
+cases executed: 60 exact transition mismatches; 36 unsupported source states.
+All durability and sound assertions masked. Batch 1 cake/score candidates
+rerun after corrections: same 21 and 28 failed prerequisites. New generator
+`transform_matrix_derive.py` derives all 25 axis-only rules at three axes and
+21 propertyless copper rules from 26.3 data. Complex shapes/chests/doors excluded.
+Stock sound lookup audit found harness may emit bare registry names or qualified
+inline identifiers; new candidate normalizes only the `minecraft:` namespace,
+then requires exact identifier, category, position, and one observer packet.
+Stock random-tick rule query confirmed before setting. New independent diagnostic
+candidates (plate schedule, observer placement, fishing ground/wear) authored;
+inherited contracts untouched. Latest candidate corrections and diagnostics
+not yet compiled. Evidence `batch2-build.log`, `batch2-list.txt`, `*-batch2.log`.
+
+## COVERAGE CONTINUATION CHECKPOINT — batch 1 (2026-12-07 UTC)
+
+Authoritative tree remains `/mnt/data/recovery`; build copy `/mnt/data/offline-build`.
+No production edits or established contract changes. Added cake_matrix (21),
+drag_boundaries (36 SmolMC + 3 stock), score_arithmetic (28 + 1 stock), registered
+in their respective mod.rs. First offline build passed; 7,202 parity registrations.
+First execution: drag 36/36 pass and 3/3 live stock pass; cake 0/21 blocked by
+unsupported fixture state; scoreboard 0/28 blocked by operator-grant fixture.
+Stock score candidate initially failed reading primitive numeric chat arguments;
+new candidate corrected to inspect exact integer NBT wrapper, not flatten text.
+Cake full-food rejection now also requires same-fixture hungry positive control.
+These two revisions await rebuild and execution. All candidates Awaiting independent
+validation. Prior three stock failures unchanged; source investigations ongoing.
+Evidence: `/mnt/data/continuation-evidence/` (batch1 build/list and per-module logs).
+Use the exact offline build invocation below, then binary filters `cake_matrix`,
+`drag_boundaries`, `score_arithmetic`; use `--ignored --test-threads=1` for stock.
+No independent reviewer available. Do not count masked assertions as demonstrated
+mechanic failures or stock confirmation as independent approval.
+
+## OFFLINE RECOVERY CHECKPOINT — 2026-12-07 UTC (read first)
+
+**Current working tree:** `/mnt/data/recovery`, extracted from the operator's
+original source archive; not overwritten by the offline bundle. Build copies
+and runtime installation are separate. No production code in the working tree
+was modified; no approved contracts were edited by this session. The three
+explicitly authorized revisions from the interrupted session are present and
+remain Awaiting validation. No commits or destructive Git operations.
+
+### Offline restoration and exact reproduction
+
+- Linux x86_64 Debian 13.3, glibc 2.41, 4 GiB cgroup RAM, 4 CPU quota.
+- Operator bundle extracted to `/mnt/data/offline-input`: all 92 outer
+  SHA256SUMS entries and all 82 nested Minecraft entries verified. Rust
+  component and JDK archive hashes verified; installed Rust/Cargo 1.99.1
+  and Temurin JDK 25.0.5.1+2 in `/mnt/data/toolchains/{rust,jdk}`.
+- All 121 crate archive hashes match the existing `Cargo.lock`; per-file
+  vendor checksum metadata generated. `CARGO_HOME=/mnt/data/offline-cargo/home`
+  configured with the vendored source `/mnt/data/offline-cargo/vendor` and
+  offline mode. AppleDouble metadata was ignored. `cargo metadata --offline
+  --locked --format-version=1` succeeded. No network required.
+- Stock server smoke startup, freeze, step 5, shutdown passed.
+- `source /mnt/data/offline-env.sh` sets PATH, CARGO_HOME, CARGO_TARGET_DIR,
+  2 build jobs, incremental/debug off, VL_REFERENCE_ROOT and VL_JAVA.
+  In the isolated `/mnt/data/offline-build`, build using:
+
+  ```sh
+  cargo test --offline --locked -p smolmc-sessions --features vanilla-likeness \
+    --config 'profile.dev.package.smolmc-world.opt-level=2' \
+    --config 'profile.dev.package.smolmc-chunks.opt-level=2' --no-run
+  # Use executable printed by Cargo (this environment's path):
+  bin=/mnt/data/offline-target/debug/deps/smolmc_sessions-f769cce78a7bebfb
+  "$bin" vanilla_likeness:: --list
+  "$bin" vanilla_likeness:: --format pretty --test-threads=16
+  "$bin" vanilla_likeness::protocol::stock_reference --ignored --format pretty --test-threads=1
+  "$bin" vanilla_likeness::protocol::differential --ignored --format pretty --test-threads=1
+  "$bin" vanilla_likeness::protocol::air_effects --format pretty --test-threads=2
+  "$bin" vanilla_likeness::protocol::air_effects --ignored --format pretty --test-threads=1
+  ```
+
+  Use `--exact` and the full stable test name for isolated reruns. On a new
+  machine adapt paths and use an independently verified vendor and toolchain.
+  The supplied offline wrapper lacks `--locked`; the commands above use it.
+  Full run used the pre-air-module binary preserved at
+  `/mnt/data/offline-evidence/baseline-test-binary` (not shipped).
+
+### Recovered pre-expansion baseline — actual execution, not approval
+
+| Run | Registered / selected | Passed | Failed | Ignored | Evidence |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Complete named parity suite | 7103 | 2092 | 4992 | 19 | `full-pretty.log`, `full-failures.tsv` |
+| Harness | 30 | 29 | 0 | 1 | `harness.log` |
+| Inherited stock_reference | 5 | 3 | 2 | 0 | `stock-reference.log` |
+| Inherited differential stock | 13 | 12 | 1 | 0 | `differential-stock.log` |
+
+Full run completed in 560.03 s, exit 101; all 7103 test identities accounted
+for, 126 non-parity tests filtered out. Initial four-thread run intentionally
+stopped (exit 143), superseded by complete 16-thread run. No cgroup OOM kill
+observed. The historical macOS baseline was 5737 registrations; all 3877
+historical failure IDs are still registered and failed in this run. The old
+terse run cannot identify every previously passing test; do not infer all
+pass-to-fail transitions, newly registered IDs or regressions from counts.
+See `baseline-failed-id-comparison.json`. Counts are not coverage percentages.
+
+### Authoring / reporting changes in this session
+
+- `scripts/vanilla_likeness/generate_report.py`: schema 2; only explicit named
+  outcomes count as pass/fail/ignored, unknown for unexecuted tests; verifies
+  libtest summary counts and TSV IDs, source file hashes and complete
+  registration coverage; failure classifications are triage hints, not verdicts.
+  Historical failure lists without a run log do not imply other tests passed.
+  Five regression tests in `test_generate_report.py` passed (including end-to-end partial and historical result accounting). Produced full
+  `parity-report.json`, `parity-summary.json`, and interim progress ledgers.
+- `catalog_derive.py`, `wave2_catalog_derive.py`: permit `VL_COMPONENT_REPORTS`
+  override, fail closed before any generated contract is written if item
+  report directory absent/empty. Missing input smoke test returned exit 1 for
+  both, with no generated test changes. Partial/mismatched reports remain a
+  generator provenance risk; verify complete authoritative report inputs.
+- `protocol/air_effects.rs`, registered in `protocol/mod.rs`: five source-grounded
+  scenarios, each shared by SmolMC and stock; 10 added registrations (5 stock
+  ignored). Exact pinned offline compiler build passed, 7113 registrations.
+  SmolMC 0/5 pass, all fail at consecutive air-loss metadata precondition
+  (single sample `[290]`); downstream effect assertions not reached.
+  Source audit: `replication/combat.rs:652-657` sends air metadata only after
+  >=10 difference or cap/zero; `LivingEntity.baseTick` and `ServerEntity`
+  dirty-data transmission require observing per-tick air changes on stock.
+  Do not relax this precondition merely to turn SmolMC failures green. Separate
+  transport cadence from effect semantics in a future independently reviewed
+  candidate. Stock results and mutation evidence updated below when finished.
+  All new cases Awaiting validation.
+
+### Discrepancies and authoring constraints
+
+- Stock pressure plate release observed +20, expected +19 in existing contract;
+  `BasePressurePlateBlock.getPressedTime=20`, packet arrival stamps are not
+  necessarily activation tick. Grounded fishing retrieval observed wear 0,
+  expected 2; `FishingHook.retrieve` uses current `onGround`, metadata samples
+  can be stale while ground flag oscillates. Both INVESTIGATE; no edits.
+- Inherited differential observer test stock fails `observer powered at +2t`
+  (facing west, powered false). Fixture/player stone placement not verified
+  before timing assertion; downstream bulb assertions masked. INVESTIGATE.
+- Stock tick freeze does NOT freeze player `doTick` (`TickRateManager` excludes
+  players; `ServerGamePacketListenerImpl.tickPlayer`); stock world step stamps
+  cannot establish exact player tick counts. New air tests use ordered metadata
+  transitions rather than pretend a world step equals a player tick.
+- Three previously authorized contract revisions present; individually executed
+  drop (observer swing missing after slot refresh), cramming (no damage event
+  within 50 ticks), pearl (health damage observed, no expected typed event).
+  All fail; independent validation remains outstanding. See per-test logs.
+- Concurrent-lighting fluid test fails in isolation; settled timing controls
+  passed in full run. `replication/fluids.rs:416-425,485-493` pending/busy retry
+  plausible cause, but test torch clicks at x=-2..-8 can exceed reach and lack
+  accepted-action and pending-light overlap controls. First torch observed
+  t27, not t7. Do not treat as established causal proof of lighting delay;
+  build a source-grounded controlled overlap scenario without settle masking.
+- Historical mutation logs: 8 target failures, 7 real passing controls;
+  `mut-audit-20261206-crit-multiplier.log` control actually selected 0 tests.
+  Two additional experiments did not kill target (eat duration, redundant
+  sprint guard). Archived logs alone cannot establish baseline pass, applied
+  diff, and source isolation; do not silently promote any test to independently
+  approved. Current isolated repeat of crit multiplier uses original exact
+  target and exact noncritical diamond sword damage control (both 1/1 passed),
+  separate `/mnt/data/mutation-crit` and `/mnt/data/mutation-target`; production
+  diff only in that copy. Initial mutation compile killed by cgroup OOM while
+  Java ran; retry after stock finished with CARGO_BUILD_JOBS=1 passed (64 s).
+  The exact original expanded-tree target and control both passed 1/1; mutated
+  target failed (health 11.25 vs expected 9.5), unaffected control passed 1/1.
+  SHA256 of original `replication/combat.rs` is unchanged in recovery and
+  offline-build. Mutation diff, build logs, original and mutant logs preserved.
+  This is a verified isolated mutation experiment, not independent approval.
+- `block_transformers_derive.py` inherited but output absent and module not
+  registered; do not count its advertised 141 cases. Audit data-driven hoe,
+  shovel, axe branches, properties, both halves of doors, prerequisites, wear,
+  sound recipients before generating/registering. Catalog generation must not
+  overwrite approved contracts without authorization.
+
+### Evidence and next actions
+
+Evidence files are in `/mnt/data/offline-evidence/` during this session, and in
+`target/vl-recovered/logs/chatgpt-offline/` in the returned delta archive.
+The initial full ledger pertains to 7103-test tree; new module is a separate
+batch. Generate merged full ledger only after executing a new complete run.
+
+```sh
+python scripts/vanilla_likeness/index_failures.py full-pretty.log full-failures.tsv
+python scripts/vanilla_likeness/generate_report.py --list-file tests-list.txt \
+  --ignored-list ignored-list.txt --run-log full-pretty.log \
+  --failures-tsv full-failures.tsv --out parity-report.json --ledger parity-summary.json
+(cd scripts/vanilla_likeness && python -m unittest -v test_generate_report)
+```
+
+Next: independently review the stock-confirmed new batch and separate air
+cadence from effect semantics; diagnose
+three inherited stock failures with source and fixture evidence; separate
+fluid overlap experiment from quiet/settle; repeat isolated mutations with
+exact positive controls and diff provenance; expand generated and hand-written
+contracts from source, with simultaneous independent review when available.
+No independent subagent reviewer was available during this session. This is
+not completion of the exhaustive assignment. Older handoff sections retain
+provenance, not current execution status.
+
+## CURRENT ENVIRONMENT CHECKPOINT — 2026-12-06 (America/Toronto)
+
+This checkpoint records only the ChatGPT environment investigation; the prior
+checkpoint below is historical evidence, not a verified inventory of this tree.
+The uploaded tree is extracted at `/mnt/data/recovery`. No production code or
+approved contracts were edited during the environment checks.
+
+- Linux x86_64, Debian 13.3 (trixie), glibc 2.41; GCC 14.2.0, clang,
+  ld, pkg-config, OpenSSL 3.5.7 and its development headers are available.
+- Cargo and rustc are absent from PATH; Java 21 is installed, not Java 25.
+  No `.tools` cache, `.crate` bundle, or Minecraft game JAR was found.
+- `/mnt/data` has 30 GB available; cgroup memory limit 4 GiB and CPU quota
+  four cores. Start builds with `CARGO_BUILD_JOBS=2`.
+- Python localhost TCP bind/listen/connect/send/receive smoke check passed.
+- All three offline scripts passed `sh -n`. `offline_setup.sh` ran successfully
+  on a synthetic one-crate tar and generated its vendored source and Cargo
+  configuration; actual Cargo execution remains unverified. The current lock
+  lists 121 registry packages, 8 workspace packages, no Git dependencies; the
+  bundler's regex identifies all 121 registry packages.
+- Operator asked to supply offline artifacts: Linux-hosted Rust 1.99.1
+  (`x86_64-unknown-linux-gnu`), `vendor-crates.tar`, Linux x64 JDK 25, and
+  `.tools/mc-26.3/` from `reference_import.sh`. Rust 1.97.0 is only a fallback
+  based on historical execution; current code has not been built with it.
+- Preserve this recovered source tree. Use a separate build directory and a
+  source snapshot made from the recovered tree rather than overwriting it with
+  the operator's historical snapshot. Verify crate checksums against Cargo.lock
+  and use locked offline resolution before compilation. The existing test
+  wrapper does not itself pass `--locked`.
+- After installing Rust and setting PATH, run `cargo -V`, `rustc -Vv`, then
+  `CARGO_BUILD_JOBS=2 sh scripts/vanilla_likeness/offline_test.sh <build-dir> vanilla_likeness:: --list`
+  (with the desired `RUSTUP_TOOLCHAIN` if using rustup). Next run `harness::`
+  self-tests and the full suite, preserving logs and exact source provenance.
+  Set `VL_REFERENCE_ROOT` or place `.tools` under the build root and set
+  `VL_JAVA` to the JDK 25 executable for stock tests.
+- No Rust tests, stock tests, or production mutations were executed in this
+  environment during these diagnostics. Do not promote any validation status.
+
+## FINAL CHECKPOINT: continuation session, 2026-12-06 23:02 America/Toronto (read first)
+
+Nothing was staged or committed to git; only owned files under
+`crates/sessions/src/vanilla_likeness/`, `scripts/vanilla_likeness/`,
+`docs/vanilla-likeness/`, and git-ignored `.tools/mc-26.3/` were touched.
+
+### State of every change (including prior checkpoint items now verified)
+
+| Change | Class | Evidence |
+|---|---|---|
+| Operator and console gates (`grant_operator`, `console`, `command_feedback`, `set_difficulty`) | Candidate | VALIDATION "Operator and console gate conversion"; self-tests mutation-checked |
+| Client socket TCP_NODELAY plus Linux QUICKACK | Candidate | **macOS recheck done** (`macos-recheck-world.log`: 41 pass / 109 fail, exact 1-to-1 match with `operator-gates-world-failures.tsv` and Linux 41/109) |
+| `worlds.rs` `#[cfg(test)] test_light_pending()` hook (user-authorized 22:07) and `settle()` condition | Candidate | Verified in both macOS full runs; 3 fluid tests newly pass + new 5-tick wave-cadence test passes |
+| Strengthened approved contracts `combat::feedback::victim_does_not_receive_own_hurt_sound` and `items::hands::drop_does_not_swing_for_self` | Candidate | Both confirmed on live stock 26.3 (`stock_actor_sounds...`); **finding**: `drop_does_not_swing_for_self` needs `refresh(&s, &a).await;` before reading `slot36` on vanilla (`ServerPlayer.drop` calls `setRemoteSlot`) — pending user authorization |
+| Comment & actor-sound audit rebuilds + **live-stock lever fix** | Candidate | Live stock 26.3 confirmed door/trapdoor/hoe SND-01, comparator, button, pressure plate (19 t delta), ENT-08 snowball — and caught that `LeverBlock.useWithoutItem` (line 71) passes `(Player) null`, so `lever.click` IS sent to actor; `blocks::redstone::lever_toggles...` corrected |
+| `Stock` Drop stdin-close + `reference_server.py serve` break on `stop` + macOS JDK 25 / `white-list=false` + `reference_import.sh` | Candidate | **Verified**: `reference_import.sh` copied 82 files into `.tools/mc-26.3/`; `standin/dry_run.sh` passed in **6.05 s** (Rust test 2.33 s, down from 62 s); real 26.3 `smoke` passed in 8 s (0.267 s startup) |
+| `harness/stock.rs` console fixture helpers + 5 `protocol::stock_reference` live 26.3 differential tests | Candidate | **5/5 passed** against unmodified vanilla 26.3 in 71.03 s (`REFERENCE.md`) |
+| Passing-test mutation audit (8 new isolated mutations) | Candidate | **8/8 killed** with green controls in isolated APFS copy (removed): `fluids-delay`, `armor-toughness`, `shield-cooldown`, `regen-interval`, `click-right-ceil`, `sweep-scale`, `crit-sprint-guard`, `crit-multiplier` (`target/vl-recovered/logs/mut-audit-20261206-*.log`) |
+| Extended 26.3 stack component codecs (9 codecs + `ItemStackTemplate`), powered-rail propagation test + legal Track B, natural-spawn positive control, water 5-tick cadence test | Candidate | `harness::` 25/25 pass (+1 ignored stand-in); `water_spreads_one_level_every_five_ticks_through_distance_seven` passes; `powered_rail_propagates_8_blocks_and_stops_at_9` stops cleanly at MISSING and is stock-verified |
+
+**Full-suite status (`target/vl-recovered/logs/macos-full-final.log` / `macos-full-final-failures.tsv`):**
+`1,854 passed; 3,877 failed; 6 ignored; 0 measured; 126 filtered out; finished in 153.92 s` (5,737 total; zero timeouts, zero deadlock guards).
+Baseline comparison before new edits (`macos-full-current.log`: `1,852 / 3,876 / 3` vs `linux-transport-full.log`: `1,849 / 3,874 / 0`) and final delta (`+2` pass, `+1` fail, `+3` ignored) have **zero unexplained flips**.
+
+### Continuation plan (in priority order)
+
+1. **Pending user authorization (3 items in APPROVED modules — not edited):**
+   - `items/hands.rs:418-420` (`drop_does_not_swing_for_self`): add `refresh(&s, &a).await;` before reading `a.st().inventory[36]` (live stock 26.3 proved `ServerPlayer.drop` suppresses `ContainerSlot` via `setRemoteSlot`, so without `refresh` the precondition reads stale `10` on vanilla).
+   - `entities/ai_deep.rs:634` and `entities/projectiles.rs:244`: remove `is_none_or` fallback on `minecraft:damage_type` registry lookup so a missing registry entry fails instead of accepting any damage type.
+2. **Expand stock 26.3 differential ports (`protocol/stock_reference.rs`):** port remaining MISSING-only scenarios (hoppers/dispensers, pistons, repeater lock, redstone torch burnout, villager/zombie conversion, sleep quorum 100%/50%, death-drop collection, campfire 600 t, furnace XP orbs) and consider a shared scenario abstraction across both backends.
+3. **Continue passing-test mutation audit:** interleave isolated mutations across the remaining unaudited passing hand-written modules (`combat::cooldown`, `combat::knockback`, `survival::fall`, `survival::fire`, `items::drag`, `items::quick_move`, `items::swap`, `world::persistence`, `entities::ai`).
+4. **Open coverage targets:** output XP orb isolation (`AddEntity(experience_orb)`), sleep quorum edge cases, remaining special recipes/components, and an unsettled concurrent-lighting stress check for `FLU-cand`.
+
+### Unresolved uncertainties
+
+- `FLU-cand`: SmolMC delays fixed 5-tick water spread when a lighting job is in flight (`WorldError::Busy` retry in `replication/fluids.rs`). `water_spreads_one_level_every_five_ticks_through_distance_seven` passes because `settle()` waits for `test_light_pending()`; an unsettled concurrent-lighting test is still needed to classify `FLU-cand`.
+- `NET-01` (server lacks `TCP_NODELAY`) is a real-time latency issue, invisible to virtual-clock wire tests.
+- `FishingHook.onGround()` alternates `true/false` every tick on dry ground in vanilla 26.3 (`FishingHook.java:242-251` + `Entity.java:832-835`) while `FISHING_BOBBER` syncs every 5 ticks; keep `stock.quiet().await` before stepping in stock fishing tests.
+
+
+## Continue from here
+
+- Work in `$REPO_ROOT`. This is the vanilla 26.3
+  parity test assignment. Read `AUTHORING.md` and the relevant paths in
+  `unz/`. Preserve valid assertions and report observed deviations. Keep
+  production mechanics and other contributors' work out of the edits.
+- All work is in the main working tree under
+  `crates/sessions/src/vanilla_likeness/` and `docs/vanilla-likeness/`.
+  These are still untracked directories. Nothing was staged or committed.
+  The surrounding tracked production diffs belong to the preexisting
+  workspace. The three Codex auditors used the main tree and their test
+  changes are present. The offhand mutation copy is restored. The original
+  `/tmp/vl-work/` and Kiro backups remain available.
+- The first integrated recovery run executed 5,712 tests in 152.93 seconds
+  with 1,844 passes, 3,868 failures, and zero ignored. See
+  `target/vl-recovered/logs/antigravity-resume-full.log` and its failure TSV.
+  The latest full run tested 5,714 cases in 153.16 seconds, with 1,845
+  passes, 3,869 failures, zero ignored, and no watchdog, deadlock guard or
+  harness deadline trips. Both new codec self-tests passed. The log and
+  failure index are `antigravity-resume-rechecked.log` and
+  `antigravity-resume-rechecked-failures.tsv`. The six pre-login cases in
+  `protocol/handshake.rs` were added afterward and separately ran with two
+  passes and four failures in `antigravity-resume-handshake.log`. The
+  current tree has 5,720 tests. No single full run includes the last six.
+- Session of 2026-12-06 (evening). Run results are in `target/vl-recovered/logs/`
+  and VALIDATION.md, "Transport timing" and "Phase 1".
+  1. Operator/console conversion is executed and verified. No test calls
+     `Service::invoke_command`. `grant_operator`, `console`,
+     `command_feedback` and `set_difficulty` are in `harness/mod.rs`; DEFECTS
+     PRM-01 has the details. 56 operator stops and 1 console stop. Gate
+     predicates have mutation-checked self-tests.
+  2. Shared harness fix: the client socket now sets TCP_NODELAY (vanilla) and
+     re-arms TCP_QUICKACK on Linux. Before this, tick-exact results depended
+     on the host (13 `world::` tests flipped on Linux). Server-side NODELAY is
+     missing in production (DEFECTS NET-01).
+  3. Corrected `world::generation` void test (vanilla start platform) and the
+     `movement_deep` swimming setup (stone in an occupied cell). WLD-10 is
+     corrected.
+  4. Offline Linux build works: `scripts/vanilla_likeness/offline_bundle.sh`
+     (desktop VM or Mac), then `offline_setup.sh` and `offline_test.sh` in a
+     cloud shell. The crate cache is `.tools/cargo/registry/cache`. Use a
+     separate CARGO_TARGET_DIR for ad-hoc runs while a long run uses the
+     binary.
+  5. Full Linux run done (`linux-transport-full.log`): 1,849/3,874, with
+     only one unexplained flip, an ENV fluid case. Superseded: the
+     `test_light_pending` hook was authorized and added (FINAL CHECKPOINT).
+  6. Comment and actor-sound audits done (VALIDATION, "Unresolved-comment
+     audit and actor-sound audit"). Ten tests had required sounds that
+     vanilla never sends to the acting player; three of them previously
+     passed by enforcing SmolMC's non-vanilla echo (DEFECTS SND-01). New
+     defects: ENT-08 (0-damage snowball). Book cloning now decodes
+     `written_book_content`. The comparator, pressure-plate and snowball
+     tests were rebuilt from source.
+  7. Same-class audits, results: `levelEvent(player, 2001, ...)`, block-place
+     sounds and bucket/bone-meal events are all asserted on observers or come
+     from `except = null` calls; clean. Tick-tolerance scan: only the
+     pressure-plate window was loose. `until` waits elsewhere are followed by
+     exact assertions (e.g. item despawn 6000).
+  8. (Superseded: JDK 25 now in `.tools/jdk25`, see REFERENCE.md.) Reference-server runs are blocked: 26.3 requires Java 25
+     (`unz/version.json` `java_version: 25`). Cloud has 21 and the desktop VM
+     has 11, with no network to fetch a JDK; the launcher runtime is a macOS
+     binary. To unblock: put a Linux x64 JDK 25 under `.tools/` (cloud), or
+     run the reference server on the Mac.
+  9. The client socket now sets TCP_NODELAY on macOS as well. Rerun
+     `world::` there and compare with `operator-gates-world-failures.tsv`.
+  Prioritized queue:
+  a. Reference-server differential runs (blocked, see 8). Most corrected redstone and
+     container tests stop at MISSING, so their expectations are only
+     source-traced. Running the same scenarios against the bundled 26.3
+     server (offline mode) would validate expectations independently of
+     SmolMC. First find the server jar (`/tmp/vl-reports/cp.txt` lists the
+     classpath on the Mac).
+  b. Same-class audits: LevelEvent 2001 and other `levelEvent(player, ...)`
+     calls asserted on the breaking player; `BlockItem.place` sound on the
+     placer; bucket sounds asserted on the user.
+  c. Wide `is_none_or` / `unwrap_or` scan in assertions was clean apart from
+     two registry-lookup fallbacks in APPROVED modules
+     (`entities/ai_deep.rs:610`, `entities/projectiles.rs:244`). If the
+     damage-type entry were missing, they would accept any type. Not edited:
+     approved contracts need authorization.
+  d. Remaining tick-exactness tolerances (`until` windows used as
+     assertions); the pressure-plate case showed how loose ones hide
+     defects.
+  Ad-hoc cloud runs: export RUST_BACKTRACE=0, or logs grow about 6x.
+- Next review targets are powered rail propagation, natural spawn controls
+  and provenance, exact sleep quorum and death drop collection, output XP
+  boundaries, and the missing stack component codecs. The source paths,
+  false-pass risks, and corrected branches are in [VALIDATION.md](VALIDATION.md)
+  and [SOURCE_COVERAGE.md](SOURCE_COVERAGE.md). The fishing snapshots only
+  reached the ground-state gate so far. Run a stock-reference scenario to
+  confirm capture timing before classifying rod wear.
+- Check the remaining gate failures separately from the intended mechanics.
+  The renamed crafting-menu case received its first snapshot and had no
+  second stale-state response. The middle cell in the revised water case
+  remained air after the first fixture source at the precondition. Locate
+  each upstream cause before interpreting rename or source conversion.
+- No stock-server replay adapter was added. The local Java reference probe
+  verifies the dye, sound, and vehicle codec expectations. It is separate from
+  SmolMC's wire-based behavioral suite and from independent source audits.
+  Full behavioral coverage remains open. A larger test count alone does
+  not settle the coverage inventory.
+
+Use the shared optimized target. Local TCP bind may require explicit
+loopback permission in the desktop executor.
+
+```sh
+export CARGO_TARGET_DIR=target/vanilla-likeness-opt
+scripts/vanilla_likeness/test.sh vanilla_likeness:: -- --quiet > target/vl-recovered/logs/next-full.log 2>&1
+python3 scripts/vanilla_likeness/index_failures.py target/vl-recovered/logs/next-full.log target/vl-recovered/logs/next-full-failures.tsv
+scripts/vanilla_likeness/test.sh vanilla_likeness::protocol::handshake -- --test-threads=1
+scripts/vanilla_likeness/test.sh vanilla_likeness::entities::fishing -- --test-threads=1
+java -Xmx512m -cp "$(cat /tmp/vl-reports/cp.txt)" target/vl-recovered/reference-audit/Cycle3ReferenceAudit.java
+```
+
+## Antigravity continuation checkpoint, 2026-12-06
+
+- Recovered the assignment, follow-ups and stop point from Antigravity
+  conversation `<conversation-id>`. The local transcript
+  and tool logs are under `~/.gemini/antigravity/brain/<conversation-id>/`
+  in `.system_generated/logs/`. The follow-up at step 616 renews broad
+  source coverage, independent review and isolated mutation testing. The
+  last edit at step 1118 settled movement before starting the drowning
+  interval measurement. The nine original `/tmp/vl-work/` area copies and
+  the Codex mutation copy remain untouched. The Cycle 3 worker outputs
+  recovered so far are present in the main working tree.
+- Cycle 3 added 100 tests across crafting, world border and multiplayer,
+  hoppers and dispensers, vehicles and villagers, enchantments and totems,
+  and effects. Its full run is `target/vl-recovered/logs/agent3-cycle3-full.log`
+  with `agent3-cycle3-full-failures.tsv`. It reports 5,702 tests, 1,841
+  passed, 3,861 failed, zero ignored, and 152.44 s. This predates the final
+  drowning fixture edit. Mutation evidence is in `agent3-mut3-*.log`.
+- The final drowning edit passed one focused run and all eight repeats.
+  See `antigravity-resume-drowning-allowed.log` and
+  `antigravity-resume-drowning-repeat.log` in the same log directory. The
+  desktop sandbox denied the loopback listener on a separate attempt.
+  Rerun with local listener access. `CARGO_TARGET_DIR=target/vanilla-likeness-opt
+  scripts/vanilla_likeness/test.sh vanilla_likeness::survival::air::drowning_repeats_every_20_ticks`
+  uses the shared optimized target.
+- Independent review of Cycle 3 sampled crafting, effects, vehicles,
+  multiplayer, hoppers, dispensers, enchantments and totems. Corrected
+  cases and remaining questions are recorded in [VALIDATION.md](VALIDATION.md).
+  Keep the original failure index alongside the recovery runs.
+- Added fishing launch, rod-hand retention, ground and midair wear, and
+  sound tests. All three baseline hand and midair probes passed in
+  `antigravity-resume-fishing.log`. The other two probes reached sound
+  playback and the ground-state gate and failed. An additional launch
+  probe was wired after that focused run.
+- The isolated offhand mutation in `/tmp/vl-work/antigravity-fishing-mutation.scY1F5`
+  dropped the `inventory.off()` check from `sim_tick_bobbers`. The offhand
+  retention test failed while the no-rod control passed. The copy's
+  production source was restored and compared with the live source.
+  See `antigravity-fishing-mutation.log`. It reused a filesystem clone of
+  the optimized target. No previous mutation copy was reused.
+- Executed the installed 26.3 reference Java for red and blue dye blending
+  and wire encoding, sound source and coordinate scaling, and the vehicle
+  correction codec. See `antigravity-resume-reference-audit.log` and
+  `target/vl-recovered/reference-audit/Cycle3ReferenceAudit.java`.
+
+## Resume checkpoint, 2026-12-06
+
+- Recovered the original assignment and prior execution history from the local
+  Kiro session `sess_2f500716-61ea-4f86-b983-65aa17aa6bc4` under
+  `~/.kiro/sessions/9fa0ffdd0bc4ac2e/`. The original prompt and seven
+  follow-ups are in `messages.jsonl`; ten `sub-executions/*.jsonl` preserve
+  area research and file-write history. No transcript or decompiled source
+  was copied into the suite.
+- Kiro saved the prior handoff under the session's
+  `snapshots/3565775f/docs/vanilla-likeness/HANDOFF.md`. The live handoff
+  includes subsequent work. `/tmp/vl-brief.md` and `/tmp/vl-recovered`
+  are earlier briefing and recovery copies.
+- Inspected all nine `/tmp/vl-work` workspaces and both repo recovery rounds,
+  plus the older `/tmp/vl-recovered` copy and `/tmp/vl-brief.md`. Nothing in
+  those locations was refreshed or deleted. The only unmerged area code was
+  an exploratory entity logger with no assertions and obsolete block probes.
+  The probes remain in the backups. First-round area source already landed.
+- The checkout was ahead of the previous handoff. Compact chunk diagnostics,
+  block-probe removal, and the fire test's no-regeneration fixture were
+  already applied. `blocks/drops.rs` registers 605 cases. The older
+  `/tmp/vl-drops.log` predates the change to mine to full vanilla progress
+  and is not evidence for the current runner. Recheck the mining precondition
+  separately from the loot outcome.
+- The 4,622-test summary below is the last recovered full run. Its counts
+  exclude the late-added drop tests. Detailed coverage and discrepancy
+  accounting, source re-audit, and broader coverage remain active work.
+
+## New execution and audits
+
+| Run | Passed | Failed | Ignored | Time | Evidence |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Inherited baseline | 1,009 | 3,613 | 0 | 432.53 s | `target/vl-recovered/logs/full2.log.gz` |
+| First continuation run | 1,034 | 4,233 | 0 | 145.83 s | `target/vl-recovered/logs/resume-full.log` and index. Its mining and bow counts include the encoder error below. |
+| Corrected 26.3 action wire | 1,132 | 4,137 | 0 | 145.84 s | `target/vl-recovered/logs/resume-wire-corrected.log` and `resume-wire-corrected-failures.tsv` |
+| Movement, commands and fluids | 1,088 | 4,190 | 0 | 146.34 s | `target/vl-recovered/logs/resume-expanded.log` and index |
+| TNT and initial chunk data tests | 1,132 | 4,151 | 0 | 152.56 s | `target/vl-recovered/logs/resume-light-explosions.log` and index. Its light-mask decoder was corrected afterward. |
+| Full run after light decode correction and pose additions | 1,262 | 4,023 | 0 | 145.91 s | `target/vl-recovered/logs/resume-final.log` and `resume-final-failures.tsv` |
+| Settle race fix + Agent 3 74-test expansion (`5,363` tests) | 1,780 | 3,583 | 0 | 166.38 s | `target/vl-recovered/logs/agent3-full.log` and `agent3-full-failures.tsv` (zero timeouts, zero deadlock guards, `harness_selftest` 14/14 passed) |
+| Cycle 2 Wave A fixes + Wave B 239-test deep expansion (`5,602` tests) | 1,830 | 3,772 | 0 | 169.75 s | `target/vl-recovered/logs/agent3-cycle2-full.log` and `agent3-cycle2-full-failures.tsv` (`0` timeouts/deadlocks, `harness_selftest` 14/14 passed, 12/12 isolated mutations killed) |
+
+- The shared encoder used obsolete `ServerboundPlayerActionPacket.Action`
+  ordinals. Vanilla 26.3 inserted `CHANGE_DESTROY_DIRECTION` at 1, making
+  ABORT 2, STOP 3, DROP_ALL 4, DROP 5, RELEASE 6, SWAP 7, STAB 8. This was
+  documented locally by the original items author, who used a correct
+  duplicate. Consolidated the independent encoder constants and added a
+  wire regression test. The 26.3 correction restored all four bow cases
+  and parts of the 605-case drop matrix. It does not change a production
+  mechanic or any expected observation.
+- A second log issue was in derived `Event::Debug`, which printed all raw
+  bytes even after decoded chunk sections were compacted. Compact event
+  debugging keeps `raw` intact, and its regression passes. Full log shrank
+  from about 1 GiB to 8.8 MiB on these runs.
+- Source re-audit isolated drowning health from natural regeneration and
+  placed two independently summoned cows in the already loaded chunk for
+  the identity test. Same-species cross-chunk pairing is a separate path.
+- New coverage contains world keep-alive, movement, teleport, chunk credit,
+  clock and multiplayer command cases. Added initial fields/health for six
+  mob species, utility projectiles, bow and pearl timing, plus slab, torch,
+  gravity, fluid and TNT cases and two furnace rejection tests. See
+  [COVERAGE.md](COVERAGE.md) and [DEFECTS.md](DEFECTS.md).
+- The generated IDs, recipe and block files reproduced byte-for-byte
+  using the supplied archive and existing 26.3 reports. Command output in
+  `target/vl-recovered/logs/generator-recheck.log`.
+- Two mutation experiments used `/tmp/vl-work/resume-mutation.yIBCBZ` with
+  its own build directory. A one-point cow health change failed the metadata
+  test while the spawn-field control stayed green. Reversing top/bottom slab
+  placement failed both adjacent side-boundary tests. Mutation artifacts and
+  logs are under `target/vl-recovered/logs`, and both source edits were
+  removed from the isolated copy.
+- The focused 22-case world rerun after the light-mask decoder correction
+  passed both tracked pose tests. Raw chunk counts were `(0, 0)` with three
+  edited blocks in the palette, and the block-light mask was empty with a
+  visible torch. Repeat through ordinary player placement to narrow the
+  discrepancy. See `resume-world-final.log`.
+- An executable reference audit checked action ordering, bow charge,
+  one-second cooldown, torch emission, water delay, TNT fuse and BIT_SET
+  bytes against the installed 26.3 jar. The small verifier is in
+  `target/vl-recovered/reference-audit/ParityAudit.java`. Run it with
+  `java -Xmx512m -cp "$(cat /tmp/vl-reports/cp.txt)" target/vl-recovered/reference-audit/ParityAudit.java`.
+- `drop-run-variance.tsv` captures 72 drop outcomes that changed between
+  two full runs with unchanged drop assertions. They failed at mining.
+  Six isolated `bricks__diamond_pickaxe` runs reproduced that gate failure.
+  Keep class ENV / INVESTIGATE until command delivery, tick phase and
+  delayed commit are separated. See `drop-bricks-repeat.log`.
+- The completed 5,285-case full run had no watchdog, timeout or deadlock
+  guard failures. The failure index has 4,023 rows. It recorded 386 failing
+  drop cases, versus 511 and 555 in the two earlier corrected-wire runs.
+  Inspection has confirmed the variance is mostly before loot evaluation.
+- Two follow-up world tests brought the snapshot to 5,287 parity tests.
+  The focused world run finished with six passes and 18 failures.
+  The negative chunk boundary passed. A player-placed torch reproduced the
+  empty late-join block-light mask. Evidence is in `resume-world-placement.log`
+  and `resume-world-placement-failures.tsv`.
+- Two additional shared-chest cases bring the current snapshot to 5,289.
+  Their targeted run reached the first player's menu, then the second
+  open was rejected with `[System] The chest is in use.` Both failures are
+  recorded in `resume-containers.log` and `resume-containers-failures.tsv`.
+  Peer slot updates and contested pickup assertions were masked by this
+  policy. No full rerun followed these targeted additions.
+
+### Agent 3 completion update (2026-12-06): 5,363 tests (`+74`, all **Awaiting validation**)
+
+1. **Fixed async block-commit mining race (`BLK-06`)**:
+   - `submit_terrain` (`crates/sessions/src/worlds/lighting.rs`) runs lighting on
+     `tokio::task::spawn_blocking` and clears `game.pending_commit` on
+     completion. Previously `Server::settle()` only waited 6 ms of packet
+     silence while `spawn_blocking` took ~15–18 ms, causing 72+ drop/mining
+     precondition flakes.
+   - Tracked player entity IDs on `Shared::player_entities` in
+     `crates/sessions/src/vanilla_likeness/harness/mod.rs`, gated
+     `Server::settle()` on `!self.has_pending_block_commit()`, and added
+     `settle()` calls around `start`/`stop` in `blocks/mining_matrix.rs`.
+   - Verified with `harness_settle_waits_for_async_block_commit`, 5/5 repeats
+     of `bricks__diamond_pickaxe` (`agent3-bricks-repeat.log`), and two full
+     `blocks::` runs (`agent3-blocks-run1.log` & `agent3-blocks-run2.log`):
+     both finished at `1065 passed; 764 failed; 0 ignored` with zero TSV diff.
+2. **Protocol 777 wire extensions (`harness/packets.rs`)**:
+   - Audited against `unz/net/minecraft/network/protocol/game/*.java` and added
+     26.3 codecs for `Cb::{ResetScore, SetActionBarText, SetDisplayObjective,
+     SetObjective, SetScore, SetSubtitleText, SetTitleText, SetTitlesAnimation,
+     ClearTitles, BossEvent}`, `out::{move_pos_flags, chat, player_abilities,
+     creative_slot}`, verified by `harness_extended_26_3_codecs_match_wire_format`
+     (`harness_selftest::`: 14/14 passed).
+3. **Expanded coverage (`+74` tests across 6 subsystems; all Awaiting validation)**:
+   - `world/` (`+37` -> 61 total: 30 passed, 31 failed): `generation.rs` (5),
+     `persistence.rs` (6/6 passed), `weather.rs` (3), `movement.rs` (5),
+     `commands.rs` (4), `protocol_edge.rs` (6), `multiplayer.rs` (+4),
+     `feedback.rs` (4).
+   - `survival::beds` (`+3` -> 270 total: 93 passed, 177 failed): daytime
+     `no_sleep` overlay, nighttime `Pose.SLEEPING` + 100-tick skip, broken-bed
+     `GameEvent(NO_RESPAWN_BLOCK_AVAILABLE=0, 0.0)`.
+   - `entities/` (`+19` -> 40 total: 31 passed, 9 failed): `lifecycle.rs` (4),
+     `ai.rs` (6/6 passed), `xp.rs` (3), `projectiles.rs` (+6).
+   - `blocks/` (`+10` -> 1,839 total: 1,072 passed, 767 failed): `fluids.rs` (+5),
+     `doors_farming.rs` (5).
+   - `items::containers` (`+3` -> 285 total: 233 passed, 52 failed):
+     `double_chest_opens_generic_9x6_with_90_slots`,
+     `contested_ground_item_pickup_has_exactly_one_winner` (PASSED),
+     `two_players_viewing_same_furnace_see_shared_smelting_progress`.
+4. **Independent mutation validation (isolated copy `/tmp/vl-work/mutation-agent3`, removed after run)**:
+   - `agent3-mutation-mining.log` (`gameplay.rs:146` `30. -> 20.`):
+     `stone__diamond_pickaxe::stop_after_n_minus_1_ticks_rejected` FAILED, control
+     `torch__hand::start_destroys_instantly` PASSED (`30. -> 25.` kept 3*p=0.64 < 0.70, hence cross-boundary divisor `20.` used).
+   - `agent3-mutation-persistence.log` (`world_save.rs:322` `&edits -> &[]`):
+     `placed_and_broken_blocks_persist_across_restart` FAILED, control
+     `world_day_time_persists_across_restart` PASSED.
+   - `agent3-mutation-bow.log` (`replication/combat.rs:3492` linear bow curve):
+     `bow_draw_ten_ticks_has_nonlinear_power` FAILED, control
+     `entities::pairing::cow::add_entity_fields` PASSED.
+   - `agent3-mutation-movement.log` (`lib.rs:2421` bypass `collision::resolve`):
+     `survival_player_moving_into_solid_wall_is_corrected_by_teleport` FAILED,
+     control `relative_position_step_replicates_delta_to_observer` PASSED.
+5. **Full suite execution (`target/vl-recovered/logs/agent3-full.log`)**:
+   - `1780 passed; 3583 failed; 0 ignored; 0 measured; 126 filtered out; finished in 166.38s`.
+   - Zero `HARNESS TIMEOUT`, zero `HARNESS DEADLOCK GUARD`, 14/14 `harness_selftest`.
+   - Per-area failures (`agent3-full-failures.tsv`): `blocks` 767, `crafting` 2400,
+     `survival` 177, `combat` 130, `items` 52, `world` 31, `protocol` 17, `entities` 9.
+
+### Agent 3 Cycle 2 completion update (2026-12-06): 5,602 tests (`+239` Wave B) & Wave A/B/C validation
+
+1. **Wave A & Wave B independent audits ([VALIDATION.md](VALIDATION.md))**:
+   - Audited all existing suites with 5 parallel read-only `research` sub-agents (Wave A) and audited all 15 new Wave B modules/3 generators with 2 more independent `research` sub-agents + a full `unz/` source survey ([SOURCE_COVERAGE.md](SOURCE_COVERAGE.md)).
+   - Fixed all validator-caught test bugs (`protocol/join.rs`, `world/{chunks,movement,commands,protocol_edge}.rs`, `survival/{air,food}.rs`, `items/{hands,containers,durability_components}.rs`, `blocks/{placement_matrix,fire_neighbors}.rs`, `entities/{lifecycle,ai,attributes_matrix,projectiles_deep}.rs`), plus retry-on-`Busy` in `harness/mod.rs::fixture_block` and 150ms real-time Configuration `KeepAlive` timeout in `protocol/state_transitions.rs`.
+   - Reconciled isolated vs full `blocks::` run difference (`agent3-blocks-run2-failures.tsv` `764` vs `agent3-full-failures.tsv` `767`): difference was strictly the 3 newly authored failing tests (`doors_farming::bonemeal_on_wheat_...` + 2 `fluids::*`), confirming zero residual nondeterminism.
+2. **Wave B generators & deep modules (`+239` tests)**:
+   - `blocks`: `scripts/vanilla_likeness/placement_derive.py` -> `blocks/placement_generated.rs` (`61` pillars, `101` slabs, `97` stairs, `22` trapdoors, `15` directional), `blocks/placement_matrix.rs` (`54`: `10/54`), `blocks/redstone.rs` (`16`: `0/16`), `blocks/fire_neighbors.rs` (`12`: `3/12`).
+   - `entities`: `scripts/vanilla_likeness/entities_derive.py` -> `entities/generated_mobs.rs` (`90` summonable mobs), `entities/attributes_matrix.rs` (`27`: `10/27`), `entities/ai_deep.rs` (`11`: `4/11`), `entities/projectiles_deep.rs` (`11`: `0/11`).
+   - `world` + `protocol`: `world/movement_deep.rs` (`16`: `0/16`), `world/lighting_deep.rs` (`10`: `0/10`), `world/gamerules_modes.rs` (`16`: `2/16`), `world/commands_deep.rs` (`15`: `0/15`), `world/persistence_deep.rs` (`10`: `7/10`), `protocol/state_transitions.rs` (`11`: `5/11`).
+   - `combat` + `items`: `scripts/vanilla_likeness/damage_derive.py` -> `combat/generated_damage_types.rs` (`51` damage types, `36` tags), `combat/damage_matrix.rs` (`17`: `8/17`), `items/durability_components.rs` (`13`: `4/13`).
+3. **Wave C expanded isolated adversarial mutations (`8` new + `4` Cycle 1 = `12/12` killed cleanly)**:
+   - Batch 1 (`/tmp/vl-work/mut-batch1`, removed): `agent3-mut2-fall.log`, `agent3-mut2-exhaustion.log`, `agent3-mut2-reach.log`, `agent3-mut2-take_item.log` — all 4 killed targets while controls stayed green.
+   - Batch 2 (`/tmp/vl-work/mut-batch2`, removed): `agent3-mut2-chest_event.log`, `agent3-mut2-mob_death_event.log`, `agent3-mut2-equipment.log`, `agent3-mut2-inventory.log` — all 4 killed targets while controls stayed green.
+4. **Cycle 2 full suite (`target/vl-recovered/logs/agent3-cycle2-full.log`, `169.75s`)**:
+   - `1,830 passed; 3,772 failed; 0 ignored; 126 filtered out` (`blocks` 1085/1921, `combat` 191/330, `crafting` 110/2510, `entities` 45/89, `items` 236/298, `protocol` 16/40, `survival` 92/270, `world` 39/128, `harness_selftest` 14/14, `harness` 1/1, `vanilla` 1/1). Zero timeouts, zero deadlock guards, zero non-owned file edits.
+   - Continuing immediately into Cycle 3 (`crafting/{book,menus,semantics,wire}.rs`, `world/{world_border,multiplayer_races}.rs`, `blocks/hoppers_dispensers.rs`, `entities/vehicles_villagers.rs`, `combat/enchantments_totem.rs`, `survival/effects_matrix.rs`).
+
+```sh
+scripts/vanilla_likeness/test.sh vanilla_likeness:: -q > target/vl-recovered/logs/full.log 2>&1
+python3 scripts/vanilla_likeness/index_failures.py target/vl-recovered/logs/full.log target/vl-recovered/logs/failures.tsv
+```
+
+Cargo exits 101 when parity assertions fail. Check the libtest summary and
+the index for a normal run. Keep inherited logs and snapshots. The source
+backlog includes lighting, weather, persistence, world generation, pathfinding,
+mob breeding/lifecycle, contested shared state, container recipes and a
+systematic independent approval pass. Existing count is not a completion goal.
+
+## Next source entry points
+
+| Gap | Source starting points | Unfinished validation |
+| --- | --- | --- |
+| Persistence and generation | `world/level/storage/{LevelStorageSource,PlayerDataStorage}.java`, `world/level/chunk/storage/SerializableChunkData.java`, `world/level/levelgen/{FlatLevelSource,flat/FlatLevelGeneratorSettings}.java` | Match a vanilla preset before comparing columns. Start from an isolated saved fixture, save and restart, then verify observations over the normal entry points. |
+| Weather and environmental travel | `server/level/ServerLevel.java` `advanceWeatherCycle`, `world/entity/LivingEntity.java` `travelInWater` / `travelInLava`, `EntityFluidInteraction` | Add deterministic weather setup and separate server-simulated entity travel from client-authoritative player movement. |
+| Mob behavior and XP | `world/entity/ai/{goal/{RangedBowAttackGoal,SwellGoal},navigation/GroundPathNavigation}.java`, `world/entity/ExperienceOrb.java`, `world/entity/player/Player.java` `giveExperiencePoints` | Trace collision, goal transitions, invulnerability and orb pickup into XP. Control daylight and AI setup state. |
+| Cross-client shared state | `AbstractContainerMenu.broadcastChanges`, `ItemEntity.playerTouch`, `ChunkMap` pairing/unpairing | Exercise concurrent mutations, item ownership and observer order with two clients. |
+
+## The assignment (abridged; the user's original prompt is authoritative)
+
+Build an exhaustive vanilla 26.3 behavioural parity suite named
+`vanilla-likeness`. Expected values come only from the decompiled vanilla
+source in `unz/` (plus vanilla data generator reports from the same build).
+The suite must have hundreds to thousands of meaningful, sourced,
+independent tests across all gameplay subsystems. Each test documents its
+source, path, rationale, detected defects and limits. Never weaken tests to
+match SmolMC. Never fix SmolMC. Never disturb other agents' uncommitted work
+(the working tree has many changes that are not ours). Every test must have
+bounded execution. Maintain a coverage inventory and a defect inventory.
+Mark everything as awaiting independent validation. Keep going until the
+coverage criteria are met; do not stop at milestones.
+
+## Files we own (everything else in the tree belongs to other agents)
+
+- `crates/sessions/src/vanilla_likeness/**` (the suite)
+- `crates/sessions/src/worlds.rs`: ONE user-authorized `#[cfg(test)]`
+  read-only hook, `test_light_pending` (beside `test_game`). The rest of that
+  file belongs to other agents.
+- `scripts/vanilla_likeness/{reference_import.sh,reference_server.py,offline_*.sh,standin/}`
+  and `.tools/jdk25/` (git-ignored); see REFERENCE.md.
+- `crates/sessions/src/lib.rs`: ONE inserted block only:
+  `#[cfg(all(test, unix, feature = "vanilla-likeness"))] mod vanilla_likeness;`
+- `crates/sessions/Cargo.toml`: `[features] vanilla-likeness = ["tokio/test-util"]`
+- `scripts/vanilla_likeness/*` (run_datagen.sh, derive.py, isolated_copy.sh,
+  test.sh, crafting_derive.py, blocks_derive.py, index_failures.py)
+- `docs/vanilla-likeness/*` (README, AUTHORING, AGENT_BRIEF, HANDOFF, areas/)
+- Nothing is committed. Do not stage or commit other agents' files.
+
+## How to run
+
+```sh
+scripts/vanilla_likeness/test.sh vanilla_likeness::            # full suite, ~7.5 min
+scripts/vanilla_likeness/test.sh vanilla_likeness::combat:: -q  # one area
+```
+Runner = own target dir `target/vanilla-likeness-opt`, world/chunks crates
+at opt-level 2 via `--config` (Cargo.toml untouched). Redirect the full run
+to a file and use `index_failures.py` for first-failure indexing.
+
+## Historical Kiro baseline (2026-12-06, 7m16s)
+
+`test result: FAILED. 1009 passed; 3613 failed` over 4622 tests.
+Compact failure index: `target/vl-recovered/logs/full2-failures.tsv`
+(test, panic location, first message line). Full log:
+`target/vl-recovered/logs/full2.log.gz`.
+
+| Area | Tests | Failing | Area doc | State |
+| --- | --- | --- | --- | --- |
+| protocol (join) | 29 | 17 | none yet (doc comments in `protocol/join.rs`) | done for join sequence |
+| harness self-tests | 11 | 0 | README | done |
+| combat | 313 | 130 | `areas/combat.md` (complete, 28 defects CMB-01..28) | complete first pass |
+| survival | 267 | 175 | MISSING | tests recovered; needs audit + doc + extension |
+| items | 280 | 49 | MISSING | tests recovered; needs audit + doc + extension |
+| crafting | ~2508 | 2399 | MISSING | generated recipes/smelting/fuel recovered; semantics.rs & wire.rs empty; needs audit + doc |
+| blocks | ~1213 | 843 | MISSING | generated mining matrix recovered; placement/updates/fluids/TNT not written; needs audit + doc |
+| world | 0 | - | - | NOT STARTED (scope in AGENT_BRIEF-style prompt below) |
+| entities | 0 | - | - | NOT STARTED |
+
+Failure breakdown (full2): crafting 1211 MISSING fixture (unsupported
+items), 1033 result-slot-empty (unsupported recipes), 126 fuel tests
+"litTotalTime reported not reached within 10 ticks" (UNTRIAGED: check whether
+the 10-tick bound is justified by vanilla), 29 smelting asserts. blocks 440
+MISSING fixture, 383 mining-matrix asserts, 20 `until`. Survival, items,
+combat and protocol failures are assertion failures in their own modules.
+
+## Recovered work and backups
+
+- `target/vl-recovered/round1/<area>/`: the first sub-agent run (combat,
+  survival, items, crafting, blocks), already integrated into main.
+- `target/vl-recovered/round2/`: second (cancelled) run. Only trivial
+  output: blocks removed its scratch `probe.rs` (not yet applied in main),
+  entities created only a 1-test probe stub (not integrated), and loose
+  analysis files (`baseline_cat.json`, `derive_report.json`,
+  `gen_check.rs`, `si-*.log`, `*.log.gz`).
+- `/tmp/vl-work/<name>/` are isolated working copies. `isolated_copy.sh`
+  REFRESHES them with `rsync --delete`. Back up any area work in them before
+  re-running it.
+
+## Fixed so far (do not regress)
+
+1. Terrain cache: `harness::cached_base` shares the immutable generated base
+   across tests. Self-tests prove byte-identical encoding and edit isolation.
+2. Deadlock: `ctx` closures in `crafting/{recipes,smelting}.rs` held
+   `k.c.st()` inside `format!` while `k.events(m)` re-locked. Fixed by
+   reading into locals. Harness now uses `lock_now` (try_lock: panics with
+   `HARNESS DEADLOCK GUARD` instead of hanging).
+3. Bounded execution: `settle` 30 s real-time cap; login/configuration reads
+   30 s (`real_deadline`); per-test watchdog 600 s (`VL_TEST_TIMEOUT_SECS`)
+   aborts with the test name; `until` is tick-bounded.
+4. Poisoned production mutex: `fixture_inventory` resolves items before
+   locking game state; `with_game` runs under catch_unwind. This removed
+   1211 production-code panics in `inventory.rs` AccountLease::drop.
+
+## Inherited issues and next steps
+
+Items 1, 2, 5 and 7 below describe the earlier handoff. Output diagnostics
+and scratch-probe cleanup are complete. World/entity coverage and the
+inventories now exist and need further expansion.
+
+1. **Huge failure output (INFRA).** `Cb::Chunk { sections }` derives Debug,
+   so `fmt_events` and `until` diagnostics print whole chunk sections, about
+   1 MB per failure. Fix in the harness: give chunk sections a summarising
+   Debug (newtype or manual impl), and keep `ClientState.chunks` usable.
+   First grep for direct `sections` uses in the areas. This does not weaken
+   any assertion.
+2. Apply the round-2 blocks change (delete `blocks/probe.rs` + its `mod` line)
+   after confirming it is a scratch probe. Resolve the unused
+   `for_each_drop_case` macro warning in `blocks/generated.rs` (wire up drop
+   tests or delete it).
+3. Write missing area docs (`areas/{survival,items,crafting,blocks}.md`) per
+   `areas/TEMPLATE.md`, using `full2-failures.tsv` to classify failures.
+   Audit those areas' expectations against `unz/` first. They were authored
+   by agents whose final reports were lost.
+4. Triage the 126 fuel `until` failures (vanilla lights in the
+   furnace's serverTick right after fuel insertion; check the bound).
+5. Write new areas `world` and `entities` (scopes below).
+6. Extend survival/items/crafting/blocks coverage per the gaps listed in
+   the prompts below.
+7. Build `docs/vanilla-likeness/COVERAGE.md` and `DEFECTS.md` by
+   aggregating the area docs, and add the protocol/join defects (17 failures:
+   dimension key `smolmc:bootstrap`, missing ChangeDifficulty / SetHeldSlot /
+   permission EntityEvent / RecipeBookSettings / InitializeBorder /
+   ServerData / TickingState / PostEffects, initial stateId 0 not 1, starter
+   kit, PlayerInfo action mask 0x8f, no join message to others).
+8. Mutation validation for areas other than combat (in isolated copies only).
+
+## Parallel authoring recipe
+
+Sub-agents get `docs/vanilla-likeness/AGENT_BRIEF.md` (rules + isolation
+workflow) as a context file and one area each. They work in
+`/tmp/vl-work/<area>`, then rsync back ONLY their area dir, doc and scripts.
+The suite owner then adds `mod <area>;` to `vanilla_likeness/mod.rs`
+(alphabetical), builds, runs, and updates this file.
+
+Area scopes not yet done (paste into the sub-agent prompt with the brief):
+- **world**: keep-alive (15000 ms = 300 ticks), timeout reason, teleport
+  confirm/resend after 20 ticks, invalid/too-fast/wrong movement, client-loaded
+  gating, chat limits/illegal chars/spam, quit broadcast, duplicate login;
+  chunk batching/MAX_UNACKNOWLEDGED_BATCHES/center/forget/order/contents;
+  entity tracking (spawn contents, ordering, move deltas vs position sync,
+  head rotation, shared flags/pose, ServerboundPunch, equipment, untrack);
+  time & SetTime cadence; command tree and op-only rejection for non-ops,
+  /list; respawn/game-mode packets (not duplicating combat/death.rs).
+- **entities**: per-mob spawn type/metadata (walk defineId through class
+  hierarchy)/attributes; idle physics; death events 3/60 and removal at 20;
+  loot ranges; XP; zombie/creeper/skeleton behaviour; projectiles (bow power
+  curve, arrow physics/damage/crit, snowball/egg, ender pearl + cooldown,
+  bobber); XP orbs and SetExperience formulas; entity ID lifecycle.
+
+## Conventions an auditor will check
+
+- Doc block: VANILLA / PATH / EXPECT / WHY / DETECTS / LIMITS (AUTHORING.md).
+- Failure classes: DISCREPANCY, MISSING, POLICY, INFRA, ENV, CONCURRENT,
+  INVESTIGATE.
+- Traps already found (reuse them): world border warningTime is 300
+  (Settings.DEFAULT), not 15; the initial container stateId is 1; the joiner
+  does not receive its own join message. combat.md lists more (the window
+  uses damageCooldownTime, 26.3 has no serverbound swing, getY(0.5) float
+  rounding, and others).

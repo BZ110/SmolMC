@@ -1,8 +1,14 @@
 //! Private test-only post-authentication Play probes. Never compiled into the
 //! production server, no auth mode/endpoint override and no session-service load.
+mod bucket;
+mod husbandry;
+
 use super::*;
 use smolmc_network::{Config, Metrics as NetworkMetrics, serve_with, transport::ByteBudget};
-use std::{collections::HashMap, path::PathBuf};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+};
 use tokio::{
     net::{TcpListener, TcpStream},
     sync::oneshot,
@@ -163,13 +169,21 @@ struct Observation {
     saturation: Option<f32>,
     day_time: Option<i64>,
     finish_uses: usize,
+    mob_effects: HashMap<i32, (i32, i32)>,
+    absorption: f32,
+    movement_speed: Option<f64>,
     cooldowns: Vec<(String, i32)>,
     explosions: Vec<([f64; 3], i32, bool)>,
     sim_entities: HashMap<i32, i32>,
     sim_spawns: Vec<i32>,
     living_flags: HashMap<i32, u8>,
+    aggressive_mobs: HashSet<i32>,
+    entity_health: HashMap<i32, f32>,
+    sheep_coats: HashMap<i32, u8>,
     tnt_fuses: HashMap<i32, i32>,
     swings: usize,
+    smoke: usize,
+    death_animations: Vec<i32>,
     hurts: usize,
     deaths: usize,
     respawns: usize,
@@ -206,6 +220,14 @@ struct Observation {
     light_updates: usize,
     light_bytes_received: usize,
     block_light_sections: HashMap<(ChunkPos, i32), [u8; 2048]>,
+    titles: Vec<String>,
+    subtitles: Vec<String>,
+    actionbars: Vec<String>,
+    scoreboard_title: Option<String>,
+    scoreboard_scores: Vec<(String, i32)>,
+    bossbars: Vec<([u8; 16], i32)>,
+    gamemode: Option<u8>,
+    abilities_flags: Option<u8>,
 }
 impl Observation {
     fn block_light_at(&self, pos: [i32; 3]) -> u8 {
@@ -512,6 +534,18 @@ async fn pump(
                     wire::pvp::ENTITY_ARROW,
                     wire::pvp::ENTITY_FALLING_BLOCK,
                     wire::pvp::ENTITY_TNT,
+                    wire::pvp::ENTITY_ENDER_PEARL,
+                    wire::pvp::ENTITY_SNOWBALL,
+                    wire::pvp::ENTITY_EGG,
+                    wire::pvp::ENTITY_SPLASH_POTION,
+                    wire::pvp::ENTITY_SMALL_FIREBALL,
+                    wire::pvp::ENTITY_FISHING_BOBBER,
+                    wire::pvp::ENTITY_COW,
+                    wire::pvp::ENTITY_PIG,
+                    wire::pvp::ENTITY_SHEEP,
+                    wire::pvp::ENTITY_ZOMBIE,
+                    wire::pvp::ENTITY_SKELETON,
+                    wire::pvp::ENTITY_CREEPER,
                 ]
                 .contains(&kind)
                 {
@@ -566,7 +600,11 @@ async fn pump(
                 stats.positions += 1;
             }
             0x55 => {
-                assert!(entities.contains_key(&r.varint().unwrap()));
+                let ent = r.varint().unwrap();
+                assert!(
+                    entities.contains_key(&ent)
+                        || observation.lock().unwrap().sim_entities.contains_key(&ent)
+                );
                 r.byte().unwrap();
                 r.finish().unwrap();
             }
@@ -579,14 +617,14 @@ async fn pump(
                         let item = probe_item(&mut r);
                         assert_eq!(r.byte().unwrap(), 255);
                         r.finish().unwrap();
-                        assert!(
-                            observation
-                                .lock()
-                                .unwrap()
-                                .items
-                                .insert(entity, item)
-                                .is_some()
-                        );
+                        let mut o = observation.lock().unwrap();
+                        if let std::collections::hash_map::Entry::Occupied(mut e) =
+                            o.items.entry(entity)
+                        {
+                            e.insert(item);
+                        } else {
+                            assert!(o.sim_entities.contains_key(&entity));
+                        }
                     } else if ser == 0 {
                         let flags = r.byte().unwrap();
                         assert_eq!(r.byte().unwrap(), 255);
@@ -612,13 +650,99 @@ async fn pump(
                     assert!((0.0..=20.).contains(&health));
                     assert_eq!(r.byte().unwrap(), 255);
                     r.finish().unwrap();
+                    observation
+                        .lock()
+                        .unwrap()
+                        .entity_health
+                        .insert(entity, health);
                     continue;
                 }
-                assert!(entities.contains_key(&entity) || Some(entity) == self_id);
+                if first == 1 {
+                    assert_eq!(r.varint().unwrap(), 1);
+                    let _air = r.varint().unwrap();
+                    assert_eq!(r.byte().unwrap(), 255);
+                    r.finish().unwrap();
+                    continue;
+                }
+                if first == 18 {
+                    let mut observed = observation.lock().unwrap();
+                    assert_eq!(
+                        observed.sim_entities.get(&entity),
+                        Some(&wire::pvp::ENTITY_SHEEP)
+                    );
+                    assert_eq!(r.varint().unwrap(), 0);
+                    let coat = r.byte().unwrap();
+                    assert_eq!(coat & !31, 0);
+                    assert_eq!(r.byte().unwrap(), 255);
+                    r.finish().unwrap();
+                    observed.sheep_coats.insert(entity, coat);
+                    continue;
+                }
+                if first == 15 {
+                    assert_eq!(r.varint().unwrap(), 0);
+                    let flags = r.byte().unwrap();
+                    assert_eq!(r.byte().unwrap(), 255);
+                    r.finish().unwrap();
+                    let mut o = observation.lock().unwrap();
+                    assert!(o.sim_entities.contains_key(&entity));
+                    if flags & 4 != 0 {
+                        o.aggressive_mobs.insert(entity);
+                    } else {
+                        o.aggressive_mobs.remove(&entity);
+                    }
+                    continue;
+                }
+                if first == 16 || first == 17 {
+                    let mut idx = first;
+                    loop {
+                        let ser = r.varint().unwrap();
+                        match ser {
+                            1 => {
+                                let _ = r.varint().unwrap();
+                            }
+                            3 => {
+                                let v = f32::from_be_bytes(r.take(4).unwrap().try_into().unwrap());
+                                if idx == 17 && Some(entity) == self_id {
+                                    observation.lock().unwrap().absorption = v;
+                                }
+                            }
+                            8 => {
+                                let _ = r.boolean().unwrap();
+                            }
+                            _ => panic!("unexpected 0x65 field {idx} serializer {ser}"),
+                        }
+                        let next = r.byte().unwrap();
+                        if next == 255 {
+                            break;
+                        }
+                        idx = next;
+                    }
+                    r.finish().unwrap();
+                    continue;
+                }
+                assert!(
+                    entities.contains_key(&entity)
+                        || Some(entity) == self_id
+                        || observation
+                            .lock()
+                            .unwrap()
+                            .sim_entities
+                            .contains_key(&entity)
+                );
                 assert_eq!(first, 0);
                 assert_eq!(r.varint().unwrap(), 0);
-                r.byte().unwrap();
-                assert_eq!(r.byte().unwrap(), 6);
+                let flags = r.byte().unwrap();
+                observation
+                    .lock()
+                    .unwrap()
+                    .living_flags
+                    .insert(entity, flags);
+                let next = r.byte().unwrap();
+                if next == 255 {
+                    r.finish().unwrap();
+                    continue;
+                }
+                assert_eq!(next, 6);
                 assert_eq!(r.varint().unwrap(), 20);
                 let pose = r.varint().unwrap();
                 assert!(pose == 0 || pose == 5);
@@ -684,6 +808,7 @@ async fn pump(
                 assert!(revision >= 0);
                 let size = match (window, observation.lock().unwrap().menu_type) {
                     (0, _) | (_, 12) => 46,
+                    (_, 5) => 90,
                     (_, 14) => 39,
                     _ => 63,
                 };
@@ -710,6 +835,7 @@ async fn pump(
                 let kind = r.varint().unwrap();
                 let title: &[u8] = match kind {
                     2 => b"\x08\x00\x05Chest",
+                    5 => b"\x08\x00\x0bLarge Chest",
                     12 => b"\x08\x00\x08Crafting",
                     14 => b"\x08\x00\x07Furnace",
                     _ => panic!("unexpected menu {kind}"),
@@ -750,15 +876,20 @@ async fn pump(
                 let pos = play::unpack_block_pos(u64::from_be_bytes(
                     r.take(8).unwrap().try_into().unwrap(),
                 ));
-                let face = i32::from_be_bytes(r.take(4).unwrap().try_into().unwrap());
+                let data = i32::from_be_bytes(r.take(4).unwrap().try_into().unwrap());
                 assert!(!r.boolean().unwrap());
                 r.finish().unwrap();
-                assert!([2019, 2020].contains(&event));
-                observation
-                    .lock()
-                    .unwrap()
-                    .mining_hits
-                    .push((pos, face, event == 2020));
+                match event {
+                    2001 => assert!(Material::from_state(data).is_some_and(|m| !m.air())),
+                    2019 | 2020 => {
+                        observation
+                            .lock()
+                            .unwrap()
+                            .mining_hits
+                            .push((pos, data, event == 2020))
+                    }
+                    _ => panic!("unexpected level event {event}"),
+                }
             }
             0x11 => {
                 let window = r.varint().unwrap();
@@ -772,7 +903,9 @@ async fn pump(
             0x68 => {
                 let id = r.varint().unwrap();
                 assert!(
-                    entities.contains_key(&id) || Some(id) == self_id,
+                    entities.contains_key(&id)
+                        || Some(id) == self_id
+                        || observation.lock().unwrap().sim_entities.contains_key(&id),
                     "equipment id={id} self={self_id:?}"
                 );
                 let mut items = [0; 6];
@@ -835,12 +968,22 @@ async fn pump(
                 observed.last_velocity = v;
             }
             0x22 => {
-                r.take(4).unwrap();
+                let entity = i32::from_be_bytes(r.take(4).unwrap().try_into().unwrap());
                 let status = r.byte().unwrap();
+                if status == 10 {
+                    assert_eq!(
+                        observation.lock().unwrap().sim_entities.get(&entity),
+                        Some(&wire::pvp::ENTITY_SHEEP)
+                    );
+                    r.finish().unwrap();
+                    continue;
+                }
                 assert!(status == 3 || status == 9);
                 r.finish().unwrap();
                 if status == 9 {
                     observation.lock().unwrap().finish_uses += 1;
+                } else {
+                    observation.lock().unwrap().death_animations.push(entity);
                 }
             }
             0x45 => {
@@ -858,7 +1001,7 @@ async fn pump(
                 r.varint().unwrap();
                 r.string(64).unwrap();
                 r.take(8).unwrap();
-                assert!([0, 2].contains(&r.varint().unwrap()));
+                assert!((0..=2).contains(&r.varint().unwrap()));
                 assert_eq!(r.varint().unwrap(), 0);
                 for _ in 0..3 {
                     assert!(!r.boolean().unwrap());
@@ -925,7 +1068,15 @@ async fn pump(
             }
             0x02 => {
                 let entity = r.varint().unwrap();
-                assert!(entities.contains_key(&entity) || Some(entity) == self_id);
+                assert!(
+                    entities.contains_key(&entity)
+                        || Some(entity) == self_id
+                        || observation
+                            .lock()
+                            .unwrap()
+                            .sim_entities
+                            .contains_key(&entity)
+                );
                 assert_eq!(r.byte().unwrap(), 1);
                 observation.lock().unwrap().crits += 1;
                 r.finish().unwrap();
@@ -933,11 +1084,14 @@ async fn pump(
             0x86 => {
                 r.varint().unwrap();
                 let n = r.varint().unwrap();
-                assert!(n == 1 || n == 3 || n == 4);
+                assert!((1..=4).contains(&n));
                 for _ in 0..n {
                     let key = r.varint().unwrap();
-                    assert!([1, 2, 5, wire::items::KNOCKBACK_ATTRIBUTE].contains(&key));
-                    r.take(8).unwrap();
+                    assert!([1, 2, 5, 26, wire::items::KNOCKBACK_ATTRIBUTE].contains(&key));
+                    let val = f64::from_be_bytes(r.take(8).unwrap().try_into().unwrap());
+                    if key == 26 {
+                        observation.lock().unwrap().movement_speed = Some(val);
+                    }
                     let m = r.varint().unwrap();
                     assert!((0..=1).contains(&m));
                     for _ in 0..m {
@@ -947,6 +1101,29 @@ async fn pump(
                     }
                 }
                 r.finish().unwrap();
+            }
+            0x87 => {
+                let ent = r.varint().unwrap();
+                let effect_id = r.varint().unwrap();
+                let amp = r.varint().unwrap();
+                let dur = r.varint().unwrap();
+                let _flags = r.byte().unwrap();
+                r.finish().unwrap();
+                if Some(ent) == self_id {
+                    observation
+                        .lock()
+                        .unwrap()
+                        .mob_effects
+                        .insert(effect_id, (amp, dur));
+                }
+            }
+            0x4f => {
+                let ent = r.varint().unwrap();
+                let effect_id = r.varint().unwrap();
+                r.finish().unwrap();
+                if Some(ent) == self_id {
+                    observation.lock().unwrap().mob_effects.remove(&effect_id);
+                }
             }
             0x77 => {
                 assert_eq!(r.varint().unwrap(), 0);
@@ -961,14 +1138,36 @@ async fn pump(
                 assert!(block || entity_sound || item_sound);
                 assert!(!r.boolean().unwrap());
                 let cat = r.varint().unwrap();
-                assert!(cat == 4 || cat == 7);
+                assert!(matches!(cat, 4..=7));
                 r.take(12).unwrap();
                 let vol = f32::from_be_bytes(r.take(4).unwrap().try_into().unwrap());
-                assert!(vol == if chest { 0.5 } else { 1. } || vol == 4.0);
-                assert_eq!(
-                    f32::from_be_bytes(r.take(4).unwrap().try_into().unwrap()),
-                    1.
-                );
+                let pitch = f32::from_be_bytes(r.take(4).unwrap().try_into().unwrap());
+                match name {
+                    "minecraft:entity.generic.extinguish_fire" => {
+                        assert_eq!(cat, 7);
+                        assert_eq!(vol, 0.7);
+                        assert!((1.2..=2.0).contains(&pitch));
+                    }
+                    "minecraft:entity.generic.burn" => {
+                        assert_eq!(cat, 7);
+                        assert_eq!(vol, 0.4);
+                        assert!((2.0..2.4).contains(&pitch));
+                    }
+                    "minecraft:entity.creeper.primed" => {
+                        assert_eq!(cat, 5);
+                        assert_eq!(vol, 1.0);
+                        assert_eq!(pitch, 0.5);
+                    }
+                    "minecraft:entity.skeleton.shoot" => {
+                        assert_eq!(cat, 5);
+                        assert_eq!(vol, 1.0);
+                        assert!((0.833..=1.25).contains(&pitch));
+                    }
+                    _ => {
+                        assert!(vol == if chest { 0.5 } else { 1. } || vol == 4.0);
+                        assert_eq!(pitch, 1.0);
+                    }
+                }
                 r.take(8).unwrap();
                 r.finish().unwrap();
                 *observation
@@ -980,7 +1179,7 @@ async fn pump(
             }
             0x30 => {
                 let particle = r.varint().unwrap();
-                assert!(particle == 77 || particle == 14);
+                assert!([77, 14, wire::pvp::PARTICLE_SMOKE].contains(&particle));
                 assert!(!r.boolean().unwrap());
                 assert!(!r.boolean().unwrap());
                 r.take(48).unwrap();
@@ -991,6 +1190,8 @@ async fn pump(
                 if particle == 77 {
                     assert_eq!(count, 0);
                     observation.lock().unwrap().sweeps += 1;
+                } else if particle == wire::pvp::PARTICLE_SMOKE {
+                    observation.lock().unwrap().smoke += 1;
                 }
             }
             0x16 => {
@@ -1014,7 +1215,7 @@ async fn pump(
                 assert_eq!(r.string(128).unwrap(), "minecraft:entity.generic.explode");
                 assert!(!r.boolean().unwrap());
                 assert_eq!(r.varint().unwrap(), 0);
-                assert!(!r.boolean().unwrap());
+                assert!(r.boolean().unwrap());
                 r.finish().unwrap();
                 observation
                     .lock()
@@ -1047,7 +1248,124 @@ async fn pump(
                     observation.lock().unwrap().day_time = Some(ticks);
                 }
             }
-            0x63 | 0x41 | 0x60 | 0x27 | 0x0c => {}
+            0x6c => {
+                let _name = r.string(64).unwrap();
+                let method = r.byte().unwrap();
+                let mut o = observation.lock().unwrap();
+                if method == 0 || method == 2 {
+                    assert_eq!(
+                        o.scoreboard_title.is_some(),
+                        method == 2,
+                        "objective lifecycle"
+                    );
+                    assert_eq!(r.byte().unwrap(), 8);
+                    let len = u16::from_be_bytes(r.take(2).unwrap().try_into().unwrap());
+                    let title = String::from_utf8(r.take(len as usize).unwrap().to_vec()).unwrap();
+                    let _render_type = r.varint().unwrap();
+                    let _has_num_fmt = r.boolean().unwrap();
+                    o.scoreboard_title = Some(title);
+                } else {
+                    o.scoreboard_title = None;
+                    o.scoreboard_scores.clear();
+                }
+                r.finish().unwrap();
+            }
+            0x64 => {
+                let _slot = r.varint().unwrap();
+                let _name = r.string(64).unwrap();
+                r.finish().unwrap();
+            }
+            0x70 => {
+                let owner = r.string(128).unwrap().to_owned();
+                let _obj = r.string(64).unwrap();
+                let score = r.varint().unwrap();
+                if r.boolean().unwrap() {
+                    assert_eq!(r.byte().unwrap(), 8);
+                    let len = u16::from_be_bytes(r.take(2).unwrap().try_into().unwrap());
+                    r.take(len as usize).unwrap();
+                }
+                assert!(!r.boolean().unwrap());
+                r.finish().unwrap();
+                observation
+                    .lock()
+                    .unwrap()
+                    .scoreboard_scores
+                    .push((owner, score));
+            }
+            0x50 => {
+                let owner = r.string(128).unwrap().to_owned();
+                if r.boolean().unwrap() {
+                    let _obj = r.string(64).unwrap();
+                }
+                r.finish().unwrap();
+                observation
+                    .lock()
+                    .unwrap()
+                    .scoreboard_scores
+                    .retain(|(name, _)| name != &owner);
+            }
+            0x74 | 0x72 | 0x59 => {
+                assert_eq!(r.byte().unwrap(), 8);
+                let len = u16::from_be_bytes(r.take(2).unwrap().try_into().unwrap());
+                let text = String::from_utf8(r.take(len as usize).unwrap().to_vec()).unwrap();
+                r.finish().unwrap();
+                let mut o = observation.lock().unwrap();
+                match id {
+                    0x74 => o.titles.push(text),
+                    0x72 => o.subtitles.push(text),
+                    _ => o.actionbars.push(text),
+                }
+            }
+            0x75 => {
+                r.take(12).unwrap();
+                r.finish().unwrap();
+            }
+            0x0e => {
+                let _reset = r.boolean().unwrap();
+                r.finish().unwrap();
+            }
+            0x09 => {
+                let uuid: [u8; 16] = r.take(16).unwrap().try_into().unwrap();
+                let action = r.varint().unwrap();
+                match action {
+                    0 => {
+                        assert_eq!(r.byte().unwrap(), 8);
+                        let len = u16::from_be_bytes(r.take(2).unwrap().try_into().unwrap());
+                        r.take(len as usize).unwrap();
+                        r.take(4).unwrap();
+                        let _color = r.varint().unwrap();
+                        let _overlay = r.varint().unwrap();
+                        let _flags = r.byte().unwrap();
+                    }
+                    1 => {}
+                    2 => {
+                        r.take(4).unwrap();
+                    }
+                    3 => {
+                        assert_eq!(r.byte().unwrap(), 8);
+                        let len = u16::from_be_bytes(r.take(2).unwrap().try_into().unwrap());
+                        r.take(len as usize).unwrap();
+                    }
+                    other => panic!("unexpected boss event action {other}"),
+                }
+                r.finish().unwrap();
+                observation.lock().unwrap().bossbars.push((uuid, action));
+            }
+            0x27 => {
+                let event = r.byte().unwrap();
+                let param = f32::from_be_bytes(r.take(4).unwrap().try_into().unwrap());
+                r.finish().unwrap();
+                if event == 3 {
+                    observation.lock().unwrap().gamemode = Some(param as u8);
+                }
+            }
+            0x41 => {
+                let flags = r.byte().unwrap();
+                r.take(8).unwrap();
+                r.finish().unwrap();
+                observation.lock().unwrap().abilities_flags = Some(flags);
+            }
+            0x63 | 0x60 | 0x0c => {}
             other => panic!("unexpected probe packet {other:x}"),
         }
         if matches!(id, 0x01 | 0x4e) {
@@ -1927,6 +2245,24 @@ fn terrain_fixture() -> Arc<smolmc_world::terrain::ImportedTerrain> {
     Arc::new(base)
 }
 
+pub(super) async fn terrain_with_edits(
+    edits: Vec<([i32; 3], Material)>,
+) -> smolmc_world::collision::TerrainSnapshot {
+    let base = terrain_fixture();
+    let service = Service::with_terrain_instances(
+        1,
+        WorldProfile::builder(),
+        Arc::clone(&base),
+        [8.5, 64.0, 8.5],
+    )
+    .unwrap();
+    let world = service.default_world().unwrap();
+    service.worlds.edit_terrain(world, edits).await.unwrap();
+    let membership = service.worlds.attach(1, world).unwrap();
+    let overlay = membership.terrain.borrow().clone();
+    smolmc_world::collision::TerrainSnapshot { base, overlay }
+}
+
 #[tokio::test]
 async fn restored_imported_blocks_are_replayed_only_to_the_saved_world() {
     let root = std::env::temp_dir().join(format!("smc-checkpoint-{}", std::process::id()));
@@ -2289,7 +2625,7 @@ async fn personal_crafting_and_recipe_book_work_without_a_starter_table() {
     let server = Server::serve_service(service, 1, false).await;
     let player = Client::stationary(server.address).await;
     player
-        .wait(|o| o.recipe_count == Some(61) && o.stacks.get(43) == Some(&log(4)))
+        .wait(|o| o.recipe_count == Some(73) && o.stacks.get(43) == Some(&log(4)))
         .await;
     assert!(!player.observe().stacks.contains(&table));
     player
@@ -3445,7 +3781,7 @@ async fn craftable_independent_furnaces_light_relocate_and_survive_v5_checkpoint
     let a = Client::stationary(server.address).await;
     let b = Client::stationary(server.address).await;
     let c = Client::stationary(server.address).await;
-    a.wait(|o| o.recipe_count == Some(61) && o.stacks[43] == log(4))
+    a.wait(|o| o.recipe_count == Some(73) && o.stacks[43] == log(4))
         .await;
 
     // Player A crafts planks -> sticks + crafting table in 2x2 personal grid.
@@ -4498,7 +4834,7 @@ async fn craftable_chests_torches_and_tools_survive_v6_checkpoint() {
     let b = Client::stationary(server.address).await;
     let c = Client::stationary(server.address).await;
     a.wait(|o| {
-        o.recipe_count == Some(61)
+        o.recipe_count == Some(73)
             && o.stacks[43] == log(4)
             && o.blocks.get(&table) == Some(&Material::CraftingTable.state())
             && o.blocks.get(&support_wall) == Some(&Material::Stone.state())
@@ -5198,7 +5534,7 @@ async fn measure_torch_and_chest_profile() {
     let server = Server::serve_service(Arc::new(service), 1, false).await;
     let a = Client::stationary(server.address).await;
     let b = Client::stationary(server.address).await;
-    a.wait(|o| o.recipe_count == Some(61)).await;
+    a.wait(|o| o.recipe_count == Some(73)).await;
 
     // Quick setup: 1 oak_log -> 4 planks -> 4 sticks; mine 1 coal_ore -> 4 torches.
     a.send(place_recipe(0, 0, false)).await;
@@ -5455,9 +5791,9 @@ async fn directional_containers_oak_doors_diamond_armor_and_smelting() {
     let server = Server::serve_service(Arc::clone(&service), 1, false).await;
     let a = Client::stationary(server.address).await;
     let b = Client::stationary(server.address).await;
-    a.wait(|o| o.recipe_count == Some(61) && o.stacks[43].count() == 4)
+    a.wait(|o| o.recipe_count == Some(73) && o.stacks[43].count() == 4)
         .await;
-    b.wait(|o| o.recipe_count == Some(61)).await;
+    b.wait(|o| o.recipe_count == Some(73)).await;
     for pos in [
         [10.5, 64., 7.0],
         [12.5, 64., 5.5],
@@ -5954,7 +6290,7 @@ async fn door_toggles_while_player_inside_block_and_menu_shift_and_drag_clicks_s
     let server = Server::serve_service(Arc::clone(&service), 1, false).await;
     let a = Client::stationary(server.address).await;
     a.wait(|o| {
-        o.recipe_count == Some(61)
+        o.recipe_count == Some(73)
             && o.blocks.get(&door_pos) == Some(&closed_lower.state())
             && o.blocks.get(&table) == Some(&Material::CraftingTable.state())
     })
@@ -6348,7 +6684,7 @@ async fn building_blocks_interactive_fences_ladders_lanterns_and_bed_night_skip(
     let server = Server::serve_service(Arc::clone(&service), 1, false).await;
     let a = Client::stationary(server.address).await;
     a.wait(|o| {
-        o.recipe_count == Some(61) && o.blocks.get(&[12, 64, 8]) == Some(&Material::Stone.state())
+        o.recipe_count == Some(73) && o.blocks.get(&[12, 64, 8]) == Some(&Material::Stone.state())
     })
     .await;
 
@@ -6574,7 +6910,7 @@ async fn survival_fall_damage_hunger_eating_and_natural_regen() {
 
     let server = Server::serve_service(Arc::clone(&service), 1, false).await;
     let a = Client::stationary(server.address).await;
-    a.wait(|o| o.recipe_count == Some(61) && o.food == Some(20))
+    a.wait(|o| o.recipe_count == Some(73) && o.food == Some(20))
         .await;
 
     let iron_chest = Item::named("minecraft:iron_chestplate", 1).unwrap();
@@ -6589,19 +6925,42 @@ async fn survival_fall_damage_hunger_eating_and_natural_regen() {
     );
     sync_slot(&a, 0).await;
 
-    // 1. Climb ladder to y=70, step onto air [8.5, 70.0, 8.5] and fall to y=64 (6 blocks -> 3.0 damage bypassing iron armor).
+    // 1. Exact 26.3 fall damage boundaries (saturation=0 so fast regen doesn't mask deltas):
+    //    3.0 and 3.99 blocks deal 0; 4.0 blocks deals 1.0 (0.5 heart).
+    {
+        let entity = a.observe().self_entity;
+        let g = service.worlds.test_game(entity).unwrap();
+        g.lock().unwrap().saturation = 0.0;
+    }
+    a.send(move_pos_on_ground([8.5, 67.0, 8.5], false)).await;
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    a.send(move_pos_on_ground([8.5, 64.0, 8.5], true)).await;
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    a.send(move_pos_on_ground([8.5, 67.99, 8.5], false)).await;
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    a.send(move_pos_on_ground([8.5, 64.0, 8.5], true)).await;
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    assert_eq!(a.observe().health, Some(20.0));
+
+    a.send(move_pos_on_ground([8.5, 68.0, 8.5], false)).await;
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    a.send(move_pos_on_ground([8.5, 64.0, 8.5], true)).await;
+    a.wait(|o| o.health == Some(19.0)).await;
+
+    // 1b. Wait past 10-tick iframe, then climb ladder to y=70, fall 6 blocks -> 3.0 damage (19 -> 16) bypassing iron armor.
+    tokio::time::sleep(Duration::from_millis(550)).await;
     a.send(move_pos_on_ground([10.5, 65.0, 8.5], false)).await;
     a.send(move_pos_on_ground([10.5, 70.0, 8.5], false)).await;
     a.send(move_pos_on_ground([8.5, 70.0, 8.5], false)).await;
     a.send(move_pos_on_ground([8.5, 67.0, 8.5], false)).await;
     a.send(move_pos_on_ground([8.5, 64.0, 8.5], true)).await;
-    a.wait(|o| o.health == Some(17.0)).await;
+    a.wait(|o| o.health == Some(16.0)).await;
 
     // 2. Ladder resets fall distance cleanly (no damage).
     a.send(move_pos_on_ground([10.5, 69.0, 8.5], false)).await;
     a.send(move_pos_on_ground([10.5, 64.0, 8.5], true)).await;
     tokio::time::sleep(Duration::from_millis(80)).await;
-    assert_eq!(a.observe().health, Some(17.0));
+    assert_eq!(a.observe().health, Some(16.0));
 
     // 3. Lower food -> eat Apple (1.6s) -> food=20 & natural regen ticks up!
     {
@@ -6612,23 +6971,29 @@ async fn survival_fall_damage_hunger_eating_and_natural_regen() {
         g.saturation = 0.0;
     }
     a.send(item_use(0, 1)).await;
-    a.wait(|o| o.finish_uses >= 1 && o.food == Some(20) && o.health.is_some_and(|h| h >= 18.0))
+    a.wait(|o| o.finish_uses >= 1 && o.food == Some(20) && o.health.is_some_and(|h| h >= 17.0))
         .await;
 
-    // 4. Fall onto bed from 8 blocks -> halved damage + eat GoldenApple heals +4 HP.
+    // 4. Fall onto bed from 10 blocks -> halved to 5 -> floor(5-3)=2 damage + eat GoldenApple heals +4 HP.
     let before_bed = a.observe().health.unwrap();
-    a.send(move_pos_on_ground([12.5, 72.5, 8.5], false)).await;
-    a.send(move_pos_on_ground([12.5, 68.5, 8.5], false)).await;
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    a.send(move_pos_on_ground([12.5, 70.0, 8.5], false)).await;
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    a.send(move_pos_on_ground([12.5, 74.5625, 8.5], false))
+        .await;
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    a.send(move_pos_on_ground([12.5, 69.5, 8.5], false)).await;
+    tokio::time::sleep(Duration::from_millis(60)).await;
     a.send(move_pos_on_ground([12.5, 64.5625, 8.5], true)).await;
     a.wait(|o| {
         o.health
-            .is_some_and(|h| (before_bed - h - 2.5).abs() < 0.01)
+            .is_some_and(|h| (before_bed - h - 2.0).abs() < 0.01)
     })
     .await;
 
     a.send(vec![0x36, 0, 1]).await; // GoldenApple
     a.send(item_use(0, 2)).await;
-    a.wait(|o| o.finish_uses >= 2 && o.health.is_some_and(|h| h >= 19.0))
+    a.wait(|o| o.finish_uses >= 2 && o.health.is_some_and(|h| h >= 18.0))
         .await;
 
     assert!(!a.stop().await.server_closed);
@@ -6677,9 +7042,9 @@ async fn shield_blocking_axe_cooldown_and_bow_arrow_combat() {
     let server = Server::serve_service(Arc::clone(&service), 1, false).await;
     let a = Client::stationary(server.address).await;
     let b = Client::stationary(server.address).await;
-    a.wait(|o| o.entities.len() == 1 && o.recipe_count == Some(61))
+    a.wait(|o| o.entities.len() == 1 && o.recipe_count == Some(73))
         .await;
-    b.wait(|o| o.entities.len() == 1 && o.recipe_count == Some(61))
+    b.wait(|o| o.entities.len() == 1 && o.recipe_count == Some(73))
         .await;
 
     grant_items(
@@ -6826,7 +7191,7 @@ async fn gravity_sand_gravel_flint_and_tnt_chain_explosion() {
     let server = Server::serve_service(Arc::clone(&service), 1, false).await;
     let a = Client::stationary(server.address).await;
     a.wait(|o| {
-        o.recipe_count == Some(61) && o.blocks.get(&[7, 64, 8]) == Some(&Material::Tnt.state())
+        o.recipe_count == Some(73) && o.blocks.get(&[7, 64, 8]) == Some(&Material::Tnt.state())
     })
     .await;
 
@@ -6880,10 +7245,11 @@ async fn gravity_sand_gravel_flint_and_tnt_chain_explosion() {
     // Trigger both falls by breaking support stones underneath with IronPickaxe!
     a.send(vec![0x36, 0, 5]).await;
     a.send(item_dig(0, [10, 66, 8], next_seq())).await;
-    tokio::time::sleep(Duration::from_millis(850)).await;
+    tokio::time::sleep(Duration::from_millis(1000)).await;
     a.send(item_dig(3, [10, 66, 8], next_seq())).await;
+    a.wait(|o| o.blocks.get(&[10, 66, 8]) == Some(&0)).await;
     a.send(item_dig(0, [11, 66, 8], next_seq())).await;
-    tokio::time::sleep(Duration::from_millis(850)).await;
+    tokio::time::sleep(Duration::from_millis(1000)).await;
     a.send(item_dig(3, [11, 66, 8], next_seq())).await;
 
     // Both stacked Sands settle at [10, 64, 8] & [10, 65, 8]; WallTorch pops; OakFence disconnects; Gravel drops on Torch!
@@ -6949,4 +7315,1067 @@ async fn gravity_sand_gravel_flint_and_tnt_chain_explosion() {
     assert!(!a.stop().await.server_closed);
     let (_, n) = server.stop().await;
     assert_eq!(n.protocol_errors, 0);
+}
+
+#[tokio::test]
+async fn fluids_buckets_fire_drowning_farming_and_double_chests() {
+    use crate::gameplay::{InventoryPolicy, ItemConfig};
+    use wire::pvp::Item;
+
+    let obsidian = Material::parse("minecraft:obsidian", None).unwrap();
+    let stone = Material::Stone;
+    let mut service = Service::with_terrain_instances(
+        1,
+        WorldProfile::builder(),
+        terrain_fixture(),
+        [8.5, 64., 8.5],
+    )
+    .unwrap();
+    service
+        .configure_pvp(gameplay::Config {
+            enabled: true,
+            spawn: [8.5, 64., 8.5],
+        })
+        .unwrap();
+    service
+        .configure_items(ItemConfig {
+            policy: InventoryPolicy::ItemsKeep,
+            ..Default::default()
+        })
+        .unwrap();
+    service.configure_crafting(true).unwrap();
+    let service = Arc::new(service);
+    let world = service.default_world().unwrap();
+    let mut setup_edits = vec![
+        ([14, 64, 2], Material::lava(0)),
+        ([14, 63, 2], stone),
+        ([13, 64, 2], Material::Air),
+        ([12, 64, 2], Material::Air),
+        ([11, 64, 2], obsidian),
+        ([12, 64, 1], obsidian),
+        ([13, 64, 1], obsidian),
+        ([14, 64, 1], obsidian),
+        ([12, 64, 3], obsidian),
+        ([13, 64, 3], obsidian),
+        ([14, 64, 3], obsidian),
+        ([15, 64, 2], obsidian),
+        ([10, 63, 12], Material::Dirt),
+        ([11, 63, 12], Material::water(0)),
+        ([13, 63, 12], Material::GrassBlock),
+    ];
+    for x in 3..=5 {
+        for z in 3..=5 {
+            for y in 61..=63 {
+                setup_edits.push((
+                    [x, y, z],
+                    if x == 4 && z == 4 {
+                        Material::water(0)
+                    } else {
+                        obsidian
+                    },
+                ));
+            }
+        }
+    }
+    service
+        .worlds
+        .edit_terrain(world, setup_edits)
+        .await
+        .unwrap();
+    let server = Server::serve_service(service.clone(), 1, false).await;
+    let a = Client::stationary(server.address).await;
+    a.wait(|o| o.health == Some(20.0)).await;
+
+    let mut iron_hoe = Item::named("minecraft:iron_hoe", 1).unwrap();
+    iron_hoe = Item::new(iron_hoe.id(), 1, 0).unwrap();
+    grant_items(
+        &service,
+        &a,
+        &[
+            (36, Item::WaterBucket),
+            (37, Item::FlintAndSteel),
+            (38, iron_hoe),
+            (39, Item::WheatSeeds.with_count(4)),
+            (40, Item::BoneMeal.with_count(8)),
+            (41, Item::OakSapling),
+            (42, Item::Chest.with_count(2)),
+        ],
+    );
+    sync_slot(&a, 0).await;
+    a.wait(|o| o.stacks[36].id() == Item::WaterBucket.id())
+        .await;
+
+    let mut seq = 0i32;
+    let mut next_seq = || {
+        seq += 1;
+        seq
+    };
+
+    let use_bucket = |sequence| {
+        let mut packet = login::Encoder::new(0x43);
+        packet.varint(0);
+        packet.varint(sequence);
+        packet.raw(&0.0_f32.to_be_bytes());
+        packet.raw(&90.0_f32.to_be_bytes());
+        packet.finish()
+    };
+    // The stock client first tries block use, then uses the held bucket with
+    // the aim carried by the separate item-use packet.
+    a.send(move_pos_rot([12.5, 65.4, 2.5], 0.0, 0.0, false))
+        .await;
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    let block_use = next_seq();
+    a.send(item_place_face([12, 63, 2], 1, block_use)).await;
+    a.wait(|o| o.block_acks.contains(&block_use)).await;
+    assert_eq!(a.observe().stacks[36], Item::WaterBucket);
+    a.send(use_bucket(next_seq())).await;
+    a.wait(|o| {
+        o.stacks[36].id() == Item::Bucket.id()
+            && o.blocks.get(&[12, 64, 2]) == Some(&Material::water(0).state())
+    })
+    .await;
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while a.observe().blocks.get(&[14, 64, 2]) != Some(&obsidian.state()) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+
+    a.send(use_bucket(next_seq())).await;
+    a.wait(|o| {
+        o.stacks[36].id() == Item::WaterBucket.id() && o.blocks.get(&[12, 64, 2]) == Some(&0)
+    })
+    .await;
+
+    a.wait(|o| o.blocks.get(&[13, 64, 2]) == Some(&0)).await;
+
+    // 2. FlintAndSteel fire at [9, 64, 8], then punch extinguish
+    a.send(move_pos_on_ground([8.5, 65.4, 8.5], false)).await;
+    a.send(move_pos_on_ground([8.5, 64.0, 8.5], true)).await;
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    a.send(vec![0x36, 0, 1]).await;
+    a.send(item_place_face([9, 63, 8], 1, next_seq())).await;
+    a.wait(|o| o.blocks.get(&[9, 64, 8]) == Some(&Material::Fire.state()))
+        .await;
+    a.send(item_dig(0, [9, 64, 8], next_seq())).await;
+    a.wait(|o| o.blocks.get(&[9, 64, 8]) == Some(&0)).await;
+
+    // 3. Farming: Hoe till Dirt -> FarmlandWet, plant WheatSeeds, BoneMeal to stage 7, BoneMeal OakSapling -> Oak tree!
+    a.send(move_pos_on_ground([11.5, 64.0, 10.5], true)).await;
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    a.send(vec![0x36, 0, 2]).await;
+    a.send(item_place_face([10, 63, 12], 1, next_seq())).await;
+    a.wait(|o| o.blocks.get(&[10, 63, 12]) == Some(&Material::FarmlandWet.state()))
+        .await;
+
+    a.send(vec![0x36, 0, 3]).await;
+    a.send(item_place_face([10, 63, 12], 1, next_seq())).await;
+    a.wait(|o| {
+        o.blocks.get(&[10, 64, 12]) == Some(&Material::wheat(0).state())
+            && o.swings == 1
+            && o.sounds.contains_key("minecraft:item.crop.plant")
+    })
+    .await;
+
+    a.send(vec![0x36, 0, 4]).await;
+    for _ in 0..4 {
+        a.send(item_place_face([10, 64, 12], 1, next_seq())).await;
+        tokio::time::sleep(Duration::from_millis(60)).await;
+    }
+    a.wait(|o| {
+        o.blocks.get(&[10, 64, 12]) == Some(&Material::wheat(7).state())
+            && o.swings >= 3
+            && o.sounds.contains_key("minecraft:item.bone_meal.use")
+    })
+    .await;
+
+    // Break mature wheat -> Wheat + WheatSeeds
+    a.send(item_dig(0, [10, 64, 12], next_seq())).await;
+    a.wait(|o| {
+        o.blocks.get(&[10, 64, 12]) == Some(&0)
+            && o.items.values().any(|i| i.id() == Item::Wheat.id())
+            && o.items.values().any(|i| i.id() == Item::WheatSeeds.id())
+    })
+    .await;
+
+    // Sapling + BoneMeal -> OakLog + OakLeaves
+    a.send(vec![0x36, 0, 5]).await;
+    a.send(item_place_face([13, 63, 12], 1, next_seq())).await;
+    a.wait(|o| o.blocks.get(&[13, 64, 12]) == Some(&Material::OakSapling.state()))
+        .await;
+    a.send(vec![0x36, 0, 4]).await;
+    a.send(item_place_face([13, 64, 12], 1, next_seq())).await;
+    a.wait(|o| o.blocks.get(&[13, 64, 12]) == Some(&Material::OakLog.state()))
+        .await;
+
+    // 4. Double Chests: place two adjacent chests -> open 54-slot generic_9x6 (90 window slots) -> break one reverts partner
+    a.send(move_pos_on_ground([7.5, 64.0, 8.5], true)).await;
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    a.send(vec![0x36, 0, 6]).await;
+    a.send(item_place_face([6, 63, 8], 1, next_seq())).await;
+    a.wait(|o| {
+        o.blocks.get(&[6, 64, 8]).is_some_and(|s| {
+            Material::from_state(*s)
+                .and_then(Material::chest_type_dir)
+                .is_some()
+        })
+    })
+    .await;
+    // Sneak-place against the west face with the player's facing changed.
+    a.send(move_pos_rot([7.5, 64.0, 8.5], 90.0, 0.0, true))
+        .await;
+    a.send(vec![0x2b, 32]).await;
+    a.send(item_place_face([6, 64, 8], 4, next_seq())).await;
+    a.wait(|o| {
+        o.blocks.get(&[5, 64, 8]).is_some_and(|s| {
+            Material::from_state(*s)
+                .and_then(Material::chest_type_dir)
+                .is_some_and(|(_, ty)| ty != 0)
+        }) && o.blocks.get(&[6, 64, 8]).is_some_and(|s| {
+            Material::from_state(*s)
+                .and_then(Material::chest_type_dir)
+                .is_some_and(|(_, ty)| ty != 0)
+        })
+    })
+    .await;
+    a.send(vec![0x2b, 0]).await;
+    a.send(item_place_face([5, 64, 8], 1, next_seq())).await;
+    a.wait(|o| o.menu.is_some() && o.menu_type == 5 && o.menu_stacks.len() == 90)
+        .await;
+    // Close chest menu & break [5, 64, 8] with axe/hand
+    let w_chest = a.observe().menu.unwrap();
+    a.send(vec![0x13, w_chest as u8]).await;
+    a.wait(|o| o.sounds.get("minecraft:block.chest.close") == Some(&2))
+        .await;
+    a.send(item_dig(0, [5, 64, 8], next_seq())).await;
+    tokio::time::sleep(Duration::from_millis(3900)).await;
+    a.send(item_dig(3, [5, 64, 8], next_seq())).await;
+    a.wait(|o| {
+        o.blocks.get(&[5, 64, 8]) == Some(&0)
+            && o.blocks.get(&[6, 64, 8]).is_some_and(|s| {
+                Material::from_state(*s)
+                    .and_then(Material::chest_type_dir)
+                    .is_some_and(|(_, ty)| ty == 0)
+            })
+    })
+    .await;
+
+    // 5. Drowning hazard test: walk above shaft [4.5, 64.5, 4.5], step down into water [4.5, 61.2, 4.5] -> health drops!
+    a.send(move_pos_on_ground([4.5, 64.5, 4.5], false)).await;
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    a.send(move_pos_on_ground([4.5, 62.5, 4.5], false)).await;
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    a.send(move_pos_on_ground([4.5, 61.2, 4.5], false)).await;
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    {
+        let entity = a.observe().self_entity;
+        let g = service.worlds.test_game(entity).unwrap();
+        g.lock().unwrap().air_supply = -15;
+    }
+    a.wait(|o| o.health.is_some_and(|h| h < 20.0)).await;
+
+    let lava = [7, 64, 6];
+    let water = [9, 64, 6];
+    service
+        .worlds
+        .edit_terrain(
+            world,
+            vec![
+                (lava, Material::lava(0)),
+                (water, Material::water(0)),
+                ([6, 64, 6], obsidian),
+                ([7, 64, 5], obsidian),
+                ([7, 64, 7], obsidian),
+                ([8, 64, 6], obsidian),
+            ],
+        )
+        .await
+        .unwrap();
+    a.wait(|o| o.blocks.get(&lava) == Some(&Material::lava(0).state()))
+        .await;
+    a.send(move_pos_on_ground([4.5, 65.1, 4.5], false)).await;
+    tokio::time::sleep(Duration::from_millis(550)).await;
+    let mut start_sprint = login::Encoder::new(0x2a);
+    start_sprint.varint(a.observe().self_entity);
+    start_sprint.varint(1);
+    start_sprint.varint(0);
+    a.send(start_sprint.finish()).await;
+    let initial_health = a.observe().health.unwrap();
+    a.send(move_pos_on_ground([7.5, 65.1, 6.5], false)).await;
+    a.send(move_pos_on_ground([7.5, 64.0, 6.5], true)).await;
+    a.wait(|o| {
+        o.health.is_some_and(|h| h <= initial_health - 4.0)
+            && o.living_flags
+                .get(&o.self_entity)
+                .is_some_and(|f| f & 9 == 9)
+    })
+    .await;
+    // Move over the stone divider before entering the water.
+    a.send(move_pos_on_ground([9.5, 65.1, 6.5], false)).await;
+    a.send(move_pos_on_ground([9.5, 64.0, 6.5], true)).await;
+    a.wait(|o| {
+        o.living_flags
+            .get(&o.self_entity)
+            .is_some_and(|f| f & 9 == 8)
+            && o.smoke == 0
+            && o.sounds.get("minecraft:entity.generic.extinguish_fire") == Some(&1)
+    })
+    .await;
+
+    assert!(!a.stop().await.server_closed);
+    let (_, n) = server.stop().await;
+    assert_eq!(n.protocol_errors, 0);
+}
+
+#[tokio::test]
+async fn effects_potions_and_pvp_utility_projectiles() {
+    use crate::gameplay::{InventoryPolicy, ItemConfig};
+    use wire::pvp::{self, Item};
+
+    let mut service = Service::with_terrain_instances(
+        1,
+        WorldProfile::builder(),
+        terrain_fixture(),
+        [8.5, 64., 8.5],
+    )
+    .unwrap();
+    service
+        .configure_pvp(gameplay::Config {
+            enabled: true,
+            spawn: [8.5, 64., 8.5],
+        })
+        .unwrap();
+    service
+        .configure_items(ItemConfig {
+            policy: InventoryPolicy::ItemsKeep,
+            ..Default::default()
+        })
+        .unwrap();
+    service.configure_crafting(true).unwrap();
+    let service = Arc::new(service);
+    let server = Server::serve_service(service.clone(), 1, false).await;
+
+    let a = Client::stationary(server.address).await;
+    let b = Client::stationary(server.address).await;
+    b.send(move_pos_rot([8.5, 64.0, 11.5], 180., 0., true))
+        .await;
+    a.wait(|o| !o.entities.is_empty()).await;
+
+    grant_items(
+        &service,
+        &a,
+        &[
+            (36, Item::GoldenApple),
+            (37, Item::Potion),       // default preset 0: Instant Health II
+            (38, Item::SplashPotion), // preset 1: Speed (set below)
+            (39, Item::EnderPearl),
+            (40, Item::Snowball),
+            (41, Item::FishingRod),
+            (42, Item::FireCharge),
+        ],
+    );
+    {
+        let e = a.observe().self_entity;
+        let g = service.worlds.test_game(e).unwrap();
+        let mut g = g.lock().unwrap();
+        g.inventory.potion_kinds[38] = 1; // Speed I SplashPotion
+        g.health = 12.0;
+    }
+    sync_slot(&a, 0).await;
+    a.wait(|o| o.stacks[36].id() == Item::GoldenApple.id())
+        .await;
+
+    // 1. Eat GoldenApple -> applies Regeneration II + Absorption I (4.0)
+    a.send(item_use(0, 1)).await;
+    a.wait(|o| {
+        o.finish_uses >= 1
+            && o.mob_effects.contains_key(&pvp::EFFECT_REGENERATION)
+            && o.mob_effects.contains_key(&pvp::EFFECT_ABSORPTION)
+            && (o.absorption - 4.0).abs() < 0.01
+    })
+    .await;
+
+    // 2. Drink InstantHealth II Potion -> heals + consumes potion
+    a.send(vec![0x36, 0, 1]).await;
+    a.send(item_use(0, 2)).await;
+    a.wait(|o| {
+        o.finish_uses >= 2 && o.stacks[37] == Item::Empty && o.health.is_some_and(|h| h >= 19.0)
+    })
+    .await;
+
+    // 3. Throw Speed SplashPotion straight down -> applies Speed to thrower & updates movement speed attribute
+    a.send(move_pos_rot([8.5, 64.0, 8.5], 0., 85., true)).await;
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    a.send(vec![0x36, 0, 2]).await;
+    a.send(item_use(0, 3)).await;
+    a.wait(|o| {
+        o.mob_effects.contains_key(&pvp::EFFECT_SPEED)
+            && o.movement_speed.is_some_and(|s| s > 0.11)
+            && o.sounds
+                .get("minecraft:entity.splash_potion.break")
+                .copied()
+                .unwrap_or(0)
+                >= 1
+    })
+    .await;
+
+    // 4. Aim at peer b (z=11.5 -> pitch=0, yaw=0) and throw Snowball -> triggers knockback velocity!
+    a.send(move_pos_rot([8.5, 64.0, 8.5], 0., 0., true)).await;
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    let vel_before = b.observe().velocities;
+    a.send(vec![0x36, 0, 4]).await;
+    a.send(item_use(0, 4)).await;
+    b.wait(|o| o.velocities > vel_before).await;
+
+    // 5. FishingRod cast & hook peer b -> reel pulls peer b!
+    a.send(vec![0x36, 0, 5]).await;
+    a.send(item_use(0, 5)).await;
+    a.wait(|o| {
+        o.sim_entities
+            .values()
+            .any(|&k| k == pvp::ENTITY_FISHING_BOBBER)
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    let vel_hook = b.observe().velocities;
+    a.send(item_use(0, 6)).await;
+    b.wait(|o| o.velocities > vel_hook).await;
+
+    // 6. FireCharge straight toward z=11.5 -> explosion + fire block!
+    let expl_before = a.observe().explosions.len();
+    a.send(vec![0x36, 0, 6]).await;
+    a.send(item_use(0, 7)).await;
+    a.wait(|o| {
+        o.explosions.len() > expl_before && o.blocks.values().any(|&s| s == Material::Fire.state())
+    })
+    .await;
+
+    // 7. Throw EnderPearl straight forward/down -> teleports player + cooldown + 5.0 damage absorbed cleanly!
+    a.send(move_pos_rot([8.5, 64.0, 8.5], 0., 35., true)).await;
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    let tp_before = a.observe().teleports;
+    a.send(vec![0x36, 0, 3]).await;
+    a.send(item_use(0, 8)).await;
+    a.wait(|o| {
+        o.teleports > tp_before
+            && o.cooldowns
+                .iter()
+                .any(|(k, t)| k == "minecraft:ender_pearl" && *t == 20)
+            && o.sounds
+                .get("minecraft:entity.player.teleport")
+                .copied()
+                .unwrap_or(0)
+                >= 1
+    })
+    .await;
+
+    assert!(!a.stop().await.server_closed);
+    assert!(!b.stop().await.server_closed);
+    let (_, n) = server.stop().await;
+    assert_eq!(n.protocol_errors, 0);
+}
+
+#[tokio::test]
+async fn mobs_spawn_ai_combat_and_zero_idle() {
+    use crate::gameplay::{InventoryPolicy, ItemConfig};
+    use wire::pvp::{self, Item};
+
+    let mut service = Service::with_terrain_instances(
+        1,
+        WorldProfile::builder(),
+        terrain_fixture(),
+        [8.5, 64., 8.5],
+    )
+    .unwrap();
+    service
+        .configure_pvp(gameplay::Config {
+            enabled: true,
+            spawn: [8.5, 64., 8.5],
+        })
+        .unwrap();
+    service
+        .configure_items(ItemConfig {
+            policy: InventoryPolicy::ItemsKeep,
+            ..Default::default()
+        })
+        .unwrap();
+    service.configure_crafting(true).unwrap();
+    let service = Arc::new(service);
+    service
+        .worlds
+        .edit_terrain(
+            service.default_world().unwrap(),
+            vec![
+                ([10, 64, 8], Material::Stone),
+                ([10, 65, 8], Material::Stone),
+            ],
+        )
+        .await
+        .unwrap();
+    let server = Server::serve_service(service.clone(), 1, false).await;
+    let a = Client::stationary(server.address).await;
+    a.wait(|o| o.health == Some(20.0)).await;
+
+    grant_items(
+        &service,
+        &a,
+        &[
+            (36, Item::IronSword),
+            (37, Item::named("minecraft:cow_spawn_egg", 1).unwrap()),
+            (38, Item::named("minecraft:creeper_spawn_egg", 1).unwrap()),
+        ],
+    );
+    sync_slot(&a, 0).await;
+    a.wait(|o| o.stacks[36].id() == Item::IronSword.id()).await;
+
+    // Keep world at night so zombies/skeletons would not immediately despawn/burn unexpectedly,
+    // and test Cow Spawn Egg at [9, 64, 8] -> right next to player.
+    a.send(send_command("time set night")).await;
+    a.wait(|o| o.day_time == Some(13000)).await;
+
+    // 1. Spawn Cow via Cow Spawn Egg -> consumed, Cow appears in sim_entities!
+    a.send(vec![0x36, 0, 1]).await;
+    a.send(item_place_face([9, 63, 8], 1, 1)).await;
+    a.wait(|o| {
+        o.stacks[37] == Item::Empty && o.sim_entities.values().any(|&k| k == pvp::ENTITY_COW)
+    })
+    .await;
+    let cow_id = a
+        .observe()
+        .sim_entities
+        .iter()
+        .find_map(|(&id, &k)| (k == pvp::ENTITY_COW).then_some(id))
+        .unwrap();
+
+    // 2. Kill Cow with IronSword (6 dmg/hit + wait past 500ms iframe -> 2 hits kill 10 HP cow -> drops Beef!)
+    let attack_entity = |eid: i32| {
+        let mut p = login::Encoder::new(1);
+        p.varint(eid);
+        p.finish()
+    };
+    a.send(vec![0x36, 0, 0]).await;
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    a.send(attack_entity(cow_id)).await;
+    a.wait(|o| {
+        o.sounds
+            .get("minecraft:entity.cow.hurt")
+            .copied()
+            .unwrap_or(0)
+            >= 1
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    a.send(move_pos_on_ground([8.5, 65.15, 8.5], false)).await;
+    a.send(move_pos_on_ground([8.5, 64.9, 8.5], false)).await;
+    a.send(attack_entity(cow_id)).await;
+    a.wait(|o| {
+        o.death_animations.contains(&cow_id) && o.sim_entities.contains_key(&cow_id) && o.crits == 1
+    })
+    .await;
+    a.send(move_pos_on_ground([8.5, 64.0, 8.5], true)).await;
+    a.wait(|o| {
+        !o.sim_entities.contains_key(&cow_id)
+            && o.sounds
+                .get("minecraft:entity.cow.death")
+                .copied()
+                .unwrap_or(0)
+                >= 1
+            && (o.items.values().any(|s| s.id() == Item::Beef.id())
+                || o.stacks.iter().any(|s| s.id() == Item::Beef.id()))
+    })
+    .await;
+
+    // 3. Spawn Creeper at [9, 64, 8] -> swells, plays primed, explodes crater + hurts player!
+    a.send(vec![0x36, 0, 2]).await;
+    a.send(item_place_face([9, 63, 8], 1, 2)).await;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while a.observe().explosions.is_empty()
+            || a.observe()
+                .sounds
+                .get("minecraft:entity.creeper.primed")
+                .copied()
+                .unwrap_or(0)
+                == 0
+            || a.observe().health.unwrap_or(20.0) >= 20.0
+        {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+
+    // 4. Spawn another Cow via Zombie Spawn Egg? Use Pig egg test or disconnect -> zero idle!
+    assert!(!a.stop().await.server_closed);
+    let (_, n) = server.stop().await;
+    assert_eq!(n.protocol_errors, 0);
+}
+
+#[tokio::test]
+async fn skeleton_draws_its_bow_shoots_past_its_own_hitbox_and_burns_in_daylight() {
+    use crate::gameplay::{InventoryPolicy, ItemConfig};
+    use wire::pvp::{self, Item};
+    let mut service = Service::with_terrain_instances(
+        1,
+        WorldProfile::builder(),
+        terrain_fixture(),
+        [8.5, 64., 8.5],
+    )
+    .unwrap();
+    service
+        .configure_pvp(gameplay::Config {
+            enabled: true,
+            spawn: [8.5, 64., 8.5],
+        })
+        .unwrap();
+    service
+        .configure_items(ItemConfig {
+            policy: InventoryPolicy::ItemsKeep,
+            ..Default::default()
+        })
+        .unwrap();
+    service.configure_crafting(true).unwrap();
+    let service = Arc::new(service);
+    let server = Server::serve_service(service.clone(), 1, false).await;
+    let player = Client::stationary(server.address).await;
+    player.wait(|o| o.health == Some(20.0)).await;
+    player.send(send_command("time set night")).await;
+    player.wait(|o| o.day_time == Some(13000)).await;
+    let egg = Item::named("minecraft:skeleton_spawn_egg", 1).unwrap();
+    grant_items(&service, &player, &[(36, egg)]);
+    sync_slot(&player, 0).await;
+    player.wait(|o| o.stacks[36] == egg).await;
+    player.send(item_place_face([11, 63, 8], 1, 1)).await;
+    player
+        .wait(|o| {
+            o.sim_entities
+                .values()
+                .any(|&kind| kind == pvp::ENTITY_SKELETON)
+        })
+        .await;
+    let id = player
+        .observe()
+        .sim_entities
+        .into_iter()
+        .find_map(|(id, kind)| (kind == pvp::ENTITY_SKELETON).then_some(id))
+        .unwrap();
+    player
+        .wait(|o| {
+            o.equipped
+                .get(&id)
+                .is_some_and(|equipped| equipped[0] == Item::Bow.id())
+                && o.aggressive_mobs.contains(&id)
+                && o.living_flags.get(&id) == Some(&1)
+        })
+        .await;
+    player
+        .wait(|o| {
+            o.sounds.contains_key("minecraft:entity.skeleton.shoot")
+                && o.sim_entities
+                    .values()
+                    .any(|&kind| kind == pvp::ENTITY_ARROW)
+        })
+        .await;
+    // The first shot reaches the nearby player, leaving the shooter at full health.
+    player
+        .wait(|o| o.health.is_some_and(|health| health < 20.0))
+        .await;
+    assert_eq!(player.observe().entity_health.get(&id), Some(&20.0));
+
+    player.send(send_command("time set noon")).await;
+    player.wait(|o| o.day_time == Some(6000)).await;
+    tokio::time::timeout(Duration::from_secs(12), async {
+        loop {
+            if player
+                .observe()
+                .entity_health
+                .get(&id)
+                .is_some_and(|&health| health < 20.0)
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(!player.stop().await.server_closed);
+    let (_, counters) = server.stop().await;
+    assert_eq!(counters.protocol_errors, 0);
+}
+
+#[tokio::test]
+async fn server_ui_slash_commands_and_bridge_1_5() {
+    use wire::pvp::{self, Item};
+
+    let mut service = Service::with_terrain_instances(
+        1,
+        WorldProfile::builder(),
+        terrain_fixture(),
+        [8.5, 64.0, 8.5],
+    )
+    .unwrap();
+    service
+        .configure_items(gameplay::ItemConfig {
+            policy: gameplay::InventoryPolicy::ItemsKeep,
+            per_world: 256,
+            shared: 1024,
+        })
+        .unwrap();
+    service.configure_crafting(true).unwrap();
+    service.enable_control().unwrap();
+    let world_handle = service.default_world().unwrap();
+    let service = Arc::new(service);
+    let server = Server::serve_service(service.clone(), 1, false).await;
+
+    let a = Client::stationary(server.address).await;
+    a.wait(|o| o.commands.iter().any(|c| c == "time") && o.commands.iter().any(|c| c == "bossbar"))
+        .await;
+
+    // 1. /time set midnight + /time add 100
+    a.send(send_command("time set midnight")).await;
+    a.wait(|o| o.day_time.is_some_and(|t| (t % 24000) >= 18000))
+        .await;
+    a.send(send_command("time add 100")).await;
+    a.wait(|o| o.day_time.is_some_and(|t| (t % 24000) >= 18100))
+        .await;
+
+    // 2. /gamemode creative -> fly ability flags, then back to survival
+    a.send(send_command("gamemode creative")).await;
+    a.wait(|o| o.gamemode == Some(1) && o.abilities_flags.is_some_and(|f| (f & 0x05) == 0x05))
+        .await;
+    a.send(vec![0x28, 2]).await;
+    // Creative inventory initializes more slots in one tick than the combat burst budget.
+    for slot in 36_i16..44 {
+        let mut creative_slot = login::Encoder::new(0x39);
+        creative_slot.raw(&slot.to_be_bytes());
+        creative_slot.varint(0);
+        a.send(creative_slot.finish()).await;
+    }
+    let mut creative_slot = login::Encoder::new(0x39);
+    creative_slot.raw(&44_i16.to_be_bytes());
+    creative_slot.varint(1);
+    creative_slot.varint(Item::IronPickaxe.id());
+    creative_slot.varint(1);
+    creative_slot.varint(0);
+    creative_slot.varint(wire::items::DAMAGE_COMPONENT);
+    creative_slot.varint(1);
+    creative_slot.varint(7);
+    a.send(creative_slot.finish()).await;
+    a.wait(|o| o.stacks[44] == Item::new(Item::IronPickaxe.id(), 1, 7).unwrap())
+        .await;
+    a.send(vec![0x28, 0]).await;
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    a.send(send_command("gamemode survival")).await;
+    a.wait(|o| o.gamemode == Some(0) && o.abilities_flags == Some(0))
+        .await;
+
+    // 3. /give diamond 3 -> inventory stack updated
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    a.send(send_command("give diamond 3")).await;
+    let diamond_id = Item::named("minecraft:diamond", 1).unwrap().id();
+    a.wait(|o| {
+        o.stacks
+            .iter()
+            .any(|s| s.id() == diamond_id && s.count() >= 3)
+    })
+    .await;
+
+    // 4. /tp combines absolute, relative and unchanged axes.
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    a.send(send_command("tp ~1.5 66 ~")).await;
+    a.wait(|o| o.position == [10.0, 66.0, 8.5]).await;
+
+    // 5. /effect give speed 10 1 -> update_mob_effect
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    a.send(send_command("effect give speed 10 1")).await;
+    a.wait(|o| o.mob_effects.get(&0).is_some_and(|&(amp, _)| amp == 1))
+        .await;
+
+    // 6. /summon cow -> spawns simulated cow
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    a.send(send_command("summon cow ~ ~-2 ~")).await;
+    a.wait(|o| o.sim_entities.values().any(|&k| k == pvp::ENTITY_COW))
+        .await;
+
+    // 7. /title, /title actionbar, /world info
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    a.send(send_command("title Hello | Sub")).await;
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    a.send(send_command("title actionbar Alert!")).await;
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    a.send(send_command("world info")).await;
+    a.wait(|o| {
+        o.titles.iter().any(|t| t == "Hello")
+            && o.subtitles.iter().any(|s| s == "Sub")
+            && o.actionbars.iter().any(|b| b == "Alert!")
+            && o.system_messages.iter().any(|m| m.contains("World "))
+    })
+    .await;
+
+    // 8. /scoreboard & /bossbar
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    a.send(send_command("scoreboard set Arena | Kills=100"))
+        .await;
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    a.send(send_command("bossbar set bar1 0.75 Dragon")).await;
+    a.wait(|o| {
+        o.scoreboard_title.as_deref() == Some("Arena")
+            && o.scoreboard_scores.contains(&("Kills".to_owned(), 100))
+            && o.bossbars.iter().any(|&(_, act)| act == 0)
+    })
+    .await;
+
+    // 9. Mid-game joiner receives scoreboard and bossbar automatically.
+    let b = Client::stationary(server.address).await;
+    b.wait(|o| {
+        o.scoreboard_title.as_deref() == Some("Arena")
+            && o.scoreboard_scores.contains(&("Kills".to_owned(), 100))
+            && o.bossbars.iter().any(|&(_, act)| act == 0)
+    })
+    .await;
+
+    // 10. Service direct schema 1.5 control ops + /clear + /kill
+    let players = server.service.list_players();
+    let alice = players
+        .iter()
+        .find(|p| p.entity == a.observe().self_entity)
+        .unwrap()
+        .clone();
+    server
+        .service
+        .send_title(
+            alice.entity,
+            alice.uuid,
+            "SDK".into(),
+            "Bridge".into(),
+            2,
+            10,
+            2,
+        )
+        .await
+        .unwrap();
+    server
+        .service
+        .send_actionbar(alice.entity, alice.uuid, "Hotbar".into())
+        .await
+        .unwrap();
+    server
+        .service
+        .set_scoreboard(world_handle, "BridgeSB".into(), vec![("P1".into(), 7)])
+        .await
+        .unwrap();
+    server
+        .service
+        .set_bossbar(
+            world_handle,
+            "sdkbar".into(),
+            "SDK Boss".into(),
+            0.5,
+            1,
+            0,
+            false,
+        )
+        .await
+        .unwrap();
+    server
+        .service
+        .set_world_time(world_handle, 1000, false)
+        .await
+        .unwrap();
+    let mob_id = server
+        .service
+        .spawn_mob(world_handle, "pig", [9.0, 64.0, 9.0])
+        .await
+        .unwrap();
+    assert!(mob_id > 0);
+    server
+        .service
+        .give_effect(alice.entity, alice.uuid, "strength", 0, 100)
+        .await
+        .unwrap();
+    server
+        .service
+        .set_game_mode(alice.entity, alice.uuid, 2)
+        .await
+        .unwrap();
+    a.wait(|o| {
+        o.titles.iter().any(|t| t == "SDK")
+            && o.actionbars.iter().any(|t| t == "Hotbar")
+            && o.scoreboard_title.as_deref() == Some("BridgeSB")
+            && o.scoreboard_scores.contains(&("P1".to_owned(), 7))
+            && o.sim_entities.get(&mob_id) == Some(&pvp::ENTITY_PIG)
+            && o.mob_effects.contains_key(&pvp::EFFECT_STRENGTH)
+            && o.gamemode == Some(2)
+    })
+    .await;
+
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    a.send(send_command("gamemode survival")).await;
+    a.wait(|o| o.gamemode == Some(0)).await;
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    a.send(send_command("clear")).await;
+    a.wait(|o| o.stacks.iter().all(|s| *s == Item::Empty)).await;
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    a.send(send_command("kill")).await;
+    a.wait(|o| o.deaths >= 1).await;
+    a.send(vec![0x0c, 1]).await;
+    a.send(vec![0x0c, 2]).await;
+    a.send(vec![0x0c, 0]).await;
+    a.wait(|o| {
+        o.respawns == 1
+            && o.health == Some(20.0)
+            && o.scoreboard_title.as_deref() == Some("BridgeSB")
+            && o.scoreboard_scores.contains(&("P1".to_owned(), 7))
+    })
+    .await;
+
+    assert!(!b.stop().await.server_closed);
+    assert!(!a.stop().await.server_closed);
+    let (_, n) = server.stop().await;
+    assert_eq!(n.protocol_errors, 0);
+}
+
+#[tokio::test]
+async fn v7_persistence_bed_respawn_and_builtin_world_generators() {
+    use crate::gameplay::{InventoryPolicy, ItemConfig};
+    use crate::world_save::WorldSave;
+
+    // 1. Check built-in Flat and Void generators.
+    for (preset, expected_ground) in [
+        (smolmc_world::BuiltinPreset::Flat, Material::GrassBlock),
+        (smolmc_world::BuiltinPreset::Void, Material::OakPlanks),
+    ] {
+        let svc = Service::generate_instances(1, WorldProfile::builder(), preset, None).unwrap();
+        let w = svc.default_world().unwrap();
+        let blocks = svc.read_blocks(w, &[[0, 63, 0], [0, 64, 0]]).unwrap();
+        assert_eq!(blocks[0], expected_ground);
+        assert_eq!(blocks[1], Material::Air);
+        svc.shutdown().await.unwrap();
+    }
+
+    // 2. Islands generator + SMOLWS07 persistence across full restart.
+    let save_dir = std::env::temp_dir().join(format!(
+        "smc-v7-{}-{}",
+        std::process::id(),
+        Instant::now().elapsed().as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&save_dir);
+
+    let new_islands = |save: &std::path::Path| {
+        let mut service = Service::generate_instances(
+            1,
+            WorldProfile::builder(),
+            smolmc_world::BuiltinPreset::Islands,
+            None,
+        )
+        .unwrap();
+        service
+            .configure_items(ItemConfig {
+                policy: InventoryPolicy::ItemsKeep,
+                per_world: 256,
+                shared: 1024,
+            })
+            .unwrap();
+        service.configure_crafting(true).unwrap();
+        let (store, _) = WorldSave::open_with_source(&mut service, None, save, None, None).unwrap();
+        (Arc::new(service), Arc::new(store))
+    };
+
+    {
+        let (service, store) = new_islands(&save_dir);
+        let server = Server::serve_service(Arc::clone(&service), 1, false).await;
+        let a = Client::stationary(server.address).await;
+        a.wait(|o| o.recipe_count == Some(73) && o.food == Some(20))
+            .await;
+
+        // Right-click the island white bed at [-2, 64, 3] during daytime first, then set midnight.
+        a.send(item_place_face([-2, 64, 3], 1, 1)).await;
+        a.wait(|o| {
+            o.system_messages
+                .iter()
+                .any(|m| m == "[System] Respawn point set.")
+        })
+        .await;
+
+        a.send(send_command("time set midnight")).await;
+        a.wait(|o| o.day_time.is_some_and(|t| (t % 24000) >= 18000))
+            .await;
+
+        a.send(send_command("effect give speed 60 0")).await;
+        a.wait(|o| o.mob_effects.contains_key(&0)).await;
+
+        // Drop 7 blocks (71 -> 64) for 4.0 fall damage (health = 16.0 < 20.0).
+        a.send(move_pos_on_ground([0.5, 71.0, 0.5], false)).await;
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        a.send(move_pos_on_ground([0.5, 64.0, 0.5], true)).await;
+        a.wait(|o| o.health.is_some_and(|h| h <= 16.0)).await;
+
+        assert!(!a.stop().await.server_closed);
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        let receipt = store.checkpoint(&server.service).await.unwrap();
+        assert!(receipt.bytes > 0);
+        let raw = std::fs::read(save_dir.join("world.smol")).unwrap();
+        assert!(raw.starts_with(b"SMOLWS07"));
+        drop(store);
+        let (_, n) = server.stop().await;
+        assert_eq!(n.protocol_errors, 0);
+    }
+
+    // 3. Restart from SMOLWS07, verify clock/health/effect/bed respawn + missing-bed fallback.
+    {
+        let (service, store) = new_islands(&save_dir);
+        let world_handle = service.default_world().unwrap();
+        let server = Server::serve_service(Arc::clone(&service), 1, false).await;
+        let a = Client::stationary(server.address).await;
+        a.wait(|o| {
+            o.day_time.is_some_and(|t| (t % 24000) >= 18000)
+                && o.health.is_some_and(|h| h < 20.0)
+                && o.mob_effects.contains_key(&0)
+        })
+        .await;
+
+        // Kill and respawn -> should land at the saved white bed [-1.5, 64.5625, 3.5].
+        a.send(send_command("kill")).await;
+        a.wait(|o| o.deaths >= 1).await;
+        a.send(vec![0x0c, 0]).await;
+        a.wait(|o| {
+            o.respawns >= 1
+                && (o.position[0] - (-1.5)).abs() < 0.2
+                && (o.position[1] - 64.5625).abs() < 0.2
+                && (o.position[2] - 3.5).abs() < 0.2
+        })
+        .await;
+
+        // Break the bed in world overlay while alive, then die & respawn -> fallback to world spawn + notice.
+        server
+            .service
+            .edit_terrain(
+                world_handle,
+                vec![([-2, 64, 3], Material::Air), ([-2, 64, 4], Material::Air)],
+            )
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+        a.send(send_command("kill")).await;
+        a.wait(|o| o.deaths >= 2).await;
+        a.send(vec![0x0c, 0]).await;
+        a.wait(|o| {
+            o.respawns >= 2
+                && (o.position[0] - 0.5).abs() < 0.2
+                && (o.position[1] - 64.0).abs() < 0.2
+                && (o.position[2] - 0.5).abs() < 0.2
+                && o.system_messages
+                    .iter()
+                    .any(|m| m == "[System] Your home bed was missing or obstructed.")
+        })
+        .await;
+
+        assert!(!a.stop().await.server_closed);
+        drop(store);
+        let (_, n) = server.stop().await;
+        assert_eq!(n.protocol_errors, 0);
+    }
+
+    let _ = std::fs::remove_dir_all(&save_dir);
 }

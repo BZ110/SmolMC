@@ -4,10 +4,12 @@
 //! below remain read-only and shared. No world simulation, Java bridge or survival.
 mod block;
 pub mod collision;
+pub mod generator;
 pub mod lighting;
 mod nbt;
 pub mod terrain;
 pub use block::{Material, STATES, SlabHalf, SlabKind, StateInfo};
+pub use generator::{BuiltinPreset, generate_world};
 mod instance;
 mod overlay;
 mod profile;

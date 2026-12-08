@@ -11,8 +11,10 @@ use smolmc_world::{
     ChunkPos, Dimension, MIN_Y, Material, SPAWN, SURFACE, TemplateId, TemplateSignature,
     WorldError, WorldHandle, WorldId, WorldManager,
 };
+pub mod commands;
 pub mod control;
 mod crafting;
+pub mod effects;
 mod furnace;
 #[cfg(all(test, unix))]
 extern crate self as smolmc_sessions;
@@ -28,10 +30,13 @@ mod perf;
 mod player;
 mod replication;
 mod storage;
+// Opt-in vanilla behavioral parity suite; see docs/vanilla-likeness/README.md.
+#[cfg(all(test, unix, feature = "vanilla-likeness"))]
+mod vanilla_likeness;
 #[cfg(unix)]
 pub mod world_save;
 mod worlds;
-pub use smolmc_world::WorldProfile;
+pub use smolmc_world::{BuiltinPreset, WorldProfile};
 use std::{
     collections::HashSet,
     io,
@@ -232,6 +237,16 @@ impl RegistrySet {
         let mut arrow_damage_id = None;
         let mut explosion_damage_id = None;
         let mut starve_damage_id = None;
+        let mut drown_damage_id = None;
+        let mut in_fire_id = None;
+        let mut on_fire_id = None;
+        let mut lava_damage_id = None;
+        let mut magic_damage_id = None;
+        let mut wither_damage_id = None;
+        let mut mob_attack_id = None;
+        let mut thrown_damage_id = None;
+        let mut timeline_ids: std::collections::HashMap<String, i32> =
+            std::collections::HashMap::new();
         for registry in entries {
             let name = registry["registry"]
                 .as_str()
@@ -274,12 +289,25 @@ impl RegistrySet {
                 arrow_damage_id = find_id("minecraft:arrow");
                 explosion_damage_id = find_id("minecraft:explosion");
                 starve_damage_id = find_id("minecraft:starve");
+                drown_damage_id = find_id("minecraft:drown");
+                in_fire_id = find_id("minecraft:in_fire");
+                on_fire_id = find_id("minecraft:on_fire");
+                lava_damage_id = find_id("minecraft:lava");
+                magic_damage_id = find_id("minecraft:magic");
+                wither_damage_id = find_id("minecraft:wither");
+                mob_attack_id = find_id("minecraft:mob_attack");
+                thrown_damage_id = find_id("minecraft:thrown");
             }
             if name == "minecraft:world_clock" {
                 clock_id = names
                     .iter()
                     .position(|name| name == "minecraft:overworld")
                     .map(|i| i as i32);
+            }
+            if name == "minecraft:timeline" {
+                for (idx, entry_name) in names.iter().enumerate() {
+                    timeline_ids.insert(entry_name.clone(), idx as i32);
+                }
             }
             packets.push(Arc::<[u8]>::from(login::registry_data(name, &names)));
         }
@@ -306,7 +334,45 @@ impl RegistrySet {
                 .collect::<io::Result<Vec<_>>>()?;
             tag_registries.push((registry, tags));
         }
-        let tags = Arc::<[u8]>::from(login::empty_named_tags(&tag_registries));
+        let block_members: std::collections::HashMap<String, Vec<i32>> =
+            serde_json::from_str(include_str!("../data/mining_tags.json"))
+                .map_err(|_| invalid("mining tag metadata"))?;
+        let mut fluid_members = std::collections::HashMap::new();
+        fluid_members.insert("minecraft:water".to_owned(), vec![1, 2]);
+        fluid_members.insert("minecraft:lava".to_owned(), vec![3, 4]);
+        fluid_members.insert("minecraft:entity_floatable".to_owned(), vec![1, 2]);
+        let mut timeline_members = std::collections::HashMap::new();
+        let tl_ids = |keys: &[&str]| -> Vec<i32> {
+            keys.iter()
+                .filter_map(|k| timeline_ids.get(*k).copied())
+                .collect()
+        };
+        timeline_members.insert(
+            "minecraft:universal".to_owned(),
+            tl_ids(&["minecraft:villager_schedule"]),
+        );
+        timeline_members.insert(
+            "minecraft:in_overworld".to_owned(),
+            tl_ids(&[
+                "minecraft:day",
+                "minecraft:early_game",
+                "minecraft:moon",
+                "minecraft:villager_schedule",
+            ]),
+        );
+        timeline_members.insert(
+            "minecraft:in_nether".to_owned(),
+            tl_ids(&["minecraft:villager_schedule"]),
+        );
+        timeline_members.insert(
+            "minecraft:in_end".to_owned(),
+            tl_ids(&["minecraft:villager_schedule"]),
+        );
+        let mut by_registry = std::collections::HashMap::new();
+        by_registry.insert("minecraft:block".to_owned(), block_members);
+        by_registry.insert("minecraft:fluid".to_owned(), fluid_members);
+        by_registry.insert("minecraft:timeline".to_owned(), timeline_members);
+        let tags = Arc::<[u8]>::from(login::named_tags_by_registry(&tag_registries, &by_registry));
         let encoded_bytes = packets.iter().map(|packet| packet.len()).sum::<usize>() + tags.len();
         let player_damage_id =
             player_damage_id.ok_or_else(|| invalid("player attack damage type missing"))?;
@@ -316,6 +382,14 @@ impl RegistrySet {
             arrow: arrow_damage_id.unwrap_or(player_damage_id),
             explosion: explosion_damage_id.unwrap_or(player_damage_id),
             starve: starve_damage_id.unwrap_or(player_damage_id),
+            drown: drown_damage_id.unwrap_or(player_damage_id),
+            in_fire: in_fire_id.unwrap_or(player_damage_id),
+            on_fire: on_fire_id.unwrap_or(player_damage_id),
+            lava: lava_damage_id.unwrap_or(player_damage_id),
+            magic: magic_damage_id.unwrap_or(player_damage_id),
+            wither: wither_damage_id.unwrap_or(player_damage_id),
+            mob_attack: mob_attack_id.unwrap_or(player_damage_id),
+            thrown: thrown_damage_id.unwrap_or(player_damage_id),
         };
         Ok(Self {
             packets,
@@ -329,6 +403,8 @@ impl RegistrySet {
         })
     }
 }
+
+pub(crate) type SharedWorldClock = Arc<Mutex<(i64, bool, bool)>>;
 
 pub struct Service {
     auth: Auth,
@@ -352,6 +428,7 @@ pub struct Service {
     persistent_furnaces: Option<WorldHandle>,
     crafting: bool,
     gameplay_epoch: Instant,
+    world_clock: SharedWorldClock,
 }
 
 impl Service {
@@ -367,33 +444,7 @@ impl Service {
         spawn: [f64; 3],
     ) -> io::Result<Self> {
         let metrics = Arc::new(Metrics::default());
-        let mut registries = RegistrySet::load()?;
-        if imported.is_some() {
-            let rows: serde_json::Value =
-                serde_json::from_str(include_str!("../data/tag_names.json"))
-                    .map_err(|_| invalid("tag inventory"))?;
-            let registries_names = rows
-                .as_array()
-                .ok_or_else(|| invalid("tag inventory"))?
-                .iter()
-                .map(|row| {
-                    (
-                        row["registry"].as_str().unwrap().to_owned(),
-                        row["tags"]
-                            .as_array()
-                            .unwrap()
-                            .iter()
-                            .map(|n| n.as_str().unwrap().to_owned())
-                            .collect(),
-                    )
-                })
-                .collect::<Vec<_>>();
-            let members = serde_json::from_str(include_str!("../data/mining_tags.json"))
-                .map_err(|_| invalid("mining tag metadata"))?;
-            registries.encoded_bytes -= registries.tags.len();
-            registries.tags = Arc::from(login::named_tags(&registries_names, &members));
-            registries.encoded_bytes += registries.tags.len();
-        }
+        let registries = RegistrySet::load()?;
         let stone = imported
             .is_none()
             .then(|| StoneChunk::new(registries.biome_id));
@@ -458,6 +509,7 @@ impl Service {
             persistent_furnaces: None,
             crafting: false,
             gameplay_epoch: Instant::now(),
+            world_clock: Arc::new(Mutex::new((6000, false, false))),
         })
     }
     pub fn biome_names() -> io::Result<std::collections::HashMap<String, i32>> {
@@ -506,6 +558,19 @@ impl Service {
             })
             .ok_or_else(|| invalid("no safe imported spawn"))?;
         Self::with_terrain_instances(count, profile, base, spawn)
+    }
+    pub fn generate_instances(
+        count: usize,
+        profile: smolmc_world::WorldProfile,
+        preset: smolmc_world::BuiltinPreset,
+        spawn: Option<[f64; 3]>,
+    ) -> io::Result<Self> {
+        let biomes = Self::biome_names()?;
+        let biome_id = *biomes
+            .get("minecraft:plains")
+            .ok_or_else(|| invalid("plains biome missing"))?;
+        let (base, default_spawn) = smolmc_world::generate_world(preset, biome_id)?;
+        Self::with_terrain_instances(count, profile, base, spawn.unwrap_or(default_spawn))
     }
     pub fn with_terrain_instances(
         count: usize,
@@ -791,6 +856,203 @@ impl Service {
     }
     pub fn invoke_command(&self, command: &str) -> Result<(), control::ControlError> {
         self.worlds.invoke_command(None, command)
+    }
+    async fn hub(&self) -> &replication::Hub {
+        self.replication
+            .get_or_init(|| async {
+                replication::Hub::start_with_clock(
+                    Arc::clone(&self.metrics),
+                    self.seed,
+                    Arc::clone(&self.world_clock),
+                )
+            })
+            .await
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub async fn send_title(
+        &self,
+        entity: i32,
+        uuid: [u8; 16],
+        title: String,
+        subtitle: String,
+        fade_in: i32,
+        stay: i32,
+        fade_out: i32,
+    ) -> Result<(), control::ControlError> {
+        if title.len() > 256 || subtitle.len() > 256 {
+            return Err(control::ControlError::InvalidRequest);
+        }
+        let (_, world_id) = self.worlds.validate_player(entity, uuid)?;
+        self.hub()
+            .await
+            .control_player(
+                entity,
+                world_id,
+                replication::PlayerOp::SendTitle {
+                    title,
+                    subtitle,
+                    fade_in,
+                    stay,
+                    fade_out,
+                },
+            )
+            .map_err(|_| control::ControlError::Backpressure)
+    }
+    pub async fn send_actionbar(
+        &self,
+        entity: i32,
+        uuid: [u8; 16],
+        text: String,
+    ) -> Result<(), control::ControlError> {
+        if text.len() > 256 {
+            return Err(control::ControlError::InvalidRequest);
+        }
+        let (_, world_id) = self.worlds.validate_player(entity, uuid)?;
+        self.hub()
+            .await
+            .control_player(entity, world_id, replication::PlayerOp::SendActionBar(text))
+            .map_err(|_| control::ControlError::Backpressure)
+    }
+    pub async fn set_scoreboard(
+        &self,
+        world: WorldHandle,
+        title: String,
+        lines: Vec<(String, i32)>,
+    ) -> Result<(), control::ControlError> {
+        if title.len() > 64 || lines.len() > 15 {
+            return Err(control::ControlError::InvalidRequest);
+        }
+        let world_id = self.worlds.validate_world(world)?;
+        self.hub()
+            .await
+            .control_world(
+                world_id,
+                replication::WorldOp::SetScoreboard { title, lines },
+            )
+            .map_err(|_| control::ControlError::Backpressure)
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub async fn set_bossbar(
+        &self,
+        world: WorldHandle,
+        key: String,
+        title: String,
+        progress: f32,
+        color: i32,
+        overlay: i32,
+        remove: bool,
+    ) -> Result<(), control::ControlError> {
+        if key.is_empty() || key.len() > 32 || title.len() > 128 || !progress.is_finite() {
+            return Err(control::ControlError::InvalidRequest);
+        }
+        let world_id = self.worlds.validate_world(world)?;
+        self.hub()
+            .await
+            .control_world(
+                world_id,
+                replication::WorldOp::SetBossBar {
+                    key,
+                    title,
+                    progress,
+                    color,
+                    overlay,
+                    remove,
+                },
+            )
+            .map_err(|_| control::ControlError::Backpressure)
+    }
+    pub async fn set_world_time(
+        &self,
+        world: WorldHandle,
+        ticks: i64,
+        paused: bool,
+    ) -> Result<(), control::ControlError> {
+        if ticks < 0 {
+            return Err(control::ControlError::InvalidRequest);
+        }
+        let world_id = self.worlds.validate_world(world)?;
+        self.hub()
+            .await
+            .control_world(
+                world_id,
+                replication::WorldOp::SetTimeFull {
+                    clock_id: self.registries.clock_id,
+                    ticks: Some(ticks),
+                    add: None,
+                    paused: Some(paused),
+                },
+            )
+            .map_err(|_| control::ControlError::Backpressure)
+    }
+    pub async fn spawn_mob(
+        &self,
+        world: WorldHandle,
+        kind: &str,
+        pos: [f64; 3],
+    ) -> Result<i32, control::ControlError> {
+        let Some(mob_kind) = replication::mobs::MobKind::from_name(kind) else {
+            return Err(control::ControlError::InvalidRequest);
+        };
+        if !pos.iter().all(|v| v.is_finite() && v.abs() <= 99_950.0) {
+            return Err(control::ControlError::InvalidRequest);
+        }
+        let world_id = self.worlds.validate_world(world)?;
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        self.hub()
+            .await
+            .control_world(
+                world_id,
+                replication::WorldOp::SpawnMob {
+                    kind: mob_kind,
+                    pos,
+                    reply: Some(tx),
+                },
+            )
+            .map_err(|_| control::ControlError::Backpressure)?;
+        Ok(rx.await.unwrap_or(0))
+    }
+    pub async fn give_effect(
+        &self,
+        entity: i32,
+        uuid: [u8; 16],
+        effect: &str,
+        amplifier: u8,
+        duration_ticks: i32,
+    ) -> Result<(), control::ControlError> {
+        let Some(kind) = effects::EffectKind::from_name(effect) else {
+            return Err(control::ControlError::InvalidRequest);
+        };
+        if duration_ticks <= 0 {
+            return Err(control::ControlError::InvalidRequest);
+        }
+        let (_, world_id) = self.worlds.validate_player(entity, uuid)?;
+        self.hub()
+            .await
+            .control_player(
+                entity,
+                world_id,
+                replication::PlayerOp::GiveEffect {
+                    kind,
+                    amplifier: amplifier.min(10),
+                    duration_ticks,
+                },
+            )
+            .map_err(|_| control::ControlError::Backpressure)
+    }
+    pub async fn set_game_mode(
+        &self,
+        entity: i32,
+        uuid: [u8; 16],
+        mode: u8,
+    ) -> Result<(), control::ControlError> {
+        if mode > 2 {
+            return Err(control::ControlError::InvalidRequest);
+        }
+        let (_, world_id) = self.worlds.validate_player(entity, uuid)?;
+        self.hub()
+            .await
+            .control_player(entity, world_id, replication::PlayerOp::SetGameMode(mode))
+            .map_err(|_| control::ControlError::Backpressure)
     }
     /// Optional startup arena profile; no world/player timer is constructed.
     pub fn configure_pvp(&self, config: gameplay::Config) -> io::Result<()> {
@@ -1211,19 +1473,14 @@ impl Service {
         if let Some(commands) = membership.commands.as_mut() {
             commands.borrow_and_update();
             let mut names = self.worlds.command_names(membership.handle, profile.uuid);
-            if self.crafting && !names.iter().any(|n| n == "time") {
-                names.push("time".to_owned());
-                names.sort_unstable();
+            if self.crafting {
+                append_builtin_commands(&mut names);
             }
             deadline(5, connection.outbound.send(&play::commands(&names))).await?;
         } else if self.crafting {
-            deadline(
-                5,
-                connection
-                    .outbound
-                    .send(&play::commands(&["time".to_owned()])),
-            )
-            .await?;
+            let mut names = Vec::new();
+            append_builtin_commands(&mut names);
+            deadline(5, connection.outbound.send(&play::commands(&names))).await?;
         }
         let mut terrain = membership.terrain.borrow_and_update().clone();
         if self.imported.is_some() {
@@ -1289,12 +1546,35 @@ impl Service {
             deadline(5, connection.outbound.send(&packet)).await?;
         }
         if let Some(game) = &game {
-            let (packet, attributes, health_pkt) = {
+            let (packet, attributes, health_pkt, effect_pkts) = {
                 let g = game.lock().unwrap();
+                let mut effect_pkts = Vec::new();
+                if !g.effects.entries.is_empty() {
+                    let now = Instant::now();
+                    for entry in &g.effects.entries {
+                        let rem = entry.expires_at.saturating_duration_since(now);
+                        let ticks = rem.as_millis().div_ceil(50).clamp(1, 72_000) as i32;
+                        effect_pkts.push(wire::ui::update_mob_effect(
+                            entity,
+                            entry.kind.id(),
+                            i32::from(entry.amplifier),
+                            ticks,
+                            0x06,
+                        ));
+                    }
+                    if (g.effects.speed_attribute() - 0.1).abs() > 1.0e-9 {
+                        effect_pkts.push(g.speed_packet(entity));
+                    }
+                    if g.effects.absorption > 0.0 {
+                        effect_pkts
+                            .push(wire::pvp::player_absorption(entity, g.effects.absorption));
+                    }
+                }
                 (
                     g.inventory_packet(),
                     g.inventory.attributes(entity),
                     g.health_packet(),
+                    effect_pkts,
                 )
             };
             if self.crafting {
@@ -1304,11 +1584,11 @@ impl Service {
             deadline(5, connection.outbound.send(&packet)).await?;
             deadline(5, connection.outbound.send(&attributes)).await?;
             deadline(5, connection.outbound.send(&health_pkt)).await?;
+            for epkt in &effect_pkts {
+                deadline(5, connection.outbound.send(epkt)).await?;
+            }
         }
-        let hub = self
-            .replication
-            .get_or_init(|| async { replication::Hub::start(Arc::clone(&self.metrics)) })
-            .await;
+        let hub = self.hub().await;
         let (mut inbox, mut replica_lease) = {
             let (lease, inbox) = hub
                 .join_game(
@@ -1348,6 +1628,7 @@ impl Service {
             }
             // Same-dimension switch: drain old batch/teleport ACKs, leave the old
             // directory, remove old entities/Tab entries and chunks, then re-subscribe.
+            let previous_world = membership.handle;
             let target = *membership.target.borrow_and_update();
             if (target != membership.handle || respawning)
                 && (!player.dead || respawning)
@@ -1417,31 +1698,54 @@ impl Service {
                     .checked_add(1)
                     .ok_or_else(|| invalid("teleport IDs exhausted"))?;
                 let mut spawn_point = config.spawn;
+                let mut bed_missing = false;
+                terrain = membership.terrain.borrow_and_update().clone();
+                geometry =
+                    self.imported
+                        .as_ref()
+                        .map(|base| smolmc_world::collision::TerrainSnapshot {
+                            base: Arc::clone(base),
+                            overlay: terrain.clone(),
+                        });
+                let next_mode = if respawning && target == previous_world {
+                    game.as_ref()
+                        .map_or_else(|| self.world_mode(target), |g| g.lock().unwrap().mode)
+                } else {
+                    self.world_mode(target)
+                };
+                if self.crafting {
+                    // The client keeps its scoreboard across a same-dimension rejoin.
+                    deadline(
+                        5,
+                        connection.outbound.send(&replication::ui::clear_sidebar()),
+                    )
+                    .await?;
+                }
                 if respawning {
                     self.metrics.combat_respawns.fetch_add(1, Relaxed);
                     deadline(
                         5,
-                        connection.outbound.send(&wire::pvp::respawn(
-                            self.registries.dimension_id,
-                            self.world_mode(target),
-                        )),
+                        connection
+                            .outbound
+                            .send(&wire::pvp::respawn(self.registries.dimension_id, next_mode)),
                     )
                     .await?;
                     if let Some(game) = &game {
                         let mut g = game.lock().unwrap();
-                        if let Some(bed) = g.respawn_pos
-                            && geometry.as_ref().is_none_or(|t| {
+                        if let Some(bed) = g.respawn_pos {
+                            if geometry.as_ref().is_none_or(|t| {
                                 let bp = [
                                     bed[0].floor() as i32,
                                     bed[1].floor() as i32,
                                     bed[2].floor() as i32,
                                 ];
                                 t.block(bp).is_white_bed()
-                            })
-                        {
-                            spawn_point = bed;
-                        } else {
-                            g.respawn_pos = None;
+                            }) {
+                                spawn_point = bed;
+                            } else {
+                                g.respawn_pos = None;
+                                bed_missing = true;
+                            }
                         }
                         g.reset(now, spawn_point);
                         if let Some(notices) = &g.notices {
@@ -1458,8 +1762,18 @@ impl Service {
                         }
                     }
                 }
-                let next_mode = self.world_mode(target);
                 deadline(5, connection.outbound.send(&play::game_mode(next_mode))).await?;
+                if arena {
+                    deadline(
+                        5,
+                        connection.outbound.send(&wire::ui::player_abilities(
+                            if next_mode == 1 { 0x0d } else { 0 },
+                            0.05,
+                            0.1,
+                        )),
+                    )
+                    .await?;
+                }
                 if let Some(game) = &game {
                     let mut g = game.lock().unwrap();
                     g.mode = next_mode;
@@ -1467,18 +1781,13 @@ impl Service {
                 }
                 corpse_due = None;
                 player.switch_world(now, teleport_id);
+                if arena {
+                    player.flying = false;
+                }
                 player.spawn_at(spawn_point);
                 if let Some(game) = &game {
                     game.lock().unwrap().reposition(now, spawn_point);
                 }
-                terrain = membership.terrain.borrow_and_update().clone();
-                geometry =
-                    self.imported
-                        .as_ref()
-                        .map(|base| smolmc_world::collision::TerrainSnapshot {
-                            base: Arc::clone(base),
-                            overlay: terrain.clone(),
-                        });
                 if let Some(game) = &game {
                     let mut g = game.lock().unwrap();
                     g.terrain = geometry.clone();
@@ -1544,6 +1853,12 @@ impl Service {
                     deadline(5, connection.outbound.send(&contents)).await?;
                     deadline(5, connection.outbound.send(&attributes)).await?;
                     deadline(5, connection.outbound.send(&health_pkt)).await?;
+                }
+                if bed_missing
+                    && let Ok(msg) =
+                        presence::system("[System] Your home bed was missing or obstructed.")
+                {
+                    deadline(5, connection.outbound.send(&msg)).await?;
                 }
                 respawning = false;
             }
@@ -1867,21 +2182,56 @@ impl Service {
                     for event in events {match event {
                         gameplay::Delivery::Batch(_)|gameplay::Delivery::Charged{..}=>return Err(invalid("nested critical batch")),
                         gameplay::Delivery::Items{world,packets,visible}=>{if world==membership.handle.id{deadline(5,peer_view.flush(&mut connection.outbound,&inbox)).await?;for batch in packets.chunks(64){deadline(5,connection.outbound.send_batch(batch)).await?;tokio::task::yield_now().await;}visible_items=visible;}},
-                        gameplay::Delivery::TerrainCommitted{world,packets,at}=>{if world==membership.handle {deadline(5,connection.outbound.send_batch(&packets)).await?;#[cfg(test)]crate::perf::BLOCK_WRITE.record(at.elapsed().as_micros()as u64);}#[cfg(not(test))]let _=at;},
+                        gameplay::Delivery::TerrainCommitted{world,packets,at}=>{if world==membership.handle {for batch in packets.chunks(64){deadline(5,connection.outbound.send_batch(batch)).await?;}#[cfg(test)]crate::perf::BLOCK_WRITE.record(at.elapsed().as_micros()as u64);}#[cfg(not(test))]let _=at;},
                         gameplay::Delivery::Packets{entity:target,packets,at}=>{
                             if let Some(target)=target {
                                 deadline(5,peer_view.flush(&mut connection.outbound,&inbox)).await?;
                                 if !peer_view.contains(target){continue;}
                             }
-                            deadline(5,connection.outbound.send_batch(&packets)).await?;
+                            for batch in packets.chunks(64){deadline(5,connection.outbound.send_batch(batch)).await?;}
                             #[cfg(test)] crate::perf::CRITICAL_WRITE.record(at.elapsed().as_micros() as u64);
                             #[cfg(not(test))] let _=at;
                         },
                         gameplay::Delivery::Died=>{player.dead=true;player.corpse_visible=true;corpse_due=Some(Instant::now()+Duration::from_secs(1));replica_lease.update(player.replica())?;},
                         gameplay::Delivery::Respawn=>respawning=true,
+                        gameplay::Delivery::Teleport(target_pos)=>{
+                            player.position = target_pos;
+                            if let Some(chunk) = ChunkPos::from_position(target_pos[0], target_pos[2]) {
+                                player.view.set_center(chunk);
+                            }
+                            teleport_id = teleport_id
+                                .checked_add(1)
+                                .ok_or_else(|| invalid("teleport IDs exhausted"))?;
+                            player.pending_teleport = Some((teleport_id, Instant::now() + player::ACK_TIMEOUT));
+                            if let Some(game) = &game {
+                                game.lock().unwrap().reset_motion_at(target_pos);
+                            }
+                            deadline(5, connection.outbound.send(&play::position(teleport_id, player.position, player.rotation))).await?;
+                            replica_lease.update(player.replica())?;
+                        },
+                        gameplay::Delivery::GameMode(mode)=>{
+                            player.flying &= mode == 1;
+                            if let Some(g) = &game {
+                                let mut g = g.lock().unwrap();
+                                g.mode = i32::from(mode);
+                                g.survival = self.crafting && mode == 0;
+                                g.schedule_regen(Instant::now());
+                            }
+                            let pkts = [
+                                wire::ui::game_event(3, f32::from(mode)),
+                                wire::ui::player_abilities(if mode == 1 { 0x0d | (u8::from(player.flying) << 1) } else { 0x00 }, 0.05, 0.1),
+                            ];
+                            deadline(5, connection.outbound.send_batch(&pkts)).await?;
+                        },
                         gameplay::Delivery::SprintStopped=>{
-                            player.sprinting=false;
-                            deadline(5,connection.outbound.send(&presence::pose(entity,player.replica().state))).await?;
+                            player.sprinting = false;
+                            let pose = player.replica().state;
+                            let flags = game.as_ref().map_or_else(|| presence::pose_flags(pose), |game| {
+                                let mut game = game.lock().unwrap();
+                                game.pose_flags = presence::pose_flags(pose);
+                                game.shared_flags()
+                            });
+                            deadline(5,connection.outbound.send(&presence::pose_with_flags(entity, pose, flags))).await?;
                             replica_lease.update(player.replica())?;
                         },
                     }}
@@ -1890,9 +2240,8 @@ impl Service {
                 changed=command_change(&mut membership.commands)=>{
                     changed?;
                     let mut names = self.worlds.command_names(membership.handle, profile.uuid);
-                    if self.crafting && !names.iter().any(|n| n == "time") {
-                        names.push("time".to_owned());
-                        names.sort_unstable();
+                    if self.crafting {
+                        append_builtin_commands(&mut names);
                     }
                     deadline(5,connection.outbound.send(&play::commands(&names))).await?;continue;
                 },
@@ -1920,7 +2269,20 @@ impl Service {
                 return Err(invalid("Play packet rate exceeded"));
             }
             self.metrics.play_packets_observed.fetch_add(1, Relaxed);
-            if arena && let Some(action) = wire::pvp::decode(&packet).map_err(malformed)? {
+            if arena
+                && let Some(action) = wire::pvp::decode(&packet).map_err(|error| {
+                    if context.trace {
+                        let mut r = Reader::new(&packet);
+                        eprintln!(
+                            "connection={} rejected_action_packet_id={:?} bytes={} error={error:?}",
+                            context.id,
+                            r.varint().ok(),
+                            packet.len()
+                        );
+                    }
+                    malformed(error)
+                })?
+            {
                 if chests.is_none()
                     && furnaces.is_none()
                     && !self.crafting
@@ -1955,18 +2317,37 @@ impl Service {
             match event {
                 play::Event::Command(command) => {
                     player.admit_chat(now)?;
-                    if self.crafting
-                        && let Some(ticks) = parse_time_command(&command)
-                    {
-                        replica_lease.set_time(self.registries.clock_id, ticks)?;
-                        deadline(
-                            5,
-                            connection.outbound.send(
-                                &presence::system(&format!("[System] Set time to {ticks}"))
-                                    .map_err(malformed)?,
-                            ),
-                        )
-                        .await?;
+                    let reply = if self.crafting {
+                        match commands::parse_builtin(&command, player.position) {
+                            commands::ParseResult::NotBuiltin => None,
+                            commands::ParseResult::Error(msg) => Some(msg),
+                            commands::ParseResult::Action(action, msg) => {
+                                let out = self
+                                    .run_builtin_command(
+                                        action,
+                                        msg,
+                                        entity,
+                                        membership.handle,
+                                        &replica_lease,
+                                    )
+                                    .await
+                                    .unwrap_or_else(|e| e);
+                                Some(out)
+                            }
+                        }
+                    } else {
+                        None
+                    };
+                    if let Some(text) = reply {
+                        if !text.is_empty() {
+                            deadline(
+                                5,
+                                connection
+                                    .outbound
+                                    .send(&presence::system(&text).map_err(malformed)?),
+                            )
+                            .await?;
+                        }
                     } else if self.worlds.invoke_command(Some(entity), &command).is_err() {
                         deadline(
                             5,
@@ -1984,6 +2365,7 @@ impl Service {
                     rotation,
                 } => {
                     player.teleport_ack(id, position, rotation)?;
+                    replica_lease.pose(player.replica());
                     publish_dirty = true;
                     self.metrics.teleports_acked.fetch_add(1, Relaxed);
                     if context.trace {
@@ -2126,10 +2508,17 @@ impl Service {
                     publish_dirty = true;
                 }
                 play::Event::Flying(flying) => {
-                    if arena {
+                    if arena && !game.as_ref().is_some_and(|g| g.lock().unwrap().mode == 1) {
                         if flying {
-                            return Err(invalid("flight disabled in PvP"));
+                            deadline(
+                                5,
+                                connection
+                                    .outbound
+                                    .send(&wire::ui::player_abilities(0, 0.05, 0.1)),
+                            )
+                            .await?;
                         }
+                        player.flying = false;
                         continue;
                     }
                     if player.flying != flying {
@@ -2146,6 +2535,11 @@ impl Service {
                     }
                     if action == 1 || action == 2 {
                         player.sprinting = action == 1;
+                        if let Some(game) = &game {
+                            game.lock().unwrap().pose_flags =
+                                presence::pose_flags(player.replica().state);
+                        }
+                        replica_lease.pose(player.replica());
                         publish_dirty = true;
                     }
                 }
@@ -2161,6 +2555,11 @@ impl Service {
                     if player.crouching != crouching || player.sprinting != sprinting {
                         player.crouching = crouching;
                         player.sprinting = sprinting;
+                        if let Some(game) = &game {
+                            game.lock().unwrap().pose_flags =
+                                presence::pose_flags(player.replica().state);
+                        }
+                        replica_lease.pose(player.replica());
                         publish_dirty = true;
                     }
                 }
@@ -2210,25 +2609,190 @@ impl Service {
     }
 }
 
-fn parse_time_command(command: &str) -> Option<i64> {
-    let parts: Vec<&str> = command
-        .trim()
-        .trim_start_matches('/')
-        .split_whitespace()
-        .collect();
-    if parts.first().copied() != Some("time") {
-        return None;
+fn append_builtin_commands(names: &mut Vec<String>) {
+    for &cmd in commands::BUILTIN_COMMANDS {
+        if !names.iter().any(|n| n == cmd) {
+            names.push(cmd.to_owned());
+        }
     }
-    let preset = match parts.as_slice() {
-        ["time", "set", preset] | ["time", preset] => *preset,
-        _ => return None,
-    };
-    match preset {
-        "day" => Some(1000),
-        "noon" => Some(6000),
-        "night" => Some(13000),
-        "midnight" => Some(18000),
-        _ => None,
+    names.sort_unstable();
+}
+
+impl Service {
+    async fn run_builtin_command(
+        &self,
+        action: commands::BuiltinAction,
+        msg: String,
+        entity: i32,
+        world: WorldHandle,
+        lease: &replication::Lease,
+    ) -> Result<String, String> {
+        use commands::BuiltinAction as A;
+        use replication::{PlayerOp, WorldOp};
+        match action {
+            A::SetTime { ticks, add, paused } => {
+                lease
+                    .control_world_self(WorldOp::SetTimeFull {
+                        clock_id: self.registries.clock_id,
+                        ticks,
+                        add,
+                        paused,
+                    })
+                    .map_err(|_| "[System] Time command failed.".to_owned())?;
+            }
+            A::GameMode(m) => {
+                lease
+                    .control_player_self(PlayerOp::SetGameMode(m))
+                    .map_err(|_| "[System] Gamemode failed.".to_owned())?;
+            }
+            A::Give { item, potion_kind } => {
+                lease
+                    .control_player_self(PlayerOp::GiveItem { item, potion_kind })
+                    .map_err(|_| "[System] Give failed.".to_owned())?;
+            }
+            A::TeleportPos(pos) => {
+                lease
+                    .control_player_self(PlayerOp::TeleportPos(pos))
+                    .map_err(|_| "[System] Teleport failed.".to_owned())?;
+            }
+            A::TeleportPlayer(name) => {
+                let Some((target_id, target_world)) = self.worlds.find_player_by_name(&name) else {
+                    return Err(format!("[System] Unknown player: {name}"));
+                };
+                if target_world != world.id {
+                    return Err("[System] Player is in a different world.".to_owned());
+                }
+                lease
+                    .control_player_self(PlayerOp::TeleportToPlayer(target_id))
+                    .map_err(|_| "[System] Teleport failed.".to_owned())?;
+            }
+            A::Kill => {
+                lease
+                    .control_player_self(PlayerOp::Kill)
+                    .map_err(|_| "[System] Kill failed.".to_owned())?;
+            }
+            A::ClearInventory => {
+                lease
+                    .control_player_self(PlayerOp::ClearInventory)
+                    .map_err(|_| "[System] Clear failed.".to_owned())?;
+            }
+            A::EffectGive {
+                kind,
+                seconds,
+                amplifier,
+            } => {
+                lease
+                    .control_player_self(PlayerOp::GiveEffect {
+                        kind,
+                        amplifier,
+                        duration_ticks: seconds * 20,
+                    })
+                    .map_err(|_| "[System] Effect failed.".to_owned())?;
+            }
+            A::EffectClear => {
+                lease
+                    .control_player_self(PlayerOp::ClearEffects)
+                    .map_err(|_| "[System] Effect clear failed.".to_owned())?;
+            }
+            A::Summon { kind, pos } => {
+                lease
+                    .control_player_self(PlayerOp::SummonHere { kind, pos })
+                    .map_err(|_| "[System] Summon failed.".to_owned())?;
+            }
+            A::WorldInfo => {
+                let (tx, rx) = tokio::sync::oneshot::channel();
+                lease
+                    .control_world_self(WorldOp::WorldInfo { reply: tx })
+                    .map_err(|_| "[System] World info failed.".to_owned())?;
+                if let Ok((players, mobs, ticks)) = rx.await {
+                    return Ok(format!(
+                        "[System] World #{} (gen {}): {players} players, {mobs} mobs, time={ticks}",
+                        world.id.0, world.generation
+                    ));
+                }
+            }
+            A::WorldList => {
+                let list = self.worlds.list();
+                let desc: Vec<String> = list
+                    .iter()
+                    .map(|w| format!("#{}:g{}", w.id.0, w.generation))
+                    .collect();
+                return Ok(format!("[System] Worlds: {}", desc.join(", ")));
+            }
+            A::WorldReset => {
+                let _ = self.worlds.reset(world);
+            }
+            A::Title { title, subtitle } => {
+                lease
+                    .control_world_self(WorldOp::BroadcastTitle {
+                        title,
+                        subtitle,
+                        fade_in: 10,
+                        stay: 70,
+                        fade_out: 20,
+                    })
+                    .map_err(|_| "[System] Title failed.".to_owned())?;
+            }
+            A::ActionBar(text) => {
+                lease
+                    .control_world_self(WorldOp::BroadcastActionBar(text))
+                    .map_err(|_| "[System] Actionbar failed.".to_owned())?;
+            }
+            A::TitleClear => {
+                lease
+                    .control_world_self(WorldOp::BroadcastTitle {
+                        title: String::new(),
+                        subtitle: String::new(),
+                        fade_in: 0,
+                        stay: 0,
+                        fade_out: 0,
+                    })
+                    .map_err(|_| "[System] Title clear failed.".to_owned())?;
+            }
+            A::ScoreboardSet { title, lines } => {
+                lease
+                    .control_world_self(WorldOp::SetScoreboard { title, lines })
+                    .map_err(|_| "[System] Scoreboard failed.".to_owned())?;
+            }
+            A::ScoreboardClear => {
+                lease
+                    .control_world_self(WorldOp::SetScoreboard {
+                        title: String::new(),
+                        lines: Vec::new(),
+                    })
+                    .map_err(|_| "[System] Scoreboard clear failed.".to_owned())?;
+            }
+            A::BossBarSet {
+                key,
+                progress,
+                title,
+            } => {
+                lease
+                    .control_world_self(WorldOp::SetBossBar {
+                        key,
+                        title,
+                        progress,
+                        color: 0,
+                        overlay: 0,
+                        remove: false,
+                    })
+                    .map_err(|_| "[System] Bossbar failed.".to_owned())?;
+            }
+            A::BossBarRemove { key } => {
+                lease
+                    .control_world_self(WorldOp::SetBossBar {
+                        key,
+                        title: String::new(),
+                        progress: 0.0,
+                        color: 0,
+                        overlay: 0,
+                        remove: true,
+                    })
+                    .map_err(|_| "[System] Bossbar remove failed.".to_owned())?;
+            }
+        }
+        let _ = entity;
+        Ok(msg)
     }
 }
 
@@ -2356,18 +2920,34 @@ mod tests {
                 14 => {
                     let count = reader.varint().unwrap();
                     assert!(count >= 10);
+                    let mut timeline_bound = false;
+                    let mut climbable_bound = false;
                     for _ in 0..count {
                         let registry = reader.string(32767).unwrap().to_owned();
                         for _ in 0..reader.varint().unwrap() {
-                            let tag = reader.string(32767).unwrap();
+                            let tag = reader.string(32767).unwrap().to_owned();
+                            let member_count = reader.varint().unwrap();
+                            for _ in 0..member_count {
+                                reader.varint().unwrap();
+                            }
                             if registry == "minecraft:block"
                                 && tag == "minecraft:infiniburn_overworld"
                             {
+                                assert_eq!(member_count, 0);
                                 tags_bound = true;
+                            } else if registry == "minecraft:block" && tag == "minecraft:climbable"
+                            {
+                                assert!(member_count > 0);
+                                climbable_bound = true;
+                            } else if registry == "minecraft:timeline"
+                                && tag == "minecraft:in_overworld"
+                            {
+                                assert!(member_count > 0);
+                                timeline_bound = true;
                             }
-                            assert_eq!(reader.varint().unwrap(), 0);
                         }
                     }
+                    assert!(climbable_bound && timeline_bound);
                     reader.finish().unwrap();
                 }
                 3 => {

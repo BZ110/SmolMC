@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="350" viewBox="0 0 880 350" role="img" aria-labelledby="title description">
+<title id="title">SmolMC release performance</title>
+<desc id="description">Idle server RSS 10.7 MiB, Standalone release · 1 thread. Status + ping 0.55 ms, Median local TCP exchange. Position packets 1.03M/s, 256 synthetic clients · 1 world. Parked worlds 4,096, 11.9 MiB RSS · empty worlds. Peak live connections 65,536, 4,096 worlds · pre-activity peak, Gameplay window incomplete. All clients sent every action 40,960, 55 s hold · 132 confirmed breaks, 5,554 teardown timeouts. Clean gameplay run 24,576, 49,082 movement packets/s, 3,885 confirmed breaks · 0 timeouts. Measured 2026-12-07 on Apple M5 Pro.</desc>
+<rect x="1" y="1" width="878" height="348" rx="7" fill="#0d1117" stroke="#38516b"/>
+<g font-family="system-ui, sans-serif">
+<text x="16" y="28" fill="#e6edf3" font-size="16" font-weight="700">Apple M5 Pro · macOS arm64</text>
+<text x="864" y="28" fill="#aebdcc" font-size="12" text-anchor="end">2026-12-07</text>
+<rect x="16" y="44" width="203" height="113" rx="5" fill="#151c24" stroke="#34404c"/>
+<text x="28" y="67" fill="#d8e0e9" font-size="13" font-weight="600">Idle server RSS</text>
+<text x="28" y="111" fill="#78dba2" font-size="30" font-weight="750">10.7 MiB</text>
+<text x="28" y="139" fill="#aebdcc" font-size="10.5">Standalone release · 1 thread</text>
+<rect x="231" y="44" width="203" height="113" rx="5" fill="#151c24" stroke="#34404c"/>
+<text x="243" y="67" fill="#d8e0e9" font-size="13" font-weight="600">Status + ping</text>
+<text x="243" y="111" fill="#78dba2" font-size="30" font-weight="750">0.55 ms</text>
+<text x="243" y="139" fill="#aebdcc" font-size="10.5">Median local TCP exchange</text>
+<rect x="446" y="44" width="203" height="113" rx="5" fill="#151c24" stroke="#34404c"/>
+<text x="458" y="67" fill="#d8e0e9" font-size="13" font-weight="600">Position packets</text>
+<text x="458" y="111" fill="#78dba2" font-size="30" font-weight="750">1.03M/s</text>
+<text x="458" y="139" fill="#aebdcc" font-size="10.5">256 synthetic clients · 1 world</text>
+<rect x="661" y="44" width="203" height="113" rx="5" fill="#151c24" stroke="#34404c"/>
+<text x="673" y="67" fill="#d8e0e9" font-size="13" font-weight="600">Parked worlds</text>
+<text x="673" y="111" fill="#78dba2" font-size="30" font-weight="750">4,096</text>
+<text x="673" y="139" fill="#aebdcc" font-size="10.5">11.9 MiB RSS · empty worlds</text>
+<text x="16" y="175" fill="#aebdcc" font-size="11">Release-mode loopback and lifecycle probes · 3 status, 3 dense Play, 3 parked-world trials</text>
+<path d="M16 190H864" stroke="#34404c"/>
+<text x="16" y="213" fill="#e6edf3" font-size="16" font-weight="700">Scale stress tests</text>
+<text x="864" y="213" fill="#aebdcc" font-size="12" text-anchor="end">Raised-cap release probe · synthetic encrypted Play</text>
+<rect x="16" y="227" width="276" height="107" rx="5" fill="#151c24" stroke="#34404c"/>
+<text x="28" y="248" fill="#d8e0e9" font-size="13" font-weight="600">Peak live connections</text>
+<text x="28" y="282" fill="#f0c36e" font-size="30" font-weight="750">65,536</text>
+<text x="28" y="303" fill="#aebdcc" font-size="11">4,096 worlds · pre-activity peak</text>
+<text x="28" y="320" fill="#f0c36e" font-size="11">Gameplay window incomplete</text>
+<rect x="302" y="227" width="276" height="107" rx="5" fill="#151c24" stroke="#34404c"/>
+<text x="314" y="248" fill="#d8e0e9" font-size="13" font-weight="600">All clients sent every action</text>
+<text x="314" y="282" fill="#f0c36e" font-size="30" font-weight="750">40,960</text>
+<text x="314" y="303" fill="#aebdcc" font-size="11">55 s hold · 132 confirmed breaks</text>
+<text x="314" y="320" fill="#f0c36e" font-size="11">5,554 teardown timeouts</text>
+<rect x="588" y="227" width="276" height="107" rx="5" fill="#151c24" stroke="#34404c"/>
+<text x="600" y="248" fill="#d8e0e9" font-size="13" font-weight="600">Clean gameplay run</text>
+<text x="600" y="282" fill="#78dba2" font-size="30" font-weight="750">24,576</text>
+<text x="600" y="303" fill="#aebdcc" font-size="11">49,082 movement packets/s</text>
+<text x="600" y="320" fill="#78dba2" font-size="11">3,885 confirmed breaks · 0 timeouts</text>
+</g>
+</svg>

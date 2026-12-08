@@ -18,6 +18,7 @@ const CRAFT_MAGIC: &[u8; 8] = b"SMOLWS03";
 const FURNACE_MAGIC: &[u8; 8] = b"SMOLWS04";
 const MULTI_FURNACE_MAGIC: &[u8; 8] = b"SMOLWS05";
 const MULTI_CHEST_MAGIC: &[u8; 8] = b"SMOLWS06";
+const SURVIVAL_MAGIC: &[u8; 8] = b"SMOLWS07";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Format {
@@ -27,6 +28,7 @@ pub(super) enum Format {
     V4,
     V5,
     V6,
+    V7,
 }
 
 impl Format {
@@ -38,6 +40,7 @@ impl Format {
             Self::V4 => FURNACE_MAGIC,
             Self::V5 => MULTI_FURNACE_MAGIC,
             Self::V6 => MULTI_CHEST_MAGIC,
+            Self::V7 => SURVIVAL_MAGIC,
         }
     }
 
@@ -49,6 +52,7 @@ impl Format {
             b"SMOLWS04" => Some(Self::V4),
             b"SMOLWS05" => Some(Self::V5),
             b"SMOLWS06" => Some(Self::V6),
+            b"SMOLWS07" => Some(Self::V7),
             _ => None,
         }
     }
@@ -103,6 +107,22 @@ impl WorldSave {
         chest_position: Option<[i32; 3]>,
         furnace_position: Option<[i32; 3]>,
     ) -> io::Result<(Self, usize)> {
+        Self::open_with_source(
+            service,
+            Some(source),
+            directory,
+            chest_position,
+            furnace_position,
+        )
+    }
+
+    pub fn open_with_source(
+        service: &mut Service,
+        source: Option<&Path>,
+        directory: &Path,
+        chest_position: Option<[i32; 3]>,
+        furnace_position: Option<[i32; 3]>,
+    ) -> io::Result<(Self, usize)> {
         let handle = service.default_world().map_err(world_error)?;
         let profile = service
             .world_resources(handle)
@@ -139,7 +159,10 @@ impl WorldSave {
             .unwrap_or_else(|| Path::new("."))
             .canonicalize()?;
         let directory = parent.join(name);
-        if directory.starts_with(source.canonicalize()?)
+        if source
+            .map(fs::canonicalize)
+            .transpose()?
+            .is_some_and(|src| directory.starts_with(src))
             || base
                 .source_files
                 .iter()
@@ -427,9 +450,10 @@ fn fingerprint(service: &Service) -> io::Result<[u8; 32]> {
     }
     // Cached immutable packets include exact coordinates, states, biomes and
     // lighting. Hash the imported view, independent of paths and Anvil timestamps.
+    let mut scratch = Vec::new();
     for pos in base.bounds.chunks() {
         let packet = chunks
-            .packet(pos)
+            .fingerprint_packet(pos, &mut scratch)
             .ok_or_else(|| invalid("missing imported chunk for world save"))?;
         hash.update(&(packet.len() as u32).to_be_bytes());
         hash.update(packet);

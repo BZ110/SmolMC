@@ -131,6 +131,7 @@
   "minecraft:end_stone_bricks": 510,
   "minecraft:exposed_cut_copper_slab": 156,
   "minecraft:exposed_cut_copper_stairs": 148,
+  "minecraft:farmland": 55,
   "minecraft:gold_block": 128,
   "minecraft:gold_ore": 1021,
   "minecraft:granite": 2,
@@ -225,6 +226,7 @@
   "minecraft:oak_fence_gate": 932,
   "minecraft:oak_log": 163,
   "minecraft:oak_planks": 63,
+  "minecraft:oak_sapling": 77,
   "minecraft:oak_slab": 341,
   "minecraft:oak_stairs": 515,
   "minecraft:oak_trapdoor": 911,
@@ -424,6 +426,7 @@
   "minecraft:yellow_wool_stairs": 270,
   "minecraft:wall_torch": 395,
   "minecraft:oak_leaves": 1007,
+  "minecraft:wheat": 1066,
   "minecraft:oak_door": 889,
   "minecraft:white_bed": 1219,
   "minecraft:tnt": 853

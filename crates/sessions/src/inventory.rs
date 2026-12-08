@@ -191,6 +191,7 @@ pub(crate) fn pickup_all(
 #[derive(Clone, Debug)]
 pub struct Inventory {
     pub slots: [Item; 46],
+    pub potion_kinds: [u8; 46],
     pub cursor: Item,
     pub selected: u8,
     pub revision: i32,
@@ -204,6 +205,7 @@ impl Default for Inventory {
         slots[9] = Item::DiamondSword;
         Self {
             slots,
+            potion_kinds: [0; 46],
             cursor: Item::Empty,
             selected: 0,
             revision: 0,
@@ -314,7 +316,11 @@ impl Inventory {
         let mut dropped = Item::Empty;
         match *a {
             Action::Select(slot) if slot < 9 && slot != self.selected => self.selected = slot,
-            Action::Swap => self.slots.swap(36 + self.selected as usize, 45),
+            Action::Swap => {
+                let s = 36 + self.selected as usize;
+                self.slots.swap(s, 45);
+                self.potion_kinds.swap(s, 45);
+            }
             Action::Close => {
                 self.drag.clear();
                 if self.cursor == Item::Empty {
@@ -415,6 +421,7 @@ impl Inventory {
                                 return None;
                             }
                             self.slots.swap(i, target);
+                            self.potion_kinds.swap(i, target);
                         }
                         4 if button <= 1 && drop_allowed && self.cursor == Item::Empty => {
                             dropped = self.slots[i].take(if button == 0 {
@@ -530,12 +537,72 @@ pub fn after_armor(damage: f32, armor: f32, toughness: f32) -> f32 {
 
 /// In-process reconnect continuity. Admission reserves a bounded identity entry;
 /// no eviction can turn an old damaged kit into a fresh one. No disk persistence.
+/// Persisted survival/respawn/effect snapshot alongside inventory across reconnects and checkpoints.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct SavedPlayerState {
+    pub health: f32,
+    pub food: i32,
+    pub saturation: f32,
+    pub respawn_pos: Option<[f64; 3]>,
+    pub effects: Vec<(i32, u8, i32)>,
+}
+
+impl Default for SavedPlayerState {
+    fn default() -> Self {
+        Self {
+            health: 20.0,
+            food: 20,
+            saturation: 5.0,
+            respawn_pos: None,
+            effects: Vec::new(),
+        }
+    }
+}
+
+impl SavedPlayerState {
+    pub fn is_default(&self) -> bool {
+        (self.health - 20.0).abs() < 1e-4
+            && self.food == 20
+            && (self.saturation - 5.0).abs() < 1e-4
+            && self.respawn_pos.is_none()
+            && self.effects.is_empty()
+    }
+
+    pub fn valid(&self) -> bool {
+        self.health.is_finite()
+            && (0.0..=20.0).contains(&self.health)
+            && (0..=20).contains(&self.food)
+            && self.saturation.is_finite()
+            && (0.0..=20.0).contains(&self.saturation)
+            && self
+                .respawn_pos
+                .is_none_or(|p| p.iter().all(|v| v.is_finite() && v.abs() <= 100_000.0))
+            && self.effects.len() <= crate::effects::MAX_EFFECTS
+            && self.effects.iter().all(|&(id, amp, ticks)| {
+                crate::effects::EffectKind::from_id(id).is_some()
+                    && amp <= 10
+                    && (1..=72_000).contains(&ticks)
+            })
+    }
+
+    pub fn from_state(g: &crate::gameplay::State, now: tokio::time::Instant) -> Self {
+        Self {
+            health: g.health.clamp(0.0, 20.0),
+            food: g.food.clamp(0, 20),
+            saturation: g.saturation.clamp(0.0, 20.0),
+            respawn_pos: g.respawn_pos,
+            effects: g.effects.snapshot(now),
+        }
+    }
+}
+
 pub(crate) type Accounts =
     std::sync::Arc<std::sync::Mutex<std::collections::HashMap<[u8; 16], AccountEntry>>>;
 pub(crate) struct AccountEntry {
     pub inventory: Inventory,
     pub pending: bool,
     pub live: Option<std::sync::Weak<std::sync::Mutex<crate::gameplay::State>>>,
+    pub survival: SavedPlayerState,
 }
 pub(crate) struct AccountLease {
     accounts: Accounts,
@@ -559,6 +626,15 @@ impl AccountLease {
                     ));
                 }
                 g.inventory = entry.inventory.clone();
+                g.health = entry.survival.health.clamp(1.0, 20.0);
+                g.food = entry.survival.food.clamp(0, 20);
+                g.saturation = entry.survival.saturation.clamp(0.0, 20.0);
+                g.respawn_pos = entry.survival.respawn_pos;
+                if !entry.survival.effects.is_empty() {
+                    let _ =
+                        g.effects
+                            .restore(0, &entry.survival.effects, tokio::time::Instant::now());
+                }
                 entry.live = Some(std::sync::Arc::downgrade(&game));
             } else if all.len() < 1024 {
                 all.insert(
@@ -567,6 +643,7 @@ impl AccountLease {
                         inventory: g.inventory.clone(),
                         pending: false,
                         live: Some(std::sync::Arc::downgrade(&game)),
+                        survival: SavedPlayerState::from_state(&g, tokio::time::Instant::now()),
                     },
                 );
             } else {
@@ -596,10 +673,12 @@ impl Drop for AccountLease {
             g.pending_block = false;
             g.delayed_block.clear();
         }
+        let survival = SavedPlayerState::from_state(&g, tokio::time::Instant::now());
         let entry = AccountEntry {
             inventory: g.inventory.clone(),
             pending: g.pending_block,
             live: None,
+            survival,
         };
         self.accounts.lock().unwrap().insert(self.uuid, entry);
     }
@@ -661,9 +740,7 @@ mod tests {
         click(&mut inv, 9, 0, 0);
         assert_eq!(inv.slots[9].count(), 62);
         assert_eq!(inv.cursor, Item::Empty);
-        for slot in 9..45 {
-            inv.slots[slot] = block(64);
-        }
+        inv.slots[9..45].fill(block(64));
         inv.slots[36] = block(61);
         assert_eq!(inv.insert(block(8)).count(), 5);
         assert_eq!(inv.slots[36].count(), 64);

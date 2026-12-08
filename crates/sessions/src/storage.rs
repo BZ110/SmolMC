@@ -51,6 +51,7 @@ pub(crate) struct Chests {
 pub(crate) struct Menu {
     chests: Arc<Chests>,
     position: [i32; 3],
+    partner: Option<[i32; 3]>,
     pub id: i32,
 }
 
@@ -125,7 +126,7 @@ impl Chests {
         let state = self.state.lock().unwrap();
         edits.iter().all(|&(at, material)| {
             if material.is_chest() {
-                return client && state.placing.contains(&at);
+                return client && (state.placing.contains(&at) || state.entries.contains_key(&at));
             }
             if let Some(entry) = state.entries.get(&at) {
                 return client && material.air() && entry.editing && self.anchor != Some(at);
@@ -167,18 +168,42 @@ impl Chests {
         })
     }
 
+    #[cfg(test)]
     pub fn open(self: &Arc<Self>, at: [i32; 3], window: i32) -> Option<Menu> {
+        self.open_with_partner(at, None, true, window)
+    }
+
+    pub fn open_with_partner(
+        self: &Arc<Self>,
+        at: [i32; 3],
+        partner: Option<[i32; 3]>,
+        left_first: bool,
+        window: i32,
+    ) -> Option<Menu> {
+        let (first, second) = match (partner, left_first) {
+            (Some(p), false) => (p, Some(at)),
+            (Some(p), true) => (at, Some(p)),
+            (None, _) => (at, None),
+        };
         let mut state = self.state.lock().unwrap();
-        let entry = state.entries.get_mut(&at)?;
+        let entry = state.entries.get(&first)?;
         if entry.viewing || entry.editing {
             return None;
         }
-        entry.viewing = true;
+        if let Some(p) = second {
+            let pe = state.entries.get(&p)?;
+            if pe.viewing || pe.editing {
+                return None;
+            }
+            state.entries.get_mut(&p)?.viewing = true;
+        }
+        state.entries.get_mut(&first)?.viewing = true;
         drop(state);
         self.notify_changed();
         Some(Menu {
             chests: Arc::clone(self),
-            position: at,
+            position: first,
+            partner: second,
             id: window,
         })
     }
@@ -236,18 +261,39 @@ impl Menu {
         self.position
     }
 
+    pub fn partner(&self) -> Option<[i32; 3]> {
+        self.partner
+    }
+
+    pub fn is_double(&self) -> bool {
+        self.partner.is_some()
+    }
+
     pub fn in_reach(&self, position: [f64; 3], crouching: bool) -> bool {
         crate::gameplay::block_in_reach(self.position, position, crouching)
+            || self
+                .partner
+                .is_some_and(|p| crate::gameplay::block_in_reach(p, position, crouching))
     }
 
     pub fn contents(&self, player: &Inventory) -> Vec<u8> {
-        let mut slots = [Item::Empty; CHEST_SLOTS + 36];
+        let chest_slots = if self.partner.is_some() {
+            CHEST_SLOTS * 2
+        } else {
+            CHEST_SLOTS
+        };
+        let mut slots = vec![Item::Empty; chest_slots + 36];
         let state = self.chests.state.lock().unwrap();
         if let Some(entry) = state.entries.get(&self.position) {
             slots[..CHEST_SLOTS].copy_from_slice(&entry.slots);
         }
+        if let Some(p) = self.partner
+            && let Some(entry) = state.entries.get(&p)
+        {
+            slots[CHEST_SLOTS..chest_slots].copy_from_slice(&entry.slots);
+        }
         drop(state);
-        slots[CHEST_SLOTS..].copy_from_slice(&player.slots[9..45]);
+        slots[chest_slots..].copy_from_slice(&player.slots[9..45]);
         pvp::menu_contents(self.id, player.revision, &slots, player.cursor)
     }
 
@@ -256,47 +302,76 @@ impl Menu {
             return;
         }
         let mut guard = self.chests.state.lock().unwrap();
-        let Some(entry) = guard.entries.get_mut(&self.position) else {
+        let chest_slots = if self.partner.is_some() {
+            CHEST_SLOTS * 2
+        } else {
+            CHEST_SLOTS
+        };
+        let mut combined = [Item::Empty; CHEST_SLOTS * 2];
+        let Some(e1) = guard.entries.get(&self.position) else {
             return;
         };
+        combined[..CHEST_SLOTS].copy_from_slice(&e1.slots);
+        if let Some(p) = self.partner {
+            let Some(e2) = guard.entries.get(&p) else {
+                return;
+            };
+            combined[CHEST_SLOTS..].copy_from_slice(&e2.slots);
+        }
+        let buf = &mut combined[..chest_slots];
         if kind == 5 {
             let mut drag = std::mem::take(&mut player.drag);
             let mut cursor = player.cursor;
-            let mut access = (&mut entry.slots[..], &mut player.slots[9..45]);
+            let mut access = (buf, &mut player.slots[9..45]);
             let changed = apply_drag(&mut cursor, &mut drag, slot, button, &mut access, |_, _| {
                 true
             });
             player.drag = drag;
             player.cursor = cursor;
             if changed {
+                guard
+                    .entries
+                    .get_mut(&self.position)
+                    .unwrap()
+                    .slots
+                    .copy_from_slice(&combined[..CHEST_SLOTS]);
+                if let Some(p) = self.partner {
+                    guard
+                        .entries
+                        .get_mut(&p)
+                        .unwrap()
+                        .slots
+                        .copy_from_slice(&combined[CHEST_SLOTS..]);
+                }
                 player.changed();
             }
             return;
         }
         player.clear_drag();
-        if !(0..(CHEST_SLOTS + 36) as i16).contains(&slot) {
+        if !(0..(chest_slots + 36) as i16).contains(&slot) {
             return;
         }
         let slot = slot as usize;
         let changed = match kind {
             0 if button <= 1 => {
-                let dst = if slot < CHEST_SLOTS {
-                    &mut entry.slots[slot]
+                let dst = if slot < chest_slots {
+                    &mut combined[slot]
                 } else {
-                    &mut player.slots[9 + slot - CHEST_SLOTS]
+                    &mut player.slots[9 + slot - chest_slots]
                 };
                 pickup_stack(dst, &mut player.cursor, button, false)
             }
             1 if button <= 1 => {
-                let (original, remaining) = if slot < CHEST_SLOTS {
-                    let original = entry.slots[slot];
+                let (original, remaining) = if slot < chest_slots {
+                    let original = combined[slot];
                     let remaining = player.insert_range(original, (9..45).rev());
-                    entry.slots[slot] = remaining;
+                    combined[slot] = remaining;
                     (original, remaining)
                 } else {
-                    let slot = 9 + slot - CHEST_SLOTS;
+                    let slot = 9 + slot - chest_slots;
                     let original = player.slots[slot];
-                    let remaining = insert_slots(&mut entry.slots, original, 0..CHEST_SLOTS);
+                    let remaining =
+                        insert_slots(&mut combined[..chest_slots], original, 0..chest_slots);
                     player.slots[slot] = remaining;
                     (original, remaining)
                 };
@@ -308,12 +383,12 @@ impl Menu {
                 } else {
                     36 + button as usize
                 };
-                if slot < CHEST_SLOTS {
-                    let changed = entry.slots[slot] != player.slots[target];
-                    std::mem::swap(&mut entry.slots[slot], &mut player.slots[target]);
+                if slot < chest_slots {
+                    let changed = combined[slot] != player.slots[target];
+                    std::mem::swap(&mut combined[slot], &mut player.slots[target]);
                     changed
                 } else {
-                    let at = 9 + slot - CHEST_SLOTS;
+                    let at = 9 + slot - chest_slots;
                     if at == target || player.slots[at] == player.slots[target] {
                         false
                     } else {
@@ -324,14 +399,28 @@ impl Menu {
             }
             6 if button == 0 => {
                 let mut cursor = player.cursor;
-                let mut access = (&mut entry.slots[..], &mut player.slots[9..45]);
-                let changed = pickup_all(&mut cursor, CHEST_SLOTS + 36, &mut access);
+                let mut access = (&mut combined[..chest_slots], &mut player.slots[9..45]);
+                let changed = pickup_all(&mut cursor, chest_slots + 36, &mut access);
                 player.cursor = cursor;
                 changed
             }
             _ => false,
         };
         if changed {
+            guard
+                .entries
+                .get_mut(&self.position)
+                .unwrap()
+                .slots
+                .copy_from_slice(&combined[..CHEST_SLOTS]);
+            if let Some(p) = self.partner {
+                guard
+                    .entries
+                    .get_mut(&p)
+                    .unwrap()
+                    .slots
+                    .copy_from_slice(&combined[CHEST_SLOTS..]);
+            }
             player.changed();
         }
     }
@@ -341,6 +430,11 @@ impl Drop for Menu {
     fn drop(&mut self) {
         let mut state = self.chests.state.lock().unwrap();
         if let Some(entry) = state.entries.get_mut(&self.position) {
+            entry.viewing = false;
+        }
+        if let Some(p) = self.partner
+            && let Some(entry) = state.entries.get_mut(&p)
+        {
             entry.viewing = false;
         }
         drop(state);

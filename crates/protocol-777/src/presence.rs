@@ -109,12 +109,18 @@ pub fn head(id: i32, yaw: f32) -> Vec<u8> {
     e.byte(angle(yaw));
     e.finish()
 }
+pub fn pose_flags(state: EntitySnapshot) -> u8 {
+    (u8::from(state.crouching) << 1) | (u8::from(state.sprinting) << 3)
+}
 pub fn pose(id: i32, state: EntitySnapshot) -> Vec<u8> {
+    pose_with_flags(id, state, pose_flags(state))
+}
+pub fn pose_with_flags(id: i32, state: EntitySnapshot, flags: u8) -> Vec<u8> {
     let mut e = Encoder::with_capacity(0x65, 16);
     e.varint(id);
     e.byte(0);
     e.varint(0);
-    e.byte(if state.crouching { 2 } else { 0 } | if state.sprinting { 8 } else { 0 });
+    e.byte(flags);
     e.byte(6);
     e.varint(20);
     e.varint(if state.crouching { 5 } else { 0 });
@@ -122,9 +128,8 @@ pub fn pose(id: i32, state: EntitySnapshot) -> Vec<u8> {
     e.finish()
 }
 
-/// Anonymous NBT TAG_String. Java NBT uses modified UTF-8 over UTF-16 code units,
-/// including surrogate pairs, rather than the packet String's UTF-8 encoding.
-pub fn system(text: &str) -> Result<Vec<u8>, ProtocolError> {
+/// Encode Modified UTF-8 string bytes wrapped in an anonymous NBT `TAG_String` (`0x08`).
+pub(crate) fn write_mutf8_nbt(out: &mut Encoder, text: &str) -> Result<(), ProtocolError> {
     let mut bytes = Vec::with_capacity(text.len());
     for u in text.encode_utf16() {
         match u {
@@ -141,10 +146,17 @@ pub fn system(text: &str) -> Result<Vec<u8>, ProtocolError> {
         }
     }
     let len = u16::try_from(bytes.len()).map_err(|_| ProtocolError::StringTooLong)?;
+    out.byte(8);
+    out.raw(&len.to_be_bytes());
+    out.raw(&bytes);
+    Ok(())
+}
+
+/// Anonymous NBT TAG_String. Java NBT uses modified UTF-8 over UTF-16 code units,
+/// including surrogate pairs, rather than the packet String's UTF-8 encoding.
+pub fn system(text: &str) -> Result<Vec<u8>, ProtocolError> {
     let mut e = Encoder::new(0x7c);
-    e.byte(8);
-    e.raw(&len.to_be_bytes());
-    e.raw(&bytes);
+    write_mutf8_nbt(&mut e, text)?;
     e.boolean(false);
     Ok(e.finish())
 }

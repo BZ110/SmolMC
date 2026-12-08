@@ -38,9 +38,15 @@ pub enum SlabHalf {
 impl Material {
     pub const Air: Self = Self(0);
     pub const Stone: Self = Self(1);
+    pub const GrassBlock: Self = Self(9);
+    pub const Dirt: Self = Self(10);
+    pub const Cobblestone: Self = Self(14);
+    pub const OakPlanks: Self = Self(15);
     pub const Sand: Self = Self(121);
     pub const RedSand: Self = Self(126);
     pub const Gravel: Self = Self(127);
+    pub const OakLog: Self = Self(140);
+    pub const OakLeaves: Self = Self(294);
     pub const Glass: Self = Self(661);
     pub const Tnt: Self = Self(3834);
     pub const Torch: Self = Self(4926);
@@ -51,13 +57,131 @@ impl Material {
     pub const StorageChest: Self = Self(5544);
     pub const CraftingTable: Self = Self(6866);
     pub const Furnace: Self = Self(6884);
+    pub const Fire: Self = Self(4962);
+    pub const FarmlandDry: Self = Self(6875);
+    pub const FarmlandWet: Self = Self(6882);
+    pub const OakSapling: Self = Self(30);
     pub const HangingLantern: Self = Self(24195);
     pub const Lantern: Self = Self(24197);
+    pub fn water(level: u8) -> Self {
+        Self(89 + u16::from(level.min(8)))
+    }
+    pub fn lava(level: u8) -> Self {
+        Self(105 + u16::from(level.min(8)))
+    }
+    pub fn wheat(age: u8) -> Self {
+        Self(6867 + u16::from(age.min(7)))
+    }
+    pub fn is_water(self) -> bool {
+        (89..=104).contains(&self.0)
+    }
+    pub fn is_lava(self) -> bool {
+        (105..=120).contains(&self.0)
+    }
+    pub fn is_fluid(self) -> bool {
+        self.is_water() || self.is_lava()
+    }
+    pub fn water_level(self) -> Option<u8> {
+        self.is_water().then(|| ((self.0 - 89) as u8).min(8))
+    }
+    pub fn lava_level(self) -> Option<u8> {
+        self.is_lava().then(|| ((self.0 - 105) as u8).min(8))
+    }
+    pub fn has_fluid_state(self) -> bool {
+        self.is_fluid()
+            || self
+                .info()
+                .properties
+                .split(',')
+                .any(|p| p == "waterlogged=true")
+            || matches!(
+                self.info().name,
+                "minecraft:bubble_column"
+                    | "minecraft:kelp"
+                    | "minecraft:kelp_plant"
+                    | "minecraft:seagrass"
+                    | "minecraft:tall_seagrass"
+            )
+    }
+    pub fn is_fire(self) -> bool {
+        self.0 == 4962
+    }
+    pub fn is_farmland(self) -> bool {
+        matches!(self.0, 6875 | 6882)
+    }
+    pub fn is_wheat(self) -> bool {
+        (6867..=6874).contains(&self.0)
+    }
+    pub fn wheat_age(self) -> Option<u8> {
+        self.is_wheat().then(|| (self.0 - 6867) as u8)
+    }
+    pub fn is_oak_sapling(self) -> bool {
+        self.0 == 30
+    }
+    pub fn is_fragile_for_fluid(self) -> bool {
+        self.is_torch()
+            || self.is_wheat()
+            || self.is_oak_sapling()
+            || self.is_fire()
+            || matches!(
+                self.info().name,
+                "minecraft:short_grass"
+                    | "minecraft:tall_grass"
+                    | "minecraft:fern"
+                    | "minecraft:dandelion"
+                    | "minecraft:poppy"
+                    | "minecraft:blue_orchid"
+                    | "minecraft:allium"
+                    | "minecraft:azure_bluet"
+                    | "minecraft:red_tulip"
+                    | "minecraft:orange_tulip"
+                    | "minecraft:white_tulip"
+                    | "minecraft:pink_tulip"
+                    | "minecraft:oxeye_daisy"
+                    | "minecraft:cornflower"
+                    | "minecraft:lily_of_the_valley"
+                    | "minecraft:wither_rose"
+            )
+    }
     pub fn is_chest(self) -> bool {
-        matches!(self.0, 5544 | 5550 | 5556 | 5562)
+        (5544..=5566).contains(&self.0) && self.0.is_multiple_of(2)
     }
     pub fn chest_facing(dir: u8) -> Self {
-        [Self(5550), Self(5556), Self(5544), Self(5562)][(dir & 3) as usize]
+        Self::chest_with_type(dir, 0)
+    }
+    /// `chest_type`: `0 = single`, `1 = left`, `2 = right`.
+    pub fn chest_with_type(dir: u8, chest_type: u8) -> Self {
+        let base = [5550u16, 5556, 5544, 5562][(dir & 3) as usize];
+        Self(base + u16::from(chest_type.min(2)) * 2)
+    }
+    /// Returns `(dir, chest_type)` where `dir` is `0=S,1=W,2=N,3=E` and `chest_type` is `0=single,1=left,2=right`.
+    pub fn chest_type_dir(self) -> Option<(u8, u8)> {
+        let dir = match self.0 {
+            5550..=5555 => 0u8,
+            5556..=5561 => 1,
+            5544..=5549 => 2,
+            5562..=5567 => 3,
+            _ => return None,
+        };
+        if !self.is_chest() {
+            return None;
+        }
+        let base = [5550u16, 5556, 5544, 5562][dir as usize];
+        Some((dir, ((self.0 - base) / 2) as u8))
+    }
+    pub fn chest_partner_offset(self) -> Option<[i32; 3]> {
+        let (dir, ty) = self.chest_type_dir()?;
+        if ty == 0 {
+            return None;
+        }
+        // In vanilla ChestBlock.getConnectedDirection: LEFT connects clockwise, RIGHT counter-clockwise.
+        let (cw, ccw) = match dir {
+            0 => ([-1, 0, 0], [1, 0, 0]), // south: cw=west, ccw=east
+            1 => ([0, 0, -1], [0, 0, 1]), // west: cw=north, ccw=south
+            2 => ([1, 0, 0], [-1, 0, 0]), // north: cw=east, ccw=west
+            _ => ([0, 0, 1], [0, 0, -1]), // east: cw=south, ccw=north
+        };
+        Some(if ty == 1 { cw } else { ccw })
     }
     pub fn is_furnace(self) -> bool {
         matches!(self.0, 6884 | 6886 | 6888 | 6890)
@@ -215,18 +339,32 @@ impl Material {
     }
     pub fn slab_kind(self) -> Option<(SlabKind, SlabHalf)> {
         match self.0 {
-            15178 => Some((SlabKind::Oak, SlabHalf::Top)),
-            15180 => Some((SlabKind::Oak, SlabHalf::Bottom)),
+            15178 | 15177 => Some((SlabKind::Oak, SlabHalf::Top)),
+            15180 | 15179 => Some((SlabKind::Oak, SlabHalf::Bottom)),
             15182 => Some((SlabKind::Oak, SlabHalf::Double)),
-            15250 => Some((SlabKind::Stone, SlabHalf::Top)),
-            15252 => Some((SlabKind::Stone, SlabHalf::Bottom)),
+            15250 | 15249 => Some((SlabKind::Stone, SlabHalf::Top)),
+            15252 | 15251 => Some((SlabKind::Stone, SlabHalf::Bottom)),
             15254 => Some((SlabKind::Stone, SlabHalf::Double)),
-            15274 => Some((SlabKind::Cobblestone, SlabHalf::Top)),
-            15276 => Some((SlabKind::Cobblestone, SlabHalf::Bottom)),
+            15274 | 15273 => Some((SlabKind::Cobblestone, SlabHalf::Top)),
+            15276 | 15275 => Some((SlabKind::Cobblestone, SlabHalf::Bottom)),
             15278 => Some((SlabKind::Cobblestone, SlabHalf::Double)),
             _ => None,
         }
     }
+    pub fn waterlog_slab(self) -> Option<Self> {
+        match self.0 {
+            15178 | 15180 | 15250 | 15252 | 15274 | 15276 => Some(Self(self.0 - 1)),
+            _ => None,
+        }
+    }
+
+    pub fn drain_slab(self) -> Option<Self> {
+        match self.0 {
+            15177 | 15179 | 15249 | 15251 | 15273 | 15275 => Some(Self(self.0 + 1)),
+            _ => None,
+        }
+    }
+
     pub fn slab_state(kind: SlabKind, half: SlabHalf) -> Self {
         let base = match kind {
             SlabKind::Oak => 15178u16,
@@ -336,7 +474,11 @@ mod tests {
                     .all(|n| n.is_finite() && *n >= 0. && *n <= 1.5)
             );
         }
-        assert!(Material::parse("minecraft:water", None).is_none());
+        assert_eq!(
+            Material::parse("minecraft:water", None),
+            Some(Material::water(0))
+        );
+        assert!(Material::parse("minecraft:bamboo", None).is_none());
     }
 
     #[test]
@@ -428,5 +570,24 @@ mod tests {
             Material::slab_state(SlabKind::Oak, SlabHalf::Double).slab_kind(),
             Some((SlabKind::Oak, SlabHalf::Double))
         );
+        for lvl in 0..=8 {
+            assert_eq!(Material::water(lvl).water_level(), Some(lvl));
+            assert_eq!(Material::lava(lvl).lava_level(), Some(lvl));
+            assert_eq!(Material::lava(lvl).info().emission, 15);
+        }
+        assert!(Material::Fire.is_fire());
+        assert_eq!(Material::Fire.info().emission, 15);
+        assert!(Material::FarmlandDry.is_farmland() && Material::FarmlandWet.is_farmland());
+        for age in 0..=7 {
+            assert_eq!(Material::wheat(age).wheat_age(), Some(age));
+        }
+        assert!(Material::OakSapling.is_oak_sapling());
+        for dir in 0..4u8 {
+            for ty in 0..=2u8 {
+                let c = Material::chest_with_type(dir, ty);
+                assert_eq!(c.chest_type_dir(), Some((dir, ty)));
+                assert_eq!(c.chest_partner_offset().is_some(), ty != 0);
+            }
+        }
     }
 }

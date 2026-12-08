@@ -1,0 +1,61 @@
+--- a/crates/sessions/src/vanilla_likeness/harness/packets.rs	2026-12-07 22:51:56
++++ b/crates/sessions/src/vanilla_likeness/harness/packets.rs	2026-12-07 23:02:42
+@@ -90,6 +90,26 @@
+     DamageResistant(HolderSetRef),
+     /// `DeathProtection.STREAM_CODEC`: list of `ConsumeEffect` (decoded shape only).
+     DeathProtection(Vec<ConsumeEffectData>),
++    /// `ItemAttributeModifiers.STREAM_CODEC`: list of entries.
++    AttributeModifiers(Vec<AttributeModifierEntry>),
++    /// A plain `ByteBufCodecs.FLOAT` component (`minimum_attack_charge`).
++    Float(f32),
++}
++
++/// `ItemAttributeModifiers.Entry.STREAM_CODEC`
++/// (`world/item/component/ItemAttributeModifiers.java:161`): attribute
++/// holder (`ByteBufCodecs.holderRegistry`, plain VarInt registry id),
++/// `AttributeModifier.STREAM_CODEC` (Identifier id, double amount, VarInt
++/// operation id), `EquipmentSlotGroup.STREAM_CODEC` (VarInt id) and the
++/// `Display` dispatch (VarInt type: 0 default, 1 hidden, 2 override text).
++#[derive(Clone, Debug, PartialEq)]
++pub struct AttributeModifierEntry {
++    pub attribute: i32,
++    pub id: String,
++    pub amount: f64,
++    pub operation: i32,
++    pub slot: i32,
++    pub display: i32,
+ }
+ 
+ /// `ByteBufCodecs.holderSet` (`network/codec/ByteBufCodecs.java:754`):
+@@ -454,6 +474,31 @@
+                 disable_sound,
+             })
+         }
++        // `core/component/DataComponents.java` MINIMUM_ATTACK_CHARGE: `ByteBufCodecs.FLOAT`.
++        "minimum_attack_charge" => Component::Float(r.f32()?),
++        // `world/item/component/ItemAttributeModifiers.java:41,161,177,283`.
++        "attribute_modifiers" => {
++            let n = r.varint()?;
++            if !(0..=256).contains(&n) {
++                return Err(DecodeError(format!("attribute_modifiers count {n}")));
++            }
++            let mut entries = Vec::with_capacity(n as usize);
++            for _ in 0..n {
++                let attribute = r.varint()?;
++                let id = r.identifier()?;
++                let amount = r.f64()?;
++                let operation = r.varint()?;
++                let slot = r.varint()?;
++                let display = r.varint()?;
++                if display == 2 {
++                    r.text()?;
++                } else if !(0..=1).contains(&display) {
++                    return Err(DecodeError(format!("attribute_modifiers display type {display}")));
++                }
++                entries.push(AttributeModifierEntry { attribute, id, amount, operation, slot, display });
++            }
++            Component::AttributeModifiers(entries)
++        }
+         // `world/item/component/DamageResistant.java:19`.
+         "damage_resistant" => Component::DamageResistant(read_holder_set(r)?),
+         // `world/item/component/DeathProtection.java:23`.

@@ -1,0 +1,38 @@
+# Crafting and smelting
+
+Run `scripts/vanilla_likeness/test.sh vanilla_likeness::crafting::`.
+The inherited full run had 2,510 tests, 111 passes and 2,399 failures. All
+cases await independent contract approval.
+
+| Mechanic | Vanilla source | Checked paths |
+| --- | --- | --- |
+| Inventory/table recipes | `CraftingInput.ofPositioned`, `ShapedRecipePattern.matches`, `ShapelessRecipe.matches`, `TransmuteRecipe`, `ResultSlot` and `data/minecraft/recipe/` | 2,009 generated recipe cases, representatives for tagged inputs, crafted count and input/remainder behavior |
+| Furnaces | `AbstractFurnaceBlockEntity`, `AbstractFurnaceMenu`, `FurnaceFuelSlot` and cooking recipes | 116 generated smelts plus generated fuels by furnace type. Timing, menu data, rejected stone fuel and invalid stick recipe |
+
+## Defects
+
+| ID | Class | Vanilla expectation and source | Observed | Test under `crafting` |
+| --- | --- | --- | --- | --- |
+| CRF-01 | MISSING | Vanilla item registry and recipe data include the inputs and benches. | 1,211 inherited failures at the inventory fixture, including unsupported smoker or blast furnace, so the cooking behavior remains unobserved for those cases. | `generated_recipes::fuel_blast_furnace_time_lava_bucket` |
+| CRF-02 | MISSING / INVESTIGATE | `CraftingMenu.slotChangedCraftingGrid` sends the first matching recipe result, if enabled. | Empty or different result on 1,033 inherited cases that reached a result assertion. Confirm representative inputs and recipe ordering per group. | `generated_recipes` failures at `crafting/kit.rs:326` |
+| CRF-03 | DISCREPANCY / INVESTIGATE | `AbstractFurnaceBlockEntity.serverTick` assigns `litTotalTime` and `litTimeRemaining` on the first eligible cooking tick. The open menu's `ServerPlayer.tick` broadcasts changed slots. | 126 inherited fuel tests never observed nonzero duration within 10 ticks. Another 19 failed after duration appeared, and ten smelts diverged at the completion timing assertion. For the wait failures, separate rejected fuel from a stalled cook or absent data packet. | `generated_recipes::fuel_furnace_lava_bucket` |
+| CRF-04 | DISCREPANCY | `AbstractFurnaceMenu` uses a normal ingredient `Slot`, while `serverTick` rejects an unmatched recipe without consuming fuel. | The invalid-stick case's authoritative resync found the ingredient slot empty. | `furnace::invalid_ingredient_keeps_valid_fuel_unspent` |
+
+## Source and validation notes
+
+The 10-tick fuel wait is a bound on observing a wire update, with prerequisites
+of an accepted fuel, an accepted smeltable input and free result space.
+`AbstractFurnaceBlockEntity.serverTick` lights and increments progress in the
+same tick once these conditions hold. `ServerPlayer.tick` calls
+`containerMenu.broadcastChanges`, so ten ordinary ticks are sufficient to
+observe a nonzero duration in a ticking chunk. The runner currently predicts
+slots locally for ordinary input clicks. Those predicted values by themselves
+do not prove that the server accepted the ingredient or fuel. Use stale-state
+input resync for follow-up classification. The two new furnace cases already
+assert the authoritative resync.
+
+`crafting_derive.py` reproduced its generated output byte-for-byte. It records
+31 special recipe types, nine campfire recipes and the filled-map transmute as
+outside this generated subset. Continue with recipe book updates, multi-user
+furnaces, special recipes and components, XP and remainders, both positive and
+negative placement, full outputs and interrupt/resume behavior.

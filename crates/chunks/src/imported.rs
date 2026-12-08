@@ -7,6 +7,7 @@ use smolmc_world::{
 use std::{collections::BTreeMap, io, sync::Arc};
 pub struct ImportedChunks {
     chunks: BTreeMap<ChunkPos, Arc<[u8]>>,
+    fluid_count_offsets: BTreeMap<ChunkPos, Box<[usize]>>,
     empty: Arc<[u8]>,
     bytes: usize,
 }
@@ -18,8 +19,10 @@ impl ImportedChunks {
     ) -> io::Result<Self> {
         let mut chunks = BTreeMap::new();
         let mut bytes = 0;
+        let mut fluid_count_offsets = BTreeMap::new();
         for (&pos, c) in &terrain.chunks {
-            let suffix = encode_suffix(Some(c), default_biome, biome_count);
+            let (suffix, mut offsets) =
+                encode_with_fluid_offsets(Some(c), default_biome, biome_count);
             bytes += suffix.len() + 9;
             if bytes > 32 * 1024 * 1024 {
                 return Err(io::Error::new(
@@ -31,18 +34,43 @@ impl ImportedChunks {
             packet.push(super::CHUNK_PACKET_ID as u8);
             packet.extend(pos.x.to_be_bytes());
             packet.extend(pos.z.to_be_bytes());
+            if !offsets.is_empty() {
+                for offset in &mut offsets {
+                    *offset += packet.len();
+                }
+                fluid_count_offsets.insert(pos, offsets.into_boxed_slice());
+            }
             packet.extend(suffix);
             chunks.insert(pos, Arc::from(packet));
         }
         let empty = Arc::from(encode_suffix(None, default_biome, biome_count));
         Ok(Self {
             chunks,
+            fluid_count_offsets,
             empty,
             bytes,
         })
     }
     pub fn packet(&self, pos: ChunkPos) -> Option<&[u8]> {
         self.chunks.get(&pos).map(AsRef::as_ref)
+    }
+    /// V1–V7 fingerprints include the historical zero fluid counters.
+    /// Normalize those derived fields while hashing the exact blocks and lighting.
+    pub fn fingerprint_packet<'a>(
+        &'a self,
+        pos: ChunkPos,
+        scratch: &'a mut Vec<u8>,
+    ) -> Option<&'a [u8]> {
+        let packet = self.packet(pos)?;
+        let Some(offsets) = self.fluid_count_offsets.get(&pos) else {
+            return Some(packet);
+        };
+        scratch.clear();
+        scratch.extend_from_slice(packet);
+        for &offset in offsets {
+            scratch[offset..offset + 2].fill(0);
+        }
+        Some(scratch.as_slice())
     }
     pub fn encode(&self, pos: ChunkPos, out: &mut Vec<u8>) {
         out.clear();
@@ -107,6 +135,14 @@ fn bitset(out: &mut Encoder, mask: u32) {
     out.array(&b[..n]);
 }
 pub fn encode_suffix(chunk: Option<&TerrainChunk>, biome: i32, biome_count: usize) -> Vec<u8> {
+    encode_with_fluid_offsets(chunk, biome, biome_count).0
+}
+
+fn encode_with_fluid_offsets(
+    chunk: Option<&TerrainChunk>,
+    biome: i32,
+    biome_count: usize,
+) -> (Vec<u8>, Vec<usize>) {
     let mut out = Encoder::new(3);
     let mut surface = [0u16; 256];
     let mut motion = [0u16; 256];
@@ -141,21 +177,25 @@ pub fn encode_suffix(chunk: Option<&TerrainChunk>, biome: i32, biome_count: usiz
         }
     }
     let mut sections = Vec::new();
+    let mut fluid_count_offsets = Vec::new();
     let air = Packed::singleton(0, 4096);
     let plain = Packed::singleton(biome, 64);
     let biome_bits = (usize::BITS - (biome_count.max(2) - 1).leading_zeros()) as u8;
     for at in 0..24 {
         let section = chunk.and_then(|c| c.sections[at].as_ref());
         let b = section.map_or(&air, |s| &s.blocks);
-        let count = (0..4096)
-            .filter(|&i| {
-                !Material::from_state(b.value(i))
-                    .expect("supported block")
-                    .air()
-            })
-            .count();
-        sections.extend((count as u16).to_be_bytes());
-        sections.extend(0u16.to_be_bytes());
+        let mut blocks = 0u16;
+        let mut fluids = 0u16;
+        for i in 0..4096 {
+            let state = Material::from_state(b.value(i)).expect("supported block");
+            blocks += u16::from(!state.air());
+            fluids += u16::from(state.has_fluid_state());
+        }
+        sections.extend(blocks.to_be_bytes());
+        if fluids != 0 {
+            fluid_count_offsets.push(sections.len());
+        }
+        sections.extend(fluids.to_be_bytes());
         palette(&mut sections, b, 4, 8, 16);
         palette(
             &mut sections,
@@ -166,6 +206,10 @@ pub fn encode_suffix(chunk: Option<&TerrainChunk>, biome: i32, biome_count: usiz
         );
     }
     out.array(&sections);
+    let section_start = out.position() - sections.len();
+    for offset in &mut fluid_count_offsets {
+        *offset += section_start;
+    }
     out.varint(0);
     let mut sky_data = Vec::new();
     let mut block_data = Vec::new();
@@ -202,7 +246,7 @@ pub fn encode_suffix(chunk: Option<&TerrainChunk>, biome: i32, biome_count: usiz
     for b in block_data {
         out.array(&b)
     }
-    out.finish()
+    (out.finish(), fluid_count_offsets)
 }
 /// Protocol 777 LIGHT_UPDATE (ID independently checked against GameProtocols).
 pub fn light_update<'a>(
@@ -264,4 +308,59 @@ pub fn light_update_layers<'a>(
         out.array(data)
     }
     out.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use smolmc_world::terrain::{ImportBounds, Section};
+
+    #[test]
+    fn fluid_sections_send_counts_and_keep_the_old_save_fingerprint_bytes() {
+        let pos = ChunkPos { x: 0, z: 0 };
+        let mut sections: Vec<Option<Section>> = (0..24).map(|_| None).collect();
+        sections[0] = Some(Section {
+            blocks: Packed::singleton(Material::water(0).state(), 4096),
+            biomes: Packed::singleton(0, 64),
+            sky: None,
+            block_light: None,
+        });
+        let terrain = ImportedTerrain {
+            bounds: ImportBounds {
+                min: [0, MIN_Y, 0],
+                max: [16, MIN_Y + 16, 16],
+            },
+            chunks: BTreeMap::from([(
+                pos,
+                Arc::new(TerrainChunk {
+                    pos,
+                    sections: sections.into_boxed_slice(),
+                    light_sections: BTreeMap::new(),
+                    bytes: 0,
+                }),
+            )]),
+            bytes: 0,
+            input_bytes: 0,
+            clipped_blocks: 0,
+            source_files: Vec::new(),
+            removed_palette_entries: BTreeMap::new(),
+        };
+        let chunks = ImportedChunks::new(&terrain, 0, 1).unwrap();
+        let packet = chunks.packet(pos).unwrap();
+        let mut reader = smolmc_protocol_777::Reader::new(&packet[9..]);
+        let heightmaps = reader.varint().unwrap();
+        for _ in 0..heightmaps {
+            reader.varint().unwrap();
+            let longs = reader.varint().unwrap() as usize;
+            reader.take(longs * 8).unwrap();
+        }
+        reader.varint().unwrap();
+        let offset = packet.len() - reader.remaining().len() + 2;
+        assert_eq!(&packet[offset..offset + 2], &4096_u16.to_be_bytes());
+        let mut scratch = Vec::new();
+        let checkpoint = chunks.fingerprint_packet(pos, &mut scratch).unwrap();
+        assert_eq!(&checkpoint[..offset], &packet[..offset]);
+        assert_eq!(&checkpoint[offset..offset + 2], &[0, 0]);
+        assert_eq!(&checkpoint[offset + 2..], &packet[offset + 2..]);
+    }
 }

@@ -44,6 +44,11 @@ pub enum Action {
         max: bool,
     },
     Respawn,
+    ClientCommand,
+    CreativeSlot {
+        slot: i16,
+        item: Option<Item>,
+    },
     Interact {
         entity: i32,
         hand: u8,
@@ -52,6 +57,7 @@ pub enum Action {
     Use {
         hand: u8,
         sequence: i32,
+        rotation: [f32; 2],
     },
 }
 fn bounded(r: &mut Reader<'_>, max: i32) -> Result<i32, E> {
@@ -99,11 +105,45 @@ pub fn decode(bytes: &[u8]) -> Result<Option<Action>, E> {
             }
             Action::Select(v as u8)
         }
-        0x0c => {
-            if bounded(&mut r, 1)? != 0 {
-                return Err(E::UnexpectedPacket);
-            }
-            Action::Respawn
+        0x0c => match bounded(&mut r, 2)? {
+            0 => Action::Respawn,
+            _ => Action::ClientCommand,
+        },
+        0x39 => {
+            let slot = i16::from_be_bytes(r.take(2)?.try_into().unwrap());
+            let count = r.varint()?;
+            let item = if count <= 0 {
+                Some(Item::Empty)
+            } else {
+                let item_id = bounded(&mut r, i32::MAX)?;
+                let added = bounded(&mut r, 256)?;
+                let removed = bounded(&mut r, 256)?;
+                let mut supported = removed == 0;
+                let mut damage = None;
+                for _ in 0..added {
+                    let component = bounded(&mut r, i32::MAX)?;
+                    let len = bounded(&mut r, i32::MAX)? as usize;
+                    let payload = r.take(len)?;
+                    if component == crate::items::DAMAGE_COMPONENT && damage.is_none() {
+                        let mut value = Reader::new(payload);
+                        damage = Some(bounded(&mut value, u16::MAX as i32)? as u16);
+                        value.finish()?;
+                    } else {
+                        supported = false;
+                    }
+                }
+                for _ in 0..removed {
+                    bounded(&mut r, i32::MAX)?;
+                }
+                if supported {
+                    u8::try_from(count)
+                        .ok()
+                        .and_then(|count| Item::new(item_id, count, damage.unwrap_or_default()))
+                } else {
+                    None
+                }
+            };
+            Action::CreativeSlot { slot, item }
         }
         0x13 => match bounded(&mut r, i32::MAX)? {
             0 => Action::Close,
@@ -180,9 +220,12 @@ pub fn decode(bytes: &[u8]) -> Result<Option<Action>, E> {
         0x43 => {
             let hand = bounded(&mut r, 1)? as u8;
             let sequence = bounded(&mut r, i32::MAX)?;
-            finite(&mut r)?;
-            finite(&mut r)?;
-            Action::Use { hand, sequence }
+            let rotation = [finite(&mut r)?, finite(&mut r)?];
+            Action::Use {
+                hand,
+                sequence,
+                rotation,
+            }
         }
         0x29 => {
             let action = bounded(&mut r, 8)?;
@@ -270,6 +313,9 @@ pub fn menu_contents(window: i32, state: i32, slots: &[Item], cursor: Item) -> V
 pub fn open_chest(window: i32) -> Vec<u8> {
     open_menu(window, 2, b"Chest")
 }
+pub fn open_double_chest(window: i32) -> Vec<u8> {
+    open_menu(window, 5, b"Large Chest")
+}
 pub fn open_crafting_table(window: i32) -> Vec<u8> {
     open_menu(window, 12, b"Crafting")
 }
@@ -315,8 +361,41 @@ pub fn swing(id: i32, hand: u8) -> Vec<u8> {
     o.finish()
 }
 pub const ENTITY_ARROW: i32 = 6;
+pub const ENTITY_COW: i32 = 30;
+pub const ENTITY_CREEPER: i32 = 32;
+pub const ENTITY_EGG: i32 = 40;
+pub const ENTITY_ENDER_PEARL: i32 = 45;
 pub const ENTITY_FALLING_BLOCK: i32 = 52;
+pub const ENTITY_FIREBALL: i32 = 53;
+pub const ENTITY_PIG: i32 = 101;
+pub const ENTITY_SPLASH_POTION: i32 = 108;
+pub const ENTITY_SHEEP: i32 = 114;
+pub const ENTITY_SKELETON: i32 = 118;
+pub const ENTITY_SMALL_FIREBALL: i32 = 121;
+pub const ENTITY_SNOWBALL: i32 = 123;
 pub const ENTITY_TNT: i32 = 136;
+pub const ENTITY_ZOMBIE: i32 = 154;
+pub const ENTITY_FISHING_BOBBER: i32 = 160;
+
+pub const EFFECT_SPEED: i32 = 0;
+pub const EFFECT_SLOWNESS: i32 = 1;
+pub const EFFECT_HASTE: i32 = 2;
+pub const EFFECT_STRENGTH: i32 = 4;
+pub const EFFECT_INSTANT_HEALTH: i32 = 5;
+pub const EFFECT_INSTANT_DAMAGE: i32 = 6;
+pub const EFFECT_JUMP_BOOST: i32 = 7;
+pub const EFFECT_REGENERATION: i32 = 9;
+pub const EFFECT_RESISTANCE: i32 = 10;
+pub const EFFECT_FIRE_RESISTANCE: i32 = 11;
+pub const EFFECT_WATER_BREATHING: i32 = 12;
+pub const EFFECT_INVISIBILITY: i32 = 13;
+pub const EFFECT_NIGHT_VISION: i32 = 15;
+pub const EFFECT_HUNGER: i32 = 16;
+pub const EFFECT_WEAKNESS: i32 = 17;
+pub const EFFECT_POISON: i32 = 18;
+pub const EFFECT_WITHER: i32 = 19;
+pub const EFFECT_ABSORPTION: i32 = 21;
+pub const EFFECT_SATURATION: i32 = 22;
 
 pub fn health(value: f32) -> Vec<u8> {
     health_full(value, 20, 5.)
@@ -337,6 +416,66 @@ pub fn metadata(id: i32, value: f32) -> Vec<u8> {
     o.byte(255);
     o.finish()
 }
+pub fn entity_shared_flags(id: i32, flags: u8) -> Vec<u8> {
+    let mut o = Encoder::new(0x65);
+    o.varint(id);
+    o.byte(0);
+    o.varint(0);
+    o.byte(flags);
+    o.byte(255);
+    o.finish()
+}
+pub fn entity_air_supply(id: i32, air: i32) -> Vec<u8> {
+    let mut o = Encoder::new(0x65);
+    o.varint(id);
+    o.byte(1);
+    o.varint(1);
+    o.varint(air);
+    o.byte(255);
+    o.finish()
+}
+pub fn player_absorption(id: i32, amount: f32) -> Vec<u8> {
+    let mut o = Encoder::new(0x65);
+    o.varint(id);
+    o.byte(17);
+    o.varint(3);
+    o.raw(&amount.to_be_bytes());
+    o.byte(255);
+    o.finish()
+}
+pub fn creeper_meta(id: i32, swell_dir: i32, powered: bool, ignited: bool) -> Vec<u8> {
+    let mut o = Encoder::new(0x65);
+    o.varint(id);
+    o.byte(16);
+    o.varint(1);
+    o.varint(swell_dir);
+    o.byte(17);
+    o.varint(8);
+    o.boolean(powered);
+    o.byte(18);
+    o.varint(8);
+    o.boolean(ignited);
+    o.byte(255);
+    o.finish()
+}
+pub fn fishing_hook_meta(id: i32, hooked_plus_one: i32) -> Vec<u8> {
+    let mut o = Encoder::new(0x65);
+    o.varint(id);
+    o.byte(8);
+    o.varint(1);
+    o.varint(hooked_plus_one);
+    o.byte(255);
+    o.finish()
+}
+pub fn throwable_item_meta(id: i32, item: Item) -> Vec<u8> {
+    let mut o = Encoder::new(0x65);
+    o.varint(id);
+    o.byte(8);
+    o.varint(7);
+    stack(&mut o, item);
+    o.byte(255);
+    o.finish()
+}
 pub fn living_flags(id: i32, flags: u8) -> Vec<u8> {
     let mut o = Encoder::new(0x65);
     o.varint(id);
@@ -345,6 +484,25 @@ pub fn living_flags(id: i32, flags: u8) -> Vec<u8> {
     o.byte(flags);
     o.byte(255);
     o.finish()
+}
+pub fn mob_aggressive(id: i32, aggressive: bool) -> Vec<u8> {
+    let mut o = Encoder::new(0x65);
+    o.varint(id);
+    o.byte(15);
+    o.varint(0);
+    o.byte(if aggressive { 4 } else { 0 });
+    o.byte(255);
+    o.finish()
+}
+/// Sheep's protocol-777 byte metadata. Its low nibble is the DyeColor ID.
+pub fn sheep_coat(id: i32, color: u8, shorn: bool) -> Vec<u8> {
+    let mut out = Encoder::new(0x65);
+    out.varint(id);
+    out.byte(18);
+    out.varint(0);
+    out.byte((color & 15) | (u8::from(shorn) << 4));
+    out.byte(255);
+    out.finish()
 }
 pub fn tnt_fuse(id: i32, fuse: i32) -> Vec<u8> {
     let mut o = Encoder::new(0x65);
@@ -415,7 +573,7 @@ pub fn explode(
     o.string("minecraft:entity.generic.explode");
     o.boolean(false);
     o.varint(0); // empty WeightedList<ExplosionParticleInfo>
-    o.boolean(false);
+    o.boolean(true); // Let the client play the explosion's sound once.
     o.finish()
 }
 pub fn damage(id: i32, source: i32, damage_type: i32) -> Vec<u8> {
@@ -440,10 +598,24 @@ pub fn velocity(id: i32, v: [f64; 3]) -> Vec<u8> {
     o.finish()
 }
 pub fn death(id: i32) -> Vec<u8> {
-    let mut o = Encoder::new(0x22);
-    o.raw(&id.to_be_bytes());
-    o.byte(3);
-    o.finish()
+    entity_event(id, 3)
+}
+pub fn sheep_grazing(id: i32) -> Vec<u8> {
+    entity_event(id, 10)
+}
+pub fn block_break_effect(pos: [i32; 3], state: i32) -> Vec<u8> {
+    let mut out = Encoder::new(0x2f);
+    out.raw(&2001i32.to_be_bytes());
+    out.raw(&crate::play::pack_block_pos(pos).to_be_bytes());
+    out.raw(&state.to_be_bytes());
+    out.boolean(false);
+    out.finish()
+}
+fn entity_event(id: i32, event: u8) -> Vec<u8> {
+    let mut out = Encoder::new(0x22);
+    out.raw(&id.to_be_bytes());
+    out.byte(event);
+    out.finish()
 }
 pub fn killed(id: i32) -> Vec<u8> {
     let mut o = Encoder::new(0x45);
@@ -477,11 +649,14 @@ pub fn abilities() -> Vec<u8> {
     o.finish()
 }
 
-/// Vanilla sword modifier synchronizes the local player's cooldown indicator.
+/// Vanilla sword & speed modifiers synchronize attack cooldown and movement speed.
 pub fn attributes(id: i32, main: Item) -> Vec<u8> {
+    attributes_with_speed(id, main, 0.1f64)
+}
+pub fn attributes_with_speed(id: i32, main: Item, move_speed: f64) -> Vec<u8> {
     let mut o = Encoder::new(0x86);
     o.varint(id);
-    o.varint(1);
+    o.varint(2);
     o.varint(5);
     o.raw(&4f64.to_be_bytes());
     if let Some(modifier) = main.speed_modifier() {
@@ -492,6 +667,9 @@ pub fn attributes(id: i32, main: Item) -> Vec<u8> {
     } else {
         o.varint(0);
     }
+    o.varint(26); // Attributes.MOVEMENT_SPEED
+    o.raw(&move_speed.to_be_bytes());
+    o.varint(0);
     o.finish()
 }
 pub fn critical(id: i32) -> Vec<u8> {
@@ -504,7 +682,14 @@ pub fn critical(id: i32) -> Vec<u8> {
 /// Inline named sound holder avoids copying the static sound registry. The
 /// vanilla holder codec uses tag 0 for an inline sound event.
 pub fn sound(name: &str, position: [f64; 3], seed: i64) -> Vec<u8> {
-    positioned_sound(name, position, seed, 7, 1.)
+    player_sound(name, position, seed, 1., 1.)
+}
+pub fn player_sound(name: &str, position: [f64; 3], seed: i64, volume: f32, pitch: f32) -> Vec<u8> {
+    positioned_sound(name, position, seed, 7, volume, pitch)
+}
+pub fn mob_sound(name: &str, position: [f64; 3], seed: i64, hostile: bool, pitch: f32) -> Vec<u8> {
+    let source = if hostile { 5 } else { 6 };
+    positioned_sound(name, position, seed, source, 1.0, pitch)
 }
 pub fn chest_sound(open: bool, position: [i32; 3], seed: i64) -> Vec<u8> {
     let name = if open {
@@ -518,6 +703,7 @@ pub fn chest_sound(open: bool, position: [i32; 3], seed: i64) -> Vec<u8> {
         seed,
         4,
         0.5,
+        1.0,
     )
 }
 pub fn door_sound(open: bool, position: [i32; 3], seed: i64) -> Vec<u8> {
@@ -535,6 +721,7 @@ pub fn block_sound(name: &str, position: [i32; 3], seed: i64, volume: f32) -> Ve
         seed,
         4,
         volume,
+        1.0,
     )
 }
 fn positioned_sound(
@@ -543,6 +730,7 @@ fn positioned_sound(
     seed: i64,
     source: i32,
     volume: f32,
+    pitch: f32,
 ) -> Vec<u8> {
     let mut o = Encoder::new(0x77);
     o.varint(0);
@@ -553,10 +741,12 @@ fn positioned_sound(
         o.raw(&((v * 8.) as i32).to_be_bytes());
     }
     o.raw(&volume.to_be_bytes());
-    o.raw(&1f32.to_be_bytes());
+    o.raw(&pitch.to_be_bytes());
     o.raw(&seed.to_be_bytes());
     o.finish()
 }
+pub const PARTICLE_SMOKE: i32 = 72;
+
 pub fn particles(
     kind: i32,
     position: [f64; 3],
@@ -660,4 +850,15 @@ mod tests {
         assert_eq!(swing(7, 1), [0x7b, 7, 1, 1, 6]);
         assert_eq!(metadata(7, 0.), [0x65, 7, 9, 3, 0, 0, 0, 0, 255]);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn sheep_feedback_matches_the_vanilla_777_codec_vectors() {
+    assert_eq!(sheep_coat(13, 14, true), [0x65, 13, 18, 0, 30, 255]);
+    assert_eq!(sheep_grazing(13), [0x22, 0, 0, 0, 13, 10]);
+    assert_eq!(
+        block_break_effect([0; 3], 9),
+        [0x2f, 0, 0, 7, 209, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 9, 0]
+    );
 }

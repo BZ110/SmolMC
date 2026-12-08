@@ -38,12 +38,15 @@ public final class Protocol777ReferenceCheck {
     var base = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY);
     var dimensions = materialize(net.minecraft.core.registries.Registries.DIMENSION_TYPE, lookup);
     var damages = materialize(net.minecraft.core.registries.Registries.DAMAGE_TYPE, lookup);
+    var clocks = materialize(net.minecraft.core.registries.Registries.WORLD_CLOCK, lookup);
     var extra =
         java.util.stream.Stream.of(
             new RegistryAccess.RegistryEntry<>(
                 net.minecraft.core.registries.Registries.DIMENSION_TYPE, dimensions),
             new RegistryAccess.RegistryEntry<>(
-                net.minecraft.core.registries.Registries.DAMAGE_TYPE, damages));
+                net.minecraft.core.registries.Registries.DAMAGE_TYPE, damages),
+            new RegistryAccess.RegistryEntry<>(
+                net.minecraft.core.registries.Registries.WORLD_CLOCK, clocks));
     var access =
         new RegistryAccess.ImmutableRegistryAccess(
             java.util.stream.Stream.concat(base.registries(), extra));
@@ -52,6 +55,11 @@ public final class Protocol777ReferenceCheck {
     var serverbound = GameProtocols.SERVERBOUND_TEMPLATE.bind(
         RegistryFriendlyByteBuf.decorator(access), new GameProtocols.Context() {
           public boolean hasInfiniteMaterials() { return false; }
+          public boolean canUseCommandBlocks() { return false; }
+        });
+    var creativeServerbound = GameProtocols.SERVERBOUND_TEMPLATE.bind(
+        RegistryFriendlyByteBuf.decorator(access), new GameProtocols.Context() {
+          public boolean hasInfiniteMaterials() { return true; }
           public boolean canUseCommandBlocks() { return false; }
         });
     if (BuiltInRegistries.ATTRIBUTE.getId(
@@ -66,8 +74,11 @@ public final class Protocol777ReferenceCheck {
             != 77
         || BuiltInRegistries.PARTICLE_TYPE.getId(
                 net.minecraft.core.particles.ParticleTypes.DAMAGE_INDICATOR)
-            != 14) throw new AssertionError("particle registry mismatch");
-    System.out.println("PASS actual particle IDs sweep_attack=77 damage_indicator=14");
+            != 14
+        || BuiltInRegistries.PARTICLE_TYPE.getId(
+                net.minecraft.core.particles.ParticleTypes.SMOKE)
+            != 72) throw new AssertionError("particle registry mismatch");
+    System.out.println("PASS actual particle IDs sweep_attack=77 damage_indicator=14 smoke=72");
     try (var in = new DataInputStream(Files.newInputStream(Path.of(args[0])))) {
       while (in.available() > 0) {
         String expected = in.readUTF();
@@ -75,6 +86,20 @@ public final class Protocol777ReferenceCheck {
         byte[] body = in.readNBytes(n);
 
         var buffer = Unpooled.wrappedBuffer(body);
+        if (expected.equals("ServerboundSetCreativeModeSlotPacket")) {
+          var decoded = creativeServerbound.codec().decode(buffer);
+          if (!(decoded instanceof net.minecraft.network.protocol.game.ServerboundSetCreativeModeSlotPacket slot)
+              || slot.slotNum() != 44 || slot.itemStack().getItem() != Items.IRON_PICKAXE
+              || slot.itemStack().getDamageValue() != 7 || buffer.isReadable()) {
+            throw new AssertionError("creative slot or untrusted damage component mismatch");
+          }
+          var encoded = Unpooled.buffer();
+          creativeServerbound.codec().encode(encoded, decoded);
+          if (!java.util.Arrays.equals(body, io.netty.buffer.ByteBufUtil.getBytes(encoded)))
+            throw new AssertionError("creative slot re-encode mismatch");
+          System.out.println("PASS ServerboundSetCreativeModeSlotPacket exact vanilla decode/re-encode");
+          continue;
+        }
         if (expected.equals("ServerboundPlaceRecipePacket")) {
           var decoded = serverbound.codec().decode(buffer);
           if (!(decoded instanceof net.minecraft.network.protocol.game.ServerboundPlaceRecipePacket recipe)
@@ -143,11 +168,13 @@ public final class Protocol777ReferenceCheck {
             case 4 -> net.minecraft.world.inventory.MenuType.GENERIC_9x3;
             case 5 -> net.minecraft.world.inventory.MenuType.CRAFTING;
             case 6 -> net.minecraft.world.inventory.MenuType.FURNACE;
+            case 9 -> net.minecraft.world.inventory.MenuType.GENERIC_9x6;
             default -> throw new AssertionError("Unexpected screen ID");
           };
           String title = switch (menu.getContainerId()) {
             case 4 -> "Chest";
             case 5 -> "Crafting";
+            case 9 -> "Large Chest";
             default -> "Furnace";
           };
           if (menu.getType() != expectedType || !menu.getTitle().getString().equals(title)) {
@@ -283,12 +310,35 @@ public final class Protocol777ReferenceCheck {
             throw new AssertionError("block sound position or volume mismatch: " + sound.getVolume() + " @" + sound.getX() + "," + sound.getY());
           }
         }
+        if (decoded instanceof net.minecraft.network.protocol.game.ClientboundSoundPacket sound
+            && sound.getSound().value().location().toString().equals("minecraft:entity.creeper.primed")
+            && (sound.getSource() != net.minecraft.sounds.SoundSource.HOSTILE
+                || sound.getVolume() != 1.0f || sound.getPitch() != 0.5f)) {
+          throw new AssertionError("creeper fuse sound mismatch");
+        }
+        if (decoded instanceof net.minecraft.network.protocol.game.ClientboundSetEquipmentPacket equipment
+            && equipment.getEntity() == 118
+            && (equipment.getSlots().getFirst().getFirst() != net.minecraft.world.entity.EquipmentSlot.MAINHAND
+                || !equipment.getSlots().getFirst().getSecond().is(net.minecraft.world.item.Items.BOW))) {
+          throw new AssertionError("skeleton bow equipment mismatch");
+        }
+        if (decoded instanceof net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket entityData
+            && entityData.id() == 118) {
+          var member = net.minecraft.world.entity.Mob.class.getDeclaredField("DATA_MOB_FLAGS_ID");
+          member.setAccessible(true);
+          var accessor = (net.minecraft.network.syncher.EntityDataAccessor<?>) member.get(null);
+          var data = entityData.packedItems().getFirst();
+          if (data.id() != accessor.id() || data.serializer() != accessor.serializer()
+              || !Byte.valueOf((byte) 4).equals(data.value())) {
+            throw new AssertionError("mob aggression metadata mismatch");
+          }
+        }
         if (decoded instanceof net.minecraft.network.protocol.game.ClientboundCooldownPacket cd) {
           if (!cd.cooldownGroup().toString().equals("minecraft:shield") || cd.duration() != 100)
             throw new AssertionError("cooldown packet mismatch");
         }
         if (decoded instanceof net.minecraft.network.protocol.game.ClientboundExplodePacket ex) {
-          if (ex.radius() != 4.0f || ex.blockCount() != 3)
+          if (ex.radius() != 4.0f || ex.blockCount() != 3 || !ex.playSound())
             throw new AssertionError("explode packet mismatch");
         }
         if (decoded instanceof net.minecraft.network.protocol.game.ClientboundSetHealthPacket hp) {

@@ -1,0 +1,48 @@
+# Handshake, status, and join protocol
+
+Run `scripts/vanilla_likeness/test.sh vanilla_likeness::protocol::`.
+The inherited join run had 29 tests, 12 passes, and 17 failures. The
+validation ledger describes later source reviews. The six pre-login tests
+were run independently of the latest full snapshot, with two passes and
+four failures. Their independent source review is pending. See
+[VALIDATION.md](../VALIDATION.md).
+
+| Mechanic | Vanilla source | Scope |
+| --- | --- | --- |
+| Status | `ServerHandshakePacketListenerImpl`, `ServerStatusPacketListenerImpl`, `StatusProtocols`, `MinecraftServer.buildServerStatus` | Older client gets actual version from `version.json`, pong echoes a signed long, ping can arrive first, second status request closes |
+| Login and transfer rejection | `ClientIntentionPacket`, `ClientIntent`, `ServerHandshakePacketListenerImpl.beginLogin`, `DedicatedServerProperties`, `ClientboundLoginDisconnectPacket` | Exact translated rejection at the 753/754 cutoff and for disabled transfer, with EOF after the response |
+| Play bootstrap | `server/players/PlayerList.java` `placeNewPlayer`, `sendLevelInfo` | Login identity, game mode/rules, abilities, initial slot and permissions, teleport, dimensions, spawn, server data, initial time and world border |
+| Initial synchronization | `ServerPlayer.initInventoryMenu`, `AbstractContainerMenu.sendAllDataToRemote`, `ServerRecipeBook.sendInitialRecipeBook` | Initial inventory shape/state, recipe book order, initial ticking state and effects |
+| Joining a peer | `PlayerList.placeNewPlayer`, `ClientboundPlayerInfoUpdatePacket.createPlayerInitializing` | Join announcement recipient and player info actions |
+
+## Stock reference cross-check (setup-blocked, Awaiting validation)
+
+`protocol::stock_reference` (`#[ignore]`) re-checks about 14 of the
+`protocol::join` expectations (Login fields, ChangeDifficulty second,
+abilities, held slot, permission event 24, first teleport, PlayerInfo action
+mask 0xff, default border, `sendLevelInfo` order, TickingState, PostEffects)
+on the stock 26.3 server through `harness::stock`. It has never run: the game
+files are not imported. See [REFERENCE.md](../REFERENCE.md).
+
+## Defects
+
+| ID | Class | Vanilla expectation and source | Observed in inherited full run | Test under `protocol::join` |
+| --- | --- | --- | --- | --- |
+| JOIN-01 | POLICY | Default dimension identities and available dimension keys come from `PlayerList.placeNewPlayer` and `ServerPlayer.createCommonSpawnInfo`. | Login and spawn use `smolmc:bootstrap`, the three-level list is absent. | `join_login_dimension_is_overworld` |
+| JOIN-02 | MISSING | `PlayerList.placeNewPlayer` sends ChangeDifficulty, initial held slot, permission EntityEvent, recipe settings and ServerData. | Those packets are absent or fail the relative-order checks. | `join_core_packet_relative_order` |
+| JOIN-03 | MISSING | `PlayerList.sendLevelInfo` sends InitializeBorder and ticking state/step. The join path sends PostEffects. `WorldBorder.Settings.DEFAULT` supplies warning time 300. | Border, ticking state and PostEffects are absent. | `join_sends_default_world_border` |
+| JOIN-04 | DISCREPANCY / POLICY | `AbstractContainerMenu.incrementStateId` yields first state ID 1. Fresh `Player` inventory is empty. | State ID 0 and a configured starter kit. | `join_inventory_sync_has_46_slots_and_state_id_one`, `join_new_player_inventory_is_empty` |
+| JOIN-05 | MISSING / DISCREPANCY | `placeNewPlayer` broadcasts the translated join message to existing players. `createPlayerInitializing` selects all initialization actions. | Existing player receives no join notice, initial action mask is `0x8f`. | `join_existing_player_receives_translatable_join_message`, `join_player_info_initializing_action_set_is_complete` |
+
+## Pre-login defects
+
+| ID | Class | Expectation | Observed in `antigravity-resume-handshake.log` |
+| --- | --- | --- | --- |
+| CONN-01 | DISCREPANCY | Login at protocol 753 yields `multiplayer.disconnect.outdated_client` with version `26.3`. At 754 it yields `multiplayer.disconnect.incompatible`. | Both requests get the same literal message. |
+| CONN-02 | DISCREPANCY | Disabled transfer returns `multiplayer.disconnect.transfers_disabled`. | The login packet contains a literal message. |
+| CONN-03 | DISCREPANCY | A first-packet ping in Status returns a pong, then closes. | The socket closes without a reply. |
+
+The pre-login tests use `Service::handle` and finish before online
+authentication. Existing join tests use the synthetic authenticated
+transport. Authenticated transfer and interaction with the online
+authentication service remain untested here.

@@ -16,7 +16,6 @@ public final class Terrain777Catalog {
       String name=BuiltInRegistries.BLOCK.getKey(block).toString();
       for (var state : block.getStateDefinition().getPossibleStates()) {
         boolean managedContainer = (name.equals("minecraft:chest")
-                && state.getValue(net.minecraft.world.level.block.ChestBlock.TYPE) == net.minecraft.world.level.block.state.properties.ChestType.SINGLE
                 && !state.getValue(net.minecraft.world.level.block.ChestBlock.WATERLOGGED))
             || (name.equals("minecraft:furnace")
                 && !state.getValue(net.minecraft.world.level.block.AbstractFurnaceBlock.LIT));
@@ -24,7 +23,18 @@ public final class Terrain777Catalog {
             name.equals("minecraft:torch")
                 || name.equals("minecraft:wall_torch")
                 || (name.equals("minecraft:lantern")
-                    && !state.getValue(net.minecraft.world.level.block.LanternBlock.WATERLOGGED));
+                    && !state.getValue(net.minecraft.world.level.block.LanternBlock.WATERLOGGED))
+                || (name.equals("minecraft:fire") && Block.getId(state) == 4962);
+        boolean supportedFluid =
+            (name.equals("minecraft:water") || name.equals("minecraft:lava"))
+                && state.getFluidState().getAmount() >= 1;
+        int stateId = Block.getId(state);
+        boolean supportedWetSlab = stateId == 15177 || stateId == 15179
+            || stateId == 15249 || stateId == 15251 || stateId == 15273 || stateId == 15275;
+        boolean supportedCrop =
+            name.equals("minecraft:farmland")
+                || name.equals("minecraft:wheat")
+                || (name.equals("minecraft:oak_sapling") && Block.getId(state) == 30);
         boolean supportedDoor = (name.equals("minecraft:oak_door")
                 && !state.getValue(net.minecraft.world.level.block.DoorBlock.POWERED))
             || (name.equals("minecraft:oak_trapdoor")
@@ -44,9 +54,9 @@ public final class Terrain777Catalog {
         boolean bedEntity = name.equals("minecraft:white_bed");
         var shape=state.getCollisionShape(EmptyBlockGetter.INSTANCE,BlockPos.ZERO);
         boolean full=Block.isShapeFullBlock(shape);
-        if (!shape.isEmpty() && !full && !managedContainer && !supportedTorch && !supportedDoor && !name.endsWith("_slab") && !name.endsWith("_stairs") && !name.equals("minecraft:snow")) continue;
-        if (!state.getFluidState().isEmpty() || (state.hasBlockEntity() && !managedContainer && !bedEntity)) continue;
-        if (state.getLightEmission()!=0 && !supportedTorch) continue;
+        if (!shape.isEmpty() && !full && !managedContainer && !supportedTorch && !supportedDoor && !supportedCrop && !name.endsWith("_slab") && !name.endsWith("_stairs") && !name.equals("minecraft:snow")) continue;
+        if ((!state.getFluidState().isEmpty() && !supportedFluid && !supportedWetSlab) || (state.hasBlockEntity() && !managedContainer && !bedEntity)) continue;
+        if (state.getLightEmission()!=0 && !supportedTorch && !supportedFluid) continue;
         var row=new LinkedHashMap<String,Object>();
         row.put("replaceable",state.canBeReplaced());row.put("hardness",state.getDestroySpeed(EmptyBlockGetter.INSTANCE,BlockPos.ZERO));row.put("requires_tool",state.requiresCorrectToolForDrops());row.put("block_id",BuiltInRegistries.BLOCK.getId(block));row.put("id",Block.getId(state)); row.put("name",name);
         var props=new TreeMap<String,String>();

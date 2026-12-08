@@ -35,8 +35,10 @@ fn product(item: Item) -> Option<Item> {
         1017 => 1018,                     // raw iron -> iron ingot
         1019 => 1020,                     // raw copper -> copper ingot
         1021 => 1022,                     // raw gold -> gold ingot
+        1097 => 1098,                     // porkchop -> cooked porkchop
         1260 => 1261,                     // beef -> cooked beef
         1379 => 1380,                     // potato -> baked potato
+        1415 => 1416,                     // mutton -> cooked mutton
         88 | 91 => 231,                   // sand and red sand -> glass
         id if LOGS.contains(&id) => 1011, // supported oak logs and wood -> charcoal
         _ => return None,
@@ -45,8 +47,8 @@ fn product(item: Item) -> Option<Item> {
 }
 
 pub(crate) fn furnace_inputs() -> Vec<u8> {
-    let mut items = Vec::with_capacity(8 + LOGS.len());
-    items.extend_from_slice(&[62, 88, 91, 1017, 1019, 1021, 1260, 1379]);
+    let mut items = Vec::with_capacity(10 + LOGS.len());
+    items.extend_from_slice(&[62, 88, 91, 1017, 1019, 1021, 1097, 1260, 1379, 1415]);
     items.extend_from_slice(LOGS);
     smolmc_protocol_777::recipes::furnace_inputs(&items)
 }
@@ -81,7 +83,7 @@ impl Snapshot {
             && (fuel_stack == Item::Empty || fuel(fuel_stack) > 0)
             && matches!(
                 output.id(),
-                0 | 1 | 231 | 1011 | 1018 | 1020 | 1022 | 1261 | 1380
+                0 | 1 | 231 | 1011 | 1018 | 1020 | 1022 | 1098 | 1261 | 1380 | 1416
             )
     }
 

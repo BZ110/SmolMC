@@ -334,6 +334,176 @@ impl Item {
         count: 1,
         damage: 0,
     };
+    pub const Bucket: Self = Self {
+        id: 1128,
+        count: 1,
+        damage: 0,
+    };
+    pub const WaterBucket: Self = Self {
+        id: 1129,
+        count: 1,
+        damage: 0,
+    };
+    pub const LavaBucket: Self = Self {
+        id: 1130,
+        count: 1,
+        damage: 0,
+    };
+    pub const Snowball: Self = Self {
+        id: 1132,
+        count: 1,
+        damage: 0,
+    };
+    pub const MilkBucket: Self = Self {
+        id: 1134,
+        count: 1,
+        damage: 0,
+    };
+    pub const Shears: Self = Self {
+        id: 1255,
+        count: 1,
+        damage: 0,
+    };
+    pub const Leather: Self = Self {
+        id: 1133,
+        count: 1,
+        damage: 0,
+    };
+    pub const Egg: Self = Self {
+        id: 1148,
+        count: 1,
+        damage: 0,
+    };
+    pub const FishingRod: Self = Self {
+        id: 1186,
+        count: 1,
+        damage: 0,
+    };
+    pub const BoneMeal: Self = Self {
+        id: 1215,
+        count: 1,
+        damage: 0,
+    };
+    pub const Bone: Self = Self {
+        id: 1216,
+        count: 1,
+        damage: 0,
+    };
+    pub const RottenFlesh: Self = Self {
+        id: 1264,
+        count: 1,
+        damage: 0,
+    };
+    pub const EnderPearl: Self = Self {
+        id: 1265,
+        count: 1,
+        damage: 0,
+    };
+    pub const Potion: Self = Self {
+        id: 1271,
+        count: 1,
+        damage: 0,
+    };
+    pub const SplashPotion: Self = Self {
+        id: 1442,
+        count: 1,
+        damage: 0,
+    };
+    pub const FireCharge: Self = Self {
+        id: 1369,
+        count: 1,
+        damage: 0,
+    };
+    pub const EnchantedGoldenApple: Self = Self {
+        id: 1101,
+        count: 1,
+        damage: 0,
+    };
+    pub const WheatSeeds: Self = Self {
+        id: 1065,
+        count: 1,
+        damage: 0,
+    };
+    pub const OakSapling: Self = Self {
+        id: 77,
+        count: 1,
+        damage: 0,
+    };
+    pub const Porkchop: Self = Self {
+        id: 1097,
+        count: 1,
+        damage: 0,
+    };
+    pub const CookedPorkchop: Self = Self {
+        id: 1098,
+        count: 1,
+        damage: 0,
+    };
+    pub const Mutton: Self = Self {
+        id: 1415,
+        count: 1,
+        damage: 0,
+    };
+    pub const CookedMutton: Self = Self {
+        id: 1416,
+        count: 1,
+        damage: 0,
+    };
+    pub const WhiteWool: Self = Self {
+        id: 250,
+        count: 1,
+        damage: 0,
+    };
+    pub const WoodenHoe: Self = Self {
+        id: 1029,
+        count: 1,
+        damage: 0,
+    };
+    pub const StoneHoe: Self = Self {
+        id: 1039,
+        count: 1,
+        damage: 0,
+    };
+    pub const IronHoe: Self = Self {
+        id: 1049,
+        count: 1,
+        damage: 0,
+    };
+    pub const DiamondHoe: Self = Self {
+        id: 1054,
+        count: 1,
+        damage: 0,
+    };
+    pub const CowSpawnEgg: Self = Self {
+        id: 1281,
+        count: 1,
+        damage: 0,
+    };
+    pub const PigSpawnEgg: Self = Self {
+        id: 1282,
+        count: 1,
+        damage: 0,
+    };
+    pub const SheepSpawnEgg: Self = Self {
+        id: 1283,
+        count: 1,
+        damage: 0,
+    };
+    pub const ZombieSpawnEgg: Self = Self {
+        id: 1333,
+        count: 1,
+        damage: 0,
+    };
+    pub const SkeletonSpawnEgg: Self = Self {
+        id: 1328,
+        count: 1,
+        damage: 0,
+    };
+    pub const CreeperSpawnEgg: Self = Self {
+        id: 1341,
+        count: 1,
+        damage: 0,
+    };
     pub const BakedPotato: Self = Self {
         id: 1380,
         count: 1,
@@ -425,15 +595,35 @@ impl Item {
     pub fn is_axe(self) -> bool {
         self.info().is_some_and(|i| i.axe)
     }
+    pub fn is_hoe(self) -> bool {
+        matches!(self.id, 1029 | 1039 | 1049 | 1054)
+    }
+    pub fn spawn_egg_entity(self) -> Option<i32> {
+        match self.id {
+            1281 => Some(crate::pvp::ENTITY_COW),
+            1282 => Some(crate::pvp::ENTITY_PIG),
+            1283 => Some(crate::pvp::ENTITY_SHEEP),
+            1333 => Some(crate::pvp::ENTITY_ZOMBIE),
+            1328 => Some(crate::pvp::ENTITY_SKELETON),
+            1341 => Some(crate::pvp::ENTITY_CREEPER),
+            _ => None,
+        }
+    }
     pub fn food_stats(self) -> Option<(i32, f32, bool)> {
         match self.id {
             1007 => Some((4, 2.4, false)),  // apple
             1067 => Some((5, 6.0, false)),  // bread
+            1097 => Some((3, 1.8, false)),  // porkchop
+            1098 => Some((8, 12.8, false)), // cooked_porkchop
             1100 => Some((4, 9.6, true)),   // golden_apple
+            1101 => Some((4, 9.6, true)),   // enchanted_golden_apple
             1260 => Some((3, 1.8, false)),  // raw beef
             1261 => Some((8, 12.8, false)), // steak
+            1264 => Some((4, 0.8, false)),  // rotten_flesh
             1379 => Some((1, 0.6, false)),  // potato
             1380 => Some((5, 6.0, false)),  // baked_potato
+            1415 => Some((2, 1.2, false)),  // mutton
+            1416 => Some((6, 9.6, false)),  // cooked_mutton
             _ => None,
         }
     }

@@ -1,0 +1,151 @@
+[
+  {
+    "id": "kiro-baseline",
+    "date": "2026-12-06",
+    "label": "Kiro baseline",
+    "missing": 1808,
+    "failed": 1805,
+    "passed": 1009,
+    "ignored": 0,
+    "evidence": {
+      "summary_and_failure_index": {
+        "path": "target/vl-recovered/logs/full2-failures.tsv",
+        "sha256": "5c37d979ff6d9f6669a18f038d9f055a5fcbc93e9ba66e39a26f4167ac197f22"
+      }
+    }
+  },
+  {
+    "id": "macos-recovery",
+    "date": "2026-12-06",
+    "label": "macOS recovery",
+    "failed": 1667,
+    "missing": 2210,
+    "passed": 1854,
+    "ignored": 6,
+    "evidence": {
+      "log": {
+        "path": "target/vl-recovered/logs/macos-full-final.log",
+        "sha256": "1646c62d9f3d7fadbf5a784d363ae8160305688c49e57726773a9a7c15fa07e3"
+      },
+      "failure_index": {
+        "path": "target/vl-recovered/logs/macos-full-final-failures.tsv",
+        "sha256": "df878d903754b1f3400da18e54e121e610e7080543b1d36b81b4825d3113681f"
+      }
+    }
+  },
+  {
+    "id": "offline-recovery",
+    "date": "2026-12-07",
+    "label": "Offline recovery",
+    "passed": 2092,
+    "failed": 1801,
+    "missing": 3191,
+    "ignored": 19,
+    "evidence": {
+      "log": {
+        "path": "target/vl-recovered/logs/chatgpt-offline/full-pretty.log",
+        "sha256": "c5f06d4d3ce134f014e1728bcb9c961f7e265fb0a270810c10c80470a4a65872"
+      },
+      "failure_index": {
+        "path": "target/vl-recovered/logs/chatgpt-offline/full-failures.tsv",
+        "sha256": "f8a91efc817de07d2226e29a3a7e6abd31241a8022316ab13b2e0c510c9c88e5"
+      },
+      "registrations": {
+        "path": "target/vl-recovered/logs/chatgpt-offline/tests-list.txt",
+        "sha256": "303261eba442746acfa01b738222468b5734abdfbea0a8be4188639a2a252fbc"
+      }
+    },
+    "results": "runs/offline-recovery.tsv"
+  },
+  {
+    "id": "native-pvp",
+    "date": "2026-12-07",
+    "label": "Native PvP expansion",
+    "missing": 5264,
+    "failed": 2438,
+    "passed": 2613,
+    "ignored": 205,
+    "evidence": {
+      "log": {
+        "path": "target/vl-recovered/logs/codex-pvp/full-parity.log",
+        "sha256": "6899d4082abe8c96486de16f517578c8b8ee881182c24f917ac6b7c174844abd"
+      },
+      "failure_index": {
+        "path": "target/vl-recovered/logs/codex-pvp/full-parity-failures.tsv",
+        "sha256": "593ae5e57f32e0ffb1a7f249b401db994470f278dd0d6b3e2fe6a874a538bf3c"
+      }
+    }
+  },
+  {
+    "id": "readme-status",
+    "date": "2026-12-07",
+    "label": "README status run",
+    "passed": 2612,
+    "failed": 2440,
+    "missing": 5271,
+    "ignored": 211,
+    "evidence": {
+      "log": {
+        "path": "target/vl-recovered/logs/visual-status/readme-full.log",
+        "sha256": "4ef2ee55baaa687942e1129549a7b12c646e6ee7af47b7a86f49ca1ad7062c82"
+      },
+      "failure_index": {
+        "path": "target/vl-recovered/logs/visual-status/readme-failures.tsv",
+        "sha256": "943a3cffc55bd4ca73478cd4f4c660e56370e94d78aad429475fe6e605b3b2b4"
+      },
+      "registrations": {
+        "path": "target/vl-recovered/logs/visual-status/tests-list.txt",
+        "sha256": "5671e5b99d1990a39c297d5fa83de9bab13c77b7392b43b9e417b23c887f8186"
+      }
+    },
+    "results": "runs/readme-status.tsv"
+  },
+  {
+    "id": "combat-edge-wave1",
+    "date": "2026-12-07",
+    "label": "Combat edge-case wave 1",
+    "passed": 2735,
+    "failed": 2749,
+    "missing": 5718,
+    "ignored": 629,
+    "evidence": {
+      "log": {
+        "path": "target/vl-status/run.log",
+        "sha256": "1cd5808c47683e5dbf76f406af7c38f81cbae77482f67c2dc6e7fac6c64c3b25"
+      },
+      "failure_index": {
+        "path": "target/vl-status/failures.tsv",
+        "sha256": "4bb8d244efcc37614b5033ad8a0113e5da21546fa396804819d3a38c74f19522"
+      },
+      "registrations": {
+        "path": "target/vl-status/tests.txt",
+        "sha256": "2aa4149a637800c7db22b58fe65d21a6ec1e891411243dc2938fe506df778224"
+      }
+    },
+    "results": "runs/combat-edge-wave1.tsv"
+  },
+  {
+    "id": "combat-edge-complete",
+    "date": "2026-12-08",
+    "label": "Combat edge-case coverage complete",
+    "passed": 2761,
+    "failed": 2778,
+    "missing": 6151,
+    "ignored": 1096,
+    "evidence": {
+      "log": {
+        "path": "target/vl-status/run.log",
+        "sha256": "007a349cc32a5178757f3975569a946ddcc119863dcfe13af22c700181aea34a"
+      },
+      "failure_index": {
+        "path": "target/vl-status/failures.tsv",
+        "sha256": "1b5f2a494737c90a42d6144be686b05342fa3fe0807945cce5210859eca7c321"
+      },
+      "registrations": {
+        "path": "target/vl-status/tests.txt",
+        "sha256": "1f7e7d894dde32889f1b26cace114f2fcede53081ae57eed715dd24a0653c0de"
+      }
+    },
+    "results": "runs/combat-edge-complete.tsv"
+  }
+]

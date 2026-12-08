@@ -72,8 +72,18 @@ fn main() {
             }
         }
     }
+    let mut fall = Vec::new();
+    for height in [
+        0.0f64, 1.0, 2.0, 3.0, 3.5, 3.9, 3.99, 4.0, 4.1, 5.0, 6.0, 7.9375, 8.0, 10.0, 12.0, 23.0,
+    ] {
+        for bed in [false, true] {
+            let eff = if bed { height * 0.5 } else { height };
+            let dmg = (((eff + 1.0e-6) - 3.0).floor() as i32).max(0);
+            fall.push(serde_json::json!({"height": height, "bed": bed, "damage": dmg}));
+        }
+    }
     println!(
         "{}",
-        serde_json::json!({"collisions":collisions,"mining":mining})
+        serde_json::json!({"collisions":collisions,"mining":mining,"fall":fall})
     );
 }

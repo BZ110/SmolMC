@@ -1,0 +1,366 @@
+//! Per-world scoreboard sidebar, bossbar, title, and actionbar UI state.
+use super::*;
+use smolmc_protocol_777::ui as wire;
+use std::collections::HashMap;
+
+const SB_OBJECTIVE: &str = "smolmc_sb";
+
+pub(crate) fn clear_sidebar() -> Vec<u8> {
+    wire::set_objective(SB_OBJECTIVE, 1, "", 0)
+}
+const MAX_SCOREBOARD_LINES: usize = 15;
+const MAX_BOSSBARS: usize = 8;
+
+#[derive(Clone, Debug)]
+struct ScoreboardState {
+    title: String,
+    lines: Vec<(String, i32)>,
+}
+
+#[derive(Clone, Debug)]
+struct BossBarState {
+    uuid: [u8; 16],
+    title: String,
+    progress: f32,
+    color: i32,
+    overlay: i32,
+}
+
+#[derive(Default)]
+pub(super) struct UiState {
+    scoreboard: Option<ScoreboardState>,
+    bossbars: HashMap<String, BossBarState>,
+}
+
+fn bossbar_uuid(key: &str) -> [u8; 16] {
+    let mut bytes = [0u8; 16];
+    let mut h1: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut h2: u64 = 0x1000_0000_01b3_5555;
+    for &b in key.as_bytes() {
+        h1 ^= u64::from(b);
+        h1 = h1.wrapping_mul(0x0100_0000_01b3);
+        h2 ^= u64::from(b).wrapping_mul(31);
+        h2 = h2.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    }
+    bytes[..8].copy_from_slice(&h1.to_be_bytes());
+    bytes[8..].copy_from_slice(&h2.to_be_bytes());
+    // Mark RFC 4122 v4-like variant bits so clients always accept the UUID cleanly.
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    bytes
+}
+
+impl UiState {
+    pub(super) fn is_empty(&self) -> bool {
+        self.scoreboard.is_none() && self.bossbars.is_empty()
+    }
+
+    pub(super) fn sync_to_joiner(&self) -> Vec<Vec<u8>> {
+        let mut packets = Vec::new();
+        if let Some(sb) = &self.scoreboard {
+            packets.push(wire::set_objective(SB_OBJECTIVE, 0, &sb.title, 0));
+            packets.push(wire::set_display_objective(1, SB_OBJECTIVE));
+            for (owner, score) in &sb.lines {
+                packets.push(wire::set_score(owner, SB_OBJECTIVE, *score, None));
+            }
+        }
+        for bar in self.bossbars.values() {
+            packets.push(wire::boss_event_add(
+                &bar.uuid,
+                &bar.title,
+                bar.progress,
+                bar.color,
+                bar.overlay,
+                0,
+            ));
+        }
+        packets
+    }
+}
+
+impl InstanceDir {
+    fn ui_broadcast(&self, packets: Vec<Vec<u8>>) {
+        if packets.is_empty() || self.members.is_empty() {
+            return;
+        }
+        let shared: Arc<[Vec<u8>]> = Arc::from(packets);
+        let at = Instant::now();
+        for &id in self.members.keys() {
+            self.critical(
+                id,
+                gameplay::Delivery::Packets {
+                    entity: None,
+                    packets: Arc::clone(&shared),
+                    at,
+                },
+            );
+        }
+    }
+
+    pub(super) fn ui_set_scoreboard(&mut self, title: String, lines: Vec<(String, i32)>) {
+        let mut packets = Vec::new();
+        if title.is_empty() {
+            if self.ui.scoreboard.take().is_some() {
+                packets.push(wire::set_objective(SB_OBJECTIVE, 1, "", 0));
+            }
+            self.ui_broadcast(packets);
+            return;
+        }
+        let capped: Vec<(String, i32)> = lines.into_iter().take(MAX_SCOREBOARD_LINES).collect();
+        if let Some(old) = &self.ui.scoreboard {
+            for (old_owner, _) in &old.lines {
+                if !capped.iter().any(|(o, _)| o == old_owner) {
+                    packets.push(wire::reset_score(old_owner, Some(SB_OBJECTIVE)));
+                }
+            }
+            packets.push(wire::set_objective(SB_OBJECTIVE, 2, &title, 0));
+        } else {
+            packets.push(wire::set_objective(SB_OBJECTIVE, 0, &title, 0));
+            packets.push(wire::set_display_objective(1, SB_OBJECTIVE));
+        }
+        for (owner, score) in &capped {
+            packets.push(wire::set_score(owner, SB_OBJECTIVE, *score, None));
+        }
+        self.ui.scoreboard = Some(ScoreboardState {
+            title,
+            lines: capped,
+        });
+        self.ui_broadcast(packets);
+    }
+
+    pub(super) fn ui_set_bossbar(
+        &mut self,
+        key: String,
+        title: String,
+        progress: f32,
+        color: i32,
+        overlay: i32,
+        remove: bool,
+    ) {
+        if remove {
+            if let Some(bar) = self.ui.bossbars.remove(&key) {
+                self.ui_broadcast(vec![wire::boss_event_remove(&bar.uuid)]);
+            }
+            return;
+        }
+        let clamped = progress.clamp(0.0, 1.0);
+        if let Some(existing) = self.ui.bossbars.get_mut(&key) {
+            let mut pkts = Vec::new();
+            if existing.title != title {
+                existing.title = title;
+                pkts.push(wire::boss_event_name(&existing.uuid, &existing.title));
+            }
+            if (existing.progress - clamped).abs() > 1e-4 {
+                existing.progress = clamped;
+                pkts.push(wire::boss_event_progress(&existing.uuid, clamped));
+            }
+            self.ui_broadcast(pkts);
+            return;
+        }
+        if self.ui.bossbars.len() >= MAX_BOSSBARS {
+            return;
+        }
+        let uuid = bossbar_uuid(&key);
+        let pkt = wire::boss_event_add(&uuid, &title, clamped, color, overlay, 0);
+        self.ui.bossbars.insert(
+            key,
+            BossBarState {
+                uuid,
+                title,
+                progress: clamped,
+                color,
+                overlay,
+            },
+        );
+        self.ui_broadcast(vec![pkt]);
+    }
+
+    pub(super) fn ui_send_title(
+        &self,
+        entity: Option<i32>,
+        title: &str,
+        subtitle: &str,
+        fade_in: i32,
+        stay: i32,
+        fade_out: i32,
+    ) {
+        let pkts = if title.is_empty() && subtitle.is_empty() {
+            vec![wire::clear_titles(false)]
+        } else {
+            let mut p = vec![
+                wire::set_titles_animation(fade_in, stay, fade_out),
+                wire::set_title_text(title),
+            ];
+            if !subtitle.is_empty() {
+                p.push(wire::set_subtitle_text(subtitle));
+            }
+            p
+        };
+        if let Some(id) = entity {
+            if self.members.contains_key(&id) {
+                self.critical(id, gameplay::Delivery::packets(None, pkts));
+            }
+        } else {
+            self.ui_broadcast(pkts);
+        }
+    }
+
+    pub(super) fn ui_send_actionbar(&self, entity: Option<i32>, text: &str) {
+        let pkt = vec![wire::set_action_bar_text(text)];
+        if let Some(id) = entity {
+            if self.members.contains_key(&id) {
+                self.critical(id, gameplay::Delivery::packets(None, pkt));
+            }
+        } else {
+            self.ui_broadcast(pkt);
+        }
+    }
+
+    pub(super) fn handle_world_op(&mut self, op: WorldOp) {
+        match op {
+            WorldOp::SetScoreboard { title, lines } => self.ui_set_scoreboard(title, lines),
+            WorldOp::SetBossBar {
+                key,
+                title,
+                progress,
+                color,
+                overlay,
+                remove,
+            } => self.ui_set_bossbar(key, title, progress, color, overlay, remove),
+            WorldOp::BroadcastTitle {
+                title,
+                subtitle,
+                fade_in,
+                stay,
+                fade_out,
+            } => self.ui_send_title(None, &title, &subtitle, fade_in, stay, fade_out),
+            WorldOp::BroadcastActionBar(text) => self.ui_send_actionbar(None, &text),
+            WorldOp::SetTimeFull {
+                clock_id,
+                ticks,
+                add,
+                paused,
+            } => {
+                let now = Instant::now();
+                let current = self.current_day_time(now);
+                if let Some(p) = paused {
+                    self.day_time = current;
+                    self.time_anchor = now;
+                    self.time_paused = p;
+                    self.time_rate = if p { 0.0 } else { 1.0 };
+                    self.sync_shared_clock(self.day_time, true);
+                }
+                let next = if let Some(t) = ticks {
+                    t
+                } else if let Some(delta) = add {
+                    (current + delta).max(0)
+                } else {
+                    self.current_day_time(now)
+                };
+                self.set_world_time(clock_id, next);
+            }
+            WorldOp::SpawnMob { kind, pos, reply } => {
+                let spawned = self.sim_spawn_mob(kind, pos, Instant::now()).unwrap_or(0);
+                if let Some(tx) = reply {
+                    let _ = tx.send(spawned);
+                }
+            }
+            WorldOp::WorldInfo { reply } => {
+                let now = Instant::now();
+                let _ = reply.send((
+                    self.members.len(),
+                    self.mobs.entities.len(),
+                    self.current_day_time(now),
+                ));
+            }
+        }
+    }
+
+    pub(super) fn handle_player_op(&mut self, entity: i32, op: PlayerOp) {
+        if !self.members.contains_key(&entity) {
+            return;
+        }
+        match op {
+            PlayerOp::SendTitle {
+                title,
+                subtitle,
+                fade_in,
+                stay,
+                fade_out,
+            } => self.ui_send_title(Some(entity), &title, &subtitle, fade_in, stay, fade_out),
+            PlayerOp::SendActionBar(text) => self.ui_send_actionbar(Some(entity), &text),
+            PlayerOp::GiveEffect {
+                kind,
+                amplifier,
+                duration_ticks,
+            } => self.apply_effect(entity, kind, amplifier, duration_ticks, Instant::now()),
+            PlayerOp::ClearEffects => self.clear_effects(entity),
+            PlayerOp::SetGameMode(mode) => {
+                self.critical(entity, gameplay::Delivery::GameMode(mode));
+            }
+            PlayerOp::TeleportPos(pos) => {
+                self.critical(entity, gameplay::Delivery::Teleport(pos));
+            }
+            PlayerOp::TeleportToPlayer(target) => {
+                if let Some(m) = self.members.get(&target) {
+                    let pos = m.pending.lock().unwrap().latest.state.position;
+                    self.critical(entity, gameplay::Delivery::Teleport(pos));
+                }
+            }
+            PlayerOp::Kill => {
+                if let Some(g) = self.members.get(&entity).and_then(|m| m.game.clone()) {
+                    let dtype = g.lock().unwrap().damage_types.starve;
+                    self.apply_survival_damage(entity, 1000.0, dtype, false);
+                }
+            }
+            PlayerOp::GiveItem { item, potion_kind } => {
+                if let Some(g) = self.members.get(&entity).and_then(|m| m.game.clone()) {
+                    {
+                        let mut game = g.lock().unwrap();
+                        if potion_kind != 0 {
+                            let empty_slot = (36..45)
+                                .chain(9..36)
+                                .find(|&i| game.inventory.slots[i] == pvp::Item::Empty);
+                            if let Some(slot) = empty_slot {
+                                game.inventory.slots[slot] = item;
+                                game.inventory.potion_kinds[slot] = potion_kind;
+                                game.inventory.changed();
+                            } else {
+                                game.inventory.insert(item);
+                            }
+                        } else {
+                            game.inventory.insert(item);
+                        }
+                    }
+                    self.inventory_sync(entity);
+                }
+            }
+            PlayerOp::ClearInventory => {
+                if let Some(g) = self.members.get(&entity).and_then(|m| m.game.clone()) {
+                    {
+                        let mut game = g.lock().unwrap();
+                        game.inventory.slots.fill(pvp::Item::Empty);
+                        game.inventory.potion_kinds.fill(0);
+                        game.inventory.cursor = pvp::Item::Empty;
+                        game.inventory.crafting = None;
+                        game.inventory.changed();
+                    }
+                    self.inventory_sync(entity);
+                }
+            }
+            PlayerOp::SummonHere { kind, pos } => {
+                let spawn_pos = pos.unwrap_or_else(|| {
+                    let p = self.members[&entity]
+                        .pending
+                        .lock()
+                        .unwrap()
+                        .latest
+                        .state
+                        .position;
+                    [p[0] + 1.5, p[1], p[2]]
+                });
+                self.sim_spawn_mob(kind, spawn_pos, Instant::now());
+            }
+        }
+    }
+}

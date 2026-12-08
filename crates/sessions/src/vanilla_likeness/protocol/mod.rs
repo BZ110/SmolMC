@@ -1,0 +1,14 @@
+//! Protocol correctness: join sequence, packet contents and state
+//! transitions. Sources: `server/players/PlayerList.placeNewPlayer`,
+//! `server/network/ServerGamePacketListenerImpl`, packet codecs under
+//! `network/protocol/**`.
+mod air_effects;
+mod differential;
+mod handshake;
+mod join;
+mod state_transitions;
+mod stock_reference;
+
+mod stock_diagnostics;
+
+mod statistics;

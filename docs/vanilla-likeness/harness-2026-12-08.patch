@@ -1,0 +1,981 @@
+--- a/crates/sessions/src/vanilla_likeness/harness/codec.rs
++++ b/crates/sessions/src/vanilla_likeness/harness/codec.rs
+@@ -45,6 +45,10 @@
+         let s = &self.buf[self.pos..self.pos + n];
+         self.pos += n;
+         Ok(s)
++    }
++    /// The unread bytes, without consuming them.
++    pub fn peek_rest(&self) -> &'a [u8] {
++        &self.buf[self.pos..]
+     }
+     pub fn rest(&mut self) -> &'a [u8] {
+         let s = &self.buf[self.pos..];
+--- a/crates/sessions/src/vanilla_likeness/harness/mod.rs
++++ b/crates/sessions/src/vanilla_likeness/harness/mod.rs
+@@ -44,7 +44,7 @@
+ use crate::vanilla_likeness::vanilla;
+ use crate::{Service, gameplay};
+ use codec::{DecodeError, Rd, Wr};
+-use packets::{Cb, Stack, out};
++use packets::{Cb, ChunkLayout, Stack, out};
+ use smolmc_network::{
+     Config as NetConfig, Metrics as NetMetrics, serve_with,
+     transport::{ByteBudget, CONTROL_LIMIT, Connection},
+@@ -260,30 +260,110 @@
+     pub auto: AutoReply,
+     pub loaded_sent: bool,
+     pub batches: usize,
++    /// Current level key (`CommonPlayerSpawnInfo.dimension`) from the last
++    /// Login / Respawn.
++    pub dimension: Option<String>,
++    /// Vertical layout of the current level (`CommonPlayerSpawnInfo
++    /// .dimensionType` resolved through the synchronised `dimension_type`
++    /// registry); chunk packets are decoded with it. Overworld until the
++    /// Play Login arrives.
++    pub layout: ChunkLayout,
++    /// `dimension_type` entries whose data the server synchronised
++    /// (entries from a known pack carry none; see [`ChunkLayout::vanilla`]).
++    pub dimension_type_data: HashMap<String, ChunkLayout>,
+ }
+ impl ClientState {
+     pub fn block(&self, p: [i32; 3]) -> Option<i32> {
+         let c = self.chunks.get(&(p[0].div_euclid(16), p[2].div_euclid(16)))?;
+-        let sy = (p[1] - vanilla::OVERWORLD_MIN_Y).div_euclid(16);
+-        if !(0..vanilla::OVERWORLD_SECTIONS as i32).contains(&sy) {
+-            return None;
+-        }
++        let sy = self.layout.section_index(p[1])?;
+         let i = (p[1].rem_euclid(16) * 256 + p[2].rem_euclid(16) * 16 + p[0].rem_euclid(16)) as usize;
+-        Some(c[sy as usize][i] as i32)
++        Some(*c.get(sy)?.get(i)? as i32)
+     }
+     fn set_block(&mut self, p: [i32; 3], s: i32) {
+-        let sy = (p[1] - vanilla::OVERWORLD_MIN_Y).div_euclid(16);
++        let Some(sy) = self.layout.section_index(p[1]) else { return };
+         if let Some(c) = self.chunks.get_mut(&(p[0].div_euclid(16), p[2].div_euclid(16)))
+-            && (0..vanilla::OVERWORLD_SECTIONS as i32).contains(&sy)
++            && let Some(sec) = c.get_mut(sy)
+         {
+             let i = (p[1].rem_euclid(16) * 256 + p[2].rem_euclid(16) * 16 + p[0].rem_euclid(16)) as usize;
+-            c[sy as usize][i] = s as u32;
++            sec[i] = s as u32;
+         }
+     }
+     /// Registry entry index as synchronised in configuration (data-driven
+     /// registries such as damage_type are ordered by the server).
+     pub fn registry_index(&self, registry: &str, entry: &str) -> Option<i32> {
+         self.registries.get(registry)?.iter().position(|e| e == entry).map(|i| i as i32)
++    }
++    /// Records one `ClientboundRegistryDataPacket` (entry names in order,
++    /// optional entry data). For `minecraft:dimension_type` the `min_y` /
++    /// `height` of entries that carry data are kept for chunk decoding.
++    pub fn record_registry(&mut self, registry: String, entries: Vec<(String, Option<codec::Nbt>)>) {
++        if registry == "minecraft:dimension_type" {
++            for (name, data) in &entries {
++                if let Some(layout) = data.as_ref().and_then(ChunkLayout::from_nbt) {
++                    self.dimension_type_data.insert(name.clone(), layout);
++                }
++            }
++        }
++        self.registries.insert(registry, entries.into_iter().map(|(n, _)| n).collect());
++    }
++    /// Enters the level of a Play Login / Respawn. `dim_type` is the
++    /// `Holder<DimensionType>` id (`DimensionType.STREAM_CODEC` =
++    /// `ByteBufCodecs.holderRegistry`: index into the synchronised
++    /// `dimension_type` registry). Chunks of a previous level are dropped
++    /// when the level key changes, since they do not belong to the new one.
++    fn enter_level(&mut self, dim_type: i32, dimension: &str, tick: u64) {
++        let name = usize::try_from(dim_type)
++            .ok()
++            .and_then(|i| self.registries.get("minecraft:dimension_type")?.get(i).cloned());
++        let layout = name
++            .as_deref()
++            .and_then(|n| self.dimension_type_data.get(n).copied().or_else(|| ChunkLayout::vanilla(n)));
++        match layout {
++            Some(l) => self.layout = l,
++            None => self.decode_errors.push(format!(
++                "dimension type {dim_type} ({name:?}) at tick {tick}: no min_y/height (not synchronised with data and not a vanilla 26.3 type); chunks decoded with {:?}",
++                self.layout
++            )),
++        }
++        if self.dimension.as_deref() != Some(dimension) {
++            if self.dimension.is_some() {
++                self.chunks.clear();
++            }
++            self.dimension = Some(dimension.to_owned());
++        }
++    }
++}
++
++/// Decodes one Play packet (ID included) the way the client pump does:
++/// with the client's current [`ChunkLayout`], then updates the model and
++/// records the event or the decode error. Returns the mandatory replies.
++pub fn receive(st: &mut ClientState, packet: &[u8], tick: u64) -> Vec<Vec<u8>> {
++    let mut r = Rd::new(packet);
++    let id = match r.varint() {
++        Ok(id) => id,
++        Err(e) => {
++            st.decode_errors.push(format!("packet id: {e}"));
++            return Vec::new();
++        }
++    };
++    let raw = packet[packet.len() - r.remaining()..].to_vec();
++    let decoded = packets::decode_with(id, &mut r, st.layout);
++    let mut replies = Vec::new();
++    record(st, id, raw, decoded, tick, &mut replies);
++    replies
++}
++
++/// Applies a decoded Play packet to the model and records it.
++fn record(st: &mut ClientState, id: i32, raw: Vec<u8>, decoded: codec::R<Cb>, tick: u64, replies: &mut Vec<Vec<u8>>) {
++    match decoded {
++        Err(DecodeError(e)) => {
++            st.decode_errors.push(format!("play packet {id:#04x} at tick {tick}: {e}"));
++        }
++        Ok(pkt) => {
++            apply(st, &pkt, tick, replies);
++            let seq = st.events.len();
++            st.events.push(Event { tick, seq, id, pkt, raw });
++        }
+     }
+ }
+ 
+@@ -1037,17 +1117,18 @@
+                 conn.outbound.send(&w.0).await.unwrap();
+             }
+             vanilla::configuration_cb::REGISTRY_DATA => {
++                // `ClientboundRegistryDataPacket`: registry key, list of
++                // `RegistrySynchronization.PackedRegistryEntry` (id, optional NBT).
+                 let reg = r.identifier().unwrap();
+                 let n = r.varint().unwrap();
+-                let mut names = Vec::new();
++                let mut entries = Vec::new();
+                 for _ in 0..n {
+-                    names.push(r.identifier().unwrap());
+-                    if r.bool().unwrap() {
+-                        r.nbt().unwrap();
+-                    }
++                    let name = r.identifier().unwrap();
++                    let data = if r.bool().unwrap() { Some(r.nbt().unwrap()) } else { None };
++                    entries.push((name, data));
+                 }
+                 r.finish().expect("registry data trailing bytes");
+-                lock_now(&state, "ClientState (pump)").registries.insert(reg, names);
++                lock_now(&state, "ClientState (pump)").record_registry(reg, entries);
+             }
+             vanilla::configuration_cb::KEEP_ALIVE => {
+                 let id = r.i64().unwrap();
+@@ -1074,6 +1155,9 @@
+     state: Arc<Mutex<ClientState>>,
+     shared: Arc<Shared>,
+ ) {
++    // Layout of the client's current level; refreshed after every applied
++    // packet so a Login / Respawn takes effect for the next chunk.
++    let mut layout = lock_now(&state, "ClientState (pump)").layout;
+     loop {
+         let packet = tokio::select! {
+             biased;
+@@ -1114,20 +1198,12 @@
+             }
+         };
+         let raw = packet[packet.len() - r.remaining()..].to_vec();
+-        let decoded = packets::decode(id, &mut r);
++        let decoded = packets::decode_with(id, &mut r, layout);
+         let mut replies: Vec<Vec<u8>> = Vec::new();
+         {
+             let mut st = lock_now(&state, "ClientState (pump)");
+-            match decoded {
+-                Err(DecodeError(e)) => {
+-                    st.decode_errors.push(format!("play packet {id:#04x} at tick {tick}: {e}"));
+-                }
+-                Ok(pkt) => {
+-                    apply(&mut st, &pkt, tick, &mut replies);
+-                    let seq = st.events.len();
+-                    st.events.push(Event { tick, seq, id, pkt, raw });
+-                }
+-            }
++            record(&mut st, id, raw, decoded, tick, &mut replies);
++            layout = st.layout;
+         }
+         for p in replies {
+             if conn.outbound.send(&p).await.is_err() {
+@@ -1142,9 +1218,10 @@
+ /// Updates the client model and queues mandatory protocol replies.
+ fn apply(st: &mut ClientState, pkt: &Cb, tick: u64, replies: &mut Vec<Vec<u8>>) {
+     match pkt {
+-        Cb::Login { entity, game_mode, .. } => {
++        Cb::Login { entity, game_mode, dim_type, dimension, .. } => {
+             st.entity = *entity;
+             st.game_mode = Some(*game_mode);
++            st.enter_level(*dim_type, dimension, tick);
+         }
+         Cb::KeepAlive { id } if st.auto.keep_alive => replies.push(out::keep_alive(*id)),
+         Cb::PlayerPosition { teleport, pos, yaw, pitch, relatives, .. } => {
+@@ -1287,7 +1364,10 @@
+         }
+         Cb::Health { health, food, saturation } => st.health = Some((*health, *food, *saturation)),
+         Cb::GameEvent { event: 3, param } => st.game_mode = Some(*param as i8),
+-        Cb::Respawn { game_mode, .. } => st.game_mode = Some(*game_mode),
++        Cb::Respawn { game_mode, dim_type, dimension, .. } => {
++            st.game_mode = Some(*game_mode);
++            st.enter_level(*dim_type, dimension, tick);
++        }
+         Cb::UpdateMobEffect { id, effect, amplifier, duration, flags } if *id == st.entity => {
+             st.effects.insert(*effect, (*amplifier, *duration, *flags));
+         }
+--- a/crates/sessions/src/vanilla_likeness/harness/packets.rs
++++ b/crates/sessions/src/vanilla_likeness/harness/packets.rs
+@@ -562,8 +562,53 @@
+ impl Particle {
+     pub fn name(&self) -> &'static str {
+         vanilla::PARTICLE_TYPES.get(self.kind as usize).copied().unwrap_or("?")
++    }
++    /// Typed options of a `minecraft:vibration` particle (`None` for any
++    /// other particle type).
++    pub fn vibration(&self) -> Option<Vibration> {
++        if self.name() != "vibration" {
++            return None;
++        }
++        let mut r = Rd::new(&self.data);
++        let v = read_vibration(&mut r).ok()?;
++        r.finish().ok()?;
++        Some(v)
+     }
++}
++
++/// `world/level/gameevent/PositionSource.java` `STREAM_CODEC`:
++/// `ByteBufCodecs.registry(POSITION_SOURCE_TYPE)` (VarInt built-in registry
++/// id) dispatching to the type's stream codec.
++#[derive(Debug, Clone, Copy, PartialEq)]
++pub enum PositionSource {
++    /// `BlockPositionSource.STREAM_CODEC`: `BlockPos.STREAM_CODEC` (packed long).
++    Block([i32; 3]),
++    /// `EntityPositionSource.STREAM_CODEC`: VarInt entity id, FLOAT yOffset.
++    Entity { id: i32, y_offset: f32 },
++}
++/// Registry ids of `BuiltInRegistries.POSITION_SOURCE_TYPE`: registration
++/// order in `world/level/gameevent/PositionSourceType.java` (`BLOCK` is
++/// registered before `ENTITY`).
++pub const POSITION_SOURCE_BLOCK: i32 = 0;
++pub const POSITION_SOURCE_ENTITY: i32 = 1;
++
++/// `core/particles/VibrationParticleOption.java` `STREAM_CODEC`:
++/// `PositionSource.STREAM_CODEC` destination, then VarInt `arrivalInTicks`.
++#[derive(Debug, Clone, Copy, PartialEq)]
++pub struct Vibration {
++    pub destination: PositionSource,
++    pub arrival_ticks: i32,
+ }
++pub fn read_position_source(r: &mut Rd<'_>) -> R<PositionSource> {
++    Ok(match r.varint()? {
++        POSITION_SOURCE_BLOCK => PositionSource::Block(r.block_pos()?),
++        POSITION_SOURCE_ENTITY => PositionSource::Entity { id: r.varint()?, y_offset: r.f32()? },
++        other => return Err(DecodeError(format!("unknown position source type {other}"))),
++    })
++}
++pub fn read_vibration(r: &mut Rd<'_>) -> R<Vibration> {
++    Ok(Vibration { destination: read_position_source(r)?, arrival_ticks: r.varint()? })
++}
+ pub fn read_particle(r: &mut Rd<'_>) -> R<Particle> {
+     let kind = r.varint()?;
+     let name = vanilla::PARTICLE_TYPES.get(kind as usize).copied().unwrap_or("?");
+@@ -581,7 +626,13 @@
+         "shriek" => {
+             r.varint()?;
+         }
+-        "vibration" | "trail" | "geyser" | "geyser_base" | "geyser_poof" | "geyser_plume" => {
++        "vibration" => {
++            // Raw option bytes are kept in `data`; `Particle::vibration` types them.
++            let start = r.peek_rest();
++            read_vibration(r)?;
++            p.data = start[..start.len() - r.remaining()].to_vec();
++        }
++        "trail" | "geyser" | "geyser_base" | "geyser_poof" | "geyser_plume" => {
+             return Err(DecodeError(format!("harness has no codec for particle options {name}")));
+         }
+         _ => {} // SimpleParticleType: unit codec
+@@ -657,7 +708,8 @@
+     pub modifiers: Vec<(String, f64, i32)>,
+ }
+ 
+-/// Decoded chunk sections (24 × 4096 global block-state IDs). Debug output
++/// Decoded chunk sections (one 4096-entry vector of global block-state IDs
++/// per section of the level: 24 in the overworld, 16 in the nether / end). Debug output
+ /// is summarised (distinct states per non-air section), because printing
+ /// the raw data made every failure diagnostic about 1 MB.
+ #[derive(Clone, PartialEq)]
+@@ -781,7 +833,74 @@
+     }
+ }
+ 
++/// Decodes a Play packet for a client in the overworld. Use
++/// [`decode_with`] when the client's dimension is known.
+ pub fn decode(id: i32, r: &mut Rd<'_>) -> R<Cb> {
++    decode_with(id, r, ChunkLayout::OVERWORLD)
++}
++
++/// Vertical layout of the client's current level, which
++/// `ClientboundLevelChunkWithLightPacket` depends on: the section buffer
++/// holds one `LevelChunkSection` per section of the level
++/// (`ClientboundLevelChunkPacketData.extractChunkData` over
++/// `ChunkAccess.sections`, sized `LevelHeightAccessor.getSectionsCount`).
++/// Values come from the `dimension_type` registry entry (`min_y`, `height`).
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub struct ChunkLayout {
++    pub min_y: i32,
++    pub height: i32,
++}
++impl Default for ChunkLayout {
++    fn default() -> Self {
++        Self::OVERWORLD
++    }
++}
++impl ChunkLayout {
++    /// `data/minecraft/dimension_type/overworld.json` (also `overworld_caves.json`).
++    pub const OVERWORLD: Self = Self { min_y: vanilla::OVERWORLD_MIN_Y, height: vanilla::OVERWORLD_HEIGHT };
++    /// `data/minecraft/dimension_type/the_nether.json`: min_y 0, height 256.
++    pub const THE_NETHER: Self = Self { min_y: 0, height: 256 };
++    /// `data/minecraft/dimension_type/the_end.json`: min_y 0, height 256.
++    pub const THE_END: Self = Self { min_y: 0, height: 256 };
++
++    /// Built-in vanilla 26.3 dimension types (`unz/data/minecraft/dimension_type/*.json`),
++    /// which a client that shares the `minecraft:core` pack uses when the
++    /// server omits the entry's data (`RegistrySynchronization`, known packs).
++    pub fn vanilla(dimension_type: &str) -> Option<Self> {
++        match dimension_type {
++            "minecraft:overworld" | "minecraft:overworld_caves" => Some(Self::OVERWORLD),
++            "minecraft:the_nether" => Some(Self::THE_NETHER),
++            "minecraft:the_end" => Some(Self::THE_END),
++            _ => None,
++        }
++    }
++    /// `min_y` / `height` of a synchronised `dimension_type` entry
++    /// (`DimensionType.DIRECT_CODEC` field names).
++    pub fn from_nbt(entry: &Nbt) -> Option<Self> {
++        let int = |k: &str| match entry.get(k)? {
++            Nbt::Int(v) => Some(*v),
++            _ => None,
++        };
++        Some(Self { min_y: int("min_y")?, height: int("height")? })
++    }
++    /// `SectionPos.blockToSectionCoord` (`y >> 4`).
++    fn section_coord(y: i32) -> i32 {
++        y >> 4
++    }
++    /// `LevelHeightAccessor.getSectionsCount`: `getMaxSectionY - getMinSectionY + 1`
++    /// with `getMaxY = minY + height - 1`.
++    pub fn sections(self) -> usize {
++        (Self::section_coord(self.min_y + self.height - 1) - Self::section_coord(self.min_y) + 1).max(0) as usize
++    }
++    /// `LevelHeightAccessor.getSectionIndex`, or `None` outside the level.
++    pub fn section_index(self, y: i32) -> Option<usize> {
++        let i = Self::section_coord(y) - Self::section_coord(self.min_y);
++        (0..self.sections() as i32).contains(&i).then_some(i as usize)
++    }
++}
++
++/// Decodes a Play packet for a client whose current level has `layout`.
++pub fn decode_with(id: i32, r: &mut Rd<'_>, layout: ChunkLayout) -> R<Cb> {
+     let p = match id {
+         cb::LOGIN => Cb::Login {
+             entity: r.i32()?,
+@@ -852,8 +971,9 @@
+             let data = r.take(len.max(0) as usize)?;
+             let mut d = Rd::new(data);
+             let mut sections = Vec::new();
+-            // Overworld: 24 sections (minY -64, height 384).
+-            for _ in 0..vanilla::OVERWORLD_SECTIONS {
++            // One section per section of the current level (overworld 24,
++            // nether and end 16).
++            for _ in 0..layout.sections() {
+                 d.i16()?; // nonEmptyBlockCount
+                 d.i16()?; // fluidCount
+                 sections.push(d.paletted(false)?);
+--- a/crates/sessions/src/vanilla_likeness/harness/stock.rs
++++ b/crates/sessions/src/vanilla_likeness/harness/stock.rs
+@@ -19,6 +19,23 @@
+ //!   they arrived, instead of the virtual clock.
+ //! - Fixtures are console commands (`setblock`, `give`, `tp`, `op`). The
+ //!   console is OWNER level, so every command is available.
++//!
++//! Port and world isolation (concurrent agents share
++//! `VL_REFERENCE_ROOT/target/vl-reference`):
++//! - [`PortLease`]: the port is reserved with an exclusive OS file lock on
++//!   `target/vl-reference/.port-locks/<port>.lock`, held for the server's
++//!   lifetime and released by the OS even if the test process dies.
++//! - A port whose work directory `target/vl-reference/<profile>-<port>`
++//!   already exists is skipped, so every server starts on a fresh world
++//!   (`reference_server.py` reuses that directory, and a reused world
++//!   restored stale player data such as a damaged defender's health).
++//! - If the server still cannot bind (`DedicatedServer.initServer`:
++//!   "**** FAILED TO BIND TO PORT!", the process exits), it is restarted on
++//!   another port.
++//! - [`Stock::join`] verifies the connected server is this one: its console
++//!   must log the join with the client's own local socket address
++//!   (`PlayerList.placeNewPlayer`: "{name}[{address}] logged in with entity
++//!   id ..."; `Connection.getLoggableAddress`, `log-ips` defaults to true).
+ 
+ use super::*;
+ use std::io::{BufRead, BufReader, Write as _};
+@@ -28,6 +45,8 @@
+ /// `unz/version.json` `protocol_version`.
+ pub const PROTOCOL_VERSION: i32 = 777;
+ const START_LIMIT: Duration = Duration::from_secs(300);
++/// Server starts tried before giving up on bind failures.
++const START_ATTEMPTS: usize = 4;
+ const CONSOLE_LIMIT: Duration = Duration::from_secs(20);
+ /// Real time without client packets that ends a step (stock packets for a
+ /// tick are flushed at the end of that tick; loopback delivery is far below
+@@ -77,6 +96,66 @@
+ pub fn parse_game_time(line: &str) -> Option<u64> {
+     let rest = line.split("The game time is ").nth(1)?;
+     rest.split(' ').next()?.parse().ok()
++}
++
++/// Scratch root shared with `reference_server.py` (`<root>/target/vl-reference`).
++fn work_root() -> PathBuf {
++    repo_root().join("target").join("vl-reference")
++}
++
++/// A cross-process reservation of a loopback port for one stock server:
++/// an exclusive lock (`File::try_lock`) on
++/// `target/vl-reference/.port-locks/<port>.lock`. Every harness process
++/// that starts a stock server takes this lock first, so two servers never
++/// get the same port and work directory; the OS releases it when the file
++/// is closed or the process ends, so a crashed run leaves no stale
++/// reservation. The lock files themselves are kept (removing a lock file
++/// another process may be opening would break the exclusion).
++pub struct PortLease {
++    pub port: u16,
++    _lock: std::fs::File,
++}
++
++impl PortLease {
++    /// Reserves a port that is free on 127.0.0.1, not leased by another
++    /// harness process, and whose `<profile>-<port>` work directory does
++    /// not exist yet (fresh world).
++    pub fn acquire(profile: &str) -> Self {
++        let root = work_root();
++        for _ in 0..512 {
++            let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
++            if let Some(lease) = Self::try_reserve(&root, profile, port) {
++                return lease;
++            }
++        }
++        panic!("ENV: no free stock-server port with a fresh work directory under {}", root.display());
++    }
++
++    /// Reserves `port` under `root` if no other lease holds it, the
++    /// `<profile>-<port>` work directory does not exist and the port can
++    /// be bound on 127.0.0.1 (checked under the lock, since a probe port
++    /// may be taken by anyone once the probe listener is closed).
++    pub fn try_reserve(root: &std::path::Path, profile: &str, port: u16) -> Option<Self> {
++        let locks = root.join(".port-locks");
++        std::fs::create_dir_all(&locks).unwrap_or_else(|e| panic!("ENV: create {}: {e}", locks.display()));
++        let path = locks.join(format!("{port}.lock"));
++        let file = std::fs::OpenOptions::new()
++            .create(true)
++            .truncate(false)
++            .write(true)
++            .open(&path)
++            .unwrap_or_else(|e| panic!("ENV: open {}: {e}", path.display()));
++        match file.try_lock() {
++            Ok(()) => {}
++            Err(std::fs::TryLockError::WouldBlock) => return None,
++            Err(std::fs::TryLockError::Error(e)) => panic!("ENV: lock {}: {e}", path.display()),
++        }
++        if root.join(format!("{profile}-{port}")).exists() {
++            return None;
++        }
++        std::net::TcpListener::bind(("127.0.0.1", port)).ok()?;
++        Some(Self { port, _lock: file })
++    }
+ }
+ 
+ pub struct Stock {
+@@ -85,17 +164,35 @@
+     lines: Arc<Mutex<Vec<String>>>,
+     pub address: std::net::SocketAddr,
+     shared: Arc<Shared>,
++    /// Dropped after [`Drop::drop`] has stopped the server.
++    _lease: PortLease,
+ }
+ 
+ impl Stock {
+     /// Starts an isolated stock server with `profile` (`smolmc-flat` or
+-    /// `vanilla-flat`, see `reference_server.py`). Panics with the reason
+-    /// from [`unavailable`] if the reference files are missing.
++    /// `vanilla-flat`, see `reference_server.py`) on a leased port and a
++    /// fresh world. Panics with the reason from [`unavailable`] if the
++    /// reference files are missing.
+     pub async fn start(profile: &str) -> Self {
+         if let Some(why) = unavailable() {
+             panic!("ENV: stock reference server unavailable: {why}");
+         }
+-        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
++        let mut failures = Vec::new();
++        for _ in 0..START_ATTEMPTS {
++            let lease = PortLease::acquire(profile);
++            let port = lease.port;
++            match Self::launch(profile, lease).await {
++                Ok(stock) => return stock,
++                Err(why) => failures.push(format!("port {port}: {why}")),
++            }
++        }
++        panic!("ENV: reference server did not start in {START_ATTEMPTS} attempts:\n{}", failures.join("\n"));
++    }
++
++    /// One start on `lease.port`. `Err` (the server is already stopped)
++    /// when it exits or reports a bind failure before it is ready.
++    async fn launch(profile: &str, lease: PortLease) -> Result<Self, String> {
++        let port = lease.port;
+         let mut child = Command::new("python3")
+             .arg(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../scripts/vanilla_likeness/reference_server.py"))
+             .args(["serve", "--port", &port.to_string(), "--profile", profile])
+@@ -120,15 +217,47 @@
+             player_entities: Mutex::new(Vec::new()),
+             fixed_tick: AtomicU64::new(0),
+         });
+-        let stock = Self {
++        let mut stock = Self {
+             child,
+             stdin: Mutex::new(Some(stdin)),
+             lines,
+             address: ([127, 0, 0, 1], port).into(),
+             shared,
++            _lease: lease,
+         };
+-        stock.wait_line(0, |l| l.contains("reference server ready"), START_LIMIT, "server start").await;
+-        stock
++        let end = std::time::Instant::now() + START_LIMIT;
++        loop {
++            let (ready, bind_failed) = {
++                let lines = stock.lines.lock().unwrap();
++                (
++                    lines.iter().any(|l| l.contains("reference server ready")),
++                    lines.iter().any(|l| l.contains("**** FAILED TO BIND TO PORT!")),
++                )
++            };
++            if ready {
++                return Ok(stock);
++            }
++            if bind_failed {
++                return Err("**** FAILED TO BIND TO PORT!".into());
++            }
++            if let Ok(Some(status)) = stock.child.try_wait() {
++                // Let the reader thread drain the last lines.
++                tokio::time::sleep(Duration::from_millis(200)).await;
++                let lines = stock.lines.lock().unwrap();
++                if lines.iter().any(|l| l.contains("reference server ready")) {
++                    drop(lines);
++                    return Ok(stock);
++                }
++                let tail = lines[lines.len().saturating_sub(15)..].join("\n");
++                return Err(format!("launcher exited ({status}) before ready; last lines:\n{tail}"));
++            }
++            if std::time::Instant::now() > end {
++                let lines = stock.lines.lock().unwrap();
++                let tail = &lines[lines.len().saturating_sub(15)..];
++                panic!("ENV: reference server: no console line for server start within {START_LIMIT:?}; last lines:\n{}", tail.join("\n"));
++            }
++            tokio::time::sleep(Duration::from_millis(20)).await;
++        }
+     }
+ 
+     /// Index into the console log; use with [`Stock::wait_line`].
+@@ -234,9 +363,26 @@
+         }
+     }
+ 
+-    /// Joins through the real handshake and offline login.
++    /// Joins through the real handshake and offline login, then checks that
++    /// this server's console logged the join from this client's socket
++    /// (`PlayerList.placeNewPlayer`), so a test can never run against
++    /// another process's server that answered on the same port.
+     pub async fn join(&self, name: &str) -> Client {
+-        let client = Client::connect_stock(self.address, name, AutoReply::default(), Arc::clone(&self.shared)).await;
++        let mark = self.mark();
++        let (client, local) = Client::connect_stock(self.address, name, AutoReply::default(), Arc::clone(&self.shared)).await;
++        let needle = join_log_needle(name, local);
++        let end = std::time::Instant::now() + CONSOLE_LIMIT;
++        loop {
++            if self.lines.lock().unwrap()[mark..].iter().any(|l| l.contains(&needle)) {
++                break;
++            }
++            assert!(
++                std::time::Instant::now() < end,
++                "ENV: connected to a foreign server on {}: this reference server's console never logged `{needle}` within {CONSOLE_LIMIT:?}",
++                self.address
++            );
++            tokio::time::sleep(Duration::from_millis(20)).await;
++        }
+         self.quiet().await;
+         client
+     }
+@@ -338,6 +484,14 @@
+     }
+ }
+ 
++/// The part of `PlayerList.placeNewPlayer`'s "{}[{}] logged in with entity
++/// id {} at ({}, {}, {})" line that identifies one connection: the player
++/// name and `Connection.getLoggableAddress(true)`, i.e. the remote
++/// `InetSocketAddress.toString()` "/127.0.0.1:<client port>".
++pub fn join_log_needle(name: &str, client: std::net::SocketAddr) -> String {
++    format!("{name}[/{}:{}] logged in with entity id ", client.ip(), client.port())
++}
++
+ impl Drop for Stock {
+     fn drop(&mut self) {
+         // `stop`, then close the console so the launcher script ends too.
+@@ -357,9 +511,16 @@
+ 
+ impl Client {
+     /// Connects to a stock server: real handshake and offline login, then
+-    /// the shared configuration phase and packet pump.
+-    async fn connect_stock(address: std::net::SocketAddr, name: &str, auto: AutoReply, shared: Arc<Shared>) -> Self {
++    /// the shared configuration phase and packet pump. Also returns the
++    /// client's local socket address (for [`Stock::join`]'s identity check).
++    async fn connect_stock(
++        address: std::net::SocketAddr,
++        name: &str,
++        auto: AutoReply,
++        shared: Arc<Shared>,
++    ) -> (Self, std::net::SocketAddr) {
+         let (stream, ack) = client_socket(address).await;
++        let local = stream.local_addr().expect("harness client local address");
+         let mut conn = Connection::new(stream, ByteBudget::new(4 << 20));
+         conn.inbound.receive_server_packets().unwrap();
+         conn.inbound.set_work_limit(8 << 20).unwrap();
+@@ -391,7 +552,7 @@
+         configure_client(&mut conn, &state).await;
+         let (tx, rx) = mpsc::unbounded_channel();
+         let task = tokio::spawn(pump(conn, ack, rx, Arc::clone(&state), shared));
+-        Self { state, tx, task: Some(task) }
++        (Self { state, tx, task: Some(task) }, local)
+     }
+ }
+ 
+@@ -406,6 +567,7 @@
+ #[cfg(test)]
+ mod tests {
+     use super::*;
++    use packets::ChunkLayout;
+ 
+     /// `ClientIntentionPacket` field order: varint protocol, host string,
+     /// unsigned short port (big-endian), varint intent.
+@@ -415,9 +577,52 @@
+         want.extend_from_slice(b"127.0.0.1");
+         want.extend_from_slice(&[0x63, 0xdf, 0x02]);
+         assert_eq!(stock_handshake(25567), want);
++    }
++
++    /// `PortLease::try_reserve` refuses a port leased by another holder
++    /// (exclusive lock on a separate open file, as another process would
++    /// hold it), a port whose work directory exists (stale world), and a
++    /// port bound by someone else; the lease is released on drop.
++    #[test]
++    fn port_lease_excludes_leased_stale_and_bound_ports() {
++        let root = std::env::temp_dir().join(format!("vl-port-lease-{}", std::process::id()));
++        let _ = std::fs::remove_dir_all(&root);
++        let free = || std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
++
++        let port = free();
++        let lease = PortLease::try_reserve(&root, "smolmc-flat", port).expect("free port is reserved");
++        assert_eq!(lease.port, port);
++        assert!(PortLease::try_reserve(&root, "smolmc-flat", port).is_none(), "leased port reserved twice");
++        assert!(PortLease::try_reserve(&root, "vanilla-flat", port).is_none(), "lease is per port, not per profile");
++        let other = std::fs::OpenOptions::new().write(true).open(root.join(format!(".port-locks/{port}.lock"))).unwrap();
++        assert!(matches!(other.try_lock(), Err(std::fs::TryLockError::WouldBlock)), "lock file not exclusively locked");
++        drop(other);
++        drop(lease);
++        assert!(PortLease::try_reserve(&root, "smolmc-flat", port).is_some(), "lease not released on drop");
++
++        let stale = free();
++        std::fs::create_dir_all(root.join(format!("smolmc-flat-{stale}"))).unwrap();
++        assert!(PortLease::try_reserve(&root, "smolmc-flat", stale).is_none(), "stale work directory reused");
++
++        let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
++        let bound = held.local_addr().unwrap().port();
++        assert!(PortLease::try_reserve(&root, "smolmc-flat", bound).is_none(), "bound port reserved");
++        drop(held);
++        let _ = std::fs::remove_dir_all(&root);
+     }
+ 
++    /// `PlayerList.placeNewPlayer` logs `{name}[{address}] logged in with
++    /// entity id {id} at ({x}, {y}, {z})`, address from
++    /// `Connection.getLoggableAddress(true)` (`InetSocketAddress.toString`).
+     #[test]
++    fn join_log_needle_matches_vanilla_login_line() {
++        let line = "[21:26:37] [Server thread/INFO]: PvpDefender[/127.0.0.1:54847] logged in with entity id 2 at (0.5, 64.0, 0.5)";
++        assert!(line.contains(&join_log_needle("PvpDefender", ([127, 0, 0, 1], 54847).into())));
++        assert!(!line.contains(&join_log_needle("PvpDefender", ([127, 0, 0, 1], 54848).into())));
++        assert!(!line.contains(&join_log_needle("PvpAttacker", ([127, 0, 0, 1], 54847).into())));
++    }
++
++    #[test]
+     fn game_time_line_parses() {
+         let line = "[12:00:00] [Server thread/INFO]: The game time is 1234 tick(s)";
+         assert_eq!(parse_game_time(line), Some(1234));
+@@ -472,7 +677,9 @@
+             player_entities: Mutex::new(Vec::new()),
+             fixed_tick: AtomicU64::new(41),
+         });
+-        let client = Client::connect_stock(address, "Alex", AutoReply::default(), shared).await;
++        let (client, local) = Client::connect_stock(address, "Alex", AutoReply::default(), shared).await;
++        assert_eq!(local.ip(), std::net::IpAddr::from([127, 0, 0, 1]));
++        assert_ne!(local.port(), address.port());
+         let reply = real_deadline(PHASE_LIMIT, "keep-alive reply", peer).await.unwrap();
+         assert_eq!(reply, out::keep_alive(0x5eed));
+         assert_eq!(client.uuid(), [7; 16]);
+@@ -484,6 +691,77 @@
+         );
+     }
+ 
++    /// Real vanilla 26.3 (stock witness for the shared harness):
++    /// - `Stock::join` found its own join line (identity check passed).
++    /// - `ClientboundLevelChunkWithLightPacket` in the Nether decodes with 16
++    ///   sections (`data/minecraft/dimension_type/the_nether.json`: min_y 0,
++    ///   height 256) after `execute in minecraft:the_nether run tp`, and a
++    ///   block filled there reads back at its own y.
++    /// - The vibration a sculk sensor schedules for `/damage` near it
++    ///   (`VibrationSystem.Ticker.trySelectAndScheduleVibration`:
++    ///   `sendParticles(new VibrationParticleOption(user.getPositionSource(),
++    ///   travelTime))`, `SculkSensorBlockEntity` → `BlockPositionSource` of the
++    ///   sensor) decodes as a block-destination vibration particle.
++    #[tokio::test]
++    #[ignore = "requires stock vanilla 26.3"]
++    async fn stock_harness_decodes_nether_chunks_and_vibration_particles() {
++        let stock = Stock::start("smolmc-flat").await;
++        stock.freeze().await;
++        let c = stock.join("VlHarness").await;
++        stock.step_bulk(20).await;
++        assert_eq!(c.st().layout, ChunkLayout::OVERWORLD);
++
++        // Vibration particle (overworld).
++        let sensor = [2, 64, 3];
++        stock.setblock(sensor, "minecraft:sculk_sensor").await;
++        stock.tp("VlHarness", [2.5, 64.0, 0.5], None).await;
++        stock.step_bulk(20).await;
++        let m = c.mark();
++        stock.run("damage VlHarness 2 minecraft:generic", "Applied 2").await;
++        stock.step(10).await;
++        let vibrations: Vec<_> = c
++            .events_since(m)
++            .iter()
++            .filter_map(|e| match &e.pkt {
++                Cb::Particles { particle, .. } if particle.name() == "vibration" => Some(particle.vibration()),
++                _ => None,
++            })
++            .collect();
++        assert!(!vibrations.is_empty(), "no vibration particle after /damage next to a sculk sensor");
++        for v in &vibrations {
++            let v = v.expect("vibration options decode");
++            assert_eq!(v.destination, packets::PositionSource::Block(sensor), "{v:?}");
++            assert!(v.arrival_ticks >= 0, "{v:?}");
++        }
++
++        // Nether chunks.
++        stock.run("execute in minecraft:the_nether run forceload add 0 0", "to be force loaded").await;
++        stock.run("execute in minecraft:the_nether run fill -2 63 -2 2 63 2 minecraft:obsidian", "Successfully filled").await;
++        stock.run("execute in minecraft:the_nether run fill -2 64 -2 2 67 2 minecraft:air", "illed").await;
++        let m = c.mark();
++        stock.run("execute in minecraft:the_nether run tp VlHarness 0.5 64 0.5", "Teleported VlHarness").await;
++        let mut seen = false;
++        for _ in 0..200 {
++            stock.step_bulk(5).await;
++            let st = c.st();
++            if st.events[m..].iter().any(|e| matches!(&e.pkt, Cb::Respawn { dimension, .. } if dimension == "minecraft:the_nether"))
++                && st.block([0, 63, 0]).is_some()
++            {
++                seen = true;
++                break;
++            }
++        }
++        let st = c.st();
++        assert!(seen, "nether chunk (0, 0) never arrived; decode errors: {:?}", st.decode_errors);
++        assert_eq!(st.dimension.as_deref(), Some("minecraft:the_nether"));
++        assert_eq!(st.layout, ChunkLayout::THE_NETHER);
++        assert!(st.chunks.values().all(|sec| sec.len() == 16), "every nether chunk has 16 sections");
++        assert_eq!(st.block([0, 63, 0]), Some(vanilla::default_state("obsidian")));
++        assert_eq!(st.block([0, 64, 0]), Some(0));
++        drop(st);
++        c.assert_healthy();
++    }
++
+     /// Console driver against the stand-in server of
+     /// `scripts/vanilla_likeness/standin/dry_run.sh` (sets
+     /// `VL_REFERENCE_ROOT`). Exercises start, freeze, exact stepping, game
+--- a/crates/sessions/src/vanilla_likeness/harness_selftest.rs
++++ b/crates/sessions/src/vanilla_likeness/harness_selftest.rs
+@@ -737,4 +737,170 @@
+             ])
+         )
+     );
++}
++
++/// Play Login (`ClientboundLoginPacket` + `CommonPlayerSpawnInfo.STREAM_CODEC`)
++/// placing the client in the level `dimension` of dimension type index `dim_type`.
++fn spawn_login(dim_type: i32, dimension: &str) -> Vec<u8> {
++    use crate::vanilla_likeness::harness::codec::Wr;
++    let mut w = Wr::packet(vanilla::play_cb::LOGIN);
++    w.i32(7).bool(false).varint(1).string(dimension).varint(20).varint(8).varint(8).bool(false).bool(true).bool(false);
++    w.varint(dim_type).string(dimension).i64(0).varint(0).varint(0).bool(false).bool(false).bool(false).varint(0).varint(63);
++    w.bool(false).bool(false);
++    w.0
++}
++
++/// `ClientboundRespawnPacket`: `CommonPlayerSpawnInfo`, then the keep-data byte.
++fn spawn_respawn(dim_type: i32, dimension: &str) -> Vec<u8> {
++    use crate::vanilla_likeness::harness::codec::Wr;
++    let mut w = Wr::packet(vanilla::play_cb::RESPAWN);
++    w.varint(dim_type).string(dimension).i64(0).varint(0).varint(0).bool(false).bool(false).bool(false).varint(0).varint(63);
++    w.u8(0);
++    w.0
++}
++
++/// `ClientboundLevelChunkWithLightPacket` with `sections` single-value
++/// sections; section `i` holds block state `first + i` (biomes single value).
++fn sectioned_chunk(x: i32, z: i32, sections: usize, first: i32) -> Vec<u8> {
++    use crate::vanilla_likeness::harness::codec::Wr;
++    let mut data = Wr::default();
++    for i in 0..sections {
++        // LevelChunkSection.write: nonEmptyBlockCount, fluidCount, states, biomes;
++        // PalettedContainer single-value: bits 0, VarInt value, no data longs.
++        data.i16(4096).i16(0).u8(0).varint(first + i as i32).u8(0).varint(0);
++    }
++    let mut w = Wr::packet(vanilla::play_cb::LEVEL_CHUNK_WITH_LIGHT);
++    w.i32(x).i32(z).varint(0).varint(data.0.len() as i32).raw(&data.0);
++    // Block entities, then ClientboundLightUpdatePacketData (empty masks and arrays).
++    w.varint(0).varint(0).varint(0).varint(0).varint(0).varint(0).varint(0);
++    w.0
++}
++
++/// Dimension-aware chunk decoding: the section count of
++/// `ClientboundLevelChunkWithLightPacket` is the level's
++/// `LevelHeightAccessor.getSectionsCount` (`unz/data/minecraft/dimension_type`:
++/// overworld min_y -64 height 384 → 24, the_nether / the_end min_y 0 height
++/// 256 → 16). The type is the Login / Respawn `Holder<DimensionType>` index
++/// into the synchronised `dimension_type` registry; entries from a known pack
++/// carry no data (vanilla built-in values apply), entries with data use their
++/// own `min_y` / `height`.
++#[test]
++fn harness_decodes_chunks_with_the_current_dimension_layout() {
++    use crate::vanilla_likeness::harness::codec::{Nbt, Rd};
++    use crate::vanilla_likeness::harness::packets::{ChunkLayout, decode};
++    use crate::vanilla_likeness::harness::{ClientState, receive};
++
++    let mut st = ClientState::default();
++    let tall = Nbt::Compound(vec![("min_y".into(), Nbt::Int(-128)), ("height".into(), Nbt::Int(512))]);
++    st.record_registry(
++        "minecraft:dimension_type".into(),
++        vec![
++            ("minecraft:the_nether".into(), None),
++            ("minecraft:overworld".into(), None),
++            ("minecraft:the_end".into(), None),
++            ("test:tall".into(), Some(tall)),
++            ("test:unknown".into(), None),
++        ],
++    );
++    assert_eq!(st.layout, ChunkLayout::OVERWORLD, "layout before Login");
++    assert_eq!((ChunkLayout::OVERWORLD.sections(), ChunkLayout::THE_NETHER.sections(), ChunkLayout::THE_END.sections()), (24, 16, 16));
++
++    // Nether: 16 sections decode; the old fixed overworld count cannot.
++    let nether_chunk = sectioned_chunk(2, -3, 16, 1);
++    assert!(decode(vanilla::play_cb::LEVEL_CHUNK_WITH_LIGHT, &mut Rd::new(&nether_chunk[1..])).is_err(), "overworld layout must reject a 16-section chunk");
++    receive(&mut st, &spawn_login(0, "minecraft:the_nether"), 0);
++    assert_eq!((st.layout, st.dimension.as_deref()), (ChunkLayout::THE_NETHER, Some("minecraft:the_nether")));
++    receive(&mut st, &nether_chunk, 1);
++    assert!(st.decode_errors.is_empty(), "{:?}", st.decode_errors);
++    assert_eq!(st.chunks[&(2, -3)].len(), 16);
++    assert_eq!(st.block([32, 0, -48]), Some(1), "y 0 is section 0");
++    assert_eq!(st.block([47, 255, -33]), Some(16), "y 255 is section 15");
++    assert_eq!((st.block([32, -1, -48]), st.block([32, 256, -48])), (None, None), "outside the nether's build height");
++
++    // Respawn into the overworld: new level, old chunks dropped, 24 sections.
++    receive(&mut st, &spawn_respawn(1, "minecraft:overworld"), 2);
++    assert_eq!((st.layout, st.chunks.len()), (ChunkLayout::OVERWORLD, 0));
++    receive(&mut st, &sectioned_chunk(0, 0, 24, 100), 3);
++    assert!(st.decode_errors.is_empty(), "{:?}", st.decode_errors);
++    assert_eq!((st.block([0, -64, 0]), st.block([0, 319, 0]), st.block([0, 320, 0])), (Some(100), Some(123), None));
++
++    // Same-level respawn keeps the client's chunks.
++    receive(&mut st, &spawn_respawn(1, "minecraft:overworld"), 4);
++    assert_eq!(st.chunks.len(), 1);
++
++    // End: vanilla built-in values.
++    receive(&mut st, &spawn_respawn(2, "minecraft:the_end"), 5);
++    receive(&mut st, &sectioned_chunk(0, 0, 16, 1), 6);
++    assert!(st.decode_errors.is_empty(), "{:?}", st.decode_errors);
++    assert_eq!(st.layout, ChunkLayout::THE_END);
++
++    // Synchronised data wins: min_y -128, height 512 → 32 sections.
++    receive(&mut st, &spawn_respawn(3, "test:tall_level"), 7);
++    assert_eq!(st.layout, ChunkLayout { min_y: -128, height: 512 });
++    receive(&mut st, &sectioned_chunk(1, 1, 32, 1), 8);
++    assert!(st.decode_errors.is_empty(), "{:?}", st.decode_errors);
++    assert_eq!((st.block([16, -128, 16]), st.block([16, 383, 16])), (Some(1), Some(32)));
++
++    // A type with neither data nor a vanilla definition is reported.
++    receive(&mut st, &spawn_respawn(4, "test:unknown_level"), 9);
++    assert_eq!(st.decode_errors.len(), 1, "{:?}", st.decode_errors);
++    assert!(st.decode_errors[0].contains("test:unknown"), "{:?}", st.decode_errors);
+ }
++
++/// The SmolMC join path resolves the Login dimension type to the overworld
++/// layout with no decode errors. (The level key is SmolMC's own; this is a
++/// harness check, not a parity assertion.)
++#[tokio::test(start_paused = true)]
++async fn harness_join_tracks_overworld_dimension() {
++    use crate::vanilla_likeness::harness::packets::ChunkLayout;
++    let s = Server::start(Spec::survival()).await;
++    let a = s.join("Alice").await;
++    {
++        let st = a.st();
++        assert!(st.dimension.is_some(), "Login level key recorded");
++        assert_eq!(st.layout, ChunkLayout::OVERWORLD);
++        assert!(st.chunks.values().all(|c| c.len() == 24));
++    }
++    a.assert_healthy();
++}
++
++/// `core/particles/VibrationParticleOption.java` `STREAM_CODEC`:
++/// `PositionSource.STREAM_CODEC` (`world/level/gameevent/PositionSource.java`:
++/// VarInt `POSITION_SOURCE_TYPE` id, `PositionSourceType` registers `block`
++/// then `entity`), then VarInt `arrivalInTicks`. `BlockPositionSource`:
++/// `BlockPos` long; `EntityPositionSource`: VarInt id, FLOAT yOffset.
++/// Decoded inside `ClientboundLevelParticlesPacket` so the fields after the
++/// options must line up.
++#[test]
++fn harness_reads_vibration_particle_options() {
++    use crate::vanilla_likeness::harness::codec::{Rd, Wr};
++    use crate::vanilla_likeness::harness::packets::{PositionSource, Vibration, decode};
++
++    let level_particles = |source: &dyn Fn(&mut Wr), arrival: i32| {
++        let mut w = Wr::default();
++        w.varint(vanilla::particle("vibration"));
++        source(&mut w);
++        w.varint(arrival);
++        w.bool(false).bool(true).f64(1.5).f64(64.0).f64(-2.5);
++        w.f32(0.0).f32(0.0).f32(0.0).f32(0.0).f32(0.0).f32(0.0).varint(1).varint(0);
++        w.0
++    };
++    let cases: [(&dyn Fn(&mut Wr), i32, Vibration); 2] = [
++        (&|w: &mut Wr| { w.varint(0).block_pos([5, -60, -7]); }, 3, Vibration { destination: PositionSource::Block([5, -60, -7]), arrival_ticks: 3 }),
++        (&|w: &mut Wr| { w.varint(1).varint(42).f32(1.62); }, 17, Vibration { destination: PositionSource::Entity { id: 42, y_offset: 1.62 }, arrival_ticks: 17 }),
++    ];
++    for (source, arrival, want) in cases {
++        let wire = level_particles(source, arrival);
++        let mut r = Rd::new(&wire);
++        let Cb::Particles { particle, always, pos, count, .. } = decode(vanilla::play_cb::LEVEL_PARTICLES, &mut r).unwrap() else {
++            panic!("not a particles packet")
++        };
++        r.finish().unwrap();
++        assert_eq!(particle.name(), "vibration");
++        assert_eq!(particle.vibration(), Some(want));
++        assert_eq!((always, pos, count), (true, [1.5, 64.0, -2.5], 1), "fields after the options misaligned");
++    }
++    // An unregistered position source type is a decode error, not a guess.
++    let wire = level_particles(&|w: &mut Wr| { w.varint(2).varint(0); }, 1);
++    assert!(decode(vanilla::play_cb::LEVEL_PARTICLES, &mut Rd::new(&wire)).is_err());
++}

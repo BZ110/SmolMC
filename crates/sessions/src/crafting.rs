@@ -36,9 +36,10 @@ const GUNPOWDER: &[i32] = &[1064];
 const IRON_NUGGET: &[i32] = &[1456];
 const WHEAT: &[i32] = &[1066];
 const APPLE: &[i32] = &[1007];
+const BONE: &[i32] = &[1216];
 const EMPTY: &[i32] = &[];
 
-static RECIPES: [Display; 61] = [
+static RECIPES: [Display; 73] = [
     Display {
         width: 1,
         height: 1,
@@ -571,6 +572,104 @@ static RECIPES: [Display; 61] = [
         height: 3,
         ingredients: &[GOLD, GOLD, GOLD, GOLD, APPLE, GOLD, GOLD, GOLD, GOLD],
         output: 1100,
+        count: 1,
+        category: Category::Misc,
+    },
+    Display {
+        width: 3,
+        height: 2,
+        ingredients: &[IRON, EMPTY, IRON, EMPTY, IRON, EMPTY],
+        output: 1128,
+        count: 1,
+        category: Category::Misc,
+    },
+    Display {
+        width: 3,
+        height: 3,
+        ingredients: &[
+            EMPTY, EMPTY, STICKS, EMPTY, STICKS, STRING, STICKS, EMPTY, STRING,
+        ],
+        output: 1186,
+        count: 1,
+        category: Category::Equipment,
+    },
+    Display {
+        width: 2,
+        height: 3,
+        ingredients: &[PLANKS, PLANKS, EMPTY, STICKS, EMPTY, STICKS],
+        output: 1029,
+        count: 1,
+        category: Category::Equipment,
+    },
+    Display {
+        width: 2,
+        height: 3,
+        ingredients: &[STONE, STONE, EMPTY, STICKS, EMPTY, STICKS],
+        output: 1039,
+        count: 1,
+        category: Category::Equipment,
+    },
+    Display {
+        width: 2,
+        height: 3,
+        ingredients: &[IRON, IRON, EMPTY, STICKS, EMPTY, STICKS],
+        output: 1049,
+        count: 1,
+        category: Category::Equipment,
+    },
+    Display {
+        width: 2,
+        height: 3,
+        ingredients: &[DIAMOND, DIAMOND, EMPTY, STICKS, EMPTY, STICKS],
+        output: 1054,
+        count: 1,
+        category: Category::Equipment,
+    },
+    Display {
+        width: 1,
+        height: 1,
+        ingredients: &[BONE],
+        output: 1215,
+        count: 3,
+        category: Category::Misc,
+    },
+    Display {
+        width: 2,
+        height: 2,
+        ingredients: &[EMPTY, IRON, IRON, EMPTY],
+        output: 1255, // shears
+        count: 1,
+        category: Category::Equipment,
+    },
+    Display {
+        width: 1,
+        height: 1,
+        ingredients: &[&[302]], // poppy
+        output: 1213,
+        count: 1,
+        category: Category::Misc,
+    },
+    Display {
+        width: 1,
+        height: 1,
+        ingredients: &[&[298]], // dandelion
+        output: 1203,
+        count: 1,
+        category: Category::Misc,
+    },
+    Display {
+        width: 1,
+        height: 1,
+        ingredients: &[&[311]], // cornflower
+        output: 1210,
+        count: 1,
+        category: Category::Misc,
+    },
+    Display {
+        width: 1,
+        height: 1,
+        ingredients: &[&[1215]], // bone meal
+        output: 1199,
         count: 1,
         category: Category::Misc,
     },
@@ -1228,5 +1327,30 @@ mod tests {
         assert_eq!(inventory.crafting_grid()[0], Item::Empty);
         assert_eq!(inventory.slots[12], Item::Empty);
         assert_eq!(inventory.slots[45], item("minecraft:oak_log", 1));
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn shears_and_flower_dyes_craft_in_the_personal_grid() {
+    let in_hand = |name| Item::named(name, 1).unwrap();
+    let mut grid = [Item::Empty; 9];
+    grid[1] = in_hand("minecraft:iron_ingot");
+    grid[3] = in_hand("minecraft:iron_ingot");
+    assert_eq!(result(&grid, Grid::Personal), Item::Shears);
+    grid.swap(0, 1);
+    grid.swap(3, 4);
+    assert_eq!(result(&grid, Grid::Personal), Item::Shears);
+    grid.swap(3, 4);
+    assert_eq!(result(&grid, Grid::Personal), Item::Empty);
+    for (ingredient, dye) in [
+        ("minecraft:poppy", "minecraft:red_dye"),
+        ("minecraft:dandelion", "minecraft:yellow_dye"),
+        ("minecraft:cornflower", "minecraft:blue_dye"),
+        ("minecraft:bone_meal", "minecraft:white_dye"),
+    ] {
+        grid.fill(Item::Empty);
+        grid[4] = in_hand(ingredient);
+        assert_eq!(result(&grid, Grid::Personal), in_hand(dye));
     }
 }

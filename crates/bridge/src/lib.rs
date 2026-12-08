@@ -27,7 +27,7 @@ use zeroize::Zeroizing;
 const IO_TIMEOUT: Duration = Duration::from_secs(2);
 const PEERS: usize = 4;
 static NEXT_PEER: AtomicU64 = AtomicU64::new(1);
-pub const API_VERSION: &str = "0.5.0";
+pub const API_VERSION: &str = "0.6.0";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Access {
     Observe,
@@ -276,10 +276,10 @@ async fn peer(socket: UnixStream, state: Arc<State>, owner: u64) -> io::Result<(
         write(&mut output, &failure(id, 0, 3, "authentication failed")).await?;
         return Err(invalid());
     }
-    if major != 1 || minor > 4 {
+    if major != 1 || minor > 5 {
         write(
             &mut output,
-            &failure(id, 0, 2, "requires bridge schema 1.0 through 1.4"),
+            &failure(id, 0, 2, "requires bridge schema 1.0 through 1.5"),
         )
         .await?;
         return Err(invalid());
@@ -296,6 +296,7 @@ async fn peer(socket: UnixStream, state: Arc<State>, owner: u64) -> io::Result<(
             1 => "0.2.0",
             2 => "0.3.0",
             3 => "0.4.0",
+            4 => "0.5.0",
             _ => API_VERSION,
         },
     );
@@ -346,6 +347,14 @@ async fn peer(socket: UnixStream, state: Arc<State>, owner: u64) -> io::Result<(
                 continue;
             }
         };
+        if minor < 5 && op >= 26 {
+            write(
+                &mut output,
+                &failure(id, op, 8, "requires bridge schema 1.5"),
+            )
+            .await?;
+            continue;
+        }
         if minor < 4 && op == 25 {
             write(
                 &mut output,
@@ -411,6 +420,76 @@ async fn peer(socket: UnixStream, state: Arc<State>, owner: u64) -> io::Result<(
                 .await
                 .map(|_| Vec::new())
                 .map_err(ControlError::from),
+            Request::SendTitle {
+                entity,
+                uuid,
+                title,
+                subtitle,
+                fade_in,
+                stay,
+                fade_out,
+            } => state
+                .service
+                .send_title(entity, uuid, title, subtitle, fade_in, stay, fade_out)
+                .await
+                .map(|_| Vec::new()),
+            Request::SendActionBar { entity, uuid, text } => state
+                .service
+                .send_actionbar(entity, uuid, text)
+                .await
+                .map(|_| Vec::new()),
+            Request::SetScoreboard {
+                world,
+                title,
+                lines,
+            } => state
+                .service
+                .set_scoreboard(world, title, lines)
+                .await
+                .map(|_| Vec::new()),
+            Request::SetBossBar {
+                world,
+                key,
+                title,
+                progress,
+                color,
+                overlay,
+                remove,
+            } => state
+                .service
+                .set_bossbar(world, key, title, progress, color, overlay, remove)
+                .await
+                .map(|_| Vec::new()),
+            Request::SetWorldTime {
+                world,
+                ticks,
+                paused,
+            } => state
+                .service
+                .set_world_time(world, ticks, paused)
+                .await
+                .map(|_| Vec::new()),
+            Request::SpawnMob { world, kind, pos } => state
+                .service
+                .spawn_mob(world, &kind, pos)
+                .await
+                .map(|eid| eid.to_be_bytes().to_vec()),
+            Request::GiveEffect {
+                entity,
+                uuid,
+                effect,
+                amplifier,
+                duration_ticks,
+            } => state
+                .service
+                .give_effect(entity, uuid, &effect, amplifier, duration_ticks)
+                .await
+                .map(|_| Vec::new()),
+            Request::SetGameMode { entity, uuid, mode } => state
+                .service
+                .set_game_mode(entity, uuid, mode)
+                .await
+                .map(|_| Vec::new()),
             Request::Unsubscribe => {
                 mask = 0;
                 events = None;
@@ -470,6 +549,56 @@ enum Request {
     TerrainEdit(WorldHandle, Vec<([i32; 3], Material)>),
     Template,
     State(i32),
+    SendTitle {
+        entity: i32,
+        uuid: [u8; 16],
+        title: String,
+        subtitle: String,
+        fade_in: i32,
+        stay: i32,
+        fade_out: i32,
+    },
+    SendActionBar {
+        entity: i32,
+        uuid: [u8; 16],
+        text: String,
+    },
+    SetScoreboard {
+        world: WorldHandle,
+        title: String,
+        lines: Vec<(String, i32)>,
+    },
+    SetBossBar {
+        world: WorldHandle,
+        key: String,
+        title: String,
+        progress: f32,
+        color: i32,
+        overlay: i32,
+        remove: bool,
+    },
+    SetWorldTime {
+        world: WorldHandle,
+        ticks: i64,
+        paused: bool,
+    },
+    SpawnMob {
+        world: WorldHandle,
+        kind: String,
+        pos: [f64; 3],
+    },
+    GiveEffect {
+        entity: i32,
+        uuid: [u8; 16],
+        effect: String,
+        amplifier: u8,
+        duration_ticks: i32,
+    },
+    SetGameMode {
+        entity: i32,
+        uuid: [u8; 16],
+        mode: u8,
+    },
 }
 impl Request {
     fn parse(op: u8, r: &mut Reader<'_>) -> io::Result<Self> {
@@ -556,6 +685,68 @@ impl Request {
                 }
                 Self::TerrainEdit(world, edits)
             }
+            26 => Self::SendTitle {
+                entity: r.i32()?,
+                uuid: r.take(16)?.try_into().unwrap(),
+                title: r.string(256)?.to_owned(),
+                subtitle: r.string(256)?.to_owned(),
+                fade_in: r.i32()?,
+                stay: r.i32()?,
+                fade_out: r.i32()?,
+            },
+            27 => Self::SendActionBar {
+                entity: r.i32()?,
+                uuid: r.take(16)?.try_into().unwrap(),
+                text: r.string(256)?.to_owned(),
+            },
+            28 => {
+                let world = r.world()?;
+                let title = r.string(64)?.to_owned();
+                let n = r.u16()? as usize;
+                if n > 15 {
+                    return Err(invalid());
+                }
+                let mut lines = Vec::with_capacity(n);
+                for _ in 0..n {
+                    lines.push((r.string(64)?.to_owned(), r.i32()?));
+                }
+                Self::SetScoreboard {
+                    world,
+                    title,
+                    lines,
+                }
+            }
+            29 => Self::SetBossBar {
+                world: r.world()?,
+                key: r.string(32)?.to_owned(),
+                title: r.string(128)?.to_owned(),
+                progress: r.f32()?,
+                color: r.i32()?,
+                overlay: r.i32()?,
+                remove: r.u8()? != 0,
+            },
+            30 => Self::SetWorldTime {
+                world: r.world()?,
+                ticks: r.i64()?,
+                paused: r.u8()? != 0,
+            },
+            31 => Self::SpawnMob {
+                world: r.world()?,
+                kind: r.string(32)?.to_owned(),
+                pos: [r.f64()?, r.f64()?, r.f64()?],
+            },
+            32 => Self::GiveEffect {
+                entity: r.i32()?,
+                uuid: r.take(16)?.try_into().unwrap(),
+                effect: r.string(32)?.to_owned(),
+                amplifier: r.u8()?,
+                duration_ticks: r.i32()?,
+            },
+            33 => Self::SetGameMode {
+                entity: r.i32()?,
+                uuid: r.take(16)?.try_into().unwrap(),
+                mode: r.u8()?,
+            },
             _ => return Err(invalid()),
         };
         r.end()?;
@@ -689,7 +880,16 @@ impl Request {
                     world(&mut out, w);
                 }
             }
-            Self::Subscribe(_) | Self::Unsubscribe => unreachable!(),
+            Self::SendTitle { .. }
+            | Self::SendActionBar { .. }
+            | Self::SetScoreboard { .. }
+            | Self::SetBossBar { .. }
+            | Self::SetWorldTime { .. }
+            | Self::GiveEffect { .. }
+            | Self::SetGameMode { .. }
+            | Self::SpawnMob { .. }
+            | Self::Subscribe(_)
+            | Self::Unsubscribe => unreachable!(),
         };
         Ok(out)
     }
@@ -919,6 +1119,60 @@ mod tests {
         let reply = f.next(&mut r).await.unwrap();
         assert_eq!(&reply[10..12], &[0, 1]);
         assert_eq!(service.list_worlds().len(), 1);
+        bridge.shutdown().await.unwrap();
+        service.shutdown().await.unwrap();
+    }
+    #[tokio::test]
+    async fn schema_1_5_ops_require_1_5_and_preserve_1_4_compatibility() {
+        let service = Arc::new(Service::new().unwrap());
+        let path = directory("schema-1-5");
+        let bridge = Bridge::start(Arc::clone(&service), &path, Access::Control).unwrap();
+        let world_handle = service.default_world().unwrap();
+
+        let mut set_time = vec![1];
+        u64(&mut set_time, 10);
+        set_time.push(30);
+        set_time.extend(service.server_id());
+        world(&mut set_time, world_handle);
+        set_time.extend(13000i64.to_be_bytes());
+        set_time.push(0);
+
+        let (mut r4, mut w4, mut f4) = connect_version(&path, 4, "0.5.0").await;
+        write(&mut w4, &set_time).await.unwrap();
+        assert_eq!(&f4.next(&mut r4).await.unwrap()[10..12], &[0, 8]);
+        drop((r4, w4));
+
+        let (mut r5, mut w5, mut f5) = connect_version(&path, 5, "0.6.0").await;
+        write(&mut w5, &set_time).await.unwrap();
+        assert_eq!(&f5.next(&mut r5).await.unwrap()[10..12], &[0, 0]);
+
+        let mut set_sb = vec![1];
+        u64(&mut set_sb, 11);
+        set_sb.push(28);
+        set_sb.extend(service.server_id());
+        world(&mut set_sb, world_handle);
+        string(&mut set_sb, "Test");
+        u16(&mut set_sb, 1);
+        string(&mut set_sb, "Row");
+        set_sb.extend(42i32.to_be_bytes());
+        write(&mut w5, &set_sb).await.unwrap();
+        assert_eq!(&f5.next(&mut r5).await.unwrap()[10..12], &[0, 0]);
+
+        let mut set_bb = vec![1];
+        u64(&mut set_bb, 12);
+        set_bb.push(29);
+        set_bb.extend(service.server_id());
+        world(&mut set_bb, world_handle);
+        string(&mut set_bb, "boss");
+        string(&mut set_bb, "Boss");
+        set_bb.extend(0.5f32.to_be_bytes());
+        set_bb.extend(2i32.to_be_bytes());
+        set_bb.extend(0i32.to_be_bytes());
+        set_bb.push(0);
+        write(&mut w5, &set_bb).await.unwrap();
+        assert_eq!(&f5.next(&mut r5).await.unwrap()[10..12], &[0, 0]);
+
+        drop((r5, w5));
         bridge.shutdown().await.unwrap();
         service.shutdown().await.unwrap();
     }

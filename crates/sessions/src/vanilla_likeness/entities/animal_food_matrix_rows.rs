@@ -1,0 +1,39 @@
+// Generated from 26.3 tags/item/*_food.json, reviewed delegate classes.
+cases! {
+    cow_wheat_mainhand: "cow","wheat",false;
+    cow_wheat_offhand: "cow","wheat",true;
+    sheep_wheat_mainhand: "sheep","wheat",false;
+    sheep_wheat_offhand: "sheep","wheat",true;
+    pig_carrot_mainhand: "pig","carrot",false;
+    pig_carrot_offhand: "pig","carrot",true;
+    pig_potato_mainhand: "pig","potato",false;
+    pig_potato_offhand: "pig","potato",true;
+    pig_beetroot_mainhand: "pig","beetroot",false;
+    pig_beetroot_offhand: "pig","beetroot",true;
+    chicken_wheat_seeds_mainhand: "chicken","wheat_seeds",false;
+    chicken_wheat_seeds_offhand: "chicken","wheat_seeds",true;
+    chicken_melon_seeds_mainhand: "chicken","melon_seeds",false;
+    chicken_melon_seeds_offhand: "chicken","melon_seeds",true;
+    chicken_pumpkin_seeds_mainhand: "chicken","pumpkin_seeds",false;
+    chicken_pumpkin_seeds_offhand: "chicken","pumpkin_seeds",true;
+    chicken_beetroot_seeds_mainhand: "chicken","beetroot_seeds",false;
+    chicken_beetroot_seeds_offhand: "chicken","beetroot_seeds",true;
+    chicken_torchflower_seeds_mainhand: "chicken","torchflower_seeds",false;
+    chicken_torchflower_seeds_offhand: "chicken","torchflower_seeds",true;
+    chicken_pitcher_pod_mainhand: "chicken","pitcher_pod",false;
+    chicken_pitcher_pod_offhand: "chicken","pitcher_pod",true;
+    goat_wheat_mainhand: "goat","wheat",false;
+    goat_wheat_offhand: "goat","wheat",true;
+    rabbit_carrot_mainhand: "rabbit","carrot",false;
+    rabbit_carrot_offhand: "rabbit","carrot",true;
+    rabbit_golden_carrot_mainhand: "rabbit","golden_carrot",false;
+    rabbit_golden_carrot_offhand: "rabbit","golden_carrot",true;
+    rabbit_dandelion_mainhand: "rabbit","dandelion",false;
+    rabbit_dandelion_offhand: "rabbit","dandelion",true;
+    turtle_seagrass_mainhand: "turtle","seagrass",false;
+    turtle_seagrass_offhand: "turtle","seagrass",true;
+    frog_slime_ball_mainhand: "frog","slime_ball",false;
+    frog_slime_ball_offhand: "frog","slime_ball",true;
+    sniffer_torchflower_seeds_mainhand: "sniffer","torchflower_seeds",false;
+    sniffer_torchflower_seeds_offhand: "sniffer","torchflower_seeds",true;
+}

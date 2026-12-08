@@ -4,6 +4,7 @@ use smolmc_protocol_777::{
     play,
     pvp::{self, Item},
     recipes::{self, Category, Display},
+    ui,
 };
 use std::io::{self, Write};
 fn main() -> io::Result<()> {
@@ -139,7 +140,36 @@ fn main() -> io::Result<()> {
             category: Category::Equipment,
         },
     ];
+    // Protocol 777's untrusted stack uses a length-prefixed damage component.
+    let mut creative_slot = smolmc_protocol_777::login::Encoder::new(0x39);
+    creative_slot.raw(&44_i16.to_be_bytes());
+    creative_slot.varint(1);
+    creative_slot.varint(pvp::Item::IronPickaxe.id());
+    creative_slot.varint(1);
+    creative_slot.varint(0);
+    creative_slot.varint(smolmc_protocol_777::items::DAMAGE_COMPONENT);
+    creative_slot.varint(1);
+    creative_slot.varint(7);
+    let creative_slot = creative_slot.finish();
+    assert_eq!(
+        pvp::decode(&creative_slot).unwrap(),
+        Some(pvp::Action::CreativeSlot {
+            slot: 44,
+            item: pvp::Item::new(pvp::Item::IronPickaxe.id(), 1, 7),
+        })
+    );
     let packets = [
+        ("ServerboundSetCreativeModeSlotPacket", creative_slot),
+        (
+            "ClientboundLevelParticlesPacket",
+            pvp::particles(
+                pvp::PARTICLE_SMOKE,
+                [8., 64.9, 9.],
+                [0.23, 0.35, 0.23],
+                0.035,
+                9,
+            ),
+        ),
         (
             "ClientboundCommandsPacket",
             play::commands(&["arena_status".into(), "isolate".into(), "together".into()]),
@@ -185,6 +215,10 @@ fn main() -> io::Result<()> {
             "ClientboundSetEquipmentPacket",
             pvp::equipment(7, Item::IronSword, Item::Shield),
         ),
+        (
+            "ClientboundSetEquipmentPacket",
+            pvp::equipment(118, Item::Bow, Item::Empty),
+        ),
         ("ClientboundSwingAnimationPacket", pvp::swing(7, 0)),
         (
             "ClientboundSetEntityMotionPacket",
@@ -192,6 +226,10 @@ fn main() -> io::Result<()> {
         ),
         ("ClientboundSetEntityDataPacket", pvp::metadata(7, 14.)),
         ("ClientboundSetEntityDataPacket", pvp::living_flags(7, 0x03)),
+        (
+            "ClientboundSetEntityDataPacket",
+            pvp::mob_aggressive(118, true),
+        ),
         ("ClientboundSetEntityDataPacket", pvp::tnt_fuse(99, 80)),
         (
             "ClientboundAddEntityPacket",
@@ -330,12 +368,125 @@ fn main() -> io::Result<()> {
             pvp::sound("minecraft:entity.player.attack.sweep", [8., 64., 8.], 42),
         ),
         (
+            "ClientboundSoundPacket",
+            pvp::mob_sound(
+                "minecraft:entity.creeper.primed",
+                [8., 64., 8.],
+                42,
+                true,
+                0.5,
+            ),
+        ),
+        (
             "ClientboundLevelParticlesPacket",
             pvp::particles(77, [8., 64.9, 9.], [0., 0., 1.], 0., 0),
         ),
         (
             "ClientboundLevelParticlesPacket",
             pvp::particles(14, [8., 64.9, 9.], [0.1, 0., 0.1], 0.2, 3),
+        ),
+        (
+            "ClientboundSetTimePacket",
+            play::set_time_full(120, 0, 13000, 0.0, 1.0),
+        ),
+        (
+            "ClientboundUpdateMobEffectPacket",
+            ui::update_mob_effect(7, pvp::EFFECT_REGENERATION, 1, 100, 6),
+        ),
+        (
+            "ClientboundRemoveMobEffectPacket",
+            ui::remove_mob_effect(7, pvp::EFFECT_REGENERATION),
+        ),
+        (
+            "ClientboundSetObjectivePacket",
+            ui::set_objective("smol", 0, "SmolMC", 0),
+        ),
+        (
+            "ClientboundSetDisplayObjectivePacket",
+            ui::set_display_objective(1, "smol"),
+        ),
+        (
+            "ClientboundSetScorePacket",
+            ui::set_score("row1", "smol", 10, Some("Line 1")),
+        ),
+        (
+            "ClientboundResetScorePacket",
+            ui::reset_score("row1", Some("smol")),
+        ),
+        (
+            "ClientboundSetTitleTextPacket",
+            ui::set_title_text("Wave 1"),
+        ),
+        (
+            "ClientboundSetSubtitleTextPacket",
+            ui::set_subtitle_text("Fight"),
+        ),
+        (
+            "ClientboundSetTitlesAnimationPacket",
+            ui::set_titles_animation(5, 40, 10),
+        ),
+        ("ClientboundClearTitlesPacket", ui::clear_titles(true)),
+        (
+            "ClientboundSetActionBarTextPacket",
+            ui::set_action_bar_text("Ready"),
+        ),
+        (
+            "ClientboundBossEventPacket",
+            ui::boss_event_add(&[0xaa; 16], "Boss", 0.75, 2, 0, 0),
+        ),
+        (
+            "ClientboundBossEventPacket",
+            ui::boss_event_progress(&[0xaa; 16], 0.5),
+        ),
+        (
+            "ClientboundBossEventPacket",
+            ui::boss_event_name(&[0xaa; 16], "Boss 2"),
+        ),
+        (
+            "ClientboundBossEventPacket",
+            ui::boss_event_remove(&[0xaa; 16]),
+        ),
+        (
+            "ClientboundPlayerAbilitiesPacket",
+            ui::player_abilities(0x0c, 0.05, 0.1),
+        ),
+        ("ClientboundGameEventPacket", ui::game_event(3, 1.0)),
+        ("ClientboundOpenScreenPacket", pvp::open_double_chest(9)),
+        (
+            "ClientboundAddEntityPacket",
+            pvp::spawn_entity(105, pvp::ENTITY_ZOMBIE, [8.5, 64.0, 8.5], [0.; 3], 0, 64, 0),
+        ),
+        (
+            "ClientboundAddEntityPacket",
+            pvp::spawn_entity(
+                106,
+                pvp::ENTITY_ENDER_PEARL,
+                [8.5, 65.5, 8.5],
+                [0.4, 0.3, 0.0],
+                0,
+                0,
+                7,
+            ),
+        ),
+        (
+            "ClientboundSetEntityDataPacket",
+            pvp::creeper_meta(107, 1, false, true),
+        ),
+        (
+            "ClientboundSetEntityDataPacket",
+            pvp::player_absorption(7, 4.0),
+        ),
+        (
+            "ClientboundSetEntityDataPacket",
+            pvp::entity_air_supply(7, 150),
+        ),
+        (
+            "ClientboundSetEntityDataPacket",
+            pvp::fishing_hook_meta(108, 8),
+        ),
+        (
+            "ClientboundSetEntityDataPacket",
+            pvp::throwable_item_meta(106, Item::Apple),
         ),
     ];
     let mut out = io::stdout().lock();

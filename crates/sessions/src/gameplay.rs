@@ -36,6 +36,14 @@ pub struct DamageTypes {
     pub arrow: i32,
     pub explosion: i32,
     pub starve: i32,
+    pub drown: i32,
+    pub in_fire: i32,
+    pub on_fire: i32,
+    pub lava: i32,
+    pub magic: i32,
+    pub wither: i32,
+    pub mob_attack: i32,
+    pub thrown: i32,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UseKind {
@@ -234,6 +242,16 @@ pub struct State {
     pub(crate) active_use: Option<ActiveUse>,
     pub(crate) shield_cooldown_until: Option<Instant>,
     pub(crate) respawn_pos: Option<[f64; 3]>,
+    pub air_supply: i32,
+    pub last_synced_air: i32,
+    pub fire_ticks: i32,
+    pub drown_tick: u8,
+    pub in_lava: bool,
+    pub pose_flags: u8,
+    pub on_fire_flag: bool,
+    pub effects: crate::effects::ActiveEffects,
+    pub last_synced_absorption: f32,
+    pub ender_pearl_cooldown_until: Option<Instant>,
     pub dead: bool,
     origin: Instant,
     last_attack: u64,
@@ -353,6 +371,16 @@ impl State {
             active_use: None,
             shield_cooldown_until: None,
             respawn_pos: None,
+            air_supply: 300,
+            last_synced_air: 300,
+            fire_ticks: 0,
+            drown_tick: 0,
+            in_lava: false,
+            pose_flags: 0,
+            on_fire_flag: false,
+            effects: crate::effects::ActiveEffects::default(),
+            last_synced_absorption: 0.,
+            ender_pearl_cooldown_until: None,
             dead: false,
             origin: now,
             last_attack: 0,
@@ -501,11 +529,35 @@ impl State {
         let ticks = self.tick(now);
         let scale = self.attack_strength(now);
         self.last_attack = ticks + 1;
-        let base = self.inventory.main().info().map_or(1., |i| i.attack);
+        let base = (self.inventory.main().info().map_or(1., |i| i.attack)
+            + self.effects.melee_bonus())
+        .max(0.);
         base * (0.2 + scale * scale * 0.8)
+    }
+    pub fn reset_motion_at(&mut self, pos: [f64; 3]) {
+        self.fall_distance = 0.;
+        self.previous_y = pos[1];
+        self.motion_y = pos[1];
+        self.known_position = pos;
     }
     pub fn reset_charge(&mut self, now: Instant) {
         self.last_attack = self.tick(now) + 1;
+    }
+    pub fn shared_flags(&self) -> u8 {
+        self.pose_flags
+            | u8::from(self.fire_ticks > 0)
+            | (if self.effects.is_invisible() {
+                0x20
+            } else {
+                0x00
+            })
+    }
+    pub fn speed_packet(&self, id: i32) -> Vec<u8> {
+        smolmc_protocol_777::pvp::attributes_with_speed(
+            id,
+            self.inventory.main(),
+            self.effects.speed_attribute(),
+        )
     }
     pub fn hurt(&mut self, damage: f32, now: Instant) -> Option<(f32, bool)> {
         self.hurt_with_armor(damage, now, true)
@@ -540,7 +592,11 @@ impl State {
         } else {
             applied
         };
-        self.health = (self.health - applied).max(0.);
+        let applied = applied * self.effects.resistance_multiplier();
+        let absorbed = applied.min(self.effects.absorption);
+        self.effects.absorption = (self.effects.absorption - absorbed).max(0.);
+        let remaining = (applied - absorbed).max(0.);
+        self.health = (self.health - remaining).max(0.);
         self.dead = self.health == 0.;
         if self.dead {
             self.mining = None;
@@ -612,10 +668,10 @@ impl State {
     }
     pub fn next_survival_deadline(&self) -> Option<Instant> {
         let eat = self.active_use.and_then(|u| u.finish_at);
-        match (eat, self.regen_at) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        }
+        [eat, self.regen_at, self.effects.next_due()]
+            .into_iter()
+            .flatten()
+            .min()
     }
     pub fn reset(&mut self, now: Instant, spawn: [f64; 3]) {
         self.close_menu();
@@ -665,19 +721,29 @@ impl State {
         self.motion_tick = self.tick(now);
     }
 
-    pub(crate) fn open_chest(&mut self, at: [i32; 3]) -> Option<Vec<Vec<u8>>> {
+    pub(crate) fn open_chest_with(
+        &mut self,
+        at: [i32; 3],
+        partner: Option<[i32; 3]>,
+        left_first: bool,
+    ) -> Option<Vec<Vec<u8>>> {
         if self.menu.is_some() {
             return None;
         }
         let next_window = self.next_window.checked_add(1)?;
-        let menu = self.chests.as_ref()?.open(at, self.next_window)?;
+        let menu =
+            self.chests
+                .as_ref()?
+                .open_with_partner(at, partner, left_first, self.next_window)?;
         self.next_window = next_window;
         self.inventory.clear_drag();
         self.inventory.changed();
-        let packets = vec![
-            smolmc_protocol_777::pvp::open_chest(menu.id),
-            menu.contents(&self.inventory),
-        ];
+        let header = if menu.is_double() {
+            smolmc_protocol_777::pvp::open_double_chest(menu.id)
+        } else {
+            smolmc_protocol_777::pvp::open_chest(menu.id)
+        };
+        let packets = vec![header, menu.contents(&self.inventory)];
         self.menu = Some(OpenMenu::Chest(menu));
         Some(packets)
     }
@@ -760,11 +826,15 @@ impl State {
             Some(OpenMenu::Chest(menu)) => {
                 let pos = menu.position();
                 menu.in_reach(self.known_position, crouching)
-                    && self.chests.as_ref().is_some_and(|c| c.contains(pos))
-                    && self
-                        .terrain
-                        .as_ref()
-                        .is_none_or(|t| !t.block([pos[0], pos[1] + 1, pos[2]]).solid())
+                    && self.chests.as_ref().is_some_and(|c| {
+                        c.contains(pos) && menu.partner().is_none_or(|p| c.contains(p))
+                    })
+                    && self.terrain.as_ref().is_none_or(|t| {
+                        !t.block([pos[0], pos[1] + 1, pos[2]]).solid()
+                            && menu
+                                .partner()
+                                .is_none_or(|p| !t.block([p[0], p[1] + 1, p[2]]).solid())
+                    })
             }
             Some(OpenMenu::Crafting(menu)) => {
                 block_in_reach(menu.position, self.known_position, crouching)
@@ -870,14 +940,17 @@ impl State {
         let prev_pos = self.known_position;
         let prev_fall = self.fall_distance;
         self.pose(pose, now);
-        let on_ladder = self.terrain.as_ref().is_some_and(|t| {
+        let in_climbable_or_water = self.terrain.as_ref().is_some_and(|t| {
             let bx = pose.position[0].floor() as i32;
             let bz = pose.position[2].floor() as i32;
             let by0 = pose.position[1].floor() as i32;
             let by1 = (pose.position[1] + 0.9).floor() as i32;
-            t.block([bx, by0, bz]).is_ladder() || t.block([bx, by1, bz]).is_ladder()
+            t.block([bx, by0, bz]).is_ladder()
+                || t.block([bx, by1, bz]).is_ladder()
+                || t.block([bx, by0, bz]).is_water()
+                || t.block([bx, by1, bz]).is_water()
         });
-        if on_ladder {
+        if in_climbable_or_water {
             self.fall_distance = 0.;
         }
         if !self.survival || self.dead {
@@ -891,17 +964,18 @@ impl State {
             });
         let mut fall_damage = 0.;
         let landed_fall = prev_fall + (prev_pos[1] - pose.position[1]).max(0.);
-        if supported && landed_fall > 3.0 && !on_ladder {
-            fall_damage = (landed_fall as f32 - 3.0).ceil().max(0.);
+        if supported && landed_fall > 0. && !in_climbable_or_water {
+            let mut effective_fall = landed_fall;
             if let Some(t) = &self.terrain {
                 let bx = pose.position[0].floor() as i32;
                 let bz = pose.position[2].floor() as i32;
                 let feet = t.block([bx, pose.position[1].floor() as i32, bz]);
                 let under = t.block([bx, (pose.position[1] - 0.05).floor() as i32, bz]);
                 if feet.is_white_bed() || under.is_white_bed() {
-                    fall_damage *= 0.5;
+                    effective_fall *= 0.5;
                 }
             }
+            fall_damage = (((effective_fall + 1.0e-6) - 3.0).floor() as i32).max(0) as f32;
         }
         let dx = pose.position[0] - prev_pos[0];
         let dz = pose.position[2] - prev_pos[2];
@@ -953,6 +1027,7 @@ impl State {
                 0.91_f32 as f64
             };
             if let Some(terrain) = &self.terrain {
+                let [water, lava] = fluid_depths(terrain, self.known_position, 0.3, 1.8);
                 if let Some(resolved) = smolmc_world::collision::resolve(
                     self.known_position,
                     self.velocity,
@@ -968,9 +1043,21 @@ impl State {
                     // Classify from confirmed contact, not predicted next-step collision.
                     self.motion_ground = terrain.grounded(self.known_position, false);
                 }
-                self.velocity[0] *= friction;
-                self.velocity[2] *= friction;
-                self.velocity[1] = (self.velocity[1] - 0.08) * 0.98_f32 as f64;
+                let (horizontal, vertical, gravity) = if water > 0.0 {
+                    let drag = if self.pose_flags & 8 != 0 { 0.9 } else { 0.8 };
+                    (drag, 0.8, 0.005)
+                } else if lava > 0.0 {
+                    (0.5, if lava > 0.4 { 0.5 } else { 0.8 }, 0.02)
+                } else {
+                    (friction, f64::from(0.98_f32), 0.0)
+                };
+                self.velocity[0] *= horizontal;
+                self.velocity[2] *= horizontal;
+                self.velocity[1] = if water > 0.0 || lava > 0.0 {
+                    self.velocity[1] * vertical - gravity
+                } else {
+                    (self.velocity[1] - 0.08) * f64::from(0.98_f32)
+                };
                 continue;
             }
             let accepted_y = self.motion_y;
@@ -994,6 +1081,57 @@ impl State {
         }
     }
 }
+pub(crate) fn fluid_surface(
+    terrain: &smolmc_world::collision::TerrainSnapshot,
+    pos: [i32; 3],
+) -> Option<(bool, f64)> {
+    let block = terrain.block(pos);
+    let (lava, level) = if let Some(level) = block.lava_level() {
+        (true, level)
+    } else if let Some(level) = block.water_level() {
+        (false, level)
+    } else if block.has_fluid_state() {
+        (false, 0)
+    } else {
+        return None;
+    };
+    let above = terrain.block([pos[0], pos[1] + 1, pos[2]]);
+    let full = if lava {
+        above.is_lava()
+    } else {
+        above.has_fluid_state() && !above.is_lava()
+    };
+    let amount = if level >= 8 { 8 } else { 8 - level };
+    Some((
+        lava,
+        f64::from(pos[1]) + if full { 1.0 } else { f64::from(amount) / 9.0 },
+    ))
+}
+
+pub(crate) fn fluid_depths(
+    terrain: &smolmc_world::collision::TerrainSnapshot,
+    position: [f64; 3],
+    half_width: f64,
+    height: f64,
+) -> [f64; 2] {
+    let [x, y, z] = position;
+    let mut depths = [0.0_f64; 2];
+    for bx in ((x - half_width + 0.001).floor() as i32)..=((x + half_width - 0.001).floor() as i32)
+    {
+        for by in ((y + 0.001).floor() as i32)..=((y + height - 0.001).floor() as i32) {
+            for bz in ((z - half_width + 0.001).floor() as i32)
+                ..=((z + half_width - 0.001).floor() as i32)
+            {
+                if let Some((lava, top)) = fluid_surface(terrain, [bx, by, bz]) {
+                    let depth = &mut depths[usize::from(lava)];
+                    *depth = depth.max(top - y);
+                }
+            }
+        }
+    }
+    depths
+}
+
 pub fn in_reach(a: EntitySnapshot, b: EntitySnapshot) -> bool {
     let eye = [
         a.position[0],
@@ -1120,6 +1258,8 @@ pub enum Delivery {
     Died,
     SprintStopped,
     Respawn,
+    Teleport([f64; 3]),
+    GameMode(u8),
 }
 impl Delivery {
     pub fn packets(entity: Option<i32>, packets: Vec<Vec<u8>>) -> Self {

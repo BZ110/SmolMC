@@ -47,6 +47,9 @@ impl Encoder {
     pub fn boolean(&mut self, value: bool) {
         self.byte(u8::from(value));
     }
+    pub fn position(&self) -> usize {
+        self.0.len()
+    }
     pub fn finish(self) -> Vec<u8> {
         self.0
     }
@@ -189,18 +192,26 @@ pub fn named_tags(
     registries: &[(String, Vec<String>)],
     memberships: &std::collections::HashMap<String, Vec<i32>>,
 ) -> Vec<u8> {
+    let mut by_registry = std::collections::HashMap::new();
+    by_registry.insert("minecraft:block".to_owned(), memberships.clone());
+    named_tags_by_registry(registries, &by_registry)
+}
+
+pub fn named_tags_by_registry(
+    registries: &[(String, Vec<String>)],
+    memberships: &std::collections::HashMap<String, std::collections::HashMap<String, Vec<i32>>>,
+) -> Vec<u8> {
     let mut out = Encoder::new(14);
     out.varint(registries.len() as i32);
     for (registry, tags) in registries {
         out.string(registry);
         out.varint(tags.len() as i32);
+        let reg_map = memberships.get(registry);
         for tag in tags {
             out.string(tag);
-            let members = if registry == "minecraft:block" {
-                memberships.get(tag).map_or(&[][..], Vec::as_slice)
-            } else {
-                &[]
-            };
+            let members = reg_map
+                .and_then(|m| m.get(tag))
+                .map_or(&[][..], Vec::as_slice);
             out.varint(members.len() as i32);
             for &id in members {
                 out.varint(id);

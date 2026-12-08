@@ -22,7 +22,9 @@ public final class TerrainMechanicsReferenceCheck {
   var method=net.minecraft.world.entity.Entity.class.getDeclaredMethod("collideWithShapes",Vec3.class,AABB.class,List.class);method.setAccessible(true);int collisionCount=0;
   var shapes=new ArrayList<VoxelShape>();for(int z=-8;z<=8;z++)for(int x=8;x<=24;x++){shapes.add(Shapes.box(x,-1,z,x+1,0,z+1));if(x==16)for(int y=0;y<3;y++)shapes.add(Shapes.box(x,y,z,x+1,y+1,z+1));}
   for(var row:corpus.getAsJsonArray("collisions")){var r=row.getAsJsonObject();var p=vec(r.getAsJsonArray("position"));var wanted=vec(r.getAsJsonArray("wanted"));var expected=vec(r.getAsJsonArray("result"));var box=new AABB(p.x-.3,p.y,p.z-.3,p.x+.3,p.y+1.8,p.z+.3);var actual=(Vec3)method.invoke(null,wanted,box,shapes);if(actual.subtract(expected).lengthSqr()>1e-12)throw new AssertionError("collision "+r+" actual="+actual);collisionCount++;}
-  System.out.println("PASS actual 26.3 mechanics: "+count+" tool/hardness/airborne mining vectors and "+collisionCount+" full-block collision vectors");
+  int fallCount=0;
+  if(corpus.has("fall")){var calcFall=net.minecraft.world.entity.LivingEntity.class.getDeclaredMethod("calculateFallDamage",double.class,float.class);calcFall.setAccessible(true);float bedRed=BuiltInRegistries.BLOCK.getValue(net.minecraft.resources.Identifier.withDefaultNamespace("white_bed")).getFallDistanceReduction();for(var row:corpus.getAsJsonArray("fall")){var r=row.getAsJsonObject();double h=r.get("height").getAsDouble();boolean bed=r.get("bed").getAsBoolean();double eff=bed?h*(1.0-bedRed):h;int actual=Math.max(0,(int)calcFall.invoke(player,eff,1.0f));int expected=r.get("damage").getAsInt();if(actual!=expected)throw new AssertionError("fall "+r+" actual="+actual);fallCount++;}}
+  System.out.println("PASS actual 26.3 mechanics: "+count+" tool/hardness/airborne mining vectors, "+collisionCount+" full-block collision vectors, and "+fallCount+" fall-damage vectors");
  }
  static Vec3 vec(com.google.gson.JsonArray v){return new Vec3(v.get(0).getAsDouble(),v.get(1).getAsDouble(),v.get(2).getAsDouble());}
 }

@@ -8,13 +8,31 @@ async fn operator_saves(
     service: Arc<Service>,
     store: Arc<WorldSave>,
     mut trigger: tokio::signal::unix::Signal,
+    autosave_secs: u64,
     mut stop: tokio::sync::oneshot::Receiver<()>,
 ) {
+    let mut interval = (autosave_secs > 0).then(|| {
+        let mut iv = tokio::time::interval(std::time::Duration::from_secs(autosave_secs));
+        iv.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        iv
+    });
+    if let Some(iv) = &mut interval {
+        // Skip initial immediate tick at startup.
+        iv.tick().await;
+    }
     loop {
         tokio::select! {
             biased;
             _ = &mut stop => break,
             signal = trigger.recv() => if signal.is_none() { break },
+            _ = async {
+                match &mut interval {
+                    Some(iv) => {
+                        iv.tick().await;
+                    }
+                    None => std::future::pending::<()>().await,
+                }
+            } => {},
         }
         let start = std::time::Instant::now();
         let mut result = store.checkpoint(&service).await;
@@ -74,7 +92,9 @@ async fn run() -> io::Result<()> {
     };
     let mut instances = 1usize;
     let mut import_path = None;
+    let mut generate_preset = None;
     let mut save_directory = None;
+    let mut autosave_secs = 0u64;
     let mut storage_chest = None;
     let mut furnace = None;
     let mut crafting = false;
@@ -139,6 +159,34 @@ async fn run() -> io::Result<()> {
                         "--import-world needs a world folder",
                     )
                 })?));
+            }
+            "--generate" => {
+                let raw = args.next().ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "--generate needs flat, void, or islands",
+                    )
+                })?;
+                generate_preset =
+                    Some(smolmc_sessions::BuiltinPreset::parse(&raw).ok_or_else(|| {
+                        io::Error::new(
+                            io::ErrorKind::InvalidInput,
+                            "--generate needs flat, void, or islands",
+                        )
+                    })?);
+            }
+            "--autosave-secs" => {
+                let secs: u64 = args
+                    .next()
+                    .and_then(|v| v.parse().ok())
+                    .filter(|&v| v > 0 && v <= 86_400)
+                    .ok_or_else(|| {
+                        io::Error::new(
+                            io::ErrorKind::InvalidInput,
+                            "--autosave-secs needs 1..86400",
+                        )
+                    })?;
+                autosave_secs = secs;
             }
             "--world-save" => {
                 save_directory = Some(std::path::PathBuf::from(args.next().ok_or_else(|| {
@@ -307,7 +355,7 @@ async fn run() -> io::Result<()> {
             }
             "--help" | "-h" => {
                 println!(
-                    "smolmc [--inventory-policy arena-kit|items-keep|items-clear] [--max-items-per-world N] [--max-items-shared N] [--pvp on|off] [--arena-spawn X,Y,Z] [--import-world PATH --import-bounds MIN_X,MIN_Y,MIN_Z,MAX_X,MAX_Y,MAX_Z] [--import-remove-unsupported] [--world-save DIRECTORY] [--storage-chest X,Y,Z] [--furnace X,Y,Z] [--crafting] [--bridge-dir NEW_PATH] [--bridge-access observe|control] [--bind IP:PORT] [--instances N] [--world-profile build|editable|read-only] [--trace-connections] [--max-connections N] [--connection-rate N] [--per-ip-rate N]\nMinecraft 26.3 protocol 777, online login, isolated arenas, optional PvP, bounded imported terrain and build interactions. Optional Java control bridge.\nJoins route round-robin across N isolated arenas (default 1). Imports are strict unless unsupported-state removal is explicitly enabled. Item drops/durability/armor require explicit items-keep or items-clear inventory policy.\n--world-save requires one editable imported instance. Restore at startup and send SIGUSR1 for an explicit checkpoint (SMOLWS01–SMOLWS06). With --storage-chest, --furnace or --crafting + items policy, the checkpoint includes up to 64 independent directional chests (SMOLWS06), up to 64 independent directional furnaces (with burning block light), placed torch block light, oak doors and player inventories. --crafting enables inventory crafting, crafting tables, craftable chests/furnaces/torches/oak doors, wooden/stone/iron/diamond tools, iron/diamond armor, extended smelting, and the recipe book in build-profile imported worlds.\nDefaults: loopback 127.0.0.1:25565, 512 connections, 256 accepts/s, 32 accepts/IP/s. Ctrl-C or SIGTERM stops all connections."
+                    "smolmc [--inventory-policy arena-kit|items-keep|items-clear] [--max-items-per-world N] [--max-items-shared N] [--pvp on|off] [--arena-spawn X,Y,Z] [--import-world PATH --import-bounds MIN_X,MIN_Y,MIN_Z,MAX_X,MAX_Y,MAX_Z] [--import-remove-unsupported] [--generate flat|void|islands] [--world-save DIRECTORY] [--autosave-secs N] [--storage-chest X,Y,Z] [--furnace X,Y,Z] [--crafting] [--bridge-dir NEW_PATH] [--bridge-access observe|control] [--bind IP:PORT] [--instances N] [--world-profile build|editable|read-only] [--trace-connections] [--max-connections N] [--connection-rate N] [--per-ip-rate N]\nMinecraft 26.3 protocol 777, online login, isolated arenas, optional PvP, bounded imported or generated terrain and build interactions. Optional Java control bridge.\nJoins route round-robin across N isolated arenas (default 1). Imports are strict unless unsupported-state removal is explicitly enabled. Item drops/durability/armor require explicit items-keep or items-clear inventory policy.\n--generate builds a bounded built-in world (flat, void, or islands) without an external world folder. --world-save requires one editable imported or generated instance; restore at startup and send SIGUSR1 or pass --autosave-secs N for checkpoints (SMOLWS01–SMOLWS07). With --storage-chest, --furnace or --crafting + items policy, checkpoints include independent directional chests, furnaces (with burning block light), player inventories, survival health/food/effects/bed respawn and world daylight clock. --crafting enables survival crafting, smelting, farming, fluids, mobs, status effects and slash commands in build-profile worlds.\nDefaults: loopback 127.0.0.1:25565, 512 connections, 256 accepts/s, 32 accepts/IP/s. Ctrl-C or SIGTERM stops all connections."
                 );
                 return Ok(());
             }
@@ -319,10 +367,24 @@ async fn run() -> io::Result<()> {
             }
         }
     }
-    if save_directory.is_some() && (import_path.is_none() || instances != 1) {
+    if generate_preset.is_some() && (import_path.is_some() || import_bounds.is_some()) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "--world-save requires --import-world and exactly one instance",
+            "--generate cannot be combined with --import-world or --import-bounds",
+        ));
+    }
+    if autosave_secs > 0 && save_directory.is_none() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "--autosave-secs requires --world-save",
+        ));
+    }
+    if save_directory.is_some()
+        && ((import_path.is_none() && generate_preset.is_none()) || instances != 1)
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "--world-save requires --import-world or --generate and exactly one instance",
         ));
     }
     for (option, enabled) in [
@@ -376,6 +438,27 @@ async fn run() -> io::Result<()> {
         })
         .await
         .map_err(io::Error::other)??
+    } else if let Some(preset) = generate_preset {
+        let spawn = explicit_spawn.then_some(pvp.spawn);
+        tokio::task::spawn_blocking(move || {
+            let mut service = Service::generate_instances(instances, world_profile, preset, spawn)?;
+            service.configure_items(items)?;
+            service.configure_crafting(crafting)?;
+            let store = save_directory
+                .map(|directory| {
+                    WorldSave::open_with_source(
+                        &mut service,
+                        None,
+                        &directory,
+                        storage_chest,
+                        furnace,
+                    )
+                })
+                .transpose()?;
+            Ok::<_, io::Error>((service, store))
+        })
+        .await
+        .map_err(io::Error::other)??
     } else {
         if import_bounds.is_some() {
             return Err(io::Error::new(
@@ -415,9 +498,12 @@ async fn run() -> io::Result<()> {
             Arc::clone(&service),
             Arc::new(store),
             trigger,
+            autosave_secs,
             stopped,
         ));
-        eprintln!("world_save status=loaded edits={edits} operator_signal=SIGUSR1");
+        eprintln!(
+            "world_save status=loaded edits={edits} operator_signal=SIGUSR1 autosave_secs={autosave_secs}"
+        );
         Some((stop, task))
     } else {
         None

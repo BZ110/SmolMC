@@ -166,7 +166,7 @@ pub fn decode(bytes: &[u8]) -> Result<Event, ProtocolError> {
             r.varint()?;
             Event::Ignored
         } // container ID is VarInt in protocol 777
-        0x27 => {
+        0x0c | 0x27 | 0x39 => {
             crate::pvp::decode(bytes)?;
             return Ok(Event::Ignored);
         }
@@ -283,14 +283,23 @@ pub fn keep_alive(nonce: i64) -> Vec<u8> {
     out.finish()
 }
 pub fn static_time(clock_id: i32) -> Vec<u8> {
-    set_time(clock_id, 6000, 0.0)
+    set_time_full(0, clock_id, 6000, 0.0, 0.0)
 }
 pub fn set_time(clock_id: i32, ticks: i64, rate: f32) -> Vec<u8> {
+    set_time_full(ticks.max(0), clock_id, ticks, 0.0, rate)
+}
+pub fn set_time_full(
+    game_time: i64,
+    clock_id: i32,
+    total_ticks: i64,
+    partial_tick: f32,
+    rate: f32,
+) -> Vec<u8> {
     let mut out = Encoder::new(0x73);
-    out.raw(&0i64.to_be_bytes());
+    out.raw(&game_time.to_be_bytes());
     out.varint(1);
     out.varint(clock_id);
-    let mut v = ticks.max(0) as u64;
+    let mut v = total_ticks.max(0) as u64;
     loop {
         let b = (v & 0x7f) as u8;
         v >>= 7;
@@ -300,8 +309,8 @@ pub fn set_time(clock_id: i32, ticks: i64, rate: f32) -> Vec<u8> {
         }
         out.byte(b | 0x80);
     }
+    out.raw(&partial_tick.to_be_bytes());
     out.raw(&rate.to_be_bytes());
-    out.raw(&0f32.to_be_bytes());
     out.finish()
 }
 pub fn block_correction(pos: [i32; 3], state: i32) -> Vec<u8> {
