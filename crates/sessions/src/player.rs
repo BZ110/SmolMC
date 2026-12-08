@@ -4,12 +4,134 @@ use smolmc_world::{ChunkPos, ChunkView, HORIZONTAL_BOUND, SPAWN, SURFACE};
 use std::{io, time::Duration};
 use tokio::time::Instant;
 
-pub const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(12);
-pub const RESPONSE_TIMEOUT: Duration = Duration::from_secs(20);
+pub const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(15);
 pub const ACK_TIMEOUT: Duration = Duration::from_secs(10);
-const MAX_BATCH: usize = 4;
+const CHUNK_TICK: Duration = Duration::from_millis(50);
+const MAX_BATCH_WINDOW: u8 = 10;
+const TELEPORT_RETRY: Duration = Duration::from_millis(1050);
 fn invalid(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
+/// Per-connection chunk quota. Timers wake only for the next useful send or
+/// when the peer stops acknowledging. A full or blocked view has no send timer.
+pub struct ChunkBatches {
+    ack_due: Option<Instant>,
+    next_tick: Instant,
+    ready_at: Instant,
+    quota: f32,
+    desired: f32,
+    outstanding: u8,
+    window: u8,
+}
+impl ChunkBatches {
+    fn new(now: Instant) -> Self {
+        Self {
+            ack_due: None,
+            next_tick: now,
+            ready_at: now,
+            quota: 0.0,
+            desired: 9.0,
+            outstanding: 0,
+            window: 1,
+        }
+    }
+
+    pub fn awaiting_ack(&self) -> bool {
+        self.outstanding != 0
+    }
+
+    fn can_send(&self) -> bool {
+        self.outstanding < self.window
+    }
+
+    fn following_tick(&self, now: Instant) -> Instant {
+        let phase = (now - self.next_tick).subsec_nanos() % CHUNK_TICK.subsec_nanos();
+        now + CHUNK_TICK - Duration::from_nanos(u64::from(phase))
+    }
+
+    fn accrue(&mut self, now: Instant) {
+        if now < self.next_tick {
+            return;
+        }
+        let elapsed = now - self.next_tick;
+        // Preserve the tick phase after late wakes without accumulating sends.
+        self.next_tick = self.following_tick(now);
+        if self.desired >= 1.0 {
+            self.quota = self.desired;
+        } else {
+            for _ in 0..=elapsed.as_millis() / CHUNK_TICK.as_millis() {
+                self.quota = (self.quota + self.desired).min(1.0);
+                if self.quota == 1.0 {
+                    break;
+                }
+            }
+        }
+    }
+
+    fn schedule(&mut self) {
+        self.ready_at = self.next_tick;
+        if self.desired < 1.0 {
+            // Use repeated f32 addition for the same rounding as the reference.
+            // The rate clamp bounds this calculation to at most 101 additions.
+            let mut quota = self.quota + self.desired;
+            let mut ticks = 0;
+            while quota < 1.0 {
+                quota += self.desired;
+                ticks += 1;
+            }
+            self.ready_at += CHUNK_TICK * ticks;
+        }
+    }
+
+    pub fn sent(&mut self, count: i32, now: Instant) {
+        debug_assert!(count > 0 && self.can_send() && self.quota >= count as f32);
+        self.quota -= count as f32;
+        self.outstanding += 1;
+        self.ack_due.get_or_insert(now + ACK_TIMEOUT);
+        self.schedule();
+    }
+
+    pub fn center_changed(&mut self, now: Instant) {
+        if self.can_send() && now >= self.next_tick {
+            self.accrue(now);
+            self.schedule();
+        }
+    }
+
+    pub fn acknowledge(&mut self, desired: f32, now: Instant) -> bool {
+        let was_blocked = !self.can_send();
+        let had_outstanding = self.awaiting_ack();
+        self.outstanding = self.outstanding.saturating_sub(1);
+        let rate = if desired.is_nan() {
+            0.01
+        } else {
+            desired.clamp(0.01, 64.0)
+        };
+        if was_blocked && now >= self.next_tick {
+            // Packet handling opens the window for the next sender tick.
+            self.next_tick = self.following_tick(now);
+        }
+        if self.outstanding == 0 {
+            self.ack_due = None;
+            self.quota = 1.0;
+        } else {
+            self.ack_due = Some(now + ACK_TIMEOUT);
+            if !was_blocked && rate != self.desired && now > self.next_tick {
+                self.accrue(now - Duration::from_nanos(1));
+            }
+        }
+        self.desired = rate;
+        self.window = MAX_BATCH_WINDOW;
+        self.schedule();
+        had_outstanding
+    }
+}
+
+pub struct PendingTeleport {
+    id: i32,
+    deadline: Instant,
+    retry: Instant,
 }
 
 pub struct Player {
@@ -23,12 +145,11 @@ pub struct Player {
     pub min_y: f64,
     pub crouching: bool,
     pub sprinting: bool,
-    pub pending_teleport: Option<(i32, Instant)>,
-    pub pending_batch: Option<Instant>,
-    pub keepalive: Option<(i64, Instant)>,
+    pub pending_teleport: Option<PendingTeleport>,
+    pub loaded: bool,
+    pub chunks: ChunkBatches,
+    keepalive_pending: bool,
     pub next_keepalive: Instant,
-    pub next_batch: Instant,
-    pub batch_size: usize,
     travel_credit: f64,
     last_move: Instant,
     nonce: i64,
@@ -48,12 +169,15 @@ impl Player {
             min_y: f64::from(SURFACE) - 0.01,
             crouching: false,
             sprinting: false,
-            pending_teleport: Some((1, now + ACK_TIMEOUT)),
-            pending_batch: None,
-            keepalive: None,
+            pending_teleport: Some(PendingTeleport {
+                id: 1,
+                deadline: now + ACK_TIMEOUT,
+                retry: now + TELEPORT_RETRY,
+            }),
+            loaded: false,
+            chunks: ChunkBatches::new(now),
+            keepalive_pending: false,
             next_keepalive: now + KEEPALIVE_INTERVAL,
-            next_batch: now,
-            batch_size: MAX_BATCH,
             travel_credit: 32.0,
             last_move: now,
             nonce: 0,
@@ -69,8 +193,8 @@ impl Player {
         self.rotation = [0.; 2];
         self.crouching = false;
         self.sprinting = false;
-        self.pending_teleport = Some((id, now + ACK_TIMEOUT));
-        self.next_batch = now;
+        self.begin_teleport(id, now);
+        self.loaded = false;
         self.travel_credit = 32.;
         self.last_move = now;
         // Keepalive and chat credit belong to the connection, not the world.
@@ -81,15 +205,16 @@ impl Player {
             ChunkPos::from_position(position[0], position[2]).expect("validated spawn"),
         );
     }
-    pub fn next_deadline(&self) -> Instant {
-        let mut next = self.keepalive.map_or(self.next_keepalive, |(_, due)| due);
-        if let Some((_, due)) = self.pending_teleport {
+    pub fn next_deadline(&self, send_chunks: bool) -> Instant {
+        let mut next = self.next_keepalive;
+        if let Some(teleport) = &self.pending_teleport {
+            next = next.min(teleport.deadline);
+        }
+        if let Some(due) = self.chunks.ack_due {
             next = next.min(due);
         }
-        if let Some(due) = self.pending_batch {
-            next = next.min(due);
-        } else if self.view.next_missing().is_some() {
-            next = next.min(self.next_batch);
+        if send_chunks && self.chunks.can_send() && self.view.next_missing().is_some() {
+            next = next.min(self.chunks.ready_at);
         }
         next
     }
@@ -106,9 +231,11 @@ impl Player {
         Ok(())
     }
     pub fn check_deadlines(&self, now: Instant) -> io::Result<()> {
-        if self.pending_teleport.is_some_and(|(_, due)| now >= due)
-            || self.pending_batch.is_some_and(|due| now >= due)
-            || self.keepalive.is_some_and(|(_, due)| now >= due)
+        if self
+            .pending_teleport
+            .as_ref()
+            .is_some_and(|t| now >= t.deadline)
+            || self.chunks.ack_due.is_some_and(|due| now >= due)
         {
             return Err(io::Error::new(
                 io::ErrorKind::TimedOut,
@@ -117,13 +244,37 @@ impl Player {
         }
         Ok(())
     }
+    pub fn begin_teleport(&mut self, id: i32, now: Instant) {
+        self.pending_teleport = Some(PendingTeleport {
+            id,
+            deadline: now + ACK_TIMEOUT,
+            retry: now + TELEPORT_RETRY,
+        });
+    }
+
+    pub fn retry_teleport(&mut self, next_id: &mut i32, now: Instant) -> io::Result<bool> {
+        let Some(pending) = self.pending_teleport.as_mut() else {
+            return Ok(false);
+        };
+        if !self.loaded || now < pending.retry {
+            return Ok(false);
+        }
+        *next_id = next_id
+            .checked_add(1)
+            .ok_or_else(|| invalid("teleport IDs exhausted"))?;
+        pending.id = *next_id;
+        pending.retry = now + TELEPORT_RETRY;
+        // Retries keep the original acknowledgement deadline.
+        Ok(true)
+    }
+
     pub fn teleport_ack(
         &mut self,
         id: i32,
         position: [f64; 3],
         rotation: [f32; 2],
     ) -> io::Result<()> {
-        if self.pending_teleport.map(|(expected, _)| expected) != Some(id) {
+        if self.pending_teleport.as_ref().map(|t| t.id) != Some(id) {
             return Err(invalid("unexpected teleport acknowledgement"));
         }
         if position
@@ -143,37 +294,36 @@ impl Player {
         Ok(())
     }
     pub fn keepalive_due(&self, now: Instant) -> bool {
-        self.keepalive.is_none() && now >= self.next_keepalive
+        now >= self.next_keepalive
+    }
+    pub fn keepalive_pending(&self) -> bool {
+        self.keepalive_pending
     }
     pub fn issue_keepalive(&mut self, now: Instant) -> i64 {
-        self.nonce += 1;
-        self.keepalive = Some((self.nonce, now + RESPONSE_TIMEOUT));
+        let late = now
+            .saturating_duration_since(self.next_keepalive)
+            .as_millis() as i64;
+        self.nonce += KEEPALIVE_INTERVAL.as_millis() as i64 + late;
+        self.keepalive_pending = true;
+        self.next_keepalive = now + KEEPALIVE_INTERVAL;
         self.nonce
     }
-    pub fn keepalive_ack(&mut self, id: i64, now: Instant) -> io::Result<()> {
-        if self.keepalive.map(|(expected, _)| expected) != Some(id) {
-            return Err(invalid("unexpected keepalive response"));
+    pub fn keepalive_ack(&mut self, id: i64) -> bool {
+        if !self.keepalive_pending || self.nonce != id {
+            return false;
         }
-        self.keepalive = None;
-        self.next_keepalive = now + KEEPALIVE_INTERVAL;
-        Ok(())
+        self.keepalive_pending = false;
+        true
     }
-    pub fn batch_ready(&self, now: Instant) -> bool {
-        self.pending_batch.is_none() && now >= self.next_batch && self.view.next_missing().is_some()
-    }
-    pub fn batch_sent(&mut self, now: Instant) {
-        self.pending_batch = Some(now + ACK_TIMEOUT);
-    }
-    pub fn batch_ack(&mut self, desired: f32, now: Instant) -> io::Result<()> {
-        if self.pending_batch.take().is_none() || !desired.is_finite() || desired <= 0.0 {
-            return Err(invalid("unexpected or invalid chunk batch response"));
+    pub fn next_batch_size(&mut self, now: Instant) -> Option<usize> {
+        if !self.chunks.can_send()
+            || now < self.chunks.ready_at
+            || self.view.next_missing().is_none()
+        {
+            return None;
         }
-        // Respect a slow peer without allocating more work. At most four chunks
-        // in one batch and one batch in flight; no timer when the view is complete.
-        self.batch_size = (desired.ceil() as usize).clamp(1, MAX_BATCH);
-        let seconds = (1.0 / f64::from(desired.clamp(0.1, 4.0))).max(1.0) * 0.05;
-        self.next_batch = now + Duration::from_secs_f64(seconds);
-        Ok(())
+        self.chunks.accrue(now);
+        Some(self.chunks.quota as usize)
     }
     /// Return true only when authoritative chunk interest changed. Client on-ground
     /// and input flags are never world authority. No collision/physics simulation.
@@ -253,21 +403,27 @@ mod tests {
         assert!(player.teleport_ack(2, SPAWN, [0.0; 2]).is_err());
         assert!(player.teleport_ack(1, [8.0, 999.0, 8.0], [0.0; 2]).is_err());
         player.teleport_ack(1, SPAWN, [0.0; 2]).unwrap();
-        assert!(player.keepalive_ack(1, now).is_err());
+        assert!(!player.keepalive_ack(1));
         let nonce = player.issue_keepalive(now);
-        assert!(player.keepalive_ack(nonce + 1, now).is_err());
-        player.keepalive_ack(nonce, now).unwrap();
-        player.batch_sent(now);
-        assert!(player.batch_ack(f32::NAN, now).is_err());
-        player.batch_sent(now);
-        player.batch_ack(0.1, now).unwrap();
-        assert_eq!(player.batch_size, 1);
+        assert!(!player.keepalive_ack(nonce + 1));
+        assert!(player.keepalive_ack(nonce));
+        assert_eq!(player.next_batch_size(now), Some(9));
+        player.chunks.sent(9, now);
+        assert_eq!(player.next_batch_size(now + CHUNK_TICK), None);
+        assert!(player.chunks.acknowledge(f32::NAN, now));
+        assert_eq!(player.chunks.desired, 0.01);
+        assert_eq!(player.next_batch_size(now + CHUNK_TICK), Some(1));
+        player.chunks.sent(1, now + CHUNK_TICK);
+        assert!(
+            player
+                .check_deadlines(now + CHUNK_TICK + ACK_TIMEOUT)
+                .is_err()
+        );
+        assert!(player.chunks.acknowledge(0.1, now + CHUNK_TICK));
         while let Some(pos) = player.view.next_missing() {
             assert!(player.view.insert(pos));
         }
-        assert_eq!(player.next_deadline(), player.next_keepalive);
-        player.batch_sent(now);
-        assert!(player.check_deadlines(now + ACK_TIMEOUT).is_err());
+        assert_eq!(player.next_deadline(true), player.next_keepalive);
     }
     #[test]
     fn movement_is_finite_bounded_and_requires_confirmation() {

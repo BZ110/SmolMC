@@ -12,6 +12,7 @@ pub struct Movement {
 }
 #[derive(Debug, PartialEq)]
 pub enum Event {
+    Loaded,
     Teleport {
         id: i32,
         position: [f64; 3],
@@ -34,28 +35,28 @@ pub enum Event {
     Command(String),
     Ignored,
 }
-fn double(r: &mut Reader<'_>) -> Result<f64, ProtocolError> {
+fn double(r: &mut Reader<'_>, require_finite: bool) -> Result<f64, ProtocolError> {
     let value = f64::from_be_bytes(
         r.take(8)?
             .try_into()
             .map_err(|_| ProtocolError::Truncated)?,
     );
-    if value.is_finite() {
+    if !require_finite || value.is_finite() {
         Ok(value)
     } else {
-        Err(ProtocolError::UnexpectedPacket)
+        Err(ProtocolError::InvalidMovement)
     }
 }
-fn float(r: &mut Reader<'_>) -> Result<f32, ProtocolError> {
+fn float(r: &mut Reader<'_>, require_finite: bool) -> Result<f32, ProtocolError> {
     let value = f32::from_be_bytes(
         r.take(4)?
             .try_into()
             .map_err(|_| ProtocolError::Truncated)?,
     );
-    if value.is_finite() {
+    if !require_finite || value.is_finite() {
         Ok(value)
     } else {
-        Err(ProtocolError::UnexpectedPacket)
+        Err(ProtocolError::InvalidMovement)
     }
 }
 fn long(r: &mut Reader<'_>) -> Result<i64, ProtocolError> {
@@ -76,7 +77,11 @@ pub fn decode(bytes: &[u8]) -> Result<Event, ProtocolError> {
             }
             Event::Ignored // attack has no effect in the M1D read-only profile
         }
-        0x07 => Event::Command(r.string(256)?.to_owned()),
+        0x07 => {
+            let command = r.string(256)?;
+            crate::presence::validate_chat_characters(command)?;
+            Event::Command(command.to_owned())
+        }
         0x09 => return crate::presence::chat(bytes).map(Event::Chat),
         0x06 => {
             if r.varint()? != 0 {
@@ -86,25 +91,29 @@ pub fn decode(bytes: &[u8]) -> Result<Event, ProtocolError> {
         }
         0x00 => Event::Teleport {
             id: r.varint()?,
-            position: [double(&mut r)?, double(&mut r)?, double(&mut r)?],
-            rotation: [float(&mut r)?, float(&mut r)?],
+            // The listener checks the ID before validating the reported pose.
+            position: [
+                double(&mut r, false)?,
+                double(&mut r, false)?,
+                double(&mut r, false)?,
+            ],
+            rotation: [float(&mut r, false)?, float(&mut r, false)?],
         },
         0x1c => Event::KeepAlive(long(&mut r)?),
-        0x0b => {
-            let value = float(&mut r)?;
-            if value <= 0.0 {
-                return Err(ProtocolError::UnexpectedPacket);
-            }
-            Event::Batch(value)
-        }
+        // PlayerChunkSender clamps the entire wire f32 range, including NaN.
+        0x0b => Event::Batch(f32::from_be_bytes(r.take(4)?.try_into().unwrap())),
         0x1e..=0x21 => {
             let position = if id == 0x1e || id == 0x1f {
-                Some([double(&mut r)?, double(&mut r)?, double(&mut r)?])
+                Some([
+                    double(&mut r, true)?,
+                    double(&mut r, true)?,
+                    double(&mut r, true)?,
+                ])
             } else {
                 None
             };
             let rotation = if id == 0x1f || id == 0x20 {
-                Some([float(&mut r)?, float(&mut r)?])
+                Some([float(&mut r, true)?, float(&mut r, true)?])
             } else {
                 None
             };
@@ -184,7 +193,8 @@ pub fn decode(bytes: &[u8]) -> Result<Event, ProtocolError> {
             }
             Event::Ignored // the scoped recipe book sends no highlights
         }
-        0x0d | 0x2c | 0x2e => Event::Ignored,
+        0x2c => Event::Loaded,
+        0x0d | 0x2e => Event::Ignored,
         0x0a => {
             login::discard_chat_session(bytes)?;
             return Ok(Event::Ignored);
@@ -280,6 +290,27 @@ pub fn start_loading() -> Vec<u8> {
 pub fn keep_alive(nonce: i64) -> Vec<u8> {
     let mut out = Encoder::new(0x2d);
     out.raw(&nonce.to_be_bytes());
+    out.finish()
+}
+
+pub enum Disconnect {
+    KeepAlive,
+    Movement,
+    Chat,
+}
+
+pub fn disconnect(reason: Disconnect) -> Vec<u8> {
+    let key = match reason {
+        Disconnect::KeepAlive => "disconnect.timeout",
+        Disconnect::Movement => "multiplayer.disconnect.invalid_player_movement",
+        Disconnect::Chat => "multiplayer.disconnect.illegal_characters",
+    };
+    let mut out = Encoder::with_capacity(0x20, key.len() + 16);
+    // Anonymous TAG_Compound with one TAG_String named "translate".
+    out.raw(b"\x0a\x08\x00\x09translate");
+    out.raw(&(key.len() as u16).to_be_bytes());
+    out.raw(key.as_bytes());
+    out.byte(0);
     out.finish()
 }
 pub fn static_time(clock_id: i32) -> Vec<u8> {
@@ -451,9 +482,14 @@ mod tests {
             Event::KeepAlive(5)
         );
         let mut batch = vec![0x0b];
-        batch.extend_from_slice(&f32::INFINITY.to_be_bytes());
-        assert!(decode(&batch).is_err());
-        batch[1..].copy_from_slice(&0f32.to_be_bytes());
-        assert!(decode(&batch).is_err());
+        batch.extend_from_slice(&0f32.to_be_bytes());
+        for rate in [f32::INFINITY, f32::NEG_INFINITY, -1.0, 0.0, 4.5, f32::NAN] {
+            batch[1..].copy_from_slice(&rate.to_be_bytes());
+            let Event::Batch(decoded) = decode(&batch).unwrap() else {
+                panic!("expected chunk batch acknowledgement");
+            };
+            assert_eq!(decoded.to_bits(), rate.to_bits());
+        }
+        assert!(decode(&batch[..4]).is_err());
     }
 }

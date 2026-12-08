@@ -13,13 +13,21 @@ pub struct EntitySnapshot {
     pub sprinting: bool,
 }
 
+pub(crate) fn validate_chat_characters(text: &str) -> Result<(), ProtocolError> {
+    if text.chars().any(|c| c < ' ' || c == '\u{7f}' || c == '§') {
+        return Err(ProtocolError::IllegalChatCharacters);
+    }
+    Ok(())
+}
+
 pub fn chat(bytes: &[u8]) -> Result<String, ProtocolError> {
     let mut r = Reader::new(bytes);
     if r.varint()? != 0x09 {
         return Err(ProtocolError::UnexpectedPacket);
     }
     let text = r.string(256)?;
-    if text.trim().is_empty() || text.chars().any(|c| c.is_control() || c == '§') {
+    validate_chat_characters(text)?;
+    if text.trim().is_empty() {
         return Err(ProtocolError::UnexpectedPacket);
     }
     r.take(8)?; // epoch milliseconds; not a secure-chat validation claim

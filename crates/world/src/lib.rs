@@ -64,93 +64,160 @@ impl ChunkPos {
         })
     }
     pub fn contains(self, other: Self) -> bool {
-        (self.x - other.x).abs() <= VIEW_RADIUS && (self.z - other.z).abs() <= VIEW_RADIUS
+        self.x.abs_diff(other.x) <= VIEW_RADIUS as u32
+            && self.z.abs_diff(other.z) <= VIEW_RADIUS as u32
     }
 }
+
+const VIEW_WIDTH: usize = (2 * VIEW_RADIUS + 1) as usize;
+const VIEW_MASK: u32 = (1 << VIEW_CAPACITY) - 1;
+
+// Stable ties in x-major order. Only squared distance determines send priority.
+const CHUNK_ORDER: [(i32, i32); VIEW_CAPACITY] = {
+    let mut offsets = [(0, 0); VIEW_CAPACITY];
+    let (mut distance, mut index) = (0, 0);
+    while distance <= 2 * VIEW_RADIUS * VIEW_RADIUS {
+        let mut x = -VIEW_RADIUS;
+        while x <= VIEW_RADIUS {
+            let mut z = -VIEW_RADIUS;
+            while z <= VIEW_RADIUS {
+                if x * x + z * z == distance {
+                    offsets[index] = (x, z);
+                    index += 1;
+                }
+                z += 1;
+            }
+            x += 1;
+        }
+        distance += 1;
+    }
+    offsets
+};
+const CHUNK_BITS: [u32; VIEW_CAPACITY] = {
+    let mut bits = [0; VIEW_CAPACITY];
+    let mut i = 0;
+    while i < VIEW_CAPACITY {
+        let (x, z) = CHUNK_ORDER[i];
+        bits[(x + VIEW_RADIUS) as usize * VIEW_WIDTH + (z + VIEW_RADIUS) as usize] = 1 << i;
+        i += 1;
+    }
+    bits
+};
 
 /// Fixed-capacity, allocation-free subscriber state. Pending chunks are computed
 /// from desired center and sent entries, so rapid travel cannot grow a mailbox.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChunkView {
     center: ChunkPos,
-    sent: [Option<ChunkPos>; VIEW_CAPACITY],
+    sent: [ChunkPos; VIEW_CAPACITY],
+    occupied: u32,
+    departures: u32,
+    missing: u32,
 }
 impl Default for ChunkView {
     fn default() -> Self {
         Self {
             center: ChunkPos::ORIGIN,
-            sent: [None; VIEW_CAPACITY],
+            sent: [ChunkPos::ORIGIN; VIEW_CAPACITY],
+            occupied: 0,
+            departures: 0,
+            missing: VIEW_MASK,
         }
     }
 }
 impl ChunkView {
+    fn chunk_bit(&self, pos: ChunkPos) -> u32 {
+        if !self.center.contains(pos) {
+            return 0;
+        }
+        let x = (pos.x - self.center.x + VIEW_RADIUS) as usize;
+        let z = (pos.z - self.center.z + VIEW_RADIUS) as usize;
+        CHUNK_BITS[x * VIEW_WIDTH + z]
+    }
+
+    fn slots(mut mask: u32) -> impl Iterator<Item = usize> {
+        std::iter::from_fn(move || {
+            let slot = mask.trailing_zeros();
+            if mask == 0 {
+                return None;
+            }
+            mask &= mask - 1;
+            Some(slot as usize)
+        })
+    }
+
     pub fn positions(&self) -> impl Iterator<Item = ChunkPos> + '_ {
-        self.sent.iter().flatten().copied()
+        Self::slots(self.occupied).map(|slot| self.sent[slot])
     }
     pub fn center(&self) -> ChunkPos {
         self.center
     }
     pub fn set_center(&mut self, center: ChunkPos) {
+        if self.center == center {
+            return;
+        }
         self.center = center;
+        self.missing = VIEW_MASK;
+        self.departures = 0;
+        for slot in Self::slots(self.occupied) {
+            let bit = self.chunk_bit(self.sent[slot]);
+            if bit == 0 {
+                self.departures |= 1 << slot;
+            } else {
+                self.missing &= !bit;
+            }
+        }
     }
     pub fn loaded(&self) -> usize {
-        self.sent.iter().flatten().count()
+        self.occupied.count_ones() as usize
     }
     pub fn contains(&self, pos: ChunkPos) -> bool {
-        self.sent.contains(&Some(pos))
+        let bit = self.chunk_bit(pos);
+        if bit != 0 {
+            return self.missing & bit == 0;
+        }
+        Self::slots(self.departures).any(|slot| self.sent[slot] == pos)
     }
     pub fn next_unload(&self) -> Option<ChunkPos> {
-        self.sent
-            .iter()
-            .flatten()
-            .find(|&&pos| !self.center.contains(pos))
-            .copied()
+        Self::slots(self.departures)
+            .map(|slot| self.sent[slot])
+            .min()
     }
     pub fn remove(&mut self, pos: ChunkPos) {
-        if let Some(slot) = self.sent.iter_mut().find(|slot| **slot == Some(pos)) {
-            *slot = None;
+        let bit = self.chunk_bit(pos);
+        if bit & self.missing != 0 {
+            return;
+        }
+        let candidates = if bit == 0 {
+            self.departures
+        } else {
+            self.occupied & !self.departures
+        };
+        if let Some(slot) = Self::slots(candidates).find(|&slot| self.sent[slot] == pos) {
+            self.occupied &= !(1 << slot);
+            self.departures &= !(1 << slot);
+            self.missing |= bit;
+            self.sent[slot] = ChunkPos::ORIGIN;
         }
     }
     pub fn next_missing(&self) -> Option<ChunkPos> {
-        // A full, valid view covers all 25 distinct positions. Avoid the ring's
-        // repeated contains scans on every ordinary Play wake; retain correct
-        // behavior after a center change, before departures are removed.
-        if self
-            .sent
-            .iter()
-            .all(|slot| slot.is_some_and(|pos| self.center.contains(pos)))
-        {
-            return None;
-        }
-        // Near-first Chebyshev rings; at most 25 comparisons against 25 slots.
-        for radius in 0i32..=VIEW_RADIUS {
-            for z in -radius..=radius {
-                for x in -radius..=radius {
-                    if x.abs().max(z.abs()) != radius {
-                        continue;
-                    }
-                    let pos = ChunkPos {
-                        x: self.center.x + x,
-                        z: self.center.z + z,
-                    };
-                    if !self.contains(pos) {
-                        return Some(pos);
-                    }
-                }
-            }
-        }
-        None
+        let &(x, z) = CHUNK_ORDER.get(self.missing.trailing_zeros() as usize)?;
+        Some(ChunkPos {
+            x: self.center.x + x,
+            z: self.center.z + z,
+        })
     }
     pub fn insert(&mut self, pos: ChunkPos) -> bool {
-        if !self.center.contains(pos) || self.contains(pos) {
+        let bit = self.chunk_bit(pos);
+        let free = VIEW_MASK & !self.occupied;
+        if self.missing & bit == 0 || free == 0 {
             return false;
         }
-        if let Some(slot) = self.sent.iter_mut().find(|slot| slot.is_none()) {
-            *slot = Some(pos);
-            true
-        } else {
-            false
-        }
+        let slot = free.trailing_zeros();
+        self.sent[slot as usize] = pos;
+        self.occupied |= 1 << slot;
+        self.missing &= !bit;
+        true
     }
 }
 

@@ -513,6 +513,73 @@ pub fn relight_base(base: &mut ImportedTerrain) -> io::Result<()> {
     }
     Ok(())
 }
+/// Fill the dense light work region with one base and overlay lookup per
+/// chunk. The base's clipped edges still behave as air, as in material().
+fn sky_opacities(
+    base: &ImportedTerrain,
+    overlay: &InstanceOverlay,
+    r: [i32; 4],
+    nx: usize,
+    nz: usize,
+) -> Vec<u8> {
+    let plane = nx * nz;
+    let mut blocks = vec![0; plane * HEIGHT as usize];
+    let min_y = base.bounds.min[1] - MIN_Y;
+    let max_y = base.bounds.max[1] - MIN_Y;
+    for cz in r[1]..=r[3] {
+        let z0 = (cz - r[1]) as usize * 16;
+        for cx in r[0]..=r[2] {
+            let pos = ChunkPos { x: cx, z: cz };
+            let x0 = (cx - r[0]) as usize * 16;
+            if let Some(chunk) = base.chunks.get(&pos) {
+                let bx = cx * 16;
+                let bz = cz * 16;
+                let x_start = (base.bounds.min[0] - bx).clamp(0, 16) as usize;
+                let x_end = (base.bounds.max[0] - bx).clamp(0, 16) as usize;
+                let z_start = (base.bounds.min[2] - bz).clamp(0, 16) as usize;
+                let z_end = (base.bounds.max[2] - bz).clamp(0, 16) as usize;
+                for (sy, section) in chunk.sections.iter().enumerate() {
+                    let Some(section) = section else { continue };
+                    let y0 = sy * 16;
+                    let y_start = min_y.max(y0 as i32) as usize;
+                    let y_end = max_y.min(y0 as i32 + 16) as usize;
+                    let packed = &section.blocks;
+                    let uniform = (packed.palette.len() == 1)
+                        .then(|| opacity(Material::known(packed.palette[0])));
+                    if uniform == Some(0) || x_start >= x_end {
+                        continue;
+                    }
+                    for y in y_start..y_end {
+                        for z in z_start..z_end {
+                            let start = y * plane + (z0 + z) * nx + x0 + x_start;
+                            let row = &mut blocks[start..start + x_end - x_start];
+                            if let Some(opacity) = uniform {
+                                row.fill(opacity);
+                            } else {
+                                let local = (y - y0) * 256 + z * 16 + x_start;
+                                for (x, dst) in row.iter_mut().enumerate() {
+                                    *dst = opacity(Material::known(packed.value(local + x)));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            for ([x, y, z], material) in overlay.chunk_edits(pos) {
+                if !(MIN_Y..MIN_Y + HEIGHT).contains(&y) {
+                    continue;
+                }
+                let at = (y - MIN_Y) as usize * plane
+                    + (z0 + z.rem_euclid(16) as usize) * nx
+                    + x0
+                    + x.rem_euclid(16) as usize;
+                blocks[at] = opacity(material);
+            }
+        }
+    }
+    blocks
+}
+
 fn calculate(
     base: &ImportedTerrain,
     overlay: &InstanceOverlay,
@@ -537,19 +604,31 @@ fn calculate(
     let x0 = r[0] * 16;
     let z0 = r[1] * 16;
     let index = |x: usize, y: usize, z: usize| (y * nz + z) * nx + x;
-    let mut blocks = vec![0u8; n];
-    let mut values = vec![0u8; n];
-    for z in 0..nz {
-        for x in 0..nx {
-            let mut light = 15u8;
-            for y in (0..ny).rev() {
-                let p = [x0 + x as i32, MIN_Y + y as i32, z0 + z as i32];
-                let block = overlay.override_at(p).unwrap_or_else(|| base.material(p));
-                let at = index(x, y, z);
-                let op = opacity(block);
-                blocks[at] = op;
-                light = light.saturating_sub(if light == 15 && op == 0 { 0 } else { op.max(1) });
-                values[at] = light;
+    let blocks = sky_opacities(base, overlay, r, nx, nz);
+    let plane = nx * nz;
+    // Above the highest opacity, every column is already at 15. Only the
+    // bottommost such layer can improve a neighbor of lower light.
+    let first_clear_layer = blocks
+        .chunks_exact(plane)
+        .rposition(|layer| layer.iter().any(|&opacity| opacity != 0))
+        .map_or(0, |y| y + 1);
+    let seed_layers = (first_clear_layer + 1).min(ny);
+    let mut values = vec![15u8; n];
+    for y in (0..first_clear_layer).rev() {
+        let (below, above) = values.split_at_mut((y + 1) * plane);
+        let row = &mut below[y * plane..];
+        let opacities = &blocks[y * plane..(y + 1) * plane];
+        if above.is_empty() {
+            for (light, &opacity) in row.iter_mut().zip(opacities) {
+                *light = 15u8.saturating_sub(opacity);
+            }
+        } else {
+            for ((light, &opacity), &incoming) in row.iter_mut().zip(opacities).zip(above.iter()) {
+                *light = if incoming == 15 && opacity == 0 {
+                    15
+                } else {
+                    incoming.saturating_sub(opacity.max(1))
+                };
             }
         }
     }
@@ -568,7 +647,7 @@ fn calculate(
         ]
     };
     // Fixed boundary data is outside the edited column's 15-block influence. Full map boundaries are open sky.
-    for y in 0..ny {
+    for y in 0..first_clear_layer {
         for z in 0..nz {
             for x in 0..nx {
                 if x != 0 && x + 1 != nx && z != 0 && z + 1 != nz {
@@ -594,7 +673,7 @@ fn calculate(
             }
         }
     }
-    for at in 0..n {
+    for at in 0..seed_layers * plane {
         let value = values[at];
         if value < 2 {
             continue;
@@ -714,6 +793,54 @@ mod tests {
             clipped_blocks: 0,
             source_files: Vec::new(),
             removed_palette_entries: Default::default(),
+        }
+    }
+
+    #[test]
+    fn dense_skylight_opacity_matches_clipped_and_edited_terrain() {
+        use crate::terrain::{Packed, Section};
+
+        let mut base = empty_terrain();
+        base.bounds.min = [3, 63, 5];
+        base.bounds.max = [19, 78, 13];
+        let section = |blocks| {
+            Some(Section {
+                blocks,
+                biomes: Packed::singleton(0, 64),
+                sky: None,
+                block_light: None,
+            })
+        };
+        let chunk = Arc::get_mut(base.chunks.get_mut(&ChunkPos::ORIGIN).unwrap()).unwrap();
+        chunk.sections[7] = section(Packed::singleton(Material::Stone.state(), 4096));
+        chunk.sections[8] = section(Packed {
+            palette: [Material::Air.state(), Material::Stone.state()].into(),
+            words: vec![0x1010_1010_1010_1010; 256].into(),
+            bits: 4,
+            count: 4096,
+        });
+        let overlay = InstanceOverlay::new()
+            .apply(
+                &[
+                    ([3, 63, 5], Some(Material::Air)),
+                    ([18, 66, 8], Some(Material::Stone)),
+                ],
+                WorldLimits::default(),
+                &OverlayBudget::new(1024 * 1024),
+            )
+            .unwrap();
+        let (nx, nz) = (48, 16);
+        let actual = sky_opacities(&base, &overlay, [-1, 0, 1, 0], nx, nz);
+        for (i, &value) in actual.iter().enumerate() {
+            let position = [
+                (i % nx) as i32 - 16,
+                MIN_Y + (i / (nx * nz)) as i32,
+                ((i / nx) % nz) as i32,
+            ];
+            let material = overlay
+                .override_at(position)
+                .unwrap_or_else(|| base.material(position));
+            assert_eq!(value, opacity(material), "{position:?}");
         }
     }
 

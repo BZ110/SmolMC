@@ -1,9 +1,92 @@
 # vanilla-likeness HANDOFF (resume here)
 
-Last updated 2026-12-08 UTC. Start with the World edge-case COMPLETE
-checkpoint below. Earlier sections record provenance.
+Last updated 2026-12-08. Start with the World production checkpoint.
 
-## World edge-case coverage COMPLETE, 2026-12-08 (latest)
+## World production implementation, 2026-12-08
+
+The user authorized production changes to World, with throughput and resource
+use ahead of parity. The working tree applies these changes over `7ecf851`.
+
+- **Chunk interest and flow control.** `ChunkView` keeps sent and missing
+  masks, so settled views avoid scanning. It sends by squared chunk distance
+  and sends the center before x-major forgets. The sender starts with 9
+  chunks and 1 outstanding batch, then opens a 10-batch window and floors a
+  client quota clamped to 0.01–64. An incomplete view wakes when it can send.
+  World switches drain outstanding acknowledgements. References in `unz/`
+  are `PlayerChunkSender`, `ChunkMap.updateChunkTracking` and
+  `ChunkTrackingView.difference`.
+- **Skylight and terrain delivery.** Skylight reads palette sections once
+  per chunk and applies sparse overrides into a contiguous work region.
+  Fully illuminated layers above the work frontier are skipped. Chunk
+  streaming searches the immutable light index by chunk coordinate and
+  encodes a light packet with one output allocation. Placement collision
+  visits gameplay members of the edited world. The existing shared worker
+  and transaction limits still govern edits.
+- **Play connection behavior.** Keep-alive challenges and expiration share a
+  15-second cadence measured from send time. Movement and chat validation
+  send the protocol 777 translated disconnect reason. After PlayerLoaded,
+  inbound movement can trigger an absolute teleport resend at the first
+  eligible 21-tick boundary. Rotation stays responsive during the wait.
+  Resends use a new ID and share the original 10-second acknowledgement
+  deadline. An acknowledgement for a different ID leaves the active
+  teleport pending. Matching acknowledgements still have to confirm the
+  server's destination. References in `unz/` are
+  `ServerCommonPacketListenerImpl` and `ServerGamePacketListenerImpl`.
+
+Median measurements on local arm64 macOS, five alternating before/after
+runs. The view measurements use `rustc 1.100.0 -O`. The lighting
+measurements use `rustc 1.99.1` with opt-level 2 and dev assertions.
+
+| Isolated measurement | Baseline | Updated |
+| --- | ---: | ---: |
+| Chunk view size | 308 B | 220 B |
+| Settled view query with mixed hit/miss coordinates | 27.09 ns | 1.33 ns |
+| Shift one chunk and reconcile | 426.66 ns | 53.29 ns |
+| Fill a fresh 25-chunk view | 1,378.90 ns | 83.66 ns |
+| Recompute lighting after a two-block terrain transaction | 18.408 ms | 3.026 ms |
+
+The skylight harness compared every output section and byte across 24
+old/new fixtures with clipped borders, mixed palettes, edits and high
+blocks. These are isolated CPU and memory measurements.
+
+The verified World suite ran all 1,650 registrations in 110.42 s. It
+reported 160 passes, 896 failures, and 594 opt-in stock witnesses ignored.
+Baseline was 117 passes, 939 failures, and 594 ignored. The named comparison
+found 43 new passes and zero regressions. The regular workspace suite
+reported 209 passes and 9 ignored with zero failures. Workspace Clippy
+with warnings denied and formatting checks passed. Benchmarks, the named
+outcome changes, and test logs are under `target/vl-status/world-production/`.
+
+Replay the integration test and the chunk-view microbenchmark from the
+repository root.
+
+```sh
+scripts/vanilla_likeness/test.sh vanilla_likeness::world:: --offline --locked -- --test-threads=8
+scripts/cargo-local.sh test --workspace --offline --locked \
+  --target-dir target/vanilla-likeness-opt \
+  --config 'profile.dev.package.smolmc-world.opt-level=2' \
+  --config 'profile.dev.package.smolmc-chunks.opt-level=2' -- --test-threads=6
+python3 target/vl-status/world-production/bench.py
+```
+
+The same directory has `light-bench.rs` and the baseline lighting module.
+Compile the harness with the repository Rust compiler, `-C opt-level=2
+-C debug-assertions=on -C overflow-checks=on`, the warm test directory
+as `-L dependency=target/vanilla-likeness-opt/debug/deps`, and the
+current world crate's rlib from that directory as `--extern smolmc_world=…`.
+
+The runtime still uses the existing fixed 25-chunk view budget. Vanilla
+distance 2 plus the neighbor buffer has 49 chunks, so footprint and
+entered-column counts differ. The Play sender is per connection, with no
+new per-world thread, timer, or dependency. Protocol IDs and V1–V7 save
+formats are compatible. Roll back by reverting this production diff
+together with its protocol probe changes. Operator grants, broader view
+distance negotiation, environmental simulation, and periodic latency
+broadcasts remain open. The largest remaining test groups are game rules
+(116), the command matrix (42), score arithmetic (28), and experience
+boundaries (27). The production changes are in the main working tree.
+
+## World edge-case coverage COMPLETE, 2026-12-08
 
 The World category got the combat treatment: 7 slices, a completeness audit
 and a residual pass, under [WORLD_EDGE_BRIEF.md](WORLD_EDGE_BRIEF.md). The

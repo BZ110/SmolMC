@@ -1612,6 +1612,7 @@ impl Service {
             Vec::with_capacity(self.stone.as_ref().map_or(0, |s| s.shared_bytes() + 9));
         let mut window = Instant::now();
         let mut packets = 0usize;
+        let mut sent_center = player.view.center();
         loop {
             let now = Instant::now();
             if corpse_due.is_some_and(|due| now >= due) {
@@ -1630,14 +1631,12 @@ impl Service {
             // directory, remove old entities/Tab entries and chunks, then re-subscribe.
             let previous_world = membership.handle;
             let target = *membership.target.borrow_and_update();
-            if (target != membership.handle || respawning)
+            let switching = (target != membership.handle || respawning)
                 && (!player.dead || respawning)
                 && !game
                     .as_ref()
-                    .is_some_and(|g| g.lock().unwrap().pending_block)
-                && player.pending_batch.is_none()
-                && player.pending_teleport.is_none()
-            {
+                    .is_some_and(|g| g.lock().unwrap().pending_block);
+            if switching && !player.chunks.awaiting_ack() && player.pending_teleport.is_none() {
                 if target != membership.handle {
                     if let Some(game) = &game {
                         let close = {
@@ -1841,6 +1840,7 @@ impl Service {
                         .await
                 })
                 .await?;
+                sent_center = player.view.center();
                 if let Some(game) = &game {
                     let (contents, health_pkt, attributes) = {
                         let g = game.lock().unwrap();
@@ -1950,11 +1950,29 @@ impl Service {
                 viewer_due = Instant::now() + Duration::from_millis(50);
             }
             if player.keepalive_due(now) {
+                if player.keepalive_pending() {
+                    let packet = play::disconnect(play::Disconnect::KeepAlive);
+                    deadline(5, connection.outbound.send(&packet)).await?;
+                    return Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "Play keepalive timed out",
+                    ));
+                }
                 let nonce = player.issue_keepalive(now);
                 deadline(5, connection.outbound.send(&play::keep_alive(nonce))).await?;
             }
             // Control changes and bounded view reconciliation precede chunk sends.
             // No lifecycle lock or mutable world borrow covers socket I/O.
+            let center = player.view.center();
+            if center != sent_center {
+                player.chunks.center_changed(now);
+                deadline(
+                    5,
+                    connection.outbound.send(&play::center(center.x, center.z)),
+                )
+                .await?;
+                sent_center = center;
+            }
             if player.view.next_unload().is_some() {
                 deadline(5, async {
                     while let Some(pos) = player.view.next_unload() {
@@ -1978,21 +1996,16 @@ impl Service {
                         self.metrics.chunks_unloaded.fetch_add(1, Relaxed);
                         publish_dirty = true;
                     }
-                    connection
-                        .outbound
-                        .send(&play::center(
-                            player.view.center().x,
-                            player.view.center().z,
-                        ))
-                        .await
+                    Ok(())
                 })
                 .await?;
             }
-            if player.batch_ready(Instant::now()) {
+            let draining = switching && player.chunks.awaiting_ack();
+            if !draining && let Some(batch_size) = player.next_batch_size(Instant::now()) {
                 let mut sent = 0;
                 deadline(5, async {
                     connection.outbound.send(&play::batch_start()).await?;
-                    for _ in 0..player.batch_size {
+                    for _ in 0..batch_size {
                         let Some(pos) = player.view.next_missing() else {
                             break;
                         };
@@ -2022,17 +2035,9 @@ impl Service {
                                 .send(&play::block_correction(block, state))
                                 .await?;
                         }
-                        let sky_lights: Vec<_> = terrain
-                            .light_sections()
-                            .filter(|(key, _)| key.0 == pos)
-                            .map(|(key, data)| (key.1, data))
-                            .collect();
-                        let block_lights: Vec<_> = terrain
-                            .block_light_sections()
-                            .filter(|(key, _)| key.0 == pos)
-                            .map(|(key, data)| (key.1, data))
-                            .collect();
-                        if !sky_lights.is_empty() || !block_lights.is_empty() {
+                        let mut sky_lights = terrain.chunk_sky_light(pos).peekable();
+                        let mut block_lights = terrain.chunk_block_light(pos).peekable();
+                        if sky_lights.peek().is_some() || block_lights.peek().is_some() {
                             connection
                                 .outbound
                                 .send(&smolmc_chunks::light_update_layers(
@@ -2068,12 +2073,12 @@ impl Service {
                     connection.outbound.send(&play::batch_finished(sent)).await
                 })
                 .await?;
-                player.batch_sent(Instant::now());
+                player.chunks.sent(sent, Instant::now());
                 if self.imported_chunks.is_some() && player.view.next_missing().is_none() {
                     scratch = Vec::new();
                 }
             }
-            let mut due = player.next_deadline();
+            let mut due = player.next_deadline(!draining);
             if let Some(chests) = &chests {
                 let visible = |[x, _, z]: [i32; 3]| {
                     player.view.contains(ChunkPos {
@@ -2202,7 +2207,7 @@ impl Service {
                             teleport_id = teleport_id
                                 .checked_add(1)
                                 .ok_or_else(|| invalid("teleport IDs exhausted"))?;
-                            player.pending_teleport = Some((teleport_id, Instant::now() + player::ACK_TIMEOUT));
+                            player.begin_teleport(teleport_id, Instant::now());
                             if let Some(game) = &game {
                                 game.lock().unwrap().reset_motion_at(target_pos);
                             }
@@ -2302,19 +2307,31 @@ impl Service {
             {
                 game.lock().unwrap().finish_tick();
             }
-            let event = play::decode(&packet).map_err(|error| {
-                if context.trace {
-                    let mut r = Reader::new(&packet);
-                    eprintln!(
-                        "connection={} rejected_play_packet_id={:?} bytes={}",
-                        context.id,
-                        r.varint().ok(),
-                        packet.len()
-                    );
+            let event = match play::decode(&packet) {
+                Ok(event) => event,
+                Err(error) => {
+                    if context.trace {
+                        let mut r = Reader::new(&packet);
+                        eprintln!(
+                            "connection={} rejected_play_packet_id={:?} bytes={}",
+                            context.id,
+                            r.varint().ok(),
+                            packet.len()
+                        );
+                    }
+                    let reason = match error {
+                        wire::ProtocolError::InvalidMovement => Some(play::Disconnect::Movement),
+                        wire::ProtocolError::IllegalChatCharacters => Some(play::Disconnect::Chat),
+                        _ => None,
+                    };
+                    if let Some(reason) = reason {
+                        deadline(5, connection.outbound.send(&play::disconnect(reason))).await?;
+                    }
+                    return Err(malformed(error));
                 }
-                malformed(error)
-            })?;
+            };
             match event {
+                play::Event::Loaded => player.loaded = true,
                 play::Event::Command(command) => {
                     player.admit_chat(now)?;
                     let reply = if self.crafting {
@@ -2364,7 +2381,14 @@ impl Service {
                     position,
                     rotation,
                 } => {
-                    player.teleport_ack(id, position, rotation)?;
+                    if id != teleport_id {
+                        continue;
+                    }
+                    if let Err(error) = player.teleport_ack(id, position, rotation) {
+                        let packet = play::disconnect(play::Disconnect::Movement);
+                        deadline(5, connection.outbound.send(&packet)).await?;
+                        return Err(error);
+                    }
                     replica_lease.pose(player.replica());
                     publish_dirty = true;
                     self.metrics.teleports_acked.fetch_add(1, Relaxed);
@@ -2373,18 +2397,50 @@ impl Service {
                     }
                 }
                 play::Event::KeepAlive(nonce) => {
-                    player.keepalive_ack(nonce, now)?;
+                    if !player.keepalive_ack(nonce) {
+                        let packet = play::disconnect(play::Disconnect::KeepAlive);
+                        deadline(5, connection.outbound.send(&packet)).await?;
+                        return Err(invalid("unexpected keepalive response"));
+                    }
                     self.metrics.keepalives_acked.fetch_add(1, Relaxed);
                 }
                 play::Event::Batch(desired) => {
-                    player.batch_ack(desired, now)?;
-                    self.metrics.chunk_batches_acked.fetch_add(1, Relaxed);
+                    if player.chunks.acknowledge(desired, now) {
+                        self.metrics.chunk_batches_acked.fetch_add(1, Relaxed);
+                    }
                 }
                 play::Event::Move(mut movement) => {
+                    if player.pending_teleport.is_some() {
+                        if player.retry_teleport(&mut teleport_id, now)? {
+                            deadline(
+                                5,
+                                connection.outbound.send(&play::position(
+                                    teleport_id,
+                                    player.position,
+                                    player.rotation,
+                                )),
+                            )
+                            .await?;
+                        }
+                        if player.loaded
+                            && let Some(rotation) = movement.rotation
+                        {
+                            player.rotation = rotation.map(|angle| {
+                                let angle = angle % 360.0;
+                                if angle >= 180.0 {
+                                    angle - 360.0
+                                } else if angle < -180.0 {
+                                    angle + 360.0
+                                } else {
+                                    angle
+                                }
+                            });
+                        }
+                        continue;
+                    }
                     #[cfg(test)]
                     let collision_start = Instant::now();
                     if let Some(current) = &geometry
-                        && player.pending_teleport.is_none()
                         && movement
                             .position
                             .is_some_and(|p| p[1] < -60. && p.iter().all(|n| n.is_finite()))
@@ -2413,8 +2469,7 @@ impl Service {
                         continue;
                     }
                     let mut corrected = false;
-                    if player.pending_teleport.is_none()
-                        && let Some(geometry) = &geometry
+                    if let Some(geometry) = &geometry
                         && let Some(wanted) = movement.position
                     {
                         let delta = std::array::from_fn(|i| wanted[i] - player.position[i]);
@@ -2447,17 +2502,6 @@ impl Service {
                                 player.view.center().z
                             );
                         }
-                        // Send center even when no old chunks were sent (early movement).
-                        if player.view.next_unload().is_none() {
-                            deadline(
-                                5,
-                                connection.outbound.send(&play::center(
-                                    player.view.center().x,
-                                    player.view.center().z,
-                                )),
-                            )
-                            .await?;
-                        }
                     }
                     player.on_ground = geometry.as_ref().map_or(player.position[1] <= 64.01, |t| {
                         t.grounded(player.position, player.crouching)
@@ -2466,7 +2510,7 @@ impl Service {
                         teleport_id = teleport_id
                             .checked_add(1)
                             .ok_or_else(|| invalid("teleport IDs exhausted"))?;
-                        player.pending_teleport = Some((teleport_id, now + player::ACK_TIMEOUT));
+                        player.begin_teleport(teleport_id, now);
                         deadline(
                             5,
                             connection.outbound.send(&play::position(
@@ -3069,7 +3113,12 @@ mod tests {
                     }
                     0x0b => {
                         assert!(in_batch);
-                        assert!((1..=4).contains(&batch_count));
+                        let limit = if expected == 25 && count == batch_count as usize {
+                            9
+                        } else {
+                            4
+                        };
+                        assert!((1..=limit).contains(&batch_count));
                         let mut r = Reader::new(&packet);
                         assert_eq!(r.varint().unwrap(), 0x0b);
                         assert_eq!(r.varint().unwrap(), batch_count);
@@ -3112,7 +3161,7 @@ mod tests {
         receive_view(&mut client, 10, 10).await;
         // An unchanged view must idle without chunk retransmission; the next
         // outbound packet is a real keepalive, and the response restores health.
-        let keepalive = deadline(13, client.inbound.read_packet()).await.unwrap();
+        let keepalive = deadline(16, client.inbound.read_packet()).await.unwrap();
         let mut r = Reader::new(&keepalive);
         assert_eq!(r.varint().unwrap(), 0x2d);
         let nonce = r.take(8).unwrap();

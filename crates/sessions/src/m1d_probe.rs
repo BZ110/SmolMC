@@ -466,7 +466,8 @@ async fn pump(
                     .retain(|(c, _), _| c.x != x || c.z != z);
             }
             0x0b => {
-                assert!((1..=4).contains(&r.varint().unwrap()));
+                let limit = if stats.chunks <= 9 { 9 } else { 4 };
+                assert!((1..=limit).contains(&r.varint().unwrap()));
                 r.finish().unwrap();
                 let mut ack = vec![0x0b];
                 ack.extend_from_slice(&4f32.to_be_bytes());

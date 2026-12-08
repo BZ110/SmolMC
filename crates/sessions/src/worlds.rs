@@ -17,6 +17,9 @@ use tokio::sync::{broadcast, mpsc, watch};
 pub type Terrain = InstanceOverlay;
 struct Runtime {
     terrain: watch::Sender<Terrain>,
+    // Main player directory is global. Collision work visits only players
+    // with gameplay state subscribed to this world's terrain.
+    collision_players: Vec<i32>,
 }
 struct Player {
     world: WorldId,
@@ -406,7 +409,7 @@ impl Worlds {
         }
         c.manager.enter(handle.id)?;
         let (target, receiver) = watch::channel(handle);
-        let terrain = subscribe(&mut c, handle.id);
+        let terrain = subscribe(&mut c, handle.id, game.as_ref().map(|_| entity));
         let mut messages = None;
         let control = profile
             .filter(|_| self.events.get().is_some())
@@ -775,9 +778,12 @@ impl Membership {
         c.manager.validate(target)?;
         c.manager.enter(target.id)?;
         c.manager.leave(self.handle.id)?;
-        c.players.get_mut(&self.entity).unwrap().world = target.id;
-        if c.manager.instance(self.handle.id)?.players == 0 {
-            c.worlds.remove(&self.handle.id);
+        let player = c.players.get_mut(&self.entity).unwrap();
+        let collision_player = player.game.as_ref().map(|_| self.entity);
+        player.world = target.id;
+        let changed_world = self.handle.id != target.id;
+        if changed_world {
+            unsubscribe(&mut c, self.handle.id, collision_player);
         }
         let snapshot = c
             .players
@@ -787,7 +793,11 @@ impl Membership {
         self.worlds
             .emit(&mut c, 9, target, snapshot, String::new(), None);
         self.handle = target;
-        self.terrain = subscribe(&mut c, target.id);
+        self.terrain = subscribe(
+            &mut c,
+            target.id,
+            collision_player.filter(|_| changed_world),
+        );
         eprintln!(
             "entity={} world={} event=switched generation={}",
             self.entity, target.id.0, target.generation
@@ -808,9 +818,11 @@ impl Drop for Membership {
             c.manager
                 .leave(player.world)
                 .expect("membership pins occupied world");
-            if c.manager.instance(player.world).unwrap().players == 0 {
-                c.worlds.remove(&player.world);
-            }
+            unsubscribe(
+                &mut c,
+                player.world,
+                player.game.as_ref().map(|_| self.entity),
+            );
             if c.worlds.is_empty() {
                 c.worlds = HashMap::new();
             }
@@ -821,16 +833,35 @@ impl Drop for Membership {
     }
 }
 
-fn subscribe(c: &mut Catalog, id: WorldId) -> watch::Receiver<Terrain> {
-    let overlay = c.manager.instance(id).unwrap().overlay.clone();
-    c.worlds
-        .entry(id)
-        .or_insert_with(|| {
-            let (terrain, _) = watch::channel(overlay);
-            Runtime { terrain }
-        })
-        .terrain
-        .subscribe()
+fn subscribe(
+    c: &mut Catalog,
+    id: WorldId,
+    collision_player: Option<i32>,
+) -> watch::Receiver<Terrain> {
+    let runtime = c.worlds.entry(id).or_insert_with(|| {
+        let (terrain, _) = watch::channel(c.manager.instance(id).unwrap().overlay.clone());
+        Runtime {
+            terrain,
+            collision_players: Vec::new(),
+        }
+    });
+    if let Some(entity) = collision_player {
+        runtime.collision_players.push(entity);
+    }
+    runtime.terrain.subscribe()
+}
+
+fn unsubscribe(c: &mut Catalog, id: WorldId, collision_player: Option<i32>) {
+    if c.manager.instance(id).unwrap().players == 0 {
+        c.worlds.remove(&id);
+    } else if let Some(entity) = collision_player {
+        let players = &mut c.worlds.get_mut(&id).unwrap().collision_players;
+        let index = players
+            .iter()
+            .position(|&id| id == entity)
+            .expect("tracked member");
+        players.swap_remove(index);
+    }
 }
 #[derive(Clone, Copy, Debug)]
 pub struct WorldResources {

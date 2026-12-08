@@ -261,53 +261,59 @@ pub fn light_update_layers<'a>(
     sky_sections: impl IntoIterator<Item = (i32, &'a [u8])>,
     block_sections: impl IntoIterator<Item = (i32, &'a [u8])>,
 ) -> Vec<u8> {
-    let mut sky: Vec<(i32, &'a [u8])> = sky_sections.into_iter().collect();
-    let mut block: Vec<(i32, &'a [u8])> = block_sections.into_iter().collect();
-    sky.sort_unstable_by_key(|(sy, _)| *sy);
-    block.sort_unstable_by_key(|(sy, _)| *sy);
-    let mut out = Encoder::new(0x31);
+    let sky = LightLayer::new(sky_sections);
+    let block = LightLayer::new(block_sections);
+    let bytes = ((sky.present.count_ones() + block.present.count_ones()) as usize) * (2048 + 2);
+    let mut out = Encoder::with_capacity(0x31, 64 + bytes);
     out.varint(pos.x);
     out.varint(pos.z);
-    let (mut sky_mask, mut empty_sky) = (0u32, 0u32);
-    let mut sky_arrays = Vec::new();
-    let mut prev_sy = None;
-    for (sy, data) in sky {
-        assert!((-5..=20).contains(&sy) && data.len() == 2048);
-        assert!(prev_sy != Some(sy), "duplicate sky section {sy}");
-        prev_sy = Some(sy);
-        if data.iter().all(|v| *v == 0) {
-            empty_sky |= 1 << (sy + 5);
-        } else {
-            sky_mask |= 1 << (sy + 5);
-            sky_arrays.push(data);
-        }
-    }
-    let (mut block_mask, mut empty_block) = (0u32, 0u32);
-    let mut block_arrays = Vec::new();
-    let mut prev_by = None;
-    for (sy, data) in block {
-        assert!((-5..=20).contains(&sy) && data.len() == 2048);
-        assert!(prev_by != Some(sy), "duplicate block section {sy}");
-        prev_by = Some(sy);
-        if data.iter().all(|v| *v == 0) {
-            empty_block |= 1 << (sy + 5);
-        } else {
-            block_mask |= 1 << (sy + 5);
-            block_arrays.push(data);
-        }
-    }
-    for m in [sky_mask, block_mask, empty_sky, empty_block] {
+    for m in [sky.present, block.present, sky.empty, block.empty] {
         bitset(&mut out, m)
     }
-    out.varint(sky_arrays.len() as i32);
-    for data in sky_arrays {
-        out.array(data)
-    }
-    out.varint(block_arrays.len() as i32);
-    for data in block_arrays {
-        out.array(data)
-    }
+    sky.encode(&mut out);
+    block.encode(&mut out);
     out.finish()
+}
+
+struct LightLayer<'a> {
+    present: u32,
+    empty: u32,
+    sections: [Option<&'a [u8]>; 26],
+}
+impl<'a> LightLayer<'a> {
+    fn new(sections: impl IntoIterator<Item = (i32, &'a [u8])>) -> Self {
+        let mut layer = Self {
+            present: 0,
+            empty: 0,
+            sections: [None; 26],
+        };
+        for (y, data) in sections {
+            assert!((-5..=20).contains(&y) && data.len() == 2048);
+            let index = (y + 5) as usize;
+            let bit = 1 << index;
+            assert!(
+                (layer.present | layer.empty) & bit == 0,
+                "duplicate light section {y}"
+            );
+            if data.iter().all(|v| *v == 0) {
+                layer.empty |= bit;
+            } else {
+                layer.present |= bit;
+                layer.sections[index] = Some(data);
+            }
+        }
+        layer
+    }
+
+    fn encode(&self, out: &mut Encoder) {
+        out.varint(self.present.count_ones() as i32);
+        let mut remaining = self.present;
+        while remaining != 0 {
+            let index = remaining.trailing_zeros() as usize;
+            out.array(self.sections[index].unwrap());
+            remaining &= remaining - 1;
+        }
+    }
 }
 
 #[cfg(test)]

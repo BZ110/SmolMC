@@ -23,6 +23,8 @@ pub enum ProtocolError {
     InvalidUtf8,
     StringTooLong,
     UnexpectedPacket,
+    InvalidMovement,
+    IllegalChatCharacters,
     InvalidIntent,
     TrailingBytes,
 }

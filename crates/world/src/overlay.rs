@@ -131,6 +131,17 @@ fn light_section(index: &Option<Arc<LightIndex>>, key: crate::lighting::LightKey
         .ok()
         .map(|i| l.entries[i].1.data.as_ref())
 }
+fn chunk_light_sections(
+    index: &Option<Arc<LightIndex>>,
+    chunk: ChunkPos,
+) -> impl Iterator<Item = (i32, &[u8])> {
+    let entries = index.as_ref().map_or(&[][..], |l| l.entries.as_ref());
+    let start = entries.partition_point(|entry| entry.0.0 < chunk);
+    entries[start..]
+        .iter()
+        .take_while(move |entry| entry.0.0 == chunk)
+        .map(|((_, y), section)| (*y, section.data.as_ref()))
+}
 fn update_light_index(
     current: &Option<Arc<LightIndex>>,
     base: &crate::terrain::ImportedTerrain,
@@ -377,6 +388,12 @@ impl InstanceOverlay {
     }
     pub fn block_section(&self, key: crate::lighting::LightKey) -> Option<&[u8]> {
         light_section(&self.block_lights, key)
+    }
+    pub fn chunk_sky_light(&self, chunk: ChunkPos) -> impl Iterator<Item = (i32, &[u8])> {
+        chunk_light_sections(&self.lights, chunk)
+    }
+    pub fn chunk_block_light(&self, chunk: ChunkPos) -> impl Iterator<Item = (i32, &[u8])> {
+        chunk_light_sections(&self.block_lights, chunk)
     }
     pub fn light_sections(&self) -> impl Iterator<Item = (crate::lighting::LightKey, &[u8])> {
         self.lights

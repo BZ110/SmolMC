@@ -137,10 +137,13 @@ impl Worlds {
                                             !m.info().boxes.is_empty() && !toggle
                                         })
                                         .any(|(pos, m)| {
-                                            c.players
-                                                .values()
-                                                .filter(|p| p.world == handle.id)
-                                                .filter_map(|p| p.game.as_ref())
+                                            c.worlds
+                                                .get(&handle.id)
+                                                .into_iter()
+                                                .flat_map(|runtime| &runtime.collision_players)
+                                                .filter_map(|entity| {
+                                                    c.players[entity].game.as_ref()
+                                                })
                                                 .any(|g| {
                                                     g.try_lock().map_or(true, |g| {
                                                         !g.dead
