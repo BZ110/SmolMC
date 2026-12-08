@@ -57,6 +57,15 @@ reported 209 passes and 9 ignored with zero failures. Workspace Clippy
 with warnings denied and formatting checks passed. Benchmarks, the named
 outcome changes, and test logs are under `target/vl-status/world-production/`.
 
+The [README snapshot](test-status/README.md) reran all 14,019 parity
+registrations at `ebe6937`. It recorded 2,854 passes, 9,474 failures, and
+1,691 ignored. The full run reproduced all 43 new World passes and found
+two prior passing Survival cases now failing.
+`first_drowning_damage_after_320_ticks` and `drowning_repeats_every_20_ticks`
+also failed when rerun with one test thread. Both reported drowning damage
+one tick earlier than expected. The full run and serial rerun are under
+`target/vl-status/world-optimization/`.
+
 Replay the integration test and the chunk-view microbenchmark from the
 repository root.
 

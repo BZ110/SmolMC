@@ -171,5 +171,29 @@
       }
     },
     "results": "runs/world-edge-complete.tsv"
+  },
+  {
+    "id": "world-production-optimization",
+    "date": "2026-12-08",
+    "label": "World production optimization",
+    "passed": 2854,
+    "failed": 2939,
+    "missing": 6535,
+    "ignored": 1691,
+    "evidence": {
+      "log": {
+        "path": "target/vl-status/world-optimization/run.log",
+        "sha256": "cc3f6d1fb338cb87922451d4f7f55899cfb8cd33db4e03d992ec49b06649e422"
+      },
+      "failure_index": {
+        "path": "target/vl-status/world-optimization/failures.tsv",
+        "sha256": "2ed5bbdd66798eea329935766ffed81d1828a5b79868ed178a9208c2a73f9160"
+      },
+      "registrations": {
+        "path": "target/vl-status/world-optimization/tests.txt",
+        "sha256": "8da8599051972cf322c48fddcd306b5aad146c5bf96b065e3f592a617844f546"
+      }
+    },
+    "results": "runs/world-production-optimization.tsv"
   }
 ]

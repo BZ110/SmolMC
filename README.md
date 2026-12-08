@@ -17,9 +17,30 @@
 
 **Green** Passed · **Red** Re-implementation required · **Gray** Failed, possible missing functionality
 
+The December 8 run passed **2,854 of 12,328** executed tests (**23.2%**).
+World improved from **117 to 160 passes** out of 1,056 (**11.1% to 15.2%**).
+
 [Open run history and individual test results](docs/vanilla-likeness/test-status/README.md)
 
 ## Release performance
+
+### World microbenchmarks
+
+**December 8, 2026 · macOS arm64.** Medians from five alternating
+before-and-after trials on the chunk and lighting code.
+
+| Operation | Before | After |
+| --- | ---: | ---: |
+| Recompute skylight after a two-block edit | 18.41 ms | **3.03 ms** |
+| Shift and reconcile a chunk view | 426.66 ns | **53.29 ns** |
+| Fill a fresh 25-chunk view | 1,378.90 ns | **83.66 ns** |
+| Check a settled chunk view | 27.09 ns | **1.33 ns** |
+| Memory per chunk view | 308 B | **220 B** |
+
+Skylight output matched byte for byte across **24** terrain fixtures.
+[Benchmark scope and reproduction](docs/vanilla-likeness/HANDOFF.md#world-production-implementation-2026-12-08)
+
+### Release workloads
 
 [![Release benchmark highlights, including 65,536 peak connections, 40,960 clients sending every action with teardown timeouts, and a clean 24,576-client gameplay run](docs/performance/overview.svg)](docs/PERFORMANCE.md)
 
