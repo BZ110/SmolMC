@@ -16,15 +16,9 @@ pub struct LightPatch {
 fn invalid(s: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, s)
 }
+#[inline]
 fn opacity(m: Material) -> u8 {
-    static TABLE: OnceLock<Box<[u8]>> = OnceLock::new();
-    TABLE.get_or_init(|| {
-        let mut t = vec![15; 65536];
-        for s in crate::STATES {
-            t[s.id as usize] = s.opacity;
-        }
-        t.into_boxed_slice()
-    })[m.state() as usize]
+    m.opacity()
 }
 pub fn uniform(value: u8) -> Arc<[u8]> {
     static ZERO: OnceLock<Arc<[u8]>> = OnceLock::new();
@@ -207,14 +201,12 @@ pub fn recompute_block_light(
                 }) || previous
                     .override_at(p)
                     .unwrap_or_else(|| base.material(p))
-                    .info()
-                    .emission
+                    .emission()
                     > 0
                     || prepared
                         .override_at(p)
                         .unwrap_or_else(|| base.material(p))
-                        .info()
-                        .emission
+                        .emission()
                         > 0
                     || near_existing_block_light(base, previous, p)
             })
@@ -286,7 +278,7 @@ pub fn recompute_block_light(
                     let at = index(x, y, z);
                     let op = opacity(block);
                     blocks[at] = op;
-                    let emission = block.info().emission;
+                    let emission = block.emission();
                     values[at] = if op >= 15 {
                         0
                     } else if emission > 0 {
@@ -427,8 +419,8 @@ pub(crate) fn relight_restored(
     };
     let mut dirty: Vec<[i32; 3]> = emitters.iter().map(|&(pos, _)| pos).collect();
     for (pos, material) in overlay.edits() {
-        if material.info().emission > 0
-            || base.material(pos).info().emission > 0
+        if material.emission() > 0
+            || base.material(pos).emission() > 0
             || near_existing_block_light(base, overlay, pos)
         {
             dirty.push(pos);
@@ -449,14 +441,14 @@ pub fn relight_base(base: &mut ImportedTerrain) -> io::Result<()> {
         for (sec_idx, section) in chunk.sections.iter().enumerate() {
             let Some(section) = section else { continue };
             if !section.blocks.palette_contains(|state| {
-                Material::from_state(state).is_some_and(|m| m.info().emission > 0)
+                Material::from_state(state).is_some_and(|m| m.emission() > 0)
             }) {
                 continue;
             }
             let sy = MIN_Y + (sec_idx as i32) * 16;
             for local in 0..4096 {
                 let state = section.blocks.value(local);
-                if Material::from_state(state).is_some_and(|m| m.info().emission > 0) {
+                if Material::from_state(state).is_some_and(|m| m.emission() > 0) {
                     let ly = (local / 256) as i32;
                     let lz = ((local / 16) % 16) as i32;
                     let lx = (local % 16) as i32;

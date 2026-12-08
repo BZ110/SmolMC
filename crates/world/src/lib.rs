@@ -8,7 +8,10 @@ pub mod generator;
 pub mod lighting;
 mod nbt;
 pub mod terrain;
-pub use block::{Material, STATES, SlabHalf, SlabKind, StateInfo};
+pub use block::{
+    BLOCK_COUNT, BLOCKS, BlockRow, Material, Properties, STATE_COUNT, SlabHalf, SlabKind,
+    StateInfo, TOOL_SETS, block_index, tool_set,
+};
 pub use generator::{BuiltinPreset, generate_world};
 mod instance;
 mod overlay;

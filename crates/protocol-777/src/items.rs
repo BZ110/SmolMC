@@ -1,26 +1,121 @@
 //! Bounded default-component items with authoritative count and damage patches.
 use crate::login::Encoder;
-#[derive(Debug)]
+/// One item's static facts, assembled by value from the compact generated tables.
+#[derive(Clone, Copy, Debug)]
 pub struct ItemInfo {
     pub id: i32,
     pub name: &'static str,
     pub max_count: u8,
     pub max_damage: u16,
+    /// Inventory-menu armor slot (5 head .. 8 feet) of the `equippable` component, or 0.
     pub armor_slot: u8,
     pub armor: f32,
     pub toughness: f32,
     pub resistance: f64,
+    /// `1 + attack_damage` main-hand modifier.
     pub attack: f32,
+    /// `attack_speed` main-hand modifier.
     pub speed: f32,
+    /// `Tool.damagePerBlock`.
     pub mine_cost: u16,
+    /// `Weapon.itemDamagePerAttack`.
     pub attack_cost: u16,
+    /// Default state of the `BlockItem`'s block, or -1.
     pub state: i32,
     pub sword: bool,
     pub pickaxe: bool,
     pub axe: bool,
     pub shovel: bool,
+    pub hoe: bool,
+    /// `equippable.swappable`: use-item equips it.
+    pub swappable: bool,
+    /// `equippable.damage_on_hurt`.
+    pub damage_on_hurt: bool,
+    /// Index into the `Tool` component table (0 = no `tool` component).
+    pub tool: u8,
+}
+/// Interned numeric facts shared by many items.
+pub(crate) struct Profile {
+    max_count: u8,
+    max_damage: u16,
+    armor_slot: u8,
+    armor: f32,
+    toughness: f32,
+    resistance: f64,
+    attack: f32,
+    speed: f32,
+    mine_cost: u16,
+    attack_cost: u16,
+    flags: u8,
+    tool: u8,
+}
+const SWORD: u8 = 1;
+const PICKAXE: u8 = 2;
+const AXE: u8 = 4;
+const SHOVEL: u8 = 8;
+const HOE: u8 = 16;
+const SWAPPABLE: u8 = 32;
+const DAMAGE_ON_HURT: u8 = 64;
+/// One `Tool` component rule over a block set (a bit of the world crate's `TOOL_SETS`).
+#[derive(Debug)]
+pub struct ToolRule {
+    pub set: u8,
+    /// Mining speed, or 0 when the rule does not set one (vanilla speeds are positive).
+    pub speed: f32,
+    /// `correct_for_drops`: -1 unset, 0 false, 1 true.
+    pub correct: i8,
+}
+/// A `Tool` data component: first matching rule wins, as in vanilla.
+#[derive(Debug)]
+pub struct ToolInfo {
+    pub default_speed: f32,
+    pub rules: &'static [ToolRule],
+}
+impl ToolInfo {
+    /// Mining speed against a block whose tool-set membership bits are `sets`.
+    pub fn speed(&self, sets: u32) -> f32 {
+        self.rules
+            .iter()
+            .find(|r| r.speed > 0. && sets & (1 << r.set) != 0)
+            .map_or(self.default_speed, |r| r.speed)
+    }
+    /// Whether the tool is correct for drops of a block whose membership bits are `sets`.
+    pub fn correct_for_drops(&self, sets: u32) -> bool {
+        self.rules
+            .iter()
+            .find(|r| r.correct >= 0 && sets & (1 << r.set) != 0)
+            .is_some_and(|r| r.correct == 1)
+    }
 }
 include!("item_catalog.rs");
+const ITEM_NAME_MASK: usize = ITEM_NAME_TABLE.len() - 1;
+fn fnv1a(s: &str) -> u32 {
+    s.bytes().fold(0x811C_9DC5, |h, b| {
+        (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
+    })
+}
+/// Registry id of a namespaced item name (including `minecraft:air` = 0).
+pub fn item_id(name: &str) -> Option<i32> {
+    let mut slot = fnv1a(name) as usize & ITEM_NAME_MASK;
+    // The table is at most half full, so an empty slot always ends the probe.
+    loop {
+        let entry = ITEM_NAME_TABLE[slot];
+        if entry == 0 {
+            return None;
+        }
+        let id = usize::from(entry - 1);
+        if item_name(id) == name {
+            return Some(id as i32);
+        }
+        slot = (slot + 1) & ITEM_NAME_MASK;
+    }
+}
+fn item_name(id: usize) -> &'static str {
+    match (ITEM_NAME_END.get(id), ITEM_NAME_END.get(id + 1)) {
+        (Some(&a), Some(&b)) => ITEM_NAME_POOL.get(a as usize..b as usize).unwrap_or(""),
+        _ => "",
+    }
+}
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Item {
     id: i32,
@@ -535,18 +630,57 @@ impl Item {
             damage,
         })
     }
-    pub fn info_id(id: i32) -> Option<&'static ItemInfo> {
-        ITEMS
-            .binary_search_by_key(&id, |i| i.id)
+    /// O(1): every registry id except air (0) has facts.
+    #[inline]
+    pub fn info_id(id: i32) -> Option<ItemInfo> {
+        let i = usize::try_from(id)
             .ok()
-            .map(|i| &ITEMS[i])
+            .filter(|&i| i != 0 && i < ITEM_COUNT)?;
+        let p = ITEM_PROFILES.get(usize::from(*ITEM_PROFILE.get(i)?))?;
+        let state = ITEM_STATE.get(i).copied().unwrap_or(u16::MAX);
+        Some(ItemInfo {
+            id,
+            name: item_name(i),
+            max_count: p.max_count,
+            max_damage: p.max_damage,
+            armor_slot: p.armor_slot,
+            armor: p.armor,
+            toughness: p.toughness,
+            resistance: p.resistance,
+            attack: p.attack,
+            speed: p.speed,
+            mine_cost: p.mine_cost,
+            attack_cost: p.attack_cost,
+            state: if state == u16::MAX {
+                -1
+            } else {
+                i32::from(state)
+            },
+            sword: p.flags & SWORD != 0,
+            pickaxe: p.flags & PICKAXE != 0,
+            axe: p.flags & AXE != 0,
+            shovel: p.flags & SHOVEL != 0,
+            hoe: p.flags & HOE != 0,
+            swappable: p.flags & SWAPPABLE != 0,
+            damage_on_hurt: p.flags & DAMAGE_ON_HURT != 0,
+            tool: p.tool,
+        })
+    }
+    /// Facts for every item except air, in id order.
+    pub fn all_infos() -> impl Iterator<Item = ItemInfo> {
+        (1..ITEM_COUNT as i32).filter_map(Self::info_id)
     }
     pub fn named(name: &str, count: u8) -> Option<Self> {
-        let info = ITEMS.iter().find(|i| i.name == name)?;
-        Self::new(info.id, count, 0)
+        Self::new(item_id(name)?, count, 0)
     }
-    pub fn info(self) -> Option<&'static ItemInfo> {
+    #[inline]
+    pub fn info(self) -> Option<ItemInfo> {
         Self::info_id(self.id)
+    }
+    /// The item's `Tool` component, if any.
+    pub fn tool(self) -> Option<&'static ToolInfo> {
+        let tool = self.info()?.tool;
+        (tool != 0).then(|| &TOOLS[usize::from(tool)])
     }
     pub fn id(self) -> i32 {
         self.id
@@ -596,7 +730,7 @@ impl Item {
         self.info().is_some_and(|i| i.axe)
     }
     pub fn is_hoe(self) -> bool {
-        matches!(self.id, 1029 | 1039 | 1049 | 1054)
+        self.info().is_some_and(|i| i.hoe)
     }
     pub fn spawn_egg_entity(self) -> Option<i32> {
         match self.id {
@@ -636,6 +770,12 @@ impl Item {
     pub fn armor_slot(self) -> Option<usize> {
         self.info()
             .and_then(|i| (i.armor_slot != 0).then_some(i.armor_slot as usize))
+    }
+    /// Armor slot that using (right-clicking) the item equips into, honouring
+    /// `equippable.swappable` (carved pumpkins and heads are not swapped on use).
+    pub fn use_equip_slot(self) -> Option<usize> {
+        self.info()
+            .and_then(|i| (i.armor_slot != 0 && i.swappable).then_some(i.armor_slot as usize))
     }
 }
 pub fn stack(out: &mut Encoder, item: Item) {
@@ -715,4 +855,66 @@ pub fn take(id: i32, player: i32, count: u8) -> Vec<u8> {
     out.varint(player);
     out.varint(count as i32);
     out.finish()
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn dense_registry_names_and_tools() {
+        assert_eq!(Item::all_infos().count(), ITEM_COUNT - 1);
+        assert!(Item::info_id(0).is_none() && Item::info_id(-1).is_none());
+        assert!(Item::info_id(ITEM_COUNT as i32).is_none());
+        for (i, info) in Item::all_infos().enumerate() {
+            assert_eq!(info.id, i as i32 + 1);
+            assert_eq!(item_id(info.name), Some(info.id), "{}", info.name);
+            assert!(info.name.starts_with("minecraft:"));
+            assert!(info.max_count >= 1);
+            assert!(usize::from(info.tool) < TOOLS.len());
+        }
+        assert_eq!(item_id("minecraft:air"), Some(0));
+        assert_eq!(item_id("minecraft:not_an_item"), None);
+        assert_eq!(Item::named("minecraft:stone", 64).unwrap().id(), 1);
+        // Previously unrepresentable gear carries vanilla facts.
+        let netherite = Item::named("minecraft:netherite_pickaxe", 1).unwrap();
+        let info = netherite.info().unwrap();
+        assert!(info.pickaxe && info.max_damage == 2031 && info.attack == 6.);
+        let tool = netherite.tool().unwrap();
+        assert_eq!(tool.rules.len(), 2);
+        assert_eq!(tool.rules[1].speed, 9.);
+        let golden = Item::named("minecraft:golden_hoe", 1).unwrap();
+        assert!(golden.is_hoe() && golden.tool().unwrap().rules[1].speed == 12.);
+        let trident = Item::named("minecraft:trident", 1).unwrap().info().unwrap();
+        assert_eq!((trident.attack, trident.attack_cost), (9., 1));
+        assert!((trident.speed + 2.9).abs() < 1e-6);
+        let mace = Item::named("minecraft:mace", 1).unwrap();
+        assert!(mace.tool().unwrap().rules.is_empty() && mace.info().unwrap().attack == 6.);
+        assert!(
+            Item::named("minecraft:wooden_spear", 1)
+                .unwrap()
+                .tool()
+                .is_none()
+        );
+        let elytra = Item::named("minecraft:elytra", 1).unwrap();
+        assert_eq!(elytra.use_equip_slot(), Some(6));
+        assert!(!elytra.info().unwrap().damage_on_hurt);
+        let pumpkin = Item::named("minecraft:carved_pumpkin", 1).unwrap();
+        assert_eq!(pumpkin.armor_slot(), Some(5));
+        assert_eq!(pumpkin.use_equip_slot(), None);
+        assert!(pumpkin.block_state().is_some());
+        assert_eq!(
+            Item::named("minecraft:honeycomb", 64).unwrap().max_count(),
+            64
+        );
+        assert_eq!(
+            Item::named("minecraft:wheat_seeds", 1)
+                .unwrap()
+                .block_state(),
+            Some(6867)
+        );
+        // Behaviour of previously supported items is unchanged.
+        assert_eq!(Item::Torch.block_state(), Some(4926));
+        assert_eq!(Item::IronChestplate.armor_slot(), Some(6));
+        assert_eq!(Item::IronChestplate.use_equip_slot(), Some(6));
+        assert!(Item::DiamondSword.sword() && Item::WoodenHoe.is_hoe());
+    }
 }

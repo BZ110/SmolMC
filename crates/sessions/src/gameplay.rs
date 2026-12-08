@@ -103,42 +103,14 @@ pub(crate) struct Mining {
     pub feedback_at: Option<Instant>,
     pub feedback_count: u8,
 }
+/// Vanilla `BlockStateBase.getDestroyProgress` for the held item's `Tool` component
+/// (rules over the block's tool-set membership bits), with the airborne penalty.
 pub fn mining_progress(material: smolmc_world::Material, item: Item, grounded: bool) -> f32 {
     let info = material.info();
     if info.hardness < 0. {
         return 0.;
     }
-    let mut speed = if let Some(tool) = item.info()
-        && ((tool.pickaxe && info.pickaxe)
-            || (tool.axe && info.axe)
-            || (tool.shovel && info.shovel))
-    {
-        match item.id() {
-            id if id == Item::WoodenPickaxe.id()
-                || id == Item::WoodenAxe.id()
-                || id == Item::WoodenShovel.id() =>
-            {
-                2.
-            }
-            id if id == Item::StonePickaxe.id()
-                || id == Item::StoneAxe.id()
-                || id == Item::StoneShovel.id() =>
-            {
-                4.
-            }
-            id if id == Item::DiamondPickaxe.id()
-                || id == Item::DiamondAxe.id()
-                || id == Item::DiamondShovel.id() =>
-            {
-                8.
-            }
-            _ => 6.,
-        }
-    } else if item.sword() {
-        info.sword_speed
-    } else {
-        1.
-    };
+    let mut speed = item.tool().map_or(1., |tool| tool.speed(info.tools));
     if !grounded {
         speed /= 5.;
     }
@@ -146,61 +118,14 @@ pub fn mining_progress(material: smolmc_world::Material, item: Item, grounded: b
     speed / info.hardness / if correct { 30. } else { 100. }
 }
 
+/// Vanilla `Player.hasCorrectToolForDrops`: blocks that do not require a tool always
+/// drop; otherwise the first matching `correct_for_drops` rule decides.
 pub(crate) fn correct_tool(material: smolmc_world::Material, item: Item) -> bool {
     let block = material.info();
-    if !block.requires_tool {
-        return true;
-    }
-    let Some(tool) = item.info() else {
-        return false;
-    };
-    if (block.shovel && tool.shovel) || (block.axe && tool.axe) {
-        return true;
-    }
-    if !tool.pickaxe {
-        return false;
-    }
-    let tier = match item.id() {
-        id if id == Item::WoodenPickaxe.id() => 0,
-        id if id == Item::StonePickaxe.id() => 1,
-        id if id == Item::IronPickaxe.id() => 2,
-        _ => 3,
-    };
-    if !block.iron_correct {
-        return block.pickaxe && tier >= 3;
-    }
-    if tier >= 2 {
-        return true;
-    }
-    // Supported intersection of the official needs_iron_tool and needs_stone_tool tags.
-    let required = match block.name {
-        "minecraft:diamond_block"
-        | "minecraft:diamond_ore"
-        | "minecraft:deepslate_diamond_ore"
-        | "minecraft:emerald_ore"
-        | "minecraft:deepslate_emerald_ore"
-        | "minecraft:emerald_block"
-        | "minecraft:gold_block"
-        | "minecraft:raw_gold_block"
-        | "minecraft:gold_ore"
-        | "minecraft:deepslate_gold_ore"
-        | "minecraft:redstone_ore"
-        | "minecraft:deepslate_redstone_ore" => 2,
-        "minecraft:copper_block"
-        | "minecraft:copper_ore"
-        | "minecraft:deepslate_copper_ore"
-        | "minecraft:deepslate_iron_ore"
-        | "minecraft:deepslate_lapis_ore"
-        | "minecraft:iron_block"
-        | "minecraft:iron_ore"
-        | "minecraft:lapis_block"
-        | "minecraft:lapis_ore"
-        | "minecraft:raw_copper_block"
-        | "minecraft:raw_iron_block" => 1,
-        name if name.ends_with("cut_copper_slab") || name.ends_with("cut_copper_stairs") => 1,
-        _ => 0,
-    };
-    tier >= required
+    !block.requires_tool
+        || item
+            .tool()
+            .is_some_and(|tool| tool.correct_for_drops(block.tools))
 }
 
 #[derive(Clone, Debug)]

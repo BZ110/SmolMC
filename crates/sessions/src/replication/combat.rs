@@ -3307,7 +3307,7 @@ impl InstanceDir {
                 let mut equipped_armor = false;
                 let mut flags_pkt = None;
                 if game.item_config.policy != gameplay::InventoryPolicy::ArenaKit
-                    && let Some(slot) = held.armor_slot()
+                    && let Some(slot) = held.use_equip_slot()
                 {
                     game.inventory.slots.swap(index, slot);
                     game.inventory.changed();

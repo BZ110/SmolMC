@@ -43,9 +43,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     fs::write(
         Path::new(&a[2]).join("supported.txt"),
-        smolmc_world::STATES
-            .iter()
-            .map(|s| s.id.to_string())
+        smolmc_world::Material::all()
+            .map(|m| m.state().to_string())
             .collect::<Vec<_>>()
             .join("\n"),
     )?;

@@ -1,26 +1,162 @@
-//! Protocol-777 supported static terrain facts; no simulation implied by a state.
+//! Protocol-777 static terrain facts for every block state; no simulation implied by a state.
+//!
+//! All tables are generated (`scripts/generate_terrain_catalog.py`) and indexed directly
+//! by state id or block index: lookups are O(1) and never allocate.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Material(u16);
+/// Per-block facts shared by every state of one vanilla block.
+#[derive(Debug)]
+pub struct BlockRow {
+    pub name: &'static str,
+    /// First (lowest) state id of the block's contiguous range.
+    pub first: u16,
+    /// Default state id.
+    pub default: u16,
+    pub hardness: f32,
+    /// Registry id of `Block.asItem()` (0 = air).
+    pub item: u16,
+    pub(crate) schema: u8,
+    pub(crate) flags: u8,
+    /// Membership bits in [`TOOL_SETS`] (tool-rule block sets).
+    pub tools: u32,
+}
+const REQUIRES_TOOL: u8 = 1;
+const REPLACEABLE: u8 = 2;
+const BLOCK_ENTITY: u8 = 4;
+impl BlockRow {
+    pub fn requires_tool(&self) -> bool {
+        self.flags & REQUIRES_TOOL != 0
+    }
+    pub fn replaceable(&self) -> bool {
+        self.flags & REPLACEABLE != 0
+    }
+    /// Vanilla attaches a block entity to (some) states of this block.
+    pub fn block_entity(&self) -> bool {
+        self.flags & BLOCK_ENTITY != 0
+    }
+    /// Property names and value order; the last property varies fastest in state ids.
+    pub fn properties(&self) -> impl Iterator<Item = (&'static str, &'static [&'static str])> {
+        SCHEMAS[self.schema as usize]
+            .iter()
+            .map(|&p| PROPERTY_DEFS[p as usize])
+    }
+}
+/// A state's static facts, assembled from the compact tables by value.
+#[derive(Clone, Copy, Debug)]
 pub struct StateInfo {
     pub id: u16,
+    /// Block registry index.
+    pub block: u16,
     pub hardness: f32,
     pub requires_tool: bool,
     pub replaceable: bool,
     pub pickaxe: bool,
     pub axe: bool,
     pub shovel: bool,
+    pub hoe: bool,
     pub iron_correct: bool,
     pub sword_speed: f32,
+    /// Tool-rule block-set membership bits ([`TOOL_SETS`]).
+    pub tools: u32,
     pub name: &'static str,
-    pub properties: &'static str,
+    /// The `key=value,...` assignment; resolved to a string only when read.
+    pub properties: Properties,
     pub solid: bool,
     pub opacity: u8,
     pub emission: u8,
     pub item: i32,
     pub default: bool,
+    pub block_entity: bool,
     pub boxes: &'static [[f64; 6]],
 }
+/// A state's interned `key=value,...` property string (sorted keys; empty when the
+/// block has no properties). Dereferences to `str`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Properties(u16);
+impl Properties {
+    pub fn as_str(self) -> &'static str {
+        let i = usize::from(self.0);
+        &PROP_POOL[PROP_END[i] as usize..PROP_END[i + 1] as usize]
+    }
+}
+impl std::ops::Deref for Properties {
+    type Target = str;
+    fn deref(&self) -> &'static str {
+        self.as_str()
+    }
+}
+impl std::fmt::Debug for Properties {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(self.as_str(), f)
+    }
+}
+impl std::fmt::Display for Properties {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+impl PartialEq<str> for Properties {
+    fn eq(&self, other: &str) -> bool {
+        self.as_str() == other
+    }
+}
+impl PartialEq<&str> for Properties {
+    fn eq(&self, other: &&str) -> bool {
+        self.as_str() == *other
+    }
+}
 include!("block_catalog.rs");
+const NAME_MASK: usize = NAME_TABLE.len() - 1;
+fn fnv1a(s: &str) -> u32 {
+    s.bytes().fold(0x811C_9DC5, |h, b| {
+        (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
+    })
+}
+/// Block registry index for a namespaced block name.
+pub fn block_index(name: &str) -> Option<usize> {
+    let mut slot = fnv1a(name) as usize & NAME_MASK;
+    // The table is at most half full, so an empty slot always ends the probe.
+    loop {
+        let entry = NAME_TABLE[slot];
+        if entry == 0 {
+            return None;
+        }
+        let block = usize::from(entry - 1);
+        if BLOCKS[block].name == name {
+            return Some(block);
+        }
+        slot = (slot + 1) & NAME_MASK;
+    }
+}
+/// Parses a `key=value[,key=value...]` assignment (any order, every property exactly once).
+fn property_offset(block: &BlockRow, properties: &str) -> Option<u16> {
+    let schema = SCHEMAS[block.schema as usize];
+    let mut values = [u8::MAX; 8];
+    if !properties.is_empty() {
+        for pair in properties.split(',') {
+            let (key, value) = pair.split_once('=')?;
+            let slot = schema
+                .iter()
+                .position(|&p| PROPERTY_DEFS[p as usize].0 == key)?;
+            let index = PROPERTY_DEFS[schema[slot] as usize]
+                .1
+                .iter()
+                .position(|&v| v == value)?;
+            if values[slot] != u8::MAX {
+                return None;
+            }
+            values[slot] = index as u8;
+        }
+    }
+    let mut offset = 0u32;
+    for (slot, &p) in schema.iter().enumerate() {
+        if values[slot] == u8::MAX {
+            return None;
+        }
+        offset = offset * PROPERTY_DEFS[p as usize].1.len() as u32 + u32::from(values[slot]);
+    }
+    u16::try_from(offset).ok()
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SlabKind {
     Oak,
@@ -89,11 +225,7 @@ impl Material {
     }
     pub fn has_fluid_state(self) -> bool {
         self.is_fluid()
-            || self
-                .info()
-                .properties
-                .split(',')
-                .any(|p| p == "waterlogged=true")
+            || self.property("waterlogged") == Some("true")
             || matches!(
                 self.info().name,
                 "minecraft:bubble_column"
@@ -419,36 +551,123 @@ impl Material {
     }
     pub fn from_state(id: i32) -> Option<Self> {
         let n = u16::try_from(id).ok()?;
-        STATES
-            .binary_search_by_key(&n, |s| s.id)
-            .ok()
-            .map(|_| Self(n))
+        (usize::from(n) < STATE_COUNT).then_some(Self(n))
+    }
+    /// Every block state, in id order.
+    pub fn all() -> impl Iterator<Item = Self> {
+        (0..STATE_COUNT as u16).map(Self)
     }
     pub fn state(self) -> i32 {
         i32::from(self.0)
     }
-    pub fn info(self) -> &'static StateInfo {
-        &STATES[STATES
-            .binary_search_by_key(&self.0, |s| s.id)
-            .expect("validated state")]
+    #[inline]
+    pub fn block(self) -> &'static BlockRow {
+        &BLOCKS[usize::from(STATE_BLOCK[usize::from(self.0)])]
     }
+    #[inline]
+    pub fn opacity(self) -> u8 {
+        STATE_LIGHT[usize::from(self.0)] >> 4
+    }
+    #[inline]
+    pub fn emission(self) -> u8 {
+        STATE_LIGHT[usize::from(self.0)] & 15
+    }
+    #[inline]
+    pub fn boxes(self) -> &'static [[f64; 6]] {
+        let shape = usize::from(STATE_SHAPE[usize::from(self.0)]);
+        &BOXES[usize::from(SHAPE_START[shape])..usize::from(SHAPE_START[shape + 1])]
+    }
+    /// The `key=value,...` assignment (sorted keys), empty for property-less blocks.
+    pub fn properties(self) -> &'static str {
+        let block = self.block();
+        Properties(SCHEMA_START[block.schema as usize] + (self.0 - block.first)).as_str()
+    }
+    /// Value of one property, if the block has it.
+    pub fn property(self, key: &str) -> Option<&'static str> {
+        let block = self.block();
+        let mut rem = usize::from(self.0 - block.first);
+        for &p in SCHEMAS[block.schema as usize].iter().rev() {
+            let (name, values) = PROPERTY_DEFS[p as usize];
+            if name == key {
+                return Some(values[rem % values.len()]);
+            }
+            rem /= values.len();
+        }
+        None
+    }
+    /// All facts for this state. Every table access here is non-panicking, so after
+    /// inlining the optimiser drops the loads for fields a caller does not read.
+    #[inline]
+    pub fn info(self) -> StateInfo {
+        let i = usize::from(self.0);
+        let index = STATE_BLOCK.get(i).copied().unwrap_or(0);
+        let block = BLOCKS.get(usize::from(index)).unwrap_or(&BLOCKS[0]);
+        let shape = usize::from(STATE_SHAPE.get(i).copied().unwrap_or(0));
+        let light = STATE_LIGHT.get(i).copied().unwrap_or(0);
+        let boxes = match (SHAPE_START.get(shape), SHAPE_START.get(shape + 1)) {
+            (Some(&a), Some(&b)) => BOXES.get(usize::from(a)..usize::from(b)).unwrap_or(&[]),
+            _ => &[],
+        };
+        // In range by construction (generator-checked); wrapping keeps this panic-free.
+        let properties = Properties(
+            SCHEMA_START
+                .get(block.schema as usize)
+                .map_or(0, |&s| s.wrapping_add(self.0.wrapping_sub(block.first))),
+        );
+        let tools = block.tools;
+        let pickaxe = tools & tool_set::MINEABLE_PICKAXE != 0;
+        StateInfo {
+            id: self.0,
+            block: index,
+            hardness: block.hardness,
+            requires_tool: block.requires_tool(),
+            replaceable: block.replaceable(),
+            pickaxe,
+            axe: tools & tool_set::MINEABLE_AXE != 0,
+            shovel: tools & tool_set::MINEABLE_SHOVEL != 0,
+            hoe: tools & tool_set::MINEABLE_HOE != 0,
+            iron_correct: pickaxe && tools & tool_set::INCORRECT_FOR_IRON_TOOL == 0,
+            sword_speed: if tools & tool_set::SWORD_INSTANTLY_MINES != 0 {
+                f32::MAX
+            } else if tools & tool_set::SWORD_EFFICIENT != 0 {
+                1.5
+            } else {
+                1.
+            },
+            tools,
+            name: block.name,
+            properties,
+            solid: shape == 1,
+            opacity: light >> 4,
+            emission: light & 15,
+            item: i32::from(block.item),
+            default: self.0 == block.default,
+            block_entity: block.block_entity(),
+            boxes,
+        }
+    }
+    #[inline]
     pub fn solid(self) -> bool {
-        self.info().solid
+        STATE_SHAPE[usize::from(self.0)] == 1
     }
     pub fn air(self) -> bool {
         matches!(
-            self.info().name,
+            self.block().name,
             "minecraft:air" | "minecraft:cave_air" | "minecraft:void_air"
         )
     }
+    /// Exact state for a block name and an optional complete property assignment
+    /// (`None` selects the default state).
     pub fn parse(name: &str, properties: Option<&str>) -> Option<Self> {
-        STATES
-            .iter()
-            .find(|s| s.name == name && properties.map_or(s.default, |p| s.properties == p))
-            .map(|s| Self(s.id))
+        let block = &BLOCKS[block_index(name)?];
+        match properties {
+            None => Some(Self(block.default)),
+            Some(p) => property_offset(block, p).map(|o| Self(block.first + o)),
+        }
     }
     pub fn placeable(self) -> bool {
-        self.solid() && self.info().default && self.info().opacity == 15 && self.info().item > 0
+        let block = self.block();
+        self.solid() && self.0 == block.default && self.opacity() == 15 && block.item > 0
     }
 }
 #[cfg(test)]
@@ -458,27 +677,117 @@ mod tests {
     fn supported_roundtrip_and_bounds() {
         assert_eq!(Material::from_state(0), Some(Material::Air));
         assert_eq!(Material::from_state(-1), None);
+        assert_eq!(Material::from_state(STATE_COUNT as i32), None);
         assert_eq!(
             Material::parse("minecraft:stone", None),
             Some(Material::Stone)
         );
-        for s in STATES {
+        let mut defaults = 0;
+        for m in Material::all() {
+            let info = m.info();
+            assert_eq!(Material::from_state(m.state()), Some(m));
+            assert_eq!(info.id as i32, m.state());
             assert_eq!(
-                Material::from_state(s.id as i32).unwrap().info().name,
-                s.name
+                Material::parse(info.name, Some(&info.properties)),
+                Some(m),
+                "{} [{}]",
+                info.name,
+                info.properties
             );
+            for pair in info.properties.split(',').filter(|p| !p.is_empty()) {
+                let (k, v) = pair.split_once('=').unwrap();
+                assert_eq!(m.property(k), Some(v));
+            }
+            assert_eq!(info.solid, info.boxes == [[0., 0., 0., 1., 1., 1.]]);
+            defaults += usize::from(info.default);
             assert!(
-                s.boxes
+                info.boxes
                     .iter()
                     .flatten()
-                    .all(|n| n.is_finite() && *n >= 0. && *n <= 1.5)
+                    .all(|n| n.is_finite() && *n >= -0.25 && *n <= 1.5)
+            );
+        }
+        assert_eq!(defaults, BLOCK_COUNT);
+        for (i, b) in BLOCKS.iter().enumerate() {
+            assert_eq!(block_index(b.name), Some(i));
+            assert_eq!(
+                Material::parse(b.name, None).unwrap().state(),
+                i32::from(b.default)
             );
         }
         assert_eq!(
             Material::parse("minecraft:water", None),
             Some(Material::water(0))
         );
-        assert!(Material::parse("minecraft:bamboo", None).is_none());
+        assert!(Material::parse("minecraft:not_a_block", None).is_none());
+        assert!(Material::parse("minecraft:stone", Some("axis=y")).is_none());
+        // Property order is free, but every property must be assigned exactly once.
+        let stairs = "facing=west,half=top,shape=inner_left,waterlogged=false";
+        let m = Material::parse("minecraft:deepslate_brick_stairs", Some(stairs)).unwrap();
+        assert_eq!(m.state(), 35053);
+        assert_eq!(m.info().properties, stairs);
+        assert_eq!(
+            Material::parse(
+                "minecraft:deepslate_brick_stairs",
+                Some("waterlogged=false,shape=inner_left,half=top,facing=west")
+            ),
+            Some(m)
+        );
+        assert!(
+            Material::parse(
+                "minecraft:deepslate_brick_stairs",
+                Some("facing=west,half=top,shape=inner_left")
+            )
+            .is_none()
+        );
+        assert!(
+            Material::parse(
+                "minecraft:deepslate_brick_stairs",
+                Some("facing=west,facing=west,half=top,shape=inner_left,waterlogged=false")
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn previously_unrepresentable_blocks_have_vanilla_facts() {
+        let glowstone = Material::parse("minecraft:glowstone", None).unwrap();
+        assert!(glowstone.solid() && glowstone.placeable());
+        assert_eq!((glowstone.opacity(), glowstone.emission()), (15, 15));
+        let cobweb = Material::parse("minecraft:cobweb", None).unwrap();
+        assert!(cobweb.info().boxes.is_empty() && cobweb.info().requires_tool);
+        assert_ne!(cobweb.info().tools & tool_set::COBWEB, 0);
+        let magma = Material::parse("minecraft:magma_block", None).unwrap();
+        assert_eq!(magma.emission(), 3);
+        let cauldron = Material::parse("minecraft:water_cauldron", Some("level=3")).unwrap();
+        assert!(!cauldron.solid() && cauldron.info().boxes.len() > 1);
+        let campfire = Material::parse("minecraft:campfire", None).unwrap();
+        assert!(campfire.info().block_entity && campfire.emission() == 15);
+        assert_eq!(campfire.property("lit"), Some("true"));
+        let note = Material::parse(
+            "minecraft:note_block",
+            Some("instrument=harp,note=11,powered=false"),
+        )
+        .unwrap();
+        assert_eq!(note.property("note"), Some("11"));
+        let frame = Material::parse("minecraft:end_portal_frame", None).unwrap();
+        assert_eq!(frame.info().hardness, -1.);
+        assert!(
+            !Material::parse("minecraft:white_stained_glass", None)
+                .unwrap()
+                .placeable()
+        );
+        assert!(Material::parse("minecraft:cave_air", None).unwrap().air());
+        assert!(
+            !Material::parse("minecraft:oak_sign", None)
+                .unwrap()
+                .has_fluid_state()
+        );
+        assert!(
+            Material::parse("minecraft:oak_sign", Some("rotation=0,waterlogged=true"))
+                .unwrap()
+                .has_fluid_state()
+        );
     }
 
     #[test]

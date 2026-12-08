@@ -1,4 +1,4 @@
-use smolmc_protocol_777::items::{ITEMS, Item};
+use smolmc_protocol_777::items::Item;
 fn main() {
     let mut armor = Vec::new();
     for a in [0., 7., 15., 20.] {
@@ -8,7 +8,7 @@ fn main() {
             }
         }
     }
-    let gear:Vec<_>=ITEMS.iter().filter(|i|i.max_damage>0).map(|i|{
+    let gear:Vec<_>=Item::all_infos().filter(|i|i.max_damage>0).map(|i|{
         let mut s=Item::new(i.id,1,i.max_damage-1).unwrap();let before=s.damage();let broken=s.wear(1);
         serde_json::json!({"id":i.id,"max":i.max_damage,"mine":i.mine_cost,"attack":i.attack_cost,"armor":i.armor,"toughness":i.toughness,"resistance":i.resistance,"slot":i.armor_slot,"before":before,"broken":broken,"empty":s==Item::Empty})
     }).collect();

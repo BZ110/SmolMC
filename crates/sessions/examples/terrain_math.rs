@@ -43,6 +43,22 @@ fn main() {
         "diamond_ore",
         "furnace",
         "iron_ore",
+        "cobweb",
+        "glowstone",
+        "vine",
+        "hay_block",
+        "sculk",
+        "magma_block",
+        "pumpkin",
+        "gold_block",
+        "ancient_debris",
+        "deepslate",
+        "end_portal_frame",
+        "scaffolding",
+        "note_block",
+        "red_wool",
+        "copper_ore",
+        "lapis_ore",
     ] {
         let Some(m) = Material::parse(&format!("minecraft:{name}"), None) else {
             continue;
@@ -65,7 +81,27 @@ fn main() {
             Item::StoneAxe,
             Item::IronAxe,
             Item::DiamondAxe,
-        ] {
+        ]
+        .into_iter()
+        .chain(
+            [
+                "golden_pickaxe",
+                "copper_pickaxe",
+                "netherite_pickaxe",
+                "golden_axe",
+                "netherite_shovel",
+                "copper_sword",
+                "netherite_sword",
+                "wooden_hoe",
+                "golden_hoe",
+                "netherite_hoe",
+                "shears",
+                "trident",
+                "mace",
+                "iron_spear",
+            ]
+            .map(|n| Item::named(&format!("minecraft:{n}"), 1).expect("vanilla item")),
+        ) {
             for grounded in [true, false] {
                 let progress = smolmc_sessions::gameplay::mining_progress(m, item, grounded);
                 mining.push(serde_json::json!({"block":m.state(),"item":item.id(),"grounded":grounded,"progress":if progress.is_finite(){progress as f64}else{-1.}}));

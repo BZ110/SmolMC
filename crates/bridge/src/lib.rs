@@ -794,7 +794,7 @@ impl Request {
                 let m = Material::from_state(id).ok_or(ControlError::InvalidRequest)?;
                 out.extend(id.to_be_bytes());
                 string(&mut out, m.info().name);
-                string(&mut out, m.info().properties);
+                string(&mut out, m.properties());
                 out.push(u8::from(m.solid()));
             }
             Self::TerrainRead(w, p) => {

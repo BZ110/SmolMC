@@ -626,7 +626,8 @@ mod tests {
     #[test]
     fn exact_state_records_and_mixed_nbt_compatibility() {
         assert_eq!(state(&Tag::String("minecraft:stone".into())).unwrap(), 1);
-        assert!(state(&Tag::String("minecraft:bamboo".into())).is_err());
+        assert!(state(&Tag::String("minecraft:bamboo".into())).is_ok());
+        assert!(state(&Tag::String("minecraft:not_a_block".into())).is_err());
         let p = compound(vec![("axis", Tag::String("x".into()))]);
         let t = compound(vec![
             ("id", Tag::String("minecraft:oak_log".into())),

@@ -476,6 +476,9 @@ impl Inventory {
         let cost = (damage / 4.).max(1.) as u16;
         let mut changed = false;
         for slot in &mut self.slots[5..9] {
+            if !slot.info().is_some_and(|i| i.damage_on_hurt) {
+                continue;
+            }
             let old = *slot;
             slot.wear(cost);
             changed |= old != *slot;
