@@ -17,14 +17,23 @@ async fn survival_player_hovering_above_ground_kicked_for_flying_after_80_ticks(
 
     let base_y = a.position()[1];
     // Move up 3 blocks cleanly in 1 step, then hover at base_y + 3.0 (on_ground=false) each tick.
-    a.send_all(vec![out::move_pos([0.5, base_y + 3.0, 0.5], false), out::client_tick_end()]);
+    a.send_all(vec![
+        out::move_pos([0.5, base_y + 3.0, 0.5], false),
+        out::client_tick_end(),
+    ]);
     s.tick(1).await;
     for t in 1..=85 {
         if a.st().closed.is_some() {
-            assert!(t > 80, "survival hovering kicked prematurely at tick {t} (vanilla > 80)");
+            assert!(
+                t > 80,
+                "survival hovering kicked prematurely at tick {t} (vanilla > 80)"
+            );
             break;
         }
-        a.send_all(vec![out::move_pos([0.5, base_y + 3.0, 0.5], false), out::client_tick_end()]);
+        a.send_all(vec![
+            out::move_pos([0.5, base_y + 3.0, 0.5], false),
+            out::client_tick_end(),
+        ]);
         s.tick(1).await;
     }
 
@@ -57,17 +66,18 @@ async fn survival_player_moving_into_solid_wall_is_corrected_by_teleport() {
     s.tick(1).await;
 
     let mark = a.mark();
-    a.send_all(vec![out::move_pos([2.5, 64.0, 0.5], true), out::client_tick_end()]);
+    a.send_all(vec![
+        out::move_pos([2.5, 64.0, 0.5], true),
+        out::client_tick_end(),
+    ]);
     s.settle().await;
     s.tick(2).await;
 
     let ev = a.events_since(mark);
-    let corrected = ev
-        .iter()
-        .find_map(|e| match e.pkt {
-            Cb::PlayerPosition { pos, .. } => Some(pos),
-            _ => None,
-        });
+    let corrected = ev.iter().find_map(|e| match e.pkt {
+        Cb::PlayerPosition { pos, .. } => Some(pos),
+        _ => None,
+    });
     assert!(
         corrected.is_some_and(|p| p[0] < 1.8),
         "moving into solid stone at x=2 must be corrected back to x < 1.8, got {corrected:?}\n{}",
@@ -93,13 +103,19 @@ async fn survival_player_cannot_enable_flying_via_player_abilities_packet() {
     a.send(out::player_abilities(true));
     s.tick(2).await;
     // Also verify hovering still triggers flying kick rather than exempting player as "flying".
-    a.send_all(vec![out::move_pos([0.5, 67.0, 0.5], false), out::client_tick_end()]);
+    a.send_all(vec![
+        out::move_pos([0.5, 67.0, 0.5], false),
+        out::client_tick_end(),
+    ]);
     s.tick(1).await;
     for _ in 0..85 {
         if a.st().closed.is_some() {
             break;
         }
-        a.send_all(vec![out::move_pos([0.5, 67.0, 0.5], false), out::client_tick_end()]);
+        a.send_all(vec![
+            out::move_pos([0.5, 67.0, 0.5], false),
+            out::client_tick_end(),
+        ]);
         s.tick(1).await;
     }
 
@@ -107,7 +123,10 @@ async fn survival_player_cannot_enable_flying_via_player_abilities_packet() {
     let granted = ev
         .iter()
         .any(|e| matches!(e.pkt, Cb::PlayerAbilities { flags, .. } if flags & 0x02 != 0));
-    assert!(!granted, "survival player must never receive flying ability flag");
+    assert!(
+        !granted,
+        "survival player must never receive flying ability flag"
+    );
     assert!(
         ev.iter().any(|e| match &e.pkt {
             Cb::Disconnect { reason } => reason.plain().contains("multiplayer.disconnect.flying"),
@@ -133,12 +152,17 @@ async fn relative_position_step_replicates_delta_to_observer() {
     s.tick(2).await;
 
     let mark_a = a.mark();
-    a.send_all(vec![out::move_pos([0.5, 64.0, 0.7], true), out::client_tick_end()]);
+    a.send_all(vec![
+        out::move_pos([0.5, 64.0, 0.7], true),
+        out::client_tick_end(),
+    ]);
     s.tick(3).await;
 
     let ev_a = a.events_since(mark_a);
     assert!(
-        !ev_a.iter().any(|e| matches!(e.pkt, Cb::PlayerPosition { .. })),
+        !ev_a
+            .iter()
+            .any(|e| matches!(e.pkt, Cb::PlayerPosition { .. })),
         "valid 0.2-block step triggered unexpected teleport:\n{}",
         fmt_events(&ev_a)
     );
@@ -164,7 +188,10 @@ async fn teleport_confirm_with_wrong_id_does_not_clear_pending_teleport() {
     let a = s
         .connect(
             "Mismatch",
-            AutoReply { teleport: false, ..AutoReply::default() },
+            AutoReply {
+                teleport: false,
+                ..AutoReply::default()
+            },
         )
         .await;
     s.until(&a, 200, "initial teleport received", |st| {
@@ -175,14 +202,20 @@ async fn teleport_confirm_with_wrong_id_does_not_clear_pending_teleport() {
     s.settle().await;
     let (tp_id, pos, rot) = {
         let st = a.st();
-        (st.pending_teleport.unwrap(), st.position.unwrap(), st.rotation)
+        (
+            st.pending_teleport.unwrap(),
+            st.position.unwrap(),
+            st.rotation,
+        )
     };
     let mark = a.mark();
     a.send(out::accept_teleport(tp_id + 99, pos, rot.0, rot.1));
     s.tick(20).await;
     let before_21 = a.events_since(mark);
     assert!(
-        !before_21.iter().any(|e| matches!(e.pkt, Cb::PlayerPosition { .. })),
+        !before_21
+            .iter()
+            .any(|e| matches!(e.pkt, Cb::PlayerPosition { .. })),
         "pending teleport must not resend before age > 20:\n{}",
         fmt_events(&before_21)
     );

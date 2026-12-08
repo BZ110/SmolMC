@@ -63,7 +63,9 @@ fn dropped(obs: &Client, ev: &[Event]) -> Vec<(String, [f64; 3], [f64; 3])> {
     let added: Vec<(i32, [f64; 3], [f64; 3])> = ev
         .iter()
         .filter_map(|e| match e.pkt {
-            Cb::AddEntity { id, kind, pos, vel, .. } if kind == item => Some((id, pos, vel)),
+            Cb::AddEntity {
+                id, kind, pos, vel, ..
+            } if kind == item => Some((id, pos, vel)),
             _ => None,
         })
         .collect();
@@ -100,10 +102,12 @@ fn orbs(ev: &[Event]) -> Vec<i32> {
         .map(|id| {
             ev.iter()
                 .find_map(|e| match &e.pkt {
-                    Cb::EntityData { id: i, values } if *i == id => values.iter().find_map(|(k, val)| match (k, val) {
-                        (8, MetaValue::Int(x)) => Some(*x),
-                        _ => None,
-                    }),
+                    Cb::EntityData { id: i, values } if *i == id => {
+                        values.iter().find_map(|(k, val)| match (k, val) {
+                            (8, MetaValue::Int(x)) => Some(*x),
+                            _ => None,
+                        })
+                    }
                     _ => None,
                 })
                 .unwrap_or_else(|| panic!("experience orb {id}: no DATA_VALUE in its entity data"))
@@ -121,14 +125,27 @@ fn orbs(ev: &[Event]) -> Vec<i32> {
 /// DETECTS: armour or offhand kept, main inventory not dropped, stacks
 ///   split or merged on drop, keep-inventory policy.
 async fn drops_every_section(b: &Backend) {
-    let items = [(HOTBAR0, "dirt", 3), (9, "cobblestone", 5), (CHEST, "iron_chestplate", 1), (OFFHAND, "arrow", 7)];
+    let items = [
+        (HOTBAR0, "dirt", 3),
+        (9, "cobblestone", 5),
+        (CHEST, "iron_chestplate", 1),
+        (OFFHAND, "arrow", 7),
+    ];
     let (a, d) = setup(b).await;
     arm(b, &a, &d, &items).await;
     let am = a.mark();
     kill_d(b, &a, &d).await;
-    let mut got: Vec<String> = dropped(&a, &a.events_since(am)).into_iter().map(|(s, _, _)| s).collect();
+    let mut got: Vec<String> = dropped(&a, &a.events_since(am))
+        .into_iter()
+        .map(|(s, _, _)| s)
+        .collect();
     got.sort();
-    assert_eq!(got, vec!["1xiron_chestplate", "3xdirt", "5xcobblestone", "7xarrow"], "item entities seen by A:\n{}", quiet(&a.events_since(am)));
+    assert_eq!(
+        got,
+        vec!["1xiron_chestplate", "3xdirt", "5xcobblestone", "7xarrow"],
+        "item entities seen by A:\n{}",
+        quiet(&a.events_since(am))
+    );
     a.assert_healthy();
 }
 
@@ -154,8 +171,14 @@ async fn drop_origin_and_motion(b: &Backend) {
     let y = 64.0 + f64::from(1.62f32) - 0.30000001192092896;
     assert_eq!(*pos, [B_POS[0], y, B_POS[2]], "drop origin");
     let q = 1.0 / 32766.0;
-    assert!((vel[1] - 0.20000000298023224).abs() <= q, "vertical toss {vel:?}");
-    assert!((vel[0] * vel[0] + vel[2] * vel[2]).sqrt() < 0.5 + q, "horizontal speed {vel:?}");
+    assert!(
+        (vel[1] - 0.20000000298023224).abs() <= q,
+        "vertical toss {vel:?}"
+    );
+    assert!(
+        (vel[0] * vel[0] + vel[2] * vel[2]).sqrt() < 0.5 + q,
+        "horizontal speed {vel:?}"
+    );
     a.assert_healthy();
 }
 
@@ -167,14 +190,25 @@ async fn empty_inventory_no_drops(b: &Backend) {
     arm(b, &a, &d, &[]).await;
     let am = a.mark();
     kill_d(b, &a, &d).await;
-    assert_eq!(dropped(&a, &a.events_since(am)), vec![], "item entities seen by A");
+    assert_eq!(
+        dropped(&a, &a.events_since(am)),
+        vec![],
+        "item entities seen by A"
+    );
     a.assert_healthy();
 }
 
 /// Sets D's level with `/experience set PvpDefender <level> levels`
 /// (`ExperienceCommand`, gamemaster).
 async fn set_level(b: &Backend, a: &Client, level: i32) {
-    admin(b, a, &format!("experience set {DEFENDER} {level} levels"), "experience levels on", "commands.experience.set.levels.success.single[").await;
+    admin(
+        b,
+        a,
+        &format!("experience set {DEFENDER} {level} levels"),
+        "experience levels on",
+        "commands.experience.set.levels.success.single[",
+    )
+    .await;
     b.tick_bulk(2).await;
 }
 
@@ -193,7 +227,11 @@ async fn xp_orbs(b: &Backend, level: i32, want: &[i32]) {
     kill_d(b, &a, &d).await;
     let mut want = want.to_vec();
     want.sort_unstable();
-    assert_eq!(orbs(&a.events_since(am)), want, "orb values for level {level}");
+    assert_eq!(
+        orbs(&a.events_since(am)),
+        want,
+        "orb values for level {level}"
+    );
     a.assert_healthy();
 }
 async fn xp_level_0(b: &Backend) {
@@ -275,18 +313,42 @@ async fn vanishing_curse(b: &Backend, keep: bool) {
     if keep {
         gamerule(b, &a, "keep_inventory", "true").await;
     }
-    admin(b, &a, &format!("enchant {DEFENDER} minecraft:vanishing_curse 1"), "Applied enchantment", "commands.enchant.success.single[").await;
+    admin(
+        b,
+        &a,
+        &format!("enchant {DEFENDER} minecraft:vanishing_curse 1"),
+        "Applied enchantment",
+        "commands.enchant.success.single[",
+    )
+    .await;
     b.tick_bulk(2).await;
     let am = a.mark();
     kill_d(b, &a, &d).await;
-    let items: Vec<String> = dropped(&a, &a.events_since(am)).into_iter().map(|(s, _, _)| s).collect();
+    let items: Vec<String> = dropped(&a, &a.events_since(am))
+        .into_iter()
+        .map(|(s, _, _)| s)
+        .collect();
     respawn(b, &d).await;
     let st = d.st();
-    let inv: Vec<String> = st.inventory.iter().enumerate().filter(|(_, s)| !s.is_empty()).map(|(i, s)| format!("{i}:{}", s.name())).collect();
+    let inv: Vec<String> = st
+        .inventory
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| !s.is_empty())
+        .map(|(i, s)| format!("{i}:{}", s.name()))
+        .collect();
     drop(st);
     if keep {
-        assert_eq!(items, Vec::<String>::new(), "keep_inventory: nothing dropped");
-        assert_eq!(inv, vec!["9:dirt".to_string(), "36:diamond_sword".to_string()], "keep_inventory: cursed sword kept");
+        assert_eq!(
+            items,
+            Vec::<String>::new(),
+            "keep_inventory: nothing dropped"
+        );
+        assert_eq!(
+            inv,
+            vec!["9:dirt".to_string(), "36:diamond_sword".to_string()],
+            "keep_inventory: cursed sword kept"
+        );
     } else {
         assert_eq!(items, vec!["3xdirt"], "only the uncursed stack drops");
         assert_eq!(inv, Vec::<String>::new(), "respawned inventory");

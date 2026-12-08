@@ -58,8 +58,16 @@ async fn lava_contact_deals_four() {
     let n = enter_lava(&s, &a).await;
     s.tick(4).await;
     let ev = a.events_since(m);
-    assert_eq!(damage_events(&a, &ev, a.entity()).first().cloned(), Some((n + 1, "minecraft:lava".to_string())), "{}", ctx(&ev));
-    assert_eq!(observed(&ev, n, 4).first().copied(), Some((1, 16.0, 20, 5.0)));
+    assert_eq!(
+        damage_events(&a, &ev, a.entity()).first().cloned(),
+        Some((n + 1, "minecraft:lava".to_string())),
+        "{}",
+        ctx(&ev)
+    );
+    assert_eq!(
+        observed(&ev, n, 4).first().copied(),
+        Some((1, 16.0, 20, 5.0))
+    );
 }
 /// VANILLA: lava hurts every tick but the damage cooldown (20 on a full hit,
 ///   `> 10` blocks equal damage) lets a 4.0 hit through every 10 ticks:
@@ -74,9 +82,17 @@ async fn lava_damage_every_10_ticks() {
     let n = enter_lava(&s, &a).await;
     s.tick(35).await;
     let ev = a.events_since(m);
-    let d: Vec<u64> = damage_events(&a, &ev, a.entity()).into_iter().filter(|x| x.1 == "minecraft:lava").map(|x| x.0).collect();
+    let d: Vec<u64> = damage_events(&a, &ev, a.entity())
+        .into_iter()
+        .filter(|x| x.1 == "minecraft:lava")
+        .map(|x| x.0)
+        .collect();
     assert_eq!(d, vec![n + 1, n + 11, n + 21, n + 31], "{}", ctx(&ev));
-    let last = observed(&ev, n, 35).into_iter().filter(|x| x.0 == 31).map(|x| x.1).last();
+    let last = observed(&ev, n, 35)
+        .into_iter()
+        .filter(|x| x.0 == 31)
+        .map(|x| x.1)
+        .last();
     assert_eq!(last, Some(4.0));
 }
 /// VANILLA: lava ignites (remaining fire ticks 300) and Entity.baseTick sets
@@ -91,7 +107,13 @@ async fn lava_sets_on_fire_flag() {
     let n = enter_lava(&s, &a).await;
     s.tick(5).await;
     let ev = a.events_since(m);
-    assert!(on_fire_flag(&ev, a.entity()).iter().any(|&(t, f)| f && t <= n + 5), "{}", ctx(&ev));
+    assert!(
+        on_fire_flag(&ev, a.entity())
+            .iter()
+            .any(|&(t, f)| f && t <= n + 5),
+        "{}",
+        ctx(&ev)
+    );
 }
 /// VANILLA: LivingEntity.hurtServer returns false for IS_FIRE damage while
 ///   the entity has FIRE_RESISTANCE (lava is in tags/damage_type/is_fire).
@@ -107,7 +129,11 @@ async fn fire_resistance_blocks_lava_damage() {
     let n = enter_lava(&s, &a).await;
     s.tick(40).await;
     let ev = a.events_since(m);
-    assert!(observed(&ev, n, 40).iter().all(|x| x.1 == 20.0), "{}", ctx(&ev));
+    assert!(
+        observed(&ev, n, 40).iter().all(|x| x.1 == 20.0),
+        "{}",
+        ctx(&ev)
+    );
     assert!(damage_events(&a, &ev, a.entity()).is_empty());
 }
 /// VANILLA: damage_type/lava.json exhaustion 0.1 (Player.actuallyHurt).
@@ -125,7 +151,12 @@ async fn lava_damage_adds_exhaustion() {
     let n = enter_lava(&s, &a).await;
     s.tick(3).await;
     let ev = a.events_since(m);
-    assert_eq!(observed(&ev, n, 3).first().copied(), Some((1, 16.0, 16, 0.0)), "{}", ctx(&ev));
+    assert_eq!(
+        observed(&ev, n, 3).first().copied(),
+        Some((1, 16.0, 16, 0.0)),
+        "{}",
+        ctx(&ev)
+    );
 }
 /// VANILLA: lava/on_fire are in no_knockback → no HurtAnimation.
 /// EXPECT: no HurtAnimation during 15 ticks in lava (two lava hits).
@@ -137,8 +168,16 @@ async fn lava_damage_sends_no_hurt_animation() {
     enter_lava(&s, &a).await;
     s.tick(15).await;
     let ev = a.events_since(m);
-    assert!(!damage_events(&a, &ev, a.entity()).is_empty(), "precondition: lava damage\n{}", ctx(&ev));
-    assert!(ev.of(|p| matches!(p, Cb::HurtAnimation { .. })).is_empty(), "{}", ctx(&ev));
+    assert!(
+        !damage_events(&a, &ev, a.entity()).is_empty(),
+        "precondition: lava damage\n{}",
+        ctx(&ev)
+    );
+    assert!(
+        ev.of(|p| matches!(p, Cb::HurtAnimation { .. })).is_empty(),
+        "{}",
+        ctx(&ev)
+    );
 }
 
 /// Enter lava (n), climb out to (0.5, 64, 0.5) at n+1 (path still touches
@@ -172,14 +211,29 @@ async fn burning_deals_one_every_20_ticks() {
     let n = burn_and_leave(&s, &a).await;
     s.tick(120).await;
     let ev = a.events_since(m);
-    let d: Vec<u64> = damage_events(&a, &ev, a.entity()).into_iter().filter(|x| x.1 == "minecraft:on_fire").map(|x| x.0).collect();
-    assert!(d.len() >= 4, "expected several on_fire hits in 120 ticks; got {d:?}\n{}", ctx(&ev));
-    assert!(d.windows(2).all(|w| w[1] - w[0] == 20), "on_fire hits must be 20 ticks apart: {d:?}");
+    let d: Vec<u64> = damage_events(&a, &ev, a.entity())
+        .into_iter()
+        .filter(|x| x.1 == "minecraft:on_fire")
+        .map(|x| x.0)
+        .collect();
+    assert!(
+        d.len() >= 4,
+        "expected several on_fire hits in 120 ticks; got {d:?}\n{}",
+        ctx(&ev)
+    );
+    assert!(
+        d.windows(2).all(|w| w[1] - w[0] == 20),
+        "on_fire hits must be 20 ticks apart: {d:?}"
+    );
     let hs = healths(&ev);
     for t in &d {
         let before = hs.iter().filter(|x| x.0 < *t).map(|x| x.1).last();
         let at = hs.iter().filter(|x| x.0 == *t).map(|x| x.1).last();
-        assert_eq!(at.zip(before).map(|(a, b)| b - a), Some(1.0), "health drop at on_fire tick {t} (n={n}); health {hs:?}");
+        assert_eq!(
+            at.zip(before).map(|(a, b)| b - a),
+            Some(1.0),
+            "health drop at on_fire tick {t} (n={n}); health {hs:?}"
+        );
     }
 }
 /// VANILLA: timeline from Entity.baseTick + applyEffectsFromBlocks:
@@ -203,7 +257,11 @@ async fn lava_burn_lasts_fourteen_hits_after_leaving() {
     let n = burn_and_leave(&s, &a).await;
     s.tick(320).await;
     let ev = a.events_since(m);
-    let d: Vec<u64> = damage_events(&a, &ev, a.entity()).into_iter().filter(|x| x.1 == "minecraft:on_fire").map(|x| x.0).collect();
+    let d: Vec<u64> = damage_events(&a, &ev, a.entity())
+        .into_iter()
+        .filter(|x| x.1 == "minecraft:on_fire")
+        .map(|x| x.0)
+        .collect();
     let want: Vec<u64> = (0..14).map(|i| n + 23 + 20 * i).collect();
     assert_eq!(d, want, "{}", ctx(&ev));
 }
@@ -216,7 +274,8 @@ async fn lava_burn_lasts_fourteen_hits_after_leaving() {
 async fn water_extinguishes_burning_player() {
     let (s, a) = setup().await;
     lava_pit(&s).await;
-    s.fixture_block([0, 63, 3], "water", &[("level", "0")]).await;
+    s.fixture_block([0, 63, 3], "water", &[("level", "0")])
+        .await;
     s.tick(2).await;
     enter_lava(&s, &a).await;
     step(&s, &a, [0.5, 64.0, 0.5], false).await;
@@ -227,8 +286,15 @@ async fn water_extinguishes_burning_player() {
     s.tick(60).await;
     let ev = a.events_since(m);
     let flags = on_fire_flag(&ev, a.entity());
-    assert!(flags.iter().any(|&(t, f)| !f && t <= w + 3), "flag must clear within 3 ticks: {flags:?}\n{}", ctx(&ev));
-    let burns: Vec<_> = damage_events(&a, &ev, a.entity()).into_iter().filter(|x| x.1 == "minecraft:on_fire").collect();
+    assert!(
+        flags.iter().any(|&(t, f)| !f && t <= w + 3),
+        "flag must clear within 3 ticks: {flags:?}\n{}",
+        ctx(&ev)
+    );
+    let burns: Vec<_> = damage_events(&a, &ev, a.entity())
+        .into_iter()
+        .filter(|x| x.1 == "minecraft:on_fire")
+        .collect();
     assert!(burns.is_empty(), "{burns:?}");
 }
 /// VANILLA: FireBlock (fireDamage 1.0): BaseFireBlock.entityInside → hurt
@@ -245,6 +311,14 @@ async fn fire_block_deals_one_in_fire_damage() {
     let n = s.now();
     s.tick(3).await;
     let ev = a.events_since(m);
-    assert_eq!(damage_events(&a, &ev, a.entity()).first().cloned(), Some((n + 1, "minecraft:in_fire".to_string())), "{}", ctx(&ev));
-    assert_eq!(observed(&ev, n, 3).first().copied(), Some((1, 19.0, 20, 5.0)));
+    assert_eq!(
+        damage_events(&a, &ev, a.entity()).first().cloned(),
+        Some((n + 1, "minecraft:in_fire".to_string())),
+        "{}",
+        ctx(&ev)
+    );
+    assert_eq!(
+        observed(&ev, n, 3).first().copied(),
+        Some((1, 19.0, 20, 5.0))
+    );
 }

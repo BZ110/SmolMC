@@ -43,7 +43,12 @@ use crate::vanilla_likeness::vanilla;
 /// Support blocks some fixtures need to stay valid (`canSurvive`):
 /// LadderBlock attaches to `pos.relative(facing.getOpposite())`; default
 /// facing north → support at the south neighbour.
-pub async fn place_with_support(s: &crate::vanilla_likeness::harness::Server, block: &str, props: &[(&str, &str)], pos: [i32; 3]) {
+pub async fn place_with_support(
+    s: &crate::vanilla_likeness::harness::Server,
+    block: &str,
+    props: &[(&str, &str)],
+    pos: [i32; 3],
+) {
     if block == "ladder" {
         s.fixture_block(rel(pos, SOUTH), "stone", &[]).await;
     }
@@ -53,8 +58,15 @@ pub async fn place_with_support(s: &crate::vanilla_likeness::harness::Server, bl
 
 fn check_generator(block: &str, tool: &str, n: Option<u32>) -> f32 {
     let p = reference::progress(tool, reference::facts(block), Mods::default());
-    let k = if p >= 1.0 { None } else { reference::stop_ticks(p) };
-    assert_eq!(k, n, "generator/reference disagree for {block} with {tool} (p={p}); regenerate (harness-level self-check)");
+    let k = if p >= 1.0 {
+        None
+    } else {
+        reference::stop_ticks(p)
+    };
+    assert_eq!(
+        k, n,
+        "generator/reference disagree for {block} with {tool} (p={p}); regenerate (harness-level self-check)"
+    );
     p
 }
 
@@ -63,7 +75,12 @@ pub async fn run_timed(block: &str, props: &[(&str, &str)], tool: &str, n: u32, 
     let (s, a) = setup(tool).await;
     place_with_support(&s, block, props, P).await;
     let state = vanilla::state(block, props);
-    assert_eq!(block_at(&a, P), state, "fixture precondition: client must see {}", describe(state));
+    assert_eq!(
+        block_at(&a, P),
+        state,
+        "fixture precondition: client must see {}",
+        describe(state)
+    );
     let m = a.mark();
     start(&a, P, 1);
     s.settle().await;
@@ -75,15 +92,21 @@ pub async fn run_timed(block: &str, props: &[(&str, &str)], tool: &str, n: u32, 
     let ev = a.events_since(m);
     if ticks >= n {
         assert_eq!(
-            got, 0,
+            got,
+            0,
             "vanilla: {block} with {tool}: progress/tick {p}, STOP after {ticks} ticks gives {} >= 0.7 → destroyed; client still sees {}\n{}",
-            p * (ticks + 1) as f32, describe(got), show(&ev)
+            p * (ticks + 1) as f32,
+            describe(got),
+            show(&ev)
         );
     } else {
         assert_eq!(
-            got, state,
+            got,
+            state,
             "vanilla: {block} with {tool}: progress/tick {p}, STOP after {ticks} ticks gives {} < 0.7 → not destroyed by STOP; client sees {}\n{}",
-            p * (ticks + 1) as f32, describe(got), show(&ev)
+            p * (ticks + 1) as f32,
+            describe(got),
+            show(&ev)
         );
     }
     a.assert_healthy();
@@ -100,12 +123,21 @@ pub async fn run_instant(block: &str, props: &[(&str, &str)], tool: &str) {
     s.settle().await;
     s.tick(1).await;
     let got = block_at(&a, P);
-    assert_eq!(got, 0, "vanilla: {block} with {tool} has progress {p} >= 1.0 → destroyed on START_DESTROY_BLOCK alone; client sees {}\n{}", describe(got), show(&a.events_since(m)));
+    assert_eq!(
+        got,
+        0,
+        "vanilla: {block} with {tool} has progress {p} >= 1.0 → destroyed on START_DESTROY_BLOCK alone; client sees {}\n{}",
+        describe(got),
+        show(&a.events_since(m))
+    );
     a.assert_healthy();
 }
 
 pub async fn run_never(block: &str, props: &[(&str, &str)], tool: &str) {
-    assert_eq!(reference::progress(tool, reference::facts(block), Mods::default()), 0.0);
+    assert_eq!(
+        reference::progress(tool, reference::facts(block), Mods::default()),
+        0.0
+    );
     let (s, a) = setup(tool).await;
     place_with_support(&s, block, props, P).await;
     let state = vanilla::state(block, props);
@@ -117,7 +149,13 @@ pub async fn run_never(block: &str, props: &[(&str, &str)], tool: &str) {
     s.settle().await;
     s.tick(2).await;
     let got = block_at(&a, P);
-    assert_eq!(got, state, "vanilla: destroyTime -1 → getDestroyProgress 0 → never destroyed; client sees {}\n{}", describe(got), show(&a.events_since(m)));
+    assert_eq!(
+        got,
+        state,
+        "vanilla: destroyTime -1 → getDestroyProgress 0 → never destroyed; client sees {}\n{}",
+        describe(got),
+        show(&a.events_since(m))
+    );
     a.assert_healthy();
 }
 

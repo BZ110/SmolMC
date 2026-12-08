@@ -19,13 +19,19 @@ async fn check_glazed_terracotta(block: &str) {
     s.fixture_inventory(&a, &[(36, block, 1)]).await;
     let y = a.position()[1].floor() as i32;
     // Face east (yaw = -90) -> GlazedTerracottaBlock.getStateForPlacement sets facing=west.
-    a.send_all(vec![out::move_pos_rot([0.5, f64::from(y), 0.5], -90.0, 0.0, true), out::client_tick_end()]);
+    a.send_all(vec![
+        out::move_pos_rot([0.5, f64::from(y), 0.5], -90.0, 0.0, true),
+        out::client_tick_end(),
+    ]);
     s.tick(1).await;
     use_on(&a, [2, y - 1, 0], UP, face_center(UP), 1);
     s.settle().await;
     s.tick(1).await;
     let got = describe(block_at(&a, [2, y, 0]));
-    assert!(got.starts_with(&format!("{block}[")) && got.contains("facing=west"), "{block} facing east expected facing=west, got {got}");
+    assert!(
+        got.starts_with(&format!("{block}[")) && got.contains("facing=west"),
+        "{block} facing east expected facing=west, got {got}"
+    );
     a.assert_healthy();
 }
 
@@ -48,7 +54,11 @@ async fn check_falling_block(block: &str) {
         ev.iter().any(|e| matches!(e.pkt, Cb::AddEntity { kind, .. } if kind == vanilla::entity_type("falling_block"))),
         "{block} placed over air must spawn falling_block entity"
     );
-    assert_eq!(block_at(&a, [2, y + 2, 0]), vanilla::default_state("air"), "{block} origin must vacate");
+    assert_eq!(
+        block_at(&a, [2, y + 2, 0]),
+        vanilla::default_state("air"),
+        "{block} origin must vacate"
+    );
     assert!(
         describe(block_at(&a, [2, y, 0])).starts_with(block),
         "{block} must land at [2, {y}, 0], got {}",

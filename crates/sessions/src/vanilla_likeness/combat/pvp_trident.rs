@@ -4,7 +4,10 @@
 
 use super::formulas::{lp_vec3_roundtrip, mth_cos, mth_sin, yaw_rad};
 use super::pvp_layers::{equip_enchantment, expect_slot, prepare};
-use super::pvp_support::{added, begin_exact, end_exact, entity_sounds, equip, living_flags, op_command, send_exact, settle_exact, ticks_exact};
+use super::pvp_support::{
+    added, begin_exact, end_exact, entity_sounds, equip, living_flags, op_command, send_exact,
+    settle_exact, ticks_exact,
+};
 use super::*;
 use crate::vanilla_likeness::harness::backend::Backend;
 
@@ -27,16 +30,33 @@ use crate::vanilla_likeness::harness::backend::Backend;
 async fn throw(b: &Backend, held: u64) {
     let (a, d) = prepare(b, YAW_NEG_X, &[(HOTBAR0, "trident", 1)], &[]).await;
     let target = [5.5, 64.0, 0.5];
-    b.move_player(&d, "PvpDefender", target, Some((YAW_NEG_X, 0.0))).await;
-    d.send_all(vec![out::move_pos_rot(target, YAW_NEG_X, 0.0, true), out::client_tick_end()]);
+    b.move_player(&d, "PvpDefender", target, Some((YAW_NEG_X, 0.0)))
+        .await;
+    d.send_all(vec![
+        out::move_pos_rot(target, YAW_NEG_X, 0.0, true),
+        out::client_tick_end(),
+    ]);
     b.tick_bulk(2).await;
     let am = a.mark();
     let dm = d.mark();
     begin_exact(b).await;
-    send_exact(b, &a, vec![out::use_item(0, 1, YAW_POS_X, 0.0), out::client_tick_end()]).await;
+    send_exact(
+        b,
+        &a,
+        vec![out::use_item(0, 1, YAW_POS_X, 0.0), out::client_tick_end()],
+    )
+    .await;
     ticks_exact(b, held).await;
     let using = living_flags(&d, a.entity());
-    send_exact(b, &a, vec![out::player_action(out::RELEASE_USE_ITEM, [0; 3], 0, 2), out::client_tick_end()]).await;
+    send_exact(
+        b,
+        &a,
+        vec![
+            out::player_action(out::RELEASE_USE_ITEM, [0; 3], 0, 2),
+            out::client_tick_end(),
+        ],
+    )
+    .await;
     ticks_exact(b, 1).await;
     end_exact(b).await;
     b.tick_bulk(10).await;
@@ -46,17 +66,42 @@ async fn throw(b: &Backend, held: u64) {
     let thrown = added(&ae, "trident");
     b.refresh_inventory(&a).await;
     if held < 10 {
-        assert!(thrown.is_empty(), "no throw before 10 use ticks:\n{}", quiet(&ae));
-        expect_slot(&a, HOTBAR0, "trident", 0, "early release keeps the trident without wear");
+        assert!(
+            thrown.is_empty(),
+            "no throw before 10 use ticks:\n{}",
+            quiet(&ae)
+        );
+        expect_slot(
+            &a,
+            HOTBAR0,
+            "trident",
+            0,
+            "early release keeps the trident without wear",
+        );
         assert_health(&d, 20.0, "no throw, no damage");
     } else {
         assert_eq!(thrown.len(), 1, "one thrown trident:\n{}", quiet(&ae));
         // TridentItem.releaseUsing: playSound(null, trident, ..., PLAYERS, 1, 1).
-        assert_eq!(entity_sounds(&ae, thrown[0].0, "item.trident.throw"), vec![(SRC_PLAYERS, 1.0, 1.0)], "throw sound at the trident");
-        assert!(a.st().inventory[HOTBAR0].is_empty(), "the thrown trident leaves the hand: {}", slot_show(&a, HOTBAR0));
+        assert_eq!(
+            entity_sounds(&ae, thrown[0].0, "item.trident.throw"),
+            vec![(SRC_PLAYERS, 1.0, 1.0)],
+            "throw sound at the trident"
+        );
+        assert!(
+            a.st().inventory[HOTBAR0].is_empty(),
+            "the thrown trident leaves the hand: {}",
+            slot_show(&a, HOTBAR0)
+        );
         assert_health(&d, 12.0, "thrown trident damage 8");
-        let ty = d.st().registry_index("minecraft:damage_type", "minecraft:trident").expect("trident damage type");
-        assert_eq!(damage_events(&de, d.entity()), vec![(ty, a.entity(), thrown[0].0, None)], "thrown trident damage source");
+        let ty = d
+            .st()
+            .registry_index("minecraft:damage_type", "minecraft:trident")
+            .expect("trident damage type");
+        assert_eq!(
+            damage_events(&de, d.entity()),
+            vec![(ty, a.entity(), thrown[0].0, None)],
+            "thrown trident damage source"
+        );
     }
     a.assert_healthy();
     d.assert_healthy();
@@ -75,11 +120,17 @@ async fn worn(b: &Backend, damage: i32) {
     let spec = format!("trident[damage={damage}]");
     equip(b, &a, "PvpAttacker", &[(HOTBAR0, &spec, 1)]).await;
     let am = a.mark();
-    a.send_all(vec![out::use_item(0, 1, YAW_POS_X, 0.0), out::client_tick_end()]);
+    a.send_all(vec![
+        out::use_item(0, 1, YAW_POS_X, 0.0),
+        out::client_tick_end(),
+    ]);
     b.quiet().await;
     b.tick_bulk(15).await;
     let using = living_flags(&d, a.entity()) & 1 != 0;
-    a.send_all(vec![out::player_action(out::RELEASE_USE_ITEM, [0; 3], 0, 2), out::client_tick_end()]);
+    a.send_all(vec![
+        out::player_action(out::RELEASE_USE_ITEM, [0; 3], 0, 2),
+        out::client_tick_end(),
+    ]);
     b.quiet().await;
     b.tick_bulk(3).await;
     let thrown = added(&a.events_since(am), "trident");
@@ -87,7 +138,13 @@ async fn worn(b: &Backend, damage: i32) {
     if damage >= 249 {
         assert!(!using, "a trident one use from breaking cannot be used");
         assert!(thrown.is_empty(), "no throw");
-        expect_slot(&a, HOTBAR0, "trident", damage, "near-broken trident unchanged");
+        expect_slot(
+            &a,
+            HOTBAR0,
+            "trident",
+            damage,
+            "near-broken trident unchanged",
+        );
     } else {
         assert!(using, "a trident with two uses left can be used");
         assert_eq!(thrown.len(), 1, "positive control throws");
@@ -165,16 +222,31 @@ fn push(yaw: f32, pitch: f32, level: i32) -> [f64; 3] {
 /// ignoring collisions, repeated contact damage and wrong impulse.
 /// LIMITS: facing +x with pitch 0. Stock exact ticks use the driver.
 async fn riptide(b: &Backend, case: Spin) {
-    let level = if let Spin::Impulse(level) = case { level } else { 1 };
+    let level = if let Spin::Impulse(level) = case {
+        level
+    } else {
+        1
+    };
     let (a, d) = prepare(b, YAW_NEG_X, &[(HOTBAR0, "trident", 1)], &[]).await;
     equip_enchantment(b, &a, "riptide", level).await;
     let clear = [5.5, 64.0, 0.5];
-    b.move_player(&d, "PvpDefender", clear, Some((YAW_NEG_X, 0.0))).await;
-    d.send_all(vec![out::move_pos_rot(clear, YAW_NEG_X, 0.0, true), out::client_tick_end()]);
+    b.move_player(&d, "PvpDefender", clear, Some((YAW_NEG_X, 0.0)))
+        .await;
+    d.send_all(vec![
+        out::move_pos_rot(clear, YAW_NEG_X, 0.0, true),
+        out::client_tick_end(),
+    ]);
     b.quiet().await;
     match case {
         Spin::Rain | Spin::PassengerRain => {
-            op_command(b, &a, "weather rain", "Set the weather to rain", "commands.weather.set.rain").await;
+            op_command(
+                b,
+                &a,
+                "weather rain",
+                "Set the weather to rain",
+                "commands.weather.set.rain",
+            )
+            .await;
             // ServerLevel.advanceWeatherCycle raises rainLevel by 0.01 per
             // normally running tick, and Level.isRaining needs > 0.2.
             b.tick_bulk(30).await;
@@ -194,18 +266,47 @@ async fn riptide(b: &Backend, case: Spin) {
         }
     }
     if case == Spin::PassengerRain {
-        op_command(b, &a, "summon minecraft:oak_boat 0.5 64 0.5", "Summoned new", "commands.summon.success[").await;
-        op_command(b, &a, "ride PvpAttacker mount @e[type=minecraft:oak_boat,limit=1]", "started riding", "commands.ride.mount.success[").await;
+        op_command(
+            b,
+            &a,
+            "summon minecraft:oak_boat 0.5 64 0.5",
+            "Summoned new",
+            "commands.summon.success[",
+        )
+        .await;
+        op_command(
+            b,
+            &a,
+            "ride PvpAttacker mount @e[type=minecraft:oak_boat,limit=1]",
+            "started riding",
+            "commands.ride.mount.success[",
+        )
+        .await;
         b.tick_bulk(2).await;
     }
 
-    a.send_all(vec![out::use_item(0, 1, YAW_POS_X, 0.0), out::client_tick_end()]);
+    a.send_all(vec![
+        out::use_item(0, 1, YAW_POS_X, 0.0),
+        out::client_tick_end(),
+    ]);
     b.quiet().await;
     b.tick_bulk(13).await;
-    assert_eq!(living_flags(&d, a.entity()) & 1, 1, "PRECONDITION Riptide use began (wet or raining)");
+    assert_eq!(
+        living_flags(&d, a.entity()) & 1,
+        1,
+        "PRECONDITION Riptide use began (wet or raining)"
+    );
     let release = d.mark();
     begin_exact(b).await;
-    send_exact(b, &a, vec![out::player_action(out::RELEASE_USE_ITEM, [0; 3], 0, 2), out::client_tick_end()]).await;
+    send_exact(
+        b,
+        &a,
+        vec![
+            out::player_action(out::RELEASE_USE_ITEM, [0; 3], 0, 2),
+            out::client_tick_end(),
+        ],
+    )
+    .await;
     ticks_exact(b, 1).await;
     settle_exact(b).await;
     let spinning = living_flags(&d, a.entity()) & 4 != 0;
@@ -216,14 +317,28 @@ async fn riptide(b: &Backend, case: Spin) {
 
     if case == Spin::PassengerRain {
         end_exact(b).await;
-        assert!(!spinning && !launched, "a passenger never spins:\n{}", quiet(&launch));
+        assert!(
+            !spinning && !launched,
+            "a passenger never spins:\n{}",
+            quiet(&launch)
+        );
         b.refresh_inventory(&a).await;
-        expect_slot(&a, HOTBAR0, "trident", 0, "rejected Riptide costs no durability");
+        expect_slot(
+            &a,
+            HOTBAR0,
+            "trident",
+            0,
+            "rejected Riptide costs no durability",
+        );
         a.assert_healthy();
         d.assert_healthy();
         return;
     }
-    assert!(spinning && launched, "Riptide spins and plays {sound}:\n{}", quiet(&launch));
+    assert!(
+        spinning && launched,
+        "Riptide spins and plays {sound}:\n{}",
+        quiet(&launch)
+    );
 
     match case {
         Spin::Lifetime => {
@@ -231,41 +346,101 @@ async fn riptide(b: &Backend, case: Spin) {
             // flag, and the next tick's sendChanges publishes it.
             ticks_exact(b, 19).await;
             settle_exact(b).await;
-            assert_ne!(living_flags(&d, a.entity()) & 4, 0, "still spinning when the 20th player tick has not been published");
+            assert_ne!(
+                living_flags(&d, a.entity()) & 4,
+                0,
+                "still spinning when the 20th player tick has not been published"
+            );
             ticks_exact(b, 1).await;
             settle_exact(b).await;
-            assert_eq!(living_flags(&d, a.entity()) & 4, 0, "spin flag cleared after exactly 20 player ticks");
+            assert_eq!(
+                living_flags(&d, a.entity()) & 4,
+                0,
+                "spin flag cleared after exactly 20 player ticks"
+            );
         }
         Spin::Collision { wall } => {
             if !wall {
                 let pos = tracked_pos(&d, a.entity());
-                send_exact(b, &a, vec![out::move_pos_flags(pos, false, true), out::client_tick_end()]).await;
+                send_exact(
+                    b,
+                    &a,
+                    vec![
+                        out::move_pos_flags(pos, false, true),
+                        out::client_tick_end(),
+                    ],
+                )
+                .await;
             }
             ticks_exact(b, 2).await;
             settle_exact(b).await;
-            assert_eq!(living_flags(&d, a.entity()) & 4 != 0, !wall, "only a server-side collision ends the spin (wall {wall})");
+            assert_eq!(
+                living_flags(&d, a.entity()) & 4 != 0,
+                !wall,
+                "only a server-side collision ends the spin (wall {wall})"
+            );
         }
         Spin::RepeatContact => {
             let pos = tracked_pos(&d, a.entity());
-            send_exact(b, &d, vec![out::move_pos_rot(pos, YAW_NEG_X, 0.0, false), out::client_tick_end()]).await;
+            send_exact(
+                b,
+                &d,
+                vec![
+                    out::move_pos_rot(pos, YAW_NEG_X, 0.0, false),
+                    out::client_tick_end(),
+                ],
+            )
+            .await;
             ticks_exact(b, 2).await;
             settle_exact(b).await;
-            assert_eq!(living_flags(&d, a.entity()) & 4, 0, "PRECONDITION first contact ended the spin");
+            assert_eq!(
+                living_flags(&d, a.entity()) & 4,
+                0,
+                "PRECONDITION first contact ended the spin"
+            );
             assert_health(&d, 12.0, "first contact deals 8");
             let second = d.mark();
-            send_exact(b, &d, vec![out::move_pos_rot(clear, YAW_NEG_X, 0.0, true), out::client_tick_end()]).await;
+            send_exact(
+                b,
+                &d,
+                vec![
+                    out::move_pos_rot(clear, YAW_NEG_X, 0.0, true),
+                    out::client_tick_end(),
+                ],
+            )
+            .await;
             ticks_exact(b, 2).await;
-            send_exact(b, &d, vec![out::move_pos_rot(tracked_pos(&d, a.entity()), YAW_NEG_X, 0.0, false), out::client_tick_end()]).await;
+            send_exact(
+                b,
+                &d,
+                vec![
+                    out::move_pos_rot(tracked_pos(&d, a.entity()), YAW_NEG_X, 0.0, false),
+                    out::client_tick_end(),
+                ],
+            )
+            .await;
             ticks_exact(b, 3).await;
             settle_exact(b).await;
-            assert_health(&d, 12.0, "no damage from a second overlap after the spin ended");
-            assert!(damage_events(&d.events_since(second), d.entity()).is_empty(), "no second damage event");
+            assert_health(
+                &d,
+                12.0,
+                "no damage from a second overlap after the spin ended",
+            );
+            assert!(
+                damage_events(&d.events_since(second), d.entity()).is_empty(),
+                "no second damage event"
+            );
         }
         Spin::Impulse(level) => {
             let motion = motions(&launch, a.entity());
             let p = push(YAW_POS_X, 0.0, level);
             let expected = lp_vec3_roundtrip([p[0], p[1] - 0.08 / 16.0, p[2]]);
-            assert_eq!(motion.first().copied(), Some(expected), "Riptide {level} launch motion:\n{}", quiet(&launch));
+            assert_eq!(
+                motion.first().copied(),
+                Some(expected),
+                "Riptide {level} launch motion:\n{}",
+                quiet(&launch)
+            );
         }
         Spin::Rain | Spin::PassengerRain => {}
     }
@@ -315,6 +490,9 @@ fn riptide_push_ports() {
     // the strength and no vertical part.
     for level in 1..=3 {
         let p = push(YAW_POS_X, 0.0, level);
-        assert!((p[0] - f64::from(strength(level))).abs() < 1e-6 && p[1] == 0.0 && p[2].abs() < 1e-6, "{p:?}");
+        assert!(
+            (p[0] - f64::from(strength(level))).abs() < 1e-6 && p[1] == 0.0 && p[2].abs() < 1e-6,
+            "{p:?}"
+        );
     }
 }

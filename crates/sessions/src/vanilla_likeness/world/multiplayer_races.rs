@@ -63,9 +63,7 @@ fn spawned_item_stacks(ev: &[Event]) -> Vec<(i32, String, i32)> {
             if let Some((name, count)) = ev.iter().find_map(|m| match &m.pkt {
                 Cb::EntityData { id: mid, values } if *mid == id => {
                     values.iter().find_map(|(idx, val)| match val {
-                        MetaValue::Stack(st) if *idx == 8 => {
-                            Some((st.name().to_owned(), st.count))
-                        }
+                        MetaValue::Stack(st) if *idx == 8 => Some((st.name().to_owned(), st.count)),
                         _ => None,
                     })
                 }
@@ -103,7 +101,15 @@ fn count_item_in_client_inv(c: &Client, name: &str) -> i32 {
 }
 
 fn click(c: &Client, window: i32, state: i32, slot: i16, button: i8, input: i32) {
-    c.send(out::container_click(window, state, slot, button, input, &[], None));
+    c.send(out::container_click(
+        window,
+        state,
+        slot,
+        button,
+        input,
+        &[],
+        None,
+    ));
 }
 
 async fn refresh_player_inventory(s: &Server, c: &Client) {
@@ -117,7 +123,9 @@ async fn refresh_player_inventory(s: &Server, c: &Client) {
     s.tick(1).await;
     let events = c.events_since(mark);
     assert!(
-        events.iter().any(|e| matches!(&e.pkt, Cb::ContainerContent { window: 0, .. })),
+        events
+            .iter()
+            .any(|e| matches!(&e.pkt, Cb::ContainerContent { window: 0, .. })),
         "expected authoritative inventory resync:\n{}",
         fmt_events(&events)
     );
@@ -136,19 +144,34 @@ fn describe(c: &Client, pos: [i32; 3]) -> Option<String> {
 
 fn block_sounds<'a>(events: &[Event], block: [i32; 3], names: &[&'a str]) -> Vec<(&'a str, f32)> {
     let block_center = block.map(|coordinate| coordinate * 8 + 4);
-    let sounds: Vec<_> = names.iter().map(|&name| (name, vanilla::sound(name))).collect();
-    events.iter().filter_map(|event| {
-        let Cb::Sound { sound, inline, pos, pitch, .. } = &event.pkt else {
-            return None;
-        };
-        if *pos != block_center {
-            return None;
-        }
-        let inline = inline.as_deref().and_then(|name| name.strip_prefix("minecraft:"));
-        sounds.iter().find_map(|&(name, id)| {
-            (*sound == id || inline == Some(name)).then_some((name, *pitch))
+    let sounds: Vec<_> = names
+        .iter()
+        .map(|&name| (name, vanilla::sound(name)))
+        .collect();
+    events
+        .iter()
+        .filter_map(|event| {
+            let Cb::Sound {
+                sound,
+                inline,
+                pos,
+                pitch,
+                ..
+            } = &event.pkt
+            else {
+                return None;
+            };
+            if *pos != block_center {
+                return None;
+            }
+            let inline = inline
+                .as_deref()
+                .and_then(|name| name.strip_prefix("minecraft:"));
+            sounds.iter().find_map(|&(name, id)| {
+                (*sound == id || inline == Some(name)).then_some((name, *pitch))
+            })
         })
-    }).collect()
+        .collect()
 }
 
 /// VANILLA: `ServerPlayerGameMode.handleBlockBreakAction` (`ServerPlayerGameMode.java:244-257`):
@@ -238,16 +261,24 @@ async fn concurrent_mining_one_finishes_early_clears_other_miners_crack_progress
     s.tick(5).await;
     let b_id = b.entity();
     let started = obs.events_since(mark_start);
-    assert!(started.iter().any(|e| matches!(
-        e.pkt,
-        Cb::BlockDestruction { id, pos, progress: 0..=9 } if id == b_id && pos == target
-    )), "expected a SlowMiner crack before stone breaks:\n{}", fmt_events(&started));
+    assert!(
+        started.iter().any(|e| matches!(
+            e.pkt,
+            Cb::BlockDestruction { id, pos, progress: 0..=9 } if id == b_id && pos == target
+        )),
+        "expected a SlowMiner crack before stone breaks:\n{}",
+        fmt_events(&started)
+    );
 
     let mark_after_break = obs.mark();
     a.send(out::player_action(out::STOP_DESTROY_BLOCK, target, 4, 2));
     s.settle().await;
     s.tick(3).await;
-    assert_eq!(obs.st().block(target), Some(0), "FastMiner must break stone");
+    assert_eq!(
+        obs.st().block(target),
+        Some(0),
+        "FastMiner must break stone"
+    );
 
     let ev = obs.events_since(mark_after_break);
     let cleared = ev.iter().any(|e| {
@@ -274,7 +305,11 @@ async fn concurrent_mining_one_finishes_early_clears_other_miners_crack_progress
     b.send(out::player_action(out::STOP_DESTROY_BLOCK, target, 4, 2));
     s.settle().await;
     s.tick(1).await;
-    assert_eq!(obs.st().block(target), Some(0), "late STOP uses the original start tick");
+    assert_eq!(
+        obs.st().block(target),
+        Some(0),
+        "late STOP uses the original start tick"
+    );
     a.assert_healthy();
     b.assert_healthy();
     obs.assert_healthy();
@@ -311,7 +346,14 @@ async fn breaking_chest_while_viewer_open_closes_menu_and_drops_exact_contents()
     send_move(&b, [0.5, 64.0, 2.0], true);
     s.tick(1).await;
 
-    a.send(out::use_item_on(0, [2, 63, 0], 1, [0.5, 1.0, 0.5], false, 1));
+    a.send(out::use_item_on(
+        0,
+        [2, 63, 0],
+        1,
+        [0.5, 1.0, 0.5],
+        false,
+        1,
+    ));
     s.until(&a, 8, "chest placed", |st| {
         st.block(chest_pos)
             .is_some_and(|id| vanilla::describe_state(id).starts_with("chest["))
@@ -321,7 +363,9 @@ async fn breaking_chest_while_viewer_open_closes_menu_and_drops_exact_contents()
     // A stocks chest with 7 diamonds + 5 iron_ingots then closes.
     a.send(out::use_item_on(0, chest_pos, 4, [0.0, 0.5, 0.5], false, 2));
     s.until(&a, 8, "A opened chest", |st| {
-        st.window.is_some_and(|(_, m)| m == vanilla::menu("generic_9x3")) && st.window_items.len() == 63
+        st.window
+            .is_some_and(|(_, m)| m == vanilla::menu("generic_9x3"))
+            && st.window_items.len() == 63
     })
     .await;
     let win_a = a.st().window.unwrap().0;
@@ -339,7 +383,9 @@ async fn breaking_chest_while_viewer_open_closes_menu_and_drops_exact_contents()
     // B opens the chest and keeps it open.
     b.send(out::use_item_on(0, chest_pos, 4, [0.0, 0.5, 0.5], false, 1));
     s.until(&b, 8, "B opened chest", |st| {
-        st.window.is_some_and(|(_, m)| m == vanilla::menu("generic_9x3")) && st.window_items.len() == 63
+        st.window
+            .is_some_and(|(_, m)| m == vanilla::menu("generic_9x3"))
+            && st.window_items.len() == 63
     })
     .await;
     let win_b = b.st().window.unwrap().0;
@@ -349,7 +395,12 @@ async fn breaking_chest_while_viewer_open_closes_menu_and_drops_exact_contents()
     let m_b = b.mark();
     a.send(out::set_carried_item(1));
     s.settle().await;
-    a.send(out::player_action(out::START_DESTROY_BLOCK, chest_pos, 4, 3));
+    a.send(out::player_action(
+        out::START_DESTROY_BLOCK,
+        chest_pos,
+        4,
+        3,
+    ));
     s.settle().await;
     s.tick(9).await;
     a.send(out::player_action(out::STOP_DESTROY_BLOCK, chest_pos, 4, 4));
@@ -370,9 +421,21 @@ async fn breaking_chest_while_viewer_open_closes_menu_and_drops_exact_contents()
     );
 
     let stacks = spawned_item_stacks(&a.events_since(m_a));
-    assert_eq!(count_item_in_stacks(&stacks, "chest"), 1, "drops: {stacks:?}");
-    assert_eq!(count_item_in_stacks(&stacks, "diamond"), 7, "drops: {stacks:?}");
-    assert_eq!(count_item_in_stacks(&stacks, "iron_ingot"), 5, "drops: {stacks:?}");
+    assert_eq!(
+        count_item_in_stacks(&stacks, "chest"),
+        1,
+        "drops: {stacks:?}"
+    );
+    assert_eq!(
+        count_item_in_stacks(&stacks, "diamond"),
+        7,
+        "drops: {stacks:?}"
+    );
+    assert_eq!(
+        count_item_in_stacks(&stacks, "iron_ingot"),
+        5,
+        "drops: {stacks:?}"
+    );
     a.assert_healthy();
     b.assert_healthy();
 }
@@ -393,14 +456,24 @@ async fn same_tick_chest_break_and_viewer_click_conserves_items() {
     let b = s.join("Viewer").await;
 
     let chest_pos = [2, 64, 0];
-    s.fixture_inventory(&a, &[(36, "chest", 1), (37, "diamond_axe", 1), (9, "emerald", 4)])
-        .await;
+    s.fixture_inventory(
+        &a,
+        &[(36, "chest", 1), (37, "diamond_axe", 1), (9, "emerald", 4)],
+    )
+    .await;
     s.fixture_inventory(&b, &[]).await;
     send_move(&a, [0.5, 64.0, 0.5], true);
     send_move(&b, [0.5, 64.0, 2.0], true);
     s.tick(1).await;
 
-    a.send(out::use_item_on(0, [2, 63, 0], 1, [0.5, 1.0, 0.5], false, 1));
+    a.send(out::use_item_on(
+        0,
+        [2, 63, 0],
+        1,
+        [0.5, 1.0, 0.5],
+        false,
+        1,
+    ));
     s.until(&a, 8, "chest placed", |st| {
         st.block(chest_pos)
             .is_some_and(|id| vanilla::describe_state(id).starts_with("chest["))
@@ -409,7 +482,9 @@ async fn same_tick_chest_break_and_viewer_click_conserves_items() {
 
     a.send(out::use_item_on(0, chest_pos, 4, [0.0, 0.5, 0.5], false, 2));
     s.until(&a, 8, "A opened chest", |st| {
-        st.window.is_some_and(|(_, m)| m == vanilla::menu("generic_9x3")) && st.window_items.len() == 63
+        st.window
+            .is_some_and(|(_, m)| m == vanilla::menu("generic_9x3"))
+            && st.window_items.len() == 63
     })
     .await;
     let win_a = a.st().window.unwrap().0;
@@ -424,20 +499,31 @@ async fn same_tick_chest_break_and_viewer_click_conserves_items() {
 
     b.send(out::use_item_on(0, chest_pos, 4, [0.0, 0.5, 0.5], false, 1));
     s.until(&b, 8, "B opened chest", |st| {
-        st.window.is_some_and(|(_, m)| m == vanilla::menu("generic_9x3")) && st.window_items.len() == 63
+        st.window
+            .is_some_and(|(_, m)| m == vanilla::menu("generic_9x3"))
+            && st.window_items.len() == 63
     })
     .await;
     let (win_b, win_b_state) = {
         let st = b.st();
         let stock = &st.window_items[0];
-        assert_eq!((stock.name(), stock.count), ("emerald", 4), "Viewer must see chest stock before race");
+        assert_eq!(
+            (stock.name(), stock.count),
+            ("emerald", 4),
+            "Viewer must see chest stock before race"
+        );
         (st.window.unwrap().0, st.window_state)
     };
 
     a.send(out::set_carried_item(1));
     s.settle().await;
     let m_a = a.mark();
-    a.send(out::player_action(out::START_DESTROY_BLOCK, chest_pos, 4, 3));
+    a.send(out::player_action(
+        out::START_DESTROY_BLOCK,
+        chest_pos,
+        4,
+        3,
+    ));
     s.settle().await;
     s.tick(9).await;
 
@@ -451,12 +537,20 @@ async fn same_tick_chest_break_and_viewer_click_conserves_items() {
     assert!(b.st().window.is_none(), "viewer window must close");
 
     let stacks = spawned_item_stacks(&a.events_since(m_a));
-    assert_eq!(count_item_in_stacks(&stacks, "chest"), 1, "chest drop: {stacks:?}");
+    assert_eq!(
+        count_item_in_stacks(&stacks, "chest"),
+        1,
+        "chest drop: {stacks:?}"
+    );
     refresh_player_inventory(&s, &a).await;
     refresh_player_inventory(&s, &b).await;
-    assert_eq!(count_item_in_client_inv(&a, "emerald"), 0, "Breaker already deposited the emeralds");
-    let total_emerald = count_item_in_stacks(&stacks, "emerald")
-        + count_item_in_client_inv(&b, "emerald");
+    assert_eq!(
+        count_item_in_client_inv(&a, "emerald"),
+        0,
+        "Breaker already deposited the emeralds"
+    );
+    let total_emerald =
+        count_item_in_stacks(&stacks, "emerald") + count_item_in_client_inv(&b, "emerald");
     assert_eq!(
         total_emerald, 4,
         "exact conservation of 4 emeralds required across drops+inventories (stacks={stacks:?})"
@@ -495,7 +589,14 @@ async fn breaking_furnace_while_viewer_open_closes_menu_and_drops_all_slots() {
     send_move(&b, [0.5, 64.0, 2.0], true);
     s.tick(1).await;
 
-    a.send(out::use_item_on(0, [2, 63, 0], 1, [0.5, 1.0, 0.5], false, 1));
+    a.send(out::use_item_on(
+        0,
+        [2, 63, 0],
+        1,
+        [0.5, 1.0, 0.5],
+        false,
+        1,
+    ));
     s.until(&a, 8, "furnace placed", |st| {
         st.block(furn_pos)
             .is_some_and(|id| vanilla::describe_state(id).starts_with("furnace["))
@@ -504,7 +605,9 @@ async fn breaking_furnace_while_viewer_open_closes_menu_and_drops_all_slots() {
 
     a.send(out::use_item_on(0, furn_pos, 4, [0.0, 0.5, 0.5], false, 2));
     s.until(&a, 8, "A opened furnace", |st| {
-        st.window.is_some_and(|(_, m)| m == vanilla::menu("furnace")) && st.window_items.len() == 39
+        st.window
+            .is_some_and(|(_, m)| m == vanilla::menu("furnace"))
+            && st.window_items.len() == 39
     })
     .await;
     let win_a = a.st().window.unwrap().0;
@@ -525,7 +628,9 @@ async fn breaking_furnace_while_viewer_open_closes_menu_and_drops_all_slots() {
 
     b.send(out::use_item_on(0, furn_pos, 4, [0.0, 0.5, 0.5], false, 1));
     s.until(&b, 8, "B opened furnace", |st| {
-        st.window.is_some_and(|(_, m)| m == vanilla::menu("furnace")) && st.window_items.len() == 39
+        st.window
+            .is_some_and(|(_, m)| m == vanilla::menu("furnace"))
+            && st.window_items.len() == 39
     })
     .await;
     let win_b = b.st().window.unwrap().0;
@@ -551,10 +656,26 @@ async fn breaking_furnace_while_viewer_open_closes_menu_and_drops_all_slots() {
     );
 
     let stacks = spawned_item_stacks(&a.events_since(m_a));
-    assert_eq!(count_item_in_stacks(&stacks, "furnace"), 1, "drops: {stacks:?}");
-    assert_eq!(count_item_in_stacks(&stacks, "raw_iron"), 1, "drops: {stacks:?}");
-    assert_eq!(count_item_in_stacks(&stacks, "coal"), 1, "drops: {stacks:?}");
-    assert_eq!(count_item_in_stacks(&stacks, "iron_ingot"), 1, "drops: {stacks:?}");
+    assert_eq!(
+        count_item_in_stacks(&stacks, "furnace"),
+        1,
+        "drops: {stacks:?}"
+    );
+    assert_eq!(
+        count_item_in_stacks(&stacks, "raw_iron"),
+        1,
+        "drops: {stacks:?}"
+    );
+    assert_eq!(
+        count_item_in_stacks(&stacks, "coal"),
+        1,
+        "drops: {stacks:?}"
+    );
+    assert_eq!(
+        count_item_in_stacks(&stacks, "iron_ingot"),
+        1,
+        "drops: {stacks:?}"
+    );
     a.assert_healthy();
     b.assert_healthy();
 }
@@ -583,7 +704,14 @@ async fn two_players_toggling_door_same_and_alternating_ticks_replicate_consiste
     send_move(&obs, [5.5, 64.0, 0.5], true);
     s.tick(1).await;
 
-    a.send(out::use_item_on(0, [2, 63, 0], 1, [0.5, 1.0, 0.5], false, 1));
+    a.send(out::use_item_on(
+        0,
+        [2, 63, 0],
+        1,
+        [0.5, 1.0, 0.5],
+        false,
+        1,
+    ));
     s.until(&obs, 8, "oak_door placed", |st| {
         st.block(door_lo)
             .is_some_and(|id| vanilla::describe_state(id).starts_with("oak_door["))
@@ -597,7 +725,10 @@ async fn two_players_toggling_door_same_and_alternating_ticks_replicate_consiste
     s.tick(1).await;
     for (who, c) in [("A", &a), ("B", &b), ("Observer", &obs)] {
         let d = describe(c, door_lo).unwrap();
-        assert!(d.contains("open=true"), "{who} must see door open=true: {d}");
+        assert!(
+            d.contains("open=true"),
+            "{who} must see door open=true: {d}"
+        );
     }
 
     b.send(out::use_item_on(0, door_lo, 4, [0.0, 0.5, 0.5], false, 1));
@@ -605,7 +736,10 @@ async fn two_players_toggling_door_same_and_alternating_ticks_replicate_consiste
     s.tick(1).await;
     for (who, c) in [("A", &a), ("B", &b), ("Observer", &obs)] {
         let d = describe(c, door_lo).unwrap();
-        assert!(d.contains("open=false"), "{who} must see door open=false: {d}");
+        assert!(
+            d.contains("open=false"),
+            "{who} must see door open=false: {d}"
+        );
     }
 
     // Same-tick race: A and B toggle in the same tick -> 2 toggles -> all agree on final state.
@@ -623,15 +757,28 @@ async fn two_players_toggling_door_same_and_alternating_ticks_replicate_consiste
     assert_eq!(describe(&b, door_hi).as_deref(), Some(hi_obs.as_str()));
     let lo_open = lo_obs.contains("open=true");
     let hi_open = hi_obs.contains("open=true");
-    assert_eq!(lo_open, hi_open, "lower and upper door halves must agree: lo={lo_obs}, hi={hi_obs}");
-    assert!(!lo_open, "two sequential toggles from closed must end open=false: {lo_obs}");
+    assert_eq!(
+        lo_open, hi_open,
+        "lower and upper door halves must agree: lo={lo_obs}, hi={hi_obs}"
+    );
+    assert!(
+        !lo_open,
+        "two sequential toggles from closed must end open=false: {lo_obs}"
+    );
     // DoorBlock.playSound runs on every successful use, even when the chunk
     // broadcasts only the final state of the two changes in the same tick.
     let events = obs.events_since(mark);
     let door_sounds = ["block.wooden_door.open", "block.wooden_door.close"];
     let heard: Vec<_> = block_sounds(&events, door_lo, &door_sounds)
-        .into_iter().map(|(name, _)| name).collect();
-    assert_eq!(heard, door_sounds, "observer must hear both door toggles:\n{}", fmt_events(&events));
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
+    assert_eq!(
+        heard,
+        door_sounds,
+        "observer must hear both door toggles:\n{}",
+        fmt_events(&events)
+    );
 
     a.assert_healthy();
     b.assert_healthy();
@@ -670,7 +817,10 @@ async fn two_players_toggling_lever_same_tick_converges_consistently_for_observe
     s.tick(1).await;
     for (who, c) in [("A", &a), ("B", &b), ("Observer", &obs)] {
         let d = describe(c, lever_pos).unwrap();
-        assert!(d.contains("powered=true"), "{who} must see powered=true: {d}");
+        assert!(
+            d.contains("powered=true"),
+            "{who} must see powered=true: {d}"
+        );
     }
 
     // Same-tick toggles by A and B -> two sequential toggles -> powered=true consistently.
@@ -681,7 +831,10 @@ async fn two_players_toggling_lever_same_tick_converges_consistently_for_observe
     s.tick(2).await;
 
     let obs_state = describe(&obs, lever_pos).unwrap();
-    assert!(obs_state.contains("powered=true"), "two toggles from true must end true: {obs_state}");
+    assert!(
+        obs_state.contains("powered=true"),
+        "two toggles from true must end true: {obs_state}"
+    );
     assert_eq!(describe(&a, lever_pos).as_deref(), Some(obs_state.as_str()));
     assert_eq!(describe(&b, lever_pos).as_deref(), Some(obs_state.as_str()));
     let events = obs.events_since(mark);
@@ -713,8 +866,10 @@ async fn same_tick_shield_raise_and_release_vs_melee_attack_preserves_conservati
     let a = s.join("Attacker").await;
     let b = s.join("Defender").await;
     let bid = b.entity();
-    s.until(&a, 10, "defender paired", |st| st.entities.contains_key(&bid))
-        .await;
+    s.until(&a, 10, "defender paired", |st| {
+        st.entities.contains_key(&bid)
+    })
+    .await;
 
     s.fixture_inventory(&a, &[(36, "diamond_sword", 1)]).await;
     s.fixture_inventory(&b, &[(45, "shield", 1)]).await;
@@ -727,8 +882,16 @@ async fn same_tick_shield_raise_and_release_vs_melee_attack_preserves_conservati
     a.send(out::attack(bid));
     s.settle().await;
     s.tick(2).await;
-    assert_eq!(b.st().health.map(|h| h.0), Some(13.0), "same-tick raise cannot block before 5t");
-    assert_eq!(b.st().inventory[45].damage().unwrap_or(0), 0, "no shield wear when unblocked");
+    assert_eq!(
+        b.st().health.map(|h| h.0),
+        Some(13.0),
+        "same-tick raise cannot block before 5t"
+    );
+    assert_eq!(
+        b.st().inventory[45].damage().unwrap_or(0),
+        0,
+        "no shield wear when unblocked"
+    );
 
     // 2. Deterministic tick-5 boundary: 5 ticks raised -> fully blocks -> hp=20.0, wear=8.
     b.send(out::player_action(out::RELEASE_USE_ITEM, [0, 0, 0], 0, 1));
@@ -741,8 +904,16 @@ async fn same_tick_shield_raise_and_release_vs_melee_attack_preserves_conservati
     a.send(out::attack(bid));
     s.settle().await;
     s.tick(2).await;
-    assert_eq!(b.st().health.map(|h| h.0), Some(20.0), "tick 5 shield must block frontal sword");
-    assert_eq!(b.st().inventory[45].damage().unwrap_or(0), 8, "shield wear must be floor(1+7)=8");
+    assert_eq!(
+        b.st().health.map(|h| h.0),
+        Some(20.0),
+        "tick 5 shield must block frontal sword"
+    );
+    assert_eq!(
+        b.st().inventory[45].damage().unwrap_or(0),
+        8,
+        "shield wear must be floor(1+7)=8"
+    );
 
     // 3. Same-tick release vs attack at tick 5 boundary: strict conservation invariant.
     b.send(out::player_action(out::RELEASE_USE_ITEM, [0, 0, 0], 0, 2));
@@ -797,8 +968,10 @@ async fn fatal_fall_together(s: &Server, clients: &[&Client], xz: [f64; 2]) {
         s.tick(1).await;
     }
     for c in clients {
-        s.until(c, 12, "fatal fall killed the player", |st| st.health.is_some_and(|h| h.0 <= 0.0))
-            .await;
+        s.until(c, 12, "fatal fall killed the player", |st| {
+            st.health.is_some_and(|h| h.0 <= 0.0)
+        })
+        .await;
     }
 }
 
@@ -828,8 +1001,10 @@ async fn two_players_dying_at_same_cell_and_third_collecting_conserves_all_items
     send_move(&a, [0.5, 64.0, 0.5], true);
     send_move(&b, [0.5, 64.0, 0.5], true);
     walk_to(&s, &c, [8.5, 64.0, 0.5]).await;
-    s.fixture_inventory(&a, &[(36, "diamond", 5), (37, "gold_ingot", 3)]).await;
-    s.fixture_inventory(&b, &[(36, "diamond", 4), (37, "emerald", 2)]).await;
+    s.fixture_inventory(&a, &[(36, "diamond", 5), (37, "gold_ingot", 3)])
+        .await;
+    s.fixture_inventory(&b, &[(36, "diamond", 4), (37, "emerald", 2)])
+        .await;
     s.fixture_inventory(&c, &[]).await;
     s.tick(1).await;
 
@@ -849,7 +1024,9 @@ async fn two_players_dying_at_same_cell_and_third_collecting_conserves_all_items
          but Collector observed no item AddEntity after both deaths (see CMB-10: items-keep policy)"
     );
     assert!(
-        spawned.iter().all(|p| (p[0] - 0.5).abs() < 1e-3 && (p[2] - 0.5).abs() < 1e-3),
+        spawned
+            .iter()
+            .all(|p| (p[0] - 0.5).abs() < 1e-3 && (p[2] - 0.5).abs() < 1e-3),
         "death drops must spawn at the shared death cell x = z = 0.5: {spawned:?}"
     );
 
@@ -870,7 +1047,11 @@ async fn two_players_dying_at_same_cell_and_third_collecting_conserves_all_items
     s.tick(5).await;
 
     assert_eq!(count_item_in_client_inv(&c, "diamond"), 9, "diamond total");
-    assert_eq!(count_item_in_client_inv(&c, "gold_ingot"), 3, "gold_ingot total");
+    assert_eq!(
+        count_item_in_client_inv(&c, "gold_ingot"),
+        3,
+        "gold_ingot total"
+    );
     assert_eq!(count_item_in_client_inv(&c, "emerald"), 2, "emerald total");
     let item_kind = vanilla::entity_type("item");
     let remaining_items = c
@@ -925,7 +1106,14 @@ async fn multiplayer_sleep_percentage_100_waits_for_second_sleeper_then_skips_10
 
     // A enters bed 1 alone.
     let m_a = a.mark();
-    a.send(out::use_item_on(0, [2, 64, -2], 1, [0.5, 0.5625, 0.5], false, 2));
+    a.send(out::use_item_on(
+        0,
+        [2, 64, -2],
+        1,
+        [0.5, 0.5625, 0.5],
+        false,
+        2,
+    ));
     s.settle().await;
     s.tick(110).await;
 
@@ -937,7 +1125,14 @@ async fn multiplayer_sleep_percentage_100_waits_for_second_sleeper_then_skips_10
 
     // B enters bed 2: must not skip at 50t, must skip by 105t.
     let m_b = a.mark();
-    b.send(out::use_item_on(0, [2, 64, 2], 1, [0.5, 0.5625, 0.5], false, 2));
+    b.send(out::use_item_on(
+        0,
+        [2, 64, 2],
+        1,
+        [0.5, 0.5625, 0.5],
+        false,
+        2,
+    ));
     s.settle().await;
     s.tick(50).await;
 
@@ -987,7 +1182,14 @@ async fn multiplayer_sleep_percentage_50_skips_night_with_one_of_two_sleeping() 
     s.tick(1).await;
 
     let mark = a.mark();
-    a.send(out::use_item_on(0, [2, 64, -2], 1, [0.5, 0.5625, 0.5], false, 2));
+    a.send(out::use_item_on(
+        0,
+        [2, 64, -2],
+        1,
+        [0.5, 0.5625, 0.5],
+        false,
+        2,
+    ));
     s.settle().await;
     s.tick(50).await;
     let t_mid = latest_clock_ticks(&a.events_since(mark));

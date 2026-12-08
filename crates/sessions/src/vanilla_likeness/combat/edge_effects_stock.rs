@@ -33,7 +33,11 @@ async fn give(b: &Backend, c: &Client, name: &str, kind: &str, amp: u8, ticks: i
         Backend::SmolMc(s) => s.fixture_effect(c, kind, amp, ticks).await,
         Backend::Stock(s) => {
             let amount = if ticks == 1 { 1 } else { ticks / 20 };
-            s.run(&format!("effect give {name} minecraft:{kind} {amount} {amp}"), "Applied effect").await;
+            s.run(
+                &format!("effect give {name} minecraft:{kind} {amount} {amp}"),
+                "Applied effect",
+            )
+            .await;
         }
     }
 }
@@ -50,7 +54,11 @@ async fn set_health(b: &Backend, c: &Client, name: &str, health: f32) {
             s.fixture_vitals(c, health, 17, 0.0, 0.0).await;
         }
         Backend::Stock(s) => {
-            s.run(&format!("damage {name} {} minecraft:generic", 20.0 - health), "Applied").await;
+            s.run(
+                &format!("damage {name} {} minecraft:generic", 20.0 - health),
+                "Applied",
+            )
+            .await;
         }
     }
     b.tick_bulk(30).await;
@@ -82,8 +90,17 @@ async fn fatigue_x_fist(b: &Backend) {
     give(b, &a, ATTACKER, "mining_fatigue", 9, 1200).await;
     b.tick_bulk(60).await;
     let (ae, _) = hit(b, &a, &d).await;
-    assert_health(&d, 20.0 - melee_damage(1.0, 0.0, false), "fist under Mining Fatigue X after 60+ ticks");
-    assert_eq!(attack_sounds(&ae), vec!["entity.player.attack.weak".to_string()], "{}", quiet(&ae));
+    assert_health(
+        &d,
+        20.0 - melee_damage(1.0, 0.0, false),
+        "fist under Mining Fatigue X after 60+ ticks",
+    );
+    assert_eq!(
+        attack_sounds(&ae),
+        vec!["entity.player.attack.weak".to_string()],
+        "{}",
+        quiet(&ae)
+    );
 }
 
 /// Instant Damage amp 29: `6 << 29` = -1073741824; `Player.hurtServer`
@@ -96,7 +113,10 @@ async fn instant_damage_amp_29(b: &Backend) {
     b.tick_bulk(5).await;
     let ev = d.events_since(m);
     assert_health(&d, 20.0, "Instant Damage amp 29");
-    let types: Vec<String> = damage_types(&d, &ev, d.entity()).into_iter().map(|x| x.1).collect();
+    let types: Vec<String> = damage_types(&d, &ev, d.entity())
+        .into_iter()
+        .map(|x| x.1)
+        .collect();
     assert_eq!(types, vec!["minecraft:magic".to_string()], "{}", quiet(&ev));
 }
 
@@ -135,11 +155,23 @@ async fn absorption_downgrade(b: &Backend) {
     give(b, &d, DEFENDER, "absorption", 0, 1200).await;
     give(b, &d, DEFENDER, "absorption", 1, 20).await;
     b.tick_bulk(5).await;
-    assert_eq!(d.st().self_meta.get(&META_ABSORPTION).cloned(), Some(MetaValue::Float(8.0)), "PRECONDITION: Absorption II amount");
+    assert_eq!(
+        d.st().self_meta.get(&META_ABSORPTION).cloned(),
+        Some(MetaValue::Float(8.0)),
+        "PRECONDITION: Absorption II amount"
+    );
     b.tick_bulk(40).await;
     let id = vanilla::mob_effect("absorption");
-    assert_eq!(d.st().effects.get(&id).map(|e| e.0), Some(0), "downgraded to Absorption I");
-    assert_eq!(d.st().self_meta.get(&META_ABSORPTION).cloned(), Some(MetaValue::Float(4.0)), "amount clamped to 4");
+    assert_eq!(
+        d.st().effects.get(&id).map(|e| e.0),
+        Some(0),
+        "downgraded to Absorption I"
+    );
+    assert_eq!(
+        d.st().self_meta.get(&META_ABSORPTION).cloned(),
+        Some(MetaValue::Float(4.0)),
+        "amount clamped to 4"
+    );
 }
 
 /// Wooden sword (4.0) + Weakness I (-4.0) = 0.0 → `Player.attack` skips
@@ -189,8 +221,19 @@ async fn instant_inside_window(b: &Backend) {
     give(b, &d, DEFENDER, "instant_damage", 1, 1).await;
     b.tick_bulk(10).await;
     let ev = d.events_since(m);
-    let healths: Vec<f32> = ev.iter().filter_map(|e| match e.pkt { Cb::Health { health, .. } => Some(health), _ => None }).collect();
-    assert_eq!(healths, vec![13.0, 8.0], "B's SetHealth sequence: 7.0 hit, Instant Damage I rejected, Instant Damage II deals 12 - 7:\n{}", quiet(&ev));
+    let healths: Vec<f32> = ev
+        .iter()
+        .filter_map(|e| match e.pkt {
+            Cb::Health { health, .. } => Some(health),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        healths,
+        vec![13.0, 8.0],
+        "B's SetHealth sequence: 7.0 hit, Instant Damage I rejected, Instant Damage II deals 12 - 7:\n{}",
+        quiet(&ev)
+    );
 }
 
 /// Oozing on a Wither death: 2 slimes at `(x, y + 0.5, z)` when the corpse
@@ -204,12 +247,23 @@ async fn oozing_wither_death(b: &Backend) {
     give(b, &d, DEFENDER, "wither", 0, 40).await;
     let want = vanilla::entity_type("slime");
     b.until(&a, 60, "two slimes from Oozing", |st| {
-        st.events[m..].iter().filter(|e| matches!(e.pkt, Cb::AddEntity { kind, .. } if kind == want)).count() >= 2
+        st.events[m..]
+            .iter()
+            .filter(|e| matches!(e.pkt, Cb::AddEntity { kind, .. } if kind == want))
+            .count()
+            >= 2
     })
     .await;
     b.tick_bulk(5).await;
-    let slimes: Vec<[f64; 3]> = added_of(&a.events_since(m), "slime").into_iter().map(|x| x.2).collect();
-    assert_eq!(slimes, vec![[2.5, 64.5, 0.5], [2.5, 64.5, 0.5]], "slimes seen by the attacker");
+    let slimes: Vec<[f64; 3]> = added_of(&a.events_since(m), "slime")
+        .into_iter()
+        .map(|x| x.2)
+        .collect();
+    assert_eq!(
+        slimes,
+        vec![[2.5, 64.5, 0.5], [2.5, 64.5, 0.5]],
+        "slimes seen by the attacker"
+    );
 }
 
 dual! {

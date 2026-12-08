@@ -62,7 +62,11 @@ async fn melee_vs_enchanted_chestplate(b: &Backend, enchantment: &str, level: i3
     b.tick_bulk(CHARGE).await;
     hit(b, &a, &d).await;
     let want = 20.0f32 - after_epf(after_armor(7.0, 3.0, 0.0), epf);
-    assert_health(&d, want, &format!("sword vs leather chestplate {enchantment} {level} (EPF {epf})"));
+    assert_health(
+        &d,
+        want,
+        &format!("sword vs leather chestplate {enchantment} {level} (EPF {epf})"),
+    );
     d.assert_healthy();
 }
 macro_rules! melee_rows {
@@ -98,7 +102,17 @@ melee_rows! {
 /// DETECTS: protection counted from hand-held items.
 async fn held_protection(b: &Backend) {
     let (a, d) = prepare(b, YAW_NEG_X, &[(HOTBAR0, "diamond_sword", 1)], &[]).await;
-    equip(b, &d, DEFENDER, &[(HOTBAR0, "leather_chestplate[enchantments={\"minecraft:protection\":4}]", 1)]).await;
+    equip(
+        b,
+        &d,
+        DEFENDER,
+        &[(
+            HOTBAR0,
+            "leather_chestplate[enchantments={\"minecraft:protection\":4}]",
+            1,
+        )],
+    )
+    .await;
     b.tick_bulk(CHARGE).await;
     hit(b, &a, &d).await;
     assert_health(&d, 13.0, "held Protection IV chestplate is ignored");
@@ -130,28 +144,89 @@ async fn fall_epf(b: &Backend, items: &[(usize, &str, i32)], epf: f32) {
     let (_a, d) = prepare(b, YAW_NEG_X, &[], &[]).await;
     equip(b, &d, DEFENDER, items).await;
     let ev = fall_seven(b, &d, B_POS[0], B_POS[2]).await;
-    assert_eq!(dtype_names(&d, &ev, d.entity()), vec!["minecraft:fall".to_string()], "one fall hit: {}", quiet(&ev));
-    assert_health(&d, 20.0f32 - after_epf(4.0, epf), &format!("7-block fall with EPF {epf}"));
+    assert_eq!(
+        dtype_names(&d, &ev, d.entity()),
+        vec!["minecraft:fall".to_string()],
+        "one fall hit: {}",
+        quiet(&ev)
+    );
+    assert_health(
+        &d,
+        20.0f32 - after_epf(4.0, epf),
+        &format!("7-block fall with EPF {epf}"),
+    );
     d.assert_healthy();
 }
-const FF_I: [(usize, &str, i32); 1] = [(FEET, "leather_boots[enchantments={\"minecraft:feather_falling\":1}]", 1)];
-const FF_II: [(usize, &str, i32); 1] = [(FEET, "leather_boots[enchantments={\"minecraft:feather_falling\":2}]", 1)];
-const FF_III: [(usize, &str, i32); 1] = [(FEET, "leather_boots[enchantments={\"minecraft:feather_falling\":3}]", 1)];
+const FF_I: [(usize, &str, i32); 1] = [(
+    FEET,
+    "leather_boots[enchantments={\"minecraft:feather_falling\":1}]",
+    1,
+)];
+const FF_II: [(usize, &str, i32); 1] = [(
+    FEET,
+    "leather_boots[enchantments={\"minecraft:feather_falling\":2}]",
+    1,
+)];
+const FF_III: [(usize, &str, i32); 1] = [(
+    FEET,
+    "leather_boots[enchantments={\"minecraft:feather_falling\":3}]",
+    1,
+)];
 const EPF_19: [(usize, &str, i32); 3] = [
-    (HEAD, "leather_helmet[enchantments={\"minecraft:protection\":4}]", 1),
-    (CHEST, "leather_chestplate[enchantments={\"minecraft:protection\":3}]", 1),
-    (FEET, "leather_boots[enchantments={\"minecraft:feather_falling\":4}]", 1),
+    (
+        HEAD,
+        "leather_helmet[enchantments={\"minecraft:protection\":4}]",
+        1,
+    ),
+    (
+        CHEST,
+        "leather_chestplate[enchantments={\"minecraft:protection\":3}]",
+        1,
+    ),
+    (
+        FEET,
+        "leather_boots[enchantments={\"minecraft:feather_falling\":4}]",
+        1,
+    ),
 ];
 const EPF_20: [(usize, &str, i32); 3] = [
-    (HEAD, "leather_helmet[enchantments={\"minecraft:protection\":4}]", 1),
-    (CHEST, "leather_chestplate[enchantments={\"minecraft:protection\":4}]", 1),
-    (FEET, "leather_boots[enchantments={\"minecraft:feather_falling\":4}]", 1),
+    (
+        HEAD,
+        "leather_helmet[enchantments={\"minecraft:protection\":4}]",
+        1,
+    ),
+    (
+        CHEST,
+        "leather_chestplate[enchantments={\"minecraft:protection\":4}]",
+        1,
+    ),
+    (
+        FEET,
+        "leather_boots[enchantments={\"minecraft:feather_falling\":4}]",
+        1,
+    ),
 ];
 const EPF_28: [(usize, &str, i32); 4] = [
-    (HEAD, "leather_helmet[enchantments={\"minecraft:protection\":4}]", 1),
-    (CHEST, "leather_chestplate[enchantments={\"minecraft:protection\":4}]", 1),
-    (LEGS, "leather_leggings[enchantments={\"minecraft:protection\":4}]", 1),
-    (FEET, "leather_boots[enchantments={\"minecraft:protection\":4,\"minecraft:feather_falling\":4}]", 1),
+    (
+        HEAD,
+        "leather_helmet[enchantments={\"minecraft:protection\":4}]",
+        1,
+    ),
+    (
+        CHEST,
+        "leather_chestplate[enchantments={\"minecraft:protection\":4}]",
+        1,
+    ),
+    (
+        LEGS,
+        "leather_leggings[enchantments={\"minecraft:protection\":4}]",
+        1,
+    ),
+    (
+        FEET,
+        "leather_boots[enchantments={\"minecraft:protection\":4,\"minecraft:feather_falling\":4}]",
+        1,
+    ),
 ];
 macro_rules! fall_rows {
     ($($id:ident: $items:expr, $epf:expr;)*) => {$(
@@ -196,13 +271,28 @@ async fn stock_epf_28_capped_at_20_fall() {
 /// DETECTS: Fire Protection not matching lava, EPF before armor.
 async fn fire_protection_lava(b: &Backend) {
     let (_a, d) = prepare(b, YAW_NEG_X, &[], &[]).await;
-    equip(b, &d, DEFENDER, &[(FEET, "leather_boots[enchantments={\"minecraft:fire_protection\":4}]", 1)]).await;
+    equip(
+        b,
+        &d,
+        DEFENDER,
+        &[(
+            FEET,
+            "leather_boots[enchantments={\"minecraft:fire_protection\":4}]",
+            1,
+        )],
+    )
+    .await;
     let lava = dtype(&d, "lava");
     let m = d.mark();
     super::edge_defense_tags::lava_one_tick(b, &d).await;
     let ev = d.events_since(m);
     let want = 20.0f32 - after_epf(after_armor(4.0, 1.0, 0.0), linear(2.0, 2.0, 4));
-    assert_eq!(health_after_first(&ev, d.entity(), lava), Some(want), "lava vs leather boots with Fire Protection IV: {}", quiet(&ev));
+    assert_eq!(
+        health_after_first(&ev, d.entity(), lava),
+        Some(want),
+        "lava vs leather boots with Fire Protection IV: {}",
+        quiet(&ev)
+    );
     d.assert_healthy();
 }
 #[tokio::test(start_paused = true)]
@@ -221,13 +311,21 @@ async fn stock_fire_protection_iv_reduces_lava_after_armor() {
 /// healing the attacker to full before each punch when `heal` is set
 /// (SmolMC fixture; stock `instant_health` IV). Returns, per punch, the
 /// attacker's events and the attacker health right before it.
-async fn punches(b: &Backend, a: &Client, d: &Client, n: usize, heal: bool) -> Vec<(f32, Vec<Event>)> {
+async fn punches(
+    b: &Backend,
+    a: &Client,
+    d: &Client,
+    n: usize,
+    heal: bool,
+) -> Vec<(f32, Vec<Event>)> {
     let mut out = Vec::new();
     for _ in 0..n {
         if heal {
             match b {
                 Backend::SmolMc(s) => s.fixture_vitals(a, 20.0, 17, 0.0, 0.0).await,
-                Backend::Stock(_) => give_effect(b, a, ATTACKER, "instant_health", 4, 1, true).await,
+                Backend::Stock(_) => {
+                    give_effect(b, a, ATTACKER, "instant_health", 4, 1, true).await
+                }
             }
             b.tick_bulk(2).await;
         }
@@ -259,7 +357,12 @@ async fn punches(b: &Backend, a: &Client, d: &Client, n: usize, heal: bool) -> V
 async fn thorns_vs_thorns(b: &Backend) {
     let (a, d) = prepare(b, YAW_NEG_X, &[], &[]).await;
     let thorny = |item: &'static str| -> [(usize, &'static str, i32); 4] {
-        [(HEAD, "diamond_helmet", 1), (CHEST, item, 1), (LEGS, "diamond_leggings", 1), (FEET, "diamond_boots", 1)]
+        [
+            (HEAD, "diamond_helmet", 1),
+            (CHEST, item, 1),
+            (LEGS, "diamond_leggings", 1),
+            (FEET, "diamond_boots", 1),
+        ]
     };
     let set = thorny("diamond_chestplate[enchantments={\"minecraft:thorns\":3}]");
     equip(b, &a, ATTACKER, &set).await;
@@ -272,17 +375,38 @@ async fn thorns_vs_thorns(b: &Backend) {
         for (t, cause, direct, _) in damage_events(ev, a.entity()) {
             if t == thorns {
                 procs += 1;
-                assert_eq!((cause, direct), (d.entity(), d.entity()), "thorns source is the defender");
+                assert_eq!(
+                    (cause, direct),
+                    (d.entity(), d.entity()),
+                    "thorns source is the defender"
+                );
             }
         }
     }
-    assert!(procs > 0, "PRECONDITION: Thorns III proced at least once in 20 punches");
+    assert!(
+        procs > 0,
+        "PRECONDITION: Thorns III proced at least once in 20 punches"
+    );
     let dev = d.events_since(dm);
-    assert!(!damage_events(&dev, d.entity()).iter().any(|(t, ..)| *t == thorns), "defender never takes thorns damage: {}", quiet(&dev));
+    assert!(
+        !damage_events(&dev, d.entity())
+            .iter()
+            .any(|(t, ..)| *t == thorns),
+        "defender never takes thorns damage: {}",
+        quiet(&dev)
+    );
     let dw = wear(b, &d, &[CHEST]).await[0];
     let aw = wear(b, &a, &[CHEST]).await[0];
-    assert_eq!(dw, Some(20 + 2 * procs), "defender chestplate: 1 per punch + 2 per proc ({procs} procs)");
-    assert_eq!(aw, Some(procs), "attacker chestplate: 1 per thorns hit taken, no own +2 ({procs} procs)");
+    assert_eq!(
+        dw,
+        Some(20 + 2 * procs),
+        "defender chestplate: 1 per punch + 2 per proc ({procs} procs)"
+    );
+    assert_eq!(
+        aw,
+        Some(procs),
+        "attacker chestplate: 1 per thorns hit taken, no own +2 ({procs} procs)"
+    );
     a.assert_healthy();
     d.assert_healthy();
 }
@@ -317,7 +441,11 @@ async fn thorns_held(b: &Backend) {
         &d,
         DEFENDER,
         &[
-            (HOTBAR0, "diamond_chestplate[enchantments={\"minecraft:thorns\":3}]", 1),
+            (
+                HOTBAR0,
+                "diamond_chestplate[enchantments={\"minecraft:thorns\":3}]",
+                1,
+            ),
             (HEAD, "diamond_helmet", 1),
             (LEGS, "diamond_leggings", 1),
             (FEET, "diamond_boots", 1),
@@ -328,20 +456,36 @@ async fn thorns_held(b: &Backend) {
     let thorns = dtype(&a, "thorns");
     let mut procs = 0;
     for (before, ev) in &rounds {
-        let n = damage_events(ev, a.entity()).iter().filter(|(t, ..)| *t == thorns).count();
+        let n = damage_events(ev, a.entity())
+            .iter()
+            .filter(|(t, ..)| *t == thorns)
+            .count();
         if n == 0 {
             continue;
         }
         procs += n as i32;
         let after = health_values(ev).last().copied().unwrap_or(*before);
         let lost = before - after;
-        assert!((1.0..5.0).contains(&lost), "thorns damage in [1, 5): lost {lost}");
-        let snd: Vec<Snd> = sounds(ev).into_iter().filter(|s| s.name == "enchant.thorns.hit").collect();
+        assert!(
+            (1.0..5.0).contains(&lost),
+            "thorns damage in [1, 5): lost {lost}"
+        );
+        let snd: Vec<Snd> = sounds(ev)
+            .into_iter()
+            .filter(|s| s.name == "enchant.thorns.hit")
+            .collect();
         assert_eq!(snd.len(), 1, "one thorns sound per proc: {snd:?}");
         assert_eq!(snd[0].source, SRC_PLAYERS, "thorns sound source PLAYERS");
     }
-    assert!(procs > 0, "PRECONDITION: held Thorns III proced at least once in 20 punches");
-    assert_eq!(wear(b, &d, &[HOTBAR0]).await[0], Some(2 * procs), "held thorns item: 2 per proc only ({procs} procs)");
+    assert!(
+        procs > 0,
+        "PRECONDITION: held Thorns III proced at least once in 20 punches"
+    );
+    assert_eq!(
+        wear(b, &d, &[HOTBAR0]).await[0],
+        Some(2 * procs),
+        "held thorns item: 2 per proc only ({procs} procs)"
+    );
     a.assert_healthy();
     d.assert_healthy();
 }
@@ -369,7 +513,13 @@ async fn void_ignores_protection(b: &Backend) {
     let (_a, d) = prepare(b, YAW_NEG_X, &[], &[]).await;
     let set: Vec<(usize, String, i32)> = DIAMOND_SET
         .iter()
-        .map(|(s, n, c)| (*s, format!("{n}[enchantments={{\"minecraft:protection\":4}}]"), *c))
+        .map(|(s, n, c)| {
+            (
+                *s,
+                format!("{n}[enchantments={{\"minecraft:protection\":4}}]"),
+                *c,
+            )
+        })
         .collect();
     let slots: Vec<(usize, &str, i32)> = set.iter().map(|(s, n, c)| (*s, n.as_str(), *c)).collect();
     equip(b, &d, DEFENDER, &slots).await;
@@ -382,7 +532,12 @@ async fn void_ignores_protection(b: &Backend) {
     .await;
     b.tick(1).await;
     let ev = d.events_since(m);
-    assert_eq!(health_after_first(&ev, d.entity(), oow), Some(16.0), "void damage ignores Protection IV x4: {}", quiet(&ev));
+    assert_eq!(
+        health_after_first(&ev, d.entity(), oow),
+        Some(16.0),
+        "void damage ignores Protection IV x4: {}",
+        quiet(&ev)
+    );
 }
 #[tokio::test(start_paused = true)]
 async fn protection_does_not_reduce_out_of_world() {

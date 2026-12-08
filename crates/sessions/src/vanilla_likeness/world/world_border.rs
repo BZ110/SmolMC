@@ -49,7 +49,8 @@ fn decode_init_border(raw: &[u8]) -> InitBorder {
         warning_blocks: r.varint().expect("warning_blocks"),
         warning_time: r.varint().expect("warning_time"),
     };
-    r.finish().expect("ClientboundInitializeBorderPacket trailing bytes");
+    r.finish()
+        .expect("ClientboundInitializeBorderPacket trailing bytes");
     pkt
 }
 
@@ -57,14 +58,16 @@ fn decode_border_center(raw: &[u8]) -> (f64, f64) {
     let mut r = Rd::new(raw);
     let x = r.f64().expect("center_x");
     let z = r.f64().expect("center_z");
-    r.finish().expect("ClientboundSetBorderCenterPacket trailing bytes");
+    r.finish()
+        .expect("ClientboundSetBorderCenterPacket trailing bytes");
     (x, z)
 }
 
 fn decode_border_size(raw: &[u8]) -> f64 {
     let mut r = Rd::new(raw);
     let size = r.f64().expect("size");
-    r.finish().expect("ClientboundSetBorderSizePacket trailing bytes");
+    r.finish()
+        .expect("ClientboundSetBorderSizePacket trailing bytes");
     size
 }
 
@@ -73,7 +76,8 @@ fn decode_border_lerp_size(raw: &[u8]) -> (f64, f64, i64) {
     let old_size = r.f64().expect("old_size");
     let new_size = r.f64().expect("new_size");
     let lerp_time = r.varlong().expect("lerp_time");
-    r.finish().expect("ClientboundSetBorderLerpSizePacket trailing bytes");
+    r.finish()
+        .expect("ClientboundSetBorderLerpSizePacket trailing bytes");
     (old_size, new_size, lerp_time)
 }
 
@@ -102,7 +106,10 @@ async fn walk_to_x(s: &Server, c: &Client, target_x: f64) {
 fn system_chats(ev: &[Event]) -> Vec<String> {
     ev.iter()
         .filter_map(|e| match &e.pkt {
-            Cb::SystemChat { text, overlay: false } => Some(text.plain()),
+            Cb::SystemChat {
+                text,
+                overlay: false,
+            } => Some(text.plain()),
             _ => None,
         })
         .collect()
@@ -117,7 +124,9 @@ fn damage_type_names(c: &Client, ev: &[Event], victim: i32) -> Vec<String> {
         .unwrap_or_default();
     ev.iter()
         .filter_map(|e| match e.pkt {
-            Cb::DamageEvent { id, source_type, .. } if id == victim => Some(
+            Cb::DamageEvent {
+                id, source_type, ..
+            } if id == victim => Some(
                 table
                     .get(source_type as usize)
                     .cloned()
@@ -186,12 +195,16 @@ async fn worldborder_get_reports_default_size_only_to_caller() {
 
     let op_msgs = system_chats(&op.events_since(m_op));
     assert!(
-        op_msgs.iter().any(|m| m == "commands.worldborder.get[59999968]"),
+        op_msgs
+            .iter()
+            .any(|m| m == "commands.worldborder.get[59999968]"),
         "expected commands.worldborder.get[59999968], got {op_msgs:?}"
     );
     let peer_msgs = system_chats(&peer.events_since(m_peer));
     assert!(
-        !peer_msgs.iter().any(|m| m.starts_with("commands.worldborder.get[")),
+        !peer_msgs
+            .iter()
+            .any(|m| m.starts_with("commands.worldborder.get[")),
         "/worldborder get must not broadcast to peer: {peer_msgs:?}"
     );
     op.assert_healthy();
@@ -264,11 +277,16 @@ async fn worldborder_center_and_set_immediate_broadcast_border_packets() {
     s.settle().await;
     s.tick(2).await;
 
-    for (who, ev) in [("op", op.events_since(m_op)), ("watcher", watcher.events_since(m_w))] {
+    for (who, ev) in [
+        ("op", op.events_since(m_op)),
+        ("watcher", watcher.events_since(m_w)),
+    ] {
         let centers: Vec<(f64, f64)> = ev
             .iter()
             .filter_map(|e| match e.pkt {
-                Cb::Other { id, .. } if id == cb::SET_BORDER_CENTER => Some(decode_border_center(&e.raw)),
+                Cb::Other { id, .. } if id == cb::SET_BORDER_CENTER => {
+                    Some(decode_border_center(&e.raw))
+                }
                 _ => None,
             })
             .collect();
@@ -281,7 +299,9 @@ async fn worldborder_center_and_set_immediate_broadcast_border_packets() {
         let sizes: Vec<f64> = ev
             .iter()
             .filter_map(|e| match e.pkt {
-                Cb::Other { id, .. } if id == cb::SET_BORDER_SIZE => Some(decode_border_size(&e.raw)),
+                Cb::Other { id, .. } if id == cb::SET_BORDER_SIZE => {
+                    Some(decode_border_size(&e.raw))
+                }
                 _ => None,
             })
             .collect();
@@ -323,7 +343,13 @@ async fn worldborder_set_with_time_lerps_size_over_ticks() {
     let op = s.join("BorderOp").await;
     s.grant_operator(&op).await;
 
-    s.command_feedback(&op, "worldborder set 40", "commands.worldborder.set.immediate[", 5).await;
+    s.command_feedback(
+        &op,
+        "worldborder set 40",
+        "commands.worldborder.set.immediate[",
+        5,
+    )
+    .await;
     s.tick(1).await;
 
     let mark = op.mark();
@@ -376,7 +402,10 @@ async fn worldborder_set_with_time_lerps_size_over_ticks() {
             _ => None,
         })
         .expect("late joiner InitializeBorder");
-    assert_eq!((init.old_size, init.new_size, init.lerp_time), (20.0, 20.0, 0));
+    assert_eq!(
+        (init.old_size, init.new_size, init.lerp_time),
+        (20.0, 20.0, 0)
+    );
     op.assert_healthy();
     late.assert_healthy();
 }
@@ -455,12 +484,20 @@ async fn worldborder_clamps_player_movement_at_boundary() {
     let a = s.join("Walker").await;
     let peer = s.join("Watcher").await;
     s.grant_operator(&a).await;
-    s.command_feedback(&a, "worldborder set 10", "commands.worldborder.set.immediate[", 5).await;
+    s.command_feedback(
+        &a,
+        "worldborder set 10",
+        "commands.worldborder.set.immediate[",
+        5,
+    )
+    .await;
 
     walk_to_x(&s, &a, 4.5).await;
     let walker_id = a.entity();
     s.until(&peer, 6, "peer sees Walker just inside the wall", |st| {
-        st.entities.get(&walker_id).is_some_and(|e| (e.pos[0] - 4.5).abs() < 1e-3)
+        st.entities
+            .get(&walker_id)
+            .is_some_and(|e| (e.pos[0] - 4.5).abs() < 1e-3)
     })
     .await;
 
@@ -473,13 +510,21 @@ async fn worldborder_clamps_player_movement_at_boundary() {
 
     let events = a.events_since(mark);
     assert!(
-        events.iter().any(|e| matches!(e.pkt, Cb::PlayerPosition { .. })),
+        events
+            .iter()
+            .any(|e| matches!(e.pkt, Cb::PlayerPosition { .. })),
         "server must correct a move crossing +X=5.0:\n{}",
         fmt_events(&events)
     );
-    assert!((a.position()[0] - 4.5).abs() < 1e-3, "correction must return Walker to x=4.5");
+    assert!(
+        (a.position()[0] - 4.5).abs() < 1e-3,
+        "correction must return Walker to x=4.5"
+    );
     let peer_x = peer.st().entities.get(&walker_id).map(|e| e.pos[0]);
-    assert!(peer_x.is_some_and(|x| (x - 4.5).abs() < 1e-3), "peer saw Walker at x={peer_x:?}");
+    assert!(
+        peer_x.is_some_and(|x| (x - 4.5).abs() < 1e-3),
+        "peer saw Walker at x={peer_x:?}"
+    );
     a.assert_healthy();
     peer.assert_healthy();
 }
@@ -502,19 +547,40 @@ async fn worldborder_rejects_block_break_and_placement_outside_bounds() {
     s.grant_operator(&a).await;
     s.fixture_block([3, 64, 0], "stone", &[]).await;
     s.fixture_block([2, 64, 0], "stone", &[]).await;
-    s.fixture_inventory(&a, &[(36, "diamond_pickaxe", 1), (37, "cobblestone", 5)]).await;
-    s.command_feedback(&a, "worldborder set 6", "commands.worldborder.set.immediate[", 5).await;
+    s.fixture_inventory(&a, &[(36, "diamond_pickaxe", 1), (37, "cobblestone", 5)])
+        .await;
+    s.command_feedback(
+        &a,
+        "worldborder set 6",
+        "commands.worldborder.set.immediate[",
+        5,
+    )
+    .await;
     walk_to_x(&s, &a, 1.5).await;
 
     // 1. Reject breaking [3, 64, 0] (outside: x=3 is not < maxX=3.0).
     let stone = vanilla::default_state("stone");
     let m1 = a.mark();
-    a.send(out::player_action(out::START_DESTROY_BLOCK, [3, 64, 0], 4, 1));
+    a.send(out::player_action(
+        out::START_DESTROY_BLOCK,
+        [3, 64, 0],
+        4,
+        1,
+    ));
     s.tick(6).await;
-    a.send(out::player_action(out::STOP_DESTROY_BLOCK, [3, 64, 0], 4, 2));
+    a.send(out::player_action(
+        out::STOP_DESTROY_BLOCK,
+        [3, 64, 0],
+        4,
+        2,
+    ));
     s.settle().await;
     s.tick(2).await;
-    assert_eq!(a.st().block([3, 64, 0]), Some(stone), "outside-border stone must stay intact");
+    assert_eq!(
+        a.st().block([3, 64, 0]),
+        Some(stone),
+        "outside-border stone must stay intact"
+    );
     assert!(
         a.events_since(m1)
             .iter()
@@ -525,22 +591,49 @@ async fn worldborder_rejects_block_break_and_placement_outside_bounds() {
     // 2. Reject placing cobblestone on [4, 63, 0] (outside border, [4, 64, 0] is air).
     a.send(out::set_carried_item(1));
     s.settle().await;
-    a.send(out::use_item_on(0, [4, 63, 0], 1, [0.5, 1.0, 0.5], false, 3));
+    a.send(out::use_item_on(
+        0,
+        [4, 63, 0],
+        1,
+        [0.5, 1.0, 0.5],
+        false,
+        3,
+    ));
     s.settle().await;
     s.tick(2).await;
-    assert_eq!(a.st().block([4, 64, 0]), Some(0), "outside-border placement must fail");
+    assert_eq!(
+        a.st().block([4, 64, 0]),
+        Some(0),
+        "outside-border placement must fail"
+    );
     let slot37 = a.st().inventory[37].clone();
-    assert_eq!((slot37.name(), slot37.count), ("cobblestone", 5), "stack count must stay 5");
+    assert_eq!(
+        (slot37.name(), slot37.count),
+        ("cobblestone", 5),
+        "stack count must stay 5"
+    );
 
     // 3. Inside-border [2, 64, 0] (x=2 < maxX=3.0) CAN be broken.
     a.send(out::set_carried_item(0));
     s.settle().await;
-    a.send(out::player_action(out::START_DESTROY_BLOCK, [2, 64, 0], 4, 4));
+    a.send(out::player_action(
+        out::START_DESTROY_BLOCK,
+        [2, 64, 0],
+        4,
+        4,
+    ));
     s.tick(6).await;
-    a.send(out::player_action(out::STOP_DESTROY_BLOCK, [2, 64, 0], 4, 5));
+    a.send(out::player_action(
+        out::STOP_DESTROY_BLOCK,
+        [2, 64, 0],
+        4,
+        5,
+    ));
     s.settle().await;
-    s.until(&a, 8, "inside-border stone broken", |st| st.block([2, 64, 0]) == Some(0))
-        .await;
+    s.until(&a, 8, "inside-border stone broken", |st| {
+        st.block([2, 64, 0]) == Some(0)
+    })
+    .await;
     a.assert_healthy();
 }
 
@@ -559,7 +652,13 @@ async fn outside_border_safe_zone_prevents_damage_within_buffer() {
     walk_to_x(&s, &a, 7.5).await;
 
     let mark = a.mark();
-    s.command_feedback(&a, "worldborder set 10", "commands.worldborder.set.immediate[", 5).await;
+    s.command_feedback(
+        &a,
+        "worldborder set 10",
+        "commands.worldborder.set.immediate[",
+        5,
+    )
+    .await;
     s.tick(30).await;
 
     assert_eq!(
@@ -592,10 +691,28 @@ async fn outside_border_damage_scales_with_distance_and_damage_per_block() {
     s.grant_operator(&a).await;
     walk_to_x(&s, &a, 10.5).await;
 
-    s.command_feedback(&a, "worldborder damage buffer 2.0", "commands.worldborder.damage.buffer.success[", 5).await;
-    s.command_feedback(&a, "worldborder damage amount 2.0", "commands.worldborder.damage.amount.success[", 5).await;
+    s.command_feedback(
+        &a,
+        "worldborder damage buffer 2.0",
+        "commands.worldborder.damage.buffer.success[",
+        5,
+    )
+    .await;
+    s.command_feedback(
+        &a,
+        "worldborder damage amount 2.0",
+        "commands.worldborder.damage.amount.success[",
+        5,
+    )
+    .await;
     let mark = a.mark();
-    s.command_feedback(&a, "worldborder set 10", "commands.worldborder.set.immediate[", 5).await;
+    s.command_feedback(
+        &a,
+        "worldborder set 10",
+        "commands.worldborder.set.immediate[",
+        5,
+    )
+    .await;
     s.tick(2).await;
 
     let hp = a.st().health.map(|h| h.0).expect("health");
@@ -636,9 +753,27 @@ async fn outside_border_damage_bypasses_armor_and_respects_creative_invulnerabil
     .await;
     walk_to_x(&s, &a, 10.5).await;
 
-    s.command_feedback(&a, "worldborder damage buffer 2.0", "commands.worldborder.damage.buffer.success[", 5).await;
-    s.command_feedback(&a, "worldborder damage amount 2.0", "commands.worldborder.damage.amount.success[", 5).await;
-    s.command_feedback(&a, "worldborder set 10", "commands.worldborder.set.immediate[", 5).await;
+    s.command_feedback(
+        &a,
+        "worldborder damage buffer 2.0",
+        "commands.worldborder.damage.buffer.success[",
+        5,
+    )
+    .await;
+    s.command_feedback(
+        &a,
+        "worldborder damage amount 2.0",
+        "commands.worldborder.damage.amount.success[",
+        5,
+    )
+    .await;
+    s.command_feedback(
+        &a,
+        "worldborder set 10",
+        "commands.worldborder.set.immediate[",
+        5,
+    )
+    .await;
     s.tick(2).await;
 
     let hp_armored = a.st().health.map(|h| h.0).expect("health");

@@ -141,13 +141,22 @@ impl Backend {
     }
 
     /// Moves/teleports a player to `pos` (with optional `(yaw, pitch)`).
-    pub async fn move_player(&self, c: &Client, name: &str, pos: [f64; 3], rot: Option<(f32, f32)>) {
+    pub async fn move_player(
+        &self,
+        c: &Client,
+        name: &str,
+        pos: [f64; 3],
+        rot: Option<(f32, f32)>,
+    ) {
         match self {
             Self::SmolMc(s) => {
                 if let Some((yaw, pitch)) = rot {
                     c.st().position = Some(pos);
                     c.st().rotation = (yaw, pitch);
-                    c.send_all(vec![out::move_pos_rot(pos, yaw, pitch, true), out::client_tick_end()]);
+                    c.send_all(vec![
+                        out::move_pos_rot(pos, yaw, pitch, true),
+                        out::client_tick_end(),
+                    ]);
                 } else {
                     c.st().position = Some(pos);
                     c.send_all(vec![out::move_pos(pos, true), out::client_tick_end()]);
@@ -172,7 +181,8 @@ impl Backend {
             }
             Self::Stock(s) => {
                 let mark = observer.mark();
-                s.summon(&format!("minecraft:{kind}"), pos, Some("{NoAI:1b}")).await;
+                s.summon(&format!("minecraft:{kind}"), pos, Some("{NoAI:1b}"))
+                    .await;
                 s.step(1).await;
                 observer
                     .events_since(mark)
@@ -201,13 +211,27 @@ impl Backend {
     /// (`ServerGamePacketListenerImpl.handleContainerClick`).
     pub async fn refresh_inventory(&self, c: &Client) {
         let stale = c.st().inventory_state.wrapping_add(1);
-        c.send(out::container_click(0, stale, -1, 0, out::PICKUP, &[], None));
+        c.send(out::container_click(
+            0,
+            stale,
+            -1,
+            0,
+            out::PICKUP,
+            &[],
+            None,
+        ));
         self.quiet().await;
         self.tick(1).await;
     }
 
     /// Advances tick-by-tick up to `max` ticks until `pred` holds for `c`.
-    pub async fn until(&self, c: &Client, max: u64, what: &str, pred: impl Fn(&super::ClientState) -> bool) -> u64 {
+    pub async fn until(
+        &self,
+        c: &Client,
+        max: u64,
+        what: &str,
+        pred: impl Fn(&super::ClientState) -> bool,
+    ) -> u64 {
         self.quiet().await;
         for t in 0..=max {
             if pred(&c.st()) {
@@ -217,6 +241,9 @@ impl Backend {
                 self.tick(1).await;
             }
         }
-        panic!("dual-backend condition `{what}` not reached within {max} ticks (stock={})", self.is_stock());
+        panic!(
+            "dual-backend condition `{what}` not reached within {max} ticks (stock={})",
+            self.is_stock()
+        );
     }
 }

@@ -44,7 +44,10 @@ async fn damage_event_to_victim() {
     let m = f.b.mark();
     f.a_hits(f.b.entity()).await;
     let a = f.a.entity();
-    assert_eq!(damage_events(&f.b.events_since(m), f.b.entity()), vec![(player_attack_type(&f.b), a, a, None)]);
+    assert_eq!(
+        damage_events(&f.b.events_since(m), f.b.entity()),
+        vec![(player_attack_type(&f.b), a, a, None)]
+    );
 }
 
 /// VANILLA: the same DamageEvent to players tracking the victim.
@@ -56,7 +59,10 @@ async fn damage_event_to_tracking_attacker() {
     let m = f.a.mark();
     f.a_hits(f.b.entity()).await;
     let a = f.a.entity();
-    assert_eq!(damage_events(&f.a.events_since(m), f.b.entity()), vec![(player_attack_type(&f.a), a, a, None)]);
+    assert_eq!(
+        damage_events(&f.a.events_since(m), f.b.entity()),
+        vec![(player_attack_type(&f.a), a, a, None)]
+    );
 }
 
 /// VANILLA: HurtAnimation yaw = atan2(0, -2)·57.2957763671875 − 90 (B yaw).
@@ -67,8 +73,21 @@ async fn hurt_animation_yaw_to_victim() {
     let f = duel(None, &[]).await;
     let m = f.b.mark();
     f.a_hits(f.b.entity()).await;
-    let got: Vec<_> = f.b.events_since(m).iter().filter_map(|e| match e.pkt { Cb::HurtAnimation { id, yaw } => Some((id, yaw)), _ => None }).collect();
-    assert_eq!(got, vec![(f.b.entity(), hurt_dir(A_POS[0] - B_POS[0], A_POS[2] - B_POS[2], YAW_NEG_X))]);
+    let got: Vec<_> =
+        f.b.events_since(m)
+            .iter()
+            .filter_map(|e| match e.pkt {
+                Cb::HurtAnimation { id, yaw } => Some((id, yaw)),
+                _ => None,
+            })
+            .collect();
+    assert_eq!(
+        got,
+        vec![(
+            f.b.entity(),
+            hurt_dir(A_POS[0] - B_POS[0], A_POS[2] - B_POS[2], YAW_NEG_X)
+        )]
+    );
 }
 
 /// VANILLA: `ServerPlayer.indicateDamage` uses `this.connection.send` → only
@@ -80,7 +99,11 @@ async fn hurt_animation_not_sent_to_attacker() {
     let f = duel(None, &[]).await;
     let m = f.a.mark();
     f.a_hits(f.b.entity()).await;
-    let n = f.a.events_since(m).iter().filter(|e| matches!(e.pkt, Cb::HurtAnimation { .. })).count();
+    let n =
+        f.a.events_since(m)
+            .iter()
+            .filter(|e| matches!(e.pkt, Cb::HurtAnimation { .. }))
+            .count();
     assert_eq!(n, 0, "HurtAnimation is self-only in vanilla");
 }
 
@@ -92,7 +115,11 @@ async fn victim_hurt_sound_heard_by_attacker() {
     let f = duel(None, &[]).await;
     let m = f.a.mark();
     f.a_hits(f.b.entity()).await;
-    let s: Vec<_> = sounds(&f.a.events_since(m)).into_iter().filter(|s| s.name == "entity.player.hurt").map(|s| (s.source, s.pos, s.volume, s.pitch)).collect();
+    let s: Vec<_> = sounds(&f.a.events_since(m))
+        .into_iter()
+        .filter(|s| s.name == "entity.player.hurt")
+        .map(|s| (s.source, s.pos, s.volume, s.pitch))
+        .collect();
     assert_eq!(s, vec![(SRC_PLAYERS, sound_pos(B_POS), 1.0, 1.0)]);
 }
 
@@ -112,13 +139,21 @@ async fn victim_does_not_receive_own_hurt_sound() {
     let m = f.b.mark();
     let ma = f.a.mark();
     f.a_hits(f.b.entity()).await;
-    assert!(health(&f.b) < 20.0, "precondition: the hit must land on B (health {})", health(&f.b));
+    assert!(
+        health(&f.b) < 20.0,
+        "precondition: the hit must land on B (health {})",
+        health(&f.b)
+    );
     assert!(
         has_sound(&f.a.events_since(ma), "entity.player.hurt"),
         "precondition: the hurt sound must be played (attacker A hears it); sounds at A: {:?}",
         sound_names(&f.a.events_since(ma))
     );
-    assert!(!has_sound(&f.b.events_since(m), "entity.player.hurt"), "sounds at B: {:?}", sound_names(&f.b.events_since(m)));
+    assert!(
+        !has_sound(&f.b.events_since(m), "entity.player.hurt"),
+        "sounds at B: {:?}",
+        sound_names(&f.b.events_since(m))
+    );
 }
 
 /// VANILLA: full-strength axe hit (no crit, no sweep) → PLAYER_ATTACK_STRONG
@@ -131,8 +166,16 @@ async fn strong_attack_sound_heard_by_both() {
     let (ma, mb) = (f.a.mark(), f.b.mark());
     f.a_hits(f.b.entity()).await;
     for (who, ev) in [("A", f.a.events_since(ma)), ("B", f.b.events_since(mb))] {
-        let s: Vec<_> = sounds(&ev).into_iter().filter(|s| s.name == "entity.player.attack.strong").map(|s| (s.source, s.pos, s.volume, s.pitch)).collect();
-        assert_eq!(s, vec![(SRC_PLAYERS, sound_pos(A_POS), 1.0, 1.0)], "strong attack sound at {who}");
+        let s: Vec<_> = sounds(&ev)
+            .into_iter()
+            .filter(|s| s.name == "entity.player.attack.strong")
+            .map(|s| (s.source, s.pos, s.volume, s.pitch))
+            .collect();
+        assert_eq!(
+            s,
+            vec![(SRC_PLAYERS, sound_pos(A_POS), 1.0, 1.0)],
+            "strong attack sound at {who}"
+        );
     }
 }
 
@@ -147,20 +190,45 @@ async fn attack_sounds_use_registry_references() {
     f.a_hits(f.b.entity()).await;
     let s = sounds(&f.a.events_since(m));
     assert!(!s.is_empty(), "no sounds at all");
-    let inline: Vec<_> = s.iter().filter(|s| s.inline).map(|s| s.name.clone()).collect();
-    assert!(inline.is_empty(), "inline sound holders for registered sounds: {inline:?}");
+    let inline: Vec<_> = s
+        .iter()
+        .filter(|s| s.inline)
+        .map(|s| s.name.clone())
+        .collect();
+    assert!(
+        inline.is_empty(),
+        "inline sound holders for registered sounds: {inline:?}"
+    );
 }
 
 fn indicator(ev: &[Event]) -> Vec<([f64; 3], [f32; 3], [f32; 3], i32, bool, bool)> {
     ev.iter()
         .filter_map(|e| match &e.pkt {
-            Cb::Particles { particle, long_distance, always, pos, dist, speed, count, .. } if particle.name() == "damage_indicator" => Some((*pos, *dist, *speed, *count, *long_distance, *always)),
+            Cb::Particles {
+                particle,
+                long_distance,
+                always,
+                pos,
+                dist,
+                speed,
+                count,
+                ..
+            } if particle.name() == "damage_indicator" => {
+                Some((*pos, *dist, *speed, *count, *long_distance, *always))
+            }
             _ => None,
         })
         .collect()
 }
 fn indicator_at_b(count: i32) -> ([f64; 3], [f32; 3], [f32; 3], i32, bool, bool) {
-    ([B_POS[0], B_POS[1] + f64::from(1.8f32) * 0.5, B_POS[2]], [0.1, 0.0, 0.1], [0.2, 0.2, 0.2], count, false, false)
+    (
+        [B_POS[0], B_POS[1] + f64::from(1.8f32) * 0.5, B_POS[2]],
+        [0.1, 0.0, 0.1],
+        [0.2, 0.2, 0.2],
+        count,
+        false,
+        false,
+    )
 }
 
 /// VANILLA: 9 damage (diamond axe) → count (int)(4.5) = 4 at B mid-height.
@@ -171,8 +239,16 @@ async fn damage_indicator_particles_for_nine() {
     let f = duel(Some("diamond_axe"), &[]).await;
     let (ma, mb) = (f.a.mark(), f.b.mark());
     f.a_hits(f.b.entity()).await;
-    assert_eq!(indicator(&f.a.events_since(ma)), vec![indicator_at_b(4)], "at A");
-    assert_eq!(indicator(&f.b.events_since(mb)), vec![indicator_at_b(4)], "at B");
+    assert_eq!(
+        indicator(&f.a.events_since(ma)),
+        vec![indicator_at_b(4)],
+        "at A"
+    );
+    assert_eq!(
+        indicator(&f.b.events_since(mb)),
+        vec![indicator_at_b(4)],
+        "at B"
+    );
 }
 
 /// VANILLA: `actualDamage > 2.0F` is strict: exactly 2.0 (wooden pickaxe)
@@ -195,7 +271,11 @@ async fn damage_indicator_count_truncates() {
     let f = duel(Some("wooden_shovel"), &[]).await;
     let m = f.a.mark();
     f.a_hits(f.b.entity()).await;
-    assert_eq!(indicator(&f.a.events_since(m)), vec![indicator_at_b(1)], "2.5 damage");
+    assert_eq!(
+        indicator(&f.a.events_since(m)),
+        vec![indicator_at_b(1)],
+        "2.5 damage"
+    );
 }
 
 /// VANILLA: indicator uses the health actually lost, so armour lowers it:
@@ -204,9 +284,17 @@ async fn damage_indicator_count_truncates() {
 /// DETECTS: indicator computed from pre-armour damage.
 #[tokio::test(start_paused = true)]
 async fn damage_indicator_uses_health_lost() {
-    let items = [(HEAD, "diamond_helmet", 1), (CHEST, "diamond_chestplate", 1), (LEGS, "diamond_leggings", 1), (FEET, "diamond_boots", 1)];
+    let items = [
+        (HEAD, "diamond_helmet", 1),
+        (CHEST, "diamond_chestplate", 1),
+        (LEGS, "diamond_leggings", 1),
+        (FEET, "diamond_boots", 1),
+    ];
     let f = duel(Some("diamond_sword"), &items).await;
-    assert!(after_armor(7.0, 20.0, 8.0) <= 2.0, "precondition of this test's arithmetic");
+    assert!(
+        after_armor(7.0, 20.0, 8.0) <= 2.0,
+        "precondition of this test's arithmetic"
+    );
     let m = f.a.mark();
     f.a_hits(f.b.entity()).await;
     assert_eq!(indicator(&f.a.events_since(m)), vec![], "armoured victim");
@@ -264,7 +352,11 @@ async fn attack_exhausts_attacker() {
     let f = duel(None, &[]).await;
     f.s.fixture_vitals(&f.a, 20.0, 20, 0.0, 3.95).await;
     f.a_hits(f.b.entity()).await;
-    assert_eq!(food(&f.a), 19, "attacker food after one hit at exhaustion 3.95");
+    assert_eq!(
+        food(&f.a),
+        19,
+        "attacker food after one hit at exhaustion 3.95"
+    );
 }
 
 /// VANILLA: 3.85 + 0.1 = 3.95, not > 4 → food unchanged.
@@ -275,7 +367,11 @@ async fn attack_exhaustion_is_point_one() {
     let f = duel(None, &[]).await;
     f.s.fixture_vitals(&f.a, 20.0, 20, 0.0, 3.85).await;
     f.a_hits(f.b.entity()).await;
-    assert_eq!(food(&f.a), 20, "attacker food after one hit at exhaustion 3.85");
+    assert_eq!(
+        food(&f.a),
+        20,
+        "attacker food after one hit at exhaustion 3.85"
+    );
 }
 
 /// VANILLA: victim exhaustion +0.1 (player_attack.json `exhaustion`).
@@ -286,5 +382,9 @@ async fn damage_exhausts_victim() {
     let f = duel(None, &[]).await;
     f.s.fixture_vitals(&f.b, 20.0, 20, 0.0, 3.95).await;
     f.a_hits(f.b.entity()).await;
-    assert_eq!(food(&f.b), 19, "victim food after one hit at exhaustion 3.95");
+    assert_eq!(
+        food(&f.b),
+        19,
+        "victim food after one hit at exhaustion 3.95"
+    );
 }

@@ -1,9 +1,11 @@
 //! Spear contact with exact windup and expiry ticks, moving targets, a
 //! mounted wielder and a mounted target. Awaiting independent validation.
 
-use super::formulas::{knockback, lp_vec3_roundtrip, mth_cos, mth_sin, yaw_rad, DEFAULT_KNOCKBACK};
+use super::formulas::{DEFAULT_KNOCKBACK, knockback, lp_vec3_roundtrip, mth_cos, mth_sin, yaw_rad};
 use super::pvp_layers::{expect_slot, prepare};
-use super::pvp_support::{begin_exact, end_exact, living_flags, op_command, send_exact, settle_exact, ticks_exact};
+use super::pvp_support::{
+    begin_exact, end_exact, living_flags, op_command, send_exact, settle_exact, ticks_exact,
+};
 use super::*;
 use crate::vanilla_likeness::harness::backend::Backend;
 use crate::vanilla_likeness::harness::codec::{Rd, Wr};
@@ -19,8 +21,12 @@ enum Case {
     Onrush,
     Retreat,
     PartialRetreat,
-    Dismount { fast: bool },
-    Mounted { fast: bool },
+    Dismount {
+        fast: bool,
+    },
+    Mounted {
+        fast: bool,
+    },
 }
 
 /// Per-tick steps are multiples of 1/4096 so the server stores them exactly.
@@ -72,7 +78,12 @@ fn plan(case: Case) -> Plan {
 /// xRot floats) then onGround.
 fn move_vehicle(pos: [f64; 3], yaw: f32, pitch: f32, on_ground: bool) -> Vec<u8> {
     let mut w = Wr::packet(vanilla::play_sb::MOVE_VEHICLE);
-    w.f64(pos[0]).f64(pos[1]).f64(pos[2]).f32(yaw).f32(pitch).bool(on_ground);
+    w.f64(pos[0])
+        .f64(pos[1])
+        .f64(pos[2])
+        .f32(yaw)
+        .f32(pitch)
+        .bool(on_ground);
     w.finish()
 }
 
@@ -97,7 +108,12 @@ fn passengers(events: &[Event], vehicle: i32) -> Vec<Vec<i32>> {
 fn boat_id(observer: &Client) -> i32 {
     let kind = vanilla::entity_type("oak_boat");
     let st = observer.st();
-    let ids: Vec<i32> = st.entities.iter().filter(|(_, e)| e.kind == kind).map(|(id, _)| *id).collect();
+    let ids: Vec<i32> = st
+        .entities
+        .iter()
+        .filter(|(_, e)| e.kind == kind)
+        .map(|(id, _)| *id)
+        .collect();
     assert_eq!(ids.len(), 1, "PRECONDITION exactly one tracked boat");
     ids[0]
 }
@@ -144,45 +160,126 @@ async fn contact(b: &Backend, case: Case) {
     let mark = a.mark();
     match case {
         Case::Dismount { .. } => {
-            b.set_block([4, 64, 0], "stone_slab", &[("type", "bottom"), ("waterlogged", "false")]).await;
-            op_command(b, &a, "summon minecraft:oak_boat 4.5 64.5 0.5", "Summoned new", "commands.summon.success[").await;
-            op_command(b, &a, "ride PvpDefender mount @e[type=minecraft:oak_boat,limit=1]", "started riding", "commands.ride.mount.success[").await;
+            b.set_block(
+                [4, 64, 0],
+                "stone_slab",
+                &[("type", "bottom"), ("waterlogged", "false")],
+            )
+            .await;
+            op_command(
+                b,
+                &a,
+                "summon minecraft:oak_boat 4.5 64.5 0.5",
+                "Summoned new",
+                "commands.summon.success[",
+            )
+            .await;
+            op_command(
+                b,
+                &a,
+                "ride PvpDefender mount @e[type=minecraft:oak_boat,limit=1]",
+                "started riding",
+                "commands.ride.mount.success[",
+            )
+            .await;
         }
         _ => {
-            b.move_player(&d, "PvpDefender", TARGET, Some((YAW_NEG_X, 0.0))).await;
-            d.send_all(vec![out::move_pos_rot(TARGET, YAW_NEG_X, 0.0, true), out::client_tick_end()]);
+            b.move_player(&d, "PvpDefender", TARGET, Some((YAW_NEG_X, 0.0)))
+                .await;
+            d.send_all(vec![
+                out::move_pos_rot(TARGET, YAW_NEG_X, 0.0, true),
+                out::client_tick_end(),
+            ]);
         }
     }
     if let Case::Mounted { .. } = case {
-        op_command(b, &a, "summon minecraft:oak_boat 0.5 64 0.5 {Rotation:[-90f,0f]}", "Summoned new", "commands.summon.success[").await;
-        op_command(b, &a, "ride PvpAttacker mount @e[type=minecraft:oak_boat,limit=1]", "started riding", "commands.ride.mount.success[").await;
+        op_command(
+            b,
+            &a,
+            "summon minecraft:oak_boat 0.5 64 0.5 {Rotation:[-90f,0f]}",
+            "Summoned new",
+            "commands.summon.success[",
+        )
+        .await;
+        op_command(
+            b,
+            &a,
+            "ride PvpAttacker mount @e[type=minecraft:oak_boat,limit=1]",
+            "started riding",
+            "commands.ride.mount.success[",
+        )
+        .await;
     }
     b.quiet().await;
     b.tick_bulk(4).await;
     let boat = match case {
         Case::Dismount { .. } | Case::Mounted { .. } => {
             let boat = boat_id(&a);
-            let rider = if matches!(case, Case::Mounted { .. }) { a.entity() } else { d.entity() };
-            assert_eq!(passengers(&a.events_since(mark), boat).last(), Some(&vec![rider]), "PRECONDITION seated");
+            let rider = if matches!(case, Case::Mounted { .. }) {
+                a.entity()
+            } else {
+                d.entity()
+            };
+            assert_eq!(
+                passengers(&a.events_since(mark), boat).last(),
+                Some(&vec![rider]),
+                "PRECONDITION seated"
+            );
             Some(boat)
         }
         _ => {
-            assert_eq!(a.st().entities.get(&d.entity()).expect("tracked target").pos, TARGET, "PRECONDITION target position");
+            assert_eq!(
+                a.st()
+                    .entities
+                    .get(&d.entity())
+                    .expect("tracked target")
+                    .pos,
+                TARGET,
+                "PRECONDITION target position"
+            );
             None
         }
     };
 
-    let away = if matches!(case, Case::Mounted { .. }) { YAW_POS_Z } else { YAW_NEG_X };
+    let away = if matches!(case, Case::Mounted { .. }) {
+        YAW_POS_Z
+    } else {
+        YAW_NEG_X
+    };
     begin_exact(b).await;
-    send_exact(b, &a, vec![out::use_item(0, 1, away, 0.0), out::client_tick_end()]).await;
-    ticks_exact(b, match case { Case::Windup(n) => n - 1, _ => 21 }).await;
+    send_exact(
+        b,
+        &a,
+        vec![out::use_item(0, 1, away, 0.0), out::client_tick_end()],
+    )
+    .await;
+    ticks_exact(
+        b,
+        match case {
+            Case::Windup(n) => n - 1,
+            _ => 21,
+        },
+    )
+    .await;
     settle_exact(b).await;
-    assert_eq!(living_flags(&d, a.entity()) & 1, 1, "PRECONDITION using spear");
+    assert_eq!(
+        living_flags(&d, a.entity()) & 1,
+        1,
+        "PRECONDITION using spear"
+    );
     assert_health(&d, 20.0, "no contact while facing away");
     // The ray follows the head yaw, which Player.aiStep copies from the body
     // yaw after the use tick. Turn one tick early, without known movement.
     // During that tick the head still faces away, so nothing is remembered.
-    send_exact(b, &a, vec![out::move_rot(YAW_POS_X, 0.0, boat.is_none()), out::client_tick_end()]).await;
+    send_exact(
+        b,
+        &a,
+        vec![
+            out::move_rot(YAW_POS_X, 0.0, boat.is_none()),
+            out::client_tick_end(),
+        ],
+    )
+    .await;
     ticks_exact(b, 1).await;
     settle_exact(b).await;
     assert_health(&d, 20.0, "no contact on the turning tick");
@@ -199,7 +296,12 @@ async fn contact(b: &Backend, case: Case) {
     wielder.push(out::client_tick_end());
     let mut target = vec![];
     if p.target_step != 0.0 {
-        target.push(out::move_pos_rot([TARGET[0] + p.target_step, 64.0, 0.5], YAW_NEG_X, 0.0, true));
+        target.push(out::move_pos_rot(
+            [TARGET[0] + p.target_step, 64.0, 0.5],
+            YAW_NEG_X,
+            0.0,
+            true,
+        ));
     }
     target.push(out::client_tick_end());
     send_exact(b, &a, wielder).await;
@@ -216,19 +318,45 @@ async fn contact(b: &Backend, case: Case) {
         _ => a.entity(),
     };
     let observed_x = d.st().entities.get(&moved).expect("tracked wielder").pos[0];
-    assert!((observed_x - attacker_to[0]).abs() <= 1.0 / 4096.0, "PRECONDITION server accepted wielder movement, got {observed_x}");
+    assert!(
+        (observed_x - attacker_to[0]).abs() <= 1.0 / 4096.0,
+        "PRECONDITION server accepted wielder movement, got {observed_x}"
+    );
 
     let damage = p.damage.unwrap_or(0.0);
     assert_health(&d, 20.0 - damage, "kinetic damage");
-    let ty = d.st().registry_index("minecraft:damage_type", "minecraft:spear").expect("spear damage type");
-    let expected = if p.damage.is_some() { vec![(ty, a.entity(), a.entity(), None)] } else { vec![] };
+    let ty = d
+        .st()
+        .registry_index("minecraft:damage_type", "minecraft:spear")
+        .expect("spear damage type");
+    let expected = if p.damage.is_some() {
+        vec![(ty, a.entity(), a.entity(), None)]
+    } else {
+        vec![]
+    };
     let incoming = d.events_since(dm);
     let outgoing = a.events_since(am);
-    assert_eq!(damage_events(&incoming, d.entity()), expected, "victim damage events:\n{}", quiet(&incoming));
-    assert_eq!(damage_events(&outgoing, d.entity()), expected, "wielder damage events");
+    assert_eq!(
+        damage_events(&incoming, d.entity()),
+        expected,
+        "victim damage events:\n{}",
+        quiet(&incoming)
+    );
+    assert_eq!(
+        damage_events(&outgoing, d.entity()),
+        expected,
+        "wielder damage events"
+    );
     let affected = p.damage.is_some() || p.knockback || p.dismount;
-    let feedback = entity_events(&incoming, a.entity()).iter().filter(|&&e| e == 2).count();
-    assert_eq!(feedback, usize::from(affected), "contact feedback event on the wielder");
+    let feedback = entity_events(&incoming, a.entity())
+        .iter()
+        .filter(|&&e| e == 2)
+        .count();
+    assert_eq!(
+        feedback,
+        usize::from(affected),
+        "contact feedback event on the wielder"
+    );
 
     let own = motions(&incoming, d.entity());
     match case {
@@ -236,19 +364,44 @@ async fn contact(b: &Backend, case: Case) {
         _ if p.damage.is_some() && p.knockback => {
             let r = yaw_rad(YAW_POS_X);
             let resting = [0.0, -0.08 * f64::from(0.98f32), 0.0];
-            let want = knockback(resting, DEFAULT_KNOCKBACK, f64::from(mth_sin(r)), -f64::from(mth_cos(r)), 0.0, true);
-            assert_eq!(own.first().copied(), Some(lp_vec3_roundtrip(want)), "victim receives the extra knockback first");
+            let want = knockback(
+                resting,
+                DEFAULT_KNOCKBACK,
+                f64::from(mth_sin(r)),
+                -f64::from(mth_cos(r)),
+                0.0,
+                true,
+            );
+            assert_eq!(
+                own.first().copied(),
+                Some(lp_vec3_roundtrip(want)),
+                "victim receives the extra knockback first"
+            );
         }
-        _ if p.damage.is_none() => assert_eq!(own, Vec::<[f64; 3]>::new(), "no motion is sent to an unhurt victim"),
+        _ if p.damage.is_none() => assert_eq!(
+            own,
+            Vec::<[f64; 3]>::new(),
+            "no motion is sent to an unhurt victim"
+        ),
         _ => {}
     }
     if let (Case::Dismount { .. }, Some(boat)) = (case, boat) {
         let after = passengers(&outgoing, boat);
-        assert_eq!(after.last() == Some(&vec![]), p.dismount, "dismount at 14 b/s: {after:?}");
+        assert_eq!(
+            after.last() == Some(&vec![]),
+            p.dismount,
+            "dismount at 14 b/s: {after:?}"
+        );
     }
 
     b.refresh_inventory(&a).await;
-    expect_slot(&a, HOTBAR0, WOOD_SPEAR, i32::from(affected), "kinetic contact durability");
+    expect_slot(
+        &a,
+        HOTBAR0,
+        WOOD_SPEAR,
+        i32::from(affected),
+        "kinetic contact durability",
+    );
     a.assert_healthy();
     d.assert_healthy();
 }
@@ -266,9 +419,18 @@ fn plans_follow_wooden_spear_conditions() {
     assert_eq!(outcome(Case::Onrush), (Some(4.0), false, false));
     assert_eq!(outcome(Case::Retreat), (None, true, false));
     assert_eq!(outcome(Case::PartialRetreat), (Some(4.0), true, false));
-    assert_eq!(outcome(Case::Dismount { fast: true }), (Some(10.0), true, true));
-    assert_eq!(outcome(Case::Dismount { fast: false }), (Some(10.0), true, false));
-    assert_eq!(outcome(Case::Mounted { fast: true }), (Some(5.0), true, false));
+    assert_eq!(
+        outcome(Case::Dismount { fast: true }),
+        (Some(10.0), true, true)
+    );
+    assert_eq!(
+        outcome(Case::Dismount { fast: false }),
+        (Some(10.0), true, false)
+    );
+    assert_eq!(
+        outcome(Case::Mounted { fast: true }),
+        (Some(5.0), true, false)
+    );
     assert_eq!(outcome(Case::Mounted { fast: false }), (None, false, false));
 }
 

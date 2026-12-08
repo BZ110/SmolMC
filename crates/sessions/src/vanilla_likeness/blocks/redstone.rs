@@ -82,7 +82,12 @@ async fn redstone_wire_attenuates_power_15_to_0_across_16_blocks() {
     assert_prop(&a, lever_pos, "lever", "powered=true");
     for z in 1..=16 {
         let expected_power = (16 - z).max(0);
-        assert_prop(&a, [2, y, z], "redstone_wire", &format!("power={expected_power}"));
+        assert_prop(
+            &a,
+            [2, y, z],
+            "redstone_wire",
+            &format!("power={expected_power}"),
+        );
     }
 
     use_on(&a, lever_pos, UP, face_center(UP), 2);
@@ -123,7 +128,8 @@ async fn lever_toggles_with_sound_and_strongly_powers_attached_block() {
         &[("face", "wall"), ("facing", "west"), ("powered", "false")],
     )
     .await;
-    s.fixture_block(far_wire, "redstone_wire", &[("power", "0")]).await;
+    s.fixture_block(far_wire, "redstone_wire", &[("power", "0")])
+        .await;
     s.tick(1).await;
     let o = join_observer(&s, "Listener", [0.5, f64::from(y), 3.5]).await;
 
@@ -134,7 +140,10 @@ async fn lever_toggles_with_sound_and_strongly_powers_attached_block() {
     s.tick(1).await;
     assert_prop(&a, lever_pos, "lever", "powered=true");
     assert_prop(&a, far_wire, "redstone_wire", "power=15");
-    for (who, ev) in [("observer", o.events_since(om1)), ("actor", a.events_since(mark1))] {
+    for (who, ev) in [
+        ("observer", o.events_since(om1)),
+        ("actor", a.events_since(mark1)),
+    ] {
         assert!(
             sounds(&ev).iter().any(|(_, name, src, _, vol, pitch)| {
                 *src == SOURCE_BLOCKS
@@ -154,7 +163,10 @@ async fn lever_toggles_with_sound_and_strongly_powers_attached_block() {
     s.tick(1).await;
     assert_prop(&a, lever_pos, "lever", "powered=false");
     assert_prop(&a, far_wire, "redstone_wire", "power=0");
-    for (who, ev) in [("observer", o.events_since(om2)), ("actor", a.events_since(mark2))] {
+    for (who, ev) in [
+        ("observer", o.events_since(om2)),
+        ("actor", a.events_since(mark2)),
+    ] {
         assert!(
             sounds(&ev).iter().any(|(_, name, src, _, vol, pitch)| {
                 *src == SOURCE_BLOCKS
@@ -211,7 +223,10 @@ async fn stone_button_pulses_for_exactly_20_ticks() {
     // the presser. Released by the scheduled tick: `except = null`, so all hear.
     let oev = o.events_since(omark);
     assert!(
-        sounds(&oev).iter().any(|(_, n, src, _, _, _)| *src == SOURCE_BLOCKS && n == "minecraft:block.stone_button.click_on"),
+        sounds(&oev)
+            .iter()
+            .any(|(_, n, src, _, _, _)| *src == SOURCE_BLOCKS
+                && n == "minecraft:block.stone_button.click_on"),
         "observer missing stone_button.click_on:\n{}",
         show(&oev)
     );
@@ -221,12 +236,16 @@ async fn stone_button_pulses_for_exactly_20_ticks() {
         show(&ev)
     );
     assert!(
-        sounds(&oev).iter().any(|(_, n, src, _, _, _)| *src == SOURCE_BLOCKS && n == "minecraft:block.stone_button.click_off"),
+        sounds(&oev)
+            .iter()
+            .any(|(_, n, src, _, _, _)| *src == SOURCE_BLOCKS
+                && n == "minecraft:block.stone_button.click_off"),
         "observer missing stone_button.click_off:\n{}",
         show(&oev)
     );
     assert!(
-        snds.iter().any(|(_, n, src, _, _, _)| *src == SOURCE_BLOCKS && n == "minecraft:block.stone_button.click_off"),
+        snds.iter().any(|(_, n, src, _, _, _)| *src == SOURCE_BLOCKS
+            && n == "minecraft:block.stone_button.click_off"),
         "missing stone_button.click_off:\n{}",
         show(&ev)
     );
@@ -270,7 +289,10 @@ async fn oak_button_pulses_for_exactly_30_ticks() {
     // the presser. Released by the scheduled tick: `except = null`, so all hear.
     let oev = o.events_since(omark);
     assert!(
-        sounds(&oev).iter().any(|(_, n, src, _, _, _)| *src == SOURCE_BLOCKS && n == "minecraft:block.wooden_button.click_on"),
+        sounds(&oev)
+            .iter()
+            .any(|(_, n, src, _, _, _)| *src == SOURCE_BLOCKS
+                && n == "minecraft:block.wooden_button.click_on"),
         "observer missing wooden_button.click_on:\n{}",
         show(&oev)
     );
@@ -280,12 +302,16 @@ async fn oak_button_pulses_for_exactly_30_ticks() {
         show(&ev)
     );
     assert!(
-        sounds(&oev).iter().any(|(_, n, src, _, _, _)| *src == SOURCE_BLOCKS && n == "minecraft:block.wooden_button.click_off"),
+        sounds(&oev)
+            .iter()
+            .any(|(_, n, src, _, _, _)| *src == SOURCE_BLOCKS
+                && n == "minecraft:block.wooden_button.click_off"),
         "observer missing wooden_button.click_off:\n{}",
         show(&oev)
     );
     assert!(
-        snds.iter().any(|(_, n, src, _, _, _)| *src == SOURCE_BLOCKS && n == "minecraft:block.wooden_button.click_off"),
+        snds.iter().any(|(_, n, src, _, _, _)| *src == SOURCE_BLOCKS
+            && n == "minecraft:block.wooden_button.click_off"),
         "missing wooden_button.click_off:\n{}",
         show(&ev)
     );
@@ -316,8 +342,10 @@ async fn stone_pressure_plate_activates_for_player_and_releases_after_20_ticks()
     let wire = [3, y, 0];
     s.fixture_block([2, y - 1, 0], "stone", &[]).await;
     s.fixture_block([3, y - 1, 0], "stone", &[]).await;
-    s.fixture_block(plate, "stone_pressure_plate", &[("powered", "false")]).await;
-    s.fixture_block(wire, "redstone_wire", &[("power", "0")]).await;
+    s.fixture_block(plate, "stone_pressure_plate", &[("powered", "false")])
+        .await;
+    s.fixture_block(wire, "redstone_wire", &[("power", "0")])
+        .await;
     s.tick(1).await;
 
     let mark = a.mark();
@@ -330,11 +358,26 @@ async fn stone_pressure_plate_activates_for_player_and_releases_after_20_ticks()
     send_step(&a, [0.5, f64::from(y), 0.5], true);
     let off = vanilla::state("stone_pressure_plate", &[("powered", "false")]);
     let on = vanilla::state("stone_pressure_plate", &[("powered", "true")]);
-    s.until(&a, 25, "stone_pressure_plate release", |st| st.block(plate) == Some(off)).await;
+    s.until(&a, 25, "stone_pressure_plate release", |st| {
+        st.block(plate) == Some(off)
+    })
+    .await;
     let changes = state_ticks(&a.events_since(mark), plate);
-    let t_on = changes.iter().find(|(_, s)| *s == on).map(|c| c.0).expect("powered=true update");
-    let t_off = changes.iter().find(|(t, s)| *t >= t_on && *s == off).map(|c| c.0).expect("powered=false update");
-    assert_eq!(t_off - t_on, 19, "release must arrive 19 ticks after the press update: {changes:?}");
+    let t_on = changes
+        .iter()
+        .find(|(_, s)| *s == on)
+        .map(|c| c.0)
+        .expect("powered=true update");
+    let t_off = changes
+        .iter()
+        .find(|(t, s)| *t >= t_on && *s == off)
+        .map(|c| c.0)
+        .expect("powered=false update");
+    assert_eq!(
+        t_off - t_on,
+        19,
+        "release must arrive 19 ticks after the press update: {changes:?}"
+    );
     assert_prop(&a, wire, "redstone_wire", "power=0");
     a.assert_healthy();
 }
@@ -352,8 +395,10 @@ async fn oak_pressure_plate_activates_for_item_while_stone_plate_ignores_item() 
     let stone_plate = [2, y, 2];
     s.fixture_block([2, y - 1, 0], "stone", &[]).await;
     s.fixture_block([2, y - 1, 2], "stone", &[]).await;
-    s.fixture_block(oak_plate, "oak_pressure_plate", &[("powered", "false")]).await;
-    s.fixture_block(stone_plate, "stone_pressure_plate", &[("powered", "false")]).await;
+    s.fixture_block(oak_plate, "oak_pressure_plate", &[("powered", "false")])
+        .await;
+    s.fixture_block(stone_plate, "stone_pressure_plate", &[("powered", "false")])
+        .await;
     s.fixture_inventory(&a, &[(36, "stone", 2)]).await;
 
     // Drop 1 item straight down onto oak_pressure_plate and step away.
@@ -401,7 +446,8 @@ async fn redstone_torch_inverts_with_exact_2_tick_delay() {
         &[("face", "wall"), ("facing", "west"), ("powered", "false")],
     )
     .await;
-    s.fixture_block(torch, "redstone_torch", &[("lit", "true")]).await;
+    s.fixture_block(torch, "redstone_torch", &[("lit", "true")])
+        .await;
     s.tick(1).await;
 
     // Power support block -> torch turns OFF after 2 ticks.
@@ -444,7 +490,8 @@ async fn redstone_torch_burns_out_after_8_toggles_in_60_ticks_and_restarts() {
         &[("face", "wall"), ("facing", "west"), ("powered", "false")],
     )
     .await;
-    s.fixture_block(torch, "redstone_torch", &[("lit", "true")]).await;
+    s.fixture_block(torch, "redstone_torch", &[("lit", "true")])
+        .await;
     s.tick(1).await;
 
     let mark = a.mark();
@@ -468,7 +515,9 @@ async fn redstone_torch_burns_out_after_8_toggles_in_60_ticks_and_restarts() {
     assert_prop(&a, torch, "redstone_torch", "lit=false");
     let ev = a.events_since(mark);
     assert!(
-        level_events(&ev, 1502).iter().any(|(_, pos, _)| *pos == torch),
+        level_events(&ev, 1502)
+            .iter()
+            .any(|(_, pos, _)| *pos == torch),
         "expected burnout LevelEvent 1502 at {torch:?}:\n{}",
         show(&ev)
     );
@@ -503,10 +552,16 @@ async fn repeater_cycles_delays_2_4_6_8_ticks_on_right_click() {
     s.fixture_block(
         rep,
         "repeater",
-        &[("facing", "west"), ("delay", "1"), ("locked", "false"), ("powered", "false")],
+        &[
+            ("facing", "west"),
+            ("delay", "1"),
+            ("locked", "false"),
+            ("powered", "false"),
+        ],
     )
     .await;
-    s.fixture_block(out_wire, "redstone_wire", &[("power", "0")]).await;
+    s.fixture_block(out_wire, "redstone_wire", &[("power", "0")])
+        .await;
     s.tick(1).await;
 
     let mut seq = 1;
@@ -564,14 +619,24 @@ async fn repeater_side_locks_when_powered_by_perpendicular_repeater() {
     s.fixture_block(
         target_rep,
         "repeater",
-        &[("facing", "west"), ("delay", "1"), ("locked", "false"), ("powered", "false")],
+        &[
+            ("facing", "west"),
+            ("delay", "1"),
+            ("locked", "false"),
+            ("powered", "false"),
+        ],
     )
     .await;
     // side_rep at [2, y, -1] with facing=north outputs SOUTH into target_rep [2, y, 0].
     s.fixture_block(
         side_rep,
         "repeater",
-        &[("facing", "north"), ("delay", "1"), ("locked", "false"), ("powered", "false")],
+        &[
+            ("facing", "north"),
+            ("delay", "1"),
+            ("locked", "false"),
+            ("powered", "false"),
+        ],
     )
     .await;
     s.fixture_block(
@@ -641,27 +706,67 @@ async fn comparator_compare_vs_subtract_modes() {
     let (s, a, y) = setup_controlled("hand").await;
     let yf = f64::from(y);
     for pos in [
-        [-4, y - 1, 0], [-3, y - 1, 0], [-2, y - 1, 0], [-1, y - 1, 0], [0, y - 1, 0], [1, y - 1, 0],
-        [2, y - 1, 0], [3, y - 1, 0],
+        [-4, y - 1, 0],
+        [-3, y - 1, 0],
+        [-2, y - 1, 0],
+        [-1, y - 1, 0],
+        [0, y - 1, 0],
+        [1, y - 1, 0],
+        [2, y - 1, 0],
+        [3, y - 1, 0],
     ] {
         s.fixture_block(pos, "stone", &[]).await;
     }
     s.fixture_block([-5, y - 1, 0], "stone", &[]).await;
-    s.fixture_block([-5, y, 0], "lever", &[("face", "floor"), ("facing", "north"), ("powered", "false")]).await;
+    s.fixture_block(
+        [-5, y, 0],
+        "lever",
+        &[("face", "floor"), ("facing", "north"), ("powered", "false")],
+    )
+    .await;
     for x in -4..=1 {
-        s.fixture_block([x, y, 0], "redstone_wire", &[("east", "side"), ("west", "side"), ("power", "0")]).await;
+        s.fixture_block(
+            [x, y, 0],
+            "redstone_wire",
+            &[("east", "side"), ("west", "side"), ("power", "0")],
+        )
+        .await;
     }
     for z in -11..=-1 {
         s.fixture_block([2, y - 1, z], "stone", &[]).await;
     }
-    s.fixture_block([2, y, -11], "lever", &[("face", "floor"), ("facing", "north"), ("powered", "false")]).await;
+    s.fixture_block(
+        [2, y, -11],
+        "lever",
+        &[("face", "floor"), ("facing", "north"), ("powered", "false")],
+    )
+    .await;
     for z in -10..=-1 {
-        s.fixture_block([2, y, z], "redstone_wire", &[("north", "side"), ("south", "side"), ("power", "0")]).await;
+        s.fixture_block(
+            [2, y, z],
+            "redstone_wire",
+            &[("north", "side"), ("south", "side"), ("power", "0")],
+        )
+        .await;
     }
     let comp = [2, y, 0];
     let out_wire = [3, y, 0];
-    s.fixture_block(comp, "comparator", &[("facing", "west"), ("mode", "compare"), ("powered", "false")]).await;
-    s.fixture_block(out_wire, "redstone_wire", &[("west", "side"), ("power", "0")]).await;
+    s.fixture_block(
+        comp,
+        "comparator",
+        &[
+            ("facing", "west"),
+            ("mode", "compare"),
+            ("powered", "false"),
+        ],
+    )
+    .await;
+    s.fixture_block(
+        out_wire,
+        "redstone_wire",
+        &[("west", "side"), ("power", "0")],
+    )
+    .await;
     s.tick(1).await;
     let o = join_observer(&s, "Listener", [0.5, yf, 3.5]).await;
 
@@ -676,7 +781,13 @@ async fn comparator_compare_vs_subtract_modes() {
     assert_prop(&a, out_wire, "redstone_wire", "power=10");
 
     // Walk to the side lever along x = 1.5 (no wire or diode there).
-    for p in [[1.5, yf, 0.5], [1.5, yf, -2.5], [1.5, yf, -5.5], [1.5, yf, -8.5], [1.5, yf, -9.5]] {
+    for p in [
+        [1.5, yf, 0.5],
+        [1.5, yf, -2.5],
+        [1.5, yf, -5.5],
+        [1.5, yf, -8.5],
+        [1.5, yf, -9.5],
+    ] {
         send_step(&a, p, true);
         s.tick(1).await;
     }
@@ -688,7 +799,12 @@ async fn comparator_compare_vs_subtract_modes() {
     assert_prop(&a, comp, "comparator", "powered=true");
     assert_prop(&a, out_wire, "redstone_wire", "power=10");
 
-    for p in [[1.5, yf, -6.5], [1.5, yf, -3.5], [1.5, yf, -0.5], [1.5, yf, 0.5]] {
+    for p in [
+        [1.5, yf, -6.5],
+        [1.5, yf, -3.5],
+        [1.5, yf, -0.5],
+        [1.5, yf, 0.5],
+    ] {
         send_step(&a, p, true);
         s.tick(1).await;
     }
@@ -702,10 +818,12 @@ async fn comparator_compare_vs_subtract_modes() {
     assert_prop(&a, out_wire, "redstone_wire", "power=4");
     let oev = o.events_since(omark);
     assert!(
-        sounds(&oev).iter().any(|(_, n, src, _, vol, pitch)| *src == SOURCE_BLOCKS
-            && n == "minecraft:block.comparator.click"
-            && (*vol - 0.3).abs() < 1e-4
-            && (*pitch - 0.55).abs() < 1e-4),
+        sounds(&oev)
+            .iter()
+            .any(|(_, n, src, _, vol, pitch)| *src == SOURCE_BLOCKS
+                && n == "minecraft:block.comparator.click"
+                && (*vol - 0.3).abs() < 1e-4
+                && (*pitch - 0.55).abs() < 1e-4),
         "observer expected comparator.click (volume 0.3, pitch 0.55):\n{}",
         show(&oev)
     );
@@ -718,7 +836,12 @@ async fn comparator_compare_vs_subtract_modes() {
     // Back to compare, then a strong side signal: 15 > 10 -> output 0.
     use_on(&a, comp, UP, face_center(UP), 4);
     s.settle().await;
-    s.fixture_block([2, y, -2], "lever", &[("face", "floor"), ("facing", "north"), ("powered", "true")]).await;
+    s.fixture_block(
+        [2, y, -2],
+        "lever",
+        &[("face", "floor"), ("facing", "north"), ("powered", "true")],
+    )
+    .await;
     // Toggle the new lever off and on so its neighbours are updated by a
     // real interaction rather than by the fixture edit.
     use_on(&a, [2, y, -2], UP, face_center(UP), 5);
@@ -752,7 +875,8 @@ async fn redstone_lamp_lights_immediately_and_turns_off_after_4_ticks() {
         &[("face", "floor"), ("facing", "north"), ("powered", "false")],
     )
     .await;
-    s.fixture_block(lamp, "redstone_lamp", &[("lit", "false")]).await;
+    s.fixture_block(lamp, "redstone_lamp", &[("lit", "false")])
+        .await;
     s.tick(1).await;
 
     use_on(&a, lever, UP, face_center(UP), 1);
@@ -789,8 +913,12 @@ async fn piston_and_sticky_piston_extend_and_retract() {
         &[("face", "floor"), ("facing", "north"), ("powered", "false")],
     )
     .await;
-    s.fixture_block(reg_piston, "piston", &[("facing", "east"), ("extended", "false")])
-        .await;
+    s.fixture_block(
+        reg_piston,
+        "piston",
+        &[("facing", "east"), ("extended", "false")],
+    )
+    .await;
     s.fixture_block([3, y, 0], "stone", &[]).await;
 
     // Sticky piston at [2, y, 2] facing east; lever at [1, y, 2].
@@ -835,7 +963,10 @@ async fn piston_and_sticky_piston_extend_and_retract() {
 
     let ev_ext = a.events_since(mark_ext);
     assert!(
-        sounds(&ev_ext).iter().any(|(_, n, src, _, _, _)| *src == SOURCE_BLOCKS && n == "minecraft:block.piston.extend"),
+        sounds(&ev_ext)
+            .iter()
+            .any(|(_, n, src, _, _, _)| *src == SOURCE_BLOCKS
+                && n == "minecraft:block.piston.extend"),
         "expected block.piston.extend:\n{}",
         show(&ev_ext)
     );
@@ -857,7 +988,10 @@ async fn piston_and_sticky_piston_extend_and_retract() {
 
     let ev_ret = a.events_since(mark_ret);
     assert!(
-        sounds(&ev_ret).iter().any(|(_, n, src, _, _, _)| *src == SOURCE_BLOCKS && n == "minecraft:block.piston.contract"),
+        sounds(&ev_ret)
+            .iter()
+            .any(|(_, n, src, _, _, _)| *src == SOURCE_BLOCKS
+                && n == "minecraft:block.piston.contract"),
         "expected block.piston.contract:\n{}",
         show(&ev_ret)
     );
@@ -883,8 +1017,12 @@ async fn piston_enforces_12_block_push_limit_and_immovable_obsidian_bedrock() {
         &[("face", "floor"), ("facing", "north"), ("powered", "false")],
     )
     .await;
-    s.fixture_block(piston12, "piston", &[("facing", "east"), ("extended", "false")])
-        .await;
+    s.fixture_block(
+        piston12,
+        "piston",
+        &[("facing", "east"), ("extended", "false")],
+    )
+    .await;
     for x in 3..=14 {
         s.fixture_block([x, y, 0], "stone", &[]).await;
     }
@@ -899,8 +1037,12 @@ async fn piston_enforces_12_block_push_limit_and_immovable_obsidian_bedrock() {
         &[("face", "floor"), ("facing", "north"), ("powered", "false")],
     )
     .await;
-    s.fixture_block(piston13, "piston", &[("facing", "east"), ("extended", "false")])
-        .await;
+    s.fixture_block(
+        piston13,
+        "piston",
+        &[("facing", "east"), ("extended", "false")],
+    )
+    .await;
     for x in 3..=15 {
         s.fixture_block([x, y, 2], "stone", &[]).await;
     }
@@ -915,8 +1057,12 @@ async fn piston_enforces_12_block_push_limit_and_immovable_obsidian_bedrock() {
         &[("face", "floor"), ("facing", "north"), ("powered", "false")],
     )
     .await;
-    s.fixture_block(piston_obs, "piston", &[("facing", "east"), ("extended", "false")])
-        .await;
+    s.fixture_block(
+        piston_obs,
+        "piston",
+        &[("facing", "east"), ("extended", "false")],
+    )
+    .await;
     s.fixture_block([3, y, 4], "obsidian", &[]).await;
 
     let lever_bed = [1, y, 6];
@@ -928,8 +1074,12 @@ async fn piston_enforces_12_block_push_limit_and_immovable_obsidian_bedrock() {
         &[("face", "floor"), ("facing", "north"), ("powered", "false")],
     )
     .await;
-    s.fixture_block(piston_bed, "piston", &[("facing", "east"), ("extended", "false")])
-        .await;
+    s.fixture_block(
+        piston_bed,
+        "piston",
+        &[("facing", "east"), ("extended", "false")],
+    )
+    .await;
     s.fixture_block([3, y, 6], "bedrock", &[]).await;
     s.tick(1).await;
 
@@ -1001,7 +1151,10 @@ async fn iron_door_opens_only_by_redstone_and_ignores_hand_click() {
     assert_prop(&a, upper, "iron_door", "open=true");
     let ev1 = a.events_since(mark1);
     assert!(
-        sounds(&ev1).iter().any(|(_, n, src, _, _, _)| *src == SOURCE_BLOCKS && n == "minecraft:block.iron_door.open"),
+        sounds(&ev1)
+            .iter()
+            .any(|(_, n, src, _, _, _)| *src == SOURCE_BLOCKS
+                && n == "minecraft:block.iron_door.open"),
         "expected block.iron_door.open:\n{}",
         show(&ev1)
     );
@@ -1015,7 +1168,10 @@ async fn iron_door_opens_only_by_redstone_and_ignores_hand_click() {
     assert_prop(&a, upper, "iron_door", "open=false");
     let ev2 = a.events_since(mark2);
     assert!(
-        sounds(&ev2).iter().any(|(_, n, src, _, _, _)| *src == SOURCE_BLOCKS && n == "minecraft:block.iron_door.close"),
+        sounds(&ev2)
+            .iter()
+            .any(|(_, n, src, _, _, _)| *src == SOURCE_BLOCKS
+                && n == "minecraft:block.iron_door.close"),
         "expected block.iron_door.close:\n{}",
         show(&ev2)
     );
@@ -1072,7 +1228,9 @@ async fn redstone_signal_primes_tnt_to_explode_at_80_ticks() {
 
     s.tick(78).await;
     assert!(
-        !a.events_since(mark).iter().any(|e| matches!(e.pkt, Cb::Explode { .. })),
+        !a.events_since(mark)
+            .iter()
+            .any(|e| matches!(e.pkt, Cb::Explode { .. })),
         "exploded before tick 80"
     );
     s.tick(1).await;

@@ -31,13 +31,31 @@ use crate::vanilla_likeness::harness::backend::Backend;
 const NEAR: [f64; 3] = [2.5, 64.0, 1.5];
 
 async fn trio(b: &Backend, a_items: &[(usize, &str, i32)], c_pos: [f64; 3]) -> Arena {
-    arena(b, p(A_POS, YAW_POS_X, a_items), p(B_POS, YAW_NEG_X, &[]), Some(p(c_pos, YAW_NEG_X, &[]))).await
+    arena(
+        b,
+        p(A_POS, YAW_POS_X, a_items),
+        p(B_POS, YAW_NEG_X, &[]),
+        Some(p(c_pos, YAW_NEG_X, &[])),
+    )
+    .await
 }
 fn expect_sweep(f: &Arena, ev: &[Event], swept: bool, d_damage: f32, what: &str) {
     assert_health(&f.d, 20.0 - d_damage, &format!("{what}: target"));
-    assert_health(f.c(), if swept { 19.0 } else { 20.0 }, &format!("{what}: bystander"));
-    let want = if swept { "entity.player.attack.sweep" } else { "entity.player.attack.strong" };
-    assert_eq!(attack_sounds(ev), vec![want.to_string()], "{what}: attack sound");
+    assert_health(
+        f.c(),
+        if swept { 19.0 } else { 20.0 },
+        &format!("{what}: bystander"),
+    );
+    let want = if swept {
+        "entity.player.attack.sweep"
+    } else {
+        "entity.player.attack.strong"
+    };
+    assert_eq!(
+        attack_sounds(ev),
+        vec![want.to_string()],
+        "{what}: attack sound"
+    );
     f.a.assert_healthy();
 }
 
@@ -61,13 +79,32 @@ async fn moved(b: &Backend, dx: f64, dz: f64, effect: Option<&str>, swept: bool)
     };
     let to = [A_POS[0] + dx, A_POS[1], A_POS[2] + dz];
     let (got, lim) = (known_sq(A_POS, to), sweep_limit_sq(&mult));
-    assert_eq!(got < lim, swept, "ROW SELF-CHECK: movement² {got} vs limit {lim}");
+    assert_eq!(
+        got < lim,
+        swept,
+        "ROW SELF-CHECK: movement² {got} vs limit {lim}"
+    );
     if let Some(e) = effect {
         super::pvp_layers::effect(b, &f.a, NA, e, 0).await;
     }
     let m = f.a.mark();
-    exact(b, vec![S::Send(&f.a, mv(&f.a, to, YAW_POS_X, true)), S::Ticks(1), S::Send(&f.a, atk(f.d.entity())), S::Ticks(2)]).await;
-    expect_sweep(&f, &f.a.events_since(m), swept, 7.0, &format!("move ({dx}, {dz}) with {effect:?}"));
+    exact(
+        b,
+        vec![
+            S::Send(&f.a, mv(&f.a, to, YAW_POS_X, true)),
+            S::Ticks(1),
+            S::Send(&f.a, atk(f.d.entity())),
+            S::Ticks(2),
+        ],
+    )
+    .await;
+    expect_sweep(
+        &f,
+        &f.a.events_since(m),
+        swept,
+        7.0,
+        &format!("move ({dx}, {dz}) with {effect:?}"),
+    );
 }
 
 /// VANILLA: `horizontalDistanceSqr` ignores y. A rises 0.5 (not on ground),
@@ -78,8 +115,21 @@ async fn moved(b: &Backend, dx: f64, dz: f64, effect: Option<&str>, swept: bool)
 async fn vertical_only(b: &Backend) {
     let f = trio(b, &[(HOTBAR0, "diamond_sword", 1)], NEAR).await;
     let m = f.a.mark();
-    let land = vec![out::move_pos_rot(A_POS, YAW_POS_X, 0.0, true), out::attack(f.d.entity()), out::client_tick_end()];
-    exact(b, vec![S::Send(&f.a, mv(&f.a, [0.5, 64.5, 0.5], YAW_POS_X, false)), S::Ticks(1), S::Send(&f.a, land), S::Ticks(2)]).await;
+    let land = vec![
+        out::move_pos_rot(A_POS, YAW_POS_X, 0.0, true),
+        out::attack(f.d.entity()),
+        out::client_tick_end(),
+    ];
+    exact(
+        b,
+        vec![
+            S::Send(&f.a, mv(&f.a, [0.5, 64.5, 0.5], YAW_POS_X, false)),
+            S::Ticks(1),
+            S::Send(&f.a, land),
+            S::Ticks(2),
+        ],
+    )
+    .await;
     expect_sweep(&f, &f.a.events_since(m), true, 7.0, "landing straight down");
 }
 
@@ -98,8 +148,27 @@ async fn tick_end_clears(b: &Backend, clear: bool) {
     }
     hit.push(out::attack(f.d.entity()));
     hit.push(out::client_tick_end());
-    exact(b, vec![S::Send(&f.a, mv(&f.a, [0.8, 64.0, 0.5], YAW_POS_X, true)), S::Ticks(1), S::Send(&f.a, hit), S::Ticks(2)]).await;
-    expect_sweep(&f, &f.a.events_since(m), clear, 7.0, if clear { "movement cleared by a tick end" } else { "movement still known" });
+    exact(
+        b,
+        vec![
+            S::Send(&f.a, mv(&f.a, [0.8, 64.0, 0.5], YAW_POS_X, true)),
+            S::Ticks(1),
+            S::Send(&f.a, hit),
+            S::Ticks(2),
+        ],
+    )
+    .await;
+    expect_sweep(
+        &f,
+        &f.a.events_since(m),
+        clear,
+        7.0,
+        if clear {
+            "movement cleared by a tick end"
+        } else {
+            "movement still known"
+        },
+    );
 }
 
 /// VANILLA: inflate(1.0, **0.25**, 1.0): D's box y [64, 65.8] grows to
@@ -113,7 +182,12 @@ async fn vertical_box(b: &Backend, slab: bool) {
     let f = trio(b, &[(HOTBAR0, "diamond_sword", 1)], [3.5, 64.0, 2.5]).await;
     b.set_block([1, 65, 1], "stone", &[]).await;
     let y = if slab {
-        b.set_block([1, 66, 1], "stone_slab", &[("type", "bottom"), ("waterlogged", "false")]).await;
+        b.set_block(
+            [1, 66, 1],
+            "stone_slab",
+            &[("type", "bottom"), ("waterlogged", "false")],
+        )
+        .await;
         66.5
     } else {
         66.0
@@ -132,7 +206,12 @@ async fn vertical_box(b: &Backend, slab: bool) {
     b.quiet().await;
     b.tick_bulk(2).await;
     let seen = f.a.st().entities.get(&c.entity()).map(|e| e.pos);
-    assert!(seen.is_some_and(|q| (q[0] - to[0]).abs() < 0.01 && (q[1] - to[1]).abs() < 0.01 && (q[2] - to[2]).abs() < 0.01), "PRECONDITION: C on the block at {to:?}, seen {seen:?}");
+    assert!(
+        seen.is_some_and(|q| (q[0] - to[0]).abs() < 0.01
+            && (q[1] - to[1]).abs() < 0.01
+            && (q[2] - to[2]).abs() < 0.01),
+        "PRECONDITION: C on the block at {to:?}, seen {seen:?}"
+    );
     assert_health(c, 20.0, "PRECONDITION: C unhurt");
     let m = f.a.mark();
     f.a.send_all(atk(f.d.entity()));
@@ -140,8 +219,15 @@ async fn vertical_box(b: &Backend, slab: bool) {
     b.tick_bulk(2).await;
     let ev = f.a.events_since(m);
     assert_health(&f.d, 13.0, "target");
-    assert_health(c, if slab { 20.0 } else { 19.0 }, &format!("bystander at y {y}"));
-    assert_eq!(attack_sounds(&ev), vec!["entity.player.attack.sweep".to_string()]);
+    assert_health(
+        c,
+        if slab { 20.0 } else { 19.0 },
+        &format!("bystander at y {y}"),
+    );
+    assert_eq!(
+        attack_sounds(&ev),
+        vec!["entity.player.attack.sweep".to_string()]
+    );
     f.a.assert_healthy();
 }
 
@@ -155,15 +241,28 @@ async fn vertical_box(b: &Backend, slab: bool) {
 async fn sweep_distance(b: &Backend, cx: f64) {
     let d_pos = [3.0, 64.0, -0.5];
     let c_pos = [cx, 64.0, 0.5];
-    let f = arena(b, p(A_POS, YAW_POS_X, &[(HOTBAR0, "diamond_sword", 1)]), p(d_pos, YAW_NEG_X, &[]), Some(p(c_pos, YAW_NEG_X, &[]))).await;
+    let f = arena(
+        b,
+        p(A_POS, YAW_POS_X, &[(HOTBAR0, "diamond_sword", 1)]),
+        p(d_pos, YAW_NEG_X, &[]),
+        Some(p(c_pos, YAW_NEG_X, &[])),
+    )
+    .await;
     let d2 = (cx - A_POS[0]).powi(2);
     let m = f.a.mark();
     f.a.send_all(atk(f.d.entity()));
     b.quiet().await;
     b.tick_bulk(2).await;
     assert_health(&f.d, 13.0, "target");
-    assert_health(f.c(), if d2 < 9.0 { 19.0 } else { 20.0 }, &format!("bystander at distance² {d2}"));
-    assert_eq!(attack_sounds(&f.a.events_since(m)), vec!["entity.player.attack.sweep".to_string()]);
+    assert_health(
+        f.c(),
+        if d2 < 9.0 { 19.0 } else { 20.0 },
+        &format!("bystander at distance² {d2}"),
+    );
+    assert_eq!(
+        attack_sounds(&f.a.events_since(m)),
+        vec!["entity.player.attack.sweep".to_string()]
+    );
     f.a.assert_healthy();
 }
 

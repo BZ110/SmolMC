@@ -39,7 +39,14 @@ use crate::vanilla_likeness::harness::backend::Backend;
 ///   DamageEvent; Animate(target, 2) exactly once iff the bonus is positive
 ///   and never Animate(target, 1) (no crit); a non-matching Bane leaves no
 ///   slowness on the target.
-pub(super) async fn damage_row(b: &Backend, ar: &Arena, item: &'static str, ench: &'static [(&'static str, i32)], t: Tgt, offhand: Option<Kit>) {
+pub(super) async fn damage_row(
+    b: &Backend,
+    ar: &Arena,
+    item: &'static str,
+    ench: &'static [(&'static str, i32)],
+    t: Tgt,
+    offhand: Option<Kit>,
+) {
     let extra: Vec<(usize, Kit)> = offhand.map(|k| vec![(OFFHAND, k)]).unwrap_or_default();
     arm(b, ar, kit(item, ench), &extra).await;
     let id = target_id(b, ar, t).await;
@@ -50,24 +57,56 @@ pub(super) async fn damage_row(b: &Backend, ar: &Arena, item: &'static str, ench
     let ev = strike(b, &ar.a, id).await;
     let what = format!("{item} {ench:?} vs {t:?}: attr {attr} + bonus {add} = {total}");
     let got = target_health(ar, t, id);
-    assert!(got == want, "{what}: vanilla health {want}, got {got}\n{}", quiet(&ev));
+    assert!(
+        got == want,
+        "{what}: vanilla health {want}, got {got}\n{}",
+        quiet(&ev)
+    );
     if want == 0.0 {
-        assert!(entity_events(&ev, id).contains(&3), "{what}: lethal hit must broadcast EntityEvent 3\n{}", quiet(&ev));
+        assert!(
+            entity_events(&ev, id).contains(&3),
+            "{what}: lethal hit must broadcast EntityEvent 3\n{}",
+            quiet(&ev)
+        );
     }
-    let attack = ar.a.st().registry_index("minecraft:damage_type", "minecraft:player_attack").expect("player_attack");
+    let attack =
+        ar.a.st()
+            .registry_index("minecraft:damage_type", "minecraft:player_attack")
+            .expect("player_attack");
     let dmg: Vec<i32> = damage_events(&ev, id).iter().map(|e| e.0).collect();
-    assert_eq!(dmg, vec![attack], "{what}: exactly one player_attack DamageEvent\n{}", quiet(&ev));
-    assert_eq!(animations(&ev, id, 2), usize::from(add > 0.0), "{what}: Animate(target, 2) iff magicBoost > 0\n{}", quiet(&ev));
-    assert_eq!(animations(&ev, id, 1), 0, "{what}: no crit animation on a grounded hit");
+    assert_eq!(
+        dmg,
+        vec![attack],
+        "{what}: exactly one player_attack DamageEvent\n{}",
+        quiet(&ev)
+    );
+    assert_eq!(
+        animations(&ev, id, 2),
+        usize::from(add > 0.0),
+        "{what}: Animate(target, 2) iff magicBoost > 0\n{}",
+        quiet(&ev)
+    );
+    assert_eq!(
+        animations(&ev, id, 1),
+        0,
+        "{what}: no crit animation on a grounded hit"
+    );
     if ench.iter().any(|(n, _)| *n == "bane_of_arthropods") && !t.arthropod() {
         match t {
             Tgt::Player => {
                 b.tick_bulk(2).await;
                 let slow = vanilla::mob_effect("slowness");
-                assert!(!ar.d().st().effects.contains_key(&slow), "{what}: Bane must not slow a non-arthropod player");
+                assert!(
+                    !ar.d().st().effects.contains_key(&slow),
+                    "{what}: Bane must not slow a non-arthropod player"
+                );
             }
             Tgt::Mob(_) => {
-                assert!(!slowed(&ev, id), "{what}: Bane must not slow a non-arthropod mob\n{}", quiet(&ev));
+                assert!(
+                    !slowed(&ev, id),
+                    "{what}: Bane must not slow a non-arthropod mob\n{}",
+                    quiet(&ev)
+                );
             }
         }
     }
@@ -89,9 +128,14 @@ fn slowness_modifiers(ev: &[Event], id: i32) -> Vec<(u64, f64, i32)> {
     let speed = vanilla::attribute("movement_speed");
     ev.iter()
         .filter_map(|e| match &e.pkt {
-            Cb::UpdateAttributes { id: i, values } if *i == id => values.iter().find(|v| v.attribute == speed).and_then(|v| {
-                v.modifiers.iter().find(|m| m.0 == "minecraft:effect.slowness").map(|m| (e.tick, m.1, m.2))
-            }),
+            Cb::UpdateAttributes { id: i, values } if *i == id => {
+                values.iter().find(|v| v.attribute == speed).and_then(|v| {
+                    v.modifiers
+                        .iter()
+                        .find(|m| m.0 == "minecraft:effect.slowness")
+                        .map(|m| (e.tick, m.1, m.2))
+                })
+            }
             _ => None,
         })
         .collect()
@@ -100,10 +144,16 @@ fn speed_snapshots(ev: &[Event], id: i32) -> Vec<(u64, bool)> {
     let speed = vanilla::attribute("movement_speed");
     ev.iter()
         .filter_map(|e| match &e.pkt {
-            Cb::UpdateAttributes { id: i, values } if *i == id => values
-                .iter()
-                .find(|v| v.attribute == speed)
-                .map(|v| (e.tick, v.modifiers.iter().any(|m| m.0 == "minecraft:effect.slowness"))),
+            Cb::UpdateAttributes { id: i, values } if *i == id => {
+                values.iter().find(|v| v.attribute == speed).map(|v| {
+                    (
+                        e.tick,
+                        v.modifiers
+                            .iter()
+                            .any(|m| m.0 == "minecraft:effect.slowness"),
+                    )
+                })
+            }
             _ => None,
         })
         .collect()
@@ -279,7 +329,15 @@ async fn offhand_sharpness_5_does_not_apply() {
     offhand_case(&b, &ar).await;
 }
 async fn offhand_case(b: &Backend, ar: &Arena) {
-    damage_row(b, ar, "diamond_sword", &[], Tgt::Player, Some(kit("diamond_sword", &[("sharpness", 5)]))).await;
+    damage_row(
+        b,
+        ar,
+        "diamond_sword",
+        &[],
+        Tgt::Player,
+        Some(kit("diamond_sword", &[("sharpness", 5)])),
+    )
+    .await;
 }
 
 /// VANILLA: `bane_of_arthropods.json` post_attack: slowness amplifier 3,
@@ -304,8 +362,12 @@ async fn offhand_case(b: &Backend, ar: &Arena) {
 /// LIMITS: needs a spider (`#arthropod`), which SmolMC cannot spawn
 ///   (fixture panic = MISSING).
 async fn bane_spider(b: &Backend, ar: &Arena, level: i32) {
-    static LEVELS: [&[(&str, i32)]; 4] =
-        [&[("bane_of_arthropods", 1)], &[("bane_of_arthropods", 2)], &[("bane_of_arthropods", 3)], &[("bane_of_arthropods", 4)]];
+    static LEVELS: [&[(&str, i32)]; 4] = [
+        &[("bane_of_arthropods", 1)],
+        &[("bane_of_arthropods", 2)],
+        &[("bane_of_arthropods", 3)],
+        &[("bane_of_arthropods", 4)],
+    ];
     arm(b, ar, kit("wooden_sword", LEVELS[level as usize - 1]), &[]).await;
     let id = target_id(b, ar, Tgt::Mob(SPIDER)).await;
     let m = ar.a.mark();
@@ -317,19 +379,42 @@ async fn bane_spider(b: &Backend, ar: &Arena, level: i32) {
     }
     let ev = ar.a.events_since(m);
     let want = 16.0 - (4.0 + linear(2.5, 2.5, level));
-    assert_eq!(tracked_health(&ar.a, id), Some(want), "Bane {level} spider health");
+    assert_eq!(
+        tracked_health(&ar.a, id),
+        Some(want),
+        "Bane {level} spider health"
+    );
     let mods = slowness_modifiers(&ev, id);
     let snaps = speed_snapshots(&ev, id);
-    assert!(!mods.is_empty(), "Bane {level} must slow the spider; snapshots {snaps:?}\n{}", quiet(&ev));
-    assert!(mods.iter().all(|m| m.1 == -0.15000000596046448 * 4.0 && m.2 == 2), "slowness amplifier 3 modifier: {mods:?}");
+    assert!(
+        !mods.is_empty(),
+        "Bane {level} must slow the spider; snapshots {snaps:?}\n{}",
+        quiet(&ev)
+    );
+    assert!(
+        mods.iter()
+            .all(|m| m.1 == -0.15000000596046448 * 4.0 && m.2 == 2),
+        "slowness amplifier 3 modifier: {mods:?}"
+    );
     let added = snaps.iter().find(|s| s.1).map(|s| s.0).unwrap();
     let removed = snaps.iter().find(|s| s.0 > added && !s.1).map(|s| s.0);
-    let Some(removed) = removed else { panic!("slowness never removed within {} ticks: {snaps:?}", max_d + 4) };
+    let Some(removed) = removed else {
+        panic!(
+            "slowness never removed within {} ticks: {snaps:?}",
+            max_d + 4
+        )
+    };
     let duration = removed - added;
     if level == 1 {
-        assert_eq!(duration, 30, "Bane I slowness lasts exactly round(1.5 * 20) ticks: {snaps:?}");
+        assert_eq!(
+            duration, 30,
+            "Bane I slowness lasts exactly round(1.5 * 20) ticks: {snaps:?}"
+        );
     } else {
-        assert!((30..=max_d).contains(&duration), "Bane {level} slowness duration {duration} outside [30, {max_d}]: {snaps:?}");
+        assert!(
+            (30..=max_d).contains(&duration),
+            "Bane {level} slowness duration {duration} outside [30, {max_d}]: {snaps:?}"
+        );
     }
     ar.a.assert_healthy();
 }
@@ -354,9 +439,21 @@ bane! {
 // ---- stock witnesses: every row above on unmodified vanilla 26.3 ----------
 
 static MATRIX: [&[(&str, i32)]; 15] = [
-    &[("sharpness", 1)], &[("sharpness", 2)], &[("sharpness", 3)], &[("sharpness", 4)], &[("sharpness", 5)],
-    &[("smite", 1)], &[("smite", 2)], &[("smite", 3)], &[("smite", 4)], &[("smite", 5)],
-    &[("bane_of_arthropods", 1)], &[("bane_of_arthropods", 2)], &[("bane_of_arthropods", 3)], &[("bane_of_arthropods", 4)], &[("bane_of_arthropods", 5)],
+    &[("sharpness", 1)],
+    &[("sharpness", 2)],
+    &[("sharpness", 3)],
+    &[("sharpness", 4)],
+    &[("sharpness", 5)],
+    &[("smite", 1)],
+    &[("smite", 2)],
+    &[("smite", 3)],
+    &[("smite", 4)],
+    &[("smite", 5)],
+    &[("bane_of_arthropods", 1)],
+    &[("bane_of_arthropods", 2)],
+    &[("bane_of_arthropods", 3)],
+    &[("bane_of_arthropods", 4)],
+    &[("bane_of_arthropods", 5)],
 ];
 
 async fn stock_matrix(t: Tgt, item: &'static str) {
@@ -396,8 +493,11 @@ stock! {
 async fn run_stock_weapon_classes() {
     let b = Backend::stock("smolmc-flat").await;
     let ar = arena(&b, true, false).await;
-    let rows: [(&'static str, &'static [(&'static str, i32)]); 3] =
-        [("diamond_axe", &[("sharpness", 5)]), ("stick", &[("sharpness", 5)]), ("trident", &[("impaling", 5)])];
+    let rows: [(&'static str, &'static [(&'static str, i32)]); 3] = [
+        ("diamond_axe", &[("sharpness", 5)]),
+        ("stick", &[("sharpness", 5)]),
+        ("trident", &[("impaling", 5)]),
+    ];
     for (item, ench) in rows {
         damage_row(&b, &ar, item, ench, Tgt::Player, None).await;
         heal(&b, ar.d(), DEF).await;
@@ -430,4 +530,3 @@ async fn run_stock_spider_bane() {
         clear_mobs(&b).await;
     }
 }
-

@@ -37,10 +37,20 @@ use crate::vanilla_likeness::harness::backend::Backend;
 ///   chestplate stays at damage 0.
 /// DETECTS: armor counted or worn from a hand slot.
 async fn offhand_chestplate(b: &Backend) {
-    let (a, d) = prepare(b, YAW_NEG_X, &[(HOTBAR0, "diamond_sword", 1)], &[(OFFHAND, "diamond_chestplate", 1)]).await;
+    let (a, d) = prepare(
+        b,
+        YAW_NEG_X,
+        &[(HOTBAR0, "diamond_sword", 1)],
+        &[(OFFHAND, "diamond_chestplate", 1)],
+    )
+    .await;
     hit(b, &a, &d).await;
     assert_health(&d, 13.0, "chestplate held in the off hand gives no armor");
-    assert_eq!(wear(b, &d, &[OFFHAND]).await, vec![Some(0)], "off-hand chestplate is not worn by hits");
+    assert_eq!(
+        wear(b, &d, &[OFFHAND]).await,
+        vec![Some(0)],
+        "off-hand chestplate is not worn by hits"
+    );
     d.assert_healthy();
 }
 #[tokio::test(start_paused = true)]
@@ -60,10 +70,20 @@ async fn stock_chestplate_in_offhand_gives_no_armor_and_takes_no_wear() {
 /// EXPECT: a 7.0 sword hit deals 7.0 (13.0) and the worn elytra stays at 0.
 /// DETECTS: every damageable chest item being worn by hits.
 async fn elytra_no_wear(b: &Backend) {
-    let (a, d) = prepare(b, YAW_NEG_X, &[(HOTBAR0, "diamond_sword", 1)], &[(CHEST, "elytra", 1)]).await;
+    let (a, d) = prepare(
+        b,
+        YAW_NEG_X,
+        &[(HOTBAR0, "diamond_sword", 1)],
+        &[(CHEST, "elytra", 1)],
+    )
+    .await;
     hit(b, &a, &d).await;
     assert_health(&d, 13.0, "elytra gives no armor");
-    assert_eq!(wear(b, &d, &[CHEST]).await, vec![Some(0)], "elytra is not worn by hits (damageOnHurt false)");
+    assert_eq!(
+        wear(b, &d, &[CHEST]).await,
+        vec![Some(0)],
+        "elytra is not worn by hits (damageOnHurt false)"
+    );
     d.assert_healthy();
 }
 #[tokio::test(start_paused = true)]
@@ -94,22 +114,43 @@ async fn stock_worn_elytra_takes_no_hit_wear() {
 /// DETECTS: missing helmet branch, 0.75 applied without a helmet, helmet
 ///   worn only once, anvils that do not hurt.
 async fn anvil_on_head(b: &Backend, helmet: bool) {
-    let items: Vec<(usize, &str, i32)> = if helmet { vec![(HEAD, "iron_helmet", 1)] } else { vec![] };
+    let items: Vec<(usize, &str, i32)> = if helmet {
+        vec![(HEAD, "iron_helmet", 1)]
+    } else {
+        vec![]
+    };
     let (_a, d) = prepare(b, YAW_NEG_X, &[], &items).await;
-    b.set_block([4, 64, 0], "smooth_stone_slab", &[("type", "bottom")]).await;
+    b.set_block([4, 64, 0], "smooth_stone_slab", &[("type", "bottom")])
+        .await;
     b.tick_bulk(2).await;
     step(b, &d, [2.5, 65.0, 0.5], false).await;
     step(b, &d, [4.5, 65.0, 0.5], false).await;
     step(b, &d, [4.5, 64.5, 0.5], true).await;
     let m = d.mark();
     b.set_block([4, 69, 0], "anvil", &[]).await;
-    b.until(&d, 60, "anvil lands on the defender", |st| st.health.is_some_and(|(h, ..)| h < 20.0)).await;
+    b.until(&d, 60, "anvil lands on the defender", |st| {
+        st.health.is_some_and(|(h, ..)| h < 20.0)
+    })
+    .await;
     b.tick(1).await;
     let ev = d.events_since(m);
-    assert_eq!(dtype_names(&d, &ev, d.entity()), vec!["minecraft:falling_anvil".to_string()], "one anvil hit: {}", quiet(&ev));
+    assert_eq!(
+        dtype_names(&d, &ev, d.entity()),
+        vec!["minecraft:falling_anvil".to_string()],
+        "one anvil hit: {}",
+        quiet(&ev)
+    );
     if helmet {
-        assert_health(&d, 20.0f32 - after_armor(6.0, 2.0, 0.0), "anvil on an iron helmet");
-        assert_eq!(wear(b, &d, &[HEAD]).await, vec![Some(3)], "helmet worn by hurtHelmet(8) and hurtArmor(6)");
+        assert_health(
+            &d,
+            20.0f32 - after_armor(6.0, 2.0, 0.0),
+            "anvil on an iron helmet",
+        );
+        assert_eq!(
+            wear(b, &d, &[HEAD]).await,
+            vec![Some(3)],
+            "helmet worn by hurtHelmet(8) and hurtArmor(6)"
+        );
     } else {
         assert_health(&d, 12.0, "anvil on a bare head");
     }
@@ -153,7 +194,11 @@ async fn in_window_difference_hit_is_armor_reduced_and_wears_by_difference() {
         Spec::survival(),
         at(A_POS, YAW_POS_X, &[(HOTBAR0, "wooden_sword", 1)]),
         at(B_POS, YAW_NEG_X, &IRON_SET),
-        Some(at([4.5, 64.0, 0.5], YAW_NEG_X, &[(HOTBAR0, "diamond_axe", 1)])),
+        Some(at(
+            [4.5, 64.0, 0.5],
+            YAW_NEG_X,
+            &[(HOTBAR0, "diamond_axe", 1)],
+        )),
     )
     .await;
     f.a.send(out::attack(f.b.entity()));
@@ -162,10 +207,18 @@ async fn in_window_difference_hit_is_armor_reduced_and_wears_by_difference() {
     assert_health(&f.b, h1, "PRECONDITION: wooden sword through iron armor");
     f.c().send(out::attack(f.b.entity()));
     f.s.tick(2).await;
-    assert_health(&f.b, h1 - after_armor(5.0, 15.0, 0.0), "in-window difference 5.0 through iron armor");
+    assert_health(
+        &f.b,
+        h1 - after_armor(5.0, 15.0, 0.0),
+        "in-window difference 5.0 through iron armor",
+    );
     f.s.push_inventory(&f.b).await;
     let w: Vec<Option<i32>> = ARMOR_SLOTS.iter().map(|s| slot_damage(&f.b, *s)).collect();
-    assert_eq!(w, vec![Some(2); 4], "each iron piece worn 1 by the first hit and 1 by the difference");
+    assert_eq!(
+        w,
+        vec![Some(2); 4],
+        "each iron piece worn 1 by the first hit and 1 by the difference"
+    );
     f.b.assert_healthy();
 }
 
@@ -180,15 +233,29 @@ async fn in_window_difference_hit_is_armor_reduced_and_wears_by_difference() {
 async fn partial_absorption(b: &Backend) {
     let (a, d) = prepare(b, YAW_NEG_X, &[], &[]).await;
     effect(b, &d, DEFENDER, "absorption", 0).await;
-    assert_eq!(own_absorption(&d), Some(4.0), "PRECONDITION: Absorption I amount");
+    assert_eq!(
+        own_absorption(&d),
+        Some(4.0),
+        "PRECONDITION: Absorption I amount"
+    );
     let dm = d.mark();
     hit(b, &a, &d).await;
     b.tick_bulk(10).await;
     let ev = d.events_since(dm);
     assert_health(&d, 20.0, "punch fully absorbed");
     assert_eq!(own_absorption(&d), Some(3.0), "absorption 4 - 1");
-    assert_eq!(removed(&ev, d.entity(), "absorption"), 0, "effect kept while absorption > 0: {}", quiet(&ev));
-    assert!(d.st().effects.contains_key(&vanilla::mob_effect("absorption")), "absorption still active");
+    assert_eq!(
+        removed(&ev, d.entity(), "absorption"),
+        0,
+        "effect kept while absorption > 0: {}",
+        quiet(&ev)
+    );
+    assert!(
+        d.st()
+            .effects
+            .contains_key(&vanilla::mob_effect("absorption")),
+        "absorption still active"
+    );
     d.assert_healthy();
 }
 #[tokio::test(start_paused = true)]
@@ -216,12 +283,30 @@ async fn resistance_before_absorption_on_fall(b: &Backend) {
     effect(b, &d, DEFENDER, "resistance", 0).await;
     effect(b, &d, DEFENDER, "absorption", 0).await;
     let ev = fall_seven(b, &d, B_POS[0], B_POS[2]).await;
-    assert_eq!(dtype_names(&d, &ev, d.entity()), vec!["minecraft:fall".to_string()], "PRECONDITION: one fall hit: {}", quiet(&ev));
+    assert_eq!(
+        dtype_names(&d, &ev, d.entity()),
+        vec!["minecraft:fall".to_string()],
+        "PRECONDITION: one fall hit: {}",
+        quiet(&ev)
+    );
     assert_health(&d, 20.0, "fall fully absorbed after Resistance");
     let scaled = (4.0f32 * 20.0) / 25.0;
-    assert_eq!(own_absorption(&d), Some(4.0f32 - scaled), "absorption left after Resistance-scaled fall");
-    assert_eq!(removed(&ev, d.entity(), "absorption"), 0, "effect kept: {}", quiet(&ev));
-    assert_eq!(wear(b, &d, &ARMOR_SLOTS).await, vec![Some(0); 4], "fall never wears armor");
+    assert_eq!(
+        own_absorption(&d),
+        Some(4.0f32 - scaled),
+        "absorption left after Resistance-scaled fall"
+    );
+    assert_eq!(
+        removed(&ev, d.entity(), "absorption"),
+        0,
+        "effect kept: {}",
+        quiet(&ev)
+    );
+    assert_eq!(
+        wear(b, &d, &ARMOR_SLOTS).await,
+        vec![Some(0); 4],
+        "fall never wears armor"
+    );
     d.assert_healthy();
 }
 #[tokio::test(start_paused = true)]

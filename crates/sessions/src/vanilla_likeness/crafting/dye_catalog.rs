@@ -11,18 +11,28 @@ use crate::vanilla_likeness::vanilla;
 
 async fn check_single_dye_rgb(dye: &str, want_rgb: i32) {
     let kit = Kit::new().await;
-    kit.give(&[(9, "leather_chestplate", 1), (10, dye, 1)]).await;
+    kit.give(&[(9, "leather_chestplate", 1), (10, dye, 1)])
+        .await;
     let inv = Win::inventory();
     kit.move_stack(&inv, inv.inv(9), inv.cell(0)).await;
     kit.move_stack(&inv, inv.inv(10), inv.cell(1)).await;
     let res = kit.slot(&inv, 0);
-    assert_eq!((res.name(), res.count), ("leather_chestplate", 1), "{dye}: expected dyed chestplate, got {}", res.show());
+    assert_eq!(
+        (res.name(), res.count),
+        ("leather_chestplate", 1),
+        "{dye}: expected dyed chestplate, got {}",
+        res.show()
+    );
     let cid = vanilla::component_id("dyed_color");
     let got_rgb = res.components.iter().find_map(|(id, c)| match c {
         Component::DyedColor(rgb) if *id == cid => Some(*rgb & 0x00FF_FFFF),
         _ => None,
     });
-    assert_eq!(got_rgb, Some(want_rgb), "{dye}: expected dyed_color {want_rgb:#08x}, got {got_rgb:?}");
+    assert_eq!(
+        got_rgb,
+        Some(want_rgb),
+        "{dye}: expected dyed_color {want_rgb:#08x}, got {got_rgb:?}"
+    );
     kit.c.assert_healthy();
 }
 

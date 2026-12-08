@@ -20,10 +20,26 @@ const DIAMOND: [(usize, &str, i32); 4] = [
     (FEET, "diamond_boots", 1),
 ];
 const PROTECTED: [(usize, &str, i32); 4] = [
-    (HEAD, "diamond_helmet[enchantments={\"minecraft:protection\":4}]", 1),
-    (CHEST, "diamond_chestplate[enchantments={\"minecraft:protection\":4}]", 1),
-    (LEGS, "diamond_leggings[enchantments={\"minecraft:protection\":4}]", 1),
-    (FEET, "diamond_boots[enchantments={\"minecraft:protection\":4}]", 1),
+    (
+        HEAD,
+        "diamond_helmet[enchantments={\"minecraft:protection\":4}]",
+        1,
+    ),
+    (
+        CHEST,
+        "diamond_chestplate[enchantments={\"minecraft:protection\":4}]",
+        1,
+    ),
+    (
+        LEGS,
+        "diamond_leggings[enchantments={\"minecraft:protection\":4}]",
+        1,
+    ),
+    (
+        FEET,
+        "diamond_boots[enchantments={\"minecraft:protection\":4}]",
+        1,
+    ),
 ];
 const NETHERITE: [(usize, &str, i32); 4] = [
     (HEAD, "netherite_helmet", 1),
@@ -45,7 +61,11 @@ fn smash_bonus(fall: f64, density: i32) -> f32 {
     } else {
         22.0 + fall - 8.0
     };
-    let per_block = if density == 0 { 0.0f32 } else { 0.5f32 + 0.5f32 * (density - 1) as f32 };
+    let per_block = if density == 0 {
+        0.0f32
+    } else {
+        0.5f32 + 0.5f32 * (density - 1) as f32
+    };
     (base + f64::from(per_block) * fall) as f32
 }
 
@@ -53,7 +73,8 @@ fn smash_bonus(fall: f64, density: i32) -> f32 {
 /// the victim, then `push(x, 0.699999988079071, z)` onto the resting motion
 /// of a grounded server player.
 fn bystander_motion(heavy: bool, resistance: f64) -> [f64; 3] {
-    let power = (3.5 - 2.0) * 0.699999988079071 * if heavy { 2.0 } else { 1.0 } * (1.0 - resistance);
+    let power =
+        (3.5 - 2.0) * 0.699999988079071 * if heavy { 2.0 } else { 1.0 } * (1.0 - resistance);
     lp_vec3_roundtrip([power, -0.08 * f64::from(0.98f32) + 0.699999988079071, 0.0])
 }
 
@@ -64,10 +85,18 @@ fn burst_knockback(center: [f64; 3], pos: [f64; 3], multiplier: f32) -> [f64; 3]
     let dy = pos[1] - center[1];
     let dz = pos[2] - center[2];
     let dist = (dx * dx + dy * dy + dz * dz).sqrt() / f64::from(3.5f32 * 2.0f32);
-    let eye = [pos[0] - center[0], pos[1] + f64::from(1.62f32) - center[1], pos[2] - center[2]];
+    let eye = [
+        pos[0] - center[0],
+        pos[1] + f64::from(1.62f32) - center[1],
+        pos[2] - center[2],
+    ];
     let len = (eye[0] * eye[0] + eye[1] * eye[1] + eye[2] * eye[2]).sqrt();
     let power = (1.0 - dist) * 1.0 * f64::from(multiplier);
-    [eye[0] / len * power, eye[1] / len * power, eye[2] / len * power]
+    [
+        eye[0] / len * power,
+        eye[1] / len * power,
+        eye[2] / len * power,
+    ]
 }
 
 /// ClientboundExplodePacket: (center, radius, player knockback).
@@ -92,7 +121,10 @@ async fn fall(b: &Backend, a: &Client, d: &Client, distance: f64) {
     }
     ys.push(ATTACK_Y);
     for y in ys {
-        a.send_all(vec![out::move_pos_rot([0.5, y, 0.5], YAW_POS_X, 0.0, false), out::client_tick_end()]);
+        a.send_all(vec![
+            out::move_pos_rot([0.5, y, 0.5], YAW_POS_X, 0.0, false),
+            out::client_tick_end(),
+        ]);
         b.quiet().await;
         b.tick(1).await;
     }
@@ -100,8 +132,15 @@ async fn fall(b: &Backend, a: &Client, d: &Client, distance: f64) {
     b.quiet().await;
     b.tick(1).await;
     let st = d.st();
-    let attacker = st.entities.get(&a.entity()).expect("tracked falling attacker");
-    assert_eq!(attacker.pos, [0.5, ATTACK_Y, 0.5], "PRECONDITION observed attack pose");
+    let attacker = st
+        .entities
+        .get(&a.entity())
+        .expect("tracked falling attacker");
+    assert_eq!(
+        attacker.pos,
+        [0.5, ATTACK_Y, 0.5],
+        "PRECONDITION observed attack pose"
+    );
     assert!(
         matches!(attacker.meta.get(&0), Some(MetaValue::Byte(flags)) if flags & 0x08 != 0),
         "PRECONDITION sprint disables the airborne crit multiplier"
@@ -112,11 +151,20 @@ async fn fall(b: &Backend, a: &Client, d: &Client, distance: f64) {
 enum Case {
     /// Fall distance (blocks), Density level, Wind Burst level (0 = none),
     /// and whether the victim wears diamond armor.
-    Smash { fall: f64, density: i32, wind: i32, armored: bool },
+    Smash {
+        fall: f64,
+        density: i32,
+        wind: i32,
+        armored: bool,
+    },
     /// Grounded hit with Breach level against Protection IV diamond armor.
     BreachProtection(i32),
     /// Smash at `fall` with a third player two blocks beyond the victim.
-    Bystander { fall: f64, allied: bool, netherite: bool },
+    Bystander {
+        fall: f64,
+        allied: bool,
+        netherite: bool,
+    },
 }
 
 /// VANILLA: MaceItem.canSmashAttack/getAttackDamageBonus/hurtEnemy/
@@ -160,7 +208,10 @@ async fn mace(b: &Backend, case: Case) {
     }
     match case {
         Case::Smash { density, wind, .. } => {
-            assert!(density == 0 || wind == 0, "Density and Wind Burst are separate cases");
+            assert!(
+                density == 0 || wind == 0,
+                "Density and Wind Burst are separate cases"
+            );
             if density > 0 {
                 equip_enchantment(b, &a, "density", density).await;
             }
@@ -168,13 +219,22 @@ async fn mace(b: &Backend, case: Case) {
                 equip_enchantment(b, &a, "wind_burst", wind).await;
             }
         }
-        Case::BreachProtection(level) if level > 0 => equip_enchantment(b, &a, "breach", level).await,
+        Case::BreachProtection(level) if level > 0 => {
+            equip_enchantment(b, &a, "breach", level).await
+        }
         _ => {}
     }
-    let bystander = if let Case::Bystander { allied, netherite, .. } = case {
+    let bystander = if let Case::Bystander {
+        allied, netherite, ..
+    } = case
+    {
         let c = b.join("PvpBystander").await;
-        b.move_player(&c, "PvpBystander", BYSTANDER, Some((YAW_NEG_X, 0.0))).await;
-        c.send_all(vec![out::move_pos_rot(BYSTANDER, YAW_NEG_X, 0.0, true), out::client_tick_end()]);
+        b.move_player(&c, "PvpBystander", BYSTANDER, Some((YAW_NEG_X, 0.0)))
+            .await;
+        c.send_all(vec![
+            out::move_pos_rot(BYSTANDER, YAW_NEG_X, 0.0, true),
+            out::client_tick_end(),
+        ]);
         b.quiet().await;
         b.tick_bulk(2).await;
         if netherite {
@@ -185,8 +245,15 @@ async fn mace(b: &Backend, case: Case) {
             join_team(b, &a, "PvpAttacker", "Red").await;
             join_team(b, &a, "PvpBystander", "Red").await;
         }
-        b.until(&a, 10, "PRECONDITION bystander tracked", |st| st.entities.contains_key(&c.entity())).await;
-        assert_eq!(a.st().entities.get(&c.entity()).unwrap().pos, BYSTANDER, "PRECONDITION bystander position");
+        b.until(&a, 10, "PRECONDITION bystander tracked", |st| {
+            st.entities.contains_key(&c.entity())
+        })
+        .await;
+        assert_eq!(
+            a.st().entities.get(&c.entity()).unwrap().pos,
+            BYSTANDER,
+            "PRECONDITION bystander position"
+        );
         Some(c)
     } else {
         None
@@ -202,12 +269,24 @@ async fn mace(b: &Backend, case: Case) {
 
     let (ae, de) = hit(b, &a, &d).await;
     let smash = fall_distance > 1.5;
-    let raw = 6.0f32 + smash_bonus(fall_distance, if let Case::Smash { density, .. } = case { density } else { 0 });
+    let raw = 6.0f32
+        + smash_bonus(
+            fall_distance,
+            if let Case::Smash { density, .. } = case {
+                density
+            } else {
+                0
+            },
+        );
     let damage = match case {
         Case::BreachProtection(level) => {
             let t = 2.0f32 + 8.0f32 / 4.0f32;
             let fraction = clampf(20.0f32 - raw / t, 20.0f32 * 0.2f32, 20.0f32) / 25.0f32;
-            let breach = if level == 0 { 0.0f32 } else { -0.15f32 + (level - 1) as f32 * -0.15f32 };
+            let breach = if level == 0 {
+                0.0f32
+            } else {
+                -0.15f32 + (level - 1) as f32 * -0.15f32
+            };
             let armored = raw * (1.0f32 - clampf(fraction + breach, 0.0, 1.0));
             armored * (1.0f32 - clampf(16.0f32, 0.0, 20.0) / 25.0f32)
         }
@@ -215,33 +294,92 @@ async fn mace(b: &Backend, case: Case) {
         _ => after_armor(raw, 20.0, 8.0),
     };
     assert_health(&d, 20.0 - damage, "mace damage");
-    let source = if smash { "minecraft:mace_smash" } else { "minecraft:player_attack" };
-    let ty = d.st().registry_index("minecraft:damage_type", source).expect("damage type");
+    let source = if smash {
+        "minecraft:mace_smash"
+    } else {
+        "minecraft:player_attack"
+    };
+    let ty = d
+        .st()
+        .registry_index("minecraft:damage_type", source)
+        .expect("damage type");
     let expected = vec![(ty, a.entity(), a.entity(), None)];
-    assert_eq!(damage_events(&de, d.entity()), expected, "victim damage source");
-    assert_eq!(damage_events(&ae, d.entity()), expected, "attacker sees the damage source");
+    assert_eq!(
+        damage_events(&de, d.entity()),
+        expected,
+        "victim damage source"
+    );
+    assert_eq!(
+        damage_events(&ae, d.entity()),
+        expected,
+        "attacker sees the damage source"
+    );
 
-    let wind = if let Case::Smash { wind, .. } = case { wind } else { 0 };
-    let bursts: Vec<_> = ae.iter().filter(|e| e.id == vanilla::play_cb::EXPLODE).collect();
-    let victim_bursts: Vec<_> = de.iter().filter(|e| e.id == vanilla::play_cb::EXPLODE).collect();
-    assert_eq!((bursts.len(), victim_bursts.len()), if wind > 0 { (1, 1) } else { (0, 0) }, "Wind Burst explosions:\n{}", quiet(&ae));
+    let wind = if let Case::Smash { wind, .. } = case {
+        wind
+    } else {
+        0
+    };
+    let bursts: Vec<_> = ae
+        .iter()
+        .filter(|e| e.id == vanilla::play_cb::EXPLODE)
+        .collect();
+    let victim_bursts: Vec<_> = de
+        .iter()
+        .filter(|e| e.id == vanilla::play_cb::EXPLODE)
+        .collect();
+    assert_eq!(
+        (bursts.len(), victim_bursts.len()),
+        if wind > 0 { (1, 1) } else { (0, 0) },
+        "Wind Burst explosions:\n{}",
+        quiet(&ae)
+    );
     if wind > 0 {
         let multiplier = [1.2f32, 1.75, 2.2][wind as usize - 1];
         let center = [0.5, ATTACK_Y, 0.5];
         let (at, radius, own) = explosion(bursts[0]);
         assert_eq!((at, radius), (center, 3.5), "Wind Burst center and radius");
-        assert_eq!(own, Some([0.0, f64::from(multiplier), 0.0]), "attacker launch");
+        assert_eq!(
+            own,
+            Some([0.0, f64::from(multiplier), 0.0]),
+            "attacker launch"
+        );
         let (_, _, victim) = explosion(victim_bursts[0]);
-        assert_eq!(victim, Some(burst_knockback(center, B_POS, multiplier)), "victim Wind Burst knockback");
+        assert_eq!(
+            victim,
+            Some(burst_knockback(center, B_POS, multiplier)),
+            "victim Wind Burst knockback"
+        );
     }
 
-    if let (Some(c), Some(cm), Case::Bystander { fall, allied, netherite }) = (&bystander, cm, case) {
+    if let (
+        Some(c),
+        Some(cm),
+        Case::Bystander {
+            fall,
+            allied,
+            netherite,
+        },
+    ) = (&bystander, cm, case)
+    {
         let own = motions(&c.events_since(cm), c.entity());
         if allied {
-            assert_eq!(own, Vec::<[f64; 3]>::new(), "allied bystander is not knocked back");
+            assert_eq!(
+                own,
+                Vec::<[f64; 3]>::new(),
+                "allied bystander is not knocked back"
+            );
         } else {
-            let resistance = if netherite { 4.0 * f64::from(0.1f32) } else { 0.0 };
-            assert_eq!(own.first().copied(), Some(bystander_motion(fall > 5.0, resistance)), "bystander smash knockback");
+            let resistance = if netherite {
+                4.0 * f64::from(0.1f32)
+            } else {
+                0.0
+            };
+            assert_eq!(
+                own.first().copied(),
+                Some(bystander_motion(fall > 5.0, resistance)),
+                "bystander smash knockback"
+            );
         }
         assert_health(c, 20.0, "bystander takes no damage");
         c.assert_healthy();

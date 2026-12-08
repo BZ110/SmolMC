@@ -65,7 +65,11 @@ fn start_pos(n: usize) -> [f64; 3] {
     [-0.5, 81.0, WALL_Z as f64 - HALF_WIDTH - wall_gap(n)]
 }
 fn fall_sounds(ev: &[Event]) -> Vec<(String, i32, f32, f32)> {
-    sounds(ev).into_iter().filter(|s| s.name.ends_with("_fall")).map(|s| (s.name, s.source, s.volume, s.pitch)).collect()
+    sounds(ev)
+        .into_iter()
+        .filter(|s| s.name.ends_with("_fall"))
+        .map(|s| (s.name, s.source, s.volume, s.pitch))
+        .collect()
 }
 fn own_fall_flying(c: &Client) -> bool {
     own_flags(c).is_some_and(|f| (f as u8) & FLAG_FALL_FLYING != 0)
@@ -74,27 +78,42 @@ fn own_fall_flying(c: &Client) -> bool {
 async fn glide_setup(b: &Backend) -> (Client, Client) {
     // Join on the ground: a player hovering with no block around is kicked
     // after 80 ticks (`tickPlayer` `clientIsFloating`).
-    let mut cs = crowd(b, Diff::Easy, &[(GLIDER, A_POS, YAW_POS_Z), (WATCHER, B_POS, YAW_NEG_X)]).await.into_iter();
+    let mut cs = crowd(
+        b,
+        Diff::Easy,
+        &[(GLIDER, A_POS, YAW_POS_Z), (WATCHER, B_POS, YAW_NEG_X)],
+    )
+    .await
+    .into_iter();
     let (g, w) = (cs.next().unwrap(), cs.next().unwrap());
     // Blocks after the join (a stock console `fill` before any join gets no
     // reply), then the players are moved onto their pillars.
     fill(b, [0, 80, 0], [0, 80, 0], "stone").await;
     fill(b, [2, 80, 0], [2, 80, 0], "stone").await;
     fill(b, [-2, 76, WALL_Z], [-1, 84, WALL_Z], "stone").await;
-    for (c, name, pos, yaw) in [(&g, GLIDER, STAND, YAW_POS_Z), (&w, WATCHER, WATCH, YAW_NEG_X)] {
+    for (c, name, pos, yaw) in [
+        (&g, GLIDER, STAND, YAW_POS_Z),
+        (&w, WATCHER, WATCH, YAW_NEG_X),
+    ] {
         b.move_player(c, name, pos, Some((yaw, 0.0))).await;
     }
     // One on-ground packet once the server has collided with the pillar
     // (`verticalCollisionBelow`), as a resting client sends.
     b.tick_bulk(2).await;
     for (c, pos, yaw) in [(&g, STAND, YAW_POS_Z), (&w, WATCH, YAW_NEG_X)] {
-        c.send_all(vec![out::move_pos_rot(pos, yaw, 0.0, true), out::client_tick_end()]);
+        c.send_all(vec![
+            out::move_pos_rot(pos, yaw, 0.0, true),
+            out::client_tick_end(),
+        ]);
     }
     b.quiet().await;
     equip(b, &g, GLIDER, &[(CHEST, "elytra", 1)]).await;
     // Several ticks on the pillar: the resting motion is re-established.
     b.tick_bulk(5).await;
-    assert!(!own_fall_flying(&g), "PRECONDITION: not gliding on the pillar");
+    assert!(
+        !own_fall_flying(&g),
+        "PRECONDITION: not gliding on the pillar"
+    );
     (g, w)
 }
 
@@ -103,7 +122,16 @@ async fn glide_setup(b: &Backend) -> (Client, Client) {
 async fn launch(b: &Backend, g: &Client, n: usize) {
     let start = start_pos(n);
     g.st().position = Some(start);
-    send_exact(b, g, vec![out::move_pos_rot(start, YAW_POS_Z, 0.0, false), out::player_command(g.entity(), START_FALL_FLYING, 0), out::client_tick_end()]).await;
+    send_exact(
+        b,
+        g,
+        vec![
+            out::move_pos_rot(start, YAW_POS_Z, 0.0, false),
+            out::player_command(g.entity(), START_FALL_FLYING, 0),
+            out::client_tick_end(),
+        ],
+    )
+    .await;
 }
 
 /// VANILLA: module docs. EXPECT: no DamageEvent during glide ticks
@@ -134,17 +162,57 @@ async fn into_wall_exact(b: &Backend, n: usize) {
     let gev = g.events_since(gm);
     let wev = w.events_since(wm);
     end_exact(b).await;
-    assert!(gliding, "PRECONDITION: the glider's own shared flags show FALL_FLYING after START_FALL_FLYING:\n{}", quiet(&before));
-    assert_eq!(typed(&g, &before, g.entity()), vec![], "no collision before glide tick {n}:\n{}", quiet(&before));
+    assert!(
+        gliding,
+        "PRECONDITION: the glider's own shared flags show FALL_FLYING after START_FALL_FLYING:\n{}",
+        quiet(&before)
+    );
+    assert_eq!(
+        typed(&g, &before, g.entity()),
+        vec![],
+        "no collision before glide tick {n}:\n{}",
+        quiet(&before)
+    );
     let dmg = wall_damage(n);
     if dmg > 0.0 {
-        assert_eq!(typed(&g, &gev, g.entity()), vec![("minecraft:fly_into_wall".to_string(), -1, -1)], "tick {n} collision (dmg {dmg}):\n{}", quiet(&gev));
-        assert_eq!(health_after_first_hit(&gev, g.entity()), Some(20.0f32 - dmg), "health after fly_into_wall {dmg}");
-        assert_eq!(fall_sounds(&wev), vec![("entity.player.small_fall".to_string(), SRC_PLAYERS, 1.0, 1.0)], "watcher hears (int) {dmg} = 0 → small fall");
-        assert_eq!(fall_sounds(&gev), vec![], "the glider never hears its own fall sound");
+        assert_eq!(
+            typed(&g, &gev, g.entity()),
+            vec![("minecraft:fly_into_wall".to_string(), -1, -1)],
+            "tick {n} collision (dmg {dmg}):\n{}",
+            quiet(&gev)
+        );
+        assert_eq!(
+            health_after_first_hit(&gev, g.entity()),
+            Some(20.0f32 - dmg),
+            "health after fly_into_wall {dmg}"
+        );
+        assert_eq!(
+            fall_sounds(&wev),
+            vec![(
+                "entity.player.small_fall".to_string(),
+                SRC_PLAYERS,
+                1.0,
+                1.0
+            )],
+            "watcher hears (int) {dmg} = 0 → small fall"
+        );
+        assert_eq!(
+            fall_sounds(&gev),
+            vec![],
+            "the glider never hears its own fall sound"
+        );
     } else {
-        assert_eq!(typed(&g, &gev, g.entity()), vec![], "tick {n} collision below 0.3 (dmg {dmg}) hurts nobody:\n{}", quiet(&gev));
-        assert_eq!(fall_sounds(&wev), vec![], "no fall sound below the threshold");
+        assert_eq!(
+            typed(&g, &gev, g.entity()),
+            vec![],
+            "tick {n} collision below 0.3 (dmg {dmg}) hurts nobody:\n{}",
+            quiet(&gev)
+        );
+        assert_eq!(
+            fall_sounds(&wev),
+            vec![],
+            "no fall sound below the threshold"
+        );
     }
     g.assert_healthy();
     w.assert_healthy();
@@ -175,16 +243,38 @@ async fn into_wall_sound(b: &Backend, n: usize) {
     ticks_exact(b, 1).await;
     end_exact(b).await;
     let gid = g.entity();
-    wait_bulk(b, &g, 160, 5, "fly_into_wall DamageEvent", move |st| st.events[gm..].iter().any(|e| matches!(e.pkt, Cb::DamageEvent { id, .. } if id == gid))).await;
+    wait_bulk(b, &g, 160, 5, "fly_into_wall DamageEvent", move |st| {
+        st.events[gm..]
+            .iter()
+            .any(|e| matches!(e.pkt, Cb::DamageEvent { id, .. } if id == gid))
+    })
+    .await;
     b.tick_bulk(2).await;
     let gev = g.events_since(gm);
     let wev = w.events_since(wm);
     let dmg = wall_damage(n);
     let first: Vec<_> = typed(&g, &gev, gid).into_iter().take(1).collect();
-    assert_eq!(first, vec![("minecraft:fly_into_wall".to_string(), -1, -1)], "first collision:\n{}", quiet(&gev));
-    assert_eq!(health_after_first_hit(&gev, gid), Some(20.0f32 - dmg), "health after fly_into_wall {dmg}");
-    let want = if dmg as i32 > 4 { "entity.player.big_fall" } else { "entity.player.small_fall" };
-    assert_eq!(fall_sounds(&wev).into_iter().take(1).collect::<Vec<_>>(), vec![(want.to_string(), SRC_PLAYERS, 1.0, 1.0)], "watcher's first fall sound for dmg {dmg}");
+    assert_eq!(
+        first,
+        vec![("minecraft:fly_into_wall".to_string(), -1, -1)],
+        "first collision:\n{}",
+        quiet(&gev)
+    );
+    assert_eq!(
+        health_after_first_hit(&gev, gid),
+        Some(20.0f32 - dmg),
+        "health after fly_into_wall {dmg}"
+    );
+    let want = if dmg as i32 > 4 {
+        "entity.player.big_fall"
+    } else {
+        "entity.player.small_fall"
+    };
+    assert_eq!(
+        fall_sounds(&wev).into_iter().take(1).collect::<Vec<_>>(),
+        vec![(want.to_string(), SRC_PLAYERS, 1.0, 1.0)],
+        "watcher's first fall sound for dmg {dmg}"
+    );
     g.assert_healthy();
     w.assert_healthy();
 }
@@ -198,7 +288,11 @@ async fn big_sound(b: &Backend) {
 // ------------------------------------------------------------ Lunge
 
 fn lunge_sounds(ev: &[Event]) -> Vec<String> {
-    sounds(ev).into_iter().map(|s| s.name).filter(|n| n.starts_with("item.spear.lunge")).collect()
+    sounds(ev)
+        .into_iter()
+        .map(|s| s.name)
+        .filter(|n| n.starts_with("item.spear.lunge"))
+        .collect()
 }
 
 /// VANILLA: `data/enchantment/lunge.json` `post_piercing_attack`
@@ -225,10 +319,29 @@ async fn lunge_airborne(b: &Backend, glide: bool) {
     let (a, d) = duelists(b, &[], &[]).await;
     fill(b, [0, 80, 0], [0, 80, 0], "stone").await;
     fill(b, [2, 78, -1], [2, 78, -1], "stone").await;
-    equip(b, &a, ATTACKER, &[(HOTBAR0, "diamond_sword[enchantments={\"minecraft:lunge\":1}]", 1), (CHEST, "elytra", 1)]).await;
-    for (c, name, pos, yaw) in [(&a, ATTACKER, STAND, YAW_POS_X), (&d, DEFENDER, [2.5, 79.0, -0.5], YAW_NEG_X)] {
+    equip(
+        b,
+        &a,
+        ATTACKER,
+        &[
+            (
+                HOTBAR0,
+                "diamond_sword[enchantments={\"minecraft:lunge\":1}]",
+                1,
+            ),
+            (CHEST, "elytra", 1),
+        ],
+    )
+    .await;
+    for (c, name, pos, yaw) in [
+        (&a, ATTACKER, STAND, YAW_POS_X),
+        (&d, DEFENDER, [2.5, 79.0, -0.5], YAW_NEG_X),
+    ] {
         b.move_player(c, name, pos, Some((yaw, 0.0))).await;
-        c.send_all(vec![out::move_pos_rot(pos, yaw, 0.0, true), out::client_tick_end()]);
+        c.send_all(vec![
+            out::move_pos_rot(pos, yaw, 0.0, true),
+            out::client_tick_end(),
+        ]);
     }
     b.quiet().await;
     b.tick_bulk(CHARGE).await;
@@ -246,12 +359,34 @@ async fn lunge_airborne(b: &Backend, glide: bool) {
         Some(MetaValue::Byte(f)) => f as u8,
         _ => 0,
     };
-    assert_eq!(flags & FLAG_FALL_FLYING != 0, glide, "PRECONDITION: defender sees the attacker gliding = {glide} (flags {flags:#x})");
+    assert_eq!(
+        flags & FLAG_FALL_FLYING != 0,
+        glide,
+        "PRECONDITION: defender sees the attacker gliding = {glide} (flags {flags:#x})"
+    );
     let (_, dev) = hit(b, &a, &d).await;
-    assert_eq!(damage_events(&dev, d.entity()).len(), 1, "the hit lands: {}", quiet(&dev));
-    let want: Vec<String> = if glide { vec![] } else { vec!["item.spear.lunge_1".into()] };
-    assert_eq!(lunge_sounds(&dev), want, "Lunge while airborne (gliding {glide}): {}", quiet(&dev));
-    assert_eq!(super::edge_defense_support::wear(b, &a, &[HOTBAR0]).await, vec![Some(if glide { 1 } else { 2 })], "sword wear (hit + Lunge item damage)");
+    assert_eq!(
+        damage_events(&dev, d.entity()).len(),
+        1,
+        "the hit lands: {}",
+        quiet(&dev)
+    );
+    let want: Vec<String> = if glide {
+        vec![]
+    } else {
+        vec!["item.spear.lunge_1".into()]
+    };
+    assert_eq!(
+        lunge_sounds(&dev),
+        want,
+        "Lunge while airborne (gliding {glide}): {}",
+        quiet(&dev)
+    );
+    assert_eq!(
+        super::edge_defense_support::wear(b, &a, &[HOTBAR0]).await,
+        vec![Some(if glide { 1 } else { 2 })],
+        "sword wear (hit + Lunge item damage)"
+    );
     a.assert_healthy();
     d.assert_healthy();
 }

@@ -36,19 +36,39 @@ async fn check_armor_attributes(item: &str, slot: usize, arm: f64, tough: f64, k
             && *id == a.entity()
         {
             for v in values {
-                let total = v.base + v.modifiers.iter().filter(|m| m.2 == 0).map(|m| m.1).sum::<f64>();
-                if v.attribute == arm_id { got_arm = Some(total); }
-                if v.attribute == tough_id { got_tough = Some(total); }
-                if v.attribute == kb_id { got_kb = Some(total); }
+                let total = v.base
+                    + v.modifiers
+                        .iter()
+                        .filter(|m| m.2 == 0)
+                        .map(|m| m.1)
+                        .sum::<f64>();
+                if v.attribute == arm_id {
+                    got_arm = Some(total);
+                }
+                if v.attribute == tough_id {
+                    got_tough = Some(total);
+                }
+                if v.attribute == kb_id {
+                    got_kb = Some(total);
+                }
             }
         }
     }
-    assert!(got_arm.is_some_and(|g| (g - arm).abs() < 1e-3), "{item}: armor want {arm}, got {got_arm:?}");
+    assert!(
+        got_arm.is_some_and(|g| (g - arm).abs() < 1e-3),
+        "{item}: armor want {arm}, got {got_arm:?}"
+    );
     if tough > 0.0 {
-        assert!(got_tough.is_some_and(|g| (g - tough).abs() < 1e-3), "{item}: toughness want {tough}, got {got_tough:?}");
+        assert!(
+            got_tough.is_some_and(|g| (g - tough).abs() < 1e-3),
+            "{item}: toughness want {tough}, got {got_tough:?}"
+        );
     }
     if kb > 0.0 {
-        assert!(got_kb.is_some_and(|g| (g - kb).abs() < 1e-3), "{item}: knockback_resistance want {kb}, got {got_kb:?}");
+        assert!(
+            got_kb.is_some_and(|g| (g - kb).abs() < 1e-3),
+            "{item}: knockback_resistance want {kb}, got {got_kb:?}"
+        );
     }
     a.assert_healthy();
 }
@@ -63,14 +83,37 @@ async fn check_armor_wrong_slot_rejected(item: &str, bad_slot: i16) {
     a.send(out::container_click(0, st1, 36, 0, out::PICKUP, &[], None));
     s.tick(1).await;
     let st2 = a.st().inventory_state;
-    a.send(out::container_click(0, st2, bad_slot, 0, out::PICKUP, &[], None));
+    a.send(out::container_click(
+        0,
+        st2,
+        bad_slot,
+        0,
+        out::PICKUP,
+        &[],
+        None,
+    ));
     s.tick(1).await;
     // Force authoritative resync.
     let stale = a.st().inventory_state.wrapping_add(1);
-    a.send(out::container_click(0, stale, -1, 0, out::PICKUP, &[], None));
+    a.send(out::container_click(
+        0,
+        stale,
+        -1,
+        0,
+        out::PICKUP,
+        &[],
+        None,
+    ));
     s.tick(1).await;
-    assert!(a.st().inventory[bad_slot as usize].is_empty(), "{item} must be rejected from slot {bad_slot}");
-    assert_eq!(a.st().cursor.name(), item, "{item} must stay on cursor after wrong-slot click");
+    assert!(
+        a.st().inventory[bad_slot as usize].is_empty(),
+        "{item} must be rejected from slot {bad_slot}"
+    );
+    assert_eq!(
+        a.st().cursor.name(),
+        item,
+        "{item} must stay on cursor after wrong-slot click"
+    );
     a.assert_healthy();
 }
 
@@ -79,7 +122,10 @@ async fn check_armor_reduction(item: &str, slot: usize, arm: f64, tough: f64) {
     let a = s.join("Attacker").await;
     let b = s.join("Defender").await;
     let bid = b.entity();
-    s.until(&a, 10, "defender paired", |st| st.entities.contains_key(&bid)).await;
+    s.until(&a, 10, "defender paired", |st| {
+        st.entities.contains_key(&bid)
+    })
+    .await;
     a.move_to([0.5, 64.0, 0.5], true);
     b.move_to([2.0, 64.0, 0.5], true);
     s.fixture_inventory(&a, &[(36, "diamond_sword", 1)]).await;

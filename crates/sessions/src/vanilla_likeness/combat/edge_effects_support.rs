@@ -43,7 +43,11 @@ pub const META_EFFECT_AMBIENCE: u8 = 11;
 pub fn speed_with_effect(base: f64, amount: f64, amp: i32) -> f64 {
     let modifier = amount * f64::from(amp + 1);
     let result = base * (1.0 + modifier);
-    if result.is_nan() { 0.0 } else { result.clamp(0.0, 1024.0) }
+    if result.is_nan() {
+        0.0
+    } else {
+        result.clamp(0.0, 1024.0)
+    }
 }
 /// `Player.getCurrentItemAttackStrengthDelay` for an arbitrary attack speed,
 /// including speed 0 (`1.0D / 0.0 * 20.0D` = +Infinity, cast to float).
@@ -76,7 +80,11 @@ pub fn due_ticks(duration: i32, base: i32, amp: u32) -> Vec<u64> {
     (1..=duration)
         .filter(|&k| {
             let rem = duration - k + 1;
-            if interval > 0 { rem % interval == 0 } else { true }
+            if interval > 0 {
+                rem % interval == 0
+            } else {
+                true
+            }
         })
         .map(|k| k as u64)
         .collect()
@@ -119,12 +127,23 @@ pub fn health_steps(ev: &[Event], t0: u64) -> Vec<(u64, f32)> {
 /// DamageEvents for `victim` as `(tick, damage type name)` using the
 /// observer's synchronised `minecraft:damage_type` registry order.
 pub fn damage_types(observer: &Client, ev: &[Event], victim: i32) -> Vec<(u64, String)> {
-    let table = observer.st().registries.get("minecraft:damage_type").cloned().unwrap_or_default();
+    let table = observer
+        .st()
+        .registries
+        .get("minecraft:damage_type")
+        .cloned()
+        .unwrap_or_default();
     ev.iter()
         .filter_map(|e| match e.pkt {
-            Cb::DamageEvent { id, source_type, .. } if id == victim => {
-                Some((e.tick, table.get(source_type as usize).cloned().unwrap_or_else(|| format!("<unknown {source_type}>"))))
-            }
+            Cb::DamageEvent {
+                id, source_type, ..
+            } if id == victim => Some((
+                e.tick,
+                table
+                    .get(source_type as usize)
+                    .cloned()
+                    .unwrap_or_else(|| format!("<unknown {source_type}>")),
+            )),
             _ => None,
         })
         .collect()
@@ -134,7 +153,13 @@ pub fn effect_packets(ev: &[Event], entity: i32, effect: &str) -> Vec<(u64, i32,
     let want = vanilla::mob_effect(effect);
     ev.iter()
         .filter_map(|e| match e.pkt {
-            Cb::UpdateMobEffect { id, effect, amplifier, duration, flags } if id == entity && effect == want => Some((e.tick, amplifier, duration, flags)),
+            Cb::UpdateMobEffect {
+                id,
+                effect,
+                amplifier,
+                duration,
+                flags,
+            } if id == entity && effect == want => Some((e.tick, amplifier, duration, flags)),
             _ => None,
         })
         .collect()
@@ -162,9 +187,11 @@ pub fn all_removals(ev: &[Event], entity: i32) -> Vec<(u64, i32)> {
 pub fn meta_values(ev: &[Event], entity: i32, index: u8) -> Vec<(u64, MetaValue)> {
     ev.iter()
         .flat_map(|e| match &e.pkt {
-            Cb::EntityData { id, values } if *id == entity => {
-                values.iter().filter(|(i, _)| *i == index).map(|(_, v)| (e.tick, v.clone())).collect::<Vec<_>>()
-            }
+            Cb::EntityData { id, values } if *id == entity => values
+                .iter()
+                .filter(|(i, _)| *i == index)
+                .map(|(_, v)| (e.tick, v.clone()))
+                .collect::<Vec<_>>(),
             _ => Vec::new(),
         })
         .collect()
@@ -181,13 +208,20 @@ pub fn absorption_steps(ev: &[Event], entity: i32, t0: u64) -> Vec<(u64, f32)> {
 }
 /// `entity.player.attack.*` sound names in `ev` (in order).
 pub fn attack_sounds(ev: &[Event]) -> Vec<String> {
-    sound_names(ev).into_iter().filter(|n| n.starts_with("entity.player.attack")).collect()
+    sound_names(ev)
+        .into_iter()
+        .filter(|n| n.starts_with("entity.player.attack"))
+        .collect()
 }
 /// `PlayerCombatKill` messages in `ev` as (victim id, translation key, plain text).
 pub fn kill_messages(ev: &[Event]) -> Vec<(i32, Option<String>, String)> {
     ev.iter()
         .filter_map(|e| match &e.pkt {
-            Cb::PlayerCombatKill { id, message } => Some((*id, message.translate_key().map(str::to_owned), message.plain())),
+            Cb::PlayerCombatKill { id, message } => Some((
+                *id,
+                message.translate_key().map(str::to_owned),
+                message.plain(),
+            )),
             _ => None,
         })
         .collect()
@@ -211,14 +245,21 @@ pub fn added_of(ev: &[Event], kind: &str) -> Vec<(u64, i32, [f64; 3])> {
 /// their setup differs only in that call; it sets preconditions only.
 pub async fn start_ctl(spec: Spec) -> Server {
     let s = Server::start(spec).await;
-    s.service.enable_control().expect("enable_control before any player joins");
+    s.service
+        .enable_control()
+        .expect("enable_control before any player joins");
     s
 }
 /// `fight_with` (combat/mod.rs) with control enabled: joins A, B (and C),
 /// places them with two identical position packets one tick apart (known
 /// movement zero), replaces every inventory with exactly the listed items,
 /// sets food 17 / saturation 0 (no natural regeneration) and waits `CHARGE`.
-pub async fn fight_ctl(spec: Spec, a: Fighter<'_>, b: Fighter<'_>, c: Option<Fighter<'_>>) -> Fight {
+pub async fn fight_ctl(
+    spec: Spec,
+    a: Fighter<'_>,
+    b: Fighter<'_>,
+    c: Option<Fighter<'_>>,
+) -> Fight {
     let s = start_ctl(spec).await;
     let ca = s.join("A").await;
     let cb = s.join("B").await;
@@ -244,12 +285,23 @@ pub async fn fight_ctl(spec: Spec, a: Fighter<'_>, b: Fighter<'_>, c: Option<Fig
         s.fixture_vitals(c, 20.0, 17, 0.0, 0.0).await;
     }
     s.tick(CHARGE).await;
-    Fight { s, a: ca, b: cb, c: cc }
+    Fight {
+        s,
+        a: ca,
+        b: cb,
+        c: cc,
+    }
 }
 /// `duel` (combat/mod.rs) with control enabled.
 pub async fn duel_ctl(weapon: Option<&str>, b_items: &[(usize, &str, i32)]) -> Fight {
     let w: Vec<(usize, &str, i32)> = weapon.map(|w| vec![(HOTBAR0, w, 1)]).unwrap_or_default();
-    fight_ctl(Spec::survival(), at(A_POS, YAW_POS_X, &w), at(B_POS, YAW_NEG_X, b_items), None).await
+    fight_ctl(
+        Spec::survival(),
+        at(A_POS, YAW_POS_X, &w),
+        at(B_POS, YAW_NEG_X, b_items),
+        None,
+    )
+    .await
 }
 
 /// Starts a server with one player `name` (food 17, saturation 0, so
@@ -287,7 +339,10 @@ mod tests {
         assert_eq!(due_ticks(3, 25, 31), vec![1, 2, 3]);
         assert_eq!(due_ticks(50, 25, 32), vec![1, 26]);
         // Every-tick poison through the cooldown: 1, 11, 21, 31.
-        assert_eq!(through_cooldown(&due_ticks(40, 25, 5), 0), vec![1, 11, 21, 31]);
+        assert_eq!(
+            through_cooldown(&due_ticks(40, 25, 5), 0),
+            vec![1, 11, 21, 31]
+        );
         // Mining fatigue X makes attack speed 0 → infinite delay.
         assert_eq!(speed_with_effect(4.0, FATIGUE_AMOUNT, 9), 0.0);
         assert!(delay_for(0.0).is_infinite());

@@ -74,9 +74,12 @@ use tokio::{net::TcpStream, sync::mpsc, task::JoinHandle, time::Instant};
 ///
 /// Everything mutable (`Service`, worlds, overlays, sessions, replication,
 /// entity IDs, metrics) is still constructed per test.
-pub fn cached_base(preset: smolmc_world::BuiltinPreset) -> (Arc<smolmc_world::terrain::ImportedTerrain>, [f64; 3]) {
+pub fn cached_base(
+    preset: smolmc_world::BuiltinPreset,
+) -> (Arc<smolmc_world::terrain::ImportedTerrain>, [f64; 3]) {
     type Slot = Arc<std::sync::OnceLock<(Arc<smolmc_world::terrain::ImportedTerrain>, [f64; 3])>>;
-    static CACHE: std::sync::OnceLock<Mutex<HashMap<&'static str, Slot>>> = std::sync::OnceLock::new();
+    static CACHE: std::sync::OnceLock<Mutex<HashMap<&'static str, Slot>>> =
+        std::sync::OnceLock::new();
     let slot = Arc::clone(
         CACHE
             .get_or_init(Default::default)
@@ -89,7 +92,9 @@ pub fn cached_base(preset: smolmc_world::BuiltinPreset) -> (Arc<smolmc_world::te
     (Arc::clone(base), *spawn)
 }
 /// Uncached generation, exactly as `Service::generate_instances` does it.
-pub fn fresh_base(preset: smolmc_world::BuiltinPreset) -> (Arc<smolmc_world::terrain::ImportedTerrain>, [f64; 3]) {
+pub fn fresh_base(
+    preset: smolmc_world::BuiltinPreset,
+) -> (Arc<smolmc_world::terrain::ImportedTerrain>, [f64; 3]) {
     let biomes = Service::biome_names().expect("biome names");
     let biome = *biomes.get("minecraft:plains").expect("plains biome");
     smolmc_world::generate_world(preset, biome).expect("generate_world")
@@ -115,10 +120,17 @@ pub fn lock_now<'a, T>(m: &'a Mutex<T>, what: &str) -> std::sync::MutexGuard<'a,
 /// Real-time bound for waits that do not advance virtual time (network
 /// reads during login/configuration). The helper thread is released as soon
 /// as `fut` finishes, so it never delays runtime shutdown.
-pub async fn real_deadline<F: std::future::Future>(limit: Duration, what: &str, fut: F) -> F::Output {
+pub async fn real_deadline<F: std::future::Future>(
+    limit: Duration,
+    what: &str,
+    fut: F,
+) -> F::Output {
     let (done, wait) = std::sync::mpsc::channel::<()>();
     let timer = tokio::task::spawn_blocking(move || {
-        matches!(wait.recv_timeout(limit), Err(std::sync::mpsc::RecvTimeoutError::Timeout))
+        matches!(
+            wait.recv_timeout(limit),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+        )
     });
     tokio::pin!(fut);
     tokio::pin!(timer);
@@ -143,7 +155,12 @@ const PHASE_LIMIT: Duration = Duration::from_secs(30);
 /// Only reached if something blocks outside the harness's bounded waits,
 /// e.g. a deadlock inside server code; it aborts with the test name.
 fn watchdog_limit() -> Duration {
-    Duration::from_secs(std::env::var("VL_TEST_TIMEOUT_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(600))
+    Duration::from_secs(
+        std::env::var("VL_TEST_TIMEOUT_SECS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(600),
+    )
 }
 
 pub const TICK: Duration = Duration::from_millis(vanilla::TICK_MS);
@@ -171,10 +188,16 @@ impl Spec {
         }
     }
     pub fn void() -> Self {
-        Self { preset: smolmc_world::BuiltinPreset::Void, ..Self::survival() }
+        Self {
+            preset: smolmc_world::BuiltinPreset::Void,
+            ..Self::survival()
+        }
     }
     pub fn islands() -> Self {
-        Self { preset: smolmc_world::BuiltinPreset::Islands, ..Self::survival() }
+        Self {
+            preset: smolmc_world::BuiltinPreset::Islands,
+            ..Self::survival()
+        }
     }
 }
 
@@ -187,7 +210,12 @@ pub struct AutoReply {
 }
 impl Default for AutoReply {
     fn default() -> Self {
-        Self { keep_alive: true, teleport: true, chunk_batch: true, player_loaded: true }
+        Self {
+            keep_alive: true,
+            teleport: true,
+            chunk_batch: true,
+            player_loaded: true,
+        }
     }
 }
 
@@ -274,29 +302,45 @@ pub struct ClientState {
 }
 impl ClientState {
     pub fn block(&self, p: [i32; 3]) -> Option<i32> {
-        let c = self.chunks.get(&(p[0].div_euclid(16), p[2].div_euclid(16)))?;
+        let c = self
+            .chunks
+            .get(&(p[0].div_euclid(16), p[2].div_euclid(16)))?;
         let sy = self.layout.section_index(p[1])?;
-        let i = (p[1].rem_euclid(16) * 256 + p[2].rem_euclid(16) * 16 + p[0].rem_euclid(16)) as usize;
+        let i =
+            (p[1].rem_euclid(16) * 256 + p[2].rem_euclid(16) * 16 + p[0].rem_euclid(16)) as usize;
         Some(*c.get(sy)?.get(i)? as i32)
     }
     fn set_block(&mut self, p: [i32; 3], s: i32) {
-        let Some(sy) = self.layout.section_index(p[1]) else { return };
-        if let Some(c) = self.chunks.get_mut(&(p[0].div_euclid(16), p[2].div_euclid(16)))
+        let Some(sy) = self.layout.section_index(p[1]) else {
+            return;
+        };
+        if let Some(c) = self
+            .chunks
+            .get_mut(&(p[0].div_euclid(16), p[2].div_euclid(16)))
             && let Some(sec) = c.get_mut(sy)
         {
-            let i = (p[1].rem_euclid(16) * 256 + p[2].rem_euclid(16) * 16 + p[0].rem_euclid(16)) as usize;
+            let i = (p[1].rem_euclid(16) * 256 + p[2].rem_euclid(16) * 16 + p[0].rem_euclid(16))
+                as usize;
             sec[i] = s as u32;
         }
     }
     /// Registry entry index as synchronised in configuration (data-driven
     /// registries such as damage_type are ordered by the server).
     pub fn registry_index(&self, registry: &str, entry: &str) -> Option<i32> {
-        self.registries.get(registry)?.iter().position(|e| e == entry).map(|i| i as i32)
+        self.registries
+            .get(registry)?
+            .iter()
+            .position(|e| e == entry)
+            .map(|i| i as i32)
     }
     /// Records one `ClientboundRegistryDataPacket` (entry names in order,
     /// optional entry data). For `minecraft:dimension_type` the `min_y` /
     /// `height` of entries that carry data are kept for chunk decoding.
-    pub fn record_registry(&mut self, registry: String, entries: Vec<(String, Option<codec::Nbt>)>) {
+    pub fn record_registry(
+        &mut self,
+        registry: String,
+        entries: Vec<(String, Option<codec::Nbt>)>,
+    ) {
         if registry == "minecraft:dimension_type" {
             for (name, data) in &entries {
                 if let Some(layout) = data.as_ref().and_then(ChunkLayout::from_nbt) {
@@ -304,7 +348,8 @@ impl ClientState {
                 }
             }
         }
-        self.registries.insert(registry, entries.into_iter().map(|(n, _)| n).collect());
+        self.registries
+            .insert(registry, entries.into_iter().map(|(n, _)| n).collect());
     }
     /// Enters the level of a Play Login / Respawn. `dim_type` is the
     /// `Holder<DimensionType>` id (`DimensionType.STREAM_CODEC` =
@@ -312,12 +357,18 @@ impl ClientState {
     /// `dimension_type` registry). Chunks of a previous level are dropped
     /// when the level key changes, since they do not belong to the new one.
     fn enter_level(&mut self, dim_type: i32, dimension: &str, tick: u64) {
-        let name = usize::try_from(dim_type)
-            .ok()
-            .and_then(|i| self.registries.get("minecraft:dimension_type")?.get(i).cloned());
-        let layout = name
-            .as_deref()
-            .and_then(|n| self.dimension_type_data.get(n).copied().or_else(|| ChunkLayout::vanilla(n)));
+        let name = usize::try_from(dim_type).ok().and_then(|i| {
+            self.registries
+                .get("minecraft:dimension_type")?
+                .get(i)
+                .cloned()
+        });
+        let layout = name.as_deref().and_then(|n| {
+            self.dimension_type_data
+                .get(n)
+                .copied()
+                .or_else(|| ChunkLayout::vanilla(n))
+        });
         match layout {
             Some(l) => self.layout = l,
             None => self.decode_errors.push(format!(
@@ -354,15 +405,29 @@ pub fn receive(st: &mut ClientState, packet: &[u8], tick: u64) -> Vec<Vec<u8>> {
 }
 
 /// Applies a decoded Play packet to the model and records it.
-fn record(st: &mut ClientState, id: i32, raw: Vec<u8>, decoded: codec::R<Cb>, tick: u64, replies: &mut Vec<Vec<u8>>) {
+fn record(
+    st: &mut ClientState,
+    id: i32,
+    raw: Vec<u8>,
+    decoded: codec::R<Cb>,
+    tick: u64,
+    replies: &mut Vec<Vec<u8>>,
+) {
     match decoded {
         Err(DecodeError(e)) => {
-            st.decode_errors.push(format!("play packet {id:#04x} at tick {tick}: {e}"));
+            st.decode_errors
+                .push(format!("play packet {id:#04x} at tick {tick}: {e}"));
         }
         Ok(pkt) => {
             apply(st, &pkt, tick, replies);
             let seq = st.events.len();
-            st.events.push(Event { tick, seq, id, pkt, raw });
+            st.events.push(Event {
+                tick,
+                seq,
+                id,
+                pkt,
+                raw,
+            });
         }
     }
 }
@@ -426,12 +491,20 @@ impl Server {
         )
         .expect("with_terrain_instances");
         service
-            .configure_items(gameplay::ItemConfig { policy: spec.policy, ..Default::default() })
+            .configure_items(gameplay::ItemConfig {
+                policy: spec.policy,
+                ..Default::default()
+            })
             .expect("configure_items");
-        service.configure_crafting(spec.crafting).expect("configure_crafting");
+        service
+            .configure_crafting(spec.crafting)
+            .expect("configure_crafting");
         let spawn = service.arena_spawn();
         service
-            .configure_pvp(gameplay::Config { enabled: spec.pvp, spawn })
+            .configure_pvp(gameplay::Config {
+                enabled: spec.pvp,
+                spawn,
+            })
             .expect("configure_pvp");
         let save = save_dir.map(|dir| {
             let (ws, _restored) =
@@ -461,7 +534,12 @@ impl Server {
         let shared_conn = Arc::clone(&shared);
         let task = tokio::spawn(serve_with(
             listener,
-            NetConfig { max_connections: 64, accepts_per_second: 10_000, accepts_per_ip_per_second: 10_000, ..NetConfig::default() },
+            NetConfig {
+                max_connections: 64,
+                accepts_per_second: 10_000,
+                accepts_per_ip_per_second: 10_000,
+                ..NetConfig::default()
+            },
             Arc::new(NetMetrics::default()),
             async {
                 let _ = done.await;
@@ -473,16 +551,30 @@ impl Server {
                 async move { serve_post_login(service, connection, context, n, shared).await }
             },
         ));
-        let test = std::thread::current().name().unwrap_or("<unnamed test>").to_owned();
+        let test = std::thread::current()
+            .name()
+            .unwrap_or("<unnamed test>")
+            .to_owned();
         let (watchdog, released) = std::sync::mpsc::channel::<()>();
         let limit = watchdog_limit();
         std::thread::spawn(move || {
             if let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = released.recv_timeout(limit) {
-                eprintln!("VANILLA-LIKENESS WATCHDOG: test `{test}` exceeded {limit:?} of real time; aborting the test process (unbounded wait outside the harness, e.g. a server-side deadlock)");
+                eprintln!(
+                    "VANILLA-LIKENESS WATCHDOG: test `{test}` exceeded {limit:?} of real time; aborting the test process (unbounded wait outside the harness, e.g. a server-side deadlock)"
+                );
                 std::process::abort();
             }
         });
-        let s = Self { service, address, stop: Some(stop), task: Some(task), _inhibit: inhibit, _watchdog: watchdog, shared, spec };
+        let s = Self {
+            service,
+            address,
+            stop: Some(stop),
+            task: Some(task),
+            _inhibit: inhibit,
+            _watchdog: watchdog,
+            shared,
+            spec,
+        };
         s.settle().await;
         (s, save)
     }
@@ -516,7 +608,10 @@ impl Server {
         let started = std::time::Instant::now();
         while stable < 3 {
             if started.elapsed() > SETTLE_LIMIT {
-                panic!("HARNESS TIMEOUT: server traffic never went quiet within {SETTLE_LIMIT:?} of real time at virtual tick {} (unbounded packet stream)", self.now());
+                panic!(
+                    "HARNESS TIMEOUT: server traffic never went quiet within {SETTLE_LIMIT:?} of real time at virtual tick {} (unbounded packet stream)",
+                    self.now()
+                );
             }
             tokio::task::yield_now().await;
             tokio::task::spawn_blocking(|| std::thread::sleep(Duration::from_millis(2)))
@@ -527,7 +622,10 @@ impl Server {
             // ticks) run on `spawn_blocking` in real time; SmolMC retries
             // edits while one is in flight, so the tick must not advance
             // until it finishes (VALIDATION, "Full Linux run").
-            if now == last && !self.has_pending_block_commit() && !self.service.worlds.test_light_pending() {
+            if now == last
+                && !self.has_pending_block_commit()
+                && !self.service.worlds.test_light_pending()
+            {
                 stable += 1;
             } else {
                 stable = 0;
@@ -576,7 +674,13 @@ impl Server {
 
     /// Advances ticks until `pred` holds for `client`, up to `max` ticks.
     /// Returns the number of ticks advanced (0 if already true).
-    pub async fn until(&self, client: &Client, max: u64, what: &str, pred: impl Fn(&ClientState) -> bool) -> u64 {
+    pub async fn until(
+        &self,
+        client: &Client,
+        max: u64,
+        what: &str,
+        pred: impl Fn(&ClientState) -> bool,
+    ) -> u64 {
         self.settle().await;
         for t in 0..=max {
             if pred(&lock_now(&client.state, "ClientState (until predicate)")) {
@@ -603,9 +707,17 @@ impl Server {
     }
     pub async fn join_with(&self, name: &str, auto: AutoReply) -> Client {
         let client = self.connect(name, auto).await;
-        self.until(&client, 200, "initial join (login, teleport, chunks)", |s| {
-            s.entity != 0 && s.position.is_some() && s.pending_teleport.is_none() && s.batches > 0
-        })
+        self.until(
+            &client,
+            200,
+            "initial join (login, teleport, chunks)",
+            |s| {
+                s.entity != 0
+                    && s.position.is_some()
+                    && s.pending_teleport.is_none()
+                    && s.batches > 0
+            },
+        )
         .await;
         client
     }
@@ -644,7 +756,11 @@ impl Server {
                 (slot, item)
             })
             .collect();
-        let game = self.service.worlds.test_game(client.entity()).expect("player game state");
+        let game = self
+            .service
+            .worlds
+            .test_game(client.entity())
+            .expect("player game state");
         {
             let mut g = lock_now(&game, "player game state (fixture_inventory)");
             for s in g.inventory.slots.iter_mut() {
@@ -664,7 +780,14 @@ impl Server {
         self.service
             .hub()
             .await
-            .control_player(client.entity(), world.id, crate::replication::PlayerOp::GiveItem { item: smolmc_protocol_777::pvp::Item::Empty, potion_kind: 0 })
+            .control_player(
+                client.entity(),
+                world.id,
+                crate::replication::PlayerOp::GiveItem {
+                    item: smolmc_protocol_777::pvp::Item::Empty,
+                    potion_kind: 0,
+                },
+            )
             .expect("inventory sync op");
         self.settle().await;
         self.tick(1).await;
@@ -672,8 +795,16 @@ impl Server {
 
     /// Escape hatch for setup the dedicated fixtures do not cover. Tests that
     /// use it must say why in their documentation.
-    pub async fn with_game<T>(&self, client: &Client, f: impl FnOnce(&mut gameplay::State) -> T) -> T {
-        let game = self.service.worlds.test_game(client.entity()).expect("player game state");
+    pub async fn with_game<T>(
+        &self,
+        client: &Client,
+        f: impl FnOnce(&mut gameplay::State) -> T,
+    ) -> T {
+        let game = self
+            .service
+            .worlds
+            .test_game(client.entity())
+            .expect("player game state");
         // Setup closures must not panic while the production mutex is held
         // (it would poison it); run under catch_unwind and re-raise after the
         // guard is released and the poison cleared.
@@ -690,7 +821,14 @@ impl Server {
     }
     /// Sets health/food/saturation/exhaustion directly (test analogue of
     /// `/attribute`/`/effect` setup), then lets one tick sync them.
-    pub async fn fixture_vitals(&self, client: &Client, health: f32, food: i32, saturation: f32, exhaustion: f32) {
+    pub async fn fixture_vitals(
+        &self,
+        client: &Client,
+        health: f32,
+        food: i32,
+        saturation: f32,
+        exhaustion: f32,
+    ) {
         self.with_game(client, |g| {
             g.health = health;
             g.food = food;
@@ -714,23 +852,37 @@ impl Server {
     }
     /// `Service::give_effect` (the `/effect give` analogue).
     pub async fn fixture_effect(&self, client: &Client, effect: &str, amplifier: u8, ticks: i32) {
-        let (entity, uuid) = { let st = client.st(); (st.entity, st.uuid) };
+        let (entity, uuid) = {
+            let st = client.st();
+            (st.entity, st.uuid)
+        };
         self.service
             .give_effect(entity, uuid, effect, amplifier, ticks)
             .await
-            .unwrap_or_else(|e| panic!("MISSING FUNCTIONALITY: cannot give effect {effect}: {e:?}"));
+            .unwrap_or_else(|e| {
+                panic!("MISSING FUNCTIONALITY: cannot give effect {effect}: {e:?}")
+            });
         self.settle().await;
     }
     /// `Service::set_world_time`.
     pub async fn fixture_time(&self, ticks: i64, paused: bool) {
         let world = self.service.default_world().unwrap();
-        self.service.set_world_time(world, ticks, paused).await.expect("set_world_time");
+        self.service
+            .set_world_time(world, ticks, paused)
+            .await
+            .expect("set_world_time");
         self.settle().await;
     }
     /// `Service::set_game_mode` (0 survival, 1 creative, 2 adventure).
     pub async fn fixture_game_mode(&self, client: &Client, mode: u8) {
-        let (entity, uuid) = { let st = client.st(); (st.entity, st.uuid) };
-        self.service.set_game_mode(entity, uuid, mode).await.expect("set_game_mode");
+        let (entity, uuid) = {
+            let st = client.st();
+            (st.entity, st.uuid)
+        };
+        self.service
+            .set_game_mode(entity, uuid, mode)
+            .await
+            .expect("set_game_mode");
         self.settle().await;
     }
 
@@ -773,16 +925,21 @@ impl Server {
                  (vanilla console `/op {name}` -> PlayerList.op): {why}"
             );
         }
-        self.until(client, 5, "operator grant gate: own EntityEvent 28, then Commands", |st| {
-            operator_gate_reached(&st.events[mark..], entity)
-        })
+        self.until(
+            client,
+            5,
+            "operator grant gate: own EntityEvent 28, then Commands",
+            |st| operator_gate_reached(&st.events[mark..], entity),
+        )
         .await;
     }
     /// The implementation's operator grant. None exists yet.
     fn operator_grant_path(&self, _name: &str) -> Result<(), &'static str> {
-        Err("the implementation exposes no operator list, ops.json, permission \
+        Err(
+            "the implementation exposes no operator list, ops.json, permission \
              level or console command source; Service::invoke_command only \
-             dispatches bridge-registered callbacks")
+             dispatches bridge-registered callbacks",
+        )
     }
 
     /// Runs `command` (no leading slash) from vanilla's server console.
@@ -818,7 +975,13 @@ impl Server {
     /// [`Client::observed_difficulty`] for EASY instead.
     pub async fn set_difficulty(&self, client: &Client, name: &str, id: u8) {
         self.grant_operator(client).await;
-        self.command_feedback(client, &format!("difficulty {name}"), "commands.difficulty.success[", 5).await;
+        self.command_feedback(
+            client,
+            &format!("difficulty {name}"),
+            "commands.difficulty.success[",
+            5,
+        )
+        .await;
         assert_eq!(
             client.observed_difficulty(),
             Some(id),
@@ -845,13 +1008,21 @@ impl Server {
     ///   `CommandSourceStack.handleError`, both as the exception's raw
     ///   message. Use this to prove that a permissioned setup command took
     ///   effect before asserting the behaviour it enables.
-    pub async fn command_feedback(&self, client: &Client, command: &str, feedback: &str, max_ticks: u64) -> Vec<Event> {
+    pub async fn command_feedback(
+        &self,
+        client: &Client,
+        command: &str,
+        feedback: &str,
+        max_ticks: u64,
+    ) -> Vec<Event> {
         let mark = client.mark();
         client.send(out::chat_command(command));
         self.settle().await;
         let what = format!("`/{command}` feedback starting with `{feedback}`");
         self.until(client, max_ticks, &what, |st| {
-            st.events[mark..].iter().any(|e| system_chat_starts_with(e, feedback))
+            st.events[mark..]
+                .iter()
+                .any(|e| system_chat_starts_with(e, feedback))
         })
         .await;
         client.events_since(mark)
@@ -862,13 +1033,20 @@ impl Server {
     pub async fn fixture_block(&self, pos: [i32; 3], name: &str, props: &[(&str, &str)]) {
         let state = vanilla::state(name, props);
         let material = smolmc_world::Material::from_state(state).unwrap_or_else(|| {
-            panic!("MISSING FUNCTIONALITY: implementation cannot represent block {}", vanilla::describe_state(state))
+            panic!(
+                "MISSING FUNCTIONALITY: implementation cannot represent block {}",
+                vanilla::describe_state(state)
+            )
         });
         let world = self.service.default_world().unwrap();
         // Asynchronous lighting jobs in `worlds.light_pending` run on OS worker
         // threads independently of virtual time, so yield briefly if `Busy`.
         for attempt in 0..400 {
-            match self.service.edit_terrain(world, vec![(pos, material)]).await {
+            match self
+                .service
+                .edit_terrain(world, vec![(pos, material)])
+                .await
+            {
                 Ok(()) => break,
                 Err(smolmc_world::WorldError::Busy) if attempt + 1 < 400 => {
                     tokio::task::yield_now().await;
@@ -913,11 +1091,16 @@ async fn serve_post_login(
     connection.enable_encryption(&SHARED_KEY)?;
     // Login Start (username) is read by the real path before authentication.
     let first = connection.inbound.read_packet().await?;
-    let (username, _) = login::login_start(&first).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("{e:?}")))?;
+    let (username, _) = login::login_start(&first)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("{e:?}")))?;
     let mut uuid = [0u8; 16];
     uuid[0] = 0x7e;
     uuid[12..].copy_from_slice(&n.to_be_bytes());
-    let profile = login::Profile { uuid, name: username.to_owned(), properties: Vec::new() };
+    let profile = login::Profile {
+        uuid,
+        name: username.to_owned(),
+        properties: Vec::new(),
+    };
     let lease = service.registry.claim(profile.uuid)?;
     let entity = service
         .next_entity
@@ -927,7 +1110,10 @@ async fn serve_post_login(
     connection.outbound.send(&login::compression(256)).await?;
     connection.enable_compression(256)?;
     connection.inbound.set_limit(CONTROL_LIMIT)?;
-    connection.outbound.send(&login::login_finished(&profile, &service.protocol_session)).await?;
+    connection
+        .outbound
+        .send(&login::login_finished(&profile, &service.protocol_session))
+        .await?;
     login::empty_packet(&connection.inbound.read_packet().await?, 3)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("{e:?}")))?;
     let _lease = lease;
@@ -936,12 +1122,28 @@ async fn serve_post_login(
         .worlds
         .route(service.next_route.fetch_add(1, Relaxed))
         .map_err(|_| io::Error::other("no ready world"))?;
-    let handle = service.worlds.handle(instance).map_err(|_| io::Error::other("unknown world"))?;
+    let handle = service
+        .worlds
+        .handle(instance)
+        .map_err(|_| io::Error::other("unknown world"))?;
     connection
         .outbound
-        .send(&login::play_login_with_mode(entity, service.registries.dimension_id, crate::MAX_PLAYERS as i32, service.world_mode(handle)))
+        .send(&login::play_login_with_mode(
+            entity,
+            service.registries.dimension_id,
+            crate::MAX_PLAYERS as i32,
+            service.world_mode(handle),
+        ))
         .await?;
-    service.play(&mut connection, &context, entity, Arc::new(profile), instance).await
+    service
+        .play(
+            &mut connection,
+            &context,
+            entity,
+            Arc::new(profile),
+            instance,
+        )
+        .await
 }
 
 pub struct Client {
@@ -964,24 +1166,49 @@ impl Client {
         let mut hello = Wr::packet(vanilla::login_sb::HELLO);
         hello.string(name).raw(&[0; 16]);
         conn.outbound.send(&hello.0).await.unwrap();
-        let state = Arc::new(Mutex::new(ClientState { name: name.into(), auto, ..Default::default() }));
+        let state = Arc::new(Mutex::new(ClientState {
+            name: name.into(),
+            auto,
+            ..Default::default()
+        }));
         // Login: Set Compression, then Login Finished.
-        let p = real_deadline(PHASE_LIMIT, "Login Compression", conn.inbound.read_packet()).await.expect("login compression");
+        let p = real_deadline(PHASE_LIMIT, "Login Compression", conn.inbound.read_packet())
+            .await
+            .expect("login compression");
         let mut r = Rd::new(&p);
-        assert_eq!(r.varint().unwrap(), vanilla::login_cb::LOGIN_COMPRESSION, "expected Login Compression");
+        assert_eq!(
+            r.varint().unwrap(),
+            vanilla::login_cb::LOGIN_COMPRESSION,
+            "expected Login Compression"
+        );
         let threshold = r.varint().unwrap();
         conn.enable_compression(threshold as usize).unwrap();
-        let p = real_deadline(PHASE_LIMIT, "Login Finished", conn.inbound.read_packet()).await.expect("login finished");
+        let p = real_deadline(PHASE_LIMIT, "Login Finished", conn.inbound.read_packet())
+            .await
+            .expect("login finished");
         let mut r = Rd::new(&p);
         assert_eq!(r.varint().unwrap(), vanilla::login_cb::LOGIN_FINISHED);
         // ClientboundLoginFinishedPacket: GameProfile (UUID, name, properties).
         lock_now(&state, "ClientState (pump)").uuid = r.uuid().unwrap();
-        conn.outbound.send(&Wr::packet(vanilla::login_sb::LOGIN_ACKNOWLEDGED).0).await.unwrap();
+        conn.outbound
+            .send(&Wr::packet(vanilla::login_sb::LOGIN_ACKNOWLEDGED).0)
+            .await
+            .unwrap();
         configure_client(&mut conn, &state).await;
         let (tx, rx) = mpsc::unbounded_channel();
-        let task = tokio::spawn(pump(conn, ack, rx, Arc::clone(&state), Arc::clone(&server.shared)));
+        let task = tokio::spawn(pump(
+            conn,
+            ack,
+            rx,
+            Arc::clone(&state),
+            Arc::clone(&server.shared),
+        ));
         server.settle().await;
-        Self { state, tx, task: Some(task) }
+        Self {
+            state,
+            tx,
+            task: Some(task),
+        }
     }
 
     pub fn entity(&self) -> i32 {
@@ -1010,8 +1237,18 @@ impl Client {
     /// connection closed unexpectedly. Call at the end of every test.
     pub fn assert_healthy(&self) {
         let st = self.st();
-        assert!(st.decode_errors.is_empty(), "{}: packets failed vanilla decoding: {:#?}", st.name, st.decode_errors);
-        assert!(st.closed.is_none(), "{}: connection closed: {:?}", st.name, st.closed);
+        assert!(
+            st.decode_errors.is_empty(),
+            "{}: packets failed vanilla decoding: {:#?}",
+            st.name,
+            st.decode_errors
+        );
+        assert!(
+            st.closed.is_none(),
+            "{}: connection closed: {:?}",
+            st.name,
+            st.closed
+        );
     }
     pub fn position(&self) -> [f64; 3] {
         self.st().position.expect("no position yet")
@@ -1077,8 +1314,12 @@ impl AckPolicy {
 }
 
 async fn client_socket(address: std::net::SocketAddr) -> (TcpStream, AckPolicy) {
-    let stream = TcpStream::connect(address).await.expect("connect harness client");
-    stream.set_nodelay(true).expect("TCP_NODELAY on harness client socket");
+    let stream = TcpStream::connect(address)
+        .await
+        .expect("connect harness client");
+    stream
+        .set_nodelay(true)
+        .expect("TCP_NODELAY on harness client socket");
     #[cfg(target_os = "linux")]
     {
         let std_stream = stream.into_std().expect("harness socket into_std");
@@ -1104,16 +1345,33 @@ async fn configure_client(conn: &mut Connection, state: &Arc<Mutex<ClientState>>
     // language, viewDistance, chatVisibility FULL(0), colors, skin parts
     // 0x7f, main hand RIGHT(1), text filtering, allow listing,
     // particle status ALL(0).
-    info.string("en_us").u8(8).varint(0).bool(true).u8(0x7f).varint(1).bool(false).bool(true).varint(0);
+    info.string("en_us")
+        .u8(8)
+        .varint(0)
+        .bool(true)
+        .u8(0x7f)
+        .varint(1)
+        .bool(false)
+        .bool(true)
+        .varint(0);
     conn.outbound.send(&info.0).await.unwrap();
     loop {
-        let p = real_deadline(PHASE_LIMIT, "configuration packet", conn.inbound.read_packet()).await.expect("configuration packet");
+        let p = real_deadline(
+            PHASE_LIMIT,
+            "configuration packet",
+            conn.inbound.read_packet(),
+        )
+        .await
+        .expect("configuration packet");
         let mut r = Rd::new(&p);
         let id = r.varint().unwrap();
         match id {
             vanilla::configuration_cb::SELECT_KNOWN_PACKS => {
                 let mut w = Wr::packet(vanilla::configuration_sb::SELECT_KNOWN_PACKS);
-                w.varint(1).string("minecraft").string("core").string("26.3");
+                w.varint(1)
+                    .string("minecraft")
+                    .string("core")
+                    .string("26.3");
                 conn.outbound.send(&w.0).await.unwrap();
             }
             vanilla::configuration_cb::REGISTRY_DATA => {
@@ -1124,7 +1382,11 @@ async fn configure_client(conn: &mut Connection, state: &Arc<Mutex<ClientState>>
                 let mut entries = Vec::new();
                 for _ in 0..n {
                     let name = r.identifier().unwrap();
-                    let data = if r.bool().unwrap() { Some(r.nbt().unwrap()) } else { None };
+                    let data = if r.bool().unwrap() {
+                        Some(r.nbt().unwrap())
+                    } else {
+                        None
+                    };
                     entries.push((name, data));
                 }
                 r.finish().expect("registry data trailing bytes");
@@ -1137,7 +1399,10 @@ async fn configure_client(conn: &mut Connection, state: &Arc<Mutex<ClientState>>
                 conn.outbound.send(&w.0).await.unwrap();
             }
             vanilla::configuration_cb::FINISH_CONFIGURATION => {
-                conn.outbound.send(&Wr::packet(vanilla::configuration_sb::FINISH_CONFIGURATION).0).await.unwrap();
+                conn.outbound
+                    .send(&Wr::packet(vanilla::configuration_sb::FINISH_CONFIGURATION).0)
+                    .await
+                    .unwrap();
                 break;
             }
             vanilla::configuration_cb::DISCONNECT => {
@@ -1177,7 +1442,9 @@ async fn pump(
         let packet = match packet {
             Ok(p) => p,
             Err(e) => {
-                lock_now(&state, "ClientState (pump)").closed.get_or_insert(format!("read: {e} ({:?})", e.kind()));
+                lock_now(&state, "ClientState (pump)")
+                    .closed
+                    .get_or_insert(format!("read: {e} ({:?})", e.kind()));
                 shared.activity.fetch_add(1, Relaxed);
                 return;
             }
@@ -1193,7 +1460,9 @@ async fn pump(
         let id = match r.varint() {
             Ok(id) => id,
             Err(e) => {
-                lock_now(&state, "ClientState (pump)").decode_errors.push(format!("packet id: {e}"));
+                lock_now(&state, "ClientState (pump)")
+                    .decode_errors
+                    .push(format!("packet id: {e}"));
                 continue;
             }
         };
@@ -1207,7 +1476,9 @@ async fn pump(
         }
         for p in replies {
             if conn.outbound.send(&p).await.is_err() {
-                lock_now(&state, "ClientState (pump)").closed.get_or_insert("write failed".into());
+                lock_now(&state, "ClientState (pump)")
+                    .closed
+                    .get_or_insert("write failed".into());
                 return;
             }
         }
@@ -1218,13 +1489,26 @@ async fn pump(
 /// Updates the client model and queues mandatory protocol replies.
 fn apply(st: &mut ClientState, pkt: &Cb, tick: u64, replies: &mut Vec<Vec<u8>>) {
     match pkt {
-        Cb::Login { entity, game_mode, dim_type, dimension, .. } => {
+        Cb::Login {
+            entity,
+            game_mode,
+            dim_type,
+            dimension,
+            ..
+        } => {
             st.entity = *entity;
             st.game_mode = Some(*game_mode);
             st.enter_level(*dim_type, dimension, tick);
         }
         Cb::KeepAlive { id } if st.auto.keep_alive => replies.push(out::keep_alive(*id)),
-        Cb::PlayerPosition { teleport, pos, yaw, pitch, relatives, .. } => {
+        Cb::PlayerPosition {
+            teleport,
+            pos,
+            yaw,
+            pitch,
+            relatives,
+            ..
+        } => {
             let old = st.position.unwrap_or([0.0; 3]);
             // Relative bits (world/entity/Relative.java): X 0, Y 1, Z 2, Y_ROT 3, X_ROT 4.
             let mut p = *pos;
@@ -1233,8 +1517,16 @@ fn apply(st: &mut ClientState, pkt: &Cb, tick: u64, replies: &mut Vec<Vec<u8>>) 
                     p[i] += old[i];
                 }
             }
-            let y = if relatives & 8 != 0 { st.rotation.0 + yaw } else { *yaw };
-            let x = if relatives & 16 != 0 { st.rotation.1 + pitch } else { *pitch };
+            let y = if relatives & 8 != 0 {
+                st.rotation.0 + yaw
+            } else {
+                *yaw
+            };
+            let x = if relatives & 16 != 0 {
+                st.rotation.1 + pitch
+            } else {
+                *pitch
+            };
             st.position = Some(p);
             st.rotation = (y, x);
             st.teleports += 1;
@@ -1268,15 +1560,39 @@ fn apply(st: &mut ClientState, pkt: &Cb, tick: u64, replies: &mut Vec<Vec<u8>>) 
                 st.set_block(*p, *s);
             }
         }
-        Cb::AddEntity { id, uuid, kind, pos, vel, data, .. } => {
-            st.entities.insert(*id, EntityView { kind: *kind, uuid: *uuid, pos: *pos, vel: *vel, data: *data, spawned_tick: tick, ..Default::default() });
+        Cb::AddEntity {
+            id,
+            uuid,
+            kind,
+            pos,
+            vel,
+            data,
+            ..
+        } => {
+            st.entities.insert(
+                *id,
+                EntityView {
+                    kind: *kind,
+                    uuid: *uuid,
+                    pos: *pos,
+                    vel: *vel,
+                    data: *data,
+                    spawned_tick: tick,
+                    ..Default::default()
+                },
+            );
         }
         Cb::RemoveEntities { ids } => {
             for i in ids {
                 st.entities.remove(i);
             }
         }
-        Cb::MoveEntity { id, delta: Some(d), on_ground, .. } => {
+        Cb::MoveEntity {
+            id,
+            delta: Some(d),
+            on_ground,
+            ..
+        } => {
             if let Some(e) = st.entities.get_mut(id) {
                 // ClientboundMoveEntityPacket deltas are 1/4096 block
                 // (VecDeltaCodec.encode: round(v * 4096)).
@@ -1286,7 +1602,12 @@ fn apply(st: &mut ClientState, pkt: &Cb, tick: u64, replies: &mut Vec<Vec<u8>>) 
                 e.on_ground = *on_ground;
             }
         }
-        Cb::EntityPositionSync { id, pos, on_ground, .. } | Cb::TeleportEntity { id, pos, on_ground, .. } => {
+        Cb::EntityPositionSync {
+            id, pos, on_ground, ..
+        }
+        | Cb::TeleportEntity {
+            id, pos, on_ground, ..
+        } => {
             if let Some(e) = st.entities.get_mut(id) {
                 e.pos = *pos;
                 e.on_ground = *on_ground;
@@ -1309,7 +1630,12 @@ fn apply(st: &mut ClientState, pkt: &Cb, tick: u64, replies: &mut Vec<Vec<u8>>) 
                 }
             }
         }
-        Cb::ContainerContent { window, state, items, carried } => {
+        Cb::ContainerContent {
+            window,
+            state,
+            items,
+            carried,
+        } => {
             if *window == 0 {
                 st.inventory = items.clone();
                 st.inventory_state = *state;
@@ -1319,7 +1645,12 @@ fn apply(st: &mut ClientState, pkt: &Cb, tick: u64, replies: &mut Vec<Vec<u8>>) 
             }
             st.cursor = carried.clone();
         }
-        Cb::ContainerSlot { window, state, slot, item } => {
+        Cb::ContainerSlot {
+            window,
+            state,
+            slot,
+            item,
+        } => {
             if *window == -1 && *slot == -1 {
                 st.cursor = item.clone();
             } else if *window == 0 {
@@ -1362,13 +1693,28 @@ fn apply(st: &mut ClientState, pkt: &Cb, tick: u64, replies: &mut Vec<Vec<u8>>) 
         Cb::ContainerData { prop, value, .. } => {
             st.window_data.insert(*prop, *value);
         }
-        Cb::Health { health, food, saturation } => st.health = Some((*health, *food, *saturation)),
+        Cb::Health {
+            health,
+            food,
+            saturation,
+        } => st.health = Some((*health, *food, *saturation)),
         Cb::GameEvent { event: 3, param } => st.game_mode = Some(*param as i8),
-        Cb::Respawn { game_mode, dim_type, dimension, .. } => {
+        Cb::Respawn {
+            game_mode,
+            dim_type,
+            dimension,
+            ..
+        } => {
             st.game_mode = Some(*game_mode);
             st.enter_level(*dim_type, dimension, tick);
         }
-        Cb::UpdateMobEffect { id, effect, amplifier, duration, flags } if *id == st.entity => {
+        Cb::UpdateMobEffect {
+            id,
+            effect,
+            amplifier,
+            duration,
+            flags,
+        } if *id == st.entity => {
             st.effects.insert(*effect, (*amplifier, *duration, *flags));
         }
         Cb::RemoveMobEffect { id, effect } if *id == st.entity => {
@@ -1403,7 +1749,11 @@ pub fn operator_gate_reached(events: &[Event], entity: i32) -> bool {
     events
         .iter()
         .position(|e| matches!(e.pkt, Cb::EntityEvent { id, event: 28 } if id == entity))
-        .is_some_and(|i| events[i + 1..].iter().any(|e| e.id == vanilla::play_cb::COMMANDS))
+        .is_some_and(|i| {
+            events[i + 1..]
+                .iter()
+                .any(|e| e.id == vanilla::play_cb::COMMANDS)
+        })
 }
 
 /// True if `e` is a SystemChat whose plain text (`codec::Text::plain`)
@@ -1423,5 +1773,9 @@ pub fn last_difficulty(events: &[Event]) -> Option<u8> {
 }
 
 pub fn fmt_events(events: &[Event]) -> String {
-    events.iter().map(|e| format!("t{} {:?}", e.tick, e.pkt)).collect::<Vec<_>>().join("\n")
+    events
+        .iter()
+        .map(|e| format!("t{} {:?}", e.tick, e.pkt))
+        .collect::<Vec<_>>()
+        .join("\n")
 }

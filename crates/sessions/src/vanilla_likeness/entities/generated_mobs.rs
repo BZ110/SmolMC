@@ -100,7 +100,11 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: true,
         allowed_in_peaceful: false,
         client_tracking_range: 8,
-        loot: &[LootBound { item: "blaze_rod", min: 0, max: 1 }],
+        loot: &[LootBound {
+            item: "blaze_rod",
+            min: 0,
+            max: 1,
+        }],
     },
     MobSpec {
         id: "bogged",
@@ -113,7 +117,23 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: false,
         allowed_in_peaceful: false,
         client_tracking_range: 8,
-        loot: &[LootBound { item: "arrow", min: 0, max: 2 }, LootBound { item: "bone", min: 0, max: 2 }, LootBound { item: "tipped_arrow", min: 0, max: 1 }],
+        loot: &[
+            LootBound {
+                item: "arrow",
+                min: 0,
+                max: 2,
+            },
+            LootBound {
+                item: "bone",
+                min: 0,
+                max: 2,
+            },
+            LootBound {
+                item: "tipped_arrow",
+                min: 0,
+                max: 1,
+            },
+        ],
     },
     MobSpec {
         id: "breeze",
@@ -126,7 +146,11 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: false,
         allowed_in_peaceful: false,
         client_tracking_range: 10,
-        loot: &[LootBound { item: "breeze_rod", min: 0, max: 2 }],
+        loot: &[LootBound {
+            item: "breeze_rod",
+            min: 0,
+            max: 2,
+        }],
     },
     MobSpec {
         id: "camel",
@@ -152,7 +176,11 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: false,
         allowed_in_peaceful: true,
         client_tracking_range: 10,
-        loot: &[LootBound { item: "rotten_flesh", min: 2, max: 3 }],
+        loot: &[LootBound {
+            item: "rotten_flesh",
+            min: 2,
+            max: 3,
+        }],
     },
     MobSpec {
         id: "cat",
@@ -165,7 +193,11 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: false,
         allowed_in_peaceful: true,
         client_tracking_range: 8,
-        loot: &[LootBound { item: "string", min: 0, max: 2 }],
+        loot: &[LootBound {
+            item: "string",
+            min: 0,
+            max: 2,
+        }],
     },
     MobSpec {
         id: "cave_spider",
@@ -178,7 +210,18 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: false,
         allowed_in_peaceful: false,
         client_tracking_range: 8,
-        loot: &[LootBound { item: "spider_eye", min: 0, max: 1 }, LootBound { item: "string", min: 0, max: 2 }],
+        loot: &[
+            LootBound {
+                item: "spider_eye",
+                min: 0,
+                max: 1,
+            },
+            LootBound {
+                item: "string",
+                min: 0,
+                max: 2,
+            },
+        ],
     },
     MobSpec {
         id: "chicken",
@@ -191,7 +234,18 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: false,
         allowed_in_peaceful: true,
         client_tracking_range: 10,
-        loot: &[LootBound { item: "chicken", min: 1, max: 1 }, LootBound { item: "feather", min: 0, max: 2 }],
+        loot: &[
+            LootBound {
+                item: "chicken",
+                min: 1,
+                max: 1,
+            },
+            LootBound {
+                item: "feather",
+                min: 0,
+                max: 2,
+            },
+        ],
     },
     MobSpec {
         id: "cod",
@@ -204,7 +258,18 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: false,
         allowed_in_peaceful: true,
         client_tracking_range: 4,
-        loot: &[LootBound { item: "bone_meal", min: 0, max: 1 }, LootBound { item: "cod", min: 1, max: 1 }],
+        loot: &[
+            LootBound {
+                item: "bone_meal",
+                min: 0,
+                max: 1,
+            },
+            LootBound {
+                item: "cod",
+                min: 1,
+                max: 1,
+            },
+        ],
     },
     MobSpec {
         id: "copper_golem",
@@ -217,7 +282,11 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: false,
         allowed_in_peaceful: true,
         client_tracking_range: 10,
-        loot: &[LootBound { item: "copper_ingot", min: 1, max: 3 }],
+        loot: &[LootBound {
+            item: "copper_ingot",
+            min: 1,
+            max: 3,
+        }],
     },
     MobSpec {
         id: "cow",
@@ -230,7 +299,18 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: false,
         allowed_in_peaceful: true,
         client_tracking_range: 10,
-        loot: &[LootBound { item: "beef", min: 1, max: 3 }, LootBound { item: "leather", min: 0, max: 2 }],
+        loot: &[
+            LootBound {
+                item: "beef",
+                min: 1,
+                max: 3,
+            },
+            LootBound {
+                item: "leather",
+                min: 0,
+                max: 2,
+            },
+        ],
     },
     MobSpec {
         id: "creaking",
@@ -256,7 +336,11 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: false,
         allowed_in_peaceful: false,
         client_tracking_range: 8,
-        loot: &[LootBound { item: "gunpowder", min: 0, max: 2 }],
+        loot: &[LootBound {
+            item: "gunpowder",
+            min: 0,
+            max: 2,
+        }],
     },
     MobSpec {
         id: "dolphin",
@@ -269,7 +353,11 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: false,
         allowed_in_peaceful: true,
         client_tracking_range: 5,
-        loot: &[LootBound { item: "cod", min: 0, max: 1 }],
+        loot: &[LootBound {
+            item: "cod",
+            min: 0,
+            max: 1,
+        }],
     },
     MobSpec {
         id: "donkey",
@@ -282,7 +370,11 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: false,
         allowed_in_peaceful: true,
         client_tracking_range: 10,
-        loot: &[LootBound { item: "leather", min: 0, max: 2 }],
+        loot: &[LootBound {
+            item: "leather",
+            min: 0,
+            max: 2,
+        }],
     },
     MobSpec {
         id: "drowned",
@@ -295,7 +387,18 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: false,
         allowed_in_peaceful: false,
         client_tracking_range: 8,
-        loot: &[LootBound { item: "copper_ingot", min: 0, max: 1 }, LootBound { item: "rotten_flesh", min: 0, max: 2 }],
+        loot: &[
+            LootBound {
+                item: "copper_ingot",
+                min: 0,
+                max: 1,
+            },
+            LootBound {
+                item: "rotten_flesh",
+                min: 0,
+                max: 2,
+            },
+        ],
     },
     MobSpec {
         id: "elder_guardian",
@@ -308,7 +411,48 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: false,
         allowed_in_peaceful: false,
         client_tracking_range: 10,
-        loot: &[LootBound { item: "cod", min: 0, max: 1 }, LootBound { item: "prismarine_crystals", min: 1, max: 1 }, LootBound { item: "prismarine_shard", min: 0, max: 2 }, LootBound { item: "pufferfish", min: 0, max: 1 }, LootBound { item: "salmon", min: 0, max: 1 }, LootBound { item: "tide_armor_trim_smithing_template", min: 1, max: 1 }, LootBound { item: "tropical_fish", min: 0, max: 1 }, LootBound { item: "wet_sponge", min: 0, max: 1 }],
+        loot: &[
+            LootBound {
+                item: "cod",
+                min: 0,
+                max: 1,
+            },
+            LootBound {
+                item: "prismarine_crystals",
+                min: 1,
+                max: 1,
+            },
+            LootBound {
+                item: "prismarine_shard",
+                min: 0,
+                max: 2,
+            },
+            LootBound {
+                item: "pufferfish",
+                min: 0,
+                max: 1,
+            },
+            LootBound {
+                item: "salmon",
+                min: 0,
+                max: 1,
+            },
+            LootBound {
+                item: "tide_armor_trim_smithing_template",
+                min: 1,
+                max: 1,
+            },
+            LootBound {
+                item: "tropical_fish",
+                min: 0,
+                max: 1,
+            },
+            LootBound {
+                item: "wet_sponge",
+                min: 0,
+                max: 1,
+            },
+        ],
     },
     MobSpec {
         id: "enderman",
@@ -321,7 +465,11 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: false,
         allowed_in_peaceful: false,
         client_tracking_range: 8,
-        loot: &[LootBound { item: "ender_pearl", min: 0, max: 1 }],
+        loot: &[LootBound {
+            item: "ender_pearl",
+            min: 0,
+            max: 1,
+        }],
     },
     MobSpec {
         id: "endermite",
@@ -360,7 +508,18 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: false,
         allowed_in_peaceful: false,
         client_tracking_range: 8,
-        loot: &[LootBound { item: "emerald", min: 0, max: 1 }, LootBound { item: "totem_of_undying", min: 1, max: 1 }],
+        loot: &[
+            LootBound {
+                item: "emerald",
+                min: 0,
+                max: 1,
+            },
+            LootBound {
+                item: "totem_of_undying",
+                min: 1,
+                max: 1,
+            },
+        ],
     },
     MobSpec {
         id: "fox",
@@ -399,7 +558,23 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: true,
         allowed_in_peaceful: false,
         client_tracking_range: 10,
-        loot: &[LootBound { item: "ghast_tear", min: 0, max: 1 }, LootBound { item: "gunpowder", min: 0, max: 2 }, LootBound { item: "music_disc_tears", min: 0, max: 1 }],
+        loot: &[
+            LootBound {
+                item: "ghast_tear",
+                min: 0,
+                max: 1,
+            },
+            LootBound {
+                item: "gunpowder",
+                min: 0,
+                max: 2,
+            },
+            LootBound {
+                item: "music_disc_tears",
+                min: 0,
+                max: 1,
+            },
+        ],
     },
     MobSpec {
         id: "giant",
@@ -425,7 +600,11 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: false,
         allowed_in_peaceful: true,
         client_tracking_range: 10,
-        loot: &[LootBound { item: "glow_ink_sac", min: 1, max: 3 }],
+        loot: &[LootBound {
+            item: "glow_ink_sac",
+            min: 1,
+            max: 3,
+        }],
     },
     MobSpec {
         id: "goat",
@@ -451,7 +630,38 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: false,
         allowed_in_peaceful: false,
         client_tracking_range: 8,
-        loot: &[LootBound { item: "cod", min: 0, max: 1 }, LootBound { item: "prismarine_crystals", min: 1, max: 1 }, LootBound { item: "prismarine_shard", min: 0, max: 2 }, LootBound { item: "pufferfish", min: 0, max: 1 }, LootBound { item: "salmon", min: 0, max: 1 }, LootBound { item: "tropical_fish", min: 0, max: 1 }],
+        loot: &[
+            LootBound {
+                item: "cod",
+                min: 0,
+                max: 1,
+            },
+            LootBound {
+                item: "prismarine_crystals",
+                min: 1,
+                max: 1,
+            },
+            LootBound {
+                item: "prismarine_shard",
+                min: 0,
+                max: 2,
+            },
+            LootBound {
+                item: "pufferfish",
+                min: 0,
+                max: 1,
+            },
+            LootBound {
+                item: "salmon",
+                min: 0,
+                max: 1,
+            },
+            LootBound {
+                item: "tropical_fish",
+                min: 0,
+                max: 1,
+            },
+        ],
     },
     MobSpec {
         id: "happy_ghast",
@@ -477,7 +687,18 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: false,
         allowed_in_peaceful: false,
         client_tracking_range: 8,
-        loot: &[LootBound { item: "leather", min: 0, max: 1 }, LootBound { item: "porkchop", min: 2, max: 4 }],
+        loot: &[
+            LootBound {
+                item: "leather",
+                min: 0,
+                max: 1,
+            },
+            LootBound {
+                item: "porkchop",
+                min: 2,
+                max: 4,
+            },
+        ],
     },
     MobSpec {
         id: "horse",
@@ -490,7 +711,11 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: false,
         allowed_in_peaceful: true,
         client_tracking_range: 10,
-        loot: &[LootBound { item: "leather", min: 0, max: 2 }],
+        loot: &[LootBound {
+            item: "leather",
+            min: 0,
+            max: 2,
+        }],
     },
     MobSpec {
         id: "husk",
@@ -503,7 +728,33 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: false,
         allowed_in_peaceful: false,
         client_tracking_range: 8,
-        loot: &[LootBound { item: "carrot", min: 0, max: 1 }, LootBound { item: "iron_ingot", min: 0, max: 1 }, LootBound { item: "potato", min: 0, max: 1 }, LootBound { item: "rabbit_foot", min: 0, max: 1 }, LootBound { item: "rotten_flesh", min: 0, max: 2 }],
+        loot: &[
+            LootBound {
+                item: "carrot",
+                min: 0,
+                max: 1,
+            },
+            LootBound {
+                item: "iron_ingot",
+                min: 0,
+                max: 1,
+            },
+            LootBound {
+                item: "potato",
+                min: 0,
+                max: 1,
+            },
+            LootBound {
+                item: "rabbit_foot",
+                min: 0,
+                max: 1,
+            },
+            LootBound {
+                item: "rotten_flesh",
+                min: 0,
+                max: 2,
+            },
+        ],
     },
     MobSpec {
         id: "illusioner",
@@ -529,7 +780,18 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: false,
         allowed_in_peaceful: true,
         client_tracking_range: 10,
-        loot: &[LootBound { item: "iron_ingot", min: 3, max: 5 }, LootBound { item: "poppy", min: 0, max: 2 }],
+        loot: &[
+            LootBound {
+                item: "iron_ingot",
+                min: 3,
+                max: 5,
+            },
+            LootBound {
+                item: "poppy",
+                min: 0,
+                max: 2,
+            },
+        ],
     },
     MobSpec {
         id: "llama",
@@ -542,7 +804,11 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: false,
         allowed_in_peaceful: true,
         client_tracking_range: 10,
-        loot: &[LootBound { item: "leather", min: 0, max: 2 }],
+        loot: &[LootBound {
+            item: "leather",
+            min: 0,
+            max: 2,
+        }],
     },
     MobSpec {
         id: "magma_cube",
@@ -555,7 +821,28 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: true,
         allowed_in_peaceful: false,
         client_tracking_range: 8,
-        loot: &[LootBound { item: "magma_cream", min: 0, max: 1 }, LootBound { item: "ochre_froglight", min: 0, max: 1 }, LootBound { item: "pearlescent_froglight", min: 0, max: 1 }, LootBound { item: "verdant_froglight", min: 0, max: 1 }],
+        loot: &[
+            LootBound {
+                item: "magma_cream",
+                min: 0,
+                max: 1,
+            },
+            LootBound {
+                item: "ochre_froglight",
+                min: 0,
+                max: 1,
+            },
+            LootBound {
+                item: "pearlescent_froglight",
+                min: 0,
+                max: 1,
+            },
+            LootBound {
+                item: "verdant_froglight",
+                min: 0,
+                max: 1,
+            },
+        ],
     },
     MobSpec {
         id: "mooshroom",
@@ -568,7 +855,18 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: false,
         allowed_in_peaceful: true,
         client_tracking_range: 10,
-        loot: &[LootBound { item: "beef", min: 1, max: 3 }, LootBound { item: "leather", min: 0, max: 2 }],
+        loot: &[
+            LootBound {
+                item: "beef",
+                min: 1,
+                max: 3,
+            },
+            LootBound {
+                item: "leather",
+                min: 0,
+                max: 2,
+            },
+        ],
     },
     MobSpec {
         id: "mule",
@@ -581,7 +879,11 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: false,
         allowed_in_peaceful: true,
         client_tracking_range: 8,
-        loot: &[LootBound { item: "leather", min: 0, max: 2 }],
+        loot: &[LootBound {
+            item: "leather",
+            min: 0,
+            max: 2,
+        }],
     },
     MobSpec {
         id: "nautilus",
@@ -594,7 +896,11 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: false,
         allowed_in_peaceful: true,
         client_tracking_range: 10,
-        loot: &[LootBound { item: "nautilus_shell", min: 0, max: 1 }],
+        loot: &[LootBound {
+            item: "nautilus_shell",
+            min: 0,
+            max: 1,
+        }],
     },
     MobSpec {
         id: "ocelot",
@@ -620,7 +926,11 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: false,
         allowed_in_peaceful: true,
         client_tracking_range: 10,
-        loot: &[LootBound { item: "bamboo", min: 1, max: 1 }],
+        loot: &[LootBound {
+            item: "bamboo",
+            min: 1,
+            max: 1,
+        }],
     },
     MobSpec {
         id: "parched",
@@ -633,7 +943,23 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: false,
         allowed_in_peaceful: false,
         client_tracking_range: 8,
-        loot: &[LootBound { item: "arrow", min: 0, max: 2 }, LootBound { item: "bone", min: 0, max: 2 }, LootBound { item: "tipped_arrow", min: 0, max: 1 }],
+        loot: &[
+            LootBound {
+                item: "arrow",
+                min: 0,
+                max: 2,
+            },
+            LootBound {
+                item: "bone",
+                min: 0,
+                max: 2,
+            },
+            LootBound {
+                item: "tipped_arrow",
+                min: 0,
+                max: 1,
+            },
+        ],
     },
     MobSpec {
         id: "parrot",
@@ -646,7 +972,11 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: false,
         allowed_in_peaceful: true,
         client_tracking_range: 8,
-        loot: &[LootBound { item: "feather", min: 1, max: 2 }],
+        loot: &[LootBound {
+            item: "feather",
+            min: 1,
+            max: 2,
+        }],
     },
     MobSpec {
         id: "phantom",
@@ -659,7 +989,11 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: false,
         allowed_in_peaceful: false,
         client_tracking_range: 8,
-        loot: &[LootBound { item: "phantom_membrane", min: 0, max: 1 }],
+        loot: &[LootBound {
+            item: "phantom_membrane",
+            min: 0,
+            max: 1,
+        }],
     },
     MobSpec {
         id: "pig",
@@ -672,7 +1006,11 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: false,
         allowed_in_peaceful: true,
         client_tracking_range: 10,
-        loot: &[LootBound { item: "porkchop", min: 1, max: 3 }],
+        loot: &[LootBound {
+            item: "porkchop",
+            min: 1,
+            max: 3,
+        }],
     },
     MobSpec {
         id: "piglin",
@@ -711,7 +1049,11 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: false,
         allowed_in_peaceful: false,
         client_tracking_range: 8,
-        loot: &[LootBound { item: "ominous_bottle", min: 0, max: 1 }],
+        loot: &[LootBound {
+            item: "ominous_bottle",
+            min: 0,
+            max: 1,
+        }],
     },
     MobSpec {
         id: "polar_bear",
@@ -724,7 +1066,18 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: false,
         allowed_in_peaceful: true,
         client_tracking_range: 10,
-        loot: &[LootBound { item: "cod", min: 0, max: 2 }, LootBound { item: "salmon", min: 0, max: 2 }],
+        loot: &[
+            LootBound {
+                item: "cod",
+                min: 0,
+                max: 2,
+            },
+            LootBound {
+                item: "salmon",
+                min: 0,
+                max: 2,
+            },
+        ],
     },
     MobSpec {
         id: "pufferfish",
@@ -737,7 +1090,18 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: false,
         allowed_in_peaceful: true,
         client_tracking_range: 4,
-        loot: &[LootBound { item: "bone_meal", min: 0, max: 1 }, LootBound { item: "pufferfish", min: 1, max: 1 }],
+        loot: &[
+            LootBound {
+                item: "bone_meal",
+                min: 0,
+                max: 1,
+            },
+            LootBound {
+                item: "pufferfish",
+                min: 1,
+                max: 1,
+            },
+        ],
     },
     MobSpec {
         id: "rabbit",
@@ -750,7 +1114,23 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: false,
         allowed_in_peaceful: true,
         client_tracking_range: 8,
-        loot: &[LootBound { item: "rabbit", min: 1, max: 1 }, LootBound { item: "rabbit_foot", min: 0, max: 1 }, LootBound { item: "rabbit_hide", min: 0, max: 1 }],
+        loot: &[
+            LootBound {
+                item: "rabbit",
+                min: 1,
+                max: 1,
+            },
+            LootBound {
+                item: "rabbit_foot",
+                min: 0,
+                max: 1,
+            },
+            LootBound {
+                item: "rabbit_hide",
+                min: 0,
+                max: 1,
+            },
+        ],
     },
     MobSpec {
         id: "ravager",
@@ -763,7 +1143,11 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: false,
         allowed_in_peaceful: false,
         client_tracking_range: 10,
-        loot: &[LootBound { item: "saddle", min: 1, max: 1 }],
+        loot: &[LootBound {
+            item: "saddle",
+            min: 1,
+            max: 1,
+        }],
     },
     MobSpec {
         id: "salmon",
@@ -776,7 +1160,18 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: false,
         allowed_in_peaceful: true,
         client_tracking_range: 4,
-        loot: &[LootBound { item: "bone_meal", min: 0, max: 1 }, LootBound { item: "salmon", min: 1, max: 1 }],
+        loot: &[
+            LootBound {
+                item: "bone_meal",
+                min: 0,
+                max: 1,
+            },
+            LootBound {
+                item: "salmon",
+                min: 1,
+                max: 1,
+            },
+        ],
     },
     MobSpec {
         id: "sheep",
@@ -789,7 +1184,93 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: false,
         allowed_in_peaceful: true,
         client_tracking_range: 10,
-        loot: &[LootBound { item: "black_wool", min: 0, max: 1 }, LootBound { item: "blue_wool", min: 0, max: 1 }, LootBound { item: "brown_wool", min: 0, max: 1 }, LootBound { item: "cyan_wool", min: 0, max: 1 }, LootBound { item: "gray_wool", min: 0, max: 1 }, LootBound { item: "green_wool", min: 0, max: 1 }, LootBound { item: "light_blue_wool", min: 0, max: 1 }, LootBound { item: "light_gray_wool", min: 0, max: 1 }, LootBound { item: "lime_wool", min: 0, max: 1 }, LootBound { item: "magenta_wool", min: 0, max: 1 }, LootBound { item: "mutton", min: 1, max: 2 }, LootBound { item: "orange_wool", min: 0, max: 1 }, LootBound { item: "pink_wool", min: 0, max: 1 }, LootBound { item: "purple_wool", min: 0, max: 1 }, LootBound { item: "red_wool", min: 0, max: 1 }, LootBound { item: "white_wool", min: 0, max: 1 }, LootBound { item: "yellow_wool", min: 0, max: 1 }],
+        loot: &[
+            LootBound {
+                item: "black_wool",
+                min: 0,
+                max: 1,
+            },
+            LootBound {
+                item: "blue_wool",
+                min: 0,
+                max: 1,
+            },
+            LootBound {
+                item: "brown_wool",
+                min: 0,
+                max: 1,
+            },
+            LootBound {
+                item: "cyan_wool",
+                min: 0,
+                max: 1,
+            },
+            LootBound {
+                item: "gray_wool",
+                min: 0,
+                max: 1,
+            },
+            LootBound {
+                item: "green_wool",
+                min: 0,
+                max: 1,
+            },
+            LootBound {
+                item: "light_blue_wool",
+                min: 0,
+                max: 1,
+            },
+            LootBound {
+                item: "light_gray_wool",
+                min: 0,
+                max: 1,
+            },
+            LootBound {
+                item: "lime_wool",
+                min: 0,
+                max: 1,
+            },
+            LootBound {
+                item: "magenta_wool",
+                min: 0,
+                max: 1,
+            },
+            LootBound {
+                item: "mutton",
+                min: 1,
+                max: 2,
+            },
+            LootBound {
+                item: "orange_wool",
+                min: 0,
+                max: 1,
+            },
+            LootBound {
+                item: "pink_wool",
+                min: 0,
+                max: 1,
+            },
+            LootBound {
+                item: "purple_wool",
+                min: 0,
+                max: 1,
+            },
+            LootBound {
+                item: "red_wool",
+                min: 0,
+                max: 1,
+            },
+            LootBound {
+                item: "white_wool",
+                min: 0,
+                max: 1,
+            },
+            LootBound {
+                item: "yellow_wool",
+                min: 0,
+                max: 1,
+            },
+        ],
     },
     MobSpec {
         id: "shulker",
@@ -802,7 +1283,11 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: true,
         allowed_in_peaceful: true,
         client_tracking_range: 10,
-        loot: &[LootBound { item: "shulker_shell", min: 0, max: 1 }],
+        loot: &[LootBound {
+            item: "shulker_shell",
+            min: 0,
+            max: 1,
+        }],
     },
     MobSpec {
         id: "silverfish",
@@ -828,7 +1313,18 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: false,
         allowed_in_peaceful: false,
         client_tracking_range: 8,
-        loot: &[LootBound { item: "arrow", min: 0, max: 2 }, LootBound { item: "bone", min: 0, max: 2 }],
+        loot: &[
+            LootBound {
+                item: "arrow",
+                min: 0,
+                max: 2,
+            },
+            LootBound {
+                item: "bone",
+                min: 0,
+                max: 2,
+            },
+        ],
     },
     MobSpec {
         id: "skeleton_horse",
@@ -841,7 +1337,11 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: false,
         allowed_in_peaceful: true,
         client_tracking_range: 10,
-        loot: &[LootBound { item: "bone", min: 0, max: 2 }],
+        loot: &[LootBound {
+            item: "bone",
+            min: 0,
+            max: 2,
+        }],
     },
     MobSpec {
         id: "slime",
@@ -854,7 +1354,11 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: false,
         allowed_in_peaceful: false,
         client_tracking_range: 10,
-        loot: &[LootBound { item: "slime_ball", min: 0, max: 2 }],
+        loot: &[LootBound {
+            item: "slime_ball",
+            min: 0,
+            max: 2,
+        }],
     },
     MobSpec {
         id: "sniffer",
@@ -880,7 +1384,11 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: false,
         allowed_in_peaceful: true,
         client_tracking_range: 8,
-        loot: &[LootBound { item: "snowball", min: 0, max: 15 }],
+        loot: &[LootBound {
+            item: "snowball",
+            min: 0,
+            max: 15,
+        }],
     },
     MobSpec {
         id: "spider",
@@ -893,7 +1401,18 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: false,
         allowed_in_peaceful: false,
         client_tracking_range: 8,
-        loot: &[LootBound { item: "spider_eye", min: 0, max: 1 }, LootBound { item: "string", min: 0, max: 2 }],
+        loot: &[
+            LootBound {
+                item: "spider_eye",
+                min: 0,
+                max: 1,
+            },
+            LootBound {
+                item: "string",
+                min: 0,
+                max: 2,
+            },
+        ],
     },
     MobSpec {
         id: "squid",
@@ -906,7 +1425,11 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: false,
         allowed_in_peaceful: true,
         client_tracking_range: 8,
-        loot: &[LootBound { item: "ink_sac", min: 1, max: 3 }],
+        loot: &[LootBound {
+            item: "ink_sac",
+            min: 1,
+            max: 3,
+        }],
     },
     MobSpec {
         id: "stray",
@@ -919,7 +1442,23 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: false,
         allowed_in_peaceful: false,
         client_tracking_range: 8,
-        loot: &[LootBound { item: "arrow", min: 0, max: 2 }, LootBound { item: "bone", min: 0, max: 2 }, LootBound { item: "tipped_arrow", min: 0, max: 1 }],
+        loot: &[
+            LootBound {
+                item: "arrow",
+                min: 0,
+                max: 2,
+            },
+            LootBound {
+                item: "bone",
+                min: 0,
+                max: 2,
+            },
+            LootBound {
+                item: "tipped_arrow",
+                min: 0,
+                max: 1,
+            },
+        ],
     },
     MobSpec {
         id: "strider",
@@ -932,7 +1471,11 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: true,
         allowed_in_peaceful: true,
         client_tracking_range: 10,
-        loot: &[LootBound { item: "string", min: 2, max: 5 }],
+        loot: &[LootBound {
+            item: "string",
+            min: 2,
+            max: 5,
+        }],
     },
     MobSpec {
         id: "sulfur_cube",
@@ -971,7 +1514,11 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: false,
         allowed_in_peaceful: true,
         client_tracking_range: 10,
-        loot: &[LootBound { item: "leather", min: 0, max: 2 }],
+        loot: &[LootBound {
+            item: "leather",
+            min: 0,
+            max: 2,
+        }],
     },
     MobSpec {
         id: "tropical_fish",
@@ -984,7 +1531,18 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: false,
         allowed_in_peaceful: true,
         client_tracking_range: 4,
-        loot: &[LootBound { item: "bone_meal", min: 0, max: 1 }, LootBound { item: "tropical_fish", min: 1, max: 1 }],
+        loot: &[
+            LootBound {
+                item: "bone_meal",
+                min: 0,
+                max: 1,
+            },
+            LootBound {
+                item: "tropical_fish",
+                min: 1,
+                max: 1,
+            },
+        ],
     },
     MobSpec {
         id: "turtle",
@@ -997,7 +1555,18 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: false,
         allowed_in_peaceful: true,
         client_tracking_range: 10,
-        loot: &[LootBound { item: "bowl", min: 0, max: 1 }, LootBound { item: "seagrass", min: 0, max: 2 }],
+        loot: &[
+            LootBound {
+                item: "bowl",
+                min: 0,
+                max: 1,
+            },
+            LootBound {
+                item: "seagrass",
+                min: 0,
+                max: 2,
+            },
+        ],
     },
     MobSpec {
         id: "vex",
@@ -1036,7 +1605,11 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: false,
         allowed_in_peaceful: false,
         client_tracking_range: 8,
-        loot: &[LootBound { item: "emerald", min: 0, max: 1 }],
+        loot: &[LootBound {
+            item: "emerald",
+            min: 0,
+            max: 1,
+        }],
     },
     MobSpec {
         id: "wandering_trader",
@@ -1062,7 +1635,11 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: true,
         allowed_in_peaceful: false,
         client_tracking_range: 16,
-        loot: &[LootBound { item: "sculk_catalyst", min: 1, max: 1 }],
+        loot: &[LootBound {
+            item: "sculk_catalyst",
+            min: 1,
+            max: 1,
+        }],
     },
     MobSpec {
         id: "witch",
@@ -1075,7 +1652,43 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: false,
         allowed_in_peaceful: false,
         client_tracking_range: 8,
-        loot: &[LootBound { item: "glass_bottle", min: 0, max: 6 }, LootBound { item: "glowstone_dust", min: 0, max: 6 }, LootBound { item: "gunpowder", min: 0, max: 6 }, LootBound { item: "redstone", min: 4, max: 8 }, LootBound { item: "spider_eye", min: 0, max: 6 }, LootBound { item: "stick", min: 0, max: 6 }, LootBound { item: "sugar", min: 0, max: 6 }],
+        loot: &[
+            LootBound {
+                item: "glass_bottle",
+                min: 0,
+                max: 6,
+            },
+            LootBound {
+                item: "glowstone_dust",
+                min: 0,
+                max: 6,
+            },
+            LootBound {
+                item: "gunpowder",
+                min: 0,
+                max: 6,
+            },
+            LootBound {
+                item: "redstone",
+                min: 4,
+                max: 8,
+            },
+            LootBound {
+                item: "spider_eye",
+                min: 0,
+                max: 6,
+            },
+            LootBound {
+                item: "stick",
+                min: 0,
+                max: 6,
+            },
+            LootBound {
+                item: "sugar",
+                min: 0,
+                max: 6,
+            },
+        ],
     },
     MobSpec {
         id: "wither",
@@ -1101,7 +1714,23 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: true,
         allowed_in_peaceful: false,
         client_tracking_range: 8,
-        loot: &[LootBound { item: "bone", min: 0, max: 2 }, LootBound { item: "coal", min: 0, max: 1 }, LootBound { item: "wither_skeleton_skull", min: 0, max: 1 }],
+        loot: &[
+            LootBound {
+                item: "bone",
+                min: 0,
+                max: 2,
+            },
+            LootBound {
+                item: "coal",
+                min: 0,
+                max: 1,
+            },
+            LootBound {
+                item: "wither_skeleton_skull",
+                min: 0,
+                max: 1,
+            },
+        ],
     },
     MobSpec {
         id: "wolf",
@@ -1127,7 +1756,11 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: true,
         allowed_in_peaceful: false,
         client_tracking_range: 8,
-        loot: &[LootBound { item: "rotten_flesh", min: 1, max: 3 }],
+        loot: &[LootBound {
+            item: "rotten_flesh",
+            min: 1,
+            max: 3,
+        }],
     },
     MobSpec {
         id: "zombie",
@@ -1140,7 +1773,38 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: false,
         allowed_in_peaceful: false,
         client_tracking_range: 8,
-        loot: &[LootBound { item: "carrot", min: 0, max: 1 }, LootBound { item: "iron_ingot", min: 0, max: 1 }, LootBound { item: "music_disc_lava_chicken", min: 0, max: 1 }, LootBound { item: "potato", min: 0, max: 1 }, LootBound { item: "red_mushroom", min: 0, max: 1 }, LootBound { item: "rotten_flesh", min: 0, max: 2 }],
+        loot: &[
+            LootBound {
+                item: "carrot",
+                min: 0,
+                max: 1,
+            },
+            LootBound {
+                item: "iron_ingot",
+                min: 0,
+                max: 1,
+            },
+            LootBound {
+                item: "music_disc_lava_chicken",
+                min: 0,
+                max: 1,
+            },
+            LootBound {
+                item: "potato",
+                min: 0,
+                max: 1,
+            },
+            LootBound {
+                item: "red_mushroom",
+                min: 0,
+                max: 1,
+            },
+            LootBound {
+                item: "rotten_flesh",
+                min: 0,
+                max: 2,
+            },
+        ],
     },
     MobSpec {
         id: "zombie_horse",
@@ -1153,7 +1817,11 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: false,
         allowed_in_peaceful: true,
         client_tracking_range: 10,
-        loot: &[LootBound { item: "rotten_flesh", min: 2, max: 3 }],
+        loot: &[LootBound {
+            item: "rotten_flesh",
+            min: 2,
+            max: 3,
+        }],
     },
     MobSpec {
         id: "zombie_nautilus",
@@ -1166,7 +1834,11 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: false,
         allowed_in_peaceful: true,
         client_tracking_range: 10,
-        loot: &[LootBound { item: "rotten_flesh", min: 0, max: 3 }],
+        loot: &[LootBound {
+            item: "rotten_flesh",
+            min: 0,
+            max: 3,
+        }],
     },
     MobSpec {
         id: "zombie_villager",
@@ -1179,7 +1851,28 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: false,
         allowed_in_peaceful: false,
         client_tracking_range: 8,
-        loot: &[LootBound { item: "carrot", min: 0, max: 1 }, LootBound { item: "iron_ingot", min: 0, max: 1 }, LootBound { item: "potato", min: 0, max: 1 }, LootBound { item: "rotten_flesh", min: 0, max: 2 }],
+        loot: &[
+            LootBound {
+                item: "carrot",
+                min: 0,
+                max: 1,
+            },
+            LootBound {
+                item: "iron_ingot",
+                min: 0,
+                max: 1,
+            },
+            LootBound {
+                item: "potato",
+                min: 0,
+                max: 1,
+            },
+            LootBound {
+                item: "rotten_flesh",
+                min: 0,
+                max: 2,
+            },
+        ],
     },
     MobSpec {
         id: "zombified_piglin",
@@ -1192,7 +1885,23 @@ pub const SUMMONABLE_MOBS: &[MobSpec] = &[
         fire_immune: true,
         allowed_in_peaceful: false,
         client_tracking_range: 8,
-        loot: &[LootBound { item: "gold_ingot", min: 0, max: 1 }, LootBound { item: "gold_nugget", min: 0, max: 1 }, LootBound { item: "rotten_flesh", min: 0, max: 1 }],
+        loot: &[
+            LootBound {
+                item: "gold_ingot",
+                min: 0,
+                max: 1,
+            },
+            LootBound {
+                item: "gold_nugget",
+                min: 0,
+                max: 1,
+            },
+            LootBound {
+                item: "rotten_flesh",
+                min: 0,
+                max: 1,
+            },
+        ],
     },
 ];
 

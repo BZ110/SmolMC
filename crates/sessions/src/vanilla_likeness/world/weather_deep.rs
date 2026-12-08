@@ -72,12 +72,19 @@ async fn weather_rain_ramps_rain_level_by_0_01_per_tick_and_emits_start_raining(
     s.grant_operator(&op).await;
 
     let mark = op.mark();
-    s.command_feedback(&op, "weather rain", "commands.weather.set.rain", 5).await;
+    s.command_feedback(&op, "weather rain", "commands.weather.set.rain", 5)
+        .await;
     s.tick(105).await;
 
     let ev = op.events_since(mark);
     assert!(
-        ev.iter().any(|e| matches!(e.pkt, Cb::GameEvent { event: GAME_EVENT_START_RAINING, .. })),
+        ev.iter().any(|e| matches!(
+            e.pkt,
+            Cb::GameEvent {
+                event: GAME_EVENT_START_RAINING,
+                ..
+            }
+        )),
         "expected GameEvent START_RAINING(1):\n{}",
         fmt_events(&ev)
     );
@@ -122,16 +129,24 @@ async fn weather_clear_ramps_rain_level_down_by_0_01_per_tick_and_emits_stop_rai
     let op = s.join("ClearOp").await;
     s.grant_operator(&op).await;
 
-    s.command_feedback(&op, "weather rain", "commands.weather.set.rain", 5).await;
+    s.command_feedback(&op, "weather rain", "commands.weather.set.rain", 5)
+        .await;
     s.tick(105).await;
 
     let mark = op.mark();
-    s.command_feedback(&op, "weather clear", "commands.weather.set.clear", 5).await;
+    s.command_feedback(&op, "weather clear", "commands.weather.set.clear", 5)
+        .await;
     s.tick(105).await;
 
     let ev = op.events_since(mark);
     assert!(
-        ev.iter().any(|e| matches!(e.pkt, Cb::GameEvent { event: GAME_EVENT_STOP_RAINING, .. })),
+        ev.iter().any(|e| matches!(
+            e.pkt,
+            Cb::GameEvent {
+                event: GAME_EVENT_STOP_RAINING,
+                ..
+            }
+        )),
         "expected GameEvent STOP_RAINING(2) on /weather clear:\n{}",
         fmt_events(&ev)
     );
@@ -177,12 +192,19 @@ async fn weather_thunder_ramps_rain_and_thunder_levels_by_0_01_per_tick() {
     s.grant_operator(&op).await;
 
     let mark = op.mark();
-    s.command_feedback(&op, "weather thunder", "commands.weather.set.thunder", 5).await;
+    s.command_feedback(&op, "weather thunder", "commands.weather.set.thunder", 5)
+        .await;
     s.tick(105).await;
 
     let ev = op.events_since(mark);
     assert!(
-        ev.iter().any(|e| matches!(e.pkt, Cb::GameEvent { event: GAME_EVENT_START_RAINING, .. })),
+        ev.iter().any(|e| matches!(
+            e.pkt,
+            Cb::GameEvent {
+                event: GAME_EVENT_START_RAINING,
+                ..
+            }
+        )),
         "expected START_RAINING(1) during /weather thunder"
     );
     let thunder = level_samples_per_tick(&ev, GAME_EVENT_THUNDER_LEVEL_CHANGE);
@@ -228,13 +250,20 @@ async fn late_joining_player_receives_active_rain_and_thunder_state() {
     let op = s.join("StormHost").await;
     s.grant_operator(&op).await;
 
-    s.command_feedback(&op, "weather thunder", "commands.weather.set.thunder", 5).await;
+    s.command_feedback(&op, "weather thunder", "commands.weather.set.thunder", 5)
+        .await;
     s.tick(105).await;
 
     let late = s.join("LateViewer").await;
     let ev = late.events_since(0);
     assert!(
-        ev.iter().any(|e| matches!(e.pkt, Cb::GameEvent { event: GAME_EVENT_START_RAINING, .. })),
+        ev.iter().any(|e| matches!(
+            e.pkt,
+            Cb::GameEvent {
+                event: GAME_EVENT_START_RAINING,
+                ..
+            }
+        )),
         "late joiner must receive START_RAINING(1):\n{}",
         fmt_events(&ev)
     );
@@ -272,7 +301,8 @@ async fn rain_extinguishes_burning_player_exposed_to_sky() {
     s.grant_operator(&op).await;
 
     // Start rain and wait until `isRaining()` (rainLevel > 0.2) is active.
-    s.command_feedback(&op, "weather rain", "commands.weather.set.rain", 5).await;
+    s.command_feedback(&op, "weather rain", "commands.weather.set.rain", 5)
+        .await;
     s.tick(30).await;
 
     // Build a 3x3 stone roof at y=67 over (4..=6, 4..=6) with fire on netherrack at [5, 64, 5].
@@ -287,13 +317,19 @@ async fn rain_extinguishes_burning_player_exposed_to_sky() {
 
     // Step into fire under the roof until ignited.
     send_move(&op, [5.5, 64.0, 5.5], true);
-    s.until(&op, 15, "player ignited by fire", |st| is_on_fire(&st.self_meta)).await;
+    s.until(&op, 15, "player ignited by fire", |st| {
+        is_on_fire(&st.self_meta)
+    })
+    .await;
 
     // Step out into the open rain at [1.5, 64.0, 1.5].
     send_move(&op, [3.5, 64.0, 3.5], true);
     s.tick(1).await;
     send_move(&op, [1.5, 64.0, 1.5], true);
-    s.until(&op, 8, "rain extinguished player fire", |st| !is_on_fire(&st.self_meta)).await;
+    s.until(&op, 8, "rain extinguished player fire", |st| {
+        !is_on_fire(&st.self_meta)
+    })
+    .await;
     op.assert_healthy();
 }
 
@@ -311,7 +347,8 @@ async fn covered_burning_player_under_roof_stays_on_fire_during_rain() {
     let op = s.join("RoofBurn").await;
     s.grant_operator(&op).await;
 
-    s.command_feedback(&op, "weather rain", "commands.weather.set.rain", 5).await;
+    s.command_feedback(&op, "weather rain", "commands.weather.set.rain", 5)
+        .await;
     s.tick(30).await;
 
     for x in 4..=6 {
@@ -324,7 +361,10 @@ async fn covered_burning_player_under_roof_stays_on_fire_during_rain() {
     s.tick(1).await;
 
     send_move(&op, [5.5, 64.0, 5.5], true);
-    s.until(&op, 15, "player ignited under roof", |st| is_on_fire(&st.self_meta)).await;
+    s.until(&op, 15, "player ignited under roof", |st| {
+        is_on_fire(&st.self_meta)
+    })
+    .await;
 
     // Move off the fire block while staying underneath the 3x3 roof.
     send_move(&op, [4.5, 64.0, 4.5], true);
@@ -354,7 +394,8 @@ async fn rain_extinguishes_exposed_fire_while_roofed_fire_survives() {
     let op = s.join("FireRainOp").await;
     s.grant_operator(&op).await;
 
-    s.command_feedback(&op, "weather rain", "commands.weather.set.rain", 5).await;
+    s.command_feedback(&op, "weather rain", "commands.weather.set.rain", 5)
+        .await;
     s.tick(30).await;
 
     let mut exposed = Vec::new();
@@ -415,7 +456,8 @@ async fn rain_does_not_extinguish_infiniburn_fire_on_netherrack() {
 
     s.fixture_block([3, 63, 3], "netherrack", &[]).await;
     s.fixture_block([3, 64, 3], "fire", &[]).await;
-    s.command_feedback(&op, "weather rain", "commands.weather.set.rain", 5).await;
+    s.command_feedback(&op, "weather rain", "commands.weather.set.rain", 5)
+        .await;
     s.tick(200).await;
 
     let state = op.st().block([3, 64, 3]).expect("block loaded");
@@ -457,7 +499,13 @@ async fn lightning_bolt_deals_five_damage_and_ignites_nearby_player() {
     let eid = op.entity();
     let mark = op.mark();
 
-    s.command_feedback(&op, "summon lightning_bolt 4.5 64.0 4.5", "commands.summon.success[", 5).await;
+    s.command_feedback(
+        &op,
+        "summon lightning_bolt 4.5 64.0 4.5",
+        "commands.summon.success[",
+        5,
+    )
+    .await;
     s.until(&op, 10, "lightning_bolt DamageEvent received", |st| {
         st.events[mark..]
             .iter()
@@ -495,14 +543,20 @@ async fn lightning_bolt_charges_creeper_to_powered() {
     s.fixture_game_mode(&op, 1).await;
 
     let cid = s.fixture_mob("creeper", [6.5, 64.0, 6.5]).await;
-    s.until(&op, 10, "creeper paired", |st| st.entities.contains_key(&cid)).await;
+    s.until(&op, 10, "creeper paired", |st| {
+        st.entities.contains_key(&cid)
+    })
+    .await;
 
-    s.command_feedback(&op, "summon lightning_bolt 6.5 64.0 6.5", "commands.summon.success[", 5).await;
+    s.command_feedback(
+        &op,
+        "summon lightning_bolt 6.5 64.0 6.5",
+        "commands.summon.success[",
+        5,
+    )
+    .await;
     s.until(&op, 10, "creeper DATA_IS_POWERED(17)=true", |st| {
-        st.entities
-            .get(&cid)
-            .and_then(|e| e.meta.get(&17))
-            == Some(&MetaValue::Bool(true))
+        st.entities.get(&cid).and_then(|e| e.meta.get(&17)) == Some(&MetaValue::Bool(true))
     })
     .await;
     op.assert_healthy();
@@ -523,9 +577,16 @@ async fn lightning_bolt_converts_pig_to_zombified_piglin() {
 
     let pid = s.fixture_mob("pig", [6.5, 64.0, 6.5]).await;
     let zpiglin_kind = vanilla::entity_type("zombified_piglin");
-    s.until(&op, 10, "pig paired", |st| st.entities.contains_key(&pid)).await;
+    s.until(&op, 10, "pig paired", |st| st.entities.contains_key(&pid))
+        .await;
 
-    s.command_feedback(&op, "summon lightning_bolt 6.5 64.0 6.5", "commands.summon.success[", 5).await;
+    s.command_feedback(
+        &op,
+        "summon lightning_bolt 6.5 64.0 6.5",
+        "commands.summon.success[",
+        5,
+    )
+    .await;
     s.until(&op, 12, "pig replaced by zombified_piglin", |st| {
         !st.entities.contains_key(&pid) && st.entities.values().any(|e| e.kind == zpiglin_kind)
     })
@@ -548,7 +609,13 @@ async fn lightning_bolt_converts_villager_to_witch() {
 
     let villager_kind = vanilla::entity_type("villager");
     let witch_kind = vanilla::entity_type("witch");
-    s.command_feedback(&op, "summon villager 6.5 64.0 6.5", "commands.summon.success[", 5).await;
+    s.command_feedback(
+        &op,
+        "summon villager 6.5 64.0 6.5",
+        "commands.summon.success[",
+        5,
+    )
+    .await;
     s.until(&op, 10, "villager spawned", |st| {
         st.entities.values().any(|e| e.kind == villager_kind)
     })
@@ -560,7 +627,13 @@ async fn lightning_bolt_converts_villager_to_witch() {
         .find_map(|(&id, e)| (e.kind == villager_kind).then_some(id))
         .expect("villager id");
 
-    s.command_feedback(&op, "summon lightning_bolt 6.5 64.0 6.5", "commands.summon.success[", 5).await;
+    s.command_feedback(
+        &op,
+        "summon lightning_bolt 6.5 64.0 6.5",
+        "commands.summon.success[",
+        5,
+    )
+    .await;
     s.until(&op, 12, "villager replaced by witch", |st| {
         !st.entities.contains_key(&vid) && st.entities.values().any(|e| e.kind == witch_kind)
     })
@@ -587,17 +660,42 @@ async fn lightning_bolt_energizes_lightning_rod_for_eight_ticks() {
 
     let rod_unpowered = vanilla::state("lightning_rod", &[("powered", "false")]);
     let rod_powered = vanilla::state("lightning_rod", &[("powered", "true")]);
-    s.command_feedback(&op, "setblock 6 64 6 lightning_rod", "commands.setblock.success[", 5).await;
-    s.until(&op, 8, "lightning_rod placed", |st| st.block([6, 64, 6]) == Some(rod_unpowered)).await;
+    s.command_feedback(
+        &op,
+        "setblock 6 64 6 lightning_rod",
+        "commands.setblock.success[",
+        5,
+    )
+    .await;
+    s.until(&op, 8, "lightning_rod placed", |st| {
+        st.block([6, 64, 6]) == Some(rod_unpowered)
+    })
+    .await;
 
     let mark = op.mark();
-    s.command_feedback(&op, "summon lightning_bolt 6.5 65.0 6.5", "commands.summon.success[", 5).await;
-    s.until(&op, 6, "lightning_rod powered=true", |st| st.block([6, 64, 6]) == Some(rod_powered)).await;
+    s.command_feedback(
+        &op,
+        "summon lightning_bolt 6.5 65.0 6.5",
+        "commands.summon.success[",
+        5,
+    )
+    .await;
+    s.until(&op, 6, "lightning_rod powered=true", |st| {
+        st.block([6, 64, 6]) == Some(rod_powered)
+    })
+    .await;
     let powered_tick = s.now();
 
     let ev_on = op.events_since(mark);
     assert!(
-        ev_on.iter().any(|e| matches!(e.pkt, Cb::LevelEvent { kind: 3002, pos: [6, 64, 6], .. })),
+        ev_on.iter().any(|e| matches!(
+            e.pkt,
+            Cb::LevelEvent {
+                kind: 3002,
+                pos: [6, 64, 6],
+                ..
+            }
+        )),
         "lightning strike on rod must emit LevelEvent(3002, [6,64,6]):\n{}",
         fmt_events(&ev_on)
     );
@@ -642,7 +740,8 @@ async fn zombie_and_skeleton_burn_in_clear_daylight_under_open_sky() {
     s.grant_operator(&op).await;
     s.fixture_game_mode(&op, 1).await;
 
-    s.command_feedback(&op, "time set noon", "commands.time.set.time_marker[", 5).await;
+    s.command_feedback(&op, "time set noon", "commands.time.set.time_marker[", 5)
+        .await;
     let zid = s.fixture_mob("zombie", [6.5, 64.0, 6.5]).await;
     let skid = s.fixture_mob("skeleton", [9.5, 64.0, 6.5]).await;
     s.until(&op, 10, "zombie and skeleton paired", |st| {
@@ -677,7 +776,13 @@ async fn nighttime_and_rain_suppress_zombie_and_skeleton_sunburn() {
     s.fixture_game_mode(&op, 1).await;
 
     // Part 1: nighttime (midnight = 18000) suppresses sunburn.
-    s.command_feedback(&op, "time set midnight", "commands.time.set.time_marker[", 5).await;
+    s.command_feedback(
+        &op,
+        "time set midnight",
+        "commands.time.set.time_marker[",
+        5,
+    )
+    .await;
     let z_night = s.fixture_mob("zombie", [6.5, 64.0, 6.5]).await;
     let sk_night = s.fixture_mob("skeleton", [9.5, 64.0, 6.5]).await;
     s.until(&op, 10, "night mobs paired", |st| {
@@ -688,28 +793,38 @@ async fn nighttime_and_rain_suppress_zombie_and_skeleton_sunburn() {
     {
         let st = op.st();
         assert!(
-            !st.entities.get(&z_night).is_some_and(|e| is_on_fire(&e.meta)),
+            !st.entities
+                .get(&z_night)
+                .is_some_and(|e| is_on_fire(&e.meta)),
             "zombie must NOT sunburn at midnight"
         );
         assert!(
-            !st.entities.get(&sk_night).is_some_and(|e| is_on_fire(&e.meta)),
+            !st.entities
+                .get(&sk_night)
+                .is_some_and(|e| is_on_fire(&e.meta)),
             "skeleton must NOT sunburn at midnight"
         );
     }
 
     // Part 2: daytime (noon = 6000) WITH active rain suppresses sunburn.
-    s.command_feedback(&op, "weather rain", "commands.weather.set.rain", 5).await;
+    s.command_feedback(&op, "weather rain", "commands.weather.set.rain", 5)
+        .await;
     s.tick(30).await;
-    s.command_feedback(&op, "time set noon", "commands.time.set.time_marker[", 5).await;
+    s.command_feedback(&op, "time set noon", "commands.time.set.time_marker[", 5)
+        .await;
     s.tick(120).await;
     {
         let st = op.st();
         assert!(
-            !st.entities.get(&z_night).is_some_and(|e| is_on_fire(&e.meta)),
+            !st.entities
+                .get(&z_night)
+                .is_some_and(|e| is_on_fire(&e.meta)),
             "zombie must NOT sunburn at noon during rain"
         );
         assert!(
-            !st.entities.get(&sk_night).is_some_and(|e| is_on_fire(&e.meta)),
+            !st.entities
+                .get(&sk_night)
+                .is_some_and(|e| is_on_fire(&e.meta)),
             "skeleton must NOT sunburn at noon during rain"
         );
     }

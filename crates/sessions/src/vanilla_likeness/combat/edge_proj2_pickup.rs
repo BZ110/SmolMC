@@ -3,8 +3,10 @@
 //! independent validation.
 
 use super::edge_mobs_support::{Diff, VICTIM, arena, raise_shield, set_mode, summon};
+use super::edge_proj_support::{
+    TARGET, draw_release, exact_off, exact_on, relocate, removed, reported_in_ground,
+};
 use super::edge_proj2_support::*;
-use super::edge_proj_support::{TARGET, draw_release, exact_off, exact_on, relocate, removed, reported_in_ground};
 use super::pvp_layers::prepare;
 use super::pvp_support::{added, op_command};
 use super::*;
@@ -35,13 +37,23 @@ const BESIDE: [f64; 3] = [7.0, 64.0, 1.5];
 /// DETECTS: no pickup delay, a delay counted in wall time, an off-by-one
 ///   in the shake countdown, the countdown starting at launch.
 async fn shake(b: &Backend) {
-    let (a, d) = prepare(b, YAW_NEG_X, &[(HOTBAR0, "bow", 1), (OFFHAND, "arrow", 1)], &[]).await;
+    let (a, d) = prepare(
+        b,
+        YAW_NEG_X,
+        &[(HOTBAR0, "bow", 1), (OFFHAND, "arrow", 1)],
+        &[],
+    )
+    .await;
     relocate(b, &d, TARGET, BESIDE, YAW_POS_X).await;
     for y in [64, 65] {
         b.set_block([WALL_X, y, 0], "stone", &[]).await;
     }
     b.tick_bulk(2).await;
-    assert_eq!(a.st().block([WALL_X, 65, 0]), Some(vanilla::default_state("stone")), "PRECONDITION catch wall");
+    assert_eq!(
+        a.st().block([WALL_X, 65, 0]),
+        Some(vanilla::default_state("stone")),
+        "PRECONDITION catch wall"
+    );
     let am = a.mark();
     exact_on(b).await;
     let flags = draw_release(b, &a, &d, 25, YAW_POS_X, 0.0).await;
@@ -52,20 +64,41 @@ async fn shake(b: &Backend) {
     let shot = added(&ae, "arrow");
     assert_eq!(shot.len(), 1, "one arrow:\n{}", quiet(&ae));
     let arrow = shot[0].0;
-    let lodged = ticks.iter().position(|ev| reported_in_ground(ev, arrow)).map(|i| i + 1);
-    let taken: Vec<(usize, (i32, i32))> = ticks.iter().enumerate().flat_map(|(i, ev)| takes(ev, arrow).into_iter().map(move |t| (i + 1, t))).collect();
-    assert!(lodged.is_some_and(|t| t <= 9), "PRECONDITION the arrow lodged in the wall before the pickup (reported on tick {lodged:?})");
-    assert_eq!(taken, vec![(10, (d.entity(), 1))], "picked up on tick 3 + 7 exactly");
+    let lodged = ticks
+        .iter()
+        .position(|ev| reported_in_ground(ev, arrow))
+        .map(|i| i + 1);
+    let taken: Vec<(usize, (i32, i32))> = ticks
+        .iter()
+        .enumerate()
+        .flat_map(|(i, ev)| takes(ev, arrow).into_iter().map(move |t| (i + 1, t)))
+        .collect();
+    assert!(
+        lodged.is_some_and(|t| t <= 9),
+        "PRECONDITION the arrow lodged in the wall before the pickup (reported on tick {lodged:?})"
+    );
+    assert_eq!(
+        taken,
+        vec![(10, (d.entity(), 1))],
+        "picked up on tick 3 + 7 exactly"
+    );
     assert!(removed(&ticks[9], arrow), "taken arrow removed on tick 10");
     b.refresh_inventory(&d).await;
-    let count: i32 = d.st().inventory.iter().filter(|s| s.name() == "arrow").map(|s| s.count).sum();
+    let count: i32 = d
+        .st()
+        .inventory
+        .iter()
+        .filter(|s| s.name() == "arrow")
+        .map(|s| s.count)
+        .sum();
     assert_eq!(count, 1, "the target now holds the arrow");
     a.assert_healthy();
     d.assert_healthy();
 }
 
 const SKELETON_POS: [f64; 3] = [6.5, 64.0, 0.5];
-const BOW_SKELETON: &str = "{PersistenceRequired:1b,equipment:{mainhand:{id:\"minecraft:bow\",count:1}}}";
+const BOW_SKELETON: &str =
+    "{PersistenceRequired:1b,equipment:{mainhand:{id:\"minecraft:bow\",count:1}}}";
 
 /// VANILLA: AbstractSkeleton.performRangedAttack → getArrow →
 ///   ProjectileUtil.getMobArrow → ArrowItem.createArrow (`new Arrow(level,
@@ -90,29 +123,58 @@ async fn skeleton_arrow(b: &Backend) {
     let arrow_kind = vanilla::entity_type("arrow");
     b.until(&v, 200, "a skeleton arrow lies in the ground", |st| {
         st.events[m..].iter().any(|e| match e.pkt {
-            Cb::AddEntity { id, kind, .. } if kind == arrow_kind => reported_in_ground(&st.events[m..], id),
+            Cb::AddEntity { id, kind, .. } if kind == arrow_kind => {
+                reported_in_ground(&st.events[m..], id)
+            }
             _ => false,
         })
     })
     .await;
     let ev = v.events_since(m);
-    let (arrow, owner) = added(&ev, "arrow").into_iter().map(|(id, owner, _)| (id, owner)).find(|(id, _)| reported_in_ground(&ev, *id)).expect("lodged arrow");
-    assert_eq!(owner, skeleton, "PRECONDITION the lodged arrow was shot by the skeleton");
-    let spot = v.st().entities.get(&arrow).expect("PRECONDITION lodged arrow tracked").pos;
+    let (arrow, owner) = added(&ev, "arrow")
+        .into_iter()
+        .map(|(id, owner, _)| (id, owner))
+        .find(|(id, _)| reported_in_ground(&ev, *id))
+        .expect("lodged arrow");
+    assert_eq!(
+        owner, skeleton,
+        "PRECONDITION the lodged arrow was shot by the skeleton"
+    );
+    let spot = v
+        .st()
+        .entities
+        .get(&arrow)
+        .expect("PRECONDITION lodged arrow tracked")
+        .pos;
     let pm = v.mark();
-    b.move_player(&v, VICTIM, [spot[0], 64.0, spot[2]], Some((YAW_POS_X, 0.0))).await;
-    v.send_all(vec![out::move_pos_rot([spot[0], 64.0, spot[2]], YAW_POS_X, 0.0, true), out::client_tick_end()]);
+    b.move_player(&v, VICTIM, [spot[0], 64.0, spot[2]], Some((YAW_POS_X, 0.0)))
+        .await;
+    v.send_all(vec![
+        out::move_pos_rot([spot[0], 64.0, spot[2]], YAW_POS_X, 0.0, true),
+        out::client_tick_end(),
+    ]);
     b.quiet().await;
     b.tick_bulk(20).await;
     let survival = v.events_since(pm);
-    assert!(takes(&survival, arrow).is_empty(), "a survival player cannot take a skeleton's arrow:\n{}", quiet(&survival));
+    assert!(
+        takes(&survival, arrow).is_empty(),
+        "a survival player cannot take a skeleton's arrow:\n{}",
+        quiet(&survival)
+    );
     assert!(!removed(&survival, arrow), "the skeleton's arrow stays");
     let cm = v.mark();
     set_mode(b, &v, "creative", 1).await;
     b.tick_bulk(10).await;
     let creative = v.events_since(cm);
-    assert!(takes(&creative, arrow).is_empty(), "a creative player cannot take a DISALLOWED arrow either:\n{}", quiet(&creative));
-    assert!(!removed(&creative, arrow), "the skeleton's arrow still stays");
+    assert!(
+        takes(&creative, arrow).is_empty(),
+        "a creative player cannot take a DISALLOWED arrow either:\n{}",
+        quiet(&creative)
+    );
+    assert!(
+        !removed(&creative, arrow),
+        "the skeleton's arrow still stays"
+    );
     v.assert_healthy();
 }
 
@@ -136,11 +198,20 @@ async fn dispenser_arrow(b: &Backend) {
     let (a, d) = prepare(b, YAW_NEG_X, &[], &[]).await;
     op_command(b, &a, "setblock 0 64 4 minecraft:dispenser[facing=east]{Items:[{Slot:0b,id:\"minecraft:arrow\",count:1}]}", "Changed the block", "commands.setblock.success").await;
     let m = a.mark();
-    op_command(b, &a, "setblock -1 64 4 minecraft:redstone_block", "Changed the block", "commands.setblock.success").await;
+    op_command(
+        b,
+        &a,
+        "setblock -1 64 4 minecraft:redstone_block",
+        "Changed the block",
+        "commands.setblock.success",
+    )
+    .await;
     let arrow_kind = vanilla::entity_type("arrow");
     b.until(&a, 40, "the dispensed arrow lies in the ground", |st| {
         st.events[m..].iter().any(|e| match e.pkt {
-            Cb::AddEntity { id, kind, .. } if kind == arrow_kind => reported_in_ground(&st.events[m..], id),
+            Cb::AddEntity { id, kind, .. } if kind == arrow_kind => {
+                reported_in_ground(&st.events[m..], id)
+            }
             _ => false,
         })
     })
@@ -151,17 +222,41 @@ async fn dispenser_arrow(b: &Backend) {
     let (arrow, owner, _) = shot[0];
     assert_eq!(owner, 0, "a dispensed arrow has no owner");
     b.tick_bulk(10).await;
-    let spot = a.st().entities.get(&arrow).expect("PRECONDITION lodged arrow tracked").pos;
+    let spot = a
+        .st()
+        .entities
+        .get(&arrow)
+        .expect("PRECONDITION lodged arrow tracked")
+        .pos;
     let dm = d.mark();
-    b.move_player(&d, TARGET, [spot[0], 64.0, spot[2]], Some((YAW_POS_X, 0.0))).await;
-    d.send_all(vec![out::move_pos_rot([spot[0], 64.0, spot[2]], YAW_POS_X, 0.0, true), out::client_tick_end()]);
+    b.move_player(&d, TARGET, [spot[0], 64.0, spot[2]], Some((YAW_POS_X, 0.0)))
+        .await;
+    d.send_all(vec![
+        out::move_pos_rot([spot[0], 64.0, spot[2]], YAW_POS_X, 0.0, true),
+        out::client_tick_end(),
+    ]);
     b.quiet().await;
-    b.until(&d, 10, "TakeItem for the dispensed arrow", |st| st.events[dm..].iter().any(|e| matches!(e.pkt, Cb::TakeItem { item, .. } if item == arrow))).await;
+    b.until(&d, 10, "TakeItem for the dispensed arrow", |st| {
+        st.events[dm..]
+            .iter()
+            .any(|e| matches!(e.pkt, Cb::TakeItem { item, .. } if item == arrow))
+    })
+    .await;
     let de = d.events_since(dm);
-    assert_eq!(takes(&de, arrow), vec![(d.entity(), 1)], "the survival player takes the dispensed arrow");
+    assert_eq!(
+        takes(&de, arrow),
+        vec![(d.entity(), 1)],
+        "the survival player takes the dispensed arrow"
+    );
     assert!(removed(&de, arrow), "taken arrow removed");
     b.refresh_inventory(&d).await;
-    let count: i32 = d.st().inventory.iter().filter(|s| s.name() == "arrow").map(|s| s.count).sum();
+    let count: i32 = d
+        .st()
+        .inventory
+        .iter()
+        .filter(|s| s.name() == "arrow")
+        .map(|s| s.count)
+        .sum();
     assert_eq!(count, 1, "the player now holds the arrow");
     a.assert_healthy();
     d.assert_healthy();

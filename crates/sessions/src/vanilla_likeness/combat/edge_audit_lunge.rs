@@ -31,7 +31,7 @@
 //!   (wave-1 stock witnesses), so the impulse's y component (scale 0)
 //!   leaves y at that value.
 use super::edge_audit_support::*;
-use super::edge_death_common::{damage, duelists, ATTACKER};
+use super::edge_death_common::{ATTACKER, damage, duelists};
 use super::edge_defense_support::{give_effect, wear};
 use super::edge_mobs_support::dual;
 use super::pvp_layers::hit;
@@ -46,7 +46,11 @@ fn lunge_sword(level: i32) -> String {
     format!("diamond_sword[enchantments={{\"minecraft:lunge\":{level}}}]")
 }
 fn lunge_sounds(ev: &[Event]) -> Vec<String> {
-    sounds(ev).into_iter().map(|s| s.name).filter(|n| n.starts_with("item.spear.lunge")).collect()
+    sounds(ev)
+        .into_iter()
+        .map(|s| s.name)
+        .filter(|n| n.starts_with("item.spear.lunge"))
+        .collect()
 }
 /// `LevelBasedValue.Linear.calculate`: `base + perLevelAboveFirst * (float) (level - 1)`.
 fn magnitude(level: i32) -> f32 {
@@ -54,7 +58,11 @@ fn magnitude(level: i32) -> f32 {
 }
 /// One `FoodData.tick` decrement applied to (food, saturation).
 fn decrement(food: i32, saturation: f32) -> (i32, f32) {
-    if saturation > 0.0 { (food, (saturation - 1.0f32).max(0.0)) } else { ((food - 1).max(0), saturation) }
+    if saturation > 0.0 {
+        (food, (saturation - 1.0f32).max(0.0))
+    } else {
+        ((food - 1).max(0), saturation)
+    }
 }
 
 /// Duel with a Lunge `level` diamond sword in the attacker's main hand,
@@ -95,9 +103,17 @@ async fn impulse(b: &Backend, level: i32) {
             Cb::EntityMotion { id, vel } if *id == a.entity() => Some(*vel),
             _ => None,
         })
-        .unwrap_or_else(|| panic!("Lunge impulse sends the attacker its own motion: {}", quiet(&aev)));
+        .unwrap_or_else(|| {
+            panic!(
+                "Lunge impulse sends the attacker its own motion: {}",
+                quiet(&aev)
+            )
+        });
     let want = super::formulas::lp_vec3_roundtrip([magnitude(level) as f64, RESTING_Y, 0.0]);
-    assert_eq!(own, want, "Lunge {level} impulse on the wire (LpVec3 of (magnitude, resting y, 0))");
+    assert_eq!(
+        own, want,
+        "Lunge {level} impulse on the wire (LpVec3 of (magnitude, resting y, 0))"
+    );
     a.assert_healthy();
 }
 async fn impulse_one(b: &Backend) {
@@ -130,7 +146,11 @@ async fn exhaustion(b: &Backend, level: i32) {
     }
     let (h, food, sat) = a.st().health.expect("SetHealth");
     assert_eq!(h, 19.0, "PRECONDITION: 1.0 generic on the attacker");
-    assert_eq!((food, sat), want, "Lunge {level}: {level} FoodData decrements from ({food0}, {sat0})");
+    assert_eq!(
+        (food, sat),
+        want,
+        "Lunge {level}: {level} FoodData decrements from ({food0}, {sat0})"
+    );
     a.assert_healthy();
 }
 async fn exhaustion_one(b: &Backend) {
@@ -144,8 +164,18 @@ async fn exhaustion_three(b: &Backend) {
 /// decrement per 40 ticks) until it is `food`, then removes the effect.
 async fn starve_to(b: &Backend, a: &Client, food: i32) {
     give_effect(b, a, ATTACKER, "hunger", 19, 120, false).await;
-    b.until(a, 1200, "PRECONDITION: attacker food drained", move |st| st.health.is_some_and(|(_, f, _)| f <= food)).await;
-    op_command(b, a, &format!("effect clear {ATTACKER} minecraft:hunger"), "Removed effect", "commands.effect.clear.specific.success").await;
+    b.until(a, 1200, "PRECONDITION: attacker food drained", move |st| {
+        st.health.is_some_and(|(_, f, _)| f <= food)
+    })
+    .await;
+    op_command(
+        b,
+        a,
+        &format!("effect clear {ATTACKER} minecraft:hunger"),
+        "Removed effect",
+        "commands.effect.clear.specific.success",
+    )
+    .await;
     b.tick_bulk(2).await;
     let (_, f, _) = a.st().health.expect("SetHealth");
     assert_eq!(f, food, "PRECONDITION: attacker food is exactly {food}");
@@ -167,8 +197,17 @@ async fn food_gate(b: &Backend, food: i32, creative: bool, fires: bool) {
     b.tick_bulk(CHARGE).await;
     let (_, dev) = hit(b, &a, &d).await;
     assert_health(&d, 13.0, "the hit lands regardless of Lunge");
-    let want: Vec<String> = if fires { vec!["item.spear.lunge_1".into()] } else { vec![] };
-    assert_eq!(lunge_sounds(&dev), want, "Lunge at food {food} (creative {creative}): {}", quiet(&dev));
+    let want: Vec<String> = if fires {
+        vec!["item.spear.lunge_1".into()]
+    } else {
+        vec![]
+    };
+    assert_eq!(
+        lunge_sounds(&dev),
+        want,
+        "Lunge at food {food} (creative {creative}): {}",
+        quiet(&dev)
+    );
     a.assert_healthy();
 }
 async fn food_seven(b: &Backend) {
@@ -195,13 +234,33 @@ async fn blocked(b: &Backend, water: bool) {
         b.tick_bulk(2).await;
     } else {
         summon_cmd(b, &a, &a, "oak_boat", A_POS, None).await;
-        op_command(b, &a, &format!("ride {ATTACKER} mount @e[type=minecraft:oak_boat,limit=1]"), "started riding", "commands.ride.mount.success[").await;
+        op_command(
+            b,
+            &a,
+            &format!("ride {ATTACKER} mount @e[type=minecraft:oak_boat,limit=1]"),
+            "started riding",
+            "commands.ride.mount.success[",
+        )
+        .await;
         b.tick_bulk(2).await;
     }
     let (_, dev) = hit(b, &a, &d).await;
-    assert!(damage_events(&dev, d.entity()).len() == 1, "PRECONDITION: the hit lands: {}", quiet(&dev));
-    assert_eq!(lunge_sounds(&dev), Vec::<String>::new(), "no Lunge (water {water}): {}", quiet(&dev));
-    assert_eq!(wear(b, &a, &[HOTBAR0]).await, vec![Some(1)], "sword worn by the hit only");
+    assert!(
+        damage_events(&dev, d.entity()).len() == 1,
+        "PRECONDITION: the hit lands: {}",
+        quiet(&dev)
+    );
+    assert_eq!(
+        lunge_sounds(&dev),
+        Vec::<String>::new(),
+        "no Lunge (water {water}): {}",
+        quiet(&dev)
+    );
+    assert_eq!(
+        wear(b, &a, &[HOTBAR0]).await,
+        vec![Some(1)],
+        "sword worn by the hit only"
+    );
     a.assert_healthy();
 }
 async fn blocked_in_water(b: &Backend) {
@@ -233,11 +292,18 @@ fn edge_audit_lunge_anchor_values() {
         let m = magnitude(level) as f64;
         let w = super::formulas::lp_vec3_roundtrip([m, RESTING_Y, 0.0]);
         for e in [-1e-6, 1e-6] {
-            assert_eq!(super::formulas::lp_vec3_roundtrip([m + e, RESTING_Y, e]), w, "level {level}, error {e}");
+            assert_eq!(
+                super::formulas::lp_vec3_roundtrip([m + e, RESTING_Y, e]),
+                w,
+                "level {level}, error {e}"
+            );
         }
     }
     // Stock anchor (Lunge I): decoded x 0.4579747299029482, y -0.0783739241897089.
-    assert_eq!(super::formulas::lp_vec3_roundtrip([magnitude(1) as f64, RESTING_Y, 0.0]), [0.4579747299029482, -0.0783739241897089, 0.0]);
+    assert_eq!(
+        super::formulas::lp_vec3_roundtrip([magnitude(1) as f64, RESTING_Y, 0.0]),
+        [0.4579747299029482, -0.0783739241897089, 0.0]
+    );
     // Three decrements of a fresh stock player (20, 5.0).
     let mut v = (20, 5.0f32);
     for _ in 0..3 {

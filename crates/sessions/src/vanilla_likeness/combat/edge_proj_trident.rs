@@ -37,10 +37,16 @@ async fn throw_through(b: &Backend, impaling: i32) {
     let am = a.mark();
     let dm = d.mark();
     let cm = c.mark();
-    a.send_all(vec![out::use_item(0, 1, YAW_POS_X, 0.0), out::client_tick_end()]);
+    a.send_all(vec![
+        out::use_item(0, 1, YAW_POS_X, 0.0),
+        out::client_tick_end(),
+    ]);
     b.quiet().await;
     b.tick_bulk(15).await;
-    a.send_all(vec![out::player_action(out::RELEASE_USE_ITEM, [0; 3], 0, 2), out::client_tick_end()]);
+    a.send_all(vec![
+        out::player_action(out::RELEASE_USE_ITEM, [0; 3], 0, 2),
+        out::client_tick_end(),
+    ]);
     b.quiet().await;
     for _ in 0..10 {
         b.tick(1).await;
@@ -51,12 +57,27 @@ async fn throw_through(b: &Backend, impaling: i32) {
     let thrown = added(&ae, "trident");
     assert_eq!(thrown.len(), 1, "one thrown trident:\n{}", quiet(&ae));
     let trident = thrown[0].0;
-    assert_health(&d, 12.0, &format!("trident deals 8 (Impaling {impaling} does not apply to players)"));
+    assert_health(
+        &d,
+        12.0,
+        &format!("trident deals 8 (Impaling {impaling} does not apply to players)"),
+    );
     let ty = damage_type(&d, "trident");
-    assert_eq!(damage_events(&de, d.entity()), vec![(ty, a.entity(), trident, None)], "trident DamageEvent");
-    assert!(has_sound(&ae, "item.trident.hit"), "trident hit sound:\n{}", quiet(&ae));
+    assert_eq!(
+        damage_events(&de, d.entity()),
+        vec![(ty, a.entity(), trident, None)],
+        "trident DamageEvent"
+    );
+    assert!(
+        has_sound(&ae, "item.trident.hit"),
+        "trident hit sound:\n{}",
+        quiet(&ae)
+    );
     assert_health(&c, 20.0, "a trident that dealt damage hits nothing else");
-    assert!(damage_events(&ce, c.entity()).is_empty(), "no DamageEvent for the second player");
+    assert!(
+        damage_events(&ce, c.entity()).is_empty(),
+        "no DamageEvent for the second player"
+    );
     a.assert_healthy();
     d.assert_healthy();
     c.assert_healthy();

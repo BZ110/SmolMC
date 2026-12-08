@@ -34,7 +34,13 @@ const DRAW: u64 = 19;
 /// LIMITS: horizontal shot, offhand shield, unenchanted bow.
 async fn shield(b: &Backend, facing_shooter: bool) {
     let yaw = if facing_shooter { YAW_NEG_X } else { YAW_POS_X };
-    let (a, d) = prepare(b, yaw, &[(HOTBAR0, "bow", 1), (OFFHAND, "arrow", 1)], &[(OFFHAND, "shield", 1)]).await;
+    let (a, d) = prepare(
+        b,
+        yaw,
+        &[(HOTBAR0, "bow", 1), (OFFHAND, "arrow", 1)],
+        &[(OFFHAND, "shield", 1)],
+    )
+    .await;
     d.send_all(vec![out::use_item(1, 1, yaw, 0.0), out::client_tick_end()]);
     b.quiet().await;
     b.tick_bulk(10).await;
@@ -46,7 +52,11 @@ async fn shield(b: &Backend, facing_shooter: bool) {
     settle_exact(b).await;
     exact_off(b).await;
     assert_eq!(flags & 1, 1, "PRECONDITION bow in use before release");
-    assert_eq!(living_flags(&a, d.entity()) & 3, 3, "PRECONDITION offhand shield raised");
+    assert_eq!(
+        living_flags(&a, d.entity()) & 3,
+        3,
+        "PRECONDITION offhand shield raised"
+    );
     let ae = a.events_since(am);
     let de = d.events_since(dm);
     let shot = added(&ae, "arrow");
@@ -58,18 +68,44 @@ async fn shield(b: &Backend, facing_shooter: bool) {
     if facing_shooter {
         assert_health(&d, 20.0, "front shield blocks the whole arrow");
         assert_eq!(wear, 1 + damage, "shield wear floor(1 + {damage})");
-        assert!(has_sound(&de, "item.shield.block"), "shield block sound:\n{}", quiet(&de));
-        assert!(damage_events(&de, d.entity()).is_empty(), "no DamageEvent for a blocked arrow");
-        assert_eq!((own_arrow_count(&d), hit_markers(&ae)), (0, 0), "a blocked arrow neither lodges nor marks a hit");
+        assert!(
+            has_sound(&de, "item.shield.block"),
+            "shield block sound:\n{}",
+            quiet(&de)
+        );
+        assert!(
+            damage_events(&de, d.entity()).is_empty(),
+            "no DamageEvent for a blocked arrow"
+        );
+        assert_eq!(
+            (own_arrow_count(&d), hit_markers(&ae)),
+            (0, 0),
+            "a blocked arrow neither lodges nor marks a hit"
+        );
         assert!(!removed(&ae, arrow), "a blocked arrow is not consumed");
         assert_reversed(&ae, arrow, bow_speed(DRAW), 1);
     } else {
-        assert_health(&d, 20.0 - damage as f32, "an arrow from behind ignores the raised shield");
+        assert_health(
+            &d,
+            20.0 - damage as f32,
+            "an arrow from behind ignores the raised shield",
+        );
         assert_eq!(wear, 0, "a shield that blocked nothing is not worn");
-        assert!(!has_sound(&de, "item.shield.block"), "no block sound from behind");
+        assert!(
+            !has_sound(&de, "item.shield.block"),
+            "no block sound from behind"
+        );
         let ty = damage_type(&d, "arrow");
-        assert_eq!(damage_events(&de, d.entity()), vec![(ty, a.entity(), arrow, None)], "arrow DamageEvent");
-        assert_eq!((own_arrow_count(&d), hit_markers(&ae)), (1, 1), "the arrow lodges and marks a hit");
+        assert_eq!(
+            damage_events(&de, d.entity()),
+            vec![(ty, a.entity(), arrow, None)],
+            "arrow DamageEvent"
+        );
+        assert_eq!(
+            (own_arrow_count(&d), hit_markers(&ae)),
+            (1, 1),
+            "the arrow lodges and marks a hit"
+        );
         assert!(removed(&ae, arrow), "the arrow is consumed");
     }
     a.assert_healthy();
@@ -97,8 +133,18 @@ async fn shield(b: &Backend, facing_shooter: bool) {
 ///   wrong armor wear for projectiles.
 /// LIMITS: one armor piece; the enchanted piece needs `/item` (operator).
 async fn armored(b: &Backend, projectile_protection: bool) {
-    let (a, d) = prepare(b, YAW_NEG_X, &[(HOTBAR0, "bow", 1), (OFFHAND, "arrow", 1)], &[]).await;
-    let chest = if projectile_protection { "diamond_chestplate[enchantments={\"minecraft:projectile_protection\":4}]" } else { "diamond_chestplate" };
+    let (a, d) = prepare(
+        b,
+        YAW_NEG_X,
+        &[(HOTBAR0, "bow", 1), (OFFHAND, "arrow", 1)],
+        &[],
+    )
+    .await;
+    let chest = if projectile_protection {
+        "diamond_chestplate[enchantments={\"minecraft:projectile_protection\":4}]"
+    } else {
+        "diamond_chestplate"
+    };
     equip(b, &d, TARGET, &[(CHEST, chest, 1)]).await;
     let am = a.mark();
     let dm = d.mark();
@@ -117,11 +163,26 @@ async fn armored(b: &Backend, projectile_protection: bool) {
     if projectile_protection {
         dealt *= 1.0f32 - 8.0f32 / 25.0f32;
     }
-    assert_health(&d, 20.0f32 - dealt, &format!("arrow {raw} after diamond chestplate (Projectile Protection IV: {projectile_protection})"));
+    assert_health(
+        &d,
+        20.0f32 - dealt,
+        &format!(
+            "arrow {raw} after diamond chestplate (Projectile Protection IV: {projectile_protection})"
+        ),
+    );
     let ty = damage_type(&d, "arrow");
-    assert_eq!(damage_events(&de, d.entity()), vec![(ty, a.entity(), shot[0].0, None)], "arrow DamageEvent");
+    assert_eq!(
+        damage_events(&de, d.entity()),
+        vec![(ty, a.entity(), shot[0].0, None)],
+        "arrow DamageEvent"
+    );
     b.refresh_inventory(&d).await;
-    assert_eq!(slot_damage(&d, CHEST), Some(1), "chestplate wear (int) max(1, {raw} / 4): {}", slot_show(&d, CHEST));
+    assert_eq!(
+        slot_damage(&d, CHEST),
+        Some(1),
+        "chestplate wear (int) max(1, {raw} / 4): {}",
+        slot_show(&d, CHEST)
+    );
     a.assert_healthy();
     d.assert_healthy();
 }

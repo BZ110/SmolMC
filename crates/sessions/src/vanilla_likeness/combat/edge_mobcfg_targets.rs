@@ -58,7 +58,11 @@ async fn ignores_target(b: &Backend, mode: &str, mode_id: u8, kind: &str) {
     let v = arena(b, Diff::Easy, &[]).await;
     set_mode(b, &v, mode, mode_id).await;
     b.tick(2).await;
-    assert_eq!(v.st().game_mode, Some(mode_id as i8), "PRECONDITION: victim is in {mode}");
+    assert_eq!(
+        v.st().game_mode,
+        Some(mode_id as i8),
+        "PRECONDITION: victim is in {mode}"
+    );
     let m = v.mark();
     let (pos, nbt) = match kind {
         "skeleton" => ([6.5, 64.0, 0.5], BOW),
@@ -66,15 +70,41 @@ async fn ignores_target(b: &Backend, mode: &str, mode_id: u8, kind: &str) {
     };
     let id = summon(b, &v, kind, pos, nbt).await;
     if kind == "skeleton" {
-        assert_eq!(mainhand(&v, id), "bow", "PRECONDITION: the skeleton holds a bow");
+        assert_eq!(
+            mainhand(&v, id),
+            "bow",
+            "PRECONDITION: the skeleton holds a bow"
+        );
     }
     b.tick(160).await;
     let ev = v.events_since(m);
-    assert!(hits(&ev, v.entity()).is_empty(), "{kind} hurt a {mode} player:\n{}", quiet(&ev));
-    assert!(flag_history(&ev, id).iter().all(|f| f.1 & MOB_FLAG_AGGRESSIVE == 0), "{kind} became aggressive towards a {mode} player: {:?}", flag_history(&ev, id));
-    assert!(swings(&ev).iter().all(|s| s.0 != id), "{kind} swung at a {mode} player: {:?}", swings(&ev));
-    assert!(adds(&ev, "arrow").is_empty(), "{kind} shot at a {mode} player:\n{}", quiet(&ev));
-    assert!(sound_ticks(&ev, "entity.creeper.primed").is_empty() && explosions(&ev).is_empty(), "{kind} swelled/exploded near a {mode} player:\n{}", quiet(&ev));
+    assert!(
+        hits(&ev, v.entity()).is_empty(),
+        "{kind} hurt a {mode} player:\n{}",
+        quiet(&ev)
+    );
+    assert!(
+        flag_history(&ev, id)
+            .iter()
+            .all(|f| f.1 & MOB_FLAG_AGGRESSIVE == 0),
+        "{kind} became aggressive towards a {mode} player: {:?}",
+        flag_history(&ev, id)
+    );
+    assert!(
+        swings(&ev).iter().all(|s| s.0 != id),
+        "{kind} swung at a {mode} player: {:?}",
+        swings(&ev)
+    );
+    assert!(
+        adds(&ev, "arrow").is_empty(),
+        "{kind} shot at a {mode} player:\n{}",
+        quiet(&ev)
+    );
+    assert!(
+        sound_ticks(&ev, "entity.creeper.primed").is_empty() && explosions(&ev).is_empty(),
+        "{kind} swelled/exploded near a {mode} player:\n{}",
+        quiet(&ev)
+    );
     assert_health(&v, 20.0, &format!("{mode} victim near a {kind}"));
     v.assert_healthy();
 }
@@ -120,25 +150,57 @@ async fn two_zombies_share_one_damage_window() {
     let m = v.mark();
     let z1 = summon(&b, &v, "zombie", MOB_POS, PLAIN).await;
     let z2 = summon(&b, &v, "zombie", [-2.5, 64.0, 0.5], PLAIN).await;
-    b.until(&v, 300, "first zombie hit", move |st| !hits(&st.events[m..], me).is_empty()).await;
+    b.until(&v, 300, "first zombie hit", move |st| {
+        !hits(&st.events[m..], me).is_empty()
+    })
+    .await;
     b.tick(40).await;
     let ev = v.events_since(m);
     let dmg: Vec<u64> = hits(&ev, me).iter().map(|h| h.0).collect();
-    let sw: Vec<u64> = swings(&ev).iter().filter(|s| s.0 == z1 || s.0 == z2).map(|s| s.1).collect();
+    let sw: Vec<u64> = swings(&ev)
+        .iter()
+        .filter(|s| s.0 == z1 || s.0 == z2)
+        .map(|s| s.1)
+        .collect();
     assert!(!dmg.is_empty(), "PRECONDITION: a zombie hit landed");
     for w in dmg.windows(2) {
-        assert!(w[1] - w[0] >= 10, "accepted equal-damage hits {} and {} are inside one window (DamageEvents {dmg:?}, swings {sw:?})", w[0], w[1]);
+        assert!(
+            w[1] - w[0] >= 10,
+            "accepted equal-damage hits {} and {} are inside one window (DamageEvents {dmg:?}, swings {sw:?})",
+            w[0],
+            w[1]
+        );
     }
     // Window behaviour first, independent of the per-hit amount
     // (CMB-edge_mobs-01: SmolMC does not scale zombie damage on EASY).
-    let l = 20.0 - health_sequence(&ev).first().copied().expect("SetHealth after the first hit");
-    assert_health(&v, 20.0 - l * dmg.len() as f32, &format!("{} accepted zombie hits of {l} each (swings {sw:?})", dmg.len()));
+    let l = 20.0
+        - health_sequence(&ev)
+            .first()
+            .copied()
+            .expect("SetHealth after the first hit");
+    assert_health(
+        &v,
+        20.0 - l * dmg.len() as f32,
+        &format!(
+            "{} accepted zombie hits of {l} each (swings {sw:?})",
+            dmg.len()
+        ),
+    );
     for d in &dmg {
-        assert!(sw.contains(d), "DamageEvent at {d} without a zombie swing in that tick (swings {sw:?})");
+        assert!(
+            sw.contains(d),
+            "DamageEvent at {d} without a zombie swing in that tick (swings {sw:?})"
+        );
     }
     for t in &sw {
-        assert!(dmg.iter().any(|d| *d <= *t && *t - *d <= 9), "swing at {t} neither landed nor fell inside a window (DamageEvents {dmg:?}, swings {sw:?})");
+        assert!(
+            dmg.iter().any(|d| *d <= *t && *t - *d <= 9),
+            "swing at {t} neither landed nor fell inside a window (DamageEvents {dmg:?}, swings {sw:?})"
+        );
     }
-    assert_eq!(l, 2.5, "per-hit damage of an unarmed zombie on EASY (Player.hurtServer: min(3/2 + 1, 3))");
+    assert_eq!(
+        l, 2.5,
+        "per-hit damage of an unarmed zombie on EASY (Player.hurtServer: min(3/2 + 1, 3))"
+    );
     v.assert_healthy();
 }

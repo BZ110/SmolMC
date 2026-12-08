@@ -50,11 +50,32 @@ use crate::vanilla_likeness::harness::packets::{Component, HolderSetRef};
 /// DETECTS: resistance treated as damage immunity, or ignored for wear.
 async fn resistant_to_melee(b: &Backend) {
     let chest = "diamond_chestplate[damage_resistant={types:\"minecraft:player_attack\"}]";
-    let f = arena(b, p(A_POS, YAW_POS_X, &[(HOTBAR0, "diamond_sword", 1)]), p(B_POS, YAW_NEG_X, &[(CHEST, chest, 1)]), None).await;
-    expect_component(b, &f.d, CHEST, "damage_resistant", |c| matches!(c, Component::DamageResistant(HolderSetRef::Direct(v)) if v.len() == 1)).await;
+    let f = arena(
+        b,
+        p(A_POS, YAW_POS_X, &[(HOTBAR0, "diamond_sword", 1)]),
+        p(B_POS, YAW_NEG_X, &[(CHEST, chest, 1)]),
+        None,
+    )
+    .await;
+    expect_component(
+        b,
+        &f.d,
+        CHEST,
+        "damage_resistant",
+        |c| matches!(c, Component::DamageResistant(HolderSetRef::Direct(v)) if v.len() == 1),
+    )
+    .await;
     hit(b, &f.a, &f.d).await;
-    assert_health(&f.d, 20.0f32 - after_armor(7.0, 8.0, 2.0), "armor still reduces the hit");
-    assert_eq!(wear(b, &f.d, &[CHEST]).await, vec![Some(0)], "resistant chestplate not worn");
+    assert_health(
+        &f.d,
+        20.0f32 - after_armor(7.0, 8.0, 2.0),
+        "armor still reduces the hit",
+    );
+    assert_eq!(
+        wear(b, &f.d, &[CHEST]).await,
+        vec![Some(0)],
+        "resistant chestplate not worn"
+    );
     f.d.assert_healthy();
 }
 
@@ -68,13 +89,34 @@ async fn resistant_to_melee(b: &Backend) {
 /// DETECTS: tag sets not resolved, resistance on one piece skipping all.
 async fn resistant_to_explosion(b: &Backend) {
     let chest = "diamond_chestplate[damage_resistant={types:\"#minecraft:is_explosion\"}]";
-    let f = arena(b, p(A_POS, YAW_POS_X, &[]), p(B_POS, YAW_NEG_X, &[(CHEST, chest, 1), (LEGS, "diamond_leggings", 1)]), None).await;
-    expect_component(b, &f.d, CHEST, "damage_resistant", |c| *c == Component::DamageResistant(HolderSetRef::Tag("minecraft:is_explosion".into()))).await;
+    let f = arena(
+        b,
+        p(A_POS, YAW_POS_X, &[]),
+        p(
+            B_POS,
+            YAW_NEG_X,
+            &[(CHEST, chest, 1), (LEGS, "diamond_leggings", 1)],
+        ),
+        None,
+    )
+    .await;
+    expect_component(b, &f.d, CHEST, "damage_resistant", |c| {
+        *c == Component::DamageResistant(HolderSetRef::Tag("minecraft:is_explosion".into()))
+    })
+    .await;
     assert_easy(&f.d);
     damage_cmd(b, &f.d, &format!("{D_NAME} 10 minecraft:explosion")).await;
     b.tick_bulk(2).await;
-    assert_health(&f.d, 20.0f32 - after_armor(6.0, 14.0, 4.0), "explosion 6.0 through 14 armor / 4 toughness");
-    assert_eq!(wear(b, &f.d, &[CHEST, LEGS]).await, vec![Some(0), Some(1)], "chest skipped, leggings worn 1");
+    assert_health(
+        &f.d,
+        20.0f32 - after_armor(6.0, 14.0, 4.0),
+        "explosion 6.0 through 14 armor / 4 toughness",
+    );
+    assert_eq!(
+        wear(b, &f.d, &[CHEST, LEGS]).await,
+        vec![Some(0), Some(1)],
+        "chest skipped, leggings worn 1"
+    );
     f.d.assert_healthy();
 }
 
@@ -99,17 +141,48 @@ async fn lethal_hit(b: &Backend, f: &super::edge_melee_support::Arena) -> (Vec<E
 /// DETECTS: death protection only for totems, the totem's effects applied
 ///   for any protector, the whole stack consumed.
 async fn empty_protection(b: &Backend) {
-    let f = arena(b, p(A_POS, YAW_POS_X, &[(HOTBAR0, "diamond_sword", 1)]), p(B_POS, YAW_NEG_X, &[(OFFHAND, "stick[death_protection={}]", 2)]), None).await;
-    expect_component(b, &f.d, OFFHAND, "death_protection", |c| *c == Component::DeathProtection(vec![])).await;
+    let f = arena(
+        b,
+        p(A_POS, YAW_POS_X, &[(HOTBAR0, "diamond_sword", 1)]),
+        p(
+            B_POS,
+            YAW_NEG_X,
+            &[(OFFHAND, "stick[death_protection={}]", 2)],
+        ),
+        None,
+    )
+    .await;
+    expect_component(b, &f.d, OFFHAND, "death_protection", |c| {
+        *c == Component::DeathProtection(vec![])
+    })
+    .await;
     let (de, ae) = lethal_hit(b, &f).await;
     let did = f.d.entity();
-    assert!(entity_events(&de, did).contains(&35) && entity_events(&ae, did).contains(&35), "event 35 to self and tracker: {}", quiet(&de));
+    assert!(
+        entity_events(&de, did).contains(&35) && entity_events(&ae, did).contains(&35),
+        "event 35 to self and tracker: {}",
+        quiet(&de)
+    );
     assert!(combat_kills(&de).is_empty(), "no death");
-    assert_eq!(health_values(&de).first().copied(), Some(1.0), "first SetHealth after the pop: {:?}", health_values(&de));
-    assert!(de.iter().all(|e| !matches!(e.pkt, Cb::UpdateMobEffect { id, .. } if id == did)), "no death effects: {}", quiet(&de));
+    assert_eq!(
+        health_values(&de).first().copied(),
+        Some(1.0),
+        "first SetHealth after the pop: {:?}",
+        health_values(&de)
+    );
+    assert!(
+        de.iter()
+            .all(|e| !matches!(e.pkt, Cb::UpdateMobEffect { id, .. } if id == did)),
+        "no death effects: {}",
+        quiet(&de)
+    );
     b.refresh_inventory(&f.d).await;
     let st = f.d.st();
-    assert_eq!((st.inventory[OFFHAND].name(), st.inventory[OFFHAND].count), ("stick", 1), "one protector consumed");
+    assert_eq!(
+        (st.inventory[OFFHAND].name(), st.inventory[OFFHAND].count),
+        ("stick", 1),
+        "one protector consumed"
+    );
     drop(st);
     f.d.assert_healthy();
 }
@@ -125,13 +198,37 @@ async fn empty_protection(b: &Backend) {
 /// DETECTS: custom death effects ignored, ambient / icon flags lost.
 async fn ambient_effect(b: &Backend) {
     let item = "stick[death_protection={death_effects:[{type:\"minecraft:apply_effects\",effects:[{id:\"minecraft:speed\",amplifier:2,duration:200,ambient:true,show_icon:false}]}]}]";
-    let f = arena(b, p(A_POS, YAW_POS_X, &[(HOTBAR0, "diamond_sword", 1)]), p(B_POS, YAW_NEG_X, &[(OFFHAND, item, 1)]), None).await;
-    expect_component(b, &f.d, OFFHAND, "death_protection", |c| matches!(c, Component::DeathProtection(v) if v.len() == 1)).await;
+    let f = arena(
+        b,
+        p(A_POS, YAW_POS_X, &[(HOTBAR0, "diamond_sword", 1)]),
+        p(B_POS, YAW_NEG_X, &[(OFFHAND, item, 1)]),
+        None,
+    )
+    .await;
+    expect_component(
+        b,
+        &f.d,
+        OFFHAND,
+        "death_protection",
+        |c| matches!(c, Component::DeathProtection(v) if v.len() == 1),
+    )
+    .await;
     let (de, _) = lethal_hit(b, &f).await;
     let did = f.d.entity();
-    let speed: Vec<_> = effect_packets(&de, did, "speed").into_iter().map(|(_, a, d, fl)| (a, d, fl)).collect();
-    assert_eq!(speed, vec![(2, 200, 11)], "speed from the protector: (amplifier, duration, flags)");
-    assert_eq!(health_values(&de).first().copied(), Some(1.0), "health set to 1.0");
+    let speed: Vec<_> = effect_packets(&de, did, "speed")
+        .into_iter()
+        .map(|(_, a, d, fl)| (a, d, fl))
+        .collect();
+    assert_eq!(
+        speed,
+        vec![(2, 200, 11)],
+        "speed from the protector: (amplifier, duration, flags)"
+    );
+    assert_eq!(
+        health_values(&de).first().copied(),
+        Some(1.0),
+        "health set to 1.0"
+    );
     b.until(&f.a, 10, "tracker sees the ambient flag (index 11)", |st| {
         st.entities.get(&did).and_then(|e| e.meta.get(&11)) == Some(&MetaValue::Bool(true))
     })
@@ -147,14 +244,39 @@ async fn ambient_effect(b: &Backend) {
 /// DETECTS: probability ignored, clear-all skipped for non-totems.
 async fn clear_then_never(b: &Backend) {
     let item = "stick[death_protection={death_effects:[{type:\"minecraft:clear_all_effects\"},{type:\"minecraft:apply_effects\",effects:[{id:\"minecraft:speed\",duration:200}],probability:0.0f}]}]";
-    let f = arena(b, p(A_POS, YAW_POS_X, &[(HOTBAR0, "diamond_sword", 1)]), p(B_POS, YAW_NEG_X, &[(OFFHAND, item, 1)]), None).await;
-    expect_component(b, &f.d, OFFHAND, "death_protection", |c| matches!(c, Component::DeathProtection(v) if v.len() == 2)).await;
+    let f = arena(
+        b,
+        p(A_POS, YAW_POS_X, &[(HOTBAR0, "diamond_sword", 1)]),
+        p(B_POS, YAW_NEG_X, &[(OFFHAND, item, 1)]),
+        None,
+    )
+    .await;
+    expect_component(
+        b,
+        &f.d,
+        OFFHAND,
+        "death_protection",
+        |c| matches!(c, Component::DeathProtection(v) if v.len() == 2),
+    )
+    .await;
     super::pvp_layers::effect(b, &f.d, D_NAME, "strength", 0).await;
     let (de, _) = lethal_hit(b, &f).await;
     let did = f.d.entity();
-    assert_eq!(removed(&de, did, "strength"), 1, "strength cleared: {}", quiet(&de));
-    assert!(effect_packets(&de, did, "speed").is_empty(), "probability 0 never applies");
-    assert_eq!(health_values(&de).first().copied(), Some(1.0), "health set to 1.0");
+    assert_eq!(
+        removed(&de, did, "strength"),
+        1,
+        "strength cleared: {}",
+        quiet(&de)
+    );
+    assert!(
+        effect_packets(&de, did, "speed").is_empty(),
+        "probability 0 never applies"
+    );
+    assert_eq!(
+        health_values(&de).first().copied(),
+        Some(1.0),
+        "health set to 1.0"
+    );
     f.d.assert_healthy();
 }
 
@@ -164,15 +286,43 @@ async fn clear_then_never(b: &Backend) {
 ///   no absorption granted.
 /// DETECTS: protection keyed on the totem item instead of the component.
 async fn totem_without_component(b: &Backend) {
-    let f = arena(b, p(A_POS, YAW_POS_X, &[(HOTBAR0, "diamond_sword", 1)]), p(B_POS, YAW_NEG_X, &[(OFFHAND, "totem_of_undying[!death_protection]", 1)]), None).await;
+    let f = arena(
+        b,
+        p(A_POS, YAW_POS_X, &[(HOTBAR0, "diamond_sword", 1)]),
+        p(
+            B_POS,
+            YAW_NEG_X,
+            &[(OFFHAND, "totem_of_undying[!death_protection]", 1)],
+        ),
+        None,
+    )
+    .await;
     b.refresh_inventory(&f.d).await;
-    let gone = f.d.st().inventory[OFFHAND].removed.contains(&vanilla::component_id("death_protection"));
-    assert!(gone, "PRECONDITION death_protection removed: {}", slot_show(&f.d, OFFHAND));
+    let gone = f.d.st().inventory[OFFHAND]
+        .removed
+        .contains(&vanilla::component_id("death_protection"));
+    assert!(
+        gone,
+        "PRECONDITION death_protection removed: {}",
+        slot_show(&f.d, OFFHAND)
+    );
     let (de, _) = lethal_hit(b, &f).await;
     let did = f.d.entity();
-    assert_eq!(combat_kills(&de).iter().filter(|(id, _)| *id == did).count(), 1, "defender dies: {}", quiet(&de));
+    assert_eq!(
+        combat_kills(&de)
+            .iter()
+            .filter(|(id, _)| *id == did)
+            .count(),
+        1,
+        "defender dies: {}",
+        quiet(&de)
+    );
     assert!(!entity_events(&de, did).contains(&35), "no totem event");
-    assert!(health_values(&de).contains(&0.0), "SetHealth 0: {:?}", health_values(&de));
+    assert!(
+        health_values(&de).contains(&0.0),
+        "SetHealth 0: {:?}",
+        health_values(&de)
+    );
     assert_ne!(own_absorption(&f.d), Some(8.0), "no totem absorption");
     f.d.assert_healthy();
 }
@@ -184,17 +334,50 @@ async fn totem_without_component(b: &Backend) {
 ///   UpdateMobEffect; first SetHealth 1.0.
 /// DETECTS: totem items preferred over the component, off hand first.
 async fn mainhand_component_first(b: &Backend) {
-    let f = arena(b, p(A_POS, YAW_POS_X, &[(HOTBAR0, "diamond_sword", 1)]), p(B_POS, YAW_NEG_X, &[(HOTBAR0, "stick[death_protection={}]", 1), (OFFHAND, "totem_of_undying", 1)]), None).await;
-    expect_component(b, &f.d, HOTBAR0, "death_protection", |c| *c == Component::DeathProtection(vec![])).await;
+    let f = arena(
+        b,
+        p(A_POS, YAW_POS_X, &[(HOTBAR0, "diamond_sword", 1)]),
+        p(
+            B_POS,
+            YAW_NEG_X,
+            &[
+                (HOTBAR0, "stick[death_protection={}]", 1),
+                (OFFHAND, "totem_of_undying", 1),
+            ],
+        ),
+        None,
+    )
+    .await;
+    expect_component(b, &f.d, HOTBAR0, "death_protection", |c| {
+        *c == Component::DeathProtection(vec![])
+    })
+    .await;
     let (de, _) = lethal_hit(b, &f).await;
     let did = f.d.entity();
     assert!(entity_events(&de, did).contains(&35), "pop: {}", quiet(&de));
-    assert!(de.iter().all(|e| !matches!(e.pkt, Cb::UpdateMobEffect { id, .. } if id == did)), "no totem effects: {}", quiet(&de));
-    assert_eq!(health_values(&de).first().copied(), Some(1.0), "health 1.0, no regeneration");
+    assert!(
+        de.iter()
+            .all(|e| !matches!(e.pkt, Cb::UpdateMobEffect { id, .. } if id == did)),
+        "no totem effects: {}",
+        quiet(&de)
+    );
+    assert_eq!(
+        health_values(&de).first().copied(),
+        Some(1.0),
+        "health 1.0, no regeneration"
+    );
     b.refresh_inventory(&f.d).await;
     let st = f.d.st();
-    assert!(st.inventory[HOTBAR0].is_empty(), "main-hand protector consumed: {}", st.inventory[HOTBAR0].show());
-    assert_eq!(st.inventory[OFFHAND].name(), "totem_of_undying", "off-hand totem kept");
+    assert!(
+        st.inventory[HOTBAR0].is_empty(),
+        "main-hand protector consumed: {}",
+        st.inventory[HOTBAR0].show()
+    );
+    assert_eq!(
+        st.inventory[OFFHAND].name(),
+        "totem_of_undying",
+        "off-hand totem kept"
+    );
     drop(st);
     f.d.assert_healthy();
 }
@@ -207,11 +390,21 @@ async fn mainhand_component_first(b: &Backend) {
 /// DETECTS: Blast Protection not applied to explosions, EPF before armor.
 async fn blast_protection(b: &Backend) {
     let chest = "diamond_chestplate[enchantments={\"minecraft:blast_protection\":4}]";
-    let f = arena(b, p(A_POS, YAW_POS_X, &[]), p(B_POS, YAW_NEG_X, &[(CHEST, chest, 1)]), None).await;
+    let f = arena(
+        b,
+        p(A_POS, YAW_POS_X, &[]),
+        p(B_POS, YAW_NEG_X, &[(CHEST, chest, 1)]),
+        None,
+    )
+    .await;
     assert_easy(&f.d);
     damage_cmd(b, &f.d, &format!("{D_NAME} 10 minecraft:explosion")).await;
     b.tick_bulk(2).await;
-    assert_health(&f.d, 20.0f32 - after_epf(after_armor(6.0, 8.0, 2.0), 8.0), "explosion vs Blast Protection IV");
+    assert_health(
+        &f.d,
+        20.0f32 - after_epf(after_armor(6.0, 8.0, 2.0), 8.0),
+        "explosion vs Blast Protection IV",
+    );
     f.d.assert_healthy();
 }
 
@@ -224,13 +417,27 @@ async fn blast_protection(b: &Backend) {
 ///   the damage type tag; scaling applied for a player cause.
 async fn projectile_protection(b: &Backend) {
     let chest = "diamond_chestplate[enchantments={\"minecraft:projectile_protection\":4}]";
-    let f = arena(b, p(A_POS, YAW_POS_X, &[]), p(B_POS, YAW_NEG_X, &[(CHEST, chest, 1)]), None).await;
+    let f = arena(
+        b,
+        p(A_POS, YAW_POS_X, &[]),
+        p(B_POS, YAW_NEG_X, &[(CHEST, chest, 1)]),
+        None,
+    )
+    .await;
     let m = f.d.mark();
     damage_cmd(b, &f.d, &format!("{D_NAME} 10 minecraft:arrow by {A_NAME}")).await;
     b.tick_bulk(2).await;
     let de = f.d.events_since(m);
-    assert_eq!(super::edge_defense_support::dtype_names(&f.d, &de, f.d.entity()), vec!["minecraft:arrow".to_string()], "arrow DamageEvent");
-    assert_health(&f.d, 20.0f32 - after_epf(after_armor(10.0, 8.0, 2.0), 8.0), "arrow vs Projectile Protection IV");
+    assert_eq!(
+        super::edge_defense_support::dtype_names(&f.d, &de, f.d.entity()),
+        vec!["minecraft:arrow".to_string()],
+        "arrow DamageEvent"
+    );
+    assert_health(
+        &f.d,
+        20.0f32 - after_epf(after_armor(10.0, 8.0, 2.0), 8.0),
+        "arrow vs Projectile Protection IV",
+    );
     f.d.assert_healthy();
 }
 

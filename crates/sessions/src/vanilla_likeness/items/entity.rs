@@ -60,15 +60,34 @@ async fn walk(s: &Server, a: &Client, to: [f64; 3]) {
     let n = (d / 0.25).ceil().max(1.0) as usize;
     for i in 1..=n {
         let t = i as f64 / n as f64;
-        a.move_to([from[0] + (to[0] - from[0]) * t, to[1], from[2] + (to[2] - from[2]) * t], true);
+        a.move_to(
+            [
+                from[0] + (to[0] - from[0]) * t,
+                to[1],
+                from[2] + (to[2] - from[2]) * t,
+            ],
+            true,
+        );
         s.tick(1).await;
     }
 }
 fn take_items(ev: &[Event]) -> Vec<(u64, i32, i32, i32)> {
-    ev.iter().filter_map(|e| match e.pkt { Cb::TakeItem { item, collector, amount } => Some((e.tick, item, collector, amount)), _ => None }).collect()
+    ev.iter()
+        .filter_map(|e| match e.pkt {
+            Cb::TakeItem {
+                item,
+                collector,
+                amount,
+            } => Some((e.tick, item, collector, amount)),
+            _ => None,
+        })
+        .collect()
 }
 fn removed(ev: &[Event], id: i32) -> Option<u64> {
-    ev.iter().find_map(|e| match &e.pkt { Cb::RemoveEntities { ids } if ids.contains(&id) => Some(e.tick), _ => None })
+    ev.iter().find_map(|e| match &e.pkt {
+        Cb::RemoveEntities { ids } if ids.contains(&id) => Some(e.tick),
+        _ => None,
+    })
 }
 fn data_item(ev: &[Event], id: i32) -> Option<(String, i32)> {
     ev.iter().rev().find_map(|e| match &e.pkt {
@@ -89,7 +108,12 @@ async fn walled_drop_setup(slots: &[Slot3]) -> (Server, Client) {
     (s, a)
 }
 /// Breaks an oak sapling at `cell` (instabreak) and returns the spawn.
-async fn break_sapling(s: &Server, a: &Client, cell: [i32; 3], seq: i32) -> (u64, i32, [f64; 3], [f64; 3], i32) {
+async fn break_sapling(
+    s: &Server,
+    a: &Client,
+    cell: [i32; 3],
+    seq: i32,
+) -> (u64, i32, [f64; 3], [f64; 3], i32) {
     s.fixture_block(cell, "oak_sapling", &[]).await;
     s.tick(1).await;
     let m = a.mark();
@@ -125,7 +149,10 @@ async fn drop_spawn_position_is_eye_minus_0_3() {
     let (_, _, pos, _, _) = await_item_spawn(&s, &a, m, 5, "Q drop").await;
     let want = [p[0], p[1] + f64::from(1.62f32) - f64::from(0.3f32), p[2]];
     for i in 0..3 {
-        assert!((pos[i] - want[i]).abs() <= 1e-6, "spawn {pos:?}, vanilla {want:?}");
+        assert!(
+            (pos[i] - want[i]).abs() <= 1e-6,
+            "spawn {pos:?}, vanilla {want:?}"
+        );
     }
     a.assert_healthy();
 }
@@ -142,11 +169,20 @@ async fn drop_spawn_metadata_is_only_data_item_index_8() {
     a.send(action(act::DROP_ITEM));
     let (_, id, _, _, _) = await_item_spawn(&s, &a, m, 5, "Q drop").await;
     let ev = a.events_since(m);
-    let add_seq = ev.iter().position(|e| matches!(e.pkt, Cb::AddEntity { id: i, .. } if i == id)).unwrap();
-    let first = ev.iter().position(|e| matches!(&e.pkt, Cb::EntityData { id: i, .. } if *i == id));
-    let Some(fi) = first else { panic!("no SetEntityData for item {id}:\n{}", brief(&ev)) };
+    let add_seq = ev
+        .iter()
+        .position(|e| matches!(e.pkt, Cb::AddEntity { id: i, .. } if i == id))
+        .unwrap();
+    let first = ev
+        .iter()
+        .position(|e| matches!(&e.pkt, Cb::EntityData { id: i, .. } if *i == id));
+    let Some(fi) = first else {
+        panic!("no SetEntityData for item {id}:\n{}", brief(&ev))
+    };
     assert!(fi > add_seq, "metadata must follow AddEntity");
-    let Cb::EntityData { values, .. } = &ev[fi].pkt else { unreachable!() };
+    let Cb::EntityData { values, .. } = &ev[fi].pkt else {
+        unreachable!()
+    };
     let keys: Vec<u8> = values.iter().map(|v| v.0).collect();
     assert_eq!(keys, vec![ITEM_DATA_INDEX], "pairing metadata indices");
     assert_eq!(data_item(&ev[..=fi], id), Some(("stone".into(), 1)));
@@ -166,7 +202,13 @@ async fn drop_spawn_uuids_are_random_v4_and_distinct() {
     s.tick(3).await;
     let ev = a.events_since(m);
     let kind = vanilla::entity_type("item");
-    let uuids: Vec<[u8; 16]> = ev.iter().filter_map(|e| match &e.pkt { Cb::AddEntity { uuid, kind: k, .. } if *k == kind => Some(*uuid), _ => None }).collect();
+    let uuids: Vec<[u8; 16]> = ev
+        .iter()
+        .filter_map(|e| match &e.pkt {
+            Cb::AddEntity { uuid, kind: k, .. } if *k == kind => Some(*uuid),
+            _ => None,
+        })
+        .collect();
     assert_eq!(uuids.len(), 2, "two drops expected:\n{}", brief(&ev));
     for u in &uuids {
         assert_eq!((u[6] >> 4, u[8] >> 6), (4, 2), "uuid {u:?}");
@@ -192,7 +234,10 @@ async fn drop_with_rotation(yaw: f32, pitch: f32) -> [f64; 3] {
 #[tokio::test(start_paused = true)]
 async fn drop_velocity_bounds_facing_south() {
     let v = drop_with_rotation(0.0, 0.0).await;
-    assert!(in_range(v[0], -0.02, 0.02) && in_range(v[1], 0.0, 0.2) && in_range(v[2], 0.28, 0.32), "velocity {v:?}");
+    assert!(
+        in_range(v[0], -0.02, 0.02) && in_range(v[1], 0.0, 0.2) && in_range(v[2], 0.28, 0.32),
+        "velocity {v:?}"
+    );
 }
 /// VANILLA: yaw 90 (facing -X): -sin(90°)*0.3 = -0.3 on x, z ≈ 0 ± 0.02.
 /// EXPECT: x ∈ [-0.32, -0.28], z ∈ [-0.02, 0.02].
@@ -200,7 +245,10 @@ async fn drop_velocity_bounds_facing_south() {
 #[tokio::test(start_paused = true)]
 async fn drop_velocity_follows_yaw_90() {
     let v = drop_with_rotation(90.0, 0.0).await;
-    assert!(in_range(v[0], -0.32, -0.28) && in_range(v[2], -0.02, 0.02) && in_range(v[1], 0.0, 0.2), "velocity {v:?}");
+    assert!(
+        in_range(v[0], -0.32, -0.28) && in_range(v[2], -0.02, 0.02) && in_range(v[1], 0.0, 0.2),
+        "velocity {v:?}"
+    );
 }
 /// VANILLA: pitch 90 (looking down): cosX = 0 → horizontal only the random
 /// part (|.| < 0.02); y = -0.3 + 0.1 + (r1 - r2)*0.1 ∈ (-0.3, -0.1).
@@ -209,7 +257,10 @@ async fn drop_velocity_follows_yaw_90() {
 #[tokio::test(start_paused = true)]
 async fn drop_velocity_follows_pitch_down() {
     let v = drop_with_rotation(0.0, 90.0).await;
-    assert!(in_range(v[0], -0.02, 0.02) && in_range(v[2], -0.02, 0.02) && in_range(v[1], -0.3, -0.1), "velocity {v:?}");
+    assert!(
+        in_range(v[0], -0.02, 0.02) && in_range(v[2], -0.02, 0.02) && in_range(v[1], -0.3, -0.1),
+        "velocity {v:?}"
+    );
 }
 /// VANILLA: pitch -90 (looking up): y = 0.3 + 0.1 ± 0.1 ∈ (0.3, 0.5).
 /// EXPECT: upward throw, horizontal |.| < 0.02.
@@ -217,7 +268,10 @@ async fn drop_velocity_follows_pitch_down() {
 #[tokio::test(start_paused = true)]
 async fn drop_velocity_follows_pitch_up() {
     let v = drop_with_rotation(0.0, -90.0).await;
-    assert!(in_range(v[0], -0.02, 0.02) && in_range(v[2], -0.02, 0.02) && in_range(v[1], 0.3, 0.5), "velocity {v:?}");
+    assert!(
+        in_range(v[0], -0.02, 0.02) && in_range(v[2], -0.02, 0.02) && in_range(v[1], 0.3, 0.5),
+        "velocity {v:?}"
+    );
 }
 /// VANILLA: three `random.nextFloat()` draws per drop perturb the velocity;
 /// six drops with the same rotation cannot all have identical velocity
@@ -233,9 +287,15 @@ async fn drop_velocity_is_randomised() {
         s.tick(1).await;
     }
     s.tick(2).await;
-    let v: Vec<[f64; 3]> = item_spawns(&a.events_since(m)).iter().map(|s| s.3).collect();
+    let v: Vec<[f64; 3]> = item_spawns(&a.events_since(m))
+        .iter()
+        .map(|s| s.3)
+        .collect();
     assert_eq!(v.len(), 6);
-    assert!(v.iter().any(|x| x != &v[0]), "all six throws identical: {v:?}");
+    assert!(
+        v.iter().any(|x| x != &v[0]),
+        "all six throws identical: {v:?}"
+    );
     a.assert_healthy();
 }
 /// VANILLA: block drop position: x, z ∈ [b + 0.25, b + 0.75), y ∈
@@ -246,7 +306,15 @@ async fn drop_velocity_is_randomised() {
 async fn block_drop_spawn_position_bounds() {
     let (s, a) = setup(&[]).await;
     let (_, _, pos, _, _) = break_sapling(&s, &a, [4, 64, 0], 1).await;
-    assert!(pos[0] >= 4.25 && pos[0] < 4.75 && pos[1] >= 64.125 && pos[1] < 64.625 && pos[2] >= 0.25 && pos[2] < 0.75, "spawn {pos:?}");
+    assert!(
+        pos[0] >= 4.25
+            && pos[0] < 4.75
+            && pos[1] >= 64.125
+            && pos[1] < 64.625
+            && pos[2] >= 0.25
+            && pos[2] < 0.75,
+        "spawn {pos:?}"
+    );
     a.assert_healthy();
 }
 /// VANILLA: block drop velocity `(nextDouble()*0.2 - 0.1, 0.2, nextDouble()*0.2 - 0.1)`.
@@ -256,7 +324,10 @@ async fn block_drop_spawn_position_bounds() {
 async fn block_drop_spawn_velocity() {
     let (s, a) = setup(&[]).await;
     let (_, _, _, vel, _) = break_sapling(&s, &a, [4, 64, 0], 1).await;
-    assert!(in_range(vel[0], -0.1, 0.1) && (vel[1] - 0.2).abs() <= LP && in_range(vel[2], -0.1, 0.1), "velocity {vel:?}");
+    assert!(
+        in_range(vel[0], -0.1, 0.1) && (vel[1] - 0.2).abs() <= LP && in_range(vel[2], -0.1, 0.1),
+        "velocity {vel:?}"
+    );
     a.assert_healthy();
 }
 /// VANILLA: `blocks/oak_sapling.json` drops one oak_sapling.
@@ -268,7 +339,10 @@ async fn block_drop_carries_one_sapling() {
     let m = a.mark();
     let (_, id, _, _, _) = break_sapling(&s, &a, [4, 64, 0], 1).await;
     s.tick(1).await;
-    assert_eq!(data_item(&a.events_since(m), id), Some(("oak_sapling".into(), 1)));
+    assert_eq!(
+        data_item(&a.events_since(m), id),
+        Some(("oak_sapling".into(), 1))
+    );
     a.assert_healthy();
 }
 
@@ -286,8 +360,19 @@ async fn pickup_delay_of_q_drop_is_40_ticks() {
     let (s, a) = walled_drop_setup(&[(36, "stone", 10)]).await;
     let m = a.mark();
     a.send(action(act::DROP_ITEM));
-    let t = s.until(&a, 80, "pickup of the Q-dropped item", |st| st.events[m..].iter().any(|e| matches!(e.pkt, Cb::TakeItem { .. }))).await;
-    assert_eq!(t, 40, "ticks from DROP_ITEM to TakeItemEntity:\n{}", brief(&a.events_since(m)));
+    let t = s
+        .until(&a, 80, "pickup of the Q-dropped item", |st| {
+            st.events[m..]
+                .iter()
+                .any(|e| matches!(e.pkt, Cb::TakeItem { .. }))
+        })
+        .await;
+    assert_eq!(
+        t,
+        40,
+        "ticks from DROP_ITEM to TakeItemEntity:\n{}",
+        brief(&a.events_since(m))
+    );
     a.assert_healthy();
 }
 /// VANILLA: block drops use `setDefaultPickUpDelay()` = 10 ticks.
@@ -300,9 +385,25 @@ async fn pickup_delay_of_block_drop_is_10_ticks() {
     s.fixture_block([0, 64, 0], "oak_sapling", &[]).await;
     s.tick(1).await;
     let m = a.mark();
-    a.send(out::player_action(act::START_DESTROY_BLOCK, [0, 64, 0], 1, 1));
-    let t = s.until(&a, 60, "pickup of the block drop", |st| st.events[m..].iter().any(|e| matches!(e.pkt, Cb::TakeItem { .. }))).await;
-    assert_eq!(t, 10, "ticks from break to TakeItemEntity:\n{}", brief(&a.events_since(m)));
+    a.send(out::player_action(
+        act::START_DESTROY_BLOCK,
+        [0, 64, 0],
+        1,
+        1,
+    ));
+    let t = s
+        .until(&a, 60, "pickup of the block drop", |st| {
+            st.events[m..]
+                .iter()
+                .any(|e| matches!(e.pkt, Cb::TakeItem { .. }))
+        })
+        .await;
+    assert_eq!(
+        t,
+        10,
+        "ticks from break to TakeItemEntity:\n{}",
+        brief(&a.events_since(m))
+    );
     a.assert_healthy();
 }
 /// VANILLA: `take(item, orgCount)` → TakeItemEntity(item ID, collector =
@@ -316,16 +417,39 @@ async fn pickup_sends_take_item_then_remove() {
     s.fixture_block([0, 64, 0], "oak_sapling", &[]).await;
     s.tick(1).await;
     let m = a.mark();
-    a.send(out::player_action(act::START_DESTROY_BLOCK, [0, 64, 0], 1, 1));
+    a.send(out::player_action(
+        act::START_DESTROY_BLOCK,
+        [0, 64, 0],
+        1,
+        1,
+    ));
     let (_, id, _, _, _) = await_item_spawn(&s, &a, m, 5, "block drop").await;
-    s.until(&a, 60, "pickup", |st| st.events[m..].iter().any(|e| matches!(e.pkt, Cb::TakeItem { .. }))).await;
+    s.until(&a, 60, "pickup", |st| {
+        st.events[m..]
+            .iter()
+            .any(|e| matches!(e.pkt, Cb::TakeItem { .. }))
+    })
+    .await;
     s.tick(2).await;
     let ev = a.events_since(m);
     let takes = take_items(&ev);
-    assert_eq!(takes.iter().map(|t| (t.1, t.2, t.3)).collect::<Vec<_>>(), vec![(id, a.entity(), 1)], "TakeItem packets");
-    let take_seq = ev.iter().position(|e| matches!(e.pkt, Cb::TakeItem { .. })).unwrap();
-    let rem_seq = ev.iter().position(|e| matches!(&e.pkt, Cb::RemoveEntities { ids } if ids.contains(&id)));
-    assert!(rem_seq.is_some_and(|r| r > take_seq), "RemoveEntities must follow TakeItem:\n{}", brief(&ev));
+    assert_eq!(
+        takes.iter().map(|t| (t.1, t.2, t.3)).collect::<Vec<_>>(),
+        vec![(id, a.entity(), 1)],
+        "TakeItem packets"
+    );
+    let take_seq = ev
+        .iter()
+        .position(|e| matches!(e.pkt, Cb::TakeItem { .. }))
+        .unwrap();
+    let rem_seq = ev
+        .iter()
+        .position(|e| matches!(&e.pkt, Cb::RemoveEntities { ids } if ids.contains(&id)));
+    assert!(
+        rem_seq.is_some_and(|r| r > take_seq),
+        "RemoveEntities must follow TakeItem:\n{}",
+        brief(&ev)
+    );
     a.assert_healthy();
 }
 /// VANILLA: the server never sends `entity.item.pickup` for a pickup (the
@@ -338,8 +462,18 @@ async fn pickup_sends_no_pickup_sound() {
     s.fixture_block([0, 64, 0], "oak_sapling", &[]).await;
     s.tick(1).await;
     let m = a.mark();
-    a.send(out::player_action(act::START_DESTROY_BLOCK, [0, 64, 0], 1, 1));
-    s.until(&a, 60, "pickup", |st| st.events[m..].iter().any(|e| matches!(e.pkt, Cb::TakeItem { .. }))).await;
+    a.send(out::player_action(
+        act::START_DESTROY_BLOCK,
+        [0, 64, 0],
+        1,
+        1,
+    ));
+    s.until(&a, 60, "pickup", |st| {
+        st.events[m..]
+            .iter()
+            .any(|e| matches!(e.pkt, Cb::TakeItem { .. }))
+    })
+    .await;
     s.tick(2).await;
     let snd = vanilla::sound("entity.item.pickup");
     let hits: Vec<_> = a.events_since(m).iter().filter(|e| matches!(e.pkt, Cb::Sound { sound, .. } | Cb::SoundEntity { sound, .. } if sound == snd)).map(|e| format!("{:?}", e.pkt)).collect();
@@ -356,8 +490,18 @@ async fn pickup_target_case(init: &[Slot3], select: Option<i16>, expected: &[Slo
     s.fixture_block([0, 64, 0], "oak_sapling", &[]).await;
     s.tick(1).await;
     let m = a.mark();
-    a.send(out::player_action(act::START_DESTROY_BLOCK, [0, 64, 0], 1, 1));
-    s.until(&a, 60, "pickup", |st| st.events[m..].iter().any(|e| matches!(e.pkt, Cb::TakeItem { .. }))).await;
+    a.send(out::player_action(
+        act::START_DESTROY_BLOCK,
+        [0, 64, 0],
+        1,
+        1,
+    ));
+    s.until(&a, 60, "pickup", |st| {
+        st.events[m..]
+            .iter()
+            .any(|e| matches!(e.pkt, Cb::TakeItem { .. }))
+    })
+    .await;
     s.tick(2).await;
     click(&s, &a, -1, 0, PICKUP).await;
     assert_inv(&a, expected, None, ctx);
@@ -369,14 +513,26 @@ async fn pickup_target_case(init: &[Slot3], select: Option<i16>, expected: &[Slo
 /// DETECTS: pickups into main slots first.
 #[tokio::test(start_paused = true)]
 async fn pickup_into_empty_inventory_goes_to_slot_36() {
-    pickup_target_case(&[], None, &[(36, "oak_sapling", 1)], "empty inventory pickup").await;
+    pickup_target_case(
+        &[],
+        None,
+        &[(36, "oak_sapling", 1)],
+        "empty inventory pickup",
+    )
+    .await;
 }
 /// VANILLA: `getSlotWithRemainingSpace` checks the selected slot first.
 /// EXPECT: selected 36 (5 saplings) → 6, slot 9 (5) unchanged.
 /// DETECTS: lowest-index-first merging.
 #[tokio::test(start_paused = true)]
 async fn pickup_merges_into_selected_slot_first() {
-    pickup_target_case(&[(9, "oak_sapling", 5), (36, "oak_sapling", 5)], None, &[(9, "oak_sapling", 5), (36, "oak_sapling", 6)], "selected first").await;
+    pickup_target_case(
+        &[(9, "oak_sapling", 5), (36, "oak_sapling", 5)],
+        None,
+        &[(9, "oak_sapling", 5), (36, "oak_sapling", 6)],
+        "selected first",
+    )
+    .await;
 }
 /// VANILLA: selected slot (38) empty → offhand checked next, then 0..35 in
 /// order: Inventory 9 (menu 9) has the first partial stack (before any free
@@ -385,14 +541,34 @@ async fn pickup_merges_into_selected_slot_first() {
 /// DETECTS: free-slot-before-merge ordering.
 #[tokio::test(start_paused = true)]
 async fn pickup_merges_into_partial_main_stack_before_free_hotbar() {
-    pickup_target_case(&[(9, "oak_sapling", 5)], Some(2), &[(9, "oak_sapling", 6)], "merge into main").await;
+    pickup_target_case(
+        &[(9, "oak_sapling", 5)],
+        Some(2),
+        &[(9, "oak_sapling", 6)],
+        "merge into main",
+    )
+    .await;
 }
 /// VANILLA: offhand (Inventory 40) is checked right after the selected slot.
 /// EXPECT: offhand 5 → 6; slot 9's 5 unchanged.
 /// DETECTS: offhand ignored by pickups.
 #[tokio::test(start_paused = true)]
 async fn pickup_merges_into_offhand_before_main() {
-    pickup_target_case(&[(36, "dirt", 1), (9, "oak_sapling", 5), (45, "oak_sapling", 5)], None, &[(36, "dirt", 1), (9, "oak_sapling", 5), (45, "oak_sapling", 6)], "offhand before main").await;
+    pickup_target_case(
+        &[
+            (36, "dirt", 1),
+            (9, "oak_sapling", 5),
+            (45, "oak_sapling", 5),
+        ],
+        None,
+        &[
+            (36, "dirt", 1),
+            (9, "oak_sapling", 5),
+            (45, "oak_sapling", 6),
+        ],
+        "offhand before main",
+    )
+    .await;
 }
 /// VANILLA: hotbar full (other items) → first free Inventory index is 9.
 /// EXPECT: menu 9 = 1 sapling.
@@ -410,7 +586,13 @@ async fn pickup_with_full_hotbar_goes_to_slot_9() {
 /// DETECTS: free-slot search order.
 #[tokio::test(start_paused = true)]
 async fn pickup_free_slot_order_after_selected() {
-    pickup_target_case(&[(36, "dirt", 1)], None, &[(36, "dirt", 1), (37, "oak_sapling", 1)], "free slot order").await;
+    pickup_target_case(
+        &[(36, "dirt", 1)],
+        None,
+        &[(36, "dirt", 1), (37, "oak_sapling", 1)],
+        "free slot order",
+    )
+    .await;
 }
 
 /// VANILLA: with a completely full inventory `Inventory.add` returns false →
@@ -424,12 +606,24 @@ async fn pickup_refused_with_full_inventory() {
     s.fixture_block([0, 64, 0], "oak_sapling", &[]).await;
     s.tick(1).await;
     let m = a.mark();
-    a.send(out::player_action(act::START_DESTROY_BLOCK, [0, 64, 0], 1, 1));
+    a.send(out::player_action(
+        act::START_DESTROY_BLOCK,
+        [0, 64, 0],
+        1,
+        1,
+    ));
     let (_, id, _, _, _) = await_item_spawn(&s, &a, m, 5, "block drop").await;
     s.tick(40).await;
     let ev = a.events_since(m);
-    assert!(take_items(&ev).is_empty(), "unexpected TakeItem:\n{}", brief(&ev));
-    assert!(removed(&ev, id).is_none() && a.st().entities.contains_key(&id), "item must remain");
+    assert!(
+        take_items(&ev).is_empty(),
+        "unexpected TakeItem:\n{}",
+        brief(&ev)
+    );
+    assert!(
+        removed(&ev, id).is_none() && a.st().entities.contains_key(&id),
+        "item must remain"
+    );
     a.assert_healthy();
 }
 /// VANILLA: partial pickup: `Inventory.add` moves 4 of 10 into the only
@@ -448,11 +642,27 @@ async fn pickup_partial_reports_original_count_and_keeps_entity() {
     let mut full: Vec<Slot3> = (10..45).map(|i| (i, "dirt", 64)).collect();
     full.push((9, "stone", 60));
     s.fixture_inventory(&a, &full).await;
-    s.until(&a, 60, "partial pickup", |st| st.events[m..].iter().any(|e| matches!(e.pkt, Cb::TakeItem { .. }))).await;
+    s.until(&a, 60, "partial pickup", |st| {
+        st.events[m..]
+            .iter()
+            .any(|e| matches!(e.pkt, Cb::TakeItem { .. }))
+    })
+    .await;
     s.tick(3).await;
     let ev = a.events_since(m);
-    assert_eq!(take_items(&ev).iter().map(|t| (t.1, t.3)).collect::<Vec<_>>(), vec![(id, 10)], "TakeItem (item, amount)");
-    assert!(removed(&ev, id).is_none(), "the remainder entity must stay:\n{}", brief(&ev));
+    assert_eq!(
+        take_items(&ev)
+            .iter()
+            .map(|t| (t.1, t.3))
+            .collect::<Vec<_>>(),
+        vec![(id, 10)],
+        "TakeItem (item, amount)"
+    );
+    assert!(
+        removed(&ev, id).is_none(),
+        "the remainder entity must stay:\n{}",
+        brief(&ev)
+    );
     click(&s, &a, -1, 0, PICKUP).await;
     let mut want = full.clone();
     want.retain(|e| e.0 != 9);
@@ -475,10 +685,19 @@ async fn pickup_range_excludes_item_below_vertical_reach() {
     s.fixture_block([2, 62, 0], "oak_sapling", &[]).await;
     s.tick(1).await;
     let m = a.mark();
-    a.send(out::player_action(act::START_DESTROY_BLOCK, [2, 62, 0], 1, 1));
+    a.send(out::player_action(
+        act::START_DESTROY_BLOCK,
+        [2, 62, 0],
+        1,
+        1,
+    ));
     await_item_spawn(&s, &a, m, 5, "block drop in shaft").await;
     s.tick(40).await;
-    assert!(take_items(&a.events_since(m)).is_empty(), "item below reach collected:\n{}", brief(&a.events_since(m)));
+    assert!(
+        take_items(&a.events_since(m)).is_empty(),
+        "item below reach collected:\n{}",
+        brief(&a.events_since(m))
+    );
     a.assert_healthy();
 }
 /// VANILLA: horizontal pickup reach = player half width 0.3 + 1.0. Player at
@@ -494,14 +713,23 @@ async fn pickup_range_excludes_item_beyond_horizontal_reach() {
     let m = a.mark();
     break_sapling(&s, &a, [4, 64, 0], 1).await;
     s.tick(40).await;
-    assert!(take_items(&a.events_since(m)).is_empty(), "item beyond reach collected:\n{}", brief(&a.events_since(m)));
+    assert!(
+        take_items(&a.events_since(m)).is_empty(),
+        "item beyond reach collected:\n{}",
+        brief(&a.events_since(m))
+    );
     a.assert_healthy();
 }
 
 // ---- merging -----------------------------------------------------------------
 
 /// Two Q drops against the wall, then Alice walks out of pickup range.
-async fn drop_twice_and_leave(slots: &[Slot3], first: i32, second: i32, reselect: Option<i16>) -> (Server, Client, usize, Vec<i32>) {
+async fn drop_twice_and_leave(
+    slots: &[Slot3],
+    first: i32,
+    second: i32,
+    reselect: Option<i16>,
+) -> (Server, Client, usize, Vec<i32>) {
     let (s, a) = walled_drop_setup(slots).await;
     let m = a.mark();
     a.send(action(first));
@@ -513,7 +741,10 @@ async fn drop_twice_and_leave(slots: &[Slot3], first: i32, second: i32, reselect
     a.send(action(second));
     s.tick(1).await;
     walk(&s, &a, [0.5, 64.0, -3.0]).await;
-    let ids: Vec<i32> = item_spawns(&a.events_since(m)).iter().map(|x| x.1).collect();
+    let ids: Vec<i32> = item_spawns(&a.events_since(m))
+        .iter()
+        .map(|x| x.1)
+        .collect();
     (s, a, m, ids)
 }
 /// VANILLA: two single stones resting together merge (`mergeWithNeighbours`
@@ -522,14 +753,23 @@ async fn drop_twice_and_leave(slots: &[Slot3], first: i32, second: i32, reselect
 /// DETECTS: missing item merging (entity count growth).
 #[tokio::test(start_paused = true)]
 async fn merge_two_single_items_into_one() {
-    let (s, a, m, ids) = drop_twice_and_leave(&[(36, "stone", 10)], act::DROP_ITEM, act::DROP_ITEM, None).await;
+    let (s, a, m, ids) =
+        drop_twice_and_leave(&[(36, "stone", 10)], act::DROP_ITEM, act::DROP_ITEM, None).await;
     assert_eq!(ids.len(), 2);
     s.tick(60).await;
     let ev = a.events_since(m);
-    let gone: Vec<i32> = ids.iter().copied().filter(|i| removed(&ev, *i).is_some()).collect();
+    let gone: Vec<i32> = ids
+        .iter()
+        .copied()
+        .filter(|i| removed(&ev, *i).is_some())
+        .collect();
     assert_eq!(gone.len(), 1, "exactly one item absorbed:\n{}", brief(&ev));
     let survivor = ids.iter().copied().find(|i| !gone.contains(i)).unwrap();
-    assert_eq!(data_item(&ev, survivor), Some(("stone".into(), 2)), "survivor DATA_ITEM");
+    assert_eq!(
+        data_item(&ev, survivor),
+        Some(("stone".into(), 2)),
+        "survivor DATA_ITEM"
+    );
     assert!(take_items(&ev).is_empty(), "nobody should pick up");
     a.assert_healthy();
 }
@@ -540,11 +780,21 @@ async fn merge_two_single_items_into_one() {
 /// DETECTS: newer/older-wins rules instead of larger-wins.
 #[tokio::test(start_paused = true)]
 async fn merge_smaller_stack_into_larger() {
-    let (s, a, m, ids) = drop_twice_and_leave(&[(36, "stone", 6)], act::DROP_ITEM, act::DROP_ALL_ITEMS, None).await;
+    let (s, a, m, ids) = drop_twice_and_leave(
+        &[(36, "stone", 6)],
+        act::DROP_ITEM,
+        act::DROP_ALL_ITEMS,
+        None,
+    )
+    .await;
     assert_eq!(ids.len(), 2);
     s.tick(60).await;
     let ev = a.events_since(m);
-    assert!(removed(&ev, ids[0]).is_some() && removed(&ev, ids[1]).is_none(), "the single must be absorbed:\n{}", brief(&ev));
+    assert!(
+        removed(&ev, ids[0]).is_some() && removed(&ev, ids[1]).is_none(),
+        "the single must be absorbed:\n{}",
+        brief(&ev)
+    );
     assert_eq!(data_item(&ev, ids[1]), Some(("stone".into(), 6)));
     a.assert_healthy();
 }
@@ -554,12 +804,25 @@ async fn merge_smaller_stack_into_larger() {
 /// DETECTS: oversized merged stacks, partial transfers between entities.
 #[tokio::test(start_paused = true)]
 async fn merge_refused_when_sum_exceeds_max_stack() {
-    let (s, a, m, ids) = drop_twice_and_leave(&[(36, "stone", 40), (37, "stone", 30)], act::DROP_ALL_ITEMS, act::DROP_ALL_ITEMS, Some(1)).await;
+    let (s, a, m, ids) = drop_twice_and_leave(
+        &[(36, "stone", 40), (37, "stone", 30)],
+        act::DROP_ALL_ITEMS,
+        act::DROP_ALL_ITEMS,
+        Some(1),
+    )
+    .await;
     assert_eq!(ids.len(), 2);
     s.tick(60).await;
     let ev = a.events_since(m);
-    assert!(ids.iter().all(|i| removed(&ev, *i).is_none()), "no merge expected:\n{}", brief(&ev));
-    assert_eq!((data_item(&ev, ids[0]), data_item(&ev, ids[1])), (Some(("stone".into(), 40)), Some(("stone".into(), 30))));
+    assert!(
+        ids.iter().all(|i| removed(&ev, *i).is_none()),
+        "no merge expected:\n{}",
+        brief(&ev)
+    );
+    assert_eq!(
+        (data_item(&ev, ids[0]), data_item(&ev, ids[1])),
+        (Some(("stone".into(), 40)), Some(("stone".into(), 30)))
+    );
     a.assert_healthy();
 }
 /// VANILLA: different items never merge (`isSameItemSameComponents`).
@@ -567,11 +830,21 @@ async fn merge_refused_when_sum_exceeds_max_stack() {
 /// DETECTS: merging by count only.
 #[tokio::test(start_paused = true)]
 async fn merge_refused_for_different_items() {
-    let (s, a, m, ids) = drop_twice_and_leave(&[(36, "stone", 1), (37, "dirt", 1)], act::DROP_ITEM, act::DROP_ITEM, Some(1)).await;
+    let (s, a, m, ids) = drop_twice_and_leave(
+        &[(36, "stone", 1), (37, "dirt", 1)],
+        act::DROP_ITEM,
+        act::DROP_ITEM,
+        Some(1),
+    )
+    .await;
     assert_eq!(ids.len(), 2);
     s.tick(60).await;
     let ev = a.events_since(m);
-    assert!(ids.iter().all(|i| removed(&ev, *i).is_none()), "no merge expected:\n{}", brief(&ev));
+    assert!(
+        ids.iter().all(|i| removed(&ev, *i).is_none()),
+        "no merge expected:\n{}",
+        brief(&ev)
+    );
     a.assert_healthy();
 }
 /// VANILLA: an item at max stack is not mergable (`count < maxStackSize`):
@@ -580,11 +853,21 @@ async fn merge_refused_for_different_items() {
 /// DETECTS: merging into full stacks.
 #[tokio::test(start_paused = true)]
 async fn merge_refused_for_full_stack() {
-    let (s, a, m, ids) = drop_twice_and_leave(&[(36, "stone", 64), (37, "stone", 1)], act::DROP_ALL_ITEMS, act::DROP_ITEM, Some(1)).await;
+    let (s, a, m, ids) = drop_twice_and_leave(
+        &[(36, "stone", 64), (37, "stone", 1)],
+        act::DROP_ALL_ITEMS,
+        act::DROP_ITEM,
+        Some(1),
+    )
+    .await;
     assert_eq!(ids.len(), 2);
     s.tick(60).await;
     let ev = a.events_since(m);
-    assert!(ids.iter().all(|i| removed(&ev, *i).is_none()), "no merge expected:\n{}", brief(&ev));
+    assert!(
+        ids.iter().all(|i| removed(&ev, *i).is_none()),
+        "no merge expected:\n{}",
+        brief(&ev)
+    );
     a.assert_healthy();
 }
 
@@ -604,7 +887,12 @@ async fn despawn_after_exactly_6000_ticks() {
     a.send(action(act::DROP_ITEM));
     let (spawn_tick, id, _, _, _) = await_item_spawn(&s, &a, m, 5, "Q drop").await;
     walk(&s, &a, [0.5, 64.0, -3.0]).await;
-    s.until(&a, 6100, "item despawn", |st| st.events[m..].iter().any(|e| matches!(&e.pkt, Cb::RemoveEntities { ids } if ids.contains(&id)))).await;
+    s.until(&a, 6100, "item despawn", |st| {
+        st.events[m..]
+            .iter()
+            .any(|e| matches!(&e.pkt, Cb::RemoveEntities { ids } if ids.contains(&id)))
+    })
+    .await;
     let gone = removed(&a.events_since(m), id).unwrap();
     assert_eq!(gone - spawn_tick, 6000, "lifetime in ticks");
     a.assert_healthy();
@@ -636,7 +924,11 @@ async fn lava_destroys_ordinary_item() {
     let (s, a, m, id) = lava_setup("stone").await;
     s.tick(30).await;
     let ev = a.events_since(m);
-    assert!(removed(&ev, id).is_some() && take_items(&ev).is_empty(), "stone in lava must burn:\n{}", brief(&ev));
+    assert!(
+        removed(&ev, id).is_some() && take_items(&ev).is_empty(),
+        "stone in lava must burn:\n{}",
+        brief(&ev)
+    );
     a.assert_healthy();
 }
 /// VANILLA: netherite armour is `fireResistant()` (DAMAGE_RESISTANT
@@ -648,7 +940,11 @@ async fn lava_spares_netherite_item() {
     let (s, a, m, id) = lava_setup("netherite_helmet").await;
     s.tick(30).await;
     let ev = a.events_since(m);
-    assert!(removed(&ev, id).is_none(), "netherite must survive lava:\n{}", brief(&ev));
+    assert!(
+        removed(&ev, id).is_none(),
+        "netherite must survive lava:\n{}",
+        brief(&ev)
+    );
     a.assert_healthy();
 }
 /// VANILLA: the destroying lava hit plays `entity.generic.burn`
@@ -662,8 +958,25 @@ async fn lava_burn_plays_generic_burn_sound() {
     let (s, a, m, _id) = lava_setup("stone").await;
     s.tick(30).await;
     let snd = vanilla::sound("entity.generic.burn");
-    let hits: Vec<(i32, f32, f32)> = a.events_since(m).iter().filter_map(|e| match e.pkt { Cb::Sound { sound, source, volume, pitch, .. } if sound == snd => Some((source, volume, pitch)), _ => None }).collect();
-    assert!(hits.iter().any(|&(src, v, p)| src == 8 && v == 0.4 && (2.0..2.4).contains(&p)), "generic.burn sounds (source, volume, pitch): {hits:?}");
+    let hits: Vec<(i32, f32, f32)> = a
+        .events_since(m)
+        .iter()
+        .filter_map(|e| match e.pkt {
+            Cb::Sound {
+                sound,
+                source,
+                volume,
+                pitch,
+                ..
+            } if sound == snd => Some((source, volume, pitch)),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        hits.iter()
+            .any(|&(src, v, p)| src == 8 && v == 0.4 && (2.0..2.4).contains(&p)),
+        "generic.burn sounds (source, volume, pitch): {hits:?}"
+    );
     a.assert_healthy();
 }
 
@@ -682,7 +995,10 @@ async fn item_rests_on_top_of_ground() {
     walk(&s, &a, [0.5, 64.0, -3.0]).await;
     s.tick(30).await;
     let y = a.st().entities.get(&id).map(|e| e.pos[1]);
-    assert!(y.is_some_and(|y| (y - 64.0).abs() <= 1e-3), "resting y {y:?}");
+    assert!(
+        y.is_some_and(|y| (y - 64.0).abs() <= 1e-3),
+        "resting y {y:?}"
+    );
     a.assert_healthy();
 }
 /// VANILLA: during free flight the velocity change per tick is far below
@@ -704,11 +1020,24 @@ async fn item_flight_sends_no_per_tick_movement() {
     a.send(action(act::DROP_ITEM));
     let (_, id, _, _, _) = await_item_spawn(&s, &a, m, 5, "Q drop").await;
     s.tick(8).await;
-    let bad: Vec<String> = a.events_since(m).iter().filter(|e| e.tick >= t0 + 2 && e.tick <= t0 + 7).filter(|e| match &e.pkt {
-        Cb::MoveEntity { id: i, .. } | Cb::EntityPositionSync { id: i, .. } | Cb::EntityMotion { id: i, .. } | Cb::TeleportEntity { id: i, .. } => *i == id,
-        _ => false,
-    }).map(|e| format!("t{} {:?}", e.tick - t0, e.pkt)).collect();
-    assert!(bad.is_empty(), "movement packets while airborne (vanilla: none in ticks 2..7):\n{}", bad.join("\n"));
+    let bad: Vec<String> = a
+        .events_since(m)
+        .iter()
+        .filter(|e| e.tick >= t0 + 2 && e.tick <= t0 + 7)
+        .filter(|e| match &e.pkt {
+            Cb::MoveEntity { id: i, .. }
+            | Cb::EntityPositionSync { id: i, .. }
+            | Cb::EntityMotion { id: i, .. }
+            | Cb::TeleportEntity { id: i, .. } => *i == id,
+            _ => false,
+        })
+        .map(|e| format!("t{} {:?}", e.tick - t0, e.pkt))
+        .collect();
+    assert!(
+        bad.is_empty(),
+        "movement packets while airborne (vanilla: none in ticks 2..7):\n{}",
+        bad.join("\n")
+    );
     a.assert_healthy();
 }
 /// VANILLA: at rest, `sendChanges` runs its update block every 20 ticks;
@@ -727,12 +1056,31 @@ async fn item_at_rest_resyncs_every_60_ticks() {
     s.tick(60).await;
     let m = a.mark();
     s.tick(120).await;
-    let pk: Vec<String> = a.events_since(m).iter().filter(|e| match &e.pkt {
-        Cb::MoveEntity { id: i, .. } | Cb::EntityPositionSync { id: i, .. } | Cb::EntityMotion { id: i, .. } | Cb::TeleportEntity { id: i, .. } => *i == id,
-        _ => false,
-    }).map(|e| format!("{:?}", e.pkt)).collect();
-    let zero = format!("{:?}", Cb::MoveEntity { id, delta: Some([0, 0, 0]), rot: None, on_ground: true });
-    assert!(pk.len() == 2 && pk.iter().all(|p| *p == zero), "movement packets for a resting item over 120 ticks: {pk:?}");
+    let pk: Vec<String> = a
+        .events_since(m)
+        .iter()
+        .filter(|e| match &e.pkt {
+            Cb::MoveEntity { id: i, .. }
+            | Cb::EntityPositionSync { id: i, .. }
+            | Cb::EntityMotion { id: i, .. }
+            | Cb::TeleportEntity { id: i, .. } => *i == id,
+            _ => false,
+        })
+        .map(|e| format!("{:?}", e.pkt))
+        .collect();
+    let zero = format!(
+        "{:?}",
+        Cb::MoveEntity {
+            id,
+            delta: Some([0, 0, 0]),
+            rot: None,
+            on_ground: true
+        }
+    );
+    assert!(
+        pk.len() == 2 && pk.iter().all(|p| *p == zero),
+        "movement packets for a resting item over 120 ticks: {pk:?}"
+    );
     a.assert_healthy();
 }
 /// VANILLA: a player that starts tracking an existing item gets the pairing
@@ -752,8 +1100,22 @@ async fn item_paired_to_late_joiner_with_metadata() {
     s.tick(5).await;
     let ev = b.st().events.clone();
     let kind = vanilla::entity_type("item");
-    let adds: Vec<i32> = ev.iter().filter_map(|e| match e.pkt { Cb::AddEntity { id: i, kind: k, data: 0, .. } if k == kind => Some(i), _ => None }).collect();
-    assert!(adds.contains(&id), "Bob's item AddEntity IDs {adds:?}, want {id}");
+    let adds: Vec<i32> = ev
+        .iter()
+        .filter_map(|e| match e.pkt {
+            Cb::AddEntity {
+                id: i,
+                kind: k,
+                data: 0,
+                ..
+            } if k == kind => Some(i),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        adds.contains(&id),
+        "Bob's item AddEntity IDs {adds:?}, want {id}"
+    );
     assert_eq!(data_item(&ev, id), Some(("stone".into(), 3)));
     b.assert_healthy();
 }

@@ -54,7 +54,12 @@ async fn first_hit_enters_combat(b: &Backend) {
     hit(b, &a, &d).await;
     assert_health(&d, 19.0, "PRECONDITION punch landed");
     b.tick_bulk(20).await;
-    assert_eq!(kinds(&status(&d, dm)), vec![Combat::Enter], "victim combat packets:\n{}", quiet(&d.events_since(dm)));
+    assert_eq!(
+        kinds(&status(&d, dm)),
+        vec![Combat::Enter],
+        "victim combat packets:\n{}",
+        quiet(&d.events_since(dm))
+    );
     assert_eq!(kinds(&status(&a, am)), vec![], "attacker combat packets");
     a.assert_healthy();
     d.assert_healthy();
@@ -73,7 +78,12 @@ async fn fall_does_not_enter_combat(b: &Backend) {
     fall(b, &d, B_POS[1] + 5.0, None, B_POS).await;
     assert_health(&d, 18.0, "PRECONDITION fall damage landed");
     b.tick_bulk(130).await;
-    assert_eq!(kinds(&status(&d, dm)), vec![], "combat packets after fall damage:\n{}", quiet(&d.events_since(dm)));
+    assert_eq!(
+        kinds(&status(&d, dm)),
+        vec![],
+        "combat packets after fall damage:\n{}",
+        quiet(&d.events_since(dm))
+    );
     d.assert_healthy();
 }
 
@@ -95,10 +105,19 @@ async fn combat_ends_after_timeout(b: &Backend) {
     let k = kinds(&got);
     assert_eq!(k.len(), 2, "victim combat packets: {got:?}");
     assert_eq!(k[0], Combat::Enter, "{got:?}");
-    let Combat::End(dur) = k[1] else { panic!("second combat packet must be End: {got:?}") };
-    assert!((301..=320).contains(&dur), "End duration {dur}, vanilla in [301, 320]: {got:?}");
+    let Combat::End(dur) = k[1] else {
+        panic!("second combat packet must be End: {got:?}")
+    };
+    assert!(
+        (301..=320).contains(&dur),
+        "End duration {dur}, vanilla in [301, 320]: {got:?}"
+    );
     if !b.is_stock() {
-        assert_eq!((got[1].1 - got[0].1) as i32, dur, "End must arrive `duration` ticks after Enter: {got:?}");
+        assert_eq!(
+            (got[1].1 - got[0].1) as i32,
+            dur,
+            "End must arrive `duration` ticks after Enter: {got:?}"
+        );
     }
     a.assert_healthy();
     d.assert_healthy();
@@ -121,17 +140,34 @@ async fn second_hit_extends_combat(b: &Backend) {
     let m2 = d.mark();
     hit(b, &a, &d).await;
     assert_health(&d, 18.0, "PRECONDITION both punches landed");
-    let second_tick = d.events_since(m2).iter().find(|e| matches!(e.pkt, Cb::Health { .. })).map(|e| e.tick).expect("SetHealth of the second punch");
+    let second_tick = d
+        .events_since(m2)
+        .iter()
+        .find(|e| matches!(e.pkt, Cb::Health { .. }))
+        .map(|e| e.tick)
+        .expect("SetHealth of the second punch");
     b.tick_bulk(340).await;
     let got = status(&d, dm);
     let k = kinds(&got);
     assert_eq!(k.len(), 2, "victim combat packets: {got:?}");
     assert_eq!(k[0], Combat::Enter);
-    let Combat::End(dur) = k[1] else { panic!("second combat packet must be End: {got:?}") };
-    assert!((501..=520).contains(&dur), "End duration {dur}, vanilla in [501, 520]: {got:?}");
-    assert_eq!((got[1].1 - got[0].1) as i32, dur, "End must arrive `duration` ticks after Enter: {got:?}");
+    let Combat::End(dur) = k[1] else {
+        panic!("second combat packet must be End: {got:?}")
+    };
+    assert!(
+        (501..=520).contains(&dur),
+        "End duration {dur}, vanilla in [501, 520]: {got:?}"
+    );
+    assert_eq!(
+        (got[1].1 - got[0].1) as i32,
+        dur,
+        "End must arrive `duration` ticks after Enter: {got:?}"
+    );
     let after_second = got[1].1 - second_tick;
-    assert!((301..=320).contains(&after_second), "End {after_second} ticks after the second hit, vanilla 301..320");
+    assert!(
+        (301..=320).contains(&after_second),
+        "End {after_second} ticks after the second hit, vanilla 301..320"
+    );
     a.assert_healthy();
     d.assert_healthy();
 }
@@ -148,7 +184,14 @@ async fn reenter_after_end(b: &Backend) {
     hit(b, &a, &d).await;
     assert_health(&d, 18.0, "PRECONDITION both punches landed");
     let got = status(&d, dm);
-    let k: Vec<&str> = got.iter().map(|(c, _)| match c { Combat::Enter => "Enter", Combat::End(_) => "End", Combat::Kill => "Kill" }).collect();
+    let k: Vec<&str> = got
+        .iter()
+        .map(|(c, _)| match c {
+            Combat::Enter => "Enter",
+            Combat::End(_) => "End",
+            Combat::Kill => "Kill",
+        })
+        .collect();
     assert_eq!(k, vec!["Enter", "End", "Enter"], "{got:?}");
     a.assert_healthy();
     d.assert_healthy();
@@ -172,8 +215,16 @@ async fn death_ends_combat(b: &Backend) {
     settle_exact(b).await;
     end_exact(b).await;
     let got = status(&d, dm);
-    assert_eq!(kinds(&got), vec![Combat::Enter, Combat::Kill, Combat::End(30)], "victim combat packets: {got:?}\n{}", quiet(&d.events_since(dm)));
-    assert_eq!(got[1].1, got[2].1, "Kill and End are sent by the same `die` call: {got:?}");
+    assert_eq!(
+        kinds(&got),
+        vec![Combat::Enter, Combat::Kill, Combat::End(30)],
+        "victim combat packets: {got:?}\n{}",
+        quiet(&d.events_since(dm))
+    );
+    assert_eq!(
+        got[1].1, got[2].1,
+        "Kill and End are sent by the same `die` call: {got:?}"
+    );
     a.assert_healthy();
     d.assert_healthy();
 }
@@ -191,8 +242,15 @@ async fn one_hit_kill(b: &Backend) {
     hit(b, &a, &d).await;
     assert_health(&d, 0.0, "PRECONDITION lethal punch");
     let got = status(&d, dm);
-    assert_eq!(kinds(&got), vec![Combat::Enter, Combat::Kill, Combat::End(0)], "victim combat packets: {got:?}");
-    assert!(got.iter().all(|(_, t)| *t == got[0].1), "same tick: {got:?}");
+    assert_eq!(
+        kinds(&got),
+        vec![Combat::Enter, Combat::Kill, Combat::End(0)],
+        "victim combat packets: {got:?}"
+    );
+    assert!(
+        got.iter().all(|(_, t)| *t == got[0].1),
+        "same tick: {got:?}"
+    );
     a.assert_healthy();
     d.assert_healthy();
 }
@@ -208,7 +266,12 @@ async fn environment_death_no_combat(b: &Backend) {
     let dm = d.mark();
     fall(b, &d, B_POS[1] + 5.0, None, B_POS).await;
     assert_health(&d, 0.0, "PRECONDITION lethal fall");
-    assert_eq!(kinds(&status(&d, dm)), vec![Combat::Kill], "{}", quiet(&d.events_since(dm)));
+    assert_eq!(
+        kinds(&status(&d, dm)),
+        vec![Combat::Kill],
+        "{}",
+        quiet(&d.events_since(dm))
+    );
     a.assert_healthy();
     d.assert_healthy();
 }

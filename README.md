@@ -11,6 +11,14 @@
 [![World pass rate](docs/vanilla-likeness/test-status/badges/world.svg)](docs/vanilla-likeness/test-status/README.md#latest-results-by-category)
 [![Harness and core pass rate](docs/vanilla-likeness/test-status/badges/other.svg)](docs/vanilla-likeness/test-status/README.md#latest-results-by-category)
 
+## Vanilla test status
+
+[![Latest vanilla parity run as a mosaic of categories, with one square per executed test ordered green, red, then gray within each tile](docs/vanilla-likeness/test-status/grid.svg)](docs/vanilla-likeness/test-status/README.md)
+
+**Green** Passed · **Red** Re-implementation required · **Gray** Failed, possible missing functionality
+
+[Open run history and individual test results](docs/vanilla-likeness/test-status/README.md)
+
 ## Release performance
 
 [![Release benchmark highlights, including 65,536 peak connections, 40,960 clients sending every action with teardown timeouts, and a clean 24,576-client gameplay run](docs/performance/overview.svg)](docs/PERFORMANCE.md)
@@ -84,14 +92,6 @@ simulation loop.
 
 [Roadmap](ROADMAP.md) · [What has been tested](docs/TESTED.md) ·
 [Run the server](docs/RUNNING.md) · [Contribute](CONTRIBUTING.md)
-
-## Vanilla test status
-
-[![Latest vanilla parity run as a mosaic of categories, with one square per executed test ordered green, red, then gray within each tile](docs/vanilla-likeness/test-status/grid.svg)](docs/vanilla-likeness/test-status/README.md)
-
-**Green** Passed · **Red** Re-implementation required · **Gray** Failed, possible missing functionality
-
-[Open run history and individual test results](docs/vanilla-likeness/test-status/README.md)
 
 ## Current state
 

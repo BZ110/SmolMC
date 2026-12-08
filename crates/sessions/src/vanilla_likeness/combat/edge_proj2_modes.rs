@@ -1,8 +1,8 @@
 //! Throwables and the fishing hook against creative and spectator
 //! targets. Awaiting independent validation.
 
-use super::edge_proj2_support::*;
 use super::edge_proj_support::{TARGET, last_meta, removed};
+use super::edge_proj2_support::*;
 use super::pvp_layers::prepare;
 use super::pvp_support::added;
 use super::*;
@@ -35,40 +35,77 @@ async fn thrown_at(b: &Backend, item: &str, mode: &str, mode_id: u8) {
     game_mode(b, &d, TARGET, mode, mode_id).await;
     let am = a.mark();
     let dm = d.mark();
-    a.send_all(vec![out::use_item(0, 1, YAW_POS_X, 0.0), out::client_tick_end()]);
+    a.send_all(vec![
+        out::use_item(0, 1, YAW_POS_X, 0.0),
+        out::client_tick_end(),
+    ]);
     b.quiet().await;
     for _ in 0..6 {
         b.tick(1).await;
     }
     let ae = a.events_since(am);
     let de = d.events_since(dm);
-    let kind = if item == "fishing_rod" { "fishing_bobber" } else { item };
+    let kind = if item == "fishing_rod" {
+        "fishing_bobber"
+    } else {
+        item
+    };
     let thrown = added(&ae, kind);
     assert_eq!(thrown.len(), 1, "one {kind}:\n{}", quiet(&ae));
     let id = thrown[0].0;
     let hit = mode == "creative";
-    let teleports = ae.iter().filter(|e| matches!(e.pkt, Cb::PlayerPosition { .. })).count();
+    let teleports = ae
+        .iter()
+        .filter(|e| matches!(e.pkt, Cb::PlayerPosition { .. }))
+        .count();
     match kind {
         "snowball" | "egg" => {
-            assert_eq!(entity_events(&ae, id).contains(&3), hit, "{kind} breaks only on a pickable target:\n{}", quiet(&ae));
+            assert_eq!(
+                entity_events(&ae, id).contains(&3),
+                hit,
+                "{kind} breaks only on a pickable target:\n{}",
+                quiet(&ae)
+            );
             assert_eq!(removed(&ae, id), hit, "{kind} removed only when it hits");
         }
         "ender_pearl" => {
             assert_eq!(removed(&ae, id), hit, "pearl removed only when it hits");
-            assert_eq!(teleports, usize::from(hit), "owner teleported only when the pearl hits:\n{}", quiet(&ae));
-            assert_health(&a, if hit { 15.0 } else { 20.0 }, "ender pearl damage to the owner");
+            assert_eq!(
+                teleports,
+                usize::from(hit),
+                "owner teleported only when the pearl hits:\n{}",
+                quiet(&ae)
+            );
+            assert_health(
+                &a,
+                if hit { 15.0 } else { 20.0 },
+                "ender pearl damage to the owner",
+            );
         }
         "wind_charge" => {
-            assert_eq!(removed(&ae, id), hit, "wind charge removed only when it hits");
+            assert_eq!(
+                removed(&ae, id),
+                hit,
+                "wind charge removed only when it hits"
+            );
             assert_health(&a, 20.0, "the burst never damages the thrower");
         }
         "fishing_bobber" => {
             let hooked = last_meta(&ae, id, 8) == Some(MetaValue::Int(d.entity() + 1));
-            assert_eq!(hooked, hit, "hook attached only to a pickable target:\n{}", quiet(&ae));
+            assert_eq!(
+                hooked,
+                hit,
+                "hook attached only to a pickable target:\n{}",
+                quiet(&ae)
+            );
         }
         other => panic!("no expectation for {other}"),
     }
-    assert!(damage_events(&de, d.entity()).is_empty(), "no DamageEvent for a {mode} target:\n{}", quiet(&de));
+    assert!(
+        damage_events(&de, d.entity()).is_empty(),
+        "no DamageEvent for a {mode} target:\n{}",
+        quiet(&de)
+    );
     assert_health(&d, 20.0, &format!("{mode} target untouched"));
     a.assert_healthy();
     d.assert_healthy();

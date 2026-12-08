@@ -57,7 +57,11 @@ pub(super) async fn begin_exact(b: &Backend) {
     match b {
         Backend::Stock(s) => {
             LAST_BOUNDARY.with(|c| c.set(None));
-            s.run(&format!("tick rate {DRIVER_TPS}"), "Set the target tick rate to ").await;
+            s.run(
+                &format!("tick rate {DRIVER_TPS}"),
+                "Set the target tick rate to ",
+            )
+            .await;
             // The reply to this command is printed at the end of a tick,
             // after that tick's player updates.
             boundary(s).await;
@@ -83,7 +87,8 @@ pub(super) async fn end_exact(b: &Backend) {
 const HALF_PERIOD: std::time::Duration = std::time::Duration::from_millis(500 / DRIVER_TPS as u64);
 /// Latest moment after a boundary reply to send packets: 80% of the period,
 /// leaving loopback delivery time before the next tick.
-const SEND_DEADLINE: std::time::Duration = std::time::Duration::from_millis(800 / DRIVER_TPS as u64);
+const SEND_DEADLINE: std::time::Duration =
+    std::time::Duration::from_millis(800 / DRIVER_TPS as u64);
 
 thread_local! {
     /// Wall time of the last boundary reply on this test's thread
@@ -96,7 +101,10 @@ async fn boundary(s: &crate::vanilla_likeness::harness::stock::Stock) {
     let now = std::time::Instant::now();
     if let Some(previous) = LAST_BOUNDARY.with(|c| c.replace(Some(now))) {
         let gap = now - previous;
-        assert!(gap >= HALF_PERIOD, "INFRA: stock tick boundaries {gap:?} apart (catch-up tick); the exact-tick window is unreliable");
+        assert!(
+            gap >= HALF_PERIOD,
+            "INFRA: stock tick boundaries {gap:?} apart (catch-up tick); the exact-tick window is unreliable"
+        );
     }
 }
 
@@ -107,7 +115,10 @@ pub(super) async fn send_exact(b: &Backend, client: &Client, packets: Vec<Vec<u8
         && let Some(last) = LAST_BOUNDARY.with(|c| c.get())
     {
         let late = last.elapsed();
-        assert!(late < SEND_DEADLINE, "INFRA: packets sent {late:?} after the tick boundary; the exact-tick window is unreliable");
+        assert!(
+            late < SEND_DEADLINE,
+            "INFRA: packets sent {late:?} after the tick boundary; the exact-tick window is unreliable"
+        );
     }
     client.send_all(packets);
     if let Backend::SmolMc(s) = b {
@@ -150,11 +161,40 @@ fn slot_name(slot: usize) -> &'static str {
         CHEST => "armor.chest",
         LEGS => "armor.legs",
         FEET => "armor.feet",
-        36..=44 => ["hotbar.0", "hotbar.1", "hotbar.2", "hotbar.3", "hotbar.4", "hotbar.5", "hotbar.6", "hotbar.7", "hotbar.8"][slot - 36],
+        36..=44 => [
+            "hotbar.0", "hotbar.1", "hotbar.2", "hotbar.3", "hotbar.4", "hotbar.5", "hotbar.6",
+            "hotbar.7", "hotbar.8",
+        ][slot - 36],
         OFFHAND => "weapon.offhand",
-        9..=35 => ["inventory.0", "inventory.1", "inventory.2", "inventory.3", "inventory.4", "inventory.5", "inventory.6", "inventory.7", "inventory.8",
-            "inventory.9", "inventory.10", "inventory.11", "inventory.12", "inventory.13", "inventory.14", "inventory.15", "inventory.16", "inventory.17",
-            "inventory.18", "inventory.19", "inventory.20", "inventory.21", "inventory.22", "inventory.23", "inventory.24", "inventory.25", "inventory.26"][slot - 9],
+        9..=35 => [
+            "inventory.0",
+            "inventory.1",
+            "inventory.2",
+            "inventory.3",
+            "inventory.4",
+            "inventory.5",
+            "inventory.6",
+            "inventory.7",
+            "inventory.8",
+            "inventory.9",
+            "inventory.10",
+            "inventory.11",
+            "inventory.12",
+            "inventory.13",
+            "inventory.14",
+            "inventory.15",
+            "inventory.16",
+            "inventory.17",
+            "inventory.18",
+            "inventory.19",
+            "inventory.20",
+            "inventory.21",
+            "inventory.22",
+            "inventory.23",
+            "inventory.24",
+            "inventory.25",
+            "inventory.26",
+        ][slot - 9],
         _ => panic!("unsupported fixture slot {slot}"),
     }
 }
@@ -178,7 +218,14 @@ pub(super) async fn equip(b: &Backend, c: &Client, name: &str, items: &[(usize, 
         Backend::Stock(s) => {
             s.clear(name).await;
             for &(slot, spec, count) in items {
-                s.run(&format!("item replace entity {name} {} with minecraft:{spec} {count}", slot_name(slot)), "Replaced ").await;
+                s.run(
+                    &format!(
+                        "item replace entity {name} {} with minecraft:{spec} {count}",
+                        slot_name(slot)
+                    ),
+                    "Replaced ",
+                )
+                .await;
             }
         }
         Backend::SmolMc(s) => {
@@ -186,7 +233,16 @@ pub(super) async fn equip(b: &Backend, c: &Client, name: &str, items: &[(usize, 
                 s.grant_operator(c).await;
                 s.fixture_inventory(c, &[]).await;
                 for &(slot, spec, count) in items {
-                    s.command_feedback(c, &format!("item replace entity {name} {} with minecraft:{spec} {count}", slot_name(slot)), "commands.item.entity.set.success.single[", 10).await;
+                    s.command_feedback(
+                        c,
+                        &format!(
+                            "item replace entity {name} {} with minecraft:{spec} {count}",
+                            slot_name(slot)
+                        ),
+                        "commands.item.entity.set.success.single[",
+                        10,
+                    )
+                    .await;
                 }
             } else {
                 s.fixture_inventory(c, items).await;
@@ -198,13 +254,24 @@ pub(super) async fn equip(b: &Backend, c: &Client, name: &str, items: &[(usize, 
     let st = c.st();
     for &(slot, spec, count) in items {
         let stack = &st.inventory[slot];
-        assert_eq!((stack.name(), stack.count), (item_name(spec), count), "PRECONDITION equipped {spec} in slot {slot}: {}", stack.show());
+        assert_eq!(
+            (stack.name(), stack.count),
+            (item_name(spec), count),
+            "PRECONDITION equipped {spec} in slot {slot}: {}",
+            stack.show()
+        );
     }
 }
 
 /// Runs a command that needs operator permission: console on stock, the
 /// operator gate plus a real chat command on SmolMC.
-pub(super) async fn op_command(b: &Backend, operator: &Client, cmd: &str, stock_feedback: &str, key: &str) {
+pub(super) async fn op_command(
+    b: &Backend,
+    operator: &Client,
+    cmd: &str,
+    stock_feedback: &str,
+    key: &str,
+) {
     match b {
         Backend::Stock(s) => {
             s.run(cmd, stock_feedback).await;
@@ -230,7 +297,13 @@ pub(super) fn effect_updates(events: &[Event], id: i32) -> Vec<(i32, i32, i32)> 
     events
         .iter()
         .filter_map(|e| match e.pkt {
-            Cb::UpdateMobEffect { id: target, effect, amplifier, duration, .. } if target == id => Some((effect, amplifier, duration)),
+            Cb::UpdateMobEffect {
+                id: target,
+                effect,
+                amplifier,
+                duration,
+                ..
+            } if target == id => Some((effect, amplifier, duration)),
             _ => None,
         })
         .collect()
@@ -242,7 +315,13 @@ pub(super) fn added(events: &[Event], kind: &str) -> Vec<(i32, i32, [f64; 3])> {
     events
         .iter()
         .filter_map(|e| match e.pkt {
-            Cb::AddEntity { id, kind, data, vel, .. } if kind == want => Some((id, data, vel)),
+            Cb::AddEntity {
+                id,
+                kind,
+                data,
+                vel,
+                ..
+            } if kind == want => Some((id, data, vel)),
             _ => None,
         })
         .collect()
@@ -253,7 +332,10 @@ pub(super) fn chat_with_key(events: &[Event], key: &str) -> Vec<String> {
     events
         .iter()
         .filter_map(|e| match &e.pkt {
-            Cb::SystemChat { text, overlay: false } if text.translate_key() == Some(key) => Some(text.plain()),
+            Cb::SystemChat {
+                text,
+                overlay: false,
+            } if text.translate_key() == Some(key) => Some(text.plain()),
             _ => None,
         })
         .collect()
@@ -278,8 +360,16 @@ pub(super) fn entity_sounds(events: &[Event], entity: i32, name: &str) -> Vec<(i
     events
         .iter()
         .filter_map(|e| match &e.pkt {
-            Cb::SoundEntity { sound, inline, source, id: target, volume, pitch, .. }
-                if *target == entity && inline.as_deref().map_or(*sound == id, |n| n == inline_name) =>
+            Cb::SoundEntity {
+                sound,
+                inline,
+                source,
+                id: target,
+                volume,
+                pitch,
+                ..
+            } if *target == entity
+                && inline.as_deref().map_or(*sound == id, |n| n == inline_name) =>
             {
                 Some((*source, *volume, *pitch))
             }

@@ -135,7 +135,11 @@ impl<'a> Rd<'a> {
     /// `BlockPos.of(long)`: x = v >> 38, y = v << 52 >> 52, z = v << 26 >> 38.
     pub fn block_pos(&mut self) -> R<[i32; 3]> {
         let v = self.i64()?;
-        Ok([(v >> 38) as i32, ((v << 52) >> 52) as i32, ((v << 26) >> 38) as i32])
+        Ok([
+            (v >> 38) as i32,
+            ((v << 52) >> 52) as i32,
+            ((v << 26) >> 38) as i32,
+        ])
     }
     pub fn vec3(&mut self) -> R<[f64; 3]> {
         Ok([self.f64()?, self.f64()?, self.f64()?])
@@ -240,7 +244,11 @@ impl<'a> Rd<'a> {
         Ok(Text(self.nbt()?))
     }
     pub fn optional<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<Option<T>> {
-        if self.bool()? { Ok(Some(f(self)?)) } else { Ok(None) }
+        if self.bool()? {
+            Ok(Some(f(self)?))
+        } else {
+            Ok(None)
+        }
     }
     /// `PalettedContainer.read` for block states (`Strategy.createForBlockStates`)
     /// or biomes (`createForBiomes`); returns the 4096 (or 64) global IDs.
@@ -449,7 +457,13 @@ impl Wr {
     }
     /// `LpVec3.write`, ported line-for-line.
     pub fn lp_vec3(&mut self, v: [f64; 3]) -> &mut Self {
-        let s = |x: f64| if x.is_nan() { 0.0 } else { x.clamp(-1.7179869183E10, 1.7179869183E10) };
+        let s = |x: f64| {
+            if x.is_nan() {
+                0.0
+            } else {
+                x.clamp(-1.7179869183E10, 1.7179869183E10)
+            }
+        };
         let (x, y, z) = (s(v[0]), s(v[1]), s(v[2]));
         let m = x.abs().max(y.abs()).max(z.abs());
         if m < 3.051944088384301E-5 {
@@ -501,19 +515,33 @@ mod tests {
             assert_eq!(w.0, bytes, "varint {v}");
             assert_eq!(Rd::new(&bytes).varint().unwrap(), v);
         }
-        for p in [[0, 0, 0], [1, 2, 3], [-1, -64, -1], [33554431, 2047, -33554432], [-32, 319, 31]] {
+        for p in [
+            [0, 0, 0],
+            [1, 2, 3],
+            [-1, -64, -1],
+            [33554431, 2047, -33554432],
+            [-32, 319, 31],
+        ] {
             let mut w = Wr::default();
             w.block_pos(p);
             assert_eq!(Rd::new(&w.0).block_pos().unwrap(), p);
         }
-        for v in [[0.0, 0.0, 0.0], [0.1, -0.2, 0.3], [1.5, 0.0, -3.9], [12.0, -7.25, 0.5]] {
+        for v in [
+            [0.0, 0.0, 0.0],
+            [0.1, -0.2, 0.3],
+            [1.5, 0.0, -3.9],
+            [12.0, -7.25, 0.5],
+        ] {
             let mut w = Wr::default();
             w.lp_vec3(v);
             let back = Rd::new(&w.0).lp_vec3().unwrap();
             let scale = v.iter().fold(0f64, |m, x| m.max(x.abs())).ceil().max(1.0);
             for i in 0..3 {
                 // Quantization step is 2*scale/32766.
-                assert!((back[i] - v[i]).abs() <= scale / 32766.0 + 1e-12, "{v:?} -> {back:?}");
+                assert!(
+                    (back[i] - v[i]).abs() <= scale / 32766.0 + 1e-12,
+                    "{v:?} -> {back:?}"
+                );
             }
         }
     }

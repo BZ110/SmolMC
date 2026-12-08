@@ -41,7 +41,10 @@ enum Case {
 
 impl Case {
     fn crossbow(self) -> bool {
-        matches!(self, Case::PlainRocket | Case::StarRocket | Case::StarRocketShielded | Case::StarRocketNoPvp)
+        matches!(
+            self,
+            Case::PlainRocket | Case::StarRocket | Case::StarRocketShielded | Case::StarRocketNoPvp
+        )
     }
     fn ammo(self) -> &'static str {
         match self {
@@ -72,14 +75,27 @@ impl Case {
     }
     /// Whether the projectile reaches and damages the target.
     fn damages(self) -> bool {
-        matches!(self, Case::PoisonHit | Case::SpectralHit | Case::InfinityTipped | Case::InfinitySpectral | Case::CreativeShooter | Case::AdventureTarget | Case::StarRocket)
+        matches!(
+            self,
+            Case::PoisonHit
+                | Case::SpectralHit
+                | Case::InfinityTipped
+                | Case::InfinitySpectral
+                | Case::CreativeShooter
+                | Case::AdventureTarget
+                | Case::StarRocket
+        )
     }
 }
 
 async fn set_mode(b: &Backend, c: &Client, name: &str, mode: &str, id: u8) {
     match b {
         Backend::Stock(s) => {
-            s.run(&format!("gamemode {mode} {name}"), &format!("Set {name}'s game mode to")).await;
+            s.run(
+                &format!("gamemode {mode} {name}"),
+                &format!("Set {name}'s game mode to"),
+            )
+            .await;
             s.step(2).await;
         }
         Backend::SmolMc(s) => {
@@ -140,7 +156,13 @@ fn rocket_damage(dist: f64) -> f32 {
 async fn shot(b: &Backend, case: Case) {
     let (a, d) = prepare(b, YAW_NEG_X, &[], &[]).await;
     let launcher = if case.crossbow() { "crossbow" } else { "bow" };
-    equip(b, &a, "PvpAttacker", &[(HOTBAR0, launcher, 1), (OFFHAND, case.ammo(), 1)]).await;
+    equip(
+        b,
+        &a,
+        "PvpAttacker",
+        &[(HOTBAR0, launcher, 1), (OFFHAND, case.ammo(), 1)],
+    )
+    .await;
     if case.shielded() {
         equip(b, &d, "PvpDefender", &[(OFFHAND, "shield", 1)]).await;
     }
@@ -160,8 +182,12 @@ async fn shot(b: &Backend, case: Case) {
         _ => {}
     }
     let target = [case.target_x(), 64.0, 0.5];
-    b.move_player(&d, "PvpDefender", target, Some((YAW_NEG_X, 0.0))).await;
-    d.send_all(vec![out::move_pos_rot(target, YAW_NEG_X, 0.0, true), out::client_tick_end()]);
+    b.move_player(&d, "PvpDefender", target, Some((YAW_NEG_X, 0.0)))
+        .await;
+    d.send_all(vec![
+        out::move_pos_rot(target, YAW_NEG_X, 0.0, true),
+        out::client_tick_end(),
+    ]);
     let wall = target[0] as i32 + 3;
     for y in [64, 65] {
         b.set_block([wall, y, 0], "stone", &[]).await;
@@ -170,32 +196,66 @@ async fn shot(b: &Backend, case: Case) {
     if case == Case::SpectatorTarget {
         // ServerPlayer.broadcastToPlayer: a spectator is never sent to a
         // non-spectator, so the shooter cannot observe the target.
-        assert!(!a.st().entities.contains_key(&d.entity()), "spectator target is hidden from the shooter");
+        assert!(
+            !a.st().entities.contains_key(&d.entity()),
+            "spectator target is hidden from the shooter"
+        );
         let own = d.position();
-        assert!((own[0] - target[0]).abs() < 0.1 && (own[2] - target[2]).abs() < 0.1, "PRECONDITION target position {own:?}");
+        assert!(
+            (own[0] - target[0]).abs() < 0.1 && (own[2] - target[2]).abs() < 0.1,
+            "PRECONDITION target position {own:?}"
+        );
     } else {
-        let observed = a.st().entities.get(&d.entity()).expect("PRECONDITION target tracked").pos;
-        assert!((observed[0] - target[0]).abs() < 0.1 && (observed[2] - target[2]).abs() < 0.1, "PRECONDITION target position {observed:?}");
+        let observed = a
+            .st()
+            .entities
+            .get(&d.entity())
+            .expect("PRECONDITION target tracked")
+            .pos;
+        assert!(
+            (observed[0] - target[0]).abs() < 0.1 && (observed[2] - target[2]).abs() < 0.1,
+            "PRECONDITION target position {observed:?}"
+        );
     }
 
     if case.shielded() {
-        d.send_all(vec![out::use_item(1, 1, YAW_NEG_X, 0.0), out::client_tick_end()]);
+        d.send_all(vec![
+            out::use_item(1, 1, YAW_NEG_X, 0.0),
+            out::client_tick_end(),
+        ]);
     }
-    a.send_all(vec![out::use_item(0, 1, YAW_POS_X, 0.0), out::client_tick_end()]);
+    a.send_all(vec![
+        out::use_item(0, 1, YAW_POS_X, 0.0),
+        out::client_tick_end(),
+    ]);
     b.quiet().await;
     b.tick_bulk(30).await;
-    assert_eq!(living_flags(&d, a.entity()) & 3, 1, "PRECONDITION main-hand {launcher} in use");
+    assert_eq!(
+        living_flags(&d, a.entity()) & 3,
+        1,
+        "PRECONDITION main-hand {launcher} in use"
+    );
     if case.shielded() {
-        assert_eq!(living_flags(&a, d.entity()) & 3, 3, "PRECONDITION offhand shield active");
+        assert_eq!(
+            living_flags(&a, d.entity()) & 3,
+            3,
+            "PRECONDITION offhand shield active"
+        );
     }
     let am = a.mark();
     let dm = d.mark();
-    a.send_all(vec![out::player_action(out::RELEASE_USE_ITEM, [0; 3], 0, 2), out::client_tick_end()]);
+    a.send_all(vec![
+        out::player_action(out::RELEASE_USE_ITEM, [0; 3], 0, 2),
+        out::client_tick_end(),
+    ]);
     b.quiet().await;
     if case.crossbow() {
         // The release loaded the crossbow. A second use fires it.
         b.tick_bulk(1).await;
-        a.send_all(vec![out::use_item(0, 2, YAW_POS_X, 0.0), out::client_tick_end()]);
+        a.send_all(vec![
+            out::use_item(0, 2, YAW_POS_X, 0.0),
+            out::client_tick_end(),
+        ]);
         b.quiet().await;
     }
     b.tick_bulk(12).await;
@@ -203,7 +263,13 @@ async fn shot(b: &Backend, case: Case) {
     let de = d.events_since(dm);
 
     let launched = added(&ae, case.projectile());
-    assert_eq!(launched.len(), 1, "one {} launch:\n{}", case.projectile(), quiet(&ae));
+    assert_eq!(
+        launched.len(),
+        1,
+        "one {} launch:\n{}",
+        case.projectile(),
+        quiet(&ae)
+    );
     let (projectile, owner, _) = launched[0];
     if !case.crossbow() {
         assert_eq!(owner, a.entity(), "arrow owner data");
@@ -211,14 +277,34 @@ async fn shot(b: &Backend, case: Case) {
 
     b.refresh_inventory(&a).await;
     let creative = matches!(case, Case::CreativeShooter);
-    let wear = if creative { 0 } else if case.crossbow() { if case == Case::PlainRocket || case.ammo() == STAR_ROCKET { 3 } else { 1 } } else { 1 };
+    let wear = if creative {
+        0
+    } else if case.crossbow() {
+        if case == Case::PlainRocket || case.ammo() == STAR_ROCKET {
+            3
+        } else {
+            1
+        }
+    } else {
+        1
+    };
     {
         let state = a.st();
         let weapon = &state.inventory[HOTBAR0];
-        assert_eq!((weapon.name(), weapon.damage().unwrap_or(0)), (launcher, wear), "launcher wear: {}", weapon.show());
+        assert_eq!(
+            (weapon.name(), weapon.damage().unwrap_or(0)),
+            (launcher, wear),
+            "launcher wear: {}",
+            weapon.show()
+        );
         let ammo = &state.inventory[OFFHAND];
         if creative {
-            assert_eq!((ammo.name(), ammo.count), ("arrow", 1), "creative shooter keeps its ammo: {}", ammo.show());
+            assert_eq!(
+                (ammo.name(), ammo.count),
+                ("arrow", 1),
+                "creative shooter keeps its ammo: {}",
+                ammo.show()
+            );
         } else {
             assert!(ammo.is_empty(), "ammo consumed: {}", ammo.show());
         }
@@ -230,13 +316,26 @@ async fn shot(b: &Backend, case: Case) {
     // window may or may not contain that tick. Each tick is one magic
     // event without cause or direct entity and costs exactly 1 health
     // (PoisonMobEffect.applyEffectTick: 1.0 while health > 1).
-    let magic = d.st().registry_index("minecraft:damage_type", "minecraft:magic").expect("magic damage type");
-    let poison_ticks = |events: &[Event]| damage_events(events, d.entity()).into_iter().filter(|e| *e == (magic, -1, -1, None)).count();
+    let magic = d
+        .st()
+        .registry_index("minecraft:damage_type", "minecraft:magic")
+        .expect("magic damage type");
+    let poison_ticks = |events: &[Event]| {
+        damage_events(events, d.entity())
+            .into_iter()
+            .filter(|e| *e == (magic, -1, -1, None))
+            .count()
+    };
     let poisoned = poison_ticks(&de);
     if !matches!(case, Case::PoisonHit | Case::InfinityTipped) {
         assert_eq!(poisoned, 0, "no poison damage without a tipped hit");
     }
-    let without_poison = |events: &[Event]| damage_events(events, d.entity()).into_iter().filter(|e| *e != (magic, -1, -1, None)).collect::<Vec<_>>();
+    let without_poison = |events: &[Event]| {
+        damage_events(events, d.entity())
+            .into_iter()
+            .filter(|e| *e != (magic, -1, -1, None))
+            .collect::<Vec<_>>()
+    };
     let hits = without_poison(&de);
     let observer_hits = without_poison(&ae);
     let lodged = match d.st().self_meta.get(&12) {
@@ -245,18 +344,42 @@ async fn shot(b: &Backend, case: Case) {
         v => panic!("arrow count metadata {v:?}"),
     };
     if case.damages() {
-        let kind = if case.crossbow() { "minecraft:fireworks" } else { "minecraft:arrow" };
-        let ty = d.st().registry_index("minecraft:damage_type", kind).expect("damage type registry entry");
-        assert_eq!(hits, vec![(ty, a.entity(), projectile, None)], "typed projectile damage:\n{}", quiet(&de));
-        assert_eq!(observer_hits, hits, "shooter observes the same damage event");
+        let kind = if case.crossbow() {
+            "minecraft:fireworks"
+        } else {
+            "minecraft:arrow"
+        };
+        let ty = d
+            .st()
+            .registry_index("minecraft:damage_type", kind)
+            .expect("damage type registry entry");
+        assert_eq!(
+            hits,
+            vec![(ty, a.entity(), projectile, None)],
+            "typed projectile damage:\n{}",
+            quiet(&de)
+        );
+        assert_eq!(
+            observer_hits, hits,
+            "shooter observes the same damage event"
+        );
         let hp = health(&d) + poisoned as f32;
         if case.crossbow() {
             let (low, high) = (20.0 - rocket_damage(1.3), 20.0 - rocket_damage(1.7));
-            assert!((low..=high).contains(&hp), "rocket explosion damage leaves {hp}, expected {low}..={high}");
+            assert!(
+                (low..=high).contains(&hp),
+                "rocket explosion damage leaves {hp}, expected {low}..={high}"
+            );
             assert_eq!(lodged, 0, "rockets never lodge");
-            assert!(entity_events(&ae, projectile).contains(&17), "rocket explodes on contact");
+            assert!(
+                entity_events(&ae, projectile).contains(&17),
+                "rocket explodes on contact"
+            );
         } else {
-            assert!((10.0..=14.0).contains(&hp) && hp.fract() == 0.0, "arrow damage 6..10 leaves {hp}");
+            assert!(
+                (10.0..=14.0).contains(&hp) && hp.fract() == 0.0,
+                "arrow damage 6..10 leaves {hp}"
+            );
             assert_eq!(lodged, 1, "one arrow lodges in the target");
         }
     } else {
@@ -267,36 +390,71 @@ async fn shot(b: &Backend, case: Case) {
 
     let poison = vanilla::mob_effect("poison");
     let glowing = vanilla::mob_effect("glowing");
-    let effects: Vec<_> = effect_updates(&de, d.entity()).into_iter().filter(|(e, _, _)| *e == poison || *e == glowing).collect();
+    let effects: Vec<_> = effect_updates(&de, d.entity())
+        .into_iter()
+        .filter(|(e, _, _)| *e == poison || *e == glowing)
+        .collect();
     let expected_effect = match case {
         Case::PoisonHit | Case::InfinityTipped => vec![(poison, 0, 112)],
         Case::SpectralHit | Case::InfinitySpectral => vec![(glowing, 0, 200)],
         _ => vec![],
     };
-    assert_eq!(effects, expected_effect, "projectile payload effect on the target:\n{}", quiet(&de));
+    assert_eq!(
+        effects,
+        expected_effect,
+        "projectile payload effect on the target:\n{}",
+        quiet(&de)
+    );
 
     match case {
         Case::SpectatorTarget => {
-            let pos = a.st().entities.get(&projectile).expect("arrow still exists at the wall").pos;
-            assert!(pos[0] > target[0] + 0.5 && pos[0] <= wall as f64 + 0.1, "arrow passes through the spectator to the wall: {pos:?}");
+            let pos = a
+                .st()
+                .entities
+                .get(&projectile)
+                .expect("arrow still exists at the wall")
+                .pos;
+            assert!(
+                pos[0] > target[0] + 0.5 && pos[0] <= wall as f64 + 0.1,
+                "arrow passes through the spectator to the wall: {pos:?}"
+            );
         }
         Case::CreativeTarget => {
             let pos = a.st().entities.get(&projectile).map(|e| e.pos);
             if let Some(pos) = pos {
-                assert!(pos[0] < target[0], "arrow reversed by the creative target, never passing it: {pos:?}");
+                assert!(
+                    pos[0] < target[0],
+                    "arrow reversed by the creative target, never passing it: {pos:?}"
+                );
             }
         }
         Case::PlainRocket => {
-            assert!(entity_events(&ae, projectile).contains(&17), "plain rocket still explodes on contact:\n{}", quiet(&ae));
-            assert!(ae.iter().any(|e| matches!(&e.pkt, Cb::RemoveEntities { ids } if ids.contains(&projectile))), "exploded rocket removed");
+            assert!(
+                entity_events(&ae, projectile).contains(&17),
+                "plain rocket still explodes on contact:\n{}",
+                quiet(&ae)
+            );
+            assert!(
+                ae.iter().any(
+                    |e| matches!(&e.pkt, Cb::RemoveEntities { ids } if ids.contains(&projectile))
+                ),
+                "exploded rocket removed"
+            );
         }
         Case::StarRocketShielded => {
-            assert!(has_sound(&de, "item.shield.block"), "shield block sound:\n{}", quiet(&de));
+            assert!(
+                has_sound(&de, "item.shield.block"),
+                "shield block sound:\n{}",
+                quiet(&de)
+            );
             b.refresh_inventory(&d).await;
             let worn = slot_damage(&d, OFFHAND).expect("shield still equipped");
             let low = (1.0 + rocket_damage(1.7)).floor() as i32;
             let high = (1.0 + rocket_damage(1.3)).floor() as i32;
-            assert!((low..=high).contains(&worn), "shield wear {worn}, expected {low}..={high}");
+            assert!(
+                (low..=high).contains(&worn),
+                "shield wear {worn}, expected {low}..={high}"
+            );
         }
         _ => {}
     }

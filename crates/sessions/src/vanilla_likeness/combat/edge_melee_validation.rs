@@ -38,7 +38,11 @@ fn disconnect_key(c: &Client) -> Option<String> {
 }
 fn assert_ignored(f: &Arena, ev: &[Event], what: &str) {
     assert_health(&f.d, 20.0, what);
-    assert!(attack_sounds(ev).is_empty(), "{what}: the attack is dropped before Player.attack, got {:?}", attack_sounds(ev));
+    assert!(
+        attack_sounds(ev).is_empty(),
+        "{what}: the attack is dropped before Player.attack, got {:?}",
+        attack_sounds(ev)
+    );
     assert_eq!(disconnect_key(&f.a), None, "{what}: no disconnect");
     f.a.assert_healthy();
 }
@@ -66,8 +70,15 @@ fn reach_x(limit: f64, over: bool) -> f64 {
             x = f64::from_bits(x.to_bits() + 1);
         }
     }
-    assert!(dist(x) <= limit && dist(f64::from_bits(x.to_bits() + 1)) > limit, "boundary search failed at {x}");
-    if over { f64::from_bits(x.to_bits() + 1) } else { x }
+    assert!(
+        dist(x) <= limit && dist(f64::from_bits(x.to_bits() + 1)) > limit,
+        "boundary search failed at {x}"
+    );
+    if over {
+        f64::from_bits(x.to_bits() + 1)
+    } else {
+        x
+    }
 }
 
 /// VANILLA: `distance <= maxReach` is inclusive: survival maximum 6.0.
@@ -79,10 +90,23 @@ fn reach_x(limit: f64, over: bool) -> f64 {
 /// DETECTS: strict `<`, float rounding of the reach, extra margins.
 async fn reach_boundary(b: &Backend, over: bool) {
     let x = reach_x(REACH, over);
-    let f = arena(b, p(A_POS, YAW_POS_X, &[]), p([x, 64.0, 0.5], YAW_NEG_X, &[]), None).await;
+    let f = arena(
+        b,
+        p(A_POS, YAW_POS_X, &[]),
+        p([x, 64.0, 0.5], YAW_NEG_X, &[]),
+        None,
+    )
+    .await;
     let ev = hit(b, &f, f.d.entity()).await;
     if over {
-        assert_ignored(&f, &ev, &format!("target at {}", eye_to_box(A_POS, EYE_STANDING, [x, 64.0, 0.5], HEIGHT_STANDING)));
+        assert_ignored(
+            &f,
+            &ev,
+            &format!(
+                "target at {}",
+                eye_to_box(A_POS, EYE_STANDING, [x, 64.0, 0.5], HEIGHT_STANDING)
+            ),
+        );
     } else {
         assert_health(&f.d, 19.0, "target at exactly 6.0");
         f.a.assert_healthy();
@@ -132,11 +156,27 @@ async fn crouch_reach(b: &Backend, crouch: bool) {
     b.quiet().await;
     b.tick_bulk(2).await;
     let seen = f.a.st().entities.get(&f.d.entity()).map(|e| e.pos);
-    assert!(seen.is_some_and(|q| (q[1] - top[1]).abs() < 0.01 && (q[0] - top[0]).abs() < 0.01), "PRECONDITION: D on the platform, seen {seen:?}");
+    assert!(
+        seen.is_some_and(|q| (q[1] - top[1]).abs() < 0.01 && (q[0] - top[0]).abs() < 0.01),
+        "PRECONDITION: D on the platform, seen {seen:?}"
+    );
     let eye = if crouch { EYE_CROUCHING } else { EYE_STANDING };
     let dist = eye_to_box(A_POS, eye, top, HEIGHT_STANDING);
     assert_eq!(dist <= REACH, !crouch, "ROW SELF-CHECK: distance {dist}");
-    exact(b, vec![S::Send(&f.a, vec![out::player_input(if crouch { 32 } else { 0 }), out::client_tick_end()]), S::Ticks(2)]).await;
+    exact(
+        b,
+        vec![
+            S::Send(
+                &f.a,
+                vec![
+                    out::player_input(if crouch { 32 } else { 0 }),
+                    out::client_tick_end(),
+                ],
+            ),
+            S::Ticks(2),
+        ],
+    )
+    .await;
     let ev = hit(b, &f, f.d.entity()).await;
     if crouch {
         assert_ignored(&f, &ev, &format!("crouching attacker, distance {dist}"));
@@ -153,7 +193,14 @@ async fn crouch_reach(b: &Backend, crouch: bool) {
 async fn interaction_range(b: &Backend, off: f64) {
     let pos = [A_POS[0] + f64::from(0.6f32 / 2.0) + off, 64.0, 0.5];
     let f = arena(b, p(A_POS, YAW_POS_X, &[]), p(pos, YAW_NEG_X, &[]), None).await;
-    op(b, &f.a, &format!("attribute {NA} minecraft:entity_interaction_range base set 1"), "The base value for attribute", "commands.attribute.base_value.set.success[").await;
+    op(
+        b,
+        &f.a,
+        &format!("attribute {NA} minecraft:entity_interaction_range base set 1"),
+        "The base value for attribute",
+        "commands.attribute.base_value.set.success[",
+    )
+    .await;
     b.tick_bulk(2).await;
     let dist = eye_to_box(A_POS, EYE_STANDING, pos, HEIGHT_STANDING);
     let ev = hit(b, &f, f.d.entity()).await;
@@ -174,7 +221,14 @@ async fn world_border(b: &Backend, size: u32) {
     let f = arena(b, p(A_POS, YAW_POS_X, &[]), p(B_POS, YAW_NEG_X, &[]), None).await;
     // The centre is already (0, 0) (`WorldBorder.Settings.DEFAULT`); a
     // `worldborder center 0.0 0.0` would fail with "Nothing changed".
-    op(b, &f.a, &format!("worldborder set {size}"), "Set the world border to", "commands.worldborder.set.immediate[").await;
+    op(
+        b,
+        &f.a,
+        &format!("worldborder set {size}"),
+        "Set the world border to",
+        "commands.worldborder.set.immediate[",
+    )
+    .await;
     b.tick_bulk(2).await;
     let ev = hit(b, &f, f.d.entity()).await;
     if size == 5 {
@@ -200,13 +254,22 @@ async fn spectator_target(b: &Backend) {
     b.tick_bulk(2).await;
     let ev = hit(b, &f, f.d.entity()).await;
     assert_health(&f.d, 20.0, "spectator target");
-    assert_eq!(attack_sounds(&ev), vec!["entity.player.attack.nodamage".to_string()]);
+    assert_eq!(
+        attack_sounds(&ev),
+        vec!["entity.player.attack.nodamage".to_string()]
+    );
     f.a.assert_healthy();
 }
 
 /// D stands behind A so it cannot be hit by projectiles or sweeps.
 async fn alone(b: &Backend, a_items: &[(usize, &str, i32)]) -> Arena {
-    arena(b, p(A_POS, YAW_POS_X, a_items), p([-4.5, 64.0, 0.5], YAW_POS_X, &[]), None).await
+    arena(
+        b,
+        p(A_POS, YAW_POS_X, a_items),
+        p([-4.5, 64.0, 0.5], YAW_POS_X, &[]),
+        None,
+    )
+    .await
 }
 fn added_id(ev: &[Event], kind: &str) -> Option<i32> {
     let want = vanilla::entity_type(kind);
@@ -228,22 +291,37 @@ async fn arrow_target(b: &Backend) {
     }
     b.tick_bulk(1).await;
     let m = f.a.mark();
-    f.a.send_all(vec![out::use_item(0, 1, YAW_POS_X, 0.0), out::client_tick_end()]);
+    f.a.send_all(vec![
+        out::use_item(0, 1, YAW_POS_X, 0.0),
+        out::client_tick_end(),
+    ]);
     b.quiet().await;
     b.tick_bulk(30).await;
-    f.a.send_all(vec![out::player_action(out::RELEASE_USE_ITEM, [0; 3], 0, 2), out::client_tick_end()]);
+    f.a.send_all(vec![
+        out::player_action(out::RELEASE_USE_ITEM, [0; 3], 0, 2),
+        out::client_tick_end(),
+    ]);
     b.quiet().await;
     b.tick_bulk(10).await;
     let ev = f.a.events_since(m);
-    let arrow = added_id(&ev, "arrow").unwrap_or_else(|| panic!("PRECONDITION: arrow fired:\n{}", quiet(&ev)));
+    let arrow = added_id(&ev, "arrow")
+        .unwrap_or_else(|| panic!("PRECONDITION: arrow fired:\n{}", quiet(&ev)));
     let at = f.a.st().entities.get(&arrow).map(|e| e.pos);
     // Precondition only: the arrow stopped at the wall (x 4) and is within
     // reach (eye-to-box well below 6), wherever exactly it embedded.
-    assert!(at.is_some_and(|q| q[0] > 3.0 && q[0] < 5.0), "PRECONDITION: arrow stopped at the wall, at {at:?}");
+    assert!(
+        at.is_some_and(|q| q[0] > 3.0 && q[0] < 5.0),
+        "PRECONDITION: arrow stopped at the wall, at {at:?}"
+    );
     f.a.send_all(atk(arrow));
     b.quiet().await;
     b.tick_bulk(3).await;
-    assert_eq!(disconnect_key(&f.a).as_deref(), Some("multiplayer.disconnect.invalid_entity_attacked"), "events:\n{}", tail(&f.a, 10));
+    assert_eq!(
+        disconnect_key(&f.a).as_deref(),
+        Some("multiplayer.disconnect.invalid_entity_attacked"),
+        "events:\n{}",
+        tail(&f.a, 10)
+    );
 }
 
 /// VANILLA: attacking an `ExperienceOrb` → disconnect `invalid_entity_attacked`.
@@ -252,14 +330,27 @@ async fn arrow_target(b: &Backend) {
 async fn xp_orb_target(b: &Backend) {
     let f = alone(b, &[]).await;
     let m = f.a.mark();
-    op(b, &f.a, "summon minecraft:experience_orb 2.5 64 0.5 {Value:1}", "Summoned new", "commands.summon.success[").await;
+    op(
+        b,
+        &f.a,
+        "summon minecraft:experience_orb 2.5 64 0.5 {Value:1}",
+        "Summoned new",
+        "commands.summon.success[",
+    )
+    .await;
     b.tick_bulk(1).await;
     let ev = f.a.events_since(m);
-    let orb = added_id(&ev, "experience_orb").unwrap_or_else(|| panic!("PRECONDITION: orb added:\n{}", quiet(&ev)));
+    let orb = added_id(&ev, "experience_orb")
+        .unwrap_or_else(|| panic!("PRECONDITION: orb added:\n{}", quiet(&ev)));
     f.a.send_all(atk(orb));
     b.quiet().await;
     b.tick_bulk(3).await;
-    assert_eq!(disconnect_key(&f.a).as_deref(), Some("multiplayer.disconnect.invalid_entity_attacked"), "events:\n{}", tail(&f.a, 10));
+    assert_eq!(
+        disconnect_key(&f.a).as_deref(),
+        Some("multiplayer.disconnect.invalid_entity_attacked"),
+        "events:\n{}",
+        tail(&f.a, 10)
+    );
 }
 
 /// VANILLA: `Interaction.skipAttackInteraction` returns `!response`:
@@ -272,15 +363,39 @@ async fn xp_orb_target(b: &Backend) {
 async fn interaction_target(b: &Backend, response: bool) {
     let f = alone(b, &[]).await;
     let m = f.a.mark();
-    let nbt = if response { "{width:1f,height:1f,response:1b}" } else { "{width:1f,height:1f,response:0b}" };
-    op(b, &f.a, &format!("summon minecraft:interaction 2.5 64 0.5 {nbt}"), "Summoned new", "commands.summon.success[").await;
+    let nbt = if response {
+        "{width:1f,height:1f,response:1b}"
+    } else {
+        "{width:1f,height:1f,response:0b}"
+    };
+    op(
+        b,
+        &f.a,
+        &format!("summon minecraft:interaction 2.5 64 0.5 {nbt}"),
+        "Summoned new",
+        "commands.summon.success[",
+    )
+    .await;
     b.tick_bulk(1).await;
     let ev = f.a.events_since(m);
-    let id = added_id(&ev, "interaction").unwrap_or_else(|| panic!("PRECONDITION: interaction added:\n{}", quiet(&ev)));
+    let id = added_id(&ev, "interaction")
+        .unwrap_or_else(|| panic!("PRECONDITION: interaction added:\n{}", quiet(&ev)));
     let ev = hit(b, &f, id).await;
-    let want: Vec<String> = if response { vec!["entity.player.attack.nodamage".into()] } else { vec![] };
-    assert_eq!(attack_sounds(&ev), want, "attack sounds for response {response}");
-    assert_eq!(disconnect_key(&f.a), None, "interaction entities are valid attack targets");
+    let want: Vec<String> = if response {
+        vec!["entity.player.attack.nodamage".into()]
+    } else {
+        vec![]
+    };
+    assert_eq!(
+        attack_sounds(&ev),
+        want,
+        "attack sounds for response {response}"
+    );
+    assert_eq!(
+        disconnect_key(&f.a),
+        None,
+        "interaction entities are valid attack targets"
+    );
     f.a.assert_healthy();
 }
 
@@ -291,18 +406,44 @@ async fn interaction_target(b: &Backend, response: bool) {
 ///   none. The sweep happens in both (sweep sound).
 /// DETECTS: marker stands swept, armor stands excluded from sweeps.
 async fn armor_stand_bystander(b: &Backend, marker: bool) {
-    let f = arena(b, p(A_POS, YAW_POS_X, &[(HOTBAR0, "diamond_sword", 1)]), p(B_POS, YAW_NEG_X, &[]), None).await;
+    let f = arena(
+        b,
+        p(A_POS, YAW_POS_X, &[(HOTBAR0, "diamond_sword", 1)]),
+        p(B_POS, YAW_NEG_X, &[]),
+        None,
+    )
+    .await;
     let m = f.a.mark();
     let nbt = if marker { "{Marker:1b}" } else { "{}" };
-    op(b, &f.a, &format!("summon minecraft:armor_stand 2.5 64 1.5 {nbt}"), "Summoned new", "commands.summon.success[").await;
+    op(
+        b,
+        &f.a,
+        &format!("summon minecraft:armor_stand 2.5 64 1.5 {nbt}"),
+        "Summoned new",
+        "commands.summon.success[",
+    )
+    .await;
     b.tick_bulk(10).await;
     let ev = f.a.events_since(m);
-    let stand = added_id(&ev, "armor_stand").unwrap_or_else(|| panic!("PRECONDITION: armor stand added:\n{}", quiet(&ev)));
+    let stand = added_id(&ev, "armor_stand")
+        .unwrap_or_else(|| panic!("PRECONDITION: armor stand added:\n{}", quiet(&ev)));
     let ev = hit(b, &f, f.d.entity()).await;
     assert_health(&f.d, 13.0, "target");
-    assert_eq!(attack_sounds(&ev), vec!["entity.player.attack.sweep".to_string()], "PRECONDITION: a real sweep");
-    let hits = entity_events(&ev, stand).into_iter().filter(|&e| e == 32).count();
-    assert_eq!(hits, usize::from(!marker), "armor stand hit events (marker {marker}):\n{}", quiet(&ev));
+    assert_eq!(
+        attack_sounds(&ev),
+        vec!["entity.player.attack.sweep".to_string()],
+        "PRECONDITION: a real sweep"
+    );
+    let hits = entity_events(&ev, stand)
+        .into_iter()
+        .filter(|&e| e == 32)
+        .count();
+    assert_eq!(
+        hits,
+        usize::from(!marker),
+        "armor stand hit events (marker {marker}):\n{}",
+        quiet(&ev)
+    );
 }
 
 /// VANILLA: a mob removed after death (`LivingEntity.tickDeath`, 20 ticks)
@@ -314,13 +455,34 @@ async fn removed_target(b: &Backend) {
     let sheep = b.summon_mob(&f.a, "sheep", [2.5, 64.0, 0.5]).await;
     b.tick_bulk(1).await;
     unfreeze(b).await;
-    exact(b, vec![S::Send(&f.a, atk(sheep)), S::Ticks(12), S::Send(&f.a, atk(sheep)), S::Ticks(30)]).await;
+    exact(
+        b,
+        vec![
+            S::Send(&f.a, atk(sheep)),
+            S::Ticks(12),
+            S::Send(&f.a, atk(sheep)),
+            S::Ticks(30),
+        ],
+    )
+    .await;
     b.freeze().await;
     b.tick_bulk(1).await;
-    let removed = f.a.st().events.iter().any(|e| matches!(&e.pkt, Cb::RemoveEntities { ids } if ids.contains(&sheep)));
-    assert!(removed, "PRECONDITION: sheep killed and removed:\n{}", tail(&f.a, 20));
+    let removed =
+        f.a.st()
+            .events
+            .iter()
+            .any(|e| matches!(&e.pkt, Cb::RemoveEntities { ids } if ids.contains(&sheep)));
+    assert!(
+        removed,
+        "PRECONDITION: sheep killed and removed:\n{}",
+        tail(&f.a, 20)
+    );
     let ev = hit(b, &f, sheep).await;
-    assert!(attack_sounds(&ev).is_empty(), "removed entity: no attack sounds, got {:?}", attack_sounds(&ev));
+    assert!(
+        attack_sounds(&ev).is_empty(),
+        "removed entity: no attack sounds, got {:?}",
+        attack_sounds(&ev)
+    );
     assert_eq!(disconnect_key(&f.a), None, "no disconnect for a removed id");
     f.a.assert_healthy();
 }

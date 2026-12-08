@@ -69,7 +69,9 @@ fn matching_damage_ticks(c: &Client, ev: &[Event], victim: i32, entry: &str) -> 
     let want = damage_type_id(c, entry);
     ev.iter()
         .filter_map(|e| match e.pkt {
-            Cb::DamageEvent { id, source_type, .. } if id == victim && source_type == want => Some(e.tick),
+            Cb::DamageEvent {
+                id, source_type, ..
+            } if id == victim && source_type == want => Some(e.tick),
             _ => None,
         })
         .collect()
@@ -158,10 +160,12 @@ fn full_diamond_armor() -> [(usize, &'static str, i32); 4] {
 fn ticks_frozen_in(ev: &[Event], entity: i32) -> Vec<i32> {
     ev.iter()
         .filter_map(|e| match &e.pkt {
-            Cb::EntityData { id, values } if *id == entity => values.iter().find_map(|(k, v)| match (k, v) {
-                (7, MetaValue::Int(t)) => Some(*t),
-                _ => None,
-            }),
+            Cb::EntityData { id, values } if *id == entity => {
+                values.iter().find_map(|(k, v)| match (k, v) {
+                    (7, MetaValue::Int(t)) => Some(*t),
+                    _ => None,
+                })
+            }
             _ => None,
         })
         .collect()
@@ -235,8 +239,10 @@ async fn cactus_contact_deals_one_damage_with_cactus_type() {
 #[tokio::test(start_paused = true)]
 async fn sweet_berry_bush_age_zero_safe_while_age_one_hurts_on_movement() {
     let (s, a) = solo_survival("BerryProbe", &[]).await;
-    s.fixture_block([3, 64, 0], "sweet_berry_bush", &[("age", "0")]).await;
-    s.fixture_block([6, 64, 0], "sweet_berry_bush", &[("age", "1")]).await;
+    s.fixture_block([3, 64, 0], "sweet_berry_bush", &[("age", "0")])
+        .await;
+    s.fixture_block([6, 64, 0], "sweet_berry_bush", &[("age", "1")])
+        .await;
     s.tick(1).await;
 
     // Walk through age=0 bush: must deal zero damage.
@@ -245,7 +251,11 @@ async fn sweet_berry_bush_age_zero_safe_while_age_one_hurts_on_movement() {
         step(&s, &a, [x, 64.0, 0.5], true).await;
     }
     let ev0 = a.events_since(m0);
-    assert_health(&a, 20.0, "moving inside sweet_berry_bush[age=0] must deal 0 damage");
+    assert_health(
+        &a,
+        20.0,
+        "moving inside sweet_berry_bush[age=0] must deal 0 damage",
+    );
     assert!(
         damage_events(&ev0, a.entity()).is_empty(),
         "sweet_berry_bush[age=0] must emit no DamageEvent:\n{}",
@@ -265,7 +275,11 @@ async fn sweet_berry_bush_age_zero_safe_while_age_one_hurts_on_movement() {
         "expected minecraft:sweet_berry_bush DamageEvent in age=1 bush:\n{}",
         quiet(&ev1)
     );
-    assert_health(&a, 19.0, "moving through sweet_berry_bush[age=1] deals 1.0 damage");
+    assert_health(
+        &a,
+        19.0,
+        "moving through sweet_berry_bush[age=1] deals 1.0 damage",
+    );
     a.assert_healthy();
 }
 
@@ -347,7 +361,11 @@ async fn hot_floor_magma_block_hurts_standing_player() {
         "expected minecraft:hot_floor DamageEvent on magma_block:\n{}",
         quiet(&ev)
     );
-    assert_health(&a, 19.0, "standing on magma_block deals 1.0 hot_floor damage");
+    assert_health(
+        &a,
+        19.0,
+        "standing on magma_block deals 1.0 hot_floor damage",
+    );
     a.assert_healthy();
 }
 
@@ -409,7 +427,8 @@ async fn powder_snow_freezes_to_140_ticks_and_damages_every_40_ticks() {
     let frozen_vals = ticks_frozen_in(&ev, a.entity());
     let max_frozen = frozen_vals.iter().copied().max().unwrap_or(0);
     assert_eq!(
-        max_frozen, 140,
+        max_frozen,
+        140,
         "DATA_TICKS_FROZEN (index 7) must cap at 140 in powder_snow, saw {frozen_vals:?}:\n{}",
         quiet(&ev)
     );
@@ -451,12 +470,19 @@ async fn single_leather_armor_piece_prevents_powder_snow_freezing() {
     }
 
     let ev = a.events_since(mark);
-    let max_frozen = ticks_frozen_in(&ev, a.entity()).into_iter().max().unwrap_or(0);
+    let max_frozen = ticks_frozen_in(&ev, a.entity())
+        .into_iter()
+        .max()
+        .unwrap_or(0);
     assert_eq!(
         max_frozen, 0,
         "wearing leather_helmet must prevent DATA_TICKS_FROZEN from rising, got {max_frozen}"
     );
-    assert_health(&a, 20.0, "leather_helmet must prevent powder snow freeze damage");
+    assert_health(
+        &a,
+        20.0,
+        "leather_helmet must prevent powder snow freeze damage",
+    );
     assert!(
         matching_damage_ticks(&a, &ev, a.entity(), "minecraft:freeze").is_empty(),
         "expected no minecraft:freeze DamageEvent with leather_helmet:\n{}",
@@ -517,7 +543,8 @@ async fn out_of_world_deals_4_every_10_ticks_and_kills_creative_armored_player()
     }
     assert_health(&a, 0.0, "creative armored player must die in void");
     assert!(
-        ev.iter().any(|e| matches!(e.pkt, Cb::PlayerCombatKill { .. })),
+        ev.iter()
+            .any(|e| matches!(e.pkt, Cb::PlayerCombatKill { .. })),
         "expected PlayerCombatKill on void death:\n{}",
         quiet(&ev)
     );
@@ -539,7 +566,12 @@ async fn splash_potion_harming_and_strong_harming_deal_6_and_12_bypassing_armor(
     let (s, a) = solo_survival("SplashHarm", &full_diamond_armor()).await;
 
     // Harming I (amp 0 -> 6.0).
-    apply_creative_slot(&s, &a, creative_slot_potion(HOTBAR0 as i16, "splash_potion", "harming")).await;
+    apply_creative_slot(
+        &s,
+        &a,
+        creative_slot_potion(HOTBAR0 as i16, "splash_potion", "harming"),
+    )
+    .await;
     let m1 = a.mark();
     a.send_all(vec![
         out::move_pos_rot(A_POS, YAW_POS_X, 90.0, true),
@@ -553,12 +585,21 @@ async fn splash_potion_harming_and_strong_harming_deal_6_and_12_bypassing_armor(
         "splash_potion of harming must emit minecraft:indirect_magic:\n{}",
         quiet(&ev1)
     );
-    assert_health(&a, 14.0, "splash harming I must deal 6.0 bypassing full diamond armor");
+    assert_health(
+        &a,
+        14.0,
+        "splash harming I must deal 6.0 bypassing full diamond armor",
+    );
 
     // Strong Harming II (amp 1 -> 12.0).
     s.fixture_vitals(&a, 20.0, 17, 0.0, 0.0).await;
     s.tick(20).await;
-    apply_creative_slot(&s, &a, creative_slot_potion(HOTBAR0 as i16, "splash_potion", "strong_harming")).await;
+    apply_creative_slot(
+        &s,
+        &a,
+        creative_slot_potion(HOTBAR0 as i16, "splash_potion", "strong_harming"),
+    )
+    .await;
     let m2 = a.mark();
     a.send_all(vec![
         out::move_pos_rot(A_POS, YAW_POS_X, 90.0, true),
@@ -572,7 +613,11 @@ async fn splash_potion_harming_and_strong_harming_deal_6_and_12_bypassing_armor(
         "splash_potion of strong_harming must emit minecraft:indirect_magic:\n{}",
         quiet(&ev2)
     );
-    assert_health(&a, 8.0, "splash strong_harming II must deal 12.0 bypassing full diamond armor");
+    assert_health(
+        &a,
+        8.0,
+        "splash strong_harming II must deal 12.0 bypassing full diamond armor",
+    );
     a.assert_healthy();
 }
 
@@ -586,7 +631,12 @@ async fn splash_potion_harming_and_strong_harming_deal_6_and_12_bypassing_armor(
 #[tokio::test(start_paused = true)]
 async fn drinking_harming_potion_deals_6_magic_damage_bypassing_armor() {
     let (s, a) = solo_survival("DrinkHarm", &full_diamond_armor()).await;
-    apply_creative_slot(&s, &a, creative_slot_potion(HOTBAR0 as i16, "potion", "harming")).await;
+    apply_creative_slot(
+        &s,
+        &a,
+        creative_slot_potion(HOTBAR0 as i16, "potion", "harming"),
+    )
+    .await;
 
     let mark = a.mark();
     a.send(out::use_item(0, 1, YAW_POS_X, 0.0));
@@ -598,7 +648,11 @@ async fn drinking_harming_potion_deals_6_magic_damage_bypassing_armor() {
         "drinking harming potion must emit minecraft:magic:\n{}",
         quiet(&ev)
     );
-    assert_health(&a, 14.0, "drinking harming potion deals 6.0 magic damage bypassing diamond armor");
+    assert_health(
+        &a,
+        14.0,
+        "drinking harming potion deals 6.0 magic damage bypassing diamond armor",
+    );
     a.assert_healthy();
 }
 
@@ -626,18 +680,23 @@ async fn tnt_explosion_scales_with_proximity_and_obsidian_wall_occludes_damage()
     f_dist.s.fixture_block([0, 64, 0], "tnt", &[]).await;
     let ma = f_dist.a.mark();
     let mb = f_dist.b.mark();
-    f_dist.s.fixture_block([0, 64, -1], "redstone_block", &[]).await;
+    f_dist
+        .s
+        .fixture_block([0, 64, -1], "redstone_block", &[])
+        .await;
     f_dist.s.tick(86).await;
 
     let eva = f_dist.a.events_since(ma);
     let evb = f_dist.b.events_since(mb);
     assert!(
-        !matching_damage_ticks(&f_dist.a, &eva, f_dist.a.entity(), "minecraft:explosion").is_empty(),
+        !matching_damage_ticks(&f_dist.a, &eva, f_dist.a.entity(), "minecraft:explosion")
+            .is_empty(),
         "closer player must receive minecraft:explosion DamageEvent:\n{}",
         quiet(&eva)
     );
     assert!(
-        !matching_damage_ticks(&f_dist.b, &evb, f_dist.b.entity(), "minecraft:explosion").is_empty(),
+        !matching_damage_ticks(&f_dist.b, &evb, f_dist.b.entity(), "minecraft:explosion")
+            .is_empty(),
         "farther player must receive minecraft:explosion DamageEvent:\n{}",
         quiet(&evb)
     );
@@ -664,7 +723,10 @@ async fn tnt_explosion_scales_with_proximity_and_obsidian_wall_occludes_damage()
         }
     }
     f_wall.s.fixture_block([0, 64, 0], "tnt", &[]).await;
-    f_wall.s.fixture_block([0, 64, -1], "redstone_block", &[]).await;
+    f_wall
+        .s
+        .fixture_block([0, 64, -1], "redstone_block", &[])
+        .await;
     f_wall.s.tick(86).await;
 
     let dmg_open = 20.0 - health(&f_wall.a);
@@ -673,7 +735,11 @@ async fn tnt_explosion_scales_with_proximity_and_obsidian_wall_occludes_damage()
         dmg_open > 0.0 && dmg_occluded < dmg_open,
         "obsidian wall must reduce TNT exposure at equal distance: open={dmg_open}, occluded={dmg_occluded}"
     );
-    assert_health(&f_wall.b, 20.0, "3x3 obsidian wall fully occludes TNT blast rays (exposure == 0)");
+    assert_health(
+        &f_wall.b,
+        20.0,
+        "3x3 obsidian wall fully occludes TNT blast rays (exposure == 0)",
+    );
     f_wall.a.assert_healthy();
     f_wall.b.assert_healthy();
 }
@@ -782,7 +848,11 @@ async fn mace_at_or_below_1_5_fall_distance_gives_no_smash_bonus() {
     f.a_hits(f.b.entity()).await;
     let evb = f.b.events_since(mb);
 
-    assert_health(&f.b, 14.0, "mace at fall=1.0 (<= 1.5) while sprinting deals base 6.0 only");
+    assert_health(
+        &f.b,
+        14.0,
+        "mace at fall=1.0 (<= 1.5) while sprinting deals base 6.0 only",
+    );
     assert!(
         matching_damage_ticks(&f.b, &evb, f.b.entity(), "minecraft:mace_smash").is_empty(),
         "fall=1.0 must NOT emit minecraft:mace_smash:\n{}",
@@ -823,7 +893,11 @@ async fn spear_stab_action_deals_spear_damage_and_wears_durability() {
 
     let eva = f.a.events_since(ma);
     let evb = f.b.events_since(mb);
-    assert_health(&f.b, 16.0, "diamond_spear STAB deals 1.0 + 3.0 = 4.0 damage");
+    assert_health(
+        &f.b,
+        16.0,
+        "diamond_spear STAB deals 1.0 + 3.0 = 4.0 damage",
+    );
     assert!(
         !matching_damage_ticks(&f.b, &evb, f.b.entity(), "minecraft:spear").is_empty(),
         "diamond_spear STAB must emit minecraft:spear DamageEvent:\n{}",
@@ -864,7 +938,11 @@ async fn spear_stab_enforces_min_reach_and_minimum_charge() {
     // Part A: B is at distance 0.7 (< 2.0 min reach) -> STAB must not hit B.
     f.a.send(out::player_action(out::STAB, [0; 3], 0, 1));
     f.s.tick(2).await;
-    assert_health(&f.b, 20.0, "target inside spear 2.0-block min reach must take 0 damage");
+    assert_health(
+        &f.b,
+        20.0,
+        "target inside spear 2.0-block min reach must take 0 damage",
+    );
 
     // Part B: 2 ticks after STAB (attackStrengthScale < 1.0), turn to C at 3.0 blocks -> rejected.
     f.a.send_all(vec![
@@ -872,7 +950,11 @@ async fn spear_stab_enforces_min_reach_and_minimum_charge() {
         out::player_action(out::STAB, [0; 3], 0, 2),
     ]);
     f.s.tick(2).await;
-    assert_health(f.c(), 20.0, "uncharged follow-up STAB must be rejected by MINIMUM_ATTACK_CHARGE");
+    assert_health(
+        f.c(),
+        20.0,
+        "uncharged follow-up STAB must be rejected by MINIMUM_ATTACK_CHARGE",
+    );
 
     f.a.assert_healthy();
     f.b.assert_healthy();
@@ -902,14 +984,22 @@ async fn wind_charge_launches_applies_upward_knockback_without_explosion_damage(
     s.tick(6).await;
 
     let ev = a.events_since(mark);
-    assert_eq!(a.st().inventory[HOTBAR0].count, 3, "using wind_charge must consume 1 item");
+    assert_eq!(
+        a.st().inventory[HOTBAR0].count,
+        3,
+        "using wind_charge must consume 1 item"
+    );
     assert!(
-        ev.iter().any(|e| matches!(e.pkt, Cb::AddEntity { kind, .. } if kind == wc_kind)),
+        ev.iter()
+            .any(|e| matches!(e.pkt, Cb::AddEntity { kind, .. } if kind == wc_kind)),
         "using wind_charge must spawn wind_charge entity:\n{}",
         quiet(&ev)
     );
     let upward_kb = ev.iter().any(|e| match e.pkt {
-        Cb::Explode { knockback: Some(kb), .. } => kb[1] > 0.1,
+        Cb::Explode {
+            knockback: Some(kb),
+            ..
+        } => kb[1] > 0.1,
         _ => false,
     });
     assert!(
@@ -935,11 +1025,46 @@ async fn wind_charge_triggers_lever_button_door_and_trapdoor() {
 
     // Stone target at [3, 64, 0]; interactive blocks adjacent within 1.2-block burst radius.
     s.fixture_block([3, 64, 0], "stone", &[]).await;
-    s.fixture_block([3, 65, 0], "lever", &[("face", "floor"), ("facing", "north"), ("powered", "false")]).await;
-    s.fixture_block([2, 64, 0], "oak_button", &[("face", "floor"), ("facing", "north"), ("powered", "false")]).await;
-    s.fixture_block([3, 64, 1], "oak_trapdoor", &[("facing", "north"), ("half", "bottom"), ("open", "false")]).await;
-    s.fixture_block([3, 64, -1], "oak_door", &[("facing", "north"), ("half", "lower"), ("hinge", "left"), ("open", "false")]).await;
-    s.fixture_block([3, 65, -1], "oak_door", &[("facing", "north"), ("half", "upper"), ("hinge", "left"), ("open", "false")]).await;
+    s.fixture_block(
+        [3, 65, 0],
+        "lever",
+        &[("face", "floor"), ("facing", "north"), ("powered", "false")],
+    )
+    .await;
+    s.fixture_block(
+        [2, 64, 0],
+        "oak_button",
+        &[("face", "floor"), ("facing", "north"), ("powered", "false")],
+    )
+    .await;
+    s.fixture_block(
+        [3, 64, 1],
+        "oak_trapdoor",
+        &[("facing", "north"), ("half", "bottom"), ("open", "false")],
+    )
+    .await;
+    s.fixture_block(
+        [3, 64, -1],
+        "oak_door",
+        &[
+            ("facing", "north"),
+            ("half", "lower"),
+            ("hinge", "left"),
+            ("open", "false"),
+        ],
+    )
+    .await;
+    s.fixture_block(
+        [3, 65, -1],
+        "oak_door",
+        &[
+            ("facing", "north"),
+            ("half", "upper"),
+            ("hinge", "left"),
+            ("open", "false"),
+        ],
+    )
+    .await;
     s.tick(2).await;
 
     // Aim directly at [3, 64.5, 0.5] from [0.5, 64.0, 0.5] (eye y = 65.62, dx = 2.5, dy = -1.12 -> pitch ~24 deg).
@@ -1002,9 +1127,15 @@ async fn crossbow_25_tick_charge_loads_projectile_and_second_use_fires_immediate
     a.send(out::player_action(out::RELEASE_USE_ITEM, [0; 3], 0, 2));
     s.tick(2).await;
     let ev_early = a.events_since(m_early);
-    assert_eq!(a.st().inventory[9].count, 2, "10-tick partial crossbow draw must not consume an arrow");
+    assert_eq!(
+        a.st().inventory[9].count,
+        2,
+        "10-tick partial crossbow draw must not consume an arrow"
+    );
     assert!(
-        !ev_early.iter().any(|e| matches!(e.pkt, Cb::AddEntity { kind, .. } if kind == arrow_kind)),
+        !ev_early
+            .iter()
+            .any(|e| matches!(e.pkt, Cb::AddEntity { kind, .. } if kind == arrow_kind)),
         "releasing crossbow at 10 ticks must not spawn an arrow:\n{}",
         quiet(&ev_early)
     );
@@ -1016,14 +1147,20 @@ async fn crossbow_25_tick_charge_loads_projectile_and_second_use_fires_immediate
     a.send(out::player_action(out::RELEASE_USE_ITEM, [0; 3], 0, 4));
     s.tick(2).await;
     let ev_load = a.events_since(m_load);
-    assert_eq!(a.st().inventory[9].count, 1, "25-tick crossbow charge must consume 1 arrow");
+    assert_eq!(
+        a.st().inventory[9].count,
+        1,
+        "25-tick crossbow charge must consume 1 arrow"
+    );
     assert!(
         has_any_sound(&ev_load, "item.crossbow.loading_end"),
         "expected item.crossbow.loading_end sound:\n{}",
         quiet(&ev_load)
     );
     assert!(
-        !ev_load.iter().any(|e| matches!(e.pkt, Cb::AddEntity { kind, .. } if kind == arrow_kind)),
+        !ev_load
+            .iter()
+            .any(|e| matches!(e.pkt, Cb::AddEntity { kind, .. } if kind == arrow_kind)),
         "charging and releasing crossbow must not fire yet:\n{}",
         quiet(&ev_load)
     );
@@ -1034,7 +1171,9 @@ async fn crossbow_25_tick_charge_loads_projectile_and_second_use_fires_immediate
     s.tick(3).await;
     let ev_fire = a.events_since(m_fire);
     assert!(
-        ev_fire.iter().any(|e| matches!(e.pkt, Cb::AddEntity { kind, .. } if kind == arrow_kind)),
+        ev_fire
+            .iter()
+            .any(|e| matches!(e.pkt, Cb::AddEntity { kind, .. } if kind == arrow_kind)),
         "second use_item on loaded crossbow must immediately spawn arrow:\n{}",
         quiet(&ev_fire)
     );
@@ -1076,11 +1215,17 @@ async fn trident_throw_requires_10_ticks_and_deals_8_trident_damage() {
     f.s.tick(2).await;
     let ev_short = f.a.events_since(m_short);
     assert!(
-        !ev_short.iter().any(|e| matches!(e.pkt, Cb::AddEntity { kind, .. } if kind == trident_kind)),
+        !ev_short
+            .iter()
+            .any(|e| matches!(e.pkt, Cb::AddEntity { kind, .. } if kind == trident_kind)),
         "releasing trident after 5 ticks (< 10) must not throw:\n{}",
         quiet(&ev_short)
     );
-    assert_eq!(f.a.st().inventory[HOTBAR0].name(), "trident", "trident must stay in hand after 5-tick release");
+    assert_eq!(
+        f.a.st().inventory[HOTBAR0].name(),
+        "trident",
+        "trident must stay in hand after 5-tick release"
+    );
 
     // Part B: 12 ticks (>= 10) throws trident at B and deals 8.0 damage.
     let ma = f.a.mark();
@@ -1093,17 +1238,25 @@ async fn trident_throw_requires_10_ticks_and_deals_8_trident_damage() {
     let eva = f.a.events_since(ma);
     let evb = f.b.events_since(mb);
     assert!(
-        eva.iter().any(|e| matches!(e.pkt, Cb::AddEntity { kind, .. } if kind == trident_kind)),
+        eva.iter()
+            .any(|e| matches!(e.pkt, Cb::AddEntity { kind, .. } if kind == trident_kind)),
         "releasing trident after 12 ticks must spawn trident entity:\n{}",
         quiet(&eva)
     );
-    assert!(f.a.st().inventory[HOTBAR0].is_empty(), "thrown trident must leave mainhand");
+    assert!(
+        f.a.st().inventory[HOTBAR0].is_empty(),
+        "thrown trident must leave mainhand"
+    );
     assert!(
         !matching_damage_ticks(&f.b, &evb, f.b.entity(), "minecraft:trident").is_empty(),
         "thrown trident hit must emit minecraft:trident DamageEvent:\n{}",
         quiet(&evb)
     );
-    assert_health(&f.b, 12.0, "thrown trident deals exact 8.0 damage (20.0 - 8.0)");
+    assert_health(
+        &f.b,
+        12.0,
+        "thrown trident deals exact 8.0 damage (20.0 - 8.0)",
+    );
     f.a.assert_healthy();
     f.b.assert_healthy();
 }
@@ -1126,9 +1279,13 @@ async fn totem_in_offhand_pops_on_fatal_melee_with_exact_effects() {
     f.a_hits(f.b.entity()).await;
     let evb = f.b.events_since(mb);
 
-    assert!(f.b.st().inventory[OFFHAND].is_empty(), "offhand totem must be consumed");
     assert!(
-        !evb.iter().any(|e| matches!(e.pkt, Cb::PlayerCombatKill { .. })),
+        f.b.st().inventory[OFFHAND].is_empty(),
+        "offhand totem must be consumed"
+    );
+    assert!(
+        !evb.iter()
+            .any(|e| matches!(e.pkt, Cb::PlayerCombatKill { .. })),
         "offhand totem must prevent death:\n{}",
         quiet(&evb)
     );
@@ -1138,12 +1295,27 @@ async fn totem_in_offhand_pops_on_fatal_melee_with_exact_effects() {
         quiet(&evb)
     );
     let hp = health(&f.b);
-    assert!(hp == 1.0 || hp == 2.0, "totem sets health to 1.0F (+1 if Regen II ticked), got {hp}");
+    assert!(
+        hp == 1.0 || hp == 2.0,
+        "totem sets health to 1.0F (+1 if Regen II ticked), got {hp}"
+    );
 
     let effs = f.b.st().effects.clone();
-    assert_eq!(effs.get(&vanilla::mob_effect("regeneration")).map(|&(a, d, _)| (a, d)), Some((1, 900)));
-    assert_eq!(effs.get(&vanilla::mob_effect("absorption")).map(|&(a, d, _)| (a, d)), Some((1, 100)));
-    assert_eq!(effs.get(&vanilla::mob_effect("fire_resistance")).map(|&(a, d, _)| (a, d)), Some((0, 800)));
+    assert_eq!(
+        effs.get(&vanilla::mob_effect("regeneration"))
+            .map(|&(a, d, _)| (a, d)),
+        Some((1, 900))
+    );
+    assert_eq!(
+        effs.get(&vanilla::mob_effect("absorption"))
+            .map(|&(a, d, _)| (a, d)),
+        Some((1, 100))
+    );
+    assert_eq!(
+        effs.get(&vanilla::mob_effect("fire_resistance"))
+            .map(|&(a, d, _)| (a, d)),
+        Some((0, 800))
+    );
     f.a.assert_healthy();
     f.b.assert_healthy();
 }
@@ -1157,7 +1329,10 @@ async fn totem_in_offhand_pops_on_fatal_melee_with_exact_effects() {
 async fn totem_prefers_mainhand_over_offhand_when_holding_two() {
     let f = duel(
         Some("diamond_sword"),
-        &[(HOTBAR0, "totem_of_undying", 1), (OFFHAND, "totem_of_undying", 1)],
+        &[
+            (HOTBAR0, "totem_of_undying", 1),
+            (OFFHAND, "totem_of_undying", 1),
+        ],
     )
     .await;
     f.s.fixture_vitals(&f.b, 3.0, 17, 0.0, 0.0).await;
@@ -1167,8 +1342,14 @@ async fn totem_prefers_mainhand_over_offhand_when_holding_two() {
     f.a_hits(f.b.entity()).await;
     let evb = f.b.events_since(mb);
 
-    assert!(entity_events(&evb, f.b.entity()).contains(&35), "expected EntityEvent(35)");
-    assert!(f.b.st().inventory[HOTBAR0].is_empty(), "mainhand totem must be consumed first");
+    assert!(
+        entity_events(&evb, f.b.entity()).contains(&35),
+        "expected EntityEvent(35)"
+    );
+    assert!(
+        f.b.st().inventory[HOTBAR0].is_empty(),
+        "mainhand totem must be consumed first"
+    );
     assert_eq!(
         f.b.st().inventory[OFFHAND].name(),
         "totem_of_undying",
@@ -1202,7 +1383,11 @@ async fn smite_v_adds_12_5_against_zombie_only() {
 
     // Against player B: Smite V must add 0.0 -> wooden_sword base 4.0 only.
     f.a_hits(f.b.entity()).await;
-    assert_health(&f.b, 16.0, "wooden_sword + Smite V vs player deals base 4.0 only");
+    assert_health(
+        &f.b,
+        16.0,
+        "wooden_sword + Smite V vs player deals base 4.0 only",
+    );
 
     // Against zombie (20 HP, 2.0 armor): 4.0 + 12.5 = 16.5 -> after_armor(16.5, 2.0, 0.0).
     f.s.fixture_time(18_000, true).await;
@@ -1238,7 +1423,11 @@ async fn sharpness_iii_via_component_adds_exact_2_0_damage() {
     f.s.tick(CHARGE).await;
 
     f.a_hits(f.b.entity()).await;
-    assert_health(&f.b, 12.0, "iron_sword (6.0) + Sharpness III (+2.0) = 8.0 damage");
+    assert_health(
+        &f.b,
+        12.0,
+        "iron_sword (6.0) + Sharpness III (+2.0) = 8.0 damage",
+    );
     f.a.assert_healthy();
     f.b.assert_healthy();
 }
@@ -1262,14 +1451,30 @@ async fn fire_aspect_i_via_component_ignites_target_for_80_ticks() {
 
     let mb = f.b.mark();
     f.a_hits(f.b.entity()).await;
-    assert_eq!(own_flags(&f.b).map(|b| b & 1), Some(1), "Fire Aspect I must set FLAG_ONFIRE");
+    assert_eq!(
+        own_flags(&f.b).map(|b| b & 1),
+        Some(1),
+        "Fire Aspect I must set FLAG_ONFIRE"
+    );
 
     f.s.tick(85).await;
     let evb = f.b.events_since(mb);
     let fire_hits = matching_damage_ticks(&f.b, &evb, f.b.entity(), "minecraft:on_fire");
-    assert_eq!(fire_hits.len(), 3, "Fire Aspect I (80t) must deal 3 on_fire ticks, got {fire_hits:?}");
-    assert_health(&f.b, 13.0, "wooden_sword (4) + 3 on_fire ticks (3) = 7 total");
-    assert_eq!(own_flags(&f.b).map(|b| b & 1), Some(0), "FLAG_ONFIRE must clear after 80 ticks");
+    assert_eq!(
+        fire_hits.len(),
+        3,
+        "Fire Aspect I (80t) must deal 3 on_fire ticks, got {fire_hits:?}"
+    );
+    assert_health(
+        &f.b,
+        13.0,
+        "wooden_sword (4) + 3 on_fire ticks (3) = 7 total",
+    );
+    assert_eq!(
+        own_flags(&f.b).map(|b| b & 1),
+        Some(0),
+        "FLAG_ONFIRE must clear after 80 ticks"
+    );
     f.a.assert_healthy();
     f.b.assert_healthy();
 }
@@ -1292,9 +1497,23 @@ async fn knockback_i_via_component_adds_extra_impulse() {
 
     let mb = f.b.mark();
     f.a_hits(f.b.entity()).await;
-    let base = knockback([0.0; 3], DEFAULT_KNOCKBACK, A_POS[0] - B_POS[0], A_POS[2] - B_POS[2], 0.0, true);
+    let base = knockback(
+        [0.0; 3],
+        DEFAULT_KNOCKBACK,
+        A_POS[0] - B_POS[0],
+        A_POS[2] - B_POS[2],
+        0.0,
+        true,
+    );
     let r = yaw_rad(YAW_POS_X);
-    let want = lp_vec3_roundtrip(knockback(base, 0.5, f64::from(mth_sin(r)), -f64::from(mth_cos(r)), 0.0, true));
+    let want = lp_vec3_roundtrip(knockback(
+        base,
+        0.5,
+        f64::from(mth_sin(r)),
+        -f64::from(mth_cos(r)),
+        0.0,
+        true,
+    ));
     let got = motions(&f.b.events_since(mb), f.b.entity());
     assert_eq!(got, vec![want], "Knockback I SetEntityMotion mismatch");
     f.a.assert_healthy();
@@ -1328,7 +1547,11 @@ async fn protection_ii_full_iron_via_component_reduces_melee_damage() {
     f.a_hits(f.b.entity()).await;
     let after_arm = after_armor(7.0, 15.0, 0.0);
     let after_prot = after_arm * (1.0f32 - 8.0f32 / 25.0f32);
-    assert_health(&f.b, 20.0 - after_prot, "diamond_sword vs full iron Protection II (8 EPF)");
+    assert_health(
+        &f.b,
+        20.0 - after_prot,
+        "diamond_sword vs full iron Protection II (8 EPF)",
+    );
     f.a.assert_healthy();
     f.b.assert_healthy();
 }
@@ -1372,7 +1595,11 @@ async fn feather_falling_ii_via_component_reduces_fall_damage() {
         "expected minecraft:fall DamageEvent:\n{}",
         quiet(&ev)
     );
-    assert_health(&a, 12.4, "13-block fall (10.0 raw) with Feather Falling II (6 EPF -> 7.6 dmg)");
+    assert_health(
+        &a,
+        12.4,
+        "13-block fall (10.0 raw) with Feather Falling II (6 EPF -> 7.6 dmg)",
+    );
     a.assert_healthy();
 }
 
@@ -1394,8 +1621,14 @@ async fn leather_boots_also_prevent_powder_snow_freezing() {
         step(&s, &a, [3.5, 64.0, 0.5], true).await;
     }
     let ev = a.events_since(mark);
-    let max_frozen = ticks_frozen_in(&ev, a.entity()).into_iter().max().unwrap_or(0);
-    assert_eq!(max_frozen, 0, "leather_boots must keep DATA_TICKS_FROZEN == 0");
+    let max_frozen = ticks_frozen_in(&ev, a.entity())
+        .into_iter()
+        .max()
+        .unwrap_or(0);
+    assert_eq!(
+        max_frozen, 0,
+        "leather_boots must keep DATA_TICKS_FROZEN == 0"
+    );
     assert_health(&a, 20.0, "leather_boots must prevent freeze damage");
     assert!(matching_damage_ticks(&a, &ev, a.entity(), "minecraft:freeze").is_empty());
     a.assert_healthy();

@@ -26,7 +26,13 @@ const C_FAR: [f64; 3] = [4.5, 64.0, 0.5];
 
 /// A (fist) and C (diamond sword, behind D) both reach D.
 async fn sandwich(b: &Backend) -> Arena {
-    arena(b, p(A_POS, YAW_POS_X, &[]), p(B_POS, YAW_NEG_X, &[]), Some(p(C_FAR, YAW_NEG_X, &[(HOTBAR0, "diamond_sword", 1)]))).await
+    arena(
+        b,
+        p(A_POS, YAW_POS_X, &[]),
+        p(B_POS, YAW_NEG_X, &[]),
+        Some(p(C_FAR, YAW_NEG_X, &[(HOTBAR0, "diamond_sword", 1)])),
+    )
+    .await
 }
 
 /// VANILLA: a 1.0 punch at t0 sets cooldown 20. C's 7.0 sword hit at t9
@@ -48,10 +54,18 @@ async fn higher_hit_at(b: &Backend, k: u64) {
     let ev = f.d.events_since(m);
     let n = damage_events(&ev, f.d.entity()).len();
     if k <= 9 {
-        assert_health(&f.d, 13.0, &format!("punch, sword {k} ticks later: difference 6"));
+        assert_health(
+            &f.d,
+            13.0,
+            &format!("punch, sword {k} ticks later: difference 6"),
+        );
         assert_eq!(n, 0, "difference hit sends no DamageEvent:\n{}", quiet(&ev));
     } else {
-        assert_health(&f.d, 12.0, &format!("punch, sword {k} ticks later: full hit"));
+        assert_health(
+            &f.d,
+            12.0,
+            &format!("punch, sword {k} ticks later: full hit"),
+        );
         assert_eq!(n, 1, "full hit sends one DamageEvent:\n{}", quiet(&ev));
     }
     f.d.assert_healthy();
@@ -69,7 +83,11 @@ async fn higher_hit_at(b: &Backend, k: u64) {
 async fn half_point_difference(b: &Backend) {
     let f = arena(b, p(A_POS, YAW_POS_X, &[]), p(B_POS, YAW_NEG_X, &[]), None).await;
     let (ma, md) = (f.a.mark(), f.d.mark());
-    let down = vec![out::move_pos_rot([0.5, 64.5, 0.5], YAW_POS_X, 0.0, false), out::attack(f.d.entity()), out::client_tick_end()];
+    let down = vec![
+        out::move_pos_rot([0.5, 64.5, 0.5], YAW_POS_X, 0.0, false),
+        out::attack(f.d.entity()),
+        out::client_tick_end(),
+    ];
     exact(
         b,
         vec![
@@ -84,13 +102,30 @@ async fn half_point_difference(b: &Backend) {
     .await;
     assert_health(&f.d, 18.5, "punch then crit punch 5 ticks later");
     let (ae, de) = (f.a.events_since(ma), f.d.events_since(md));
-    assert_eq!(damage_events(&de, f.d.entity()).len(), 1, "only the first (full) hit sends a DamageEvent:\n{}", quiet(&de));
+    assert_eq!(
+        damage_events(&de, f.d.entity()).len(),
+        1,
+        "only the first (full) hit sends a DamageEvent:\n{}",
+        quiet(&de)
+    );
     let snd = attack_sounds(&ae);
-    assert_eq!(snd.last().map(String::as_str), Some("entity.player.attack.crit"), "difference crit still plays the crit sound: {snd:?}");
+    assert_eq!(
+        snd.last().map(String::as_str),
+        Some("entity.player.attack.crit"),
+        "difference crit still plays the crit sound: {snd:?}"
+    );
     assert_eq!(snd.len(), 2, "strong (first hit) then crit: {snd:?}");
     let did = f.d.entity();
-    let anim = ae.iter().filter(|e| matches!(e.pkt, Cb::Animate { id, action: 1 } if id == did)).count();
-    assert_eq!(anim, 1, "Animate(D, CRITICAL_HIT) for the difference crit:\n{}", quiet(&ae));
+    let anim = ae
+        .iter()
+        .filter(|e| matches!(e.pkt, Cb::Animate { id, action: 1 } if id == did))
+        .count();
+    assert_eq!(
+        anim,
+        1,
+        "Animate(D, CRITICAL_HIT) for the difference crit:\n{}",
+        quiet(&ae)
+    );
     f.a.assert_healthy();
 }
 
@@ -105,16 +140,31 @@ async fn restarted_window(b: &Backend, k: u64) {
     let begin_mark = f.a.mark();
     exact(
         b,
-        vec![S::Send(&f.a, atk(f.d.entity())), S::Ticks(10), S::Send(&f.a, atk(f.d.entity())), S::Ticks(k), S::Send(&f.a, atk(f.d.entity())), S::Ticks(2)],
+        vec![
+            S::Send(&f.a, atk(f.d.entity())),
+            S::Ticks(10),
+            S::Send(&f.a, atk(f.d.entity())),
+            S::Ticks(k),
+            S::Send(&f.a, atk(f.d.entity())),
+            S::Ticks(2),
+        ],
     )
     .await;
     let snd = attack_sounds(&f.a.events_since(begin_mark));
     if k <= 9 {
         assert_health(&f.d, 18.0, "third punch inside the restarted window");
-        assert_eq!(snd.last().map(String::as_str), Some("entity.player.attack.nodamage"), "rejected third punch: {snd:?}");
+        assert_eq!(
+            snd.last().map(String::as_str),
+            Some("entity.player.attack.nodamage"),
+            "rejected third punch: {snd:?}"
+        );
     } else {
         assert_health(&f.d, 17.0, "third punch after the restarted window");
-        assert_eq!(snd.last().map(String::as_str), Some("entity.player.attack.strong"), "{snd:?}");
+        assert_eq!(
+            snd.last().map(String::as_str),
+            Some("entity.player.attack.strong"),
+            "{snd:?}"
+        );
     }
     f.a.assert_healthy();
 }
@@ -122,10 +172,20 @@ async fn restarted_window(b: &Backend, k: u64) {
 const MOB_POS: [f64; 3] = [2.5, 64.0, 0.5];
 /// A alone with a summoned sheep in front (D stands far behind A).
 async fn shepherd(b: &Backend, a_items: &[(usize, &str, i32)]) -> (Arena, i32) {
-    let f = arena(b, p(A_POS, YAW_POS_X, a_items), p([-4.5, 64.0, 0.5], YAW_POS_X, &[]), None).await;
+    let f = arena(
+        b,
+        p(A_POS, YAW_POS_X, a_items),
+        p([-4.5, 64.0, 0.5], YAW_POS_X, &[]),
+        None,
+    )
+    .await;
     let sheep = b.summon_mob(&f.a, "sheep", MOB_POS).await;
     b.tick_bulk(1).await;
-    assert_eq!(tracked_health(&f.a, sheep).unwrap_or(8.0), 8.0, "PRECONDITION: sheep at full health");
+    assert_eq!(
+        tracked_health(&f.a, sheep).unwrap_or(8.0),
+        8.0,
+        "PRECONDITION: sheep at full health"
+    );
     // Mob timers only run while entities tick (stock `tick freeze` stops them).
     unfreeze(b).await;
     (f, sheep)
@@ -139,11 +199,30 @@ async fn shepherd(b: &Backend, a_items: &[(usize, &str, i32)]) -> (Arena, i32) {
 async fn mob_equal_at_9(b: &Backend) {
     let (f, sheep) = shepherd(b, &[]).await;
     let m = f.a.mark();
-    exact(b, vec![S::Send(&f.a, atk(sheep)), S::Ticks(9), S::Send(&f.a, atk(sheep)), S::Ticks(2)]).await;
+    exact(
+        b,
+        vec![
+            S::Send(&f.a, atk(sheep)),
+            S::Ticks(9),
+            S::Send(&f.a, atk(sheep)),
+            S::Ticks(2),
+        ],
+    )
+    .await;
     b.freeze().await;
     b.tick_bulk(1).await;
-    assert_eq!(tracked_health(&f.a, sheep), Some(7.0), "sheep after punches 9 ticks apart:\n{}", tail(&f.a, 20));
-    assert_eq!(attack_sounds(&f.a.events_since(m)).last().map(String::as_str), Some("entity.player.attack.nodamage"));
+    assert_eq!(
+        tracked_health(&f.a, sheep),
+        Some(7.0),
+        "sheep after punches 9 ticks apart:\n{}",
+        tail(&f.a, 20)
+    );
+    assert_eq!(
+        attack_sounds(&f.a.events_since(m))
+            .last()
+            .map(String::as_str),
+        Some("entity.player.attack.nodamage")
+    );
 }
 
 /// VANILLA: punch (1.0) then a crit punch (1.5) 5 ticks later on a sheep:
@@ -153,7 +232,11 @@ async fn mob_equal_at_9(b: &Backend) {
 async fn mob_half_point(b: &Backend) {
     let (f, sheep) = shepherd(b, &[]).await;
     let m = f.a.mark();
-    let down = vec![out::move_pos_rot([0.5, 64.5, 0.5], YAW_POS_X, 0.0, false), out::attack(sheep), out::client_tick_end()];
+    let down = vec![
+        out::move_pos_rot([0.5, 64.5, 0.5], YAW_POS_X, 0.0, false),
+        out::attack(sheep),
+        out::client_tick_end(),
+    ];
     exact(
         b,
         vec![
@@ -168,8 +251,17 @@ async fn mob_half_point(b: &Backend) {
     .await;
     b.freeze().await;
     b.tick_bulk(1).await;
-    assert_eq!(tracked_health(&f.a, sheep), Some(6.5), "sheep after punch + crit punch:\n{}", tail(&f.a, 20));
-    assert_eq!(damage_events(&f.a.events_since(m), sheep).len(), 1, "only the full hit sends a DamageEvent");
+    assert_eq!(
+        tracked_health(&f.a, sheep),
+        Some(6.5),
+        "sheep after punch + crit punch:\n{}",
+        tail(&f.a, 20)
+    );
+    assert_eq!(
+        damage_events(&f.a.events_since(m), sheep).len(),
+        1,
+        "only the full hit sends a DamageEvent"
+    );
 }
 
 /// VANILLA: diamond sword 7.0 at t0 (sheep 8 → 1); the same sword 5 ticks
@@ -180,13 +272,39 @@ async fn mob_half_point(b: &Backend) {
 async fn mob_lower_rejected(b: &Backend) {
     let (f, sheep) = shepherd(b, &[(HOTBAR0, "diamond_sword", 1)]).await;
     let m = f.a.mark();
-    exact(b, vec![S::Send(&f.a, atk(sheep)), S::Ticks(5), S::Send(&f.a, atk(sheep)), S::Ticks(2)]).await;
+    exact(
+        b,
+        vec![
+            S::Send(&f.a, atk(sheep)),
+            S::Ticks(5),
+            S::Send(&f.a, atk(sheep)),
+            S::Ticks(2),
+        ],
+    )
+    .await;
     b.freeze().await;
     b.tick_bulk(1).await;
-    let second = melee_damage(7.0, strength_scale(5, strength_delay(attack_speed(-2.4))), false);
-    assert!(second <= 7.0, "PRECONDITION: second hit {second} is not higher");
-    assert_eq!(tracked_health(&f.a, sheep), Some(1.0), "sheep after sword then weak sword:\n{}", tail(&f.a, 20));
-    assert_eq!(attack_sounds(&f.a.events_since(m)).last().map(String::as_str), Some("entity.player.attack.nodamage"));
+    let second = melee_damage(
+        7.0,
+        strength_scale(5, strength_delay(attack_speed(-2.4))),
+        false,
+    );
+    assert!(
+        second <= 7.0,
+        "PRECONDITION: second hit {second} is not higher"
+    );
+    assert_eq!(
+        tracked_health(&f.a, sheep),
+        Some(1.0),
+        "sheep after sword then weak sword:\n{}",
+        tail(&f.a, 20)
+    );
+    assert_eq!(
+        attack_sounds(&f.a.events_since(m))
+            .last()
+            .map(String::as_str),
+        Some("entity.player.attack.nodamage")
+    );
 }
 
 dual_cases! {

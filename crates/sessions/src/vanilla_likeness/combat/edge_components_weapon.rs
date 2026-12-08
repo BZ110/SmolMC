@@ -48,12 +48,23 @@ fn weapon_is(want: (i32, f32)) -> impl Fn(&Component) -> bool {
 ///   (tool rule) applied to swords, zero-wear weapons still worn.
 async fn per_attack_wear(b: &Backend, per_hit: i32) {
     let spec = format!("diamond_sword[weapon={{item_damage_per_attack:{per_hit}}}]");
-    let f = arena(b, p(A_POS, YAW_POS_X, &[(HOTBAR0, spec.as_str(), 1)]), p(B_POS, YAW_NEG_X, &[]), None).await;
+    let f = arena(
+        b,
+        p(A_POS, YAW_POS_X, &[(HOTBAR0, spec.as_str(), 1)]),
+        p(B_POS, YAW_NEG_X, &[]),
+        None,
+    )
+    .await;
     expect_component(b, &f.a, HOTBAR0, "weapon", weapon_is((per_hit, 0.0))).await;
     hit(b, &f.a, &f.d).await;
     assert_health(&f.d, 13.0, "diamond sword hit");
     b.refresh_inventory(&f.a).await;
-    assert_eq!(slot_damage(&f.a, HOTBAR0), Some(per_hit), "sword wear = item_damage_per_attack: {}", slot_show(&f.a, HOTBAR0));
+    assert_eq!(
+        slot_damage(&f.a, HOTBAR0),
+        Some(per_hit),
+        "sword wear = item_damage_per_attack: {}",
+        slot_show(&f.a, HOTBAR0)
+    );
     f.a.assert_healthy();
     f.d.assert_healthy();
 }
@@ -67,14 +78,43 @@ async fn per_attack_wear(b: &Backend, per_hit: i32) {
 /// DETECTS: `max_damage` ignored (default 1561), wear clamped without
 ///   breaking, missing break event.
 async fn breaks_at_custom_max(b: &Backend) {
-    let f = arena(b, p(A_POS, YAW_POS_X, &[(HOTBAR0, "diamond_sword[max_damage=3,weapon={item_damage_per_attack:5}]", 1)]), p(B_POS, YAW_NEG_X, &[]), None).await;
-    expect_component(b, &f.a, HOTBAR0, "max_damage", |c| *c == Component::VarInt(3)).await;
+    let f = arena(
+        b,
+        p(
+            A_POS,
+            YAW_POS_X,
+            &[(
+                HOTBAR0,
+                "diamond_sword[max_damage=3,weapon={item_damage_per_attack:5}]",
+                1,
+            )],
+        ),
+        p(B_POS, YAW_NEG_X, &[]),
+        None,
+    )
+    .await;
+    expect_component(b, &f.a, HOTBAR0, "max_damage", |c| {
+        *c == Component::VarInt(3)
+    })
+    .await;
     let (ae, de) = hit(b, &f.a, &f.d).await;
     assert_health(&f.d, 13.0, "the breaking hit still lands");
-    assert!(entity_events(&ae, f.a.entity()).contains(&47), "attacker sees its own main-hand break (47): {}", quiet(&ae));
-    assert!(entity_events(&de, f.a.entity()).contains(&47), "tracker sees the attacker's main-hand break (47): {}", quiet(&de));
+    assert!(
+        entity_events(&ae, f.a.entity()).contains(&47),
+        "attacker sees its own main-hand break (47): {}",
+        quiet(&ae)
+    );
+    assert!(
+        entity_events(&de, f.a.entity()).contains(&47),
+        "tracker sees the attacker's main-hand break (47): {}",
+        quiet(&de)
+    );
     b.refresh_inventory(&f.a).await;
-    assert!(f.a.st().inventory[HOTBAR0].is_empty(), "sword broke: {}", slot_show(&f.a, HOTBAR0));
+    assert!(
+        f.a.st().inventory[HOTBAR0].is_empty(),
+        "sword broke: {}",
+        slot_show(&f.a, HOTBAR0)
+    );
     f.a.assert_healthy();
     f.d.assert_healthy();
 }
@@ -85,14 +125,32 @@ async fn breaks_at_custom_max(b: &Backend) {
 /// EXPECT: defender health 13.0; the sword stays with damage 1560.
 /// DETECTS: unbreakable ignored for attack wear (the sword would break).
 async fn unbreakable_weapon(b: &Backend) {
-    let f = arena(b, p(A_POS, YAW_POS_X, &[(HOTBAR0, "diamond_sword[unbreakable={},damage=1560]", 1)]), p(B_POS, YAW_NEG_X, &[]), None).await;
+    let f = arena(
+        b,
+        p(
+            A_POS,
+            YAW_POS_X,
+            &[(HOTBAR0, "diamond_sword[unbreakable={},damage=1560]", 1)],
+        ),
+        p(B_POS, YAW_NEG_X, &[]),
+        None,
+    )
+    .await;
     expect_component(b, &f.a, HOTBAR0, "unbreakable", |c| *c == Component::Unit).await;
     let (ae, _) = hit(b, &f.a, &f.d).await;
     assert_health(&f.d, 13.0, "hit with an unbreakable sword");
-    assert!(!entity_events(&ae, f.a.entity()).contains(&47), "no break event");
+    assert!(
+        !entity_events(&ae, f.a.entity()).contains(&47),
+        "no break event"
+    );
     b.refresh_inventory(&f.a).await;
     let name = f.a.st().inventory[HOTBAR0].name();
-    assert_eq!((name, slot_damage(&f.a, HOTBAR0)), ("diamond_sword", Some(1560)), "unbreakable sword unchanged: {}", slot_show(&f.a, HOTBAR0));
+    assert_eq!(
+        (name, slot_damage(&f.a, HOTBAR0)),
+        ("diamond_sword", Some(1560)),
+        "unbreakable sword unchanged: {}",
+        slot_show(&f.a, HOTBAR0)
+    );
     f.a.assert_healthy();
 }
 
@@ -108,16 +166,42 @@ async fn unbreakable_weapon(b: &Backend) {
 /// DETECTS: disabling tied to the axe item or tag instead of the WEAPON
 ///   component; the axe's fixed 100 ticks.
 async fn non_axe_disables(b: &Backend) {
-    let f = arena(b, p(A_POS, YAW_POS_X, &[(HOTBAR0, "stick[weapon={disable_blocking_for_seconds:3}]", 1)]), p(B_POS, YAW_NEG_X, &[(OFFHAND, "shield", 1)]), None).await;
+    let f = arena(
+        b,
+        p(
+            A_POS,
+            YAW_POS_X,
+            &[(HOTBAR0, "stick[weapon={disable_blocking_for_seconds:3}]", 1)],
+        ),
+        p(B_POS, YAW_NEG_X, &[(OFFHAND, "shield", 1)]),
+        None,
+    )
+    .await;
     expect_component(b, &f.a, HOTBAR0, "weapon", weapon_is((1, 3.0))).await;
     raise(b, &f.a, &f.d, OFFHAND, YAW_NEG_X).await;
     let (ae, de) = hit(b, &f.a, &f.d).await;
     assert_health(&f.d, 20.0, "punch blocked");
-    assert_eq!(cooldowns(&de), vec![("minecraft:shield".to_string(), 60)], "shield disabled for round(3 * 20) ticks");
-    assert!(has_sound(&ae, "item.shield.block") && has_sound(&ae, "item.shield.break"), "block and disable sounds: {}", quiet(&ae));
+    assert_eq!(
+        cooldowns(&de),
+        vec![("minecraft:shield".to_string(), 60)],
+        "shield disabled for round(3 * 20) ticks"
+    );
+    assert!(
+        has_sound(&ae, "item.shield.block") && has_sound(&ae, "item.shield.break"),
+        "block and disable sounds: {}",
+        quiet(&ae)
+    );
     b.tick(1).await;
-    assert_eq!(living_flags(&f.a, f.d.entity()) & 1, 0, "shield lowered by the disable");
-    assert_eq!(wear(b, &f.d, &[OFFHAND]).await, vec![Some(0)], "1.0 blocked is below the shield's wear threshold 3");
+    assert_eq!(
+        living_flags(&f.a, f.d.entity()) & 1,
+        0,
+        "shield lowered by the disable"
+    );
+    assert_eq!(
+        wear(b, &f.d, &[OFFHAND]).await,
+        vec![Some(0)],
+        "1.0 blocked is below the shield's wear threshold 3"
+    );
     f.d.assert_healthy();
 }
 
@@ -128,16 +212,34 @@ async fn non_axe_disables(b: &Backend) {
 ///   sound, defender still using the shield.
 /// DETECTS: weapon components read from the off hand / any hand.
 async fn offhand_disabler_inert(b: &Backend) {
-    let f = arena(b, p(A_POS, YAW_POS_X, &[(OFFHAND, "stick[weapon={disable_blocking_for_seconds:5}]", 1)]), p(B_POS, YAW_NEG_X, &[(OFFHAND, "shield", 1)]), None).await;
+    let f = arena(
+        b,
+        p(
+            A_POS,
+            YAW_POS_X,
+            &[(OFFHAND, "stick[weapon={disable_blocking_for_seconds:5}]", 1)],
+        ),
+        p(B_POS, YAW_NEG_X, &[(OFFHAND, "shield", 1)]),
+        None,
+    )
+    .await;
     expect_component(b, &f.a, OFFHAND, "weapon", weapon_is((1, 5.0))).await;
     raise(b, &f.a, &f.d, OFFHAND, YAW_NEG_X).await;
     let (ae, de) = hit(b, &f.a, &f.d).await;
     assert_health(&f.d, 20.0, "punch blocked");
     assert_eq!(cooldowns(&de), vec![], "no disable from an off-hand weapon");
-    assert!(has_sound(&ae, "item.shield.block"), "block sound: {}", quiet(&ae));
+    assert!(
+        has_sound(&ae, "item.shield.block"),
+        "block sound: {}",
+        quiet(&ae)
+    );
     assert!(!has_sound(&ae, "item.shield.break"), "no disable sound");
     b.tick(1).await;
-    assert_eq!(living_flags(&f.a, f.d.entity()) & 1, 1, "defender keeps blocking");
+    assert_eq!(
+        living_flags(&f.a, f.d.entity()) & 1,
+        1,
+        "defender keeps blocking"
+    );
     f.d.assert_healthy();
 }
 
@@ -153,19 +255,47 @@ async fn offhand_disabler_inert(b: &Backend) {
 /// DETECTS: a scale ignored or applied to the wrong term, the shield's
 ///   own `(3, 1, 1)` wear kept after replacing the component.
 async fn cooldown_scale(b: &Backend, scale: i32) {
-    let shield = format!("shield[blocks_attacks={{disable_cooldown_scale:{scale},block_sound:\"minecraft:item.shield.block\",disabled_sound:\"minecraft:item.shield.break\"}}]");
-    let f = arena(b, p(A_POS, YAW_POS_X, &[(HOTBAR0, "diamond_axe", 1)]), p(B_POS, YAW_NEG_X, &[(OFFHAND, shield.as_str(), 1)]), None).await;
+    let shield = format!(
+        "shield[blocks_attacks={{disable_cooldown_scale:{scale},block_sound:\"minecraft:item.shield.block\",disabled_sound:\"minecraft:item.shield.break\"}}]"
+    );
+    let f = arena(
+        b,
+        p(A_POS, YAW_POS_X, &[(HOTBAR0, "diamond_axe", 1)]),
+        p(B_POS, YAW_NEG_X, &[(OFFHAND, shield.as_str(), 1)]),
+        None,
+    )
+    .await;
     expect_component(b, &f.d, OFFHAND, "blocks_attacks", |c| matches!(c, Component::BlocksAttacks(x) if x.disable_cooldown_scale == scale as f32 && x.item_damage == (1.0, 0.0, 1.0))).await;
     raise(b, &f.a, &f.d, OFFHAND, YAW_NEG_X).await;
     let (ae, de) = hit(b, &f.a, &f.d).await;
     assert_health(&f.d, 20.0, "axe blocked");
-    let want = if scale == 0 { vec![] } else { vec![("minecraft:shield".to_string(), 100 * scale)] };
+    let want = if scale == 0 {
+        vec![]
+    } else {
+        vec![("minecraft:shield".to_string(), 100 * scale)]
+    };
     assert_eq!(cooldowns(&de), want, "cooldown round(5 * {scale} * 20)");
-    assert!(has_sound(&ae, "item.shield.block"), "block sound: {}", quiet(&ae));
-    assert_eq!(has_sound(&ae, "item.shield.break"), scale != 0, "disable sound only with a cooldown");
+    assert!(
+        has_sound(&ae, "item.shield.block"),
+        "block sound: {}",
+        quiet(&ae)
+    );
+    assert_eq!(
+        has_sound(&ae, "item.shield.break"),
+        scale != 0,
+        "disable sound only with a cooldown"
+    );
     b.tick(1).await;
-    assert_eq!(living_flags(&f.a, f.d.entity()) & 1, if scale == 0 { 1 } else { 0 }, "using flag after the hit");
-    assert_eq!(wear(b, &f.d, &[OFFHAND]).await, vec![Some(9)], "default item damage floor(9)");
+    assert_eq!(
+        living_flags(&f.a, f.d.entity()) & 1,
+        if scale == 0 { 1 } else { 0 },
+        "using flag after the hit"
+    );
+    assert_eq!(
+        wear(b, &f.d, &[OFFHAND]).await,
+        vec![Some(9)],
+        "default item damage floor(9)"
+    );
     f.d.assert_healthy();
 }
 use super::edge_defense_support::wear;

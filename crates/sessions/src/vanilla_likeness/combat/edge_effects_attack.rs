@@ -117,9 +117,16 @@ fist_charge! {
 async fn haste_ii_diamond_sword_ten_ticks_is_fully_charged() {
     let f = duel_ctl(Some("diamond_sword"), &[]).await;
     charged_hit_after(&f, "haste", 1, 10).await;
-    let s = strength_scale(10, delay_for(speed_with_effect(attack_speed(-2.4), HASTE_AMOUNT, 1)));
+    let s = strength_scale(
+        10,
+        delay_for(speed_with_effect(attack_speed(-2.4), HASTE_AMOUNT, 1)),
+    );
     assert_eq!(s, 1.0, "port self-check");
-    assert_health(&f.b, 13.0, "diamond sword 10 ticks after a punch with Haste II");
+    assert_health(
+        &f.b,
+        13.0,
+        "diamond sword 10 ticks after a punch with Haste II",
+    );
     f.a.assert_healthy();
 }
 
@@ -132,7 +139,11 @@ async fn haste_ii_diamond_sword_ten_ticks_is_fully_charged() {
 async fn strength_ii_bonus_is_scaled_by_partial_charge() {
     let f = duel_ctl(None, &[]).await;
     charged_hit_after(&f, "strength", 1, 2).await;
-    assert_health(&f.b, 20.0 - melee_damage(7.0, strength_scale(2, 5.0), false), "fist + Strength II at half charge");
+    assert_health(
+        &f.b,
+        20.0 - melee_damage(7.0, strength_scale(2, 5.0), false),
+        "fist + Strength II at half charge",
+    );
     f.a.assert_healthy();
 }
 
@@ -161,8 +172,18 @@ async fn weakness_i_wooden_sword_exactly_zero_skips_the_attack() {
     let f = duel_ctl(Some("wooden_sword"), &[]).await;
     let (ea, eb) = hit_with_effects(&f, &[("weakness", 0)]).await;
     assert_health(&f.b, 20.0, "wooden sword + Weakness I = 0 damage");
-    assert_eq!(damage_events(&eb, f.b.entity()), vec![], "no DamageEvent for a skipped attack:\n{}", quiet(&eb));
-    assert_eq!(attack_sounds(&ea), Vec::<String>::new(), "no attack sound at all:\n{}", quiet(&ea));
+    assert_eq!(
+        damage_events(&eb, f.b.entity()),
+        vec![],
+        "no DamageEvent for a skipped attack:\n{}",
+        quiet(&eb)
+    );
+    assert_eq!(
+        attack_sounds(&ea),
+        Vec::<String>::new(),
+        "no attack sound at all:\n{}",
+        quiet(&ea)
+    );
     f.a.assert_healthy();
 }
 
@@ -211,12 +232,21 @@ async fn strength_iii_and_weakness_ii_sum_before_clamping() {
 #[tokio::test(start_paused = true)]
 async fn strength_ii_does_not_raise_sweep_damage() {
     let w = [(HOTBAR0, "diamond_sword", 1)];
-    let f = fight_ctl(Spec::survival(), at(A_POS, YAW_POS_X, &w), at(B_POS, YAW_NEG_X, &[]), Some(at([2.5, 64.0, 1.5], YAW_NEG_X, &[]))).await;
+    let f = fight_ctl(
+        Spec::survival(),
+        at(A_POS, YAW_POS_X, &w),
+        at(B_POS, YAW_NEG_X, &[]),
+        Some(at([2.5, 64.0, 1.5], YAW_NEG_X, &[])),
+    )
+    .await;
     let mc = f.c().mark();
     hit_with_effects(&f, &[("strength", 1)]).await;
     assert_health(&f.b, 7.0, "sweep target with Strength II");
     assert_health(f.c(), 19.0, "swept bystander");
-    assert!(!damage_events(&f.c().events_since(mc), f.c().entity()).is_empty(), "PRECONDITION: the bystander was swept");
+    assert!(
+        !damage_events(&f.c().events_since(mc), f.c().entity()).is_empty(),
+        "PRECONDITION: the bystander was swept"
+    );
 }
 
 /// VANILLA: Invisibility only sets the invisible flag and a waypoint
@@ -293,11 +323,22 @@ async fn slow_falling_fall_and_hit_in_one_gap_still_crits() {
     f.s.tick(1).await;
     let m = f.a.mark();
     f.a.st().position = Some([0.5, 64.5, 0.5]);
-    f.a.send_all(vec![out::move_pos_rot([0.5, 64.5, 0.5], YAW_POS_X, 0.0, false), out::attack(f.b.entity())]);
+    f.a.send_all(vec![
+        out::move_pos_rot([0.5, 64.5, 0.5], YAW_POS_X, 0.0, false),
+        out::attack(f.b.entity()),
+    ]);
     f.s.tick(2).await;
     let ev = f.a.events_since(m);
-    assert_health(&f.b, 20.0 - 7.0 * 1.5, "fall and hit in the same gap under Slow Falling");
-    assert!(attack_sounds(&ev).contains(&"entity.player.attack.crit".to_string()), "crit sound:\n{}", quiet(&ev));
+    assert_health(
+        &f.b,
+        20.0 - 7.0 * 1.5,
+        "fall and hit in the same gap under Slow Falling",
+    );
+    assert!(
+        attack_sounds(&ev).contains(&"entity.player.attack.crit".to_string()),
+        "crit sound:\n{}",
+        quiet(&ev)
+    );
     f.a.assert_healthy();
 }
 
@@ -322,13 +363,41 @@ async fn strength_particles_shown_to_trackers_without_effect_packets() {
     f.s.tick(3).await;
     let eb = f.b.events_since(mb);
     let aid = f.a.entity();
-    let particles = f.b.st().entities.get(&aid).and_then(|e| e.meta.get(&META_EFFECT_PARTICLES).cloned());
-    let want = Particle { kind: vanilla::particle("entity_effect"), block_state: None, item: None, data: 0xFFFF_C700u32.to_be_bytes().to_vec() };
-    assert_eq!(particles, Some(MetaValue::Particles(vec![want])), "A's effect particles as seen by B; events:\n{}", quiet(&eb));
-    let ambient = f.b.st().entities.get(&aid).and_then(|e| e.meta.get(&META_EFFECT_AMBIENCE).cloned());
-    assert_eq!(ambient, Some(MetaValue::Bool(false)), "A's ambient flag as seen by B");
-    let leaked: Vec<_> = eb.iter().filter(|e| matches!(e.pkt, Cb::UpdateMobEffect { id, .. } if id == aid)).collect();
-    assert!(leaked.is_empty(), "UpdateMobEffect for A must not reach B: {leaked:?}");
+    let particles =
+        f.b.st()
+            .entities
+            .get(&aid)
+            .and_then(|e| e.meta.get(&META_EFFECT_PARTICLES).cloned());
+    let want = Particle {
+        kind: vanilla::particle("entity_effect"),
+        block_state: None,
+        item: None,
+        data: 0xFFFF_C700u32.to_be_bytes().to_vec(),
+    };
+    assert_eq!(
+        particles,
+        Some(MetaValue::Particles(vec![want])),
+        "A's effect particles as seen by B; events:\n{}",
+        quiet(&eb)
+    );
+    let ambient =
+        f.b.st()
+            .entities
+            .get(&aid)
+            .and_then(|e| e.meta.get(&META_EFFECT_AMBIENCE).cloned());
+    assert_eq!(
+        ambient,
+        Some(MetaValue::Bool(false)),
+        "A's ambient flag as seen by B"
+    );
+    let leaked: Vec<_> = eb
+        .iter()
+        .filter(|e| matches!(e.pkt, Cb::UpdateMobEffect { id, .. } if id == aid))
+        .collect();
+    assert!(
+        leaked.is_empty(),
+        "UpdateMobEffect for A must not reach B: {leaked:?}"
+    );
     f.b.assert_healthy();
 }
 

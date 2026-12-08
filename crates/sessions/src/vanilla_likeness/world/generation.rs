@@ -120,7 +120,10 @@ async fn flat_world_has_consistent_surface_across_spawn_chunks() {
         let col: Vec<i32> = (-64..=66)
             .map(|y| c.st().block([x, y, z]).unwrap())
             .collect();
-        assert_eq!(col, origin_col, "flat column ({x}, {z}) differs from (0, 0)");
+        assert_eq!(
+            col, origin_col,
+            "flat column ({x}, {z}) differs from (0, 0)"
+        );
     }
     c.assert_healthy();
 }
@@ -158,9 +161,22 @@ async fn islands_preset_generates_non_empty_terrain_and_valid_spawn() {
     let by = pos[1].floor() as i32;
     let bz = pos[2].floor() as i32;
     let feet = c.st().block([bx, by, bz]).expect("spawn feet chunk loaded");
-    let head = c.st().block([bx, by + 1, bz]).expect("spawn head chunk loaded");
-    assert_eq!(feet, 0, "player feet spawned inside {}", vanilla::describe_state(feet));
-    assert_eq!(head, 0, "player head spawned inside {}", vanilla::describe_state(head));
+    let head = c
+        .st()
+        .block([bx, by + 1, bz])
+        .expect("spawn head chunk loaded");
+    assert_eq!(
+        feet,
+        0,
+        "player feet spawned inside {}",
+        vanilla::describe_state(feet)
+    );
+    assert_eq!(
+        head,
+        0,
+        "player head spawned inside {}",
+        vanilla::describe_state(head)
+    );
     let non_empty = c
         .st()
         .chunks
@@ -200,7 +216,11 @@ async fn void_preset_has_start_platform_and_otherwise_air_column() {
     let c = s.join("Voider").await;
     let stone = vanilla::default_state("stone");
     let cobble = vanilla::default_state("cobblestone");
-    let block = |p: [i32; 3]| -> i32 { c.st().block(p).unwrap_or_else(|| panic!("void chunk containing {p:?} not loaded")) };
+    let block = |p: [i32; 3]| -> i32 {
+        c.st()
+            .block(p)
+            .unwrap_or_else(|| panic!("void chunk containing {p:?} not loaded"))
+    };
     for y in -64..=319 {
         let b = block([0, y, 0]);
         let want = if y == -61 { stone } else { 0 };
@@ -212,9 +232,19 @@ async fn void_preset_has_start_platform_and_otherwise_air_column() {
             vanilla::describe_state(b)
         );
     }
-    for (p, want) in [([8, -61, 8], cobble), ([24, -61, 8], stone), ([25, -61, 8], 0)] {
+    for (p, want) in [
+        ([8, -61, 8], cobble),
+        ([24, -61, 8], stone),
+        ([25, -61, 8], 0),
+    ] {
         let b = block(p);
-        assert_eq!(b, want, "void platform at {p:?}: expected {}, got {}", vanilla::describe_state(want), vanilla::describe_state(b));
+        assert_eq!(
+            b,
+            want,
+            "void platform at {p:?}: expected {}, got {}",
+            vanilla::describe_state(want),
+            vanilla::describe_state(b)
+        );
     }
     c.assert_healthy();
 }

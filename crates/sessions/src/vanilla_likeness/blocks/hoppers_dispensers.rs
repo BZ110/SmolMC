@@ -121,7 +121,15 @@ async fn close_menu(s: &Server, a: &Client, window: i32) {
 
 async fn click_slot(s: &Server, a: &Client, window: i32, slot: i16) {
     let state = a.st().window_state;
-    a.send(out::container_click(window, state, slot, 0, out::PICKUP, &[], None));
+    a.send(out::container_click(
+        window,
+        state,
+        slot,
+        0,
+        out::PICKUP,
+        &[],
+        None,
+    ));
     s.settle().await;
     s.tick(1).await;
 }
@@ -166,11 +174,16 @@ async fn hopper_pushes_one_item_per_8_ticks_into_adjacent_chest() {
     // Wait for first item to land in chest, then measure exact 8-tick cadence for item #2.
     let cw = open_menu(&s, &a, chest, UP, "generic_9x3", 63, 4).await;
     s.until(&a, 10, "first stone pushed into chest", |st| {
-        st.window_items.first().is_some_and(|i| i.name() == "stone" && i.count >= 1)
+        st.window_items
+            .first()
+            .is_some_and(|i| i.name() == "stone" && i.count >= 1)
     })
     .await;
     let count_at_first = a.st().window_items[0].count;
-    assert_eq!(count_at_first, 1, "hopper must push only 1 item per cooldown cycle");
+    assert_eq!(
+        count_at_first, 1,
+        "hopper must push only 1 item per cooldown cycle"
+    );
 
     s.tick(7).await;
     assert_eq!(
@@ -194,7 +207,10 @@ async fn hopper_pushes_one_item_per_8_ticks_into_adjacent_chest() {
 
     // Confirm hopper is now empty.
     let _hw2 = open_menu(&s, &a, hopper, UP, "hopper", 41, 5).await;
-    assert!(a.st().window_items[0].is_empty(), "hopper slot 0 should be empty");
+    assert!(
+        a.st().window_items[0].is_empty(),
+        "hopper slot 0 should be empty"
+    );
     a.assert_healthy();
 }
 
@@ -231,15 +247,30 @@ async fn hopper_pulls_one_item_per_8_ticks_from_chest_above() {
     assert_eq!(a.st().window_items[0].count, 1);
 
     s.tick(7).await;
-    assert_eq!(a.st().window_items[0].count, 1, "must wait full 8 ticks before 2nd pull");
+    assert_eq!(
+        a.st().window_items[0].count,
+        1,
+        "must wait full 8 ticks before 2nd pull"
+    );
     s.tick(1).await;
-    assert_eq!(a.st().window_items[0].count, 2, "2nd item pulled on tick +8");
+    assert_eq!(
+        a.st().window_items[0].count,
+        2,
+        "2nd item pulled on tick +8"
+    );
     s.tick(8).await;
-    assert_eq!(a.st().window_items[0].count, 3, "3rd item pulled on tick +16");
+    assert_eq!(
+        a.st().window_items[0].count,
+        3,
+        "3rd item pulled on tick +16"
+    );
     close_menu(&s, &a, hw).await;
 
     let _cw2 = open_menu(&s, &a, upper_chest, WEST, "generic_9x3", 63, 5).await;
-    assert!(a.st().window_items[0].is_empty(), "upper chest should be emptied");
+    assert!(
+        a.st().window_items[0].is_empty(),
+        "upper chest should be emptied"
+    );
     a.assert_healthy();
 }
 
@@ -365,7 +396,12 @@ async fn dispenser_shoots_arrow_projectile_at_tick_4() {
             _ => None,
         })
         .collect();
-    assert_eq!(arrows.len(), 1, "expected 1 arrow projectile:\n{}", show(&ev));
+    assert_eq!(
+        arrows.len(),
+        1,
+        "expected 1 arrow projectile:\n{}",
+        show(&ev)
+    );
     assert!(
         arrows[0].1[0] > 0.3,
         "east-facing dispenser must shoot arrow +X: vel={:?}",
@@ -475,7 +511,9 @@ async fn dropper_drops_item_into_air_and_pushes_directly_into_facing_chest() {
     s.tick(4).await;
     let ev1 = a.events_since(mark1);
     assert!(
-        !ev1.iter().any(|e| matches!(e.pkt, Cb::AddEntity { kind, .. } if kind == vanilla::entity_type("arrow"))),
+        !ev1.iter().any(
+            |e| matches!(e.pkt, Cb::AddEntity { kind, .. } if kind == vanilla::entity_type("arrow"))
+        ),
         "dropper must NEVER shoot arrow projectiles"
     );
     let drops1 = item_drops(&ev1);
@@ -546,12 +584,16 @@ async fn trapped_chest_outputs_signal_equal_to_opener_count_unlike_regular_chest
     s.fixture_block([3, y - 1, 0], "stone", &[]).await;
     s.fixture_block([3, y - 1, 3], "stone", &[]).await;
     place_block(&s, &a, "trapped_chest", [2, y - 1, 0], UP, trapped, 1).await;
-    s.fixture_block(trap_wire, "redstone_wire", &[("power", "0")]).await;
-    s.fixture_block(trap_lamp, "redstone_lamp", &[("lit", "false")]).await;
+    s.fixture_block(trap_wire, "redstone_wire", &[("power", "0")])
+        .await;
+    s.fixture_block(trap_lamp, "redstone_lamp", &[("lit", "false")])
+        .await;
 
     place_block(&s, &a, "chest", [2, y - 1, 3], UP, regular, 2).await;
-    s.fixture_block(reg_wire, "redstone_wire", &[("power", "0")]).await;
-    s.fixture_block(reg_lamp, "redstone_lamp", &[("lit", "false")]).await;
+    s.fixture_block(reg_wire, "redstone_wire", &[("power", "0")])
+        .await;
+    s.fixture_block(reg_lamp, "redstone_lamp", &[("lit", "false")])
+        .await;
     s.tick(1).await;
 
     // 1st opener opens trapped_chest -> power=1, lamp lit=true.
@@ -609,11 +651,19 @@ async fn comparator_reads_container_signal_from_chest_fill_level() {
     s.fixture_block(
         comp,
         "comparator",
-        &[("facing", "west"), ("mode", "compare"), ("powered", "false")],
+        &[
+            ("facing", "west"),
+            ("mode", "compare"),
+            ("powered", "false"),
+        ],
     )
     .await;
-    s.fixture_block(out_wire, "redstone_wire", &[("west", "side"), ("power", "0")])
-        .await;
+    s.fixture_block(
+        out_wire,
+        "redstone_wire",
+        &[("west", "side"), ("power", "0")],
+    )
+    .await;
     s.tick(3).await;
 
     // Empty chest -> 0.
@@ -630,7 +680,8 @@ async fn comparator_reads_container_signal_from_chest_fill_level() {
     close_menu(&s, &a, cw).await;
 
     // 2 full stacks (128 stone) -> floor((2/27)*14) + 1 = 2.
-    s.fixture_inventory(&a, &[(9, "stone", 63), (10, "stone", 64)]).await;
+    s.fixture_inventory(&a, &[(9, "stone", 63), (10, "stone", 64)])
+        .await;
     let cw2 = open_menu(&s, &a, chest, UP, "generic_9x3", 63, 3).await;
     move_stack_in_menu(&s, &a, cw2, 27, 0).await; // tops slot 0 to 64
     move_stack_in_menu(&s, &a, cw2, 28, 1).await; // fills slot 1 to 64
@@ -740,7 +791,10 @@ async fn sponge_respects_max_depth_6_along_water_channel() {
     s.settle().await;
     // Observe the neighbor changes after the chunk broadcast and before refill.
     s.tick(1).await;
-    assert_eq!(block_at(&a, sponge_pos), vanilla::default_state("wet_sponge"));
+    assert_eq!(
+        block_at(&a, sponge_pos),
+        vanilla::default_state("wet_sponge")
+    );
     for x in 3..=8 {
         assert_eq!(
             block_at(&a, [x, y, 0]),
@@ -843,7 +897,10 @@ async fn cauldron_water_bottle_and_lava_bucket_interactions() {
     s.tick(1).await;
     assert_eq!(block_at(&a, cpos), vanilla::default_state("cauldron"));
     assert_eq!((held(&a).name(), held(&a).count), ("lava_bucket", 1));
-    assert!(heard_block_sound(&a.events_since(m4), "item.bucket.fill_lava"));
+    assert!(heard_block_sound(
+        &a.events_since(m4),
+        "item.bucket.fill_lava"
+    ));
     a.assert_healthy();
 }
 
@@ -858,7 +915,8 @@ async fn cauldron_water_bottle_and_lava_bucket_interactions() {
 async fn water_cauldron_extinguishes_burning_player_and_lowers_level() {
     let (s, a, y) = setup_controlled("hand").await;
     // Lava pit at [0, y - 1, 0] and full water_cauldron at [0, y, 3].
-    s.fixture_block([0, y - 1, 0], "lava", &[("level", "0")]).await;
+    s.fixture_block([0, y - 1, 0], "lava", &[("level", "0")])
+        .await;
     s.fixture_block([0, y, 3], "water_cauldron", &[("level", "3")])
         .await;
     s.tick(2).await;
@@ -888,7 +946,13 @@ async fn water_cauldron_extinguishes_burning_player_and_lowers_level() {
     s.tick(4).await;
 
     let ext_ev = a.events_since(ext_mark);
-    assert!(!ext_ev.iter().any(|event| matches!(event.pkt, Cb::PlayerPosition { .. })), "entry over the cauldron rim must avoid a collision correction:\n{}", show(&ext_ev));
+    assert!(
+        !ext_ev
+            .iter()
+            .any(|event| matches!(event.pkt, Cb::PlayerPosition { .. })),
+        "entry over the cauldron rim must avoid a collision correction:\n{}",
+        show(&ext_ev)
+    );
     let cleared = ext_ev.iter().any(|e| {
         matches!(
             &e.pkt,
@@ -932,12 +996,17 @@ async fn water_source_conversion_uses_already_scheduled_tick_and_respects_gameru
         s.fixture_block([x, y - 1, 2], "air", &[]).await;
     }
     // Pre-place first source at [1, y-1, 2] and let it spread to [2, y-1, 2] (level=1).
-    s.fixture_block([1, y - 1, 2], "water", &[("level", "0")]).await;
+    s.fixture_block([1, y - 1, 2], "water", &[("level", "0")])
+        .await;
     s.tick(6).await;
     let middle = [2, y - 1, 2];
     let flowing = vanilla::state("water", &[("level", "1")]);
     let source = vanilla::state("water", &[("level", "0")]);
-    assert_eq!(block_at(&a, middle), flowing, "first source has reached the middle cell");
+    assert_eq!(
+        block_at(&a, middle),
+        flowing,
+        "first source has reached the middle cell"
+    );
 
     // Stand at [3.5, y, 1.0] (eye y+1.62) looking south (yaw=0) pitch=55 -> hits [3, y-2, 2] UP.
     send_step(&a, [3.5, f64::from(y), 1.0], 0.0, 55.0, true);
@@ -972,7 +1041,8 @@ async fn water_source_conversion_uses_already_scheduled_tick_and_respects_gameru
         s.fixture_block([x, y - 2, 6], "stone", &[]).await;
         s.fixture_block([x, y - 1, 6], "air", &[]).await;
     }
-    s.fixture_block([1, y - 1, 6], "water", &[("level", "0")]).await;
+    s.fixture_block([1, y - 1, 6], "water", &[("level", "0")])
+        .await;
     s.tick(6).await;
 
     s.fixture_inventory(&a, &[(36, "water_bucket", 1)]).await;

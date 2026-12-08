@@ -16,8 +16,8 @@
 //! fire ticks of the victim run in real time on stock; scenarios assert
 //! counts and ordered health sequences for those, never tick offsets.
 use super::edge_mobcfg_support::*;
-use super::formulas::lp_vec3_roundtrip;
 use super::edge_mobs_support::*;
+use super::formulas::lp_vec3_roundtrip;
 use super::*;
 use crate::vanilla_likeness::harness::backend::Backend;
 
@@ -25,7 +25,13 @@ fn effect_updates(ev: &[Event], id: i32, effect: &str) -> Vec<(u64, i32, i32)> {
     let want = vanilla::mob_effect(effect);
     ev.iter()
         .filter_map(|e| match e.pkt {
-            Cb::UpdateMobEffect { id: i, effect, amplifier, duration, .. } if i == id && effect == want => Some((e.tick, amplifier, duration)),
+            Cb::UpdateMobEffect {
+                id: i,
+                effect,
+                amplifier,
+                duration,
+                ..
+            } if i == id && effect == want => Some((e.tick, amplifier, duration)),
             _ => None,
         })
         .collect()
@@ -66,19 +72,56 @@ async fn wither_skeleton(b: &Backend, diff: Diff) {
     let me = v.entity();
     let m = v.mark();
     let ws = summon(b, &v, "wither_skeleton", MOB_POS, PLAIN).await;
-    assert_eq!(mainhand(&v, ws), "air", "PRECONDITION: unarmed wither skeleton");
+    assert_eq!(
+        mainhand(&v, ws),
+        "air",
+        "PRECONDITION: unarmed wither skeleton"
+    );
     first_hit(b, &v, m, 200, "wither skeleton hit").await;
     let ev = v.events_since(m);
-    assert_eq!(hits(&ev, me).iter().map(|h| (h.1, h.2, h.3)).collect::<Vec<_>>(), vec![(dmg_type(&v, "mob_attack"), ws, ws)], "first hit:\n{}", quiet(&ev));
+    assert_eq!(
+        hits(&ev, me)
+            .iter()
+            .map(|h| (h.1, h.2, h.3))
+            .collect::<Vec<_>>(),
+        vec![(dmg_type(&v, "mob_attack"), ws, ws)],
+        "first hit:\n{}",
+        quiet(&ev)
+    );
     let h = health_after(20.0, scaled(2.0, diff));
-    assert_eq!(health_sequence(&ev).first().copied(), Some(h), "wither skeleton hit on {}", diff.name());
-    assert_eq!(effect_updates(&ev, me, "wither").first().map(|x| (x.1, x.2)), Some((0, 200)), "wither effect (amp, duration) on {}:\n{}", diff.name(), quiet(&ev));
+    assert_eq!(
+        health_sequence(&ev).first().copied(),
+        Some(h),
+        "wither skeleton hit on {}",
+        diff.name()
+    );
+    assert_eq!(
+        effect_updates(&ev, me, "wither")
+            .first()
+            .map(|x| (x.1, x.2)),
+        Some((0, 200)),
+        "wither effect (amp, duration) on {}:\n{}",
+        diff.name(),
+        quiet(&ev)
+    );
     kill_all(b, "wither_skeleton").await;
-    b.until(&v, 4000, "wither effect removed", move |st| !effect_removed(&st.events[m..], me, "wither").is_empty()).await;
+    b.until(&v, 4000, "wither effect removed", move |st| {
+        !effect_removed(&st.events[m..], me, "wither").is_empty()
+    })
+    .await;
     b.tick(5).await;
     let ev = v.events_since(m);
-    assert_eq!(hits_of(&v, &ev, me, "wither").len(), 4, "accepted wither ticks:\n{}", quiet(&ev));
-    assert_eq!(health_sequence(&ev), (0..=4).map(|i| h - i as f32).collect::<Vec<_>>(), "SetHealth sequence");
+    assert_eq!(
+        hits_of(&v, &ev, me, "wither").len(),
+        4,
+        "accepted wither ticks:\n{}",
+        quiet(&ev)
+    );
+    assert_eq!(
+        health_sequence(&ev),
+        (0..=4).map(|i| h - i as f32).collect::<Vec<_>>(),
+        "SetHealth sequence"
+    );
     v.assert_healthy();
 }
 
@@ -109,8 +152,22 @@ async fn husk(b: &Backend, diff: Diff) {
     first_hit(b, &v, m, 200, "husk hit").await;
     b.tick(2).await;
     let ev = v.events_since(m);
-    assert_eq!(hits(&ev, me).iter().map(|x| (x.1, x.2, x.3)).take(1).collect::<Vec<_>>(), vec![(dmg_type(&v, "mob_attack"), h, h)], "first hit:\n{}", quiet(&ev));
-    assert_eq!(health_sequence(&ev).first().copied(), Some(health_after(20.0, scaled(3.0, diff))), "husk hit on {}", diff.name());
+    assert_eq!(
+        hits(&ev, me)
+            .iter()
+            .map(|x| (x.1, x.2, x.3))
+            .take(1)
+            .collect::<Vec<_>>(),
+        vec![(dmg_type(&v, "mob_attack"), h, h)],
+        "first hit:\n{}",
+        quiet(&ev)
+    );
+    assert_eq!(
+        health_sequence(&ev).first().copied(),
+        Some(health_after(20.0, scaled(3.0, diff))),
+        "husk hit on {}",
+        diff.name()
+    );
     let want = match diff {
         Diff::Easy => 0,
         Diff::Normal => 140,
@@ -118,11 +175,23 @@ async fn husk(b: &Backend, diff: Diff) {
         Diff::Peaceful => unreachable!(),
     };
     let up = effect_updates(&ev, me, "hunger");
-    assert_eq!(up.first().map(|x| (x.1, x.2)), Some((0, want)), "husk hunger (amp, duration) on {}:\n{}", diff.name(), quiet(&ev));
+    assert_eq!(
+        up.first().map(|x| (x.1, x.2)),
+        Some((0, want)),
+        "husk hunger (amp, duration) on {}:\n{}",
+        diff.name(),
+        quiet(&ev)
+    );
     if diff == Diff::Easy {
         let rm = effect_removed(&ev, me, "hunger");
-        assert!(rm.first().is_some_and(|r| *r >= up[0].0), "EASY: the 0-tick hunger must be removed again (updates {up:?}, removals {rm:?})");
-        assert!(!v.st().effects.contains_key(&vanilla::mob_effect("hunger")), "EASY: no hunger left active");
+        assert!(
+            rm.first().is_some_and(|r| *r >= up[0].0),
+            "EASY: the 0-tick hunger must be removed again (updates {up:?}, removals {rm:?})"
+        );
+        assert!(
+            !v.st().effects.contains_key(&vanilla::mob_effect("hunger")),
+            "EASY: no hunger left active"
+        );
     }
     v.assert_healthy();
 }
@@ -147,14 +216,31 @@ async fn drowned_trident(b: &Backend, diff: Diff) {
     let v = arena(b, diff, &[]).await;
     let me = v.entity();
     let m = v.mark();
-    let d = summon_configured(b, &v, "drowned", [6.5, 64.0, 0.5], "{PersistenceRequired:1b,equipment:{mainhand:{id:\"minecraft:trident\",count:1}}}").await;
+    let d = summon_configured(
+        b,
+        &v,
+        "drowned",
+        [6.5, 64.0, 0.5],
+        "{PersistenceRequired:1b,equipment:{mainhand:{id:\"minecraft:trident\",count:1}}}",
+    )
+    .await;
     first_hit(b, &v, m, 1200, "drowned trident hit").await;
     b.tick(1).await;
     let ev = v.events_since(m);
     let tridents: Vec<i32> = adds(&ev, "trident").iter().map(|a| a.1).collect();
     let h = hits(&ev, me)[0];
-    assert!(h.1 == dmg_type(&v, "trident") && h.2 == d && tridents.contains(&h.3), "first DamageEvent (type, cause, direct) {:?}; want trident type, cause {d}, direct one of {tridents:?}:\n{}", (h.1, h.2, h.3), quiet(&ev));
-    assert_eq!(health_sequence(&ev).first().copied(), Some(health_after(20.0, scaled(8.0, diff))), "trident hit on {}", diff.name());
+    assert!(
+        h.1 == dmg_type(&v, "trident") && h.2 == d && tridents.contains(&h.3),
+        "first DamageEvent (type, cause, direct) {:?}; want trident type, cause {d}, direct one of {tridents:?}:\n{}",
+        (h.1, h.2, h.3),
+        quiet(&ev)
+    );
+    assert_eq!(
+        health_sequence(&ev).first().copied(),
+        Some(health_after(20.0, scaled(8.0, diff))),
+        "trident hit on {}",
+        diff.name()
+    );
     v.assert_healthy();
 }
 
@@ -182,14 +268,37 @@ async fn small_fireball(b: &Backend, owned: bool) {
     let me = v.entity();
     let m = v.mark();
     let owner = if owned {
-        Some(summon_configured(b, &v, "blaze", [-6.5, 64.0, 6.5], &format!("{{NoAI:1b,PersistenceRequired:1b,UUID:{OWNER_UUID}}}")).await)
+        Some(
+            summon_configured(
+                b,
+                &v,
+                "blaze",
+                [-6.5, 64.0, 6.5],
+                &format!("{{NoAI:1b,PersistenceRequired:1b,UUID:{OWNER_UUID}}}"),
+            )
+            .await,
+        )
     } else {
         None
     };
-    let own = if owned { format!(",Owner:{OWNER_UUID}") } else { String::new() };
-    let fb = summon_configured(b, &v, "small_fireball", [3.5, 64.6, 0.5], &format!("{{Motion:[-1.0d,0.0d,0.0d],acceleration_power:0.0d{own}}}")).await;
+    let own = if owned {
+        format!(",Owner:{OWNER_UUID}")
+    } else {
+        String::new()
+    };
+    let fb = summon_configured(
+        b,
+        &v,
+        "small_fireball",
+        [3.5, 64.6, 0.5],
+        &format!("{{Motion:[-1.0d,0.0d,0.0d],acceleration_power:0.0d{own}}}"),
+    )
+    .await;
     first_hit(b, &v, m, 20, "fireball hit").await;
-    b.until(&v, 4000, "victim's fire extinguished", move |st| fire_window(&st.events[m..], me).1.is_some()).await;
+    b.until(&v, 4000, "victim's fire extinguished", move |st| {
+        fire_window(&st.events[m..], me).1.is_some()
+    })
+    .await;
     b.tick(25).await;
     let ev = v.events_since(m);
     let (ty, cause) = match owner {
@@ -197,10 +306,24 @@ async fn small_fireball(b: &Backend, owned: bool) {
         None => ("unattributed_fireball", fb),
     };
     let first = hits(&ev, me)[0];
-    assert_eq!((first.1, first.2, first.3), (dmg_type(&v, ty), cause, fb), "fireball DamageEvent (type, cause, direct):\n{}", quiet(&ev));
+    assert_eq!(
+        (first.1, first.2, first.3),
+        (dmg_type(&v, ty), cause, fb),
+        "fireball DamageEvent (type, cause, direct):\n{}",
+        quiet(&ev)
+    );
     let h0 = health_after(20.0, if owned { scaled(5.0, Diff::Easy) } else { 5.0 });
-    assert_eq!(health_sequence(&ev), (0..=4).map(|i| h0 - i as f32).collect::<Vec<_>>(), "SetHealth sequence (fireball, then 4 fire ticks)");
-    assert_eq!(hits_of(&v, &ev, me, "on_fire").len(), 4, "accepted fire ticks:\n{}", quiet(&ev));
+    assert_eq!(
+        health_sequence(&ev),
+        (0..=4).map(|i| h0 - i as f32).collect::<Vec<_>>(),
+        "SetHealth sequence (fireball, then 4 fire ticks)"
+    );
+    assert_eq!(
+        hits_of(&v, &ev, me, "on_fire").len(),
+        4,
+        "accepted fire ticks:\n{}",
+        quiet(&ev)
+    );
     v.assert_healthy();
 }
 
@@ -224,24 +347,58 @@ async fn fangs(b: &Backend, diff: Diff, owned: bool) {
     let me = v.entity();
     let m = v.mark();
     let owner = if owned {
-        Some(summon_configured(b, &v, "evoker", [-6.5, 64.0, 6.5], &format!("{{NoAI:1b,PersistenceRequired:1b,UUID:{OWNER_UUID}}}")).await)
+        Some(
+            summon_configured(
+                b,
+                &v,
+                "evoker",
+                [-6.5, 64.0, 6.5],
+                &format!("{{NoAI:1b,PersistenceRequired:1b,UUID:{OWNER_UUID}}}"),
+            )
+            .await,
+        )
     } else {
         None
     };
-    let own = if owned { format!(",Owner:{OWNER_UUID}") } else { String::new() };
+    let own = if owned {
+        format!(",Owner:{OWNER_UUID}")
+    } else {
+        String::new()
+    };
     let f = summon_configured(b, &v, "evoker_fangs", A_POS, &format!("{{Warmup:0{own}}}")).await;
     first_hit(b, &v, m, 20, "fangs damage").await;
     b.tick(2).await;
     let ev = v.events_since(m);
-    let spike = entity_events_at(&ev, f).iter().find(|e| e.1 == 4).map(|e| e.0).unwrap_or_else(|| panic!("no EntityEvent 4 for the fangs:\n{}", quiet(&ev)));
+    let spike = entity_events_at(&ev, f)
+        .iter()
+        .find(|e| e.1 == 4)
+        .map(|e| e.0)
+        .unwrap_or_else(|| panic!("no EntityEvent 4 for the fangs:\n{}", quiet(&ev)));
     let h = hits(&ev, me);
-    assert_eq!(h[0].0 - spike, 7, "ticks from the fangs' EntityEvent 4 to the damage:\n{}", quiet(&ev));
+    assert_eq!(
+        h[0].0 - spike,
+        7,
+        "ticks from the fangs' EntityEvent 4 to the damage:\n{}",
+        quiet(&ev)
+    );
     let (want, health) = match owner {
-        Some(o) => ((dmg_type(&v, "indirect_magic"), o, f), health_after(20.0, scaled(6.0, diff))),
+        Some(o) => (
+            (dmg_type(&v, "indirect_magic"), o, f),
+            health_after(20.0, scaled(6.0, diff)),
+        ),
         None => ((dmg_type(&v, "magic"), -1, -1), 14.0),
     };
-    assert_eq!(h.iter().map(|x| (x.1, x.2, x.3)).collect::<Vec<_>>(), vec![want], "fangs DamageEvent (type, cause, direct):\n{}", quiet(&ev));
-    assert_health(&v, health, &format!("fangs (owned {owned}) on {}", diff.name()));
+    assert_eq!(
+        h.iter().map(|x| (x.1, x.2, x.3)).collect::<Vec<_>>(),
+        vec![want],
+        "fangs DamageEvent (type, cause, direct):\n{}",
+        quiet(&ev)
+    );
+    assert_health(
+        &v,
+        health,
+        &format!("fangs (owned {owned}) on {}", diff.name()),
+    );
     v.assert_healthy();
 }
 
@@ -269,9 +426,25 @@ async fn guardian_spikes(b: &Backend, diff: Diff) {
     b.quiet().await;
     b.tick(3).await;
     let ev = v.events_since(m);
-    assert_eq!(hits(&ev, me).iter().map(|x| (x.1, x.2, x.3)).collect::<Vec<_>>(), vec![(dmg_type(&v, "thorns"), g, g)], "guardian spikes on the attacker:\n{}", quiet(&ev));
-    assert_health(&v, health_after(20.0, scaled(2.0, diff)), &format!("guardian spikes on {}", diff.name()));
-    assert!(tracked_health(&v, g).is_some_and(|x| x < 30.0), "PRECONDITION: the punch hurt the guardian ({:?})", tracked_health(&v, g));
+    assert_eq!(
+        hits(&ev, me)
+            .iter()
+            .map(|x| (x.1, x.2, x.3))
+            .collect::<Vec<_>>(),
+        vec![(dmg_type(&v, "thorns"), g, g)],
+        "guardian spikes on the attacker:\n{}",
+        quiet(&ev)
+    );
+    assert_health(
+        &v,
+        health_after(20.0, scaled(2.0, diff)),
+        &format!("guardian spikes on {}", diff.name()),
+    );
+    assert!(
+        tracked_health(&v, g).is_some_and(|x| x < 30.0),
+        "PRECONDITION: the punch hurt the guardian ({:?})",
+        tracked_health(&v, g)
+    );
     v.assert_healthy();
 }
 
@@ -322,10 +495,28 @@ async fn beam(b: &Backend, diff: Diff, kind: &str, duration: u64, melee: f32) {
     b.tick(2).await;
     let ev = v.events_since(m);
     let h = hits(&ev, me);
-    let start = entity_events_at(&ev, g).iter().filter(|e| e.1 == 21 && e.0 <= h[0].0).map(|e| e.0).last();
-    assert_eq!(start.map(|s| h[0].0 - s), Some(duration), "{kind}: ticks from EntityEvent 21 to the beam damage:\n{}", quiet(&ev));
-    assert_eq!(h.iter().map(|x| (x.1, x.2, x.3)).collect::<Vec<_>>(), vec![(dmg_type(&v, "indirect_magic"), g, g)], "{kind} beam DamageEvents:\n{}", quiet(&ev));
-    assert_health(&v, health_after(20.0, scaled(melee, diff)), &format!("{kind} beam on {}", diff.name()));
+    let start = entity_events_at(&ev, g)
+        .iter()
+        .filter(|e| e.1 == 21 && e.0 <= h[0].0)
+        .map(|e| e.0)
+        .last();
+    assert_eq!(
+        start.map(|s| h[0].0 - s),
+        Some(duration),
+        "{kind}: ticks from EntityEvent 21 to the beam damage:\n{}",
+        quiet(&ev)
+    );
+    assert_eq!(
+        h.iter().map(|x| (x.1, x.2, x.3)).collect::<Vec<_>>(),
+        vec![(dmg_type(&v, "indirect_magic"), g, g)],
+        "{kind} beam DamageEvents:\n{}",
+        quiet(&ev)
+    );
+    assert_health(
+        &v,
+        health_after(20.0, scaled(melee, diff)),
+        &format!("{kind} beam on {}", diff.name()),
+    );
     v.assert_healthy();
 }
 
@@ -357,12 +548,32 @@ async fn wither_skull_on_player(b: &Backend, diff: Diff, owned: bool) {
     let me = v.entity();
     let m = v.mark();
     let owner = if owned {
-        Some(summon_configured(b, &v, "zombie", [-6.5, 64.0, 6.5], &format!("{{NoAI:1b,PersistenceRequired:1b,UUID:{OWNER_UUID}}}")).await)
+        Some(
+            summon_configured(
+                b,
+                &v,
+                "zombie",
+                [-6.5, 64.0, 6.5],
+                &format!("{{NoAI:1b,PersistenceRequired:1b,UUID:{OWNER_UUID}}}"),
+            )
+            .await,
+        )
     } else {
         None
     };
-    let own = if owned { format!(",Owner:{OWNER_UUID}") } else { String::new() };
-    let sk = summon_configured(b, &v, "wither_skull", [3.5, 64.6, 0.5], &format!("{{Motion:[-1.0d,0.0d,0.0d],acceleration_power:0.0d{own}}}")).await;
+    let own = if owned {
+        format!(",Owner:{OWNER_UUID}")
+    } else {
+        String::new()
+    };
+    let sk = summon_configured(
+        b,
+        &v,
+        "wither_skull",
+        [3.5, 64.6, 0.5],
+        &format!("{{Motion:[-1.0d,0.0d,0.0d],acceleration_power:0.0d{own}}}"),
+    )
+    .await;
     first_hit(b, &v, m, 20, "wither skull hit").await;
     b.tick(5).await;
     let ev = v.events_since(m);
@@ -374,11 +585,34 @@ async fn wither_skull_on_player(b: &Backend, diff: Diff, owned: bool) {
     // stock (players are not frozen) and may already appear; they are not
     // part of this assertion.
     let wither_t = dmg_type(&v, "wither");
-    let skull: Vec<_> = hits(&ev, me).iter().filter(|x| x.1 != wither_t).map(|x| (x.1, x.2, x.3)).collect();
-    assert_eq!(skull, vec![want], "wither skull DamageEvents (owned {owned}) on {}:\n{}", diff.name(), quiet(&ev));
-    assert_eq!(hits(&ev, me).first().map(|x| (x.1, x.2, x.3)), Some(want), "the skull's DamageEvent comes first:\n{}", quiet(&ev));
-    let h = health_sequence(&ev).first().copied().expect("SetHealth after the skull hit");
-    assert!(h <= health_after(20.0, d) && h > 0.0, "health {h} after the skull (+ its explosion) on {}: vanilla at most {}", diff.name(), health_after(20.0, d));
+    let skull: Vec<_> = hits(&ev, me)
+        .iter()
+        .filter(|x| x.1 != wither_t)
+        .map(|x| (x.1, x.2, x.3))
+        .collect();
+    assert_eq!(
+        skull,
+        vec![want],
+        "wither skull DamageEvents (owned {owned}) on {}:\n{}",
+        diff.name(),
+        quiet(&ev)
+    );
+    assert_eq!(
+        hits(&ev, me).first().map(|x| (x.1, x.2, x.3)),
+        Some(want),
+        "the skull's DamageEvent comes first:\n{}",
+        quiet(&ev)
+    );
+    let h = health_sequence(&ev)
+        .first()
+        .copied()
+        .expect("SetHealth after the skull hit");
+    assert!(
+        h <= health_after(20.0, d) && h > 0.0,
+        "health {h} after the skull (+ its explosion) on {}: vanilla at most {}",
+        diff.name(),
+        health_after(20.0, d)
+    );
     let up = effect_updates(&ev, me, "wither");
     let want_up = match diff {
         Diff::Easy => None,
@@ -386,7 +620,13 @@ async fn wither_skull_on_player(b: &Backend, diff: Diff, owned: bool) {
         Diff::Hard => Some((1, 800)),
         Diff::Peaceful => unreachable!(),
     };
-    assert_eq!(up.first().map(|x| (x.1, x.2)), want_up, "wither effect (amp, duration) from the skull on {}:\n{}", diff.name(), quiet(&ev));
+    assert_eq!(
+        up.first().map(|x| (x.1, x.2)),
+        want_up,
+        "wither effect (amp, duration) from the skull on {}:\n{}",
+        diff.name(),
+        quiet(&ev)
+    );
     v.assert_healthy();
 }
 
@@ -420,19 +660,50 @@ async fn iron_golem(b: &Backend) {
     let t = first_hit(b, &v, m, 200, "golem retaliation").await;
     b.tick(3).await;
     let ev = v.events_since(m);
-    assert_eq!(hits(&ev, me).iter().map(|x| (x.1, x.2, x.3)).take(1).collect::<Vec<_>>(), vec![(dmg_type(&v, "mob_attack"), g, g)], "golem DamageEvent:\n{}", quiet(&ev));
-    assert!(entity_events_at(&ev, g).contains(&(t, 4)), "golem EntityEvent 4 in the hit tick {t}: {:?}", entity_events_at(&ev, g));
-    let hp = health_sequence(&ev).first().copied().expect("SetHealth after the golem hit");
-    let lattice: Vec<f32> = (0..15).map(|k| health_after(20.0, scaled(15.0f32 / 2.0 + k as f32, Diff::Easy))).collect();
-    assert!(lattice.contains(&hp), "golem hit left {hp}; vanilla EASY outcomes {lattice:?}");
-    let mo = motions_at(&ev, me).into_iter().find(|x| x.0 >= t).map(|x| x.1).unwrap_or_else(|| panic!("no SetEntityMotion after the golem hit:\n{}", quiet(&ev)));
+    assert_eq!(
+        hits(&ev, me)
+            .iter()
+            .map(|x| (x.1, x.2, x.3))
+            .take(1)
+            .collect::<Vec<_>>(),
+        vec![(dmg_type(&v, "mob_attack"), g, g)],
+        "golem DamageEvent:\n{}",
+        quiet(&ev)
+    );
+    assert!(
+        entity_events_at(&ev, g).contains(&(t, 4)),
+        "golem EntityEvent 4 in the hit tick {t}: {:?}",
+        entity_events_at(&ev, g)
+    );
+    let hp = health_sequence(&ev)
+        .first()
+        .copied()
+        .expect("SetHealth after the golem hit");
+    let lattice: Vec<f32> = (0..15)
+        .map(|k| health_after(20.0, scaled(15.0f32 / 2.0 + k as f32, Diff::Easy)))
+        .collect();
+    assert!(
+        lattice.contains(&hp),
+        "golem hit left {hp}; vanilla EASY outcomes {lattice:?}"
+    );
+    let mo = motions_at(&ev, me)
+        .into_iter()
+        .find(|x| x.0 >= t)
+        .map(|x| x.1)
+        .unwrap_or_else(|| panic!("no SetEntityMotion after the golem hit:\n{}", quiet(&ev)));
     let full = mob_hit_motion(0.0, 0.0, 0.4000000059604645);
     let want_y = lp_vec3_roundtrip(full)[1];
     let want_h = full[0].abs();
     let q = 2.0 / 32766.0;
-    assert!((mo[1] - want_y).abs() <= q, "golem knock-up: vanilla y {want_y}, got {mo:?}");
+    assert!(
+        (mo[1] - want_y).abs() <= q,
+        "golem knock-up: vanilla y {want_y}, got {mo:?}"
+    );
     let got_h = (mo[0] * mo[0] + mo[2] * mo[2]).sqrt();
-    assert!((got_h - want_h).abs() <= 2.0 * q, "golem horizontal knockback length: vanilla {want_h}, got {got_h} ({mo:?})");
+    assert!(
+        (got_h - want_h).abs() <= 2.0 * q,
+        "golem horizontal knockback length: vanilla {want_h}, got {got_h} ({mo:?})"
+    );
     v.assert_healthy();
 }
 
@@ -454,8 +725,12 @@ async fn iron_golem(b: &Backend) {
 async fn wolf_defends_owner(b: &Backend) {
     let owner = arena(b, Diff::Easy, &[]).await;
     let s = b.join("Striker").await;
-    b.move_player(&s, "Striker", [2.5, 64.0, 0.5], Some((YAW_NEG_X, 0.0))).await;
-    s.send_all(vec![out::move_pos_rot([2.5, 64.0, 0.5], YAW_NEG_X, 0.0, true), out::client_tick_end()]);
+    b.move_player(&s, "Striker", [2.5, 64.0, 0.5], Some((YAW_NEG_X, 0.0)))
+        .await;
+    s.send_all(vec![
+        out::move_pos_rot([2.5, 64.0, 0.5], YAW_NEG_X, 0.0, true),
+        out::client_tick_end(),
+    ]);
     b.quiet().await;
     if let Backend::SmolMc(sv) = b {
         sv.fixture_vitals(&s, 20.0, 17, 0.0, 0.0).await;
@@ -463,18 +738,48 @@ async fn wolf_defends_owner(b: &Backend) {
     b.tick_bulk(2).await;
     assert_health(&s, 20.0, "PRECONDITION: striker at full health");
     let ms = s.mark();
-    let w = summon_configured(b, &owner, "wolf", [-1.5, 64.0, 0.5], &format!("{{PersistenceRequired:1b,Owner:{}}}", uuid_nbt(owner.uuid()))).await;
+    let w = summon_configured(
+        b,
+        &owner,
+        "wolf",
+        [-1.5, 64.0, 0.5],
+        &format!(
+            "{{PersistenceRequired:1b,Owner:{}}}",
+            uuid_nbt(owner.uuid())
+        ),
+    )
+    .await;
     b.tick(40).await;
-    assert!(hits(&s.events_since(ms), s.entity()).is_empty(), "wolf attacked the striker unprovoked:\n{}", quiet(&s.events_since(ms)));
+    assert!(
+        hits(&s.events_since(ms), s.entity()).is_empty(),
+        "wolf attacked the striker unprovoked:\n{}",
+        quiet(&s.events_since(ms))
+    );
     let m = s.mark();
     s.send_all(vec![out::attack(owner.entity()), out::client_tick_end()]);
     b.quiet().await;
     let se = s.entity();
-    b.until(&s, 300, "wolf bites the striker", move |st| !hits(&st.events[m..], se).is_empty()).await;
+    b.until(&s, 300, "wolf bites the striker", move |st| {
+        !hits(&st.events[m..], se).is_empty()
+    })
+    .await;
     b.tick(2).await;
     let ev = s.events_since(m);
-    assert_eq!(hits(&ev, se).iter().map(|x| (x.1, x.2, x.3)).take(1).collect::<Vec<_>>(), vec![(dmg_type(&s, "mob_attack"), w, w)], "wolf DamageEvent on the striker:\n{}", quiet(&ev));
-    assert_eq!(health_sequence(&ev).first().copied(), Some(health_after(20.0, scaled(4.0, Diff::Easy))), "wolf bite on EASY");
+    assert_eq!(
+        hits(&ev, se)
+            .iter()
+            .map(|x| (x.1, x.2, x.3))
+            .take(1)
+            .collect::<Vec<_>>(),
+        vec![(dmg_type(&s, "mob_attack"), w, w)],
+        "wolf DamageEvent on the striker:\n{}",
+        quiet(&ev)
+    );
+    assert_eq!(
+        health_sequence(&ev).first().copied(),
+        Some(health_after(20.0, scaled(4.0, Diff::Easy))),
+        "wolf bite on EASY"
+    );
     s.assert_healthy();
     owner.assert_healthy();
 }
@@ -512,18 +817,52 @@ async fn wither_rose(b: &Backend, owner_kind: &str, griefing: bool, rose: bool, 
         console(b, "gamerule mob_griefing false", "mob_griefing").await;
     }
     let m = v.mark();
-    let o = summon_configured(b, &v, owner_kind, [-8.5, 64.0, 8.5], &format!("{{NoAI:1b,PersistenceRequired:1b,UUID:{OWNER_UUID}}}")).await;
-    let c = summon_configured(b, &v, "chicken", [5.5, 64.0, 4.5], "{NoAI:1b,PersistenceRequired:1b,Health:1.0f}").await;
+    let o = summon_configured(
+        b,
+        &v,
+        owner_kind,
+        [-8.5, 64.0, 8.5],
+        &format!("{{NoAI:1b,PersistenceRequired:1b,UUID:{OWNER_UUID}}}"),
+    )
+    .await;
+    let c = summon_configured(
+        b,
+        &v,
+        "chicken",
+        [5.5, 64.0, 4.5],
+        "{NoAI:1b,PersistenceRequired:1b,Health:1.0f}",
+    )
+    .await;
     let direct = if via_skull {
-        summon_configured(b, &v, "wither_skull", [3.5, 64.2, 4.5], &format!("{{Motion:[1.0d,0.0d,0.0d],acceleration_power:0.0d,Owner:{OWNER_UUID}}}")).await
+        summon_configured(
+            b,
+            &v,
+            "wither_skull",
+            [3.5, 64.2, 4.5],
+            &format!("{{Motion:[1.0d,0.0d,0.0d],acceleration_power:0.0d,Owner:{OWNER_UUID}}}"),
+        )
+        .await
     } else {
         console(b, &format!("damage @e[type=minecraft:chicken,limit=1] 5 minecraft:wither_skull by @e[type=minecraft:{owner_kind},limit=1]"), "Applied").await;
         o
     };
-    b.until(&v, 20, "chicken killed", move |st| entity_events_at(&st.events[m..], c).iter().any(|e| e.1 == 3)).await;
+    b.until(&v, 20, "chicken killed", move |st| {
+        entity_events_at(&st.events[m..], c)
+            .iter()
+            .any(|e| e.1 == 3)
+    })
+    .await;
     b.tick(3).await;
     let ev = v.events_since(m);
-    assert_eq!(hits(&ev, c).iter().map(|x| (x.1, x.2, x.3)).collect::<Vec<_>>(), vec![(dmg_type(&v, "wither_skull"), o, direct)], "wither_skull DamageEvent on the chicken:\n{}", quiet(&ev));
+    assert_eq!(
+        hits(&ev, c)
+            .iter()
+            .map(|x| (x.1, x.2, x.3))
+            .collect::<Vec<_>>(),
+        vec![(dmg_type(&v, "wither_skull"), o, direct)],
+        "wither_skull DamageEvent on the chicken:\n{}",
+        quiet(&ev)
+    );
     let rose_state = vanilla::state("wither_rose", &[]);
     let planted = ev.iter().filter(|e| matches!(e.pkt, Cb::BlockUpdate { pos, state } if pos == [5, 64, 4] && state == rose_state)).count().min(1);
     // Distinct item entities carrying a wither_rose stack (the item data is
@@ -531,7 +870,13 @@ async fn wither_rose(b: &Backend, owner_kind: &str, griefing: bool, rose: bool, 
     let mut rose_items: Vec<i32> = ev
         .iter()
         .filter_map(|e| match &e.pkt {
-            Cb::EntityData { id, values } if values.iter().any(|(k, v)| *k == 8 && matches!(v, MetaValue::Stack(s) if s.name() == "wither_rose")) => Some(*id),
+            Cb::EntityData { id, values }
+                if values.iter().any(|(k, v)| {
+                    *k == 8 && matches!(v, MetaValue::Stack(s) if s.name() == "wither_rose")
+                }) =>
+            {
+                Some(*id)
+            }
             _ => None,
         })
         .collect();
@@ -543,7 +888,12 @@ async fn wither_rose(b: &Backend, owner_kind: &str, griefing: bool, rose: bool, 
         (true, true) => (1, 0),
         (true, false) => (0, 1),
     };
-    assert_eq!((planted, dropped), want, "(planted rose block, rose item entities) for owner {owner_kind}, griefing {griefing}:\n{}", quiet(&ev));
+    assert_eq!(
+        (planted, dropped),
+        want,
+        "(planted rose block, rose item entities) for owner {owner_kind}, griefing {griefing}:\n{}",
+        quiet(&ev)
+    );
     v.assert_healthy();
 }
 

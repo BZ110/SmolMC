@@ -41,7 +41,11 @@ fn scores(events: &[Event]) -> BTreeMap<(String, String), i32> {
     events
         .iter()
         .filter_map(|e| match &e.pkt {
-            Cb::SetScore { owner, objective, score } => Some(((owner.clone(), objective.clone()), *score)),
+            Cb::SetScore {
+                owner,
+                objective,
+                score,
+            } => Some(((owner.clone(), objective.clone()), *score)),
             _ => None,
         })
         .collect()
@@ -51,11 +55,16 @@ async fn stats(b: &Backend, client: &Client) -> BTreeMap<(i32, i32), i32> {
     let mark = client.mark();
     client.send(out::client_command(1));
     b.until(client, 5, "AwardStats after RequestStats", |state| {
-        state.events[mark..].iter().any(|event| event.id == vanilla::play_cb::AWARD_STATS)
+        state.events[mark..]
+            .iter()
+            .any(|event| event.id == vanilla::play_cb::AWARD_STATS)
     })
     .await;
     let events = client.events_since(mark);
-    let packet = events.iter().find(|event| event.id == vanilla::play_cb::AWARD_STATS).expect("AwardStats");
+    let packet = events
+        .iter()
+        .find(|event| event.id == vanilla::play_cb::AWARD_STATS)
+        .expect("AwardStats");
     let mut r = Rd::new(&packet.raw);
     let count = r.varint().unwrap();
     let mut values = BTreeMap::new();
@@ -70,14 +79,48 @@ async fn stats(b: &Backend, client: &Client) -> BTreeMap<(i32, i32), i32> {
 async fn setup_scoreboard(b: &Backend, a: &Client, teams: Teams) {
     create_teams(b, a).await;
     if teams != Teams::Uncolored {
-        op_command(b, a, "team modify Red color red", "Updated the color", "commands.team.option.color.success[").await;
-        op_command(b, a, "team modify Blue color blue", "Updated the color", "commands.team.option.color.success[").await;
+        op_command(
+            b,
+            a,
+            "team modify Red color red",
+            "Updated the color",
+            "commands.team.option.color.success[",
+        )
+        .await;
+        op_command(
+            b,
+            a,
+            "team modify Blue color blue",
+            "Updated the color",
+            "commands.team.option.color.success[",
+        )
+        .await;
     }
     join_team(b, a, "PvpAttacker", "Red").await;
-    join_team(b, a, "PvpDefender", if teams == Teams::Same { "Red" } else { "Blue" }).await;
+    join_team(
+        b,
+        a,
+        "PvpDefender",
+        if teams == Teams::Same { "Red" } else { "Blue" },
+    )
+    .await;
     for (name, criterion, slot) in OBJECTIVES {
-        op_command(b, a, &format!("scoreboard objectives add {name} {criterion}"), "Created new objective", "commands.scoreboard.objectives.add.success[").await;
-        op_command(b, a, &format!("scoreboard objectives setdisplay {slot} {name}"), "Set display slot", "commands.scoreboard.objectives.display.set[").await;
+        op_command(
+            b,
+            a,
+            &format!("scoreboard objectives add {name} {criterion}"),
+            "Created new objective",
+            "commands.scoreboard.objectives.add.success[",
+        )
+        .await;
+        op_command(
+            b,
+            a,
+            &format!("scoreboard objectives setdisplay {slot} {name}"),
+            "Set display slot",
+            "commands.scoreboard.objectives.display.set[",
+        )
+        .await;
     }
     b.tick_bulk(2).await;
 }
@@ -87,7 +130,8 @@ async fn setup_scoreboard(b: &Backend, a: &Client, teams: Teams) {
 async fn kill(b: &Backend, a: &Client, d: &Client) -> (Vec<Event>, Vec<Event>) {
     match b {
         Backend::Stock(s) => {
-            s.run("damage PvpDefender 15 minecraft:generic", "Applied").await;
+            s.run("damage PvpDefender 15 minecraft:generic", "Applied")
+                .await;
         }
         Backend::SmolMc(s) => s.fixture_vitals(d, 5.0, 17, 0.0, 0.0).await,
     }
@@ -99,13 +143,25 @@ async fn kill(b: &Backend, a: &Client, d: &Client) -> (Vec<Event>, Vec<Event>) {
 }
 
 fn expected_scores(teams: Teams) -> BTreeMap<(String, String), i32> {
-    let mut want = vec![("PvpAttacker", "PlayerKills"), ("PvpAttacker", "Total"), ("PvpDefender", "Deaths")];
+    let mut want = vec![
+        ("PvpAttacker", "PlayerKills"),
+        ("PvpAttacker", "Total"),
+        ("PvpDefender", "Deaths"),
+    ];
     match teams {
-        Teams::Opposed => want.extend([("PvpAttacker", "TeamKillBlue"), ("PvpDefender", "KilledByRed")]),
-        Teams::Same => want.extend([("PvpAttacker", "TeamKillRed"), ("PvpDefender", "KilledByRed")]),
+        Teams::Opposed => want.extend([
+            ("PvpAttacker", "TeamKillBlue"),
+            ("PvpDefender", "KilledByRed"),
+        ]),
+        Teams::Same => want.extend([
+            ("PvpAttacker", "TeamKillRed"),
+            ("PvpDefender", "KilledByRed"),
+        ]),
         Teams::Uncolored => {}
     }
-    want.into_iter().map(|(o, n)| ((o.to_owned(), n.to_owned()), 1)).collect()
+    want.into_iter()
+        .map(|(o, n)| ((o.to_owned(), n.to_owned()), 1))
+        .collect()
 }
 
 /// VANILLA: ServerPlayer.awardKillScore/handleTeamKill/die,
@@ -130,7 +186,12 @@ async fn kill_criteria(b: &Backend, teams: Teams) {
     let (ae, de) = kill(b, &a, &d).await;
     b.tick_bulk(2).await;
     let want = expected_scores(teams);
-    assert_eq!(scores(&ae), want, "killer's scoreboard updates:\n{}", quiet(&ae));
+    assert_eq!(
+        scores(&ae),
+        want,
+        "killer's scoreboard updates:\n{}",
+        quiet(&ae)
+    );
     assert_eq!(scores(&de), want, "victim's scoreboard updates");
     a.assert_healthy();
     d.assert_healthy();
@@ -160,14 +221,31 @@ enum Shot {
 /// repeating an earned announcement.
 /// LIMITS: default show_advancement_messages; parents are not required.
 async fn arrow_advancements(b: &Backend, shot: Shot) {
-    let shield: &[(usize, &str, i32)] = if shot == Shot::Shielded { &[(OFFHAND, "shield", 1)] } else { &[] };
+    let shield: &[(usize, &str, i32)] = if shot == Shot::Shielded {
+        &[(OFFHAND, "shield", 1)]
+    } else {
+        &[]
+    };
     let (a, d) = prepare(b, YAW_NEG_X, &[], shield).await;
-    equip(b, &a, "PvpAttacker", &[(HOTBAR0, "bow", 1), (OFFHAND, "arrow", 4)]).await;
+    equip(
+        b,
+        &a,
+        "PvpAttacker",
+        &[(HOTBAR0, "bow", 1), (OFFHAND, "arrow", 4)],
+    )
+    .await;
     if shot == Shot::Shielded {
-        d.send_all(vec![out::use_item(1, 1, YAW_NEG_X, 0.0), out::client_tick_end()]);
+        d.send_all(vec![
+            out::use_item(1, 1, YAW_NEG_X, 0.0),
+            out::client_tick_end(),
+        ]);
         b.quiet().await;
         b.tick_bulk(6).await;
-        assert_eq!(living_flags_of(&a, d.entity()) & 3, 3, "PRECONDITION shield raised");
+        assert_eq!(
+            living_flags_of(&a, d.entity()) & 3,
+            3,
+            "PRECONDITION shield raised"
+        );
     }
     let task = "chat.type.advancement.task";
     let take_aim = "chat.type.advancement.task[PvpAttacker,chat.square_brackets[advancements.adventure.shoot_arrow.title]]";
@@ -175,10 +253,16 @@ async fn arrow_advancements(b: &Backend, shot: Shot) {
     for (round, sequence) in [(0, 2), (1, 4)] {
         let am = a.mark();
         let dm = d.mark();
-        a.send_all(vec![out::use_item(0, sequence, YAW_POS_X, 0.0), out::client_tick_end()]);
+        a.send_all(vec![
+            out::use_item(0, sequence, YAW_POS_X, 0.0),
+            out::client_tick_end(),
+        ]);
         b.quiet().await;
         b.tick_bulk(30).await;
-        a.send_all(vec![out::player_action(out::RELEASE_USE_ITEM, [0; 3], 0, sequence + 1), out::client_tick_end()]);
+        a.send_all(vec![
+            out::player_action(out::RELEASE_USE_ITEM, [0; 3], 0, sequence + 1),
+            out::client_tick_end(),
+        ]);
         b.quiet().await;
         b.tick_bulk(12).await;
         let mut want = vec![];
@@ -235,10 +319,22 @@ async fn persistence(b: &Backend) {
     let d = b.join("PvpDefender").await;
     b.tick_bulk(4).await;
     let want = expected_scores(Teams::Opposed);
-    assert_eq!(scores(&a.events_since(0)), want, "scores resent to the rejoined killer");
-    assert_eq!(scores(&d.events_since(0)), want, "scores resent to the rejoined victim");
+    assert_eq!(
+        scores(&a.events_since(0)),
+        want,
+        "scores resent to the rejoined killer"
+    );
+    assert_eq!(
+        scores(&d.events_since(0)),
+        want,
+        "scores resent to the rejoined victim"
+    );
     let killer = stats(b, &a).await;
-    assert_eq!(killer.get(&PLAYER_KILLS), Some(&1), "killer's player kills: {killer:?}");
+    assert_eq!(
+        killer.get(&PLAYER_KILLS),
+        Some(&1),
+        "killer's player kills: {killer:?}"
+    );
     let victim = stats(b, &d).await;
     assert_eq!(victim.get(&DEATHS), Some(&1), "victim's deaths: {victim:?}");
     a.assert_healthy();

@@ -61,7 +61,12 @@ fn login(ev: &[Event]) -> Cb {
 #[tokio::test(start_paused = true)]
 async fn join_first_play_packet_is_login() {
     let (_s, a, ev) = join_sequence().await;
-    assert_eq!(ev.first().map(|e| e.id), Some(cb::LOGIN), "first Play packet must be Login; got:\n{}", fmt_events(&ev[..ev.len().min(5)]));
+    assert_eq!(
+        ev.first().map(|e| e.id),
+        Some(cb::LOGIN),
+        "first Play packet must be Login; got:\n{}",
+        fmt_events(&ev[..ev.len().min(5)])
+    );
     a.assert_healthy();
 }
 
@@ -70,7 +75,9 @@ async fn join_first_play_packet_is_login() {
 #[tokio::test(start_paused = true)]
 async fn join_login_is_not_hardcore() {
     let (_s, _a, ev) = join_sequence().await;
-    let Cb::Login { hardcore, .. } = login(&ev) else { unreachable!() };
+    let Cb::Login { hardcore, .. } = login(&ev) else {
+        unreachable!()
+    };
     assert!(!hardcore);
 }
 
@@ -81,9 +88,18 @@ async fn join_login_is_not_hardcore() {
 #[tokio::test(start_paused = true)]
 async fn join_login_lists_the_three_vanilla_dimensions() {
     let (_s, _a, ev) = join_sequence().await;
-    let Cb::Login { mut dimensions, .. } = login(&ev) else { unreachable!() };
+    let Cb::Login { mut dimensions, .. } = login(&ev) else {
+        unreachable!()
+    };
     dimensions.sort();
-    assert_eq!(dimensions, ["minecraft:overworld", "minecraft:the_end", "minecraft:the_nether"]);
+    assert_eq!(
+        dimensions,
+        [
+            "minecraft:overworld",
+            "minecraft:the_end",
+            "minecraft:the_nether"
+        ]
+    );
 }
 
 /// VANILLA: new players spawn in the overworld (`PlayerList.placeNewPlayer`
@@ -92,7 +108,9 @@ async fn join_login_lists_the_three_vanilla_dimensions() {
 #[tokio::test(start_paused = true)]
 async fn join_login_dimension_is_overworld() {
     let (_s, _a, ev) = join_sequence().await;
-    let Cb::Login { dimension, .. } = login(&ev) else { unreachable!() };
+    let Cb::Login { dimension, .. } = login(&ev) else {
+        unreachable!()
+    };
     assert_eq!(dimension, "minecraft:overworld");
 }
 
@@ -104,9 +122,18 @@ async fn join_login_dimension_is_overworld() {
 #[tokio::test(start_paused = true)]
 async fn join_login_dimension_type_refers_to_synced_overworld() {
     let (_s, a, ev) = join_sequence().await;
-    let Cb::Login { dim_type, .. } = login(&ev) else { unreachable!() };
-    let expected = a.st().registry_index("minecraft:dimension_type", "minecraft:overworld");
-    assert_eq!(Some(dim_type), expected, "dimension_type registry received: {:?}", a.st().registries.get("minecraft:dimension_type"));
+    let Cb::Login { dim_type, .. } = login(&ev) else {
+        unreachable!()
+    };
+    let expected = a
+        .st()
+        .registry_index("minecraft:dimension_type", "minecraft:overworld");
+    assert_eq!(
+        Some(dim_type),
+        expected,
+        "dimension_type registry received: {:?}",
+        a.st().registries.get("minecraft:dimension_type")
+    );
 }
 
 /// VANILLA: a first-time player has no previous game mode:
@@ -116,7 +143,14 @@ async fn join_login_dimension_type_refers_to_synced_overworld() {
 #[tokio::test(start_paused = true)]
 async fn join_login_game_mode_survival_without_previous_mode() {
     let (_s, _a, ev) = join_sequence().await;
-    let Cb::Login { game_mode, prev_game_mode, .. } = login(&ev) else { unreachable!() };
+    let Cb::Login {
+        game_mode,
+        prev_game_mode,
+        ..
+    } = login(&ev)
+    else {
+        unreachable!()
+    };
     assert_eq!((game_mode, prev_game_mode), (0, -1));
 }
 
@@ -125,8 +159,19 @@ async fn join_login_game_mode_survival_without_previous_mode() {
 #[tokio::test(start_paused = true)]
 async fn join_login_game_rule_flags_match_vanilla_defaults() {
     let (_s, _a, ev) = join_sequence().await;
-    let Cb::Login { reduced_debug, death_screen, limited_crafting, .. } = login(&ev) else { unreachable!() };
-    assert_eq!((reduced_debug, death_screen, limited_crafting), (false, true, false));
+    let Cb::Login {
+        reduced_debug,
+        death_screen,
+        limited_crafting,
+        ..
+    } = login(&ev)
+    else {
+        unreachable!()
+    };
+    assert_eq!(
+        (reduced_debug, death_screen, limited_crafting),
+        (false, true, false)
+    );
 }
 
 /// VANILLA: `createCommonSpawnInfo`: isDebug = `level.isDebug()` (false),
@@ -135,7 +180,15 @@ async fn join_login_game_rule_flags_match_vanilla_defaults() {
 #[tokio::test(start_paused = true)]
 async fn join_login_debug_death_location_and_portal_cooldown() {
     let (_s, _a, ev) = join_sequence().await;
-    let Cb::Login { debug, death_loc, portal_cooldown, .. } = login(&ev) else { unreachable!() };
+    let Cb::Login {
+        debug,
+        death_loc,
+        portal_cooldown,
+        ..
+    } = login(&ev)
+    else {
+        unreachable!()
+    };
     assert_eq!((debug, death_loc, portal_cooldown), (false, false, 0));
 }
 
@@ -174,9 +227,20 @@ async fn join_self_packets_use_login_entity_id() {
 #[tokio::test(start_paused = true)]
 async fn join_second_packet_is_change_difficulty_easy_unlocked() {
     let (_s, _a, ev) = join_sequence().await;
-    let second = ev.get(1).unwrap_or_else(|| panic!("join sequence too short:\n{}", fmt_events(&ev)));
-    assert_eq!(second.id, cb::CHANGE_DIFFICULTY, "second packet; sequence:\n{}", fmt_events(&ev[..ev.len().min(8)]));
-    assert_eq!(second.raw, vec![1, 0], "Difficulty VarInt EASY=1, locked=false");
+    let second = ev
+        .get(1)
+        .unwrap_or_else(|| panic!("join sequence too short:\n{}", fmt_events(&ev)));
+    assert_eq!(
+        second.id,
+        cb::CHANGE_DIFFICULTY,
+        "second packet; sequence:\n{}",
+        fmt_events(&ev[..ev.len().min(8)])
+    );
+    assert_eq!(
+        second.raw,
+        vec![1, 0],
+        "Difficulty VarInt EASY=1, locked=false"
+    );
 }
 
 /// VANILLA: `new ClientboundPlayerAbilitiesPacket(player.getAbilities())` for
@@ -185,7 +249,17 @@ async fn join_second_packet_is_change_difficulty_easy_unlocked() {
 #[tokio::test(start_paused = true)]
 async fn join_abilities_are_survival_defaults() {
     let (_s, _a, ev) = join_sequence().await;
-    let ab: Vec<_> = ev.iter().filter_map(|e| match e.pkt { Cb::PlayerAbilities { flags, fly_speed, walk_speed } => Some((flags, fly_speed, walk_speed)), _ => None }).collect();
+    let ab: Vec<_> = ev
+        .iter()
+        .filter_map(|e| match e.pkt {
+            Cb::PlayerAbilities {
+                flags,
+                fly_speed,
+                walk_speed,
+            } => Some((flags, fly_speed, walk_speed)),
+            _ => None,
+        })
+        .collect();
     assert_eq!(ab.first().copied(), Some((0, 0.05, 0.1)));
 }
 
@@ -194,8 +268,18 @@ async fn join_abilities_are_survival_defaults() {
 #[tokio::test(start_paused = true)]
 async fn join_sends_held_slot_zero() {
     let (_s, _a, ev) = join_sequence().await;
-    let held: Vec<_> = ev.iter().filter_map(|e| match e.pkt { Cb::HeldSlot { slot } => Some(slot), _ => None }).collect();
-    assert_eq!(held, [0], "exactly one SetHeldSlot(0) during placeNewPlayer");
+    let held: Vec<_> = ev
+        .iter()
+        .filter_map(|e| match e.pkt {
+            Cb::HeldSlot { slot } => Some(slot),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        held,
+        [0],
+        "exactly one SetHeldSlot(0) during placeNewPlayer"
+    );
 }
 
 /// VANILLA: `sendPlayerPermissionLevel` sends ClientboundEntityEventPacket
@@ -205,8 +289,18 @@ async fn join_sends_held_slot_zero() {
 async fn join_sends_permission_level_entity_event() {
     let (_s, a, ev) = join_sequence().await;
     let me = a.entity();
-    let perm: Vec<_> = ev.iter().filter_map(|e| match e.pkt { Cb::EntityEvent { id, event } if id == me && (24..=28).contains(&event) => Some(event), _ => None }).collect();
-    assert_eq!(perm, [24], "one permission-level event 24 for a non-op player");
+    let perm: Vec<_> = ev
+        .iter()
+        .filter_map(|e| match e.pkt {
+            Cb::EntityEvent { id, event } if id == me && (24..=28).contains(&event) => Some(event),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        perm,
+        [24],
+        "one permission-level event 24 for a non-op player"
+    );
 }
 
 /// VANILLA: `ServerRecipeBook.sendInitialRecipeBook` sends
@@ -219,7 +313,10 @@ async fn join_sends_recipe_book_settings_before_recipe_book_add() {
     let add = v.iter().position(|&i| i == cb::RECIPE_BOOK_ADD);
     assert!(settings.is_some(), "no RecipeBookSettings during join");
     assert!(add.is_some(), "no RecipeBookAdd during join");
-    assert!(settings < add, "RecipeBookSettings must precede RecipeBookAdd");
+    assert!(
+        settings < add,
+        "RecipeBookSettings must precede RecipeBookAdd"
+    );
 }
 
 /// VANILLA: the join announcement is a broadcast system message
@@ -232,8 +329,21 @@ async fn join_sends_recipe_book_settings_before_recipe_book_add() {
 #[tokio::test(start_paused = true)]
 async fn join_joiner_does_not_receive_own_join_message() {
     let (_s, _a, ev) = join_sequence().await;
-    let own: Vec<_> = ev.iter().filter_map(|e| match &e.pkt { Cb::SystemChat { text, .. } if text.translate_key() == Some("multiplayer.player.joined") => Some(text.plain()), _ => None }).collect();
-    assert!(own.is_empty(), "vanilla broadcasts the join message before adding the joiner to the player list: {own:?}");
+    let own: Vec<_> = ev
+        .iter()
+        .filter_map(|e| match &e.pkt {
+            Cb::SystemChat { text, .. }
+                if text.translate_key() == Some("multiplayer.player.joined") =>
+            {
+                Some(text.plain())
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(
+        own.is_empty(),
+        "vanilla broadcasts the join message before adding the joiner to the player list: {own:?}"
+    );
 }
 
 /// VANILLA: an existing player receives `multiplayer.player.joined` with the
@@ -247,10 +357,31 @@ async fn join_existing_player_receives_translatable_join_message() {
     let _b = server.join("Bob").await;
     server.tick(2).await;
     let ev = a.events_since(m);
-    let msgs: Vec<_> = ev.iter().filter_map(|e| match &e.pkt { Cb::SystemChat { text, overlay } => Some((text.translate_key().map(str::to_owned), text.plain(), *overlay)), _ => None }).collect();
-    let joined: Vec<_> = msgs.iter().filter(|m| m.0.as_deref() == Some("multiplayer.player.joined")).collect();
-    assert_eq!(joined.len(), 1, "Alice must see exactly one join message for Bob; system messages: {msgs:?}");
-    assert!(joined[0].1.contains("Bob"), "join message argument must be Bob's display name: {:?}", joined[0]);
+    let msgs: Vec<_> = ev
+        .iter()
+        .filter_map(|e| match &e.pkt {
+            Cb::SystemChat { text, overlay } => Some((
+                text.translate_key().map(str::to_owned),
+                text.plain(),
+                *overlay,
+            )),
+            _ => None,
+        })
+        .collect();
+    let joined: Vec<_> = msgs
+        .iter()
+        .filter(|m| m.0.as_deref() == Some("multiplayer.player.joined"))
+        .collect();
+    assert_eq!(
+        joined.len(),
+        1,
+        "Alice must see exactly one join message for Bob; system messages: {msgs:?}"
+    );
+    assert!(
+        joined[0].1.contains("Bob"),
+        "join message argument must be Bob's display name: {:?}",
+        joined[0]
+    );
     assert!(!joined[0].2, "join message is chat, not overlay");
 }
 
@@ -260,7 +391,18 @@ async fn join_existing_player_receives_translatable_join_message() {
 #[tokio::test(start_paused = true)]
 async fn join_first_teleport_id_one_absolute_zero_velocity() {
     let (_s, _a, ev) = join_sequence().await;
-    let tp: Vec<_> = ev.iter().filter_map(|e| match e.pkt { Cb::PlayerPosition { teleport, vel, relatives, .. } => Some((teleport, vel, relatives)), _ => None }).collect();
+    let tp: Vec<_> = ev
+        .iter()
+        .filter_map(|e| match e.pkt {
+            Cb::PlayerPosition {
+                teleport,
+                vel,
+                relatives,
+                ..
+            } => Some((teleport, vel, relatives)),
+            _ => None,
+        })
+        .collect();
     assert_eq!(tp.first().copied(), Some((1, [0.0; 3], 0)));
 }
 
@@ -277,10 +419,17 @@ async fn join_first_teleport_id_one_absolute_zero_velocity() {
 #[tokio::test(start_paused = true)]
 async fn join_player_info_initializing_action_set_is_complete() {
     let (_s, _a, ev) = join_sequence().await;
-    let infos: Vec<_> = ev.iter().filter(|e| e.id == cb::PLAYER_INFO_UPDATE).collect();
+    let infos: Vec<_> = ev
+        .iter()
+        .filter(|e| e.id == cb::PLAYER_INFO_UPDATE)
+        .collect();
     assert!(!infos.is_empty(), "no PlayerInfoUpdate during join");
     // FriendlyByteBuf.writeEnumSet: FixedBitSet of Action.values().length (8) bits = 1 byte.
-    assert_eq!(infos[0].raw.first().copied(), Some(0xff), "action set of first PlayerInfoUpdate");
+    assert_eq!(
+        infos[0].raw.first().copied(),
+        Some(0xff),
+        "action set of first PlayerInfoUpdate"
+    );
 }
 
 /// VANILLA: `sendLevelInfo` sends ClientboundInitializeBorderPacket. The
@@ -293,10 +442,25 @@ async fn join_player_info_initializing_action_set_is_complete() {
 #[tokio::test(start_paused = true)]
 async fn join_sends_default_world_border() {
     let (_s, _a, ev) = join_sequence().await;
-    let b = ev.iter().find(|e| e.id == cb::INITIALIZE_BORDER).unwrap_or_else(|| panic!("no InitializeBorder during join:\n{}", fmt_events(&ev)));
+    let b = ev
+        .iter()
+        .find(|e| e.id == cb::INITIALIZE_BORDER)
+        .unwrap_or_else(|| panic!("no InitializeBorder during join:\n{}", fmt_events(&ev)));
     let mut r = crate::vanilla_likeness::harness::codec::Rd::new(&b.raw);
-    let v = (r.f64().unwrap(), r.f64().unwrap(), r.f64().unwrap(), r.f64().unwrap(), r.varlong().unwrap(), r.varint().unwrap(), r.varint().unwrap(), r.varint().unwrap());
-    assert_eq!(v, (0.0, 0.0, 5.9999968E7, 5.9999968E7, 0, 29_999_984, 5, 300));
+    let v = (
+        r.f64().unwrap(),
+        r.f64().unwrap(),
+        r.f64().unwrap(),
+        r.f64().unwrap(),
+        r.varlong().unwrap(),
+        r.varint().unwrap(),
+        r.varint().unwrap(),
+        r.varint().unwrap(),
+    );
+    assert_eq!(
+        v,
+        (0.0, 0.0, 5.9999968E7, 5.9999968E7, 0, 29_999_984, 5, 300)
+    );
 }
 
 /// VANILLA: `sendLevelInfo` order: InitializeBorder, SetTime (full clock
@@ -305,9 +469,24 @@ async fn join_sends_default_world_border() {
 #[tokio::test(start_paused = true)]
 async fn join_level_info_packets_in_vanilla_order() {
     let (_s, _a, ev) = join_sequence().await;
-    let wanted = [cb::INITIALIZE_BORDER, cb::SET_TIME, cb::SET_DEFAULT_SPAWN_POSITION, cb::GAME_EVENT, cb::TICKING_STATE, cb::TICKING_STEP];
-    let start = ev.iter().position(|e| e.id == cb::INITIALIZE_BORDER).unwrap_or_else(|| panic!("no InitializeBorder:\n{}", fmt_events(&ev)));
-    let got: Vec<i32> = ev[start..].iter().map(|e| e.id).filter(|i| wanted.contains(i)).take(6).collect();
+    let wanted = [
+        cb::INITIALIZE_BORDER,
+        cb::SET_TIME,
+        cb::SET_DEFAULT_SPAWN_POSITION,
+        cb::GAME_EVENT,
+        cb::TICKING_STATE,
+        cb::TICKING_STEP,
+    ];
+    let start = ev
+        .iter()
+        .position(|e| e.id == cb::INITIALIZE_BORDER)
+        .unwrap_or_else(|| panic!("no InitializeBorder:\n{}", fmt_events(&ev)));
+    let got: Vec<i32> = ev[start..]
+        .iter()
+        .map(|e| e.id)
+        .filter(|i| wanted.contains(i))
+        .take(6)
+        .collect();
     assert_eq!(got, wanted, "sendLevelInfo order");
 }
 
@@ -316,7 +495,10 @@ async fn join_level_info_packets_in_vanilla_order() {
 #[tokio::test(start_paused = true)]
 async fn join_level_chunks_load_start_sent_once() {
     let (_s, _a, ev) = join_sequence().await;
-    let n = ev.iter().filter(|e| matches!(e.pkt, Cb::GameEvent { event: 13, param } if param == 0.0)).count();
+    let n = ev
+        .iter()
+        .filter(|e| matches!(e.pkt, Cb::GameEvent { event: 13, param } if param == 0.0))
+        .count();
     assert_eq!(n, 1);
 }
 
@@ -325,8 +507,14 @@ async fn join_level_chunks_load_start_sent_once() {
 #[tokio::test(start_paused = true)]
 async fn join_sends_ticking_state_twenty_unfrozen_and_step_zero() {
     let (_s, _a, ev) = join_sequence().await;
-    let st = ev.iter().find(|e| e.id == cb::TICKING_STATE).map(|e| e.raw.clone());
-    let step = ev.iter().find(|e| e.id == cb::TICKING_STEP).map(|e| e.raw.clone());
+    let st = ev
+        .iter()
+        .find(|e| e.id == cb::TICKING_STATE)
+        .map(|e| e.raw.clone());
+    let step = ev
+        .iter()
+        .find(|e| e.id == cb::TICKING_STEP)
+        .map(|e| e.raw.clone());
     let mut want = 20.0f32.to_be_bytes().to_vec();
     want.push(0);
     assert_eq!(st, Some(want), "TickingState(20.0, false)");
@@ -338,8 +526,15 @@ async fn join_sends_ticking_state_twenty_unfrozen_and_step_zero() {
 #[tokio::test(start_paused = true)]
 async fn join_sends_post_effects() {
     let (_s, _a, ev) = join_sequence().await;
-    let pe = ev.iter().find(|e| e.id == cb::POST_EFFECTS).map(|e| e.raw.clone());
-    assert_eq!(pe, Some(vec![0]), "PostEffects with an empty identifier list");
+    let pe = ev
+        .iter()
+        .find(|e| e.id == cb::POST_EFFECTS)
+        .map(|e| e.raw.clone());
+    assert_eq!(
+        pe,
+        Some(vec![0]),
+        "PostEffects with an empty identifier list"
+    );
 }
 
 /// VANILLA: `ServerPlayer.sendServerStatus` → ClientboundServerDataPacket
@@ -347,7 +542,10 @@ async fn join_sends_post_effects() {
 #[tokio::test(start_paused = true)]
 async fn join_sends_server_data() {
     let (_s, _a, ev) = join_sequence().await;
-    assert!(ev.iter().any(|e| e.id == cb::SERVER_DATA), "no ServerData during join");
+    assert!(
+        ev.iter().any(|e| e.id == cb::SERVER_DATA),
+        "no ServerData during join"
+    );
 }
 
 /// VANILLA: `initInventoryMenu` sends ContainerSetContent for window 0 with
@@ -359,7 +557,15 @@ async fn join_sends_server_data() {
 #[tokio::test(start_paused = true)]
 async fn join_inventory_sync_has_46_slots_and_state_id_one() {
     let (_s, _a, ev) = join_sequence().await;
-    let c = ev.iter().find_map(|e| match &e.pkt { Cb::ContainerContent { window: 0, state, items, .. } => Some((*state, items.len())), _ => None });
+    let c = ev.iter().find_map(|e| match &e.pkt {
+        Cb::ContainerContent {
+            window: 0,
+            state,
+            items,
+            ..
+        } => Some((*state, items.len())),
+        _ => None,
+    });
     assert_eq!(c, Some((1, 46)));
 }
 
@@ -370,11 +576,24 @@ async fn join_inventory_sync_has_46_slots_and_state_id_one() {
 #[tokio::test(start_paused = true)]
 async fn join_new_player_inventory_is_empty() {
     let (_s, _a, ev) = join_sequence().await;
-    let Some(Cb::ContainerContent { items, carried, .. }) = ev.iter().map(|e| e.pkt.clone()).find(|p| matches!(p, Cb::ContainerContent { window: 0, .. })) else {
+    let Some(Cb::ContainerContent { items, carried, .. }) = ev
+        .iter()
+        .map(|e| e.pkt.clone())
+        .find(|p| matches!(p, Cb::ContainerContent { window: 0, .. }))
+    else {
         panic!("no inventory sync");
     };
-    let non_empty: Vec<_> = items.iter().enumerate().filter(|(_, s)| !s.is_empty()).map(|(i, s)| format!("{i}:{}", s.show())).collect();
-    assert!(non_empty.is_empty() && carried.is_empty(), "vanilla new player has no items: {non_empty:?}, cursor {}", carried.show());
+    let non_empty: Vec<_> = items
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| !s.is_empty())
+        .map(|(i, s)| format!("{i}:{}", s.show()))
+        .collect();
+    assert!(
+        non_empty.is_empty() && carried.is_empty(),
+        "vanilla new player has no items: {non_empty:?}, cursor {}",
+        carried.show()
+    );
 }
 
 /// VANILLA: relative order of the placeNewPlayer packets that precede the
@@ -384,14 +603,42 @@ async fn join_new_player_inventory_is_empty() {
 #[tokio::test(start_paused = true)]
 async fn join_core_packet_relative_order() {
     let (_s, _a, ev) = join_sequence().await;
-    let wanted = [cb::LOGIN, cb::CHANGE_DIFFICULTY, cb::PLAYER_ABILITIES, cb::SET_HELD_SLOT, cb::UPDATE_RECIPES, cb::RECIPE_BOOK_SETTINGS, cb::PLAYER_POSITION, cb::PLAYER_INFO_UPDATE, cb::INITIALIZE_BORDER, cb::CONTAINER_SET_CONTENT];
-    let firsts: Vec<Option<usize>> = wanted.iter().map(|w| ev.iter().position(|e| e.id == *w)).collect();
-    let missing: Vec<String> = wanted.iter().zip(&firsts).filter(|(_, f)| f.is_none()).map(|(w, _)| format!("{w:#04x}")).collect();
-    assert!(missing.is_empty(), "packets missing from join: {missing:?}\n{}", fmt_events(&ev));
+    let wanted = [
+        cb::LOGIN,
+        cb::CHANGE_DIFFICULTY,
+        cb::PLAYER_ABILITIES,
+        cb::SET_HELD_SLOT,
+        cb::UPDATE_RECIPES,
+        cb::RECIPE_BOOK_SETTINGS,
+        cb::PLAYER_POSITION,
+        cb::PLAYER_INFO_UPDATE,
+        cb::INITIALIZE_BORDER,
+        cb::CONTAINER_SET_CONTENT,
+    ];
+    let firsts: Vec<Option<usize>> = wanted
+        .iter()
+        .map(|w| ev.iter().position(|e| e.id == *w))
+        .collect();
+    let missing: Vec<String> = wanted
+        .iter()
+        .zip(&firsts)
+        .filter(|(_, f)| f.is_none())
+        .map(|(w, _)| format!("{w:#04x}"))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "packets missing from join: {missing:?}\n{}",
+        fmt_events(&ev)
+    );
     let order: Vec<usize> = firsts.into_iter().flatten().collect();
     let mut sorted = order.clone();
     sorted.sort();
-    assert_eq!(order, sorted, "first-occurrence order differs from placeNewPlayer:\n{}", fmt_events(&ev));
+    assert_eq!(
+        order,
+        sorted,
+        "first-occurrence order differs from placeNewPlayer:\n{}",
+        fmt_events(&ev)
+    );
 }
 
 /// VANILLA: the overworld spawn position packet (`level.getRespawnData()`,
@@ -400,7 +647,11 @@ async fn join_core_packet_relative_order() {
 #[tokio::test(start_paused = true)]
 async fn join_default_spawn_position_is_in_overworld() {
     let (_s, _a, ev) = join_sequence().await;
-    let raw = ev.iter().find(|e| e.id == cb::SET_DEFAULT_SPAWN_POSITION).map(|e| e.raw.clone()).expect("SetDefaultSpawnPosition");
+    let raw = ev
+        .iter()
+        .find(|e| e.id == cb::SET_DEFAULT_SPAWN_POSITION)
+        .map(|e| e.raw.clone())
+        .expect("SetDefaultSpawnPosition");
     let mut r = crate::vanilla_likeness::harness::codec::Rd::new(&raw);
     assert_eq!(r.identifier().unwrap(), "minecraft:overworld");
 }
@@ -412,7 +663,13 @@ async fn join_stream_uses_only_valid_clientbound_ids() {
     let (s, a, _) = join_sequence().await;
     s.tick(40).await;
     let max = vanilla::play_cb::SHOW_DIALOG.max(vanilla::play_cb::CLEAR_DIALOG);
-    let bad: Vec<i32> = a.st().events.iter().map(|e| e.id).filter(|i| !(0..=max).contains(i)).collect();
+    let bad: Vec<i32> = a
+        .st()
+        .events
+        .iter()
+        .map(|e| e.id)
+        .filter(|i| !(0..=max).contains(i))
+        .collect();
     assert!(bad.is_empty(), "invalid packet IDs: {bad:?}");
     a.assert_healthy();
 }

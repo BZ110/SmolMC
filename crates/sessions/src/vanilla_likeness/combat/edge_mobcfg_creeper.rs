@@ -34,14 +34,24 @@ fn ignited(extra: &str) -> String {
 
 /// Summons an ignited creeper at `pos` and waits for its explosion.
 /// Returns (victim, creeper id, events since the summon).
-async fn blast(b: &Backend, diff: Diff, items: &[(usize, &str, i32)], shield: bool, pos: [f64; 3], extra: &str) -> (Client, i32, Vec<Event>) {
+async fn blast(
+    b: &Backend,
+    diff: Diff,
+    items: &[(usize, &str, i32)],
+    shield: bool,
+    pos: [f64; 3],
+    extra: &str,
+) -> (Client, i32, Vec<Event>) {
     let v = arena(b, diff, items).await;
     if shield {
         raise_shield(b, &v).await;
     }
     let m = v.mark();
     let c = summon_configured(b, &v, "creeper", pos, &ignited(extra)).await;
-    b.until(&v, 60, "ignited creeper explosion", move |st| !explosions(&st.events[m..]).is_empty()).await;
+    b.until(&v, 60, "ignited creeper explosion", move |st| {
+        !explosions(&st.events[m..]).is_empty()
+    })
+    .await;
     b.tick(2).await;
     let ev = v.events_since(m);
     (v, c, ev)
@@ -61,16 +71,42 @@ async fn powered_at_10(b: &Backend, diff: Diff) {
     let pos = [10.5, 64.0, 0.5];
     let (v, c, ev) = blast(b, diff, &[], false, pos, ",powered:1b").await;
     let powered = ev.iter().find_map(|e| match &e.pkt {
-        Cb::EntityData { id, values } if *id == c => values.iter().find(|(k, _)| *k == 17).map(|(_, v)| v.clone()),
+        Cb::EntityData { id, values } if *id == c => values
+            .iter()
+            .find(|(k, _)| *k == 17)
+            .map(|(_, v)| v.clone()),
         _ => None,
     });
-    assert_eq!(powered, Some(MetaValue::Bool(true)), "PRECONDITION: DATA_IS_POWERED");
+    assert_eq!(
+        powered,
+        Some(MetaValue::Bool(true)),
+        "PRECONDITION: DATA_IS_POWERED"
+    );
     let ex = explosions(&ev);
-    assert_eq!((ex[0].1, ex[0].2), (pos, 6.0), "powered explosion center and radius");
-    let got: Vec<_> = hits(&ev, v.entity()).iter().map(|h| (h.1, h.2, h.3)).collect();
-    assert_eq!(got, vec![(dmg_type(&v, "player_explosion"), c, c)], "DamageEvent:\n{}", quiet(&ev));
+    assert_eq!(
+        (ex[0].1, ex[0].2),
+        (pos, 6.0),
+        "powered explosion center and radius"
+    );
+    let got: Vec<_> = hits(&ev, v.entity())
+        .iter()
+        .map(|h| (h.1, h.2, h.3))
+        .collect();
+    assert_eq!(
+        got,
+        vec![(dmg_type(&v, "player_explosion"), c, c)],
+        "DamageEvent:\n{}",
+        quiet(&ev)
+    );
     let raw = explosion_damage(pos, A_POS, 6.0, 1.0);
-    assert_health(&v, health_after(20.0, scaled(raw, diff)), &format!("powered creeper 10 blocks away on {} (raw {raw})", diff.name()));
+    assert_health(
+        &v,
+        health_after(20.0, scaled(raw, diff)),
+        &format!(
+            "powered creeper 10 blocks away on {} (raw {raw})",
+            diff.name()
+        ),
+    );
     v.assert_healthy();
 }
 
@@ -87,8 +123,17 @@ async fn boundary(b: &Backend, pos: [f64; 3], powered: bool, want: f32) {
     let extra = if powered { ",powered:1b" } else { "" };
     let (v, _, ev) = blast(b, Diff::Easy, &[], false, pos, extra).await;
     let ex = explosions(&ev);
-    assert_eq!((ex[0].1, ex[0].2), (pos, if powered { 6.0 } else { 3.0 }), "explosion center and radius");
-    assert_eq!(hits(&ev, v.entity()).len(), usize::from(want < 20.0), "DamageEvents at {pos:?} (powered {powered}):\n{}", quiet(&ev));
+    assert_eq!(
+        (ex[0].1, ex[0].2),
+        (pos, if powered { 6.0 } else { 3.0 }),
+        "explosion center and radius"
+    );
+    assert_eq!(
+        hits(&ev, v.entity()).len(),
+        usize::from(want < 20.0),
+        "DamageEvents at {pos:?} (powered {powered}):\n{}",
+        quiet(&ev)
+    );
     assert_health(&v, want, &format!("creeper at {pos:?}, powered {powered}"));
     v.assert_healthy();
 }
@@ -101,12 +146,34 @@ async fn boundary(b: &Backend, pos: [f64; 3], powered: bool, want: f32) {
 /// LIMITS: SmolMC: NBT summon MISSING.
 async fn powered_vs_shield(b: &Backend) {
     let pos = [10.5, 64.0, 0.5];
-    let (v, _, ev) = blast(b, Diff::Easy, &[(OFFHAND, "shield", 1)], true, pos, ",powered:1b").await;
-    assert!(hits(&ev, v.entity()).is_empty(), "powered blast went through the shield:\n{}", quiet(&ev));
-    assert_eq!(sound_ticks(&ev, "item.shield.block").len(), 1, "one block sound:\n{}", quiet(&ev));
+    let (v, _, ev) = blast(
+        b,
+        Diff::Easy,
+        &[(OFFHAND, "shield", 1)],
+        true,
+        pos,
+        ",powered:1b",
+    )
+    .await;
+    assert!(
+        hits(&ev, v.entity()).is_empty(),
+        "powered blast went through the shield:\n{}",
+        quiet(&ev)
+    );
+    assert_eq!(
+        sound_ticks(&ev, "item.shield.block").len(),
+        1,
+        "one block sound:\n{}",
+        quiet(&ev)
+    );
     assert_health(&v, 20.0, "shield-blocked powered blast");
     let blocked = scaled(explosion_damage(pos, A_POS, 6.0, 1.0), Diff::Easy);
-    assert_eq!(slot_damage(&v, OFFHAND), Some(shield_wear(blocked)), "shield after blocking {blocked}: {}", slot_show(&v, OFFHAND));
+    assert_eq!(
+        slot_damage(&v, OFFHAND),
+        Some(shield_wear(blocked)),
+        "shield after blocking {blocked}: {}",
+        slot_show(&v, OFFHAND)
+    );
     v.assert_healthy();
 }
 
@@ -123,7 +190,11 @@ async fn fuse_and_radius(b: &Backend, extra: &str, ticks: u64, radius: f32) {
     let primed = sound_ticks(&ev, "entity.creeper.primed");
     let ex = explosions(&ev);
     assert!(!primed.is_empty(), "no primed sound:\n{}", quiet(&ev));
-    assert_eq!((ex[0].0 - primed[0], ex[0].2), (ticks, radius), "(primed → explosion ticks, radius) for {extra}");
+    assert_eq!(
+        (ex[0].0 - primed[0], ex[0].2),
+        (ticks, radius),
+        "(primed → explosion ticks, radius) for {extra}"
+    );
     v.assert_healthy();
 }
 

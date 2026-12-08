@@ -198,8 +198,22 @@ async fn double_chest_opens_generic_9x6_with_90_slots() {
         .await;
     a.send(out::move_pos_rot([2.5, 64.0, 2.5], 180.0, 20.0, true));
     server.tick(1).await;
-    a.send(out::use_item_on(0, [2, 63, 0], 1, [0.5, 1.0, 0.5], false, 1));
-    a.send(out::use_item_on(0, [3, 63, 0], 1, [0.5, 1.0, 0.5], false, 2));
+    a.send(out::use_item_on(
+        0,
+        [2, 63, 0],
+        1,
+        [0.5, 1.0, 0.5],
+        false,
+        1,
+    ));
+    a.send(out::use_item_on(
+        0,
+        [3, 63, 0],
+        1,
+        [0.5, 1.0, 0.5],
+        false,
+        2,
+    ));
     server
         .until(&a, 8, "both adjacent chest blocks placed", |state| {
             state
@@ -217,7 +231,14 @@ async fn double_chest_opens_generic_9x6_with_90_slots() {
         "adjacent chests must connect into double chest: [2,64,0]={st_left}, [3,64,0]={st_right}"
     );
 
-    a.send(out::use_item_on(0, [2, 64, 0], 4, [0.0, 0.5, 0.5], false, 3));
+    a.send(out::use_item_on(
+        0,
+        [2, 64, 0],
+        4,
+        [0.0, 0.5, 0.5],
+        false,
+        3,
+    ));
     server
         .until(&a, 8, "OpenerA opens generic_9x6 with 90 slots", |state| {
             state
@@ -226,14 +247,26 @@ async fn double_chest_opens_generic_9x6_with_90_slots() {
                 && state.window_items.len() == 90
         })
         .await;
-    b.send(out::use_item_on(0, [3, 64, 0], 4, [0.0, 0.5, 0.5], false, 1));
+    b.send(out::use_item_on(
+        0,
+        [3, 64, 0],
+        4,
+        [0.0, 0.5, 0.5],
+        false,
+        1,
+    ));
     server
-        .until(&b, 8, "OpenerB opens opposite half as generic_9x6", |state| {
-            state
-                .window
-                .is_some_and(|(_, menu)| menu == vanilla::menu("generic_9x6"))
-                && state.window_items.len() == 90
-        })
+        .until(
+            &b,
+            8,
+            "OpenerB opens opposite half as generic_9x6",
+            |state| {
+                state
+                    .window
+                    .is_some_and(|(_, menu)| menu == vanilla::menu("generic_9x6"))
+                    && state.window_items.len() == 90
+            },
+        )
         .await;
 
     // 54 double-chest slots + main inventory slot 0 -> menu slot 54.
@@ -282,9 +315,23 @@ async fn contested_ground_item_pickup_has_exactly_one_winner() {
     let dropper = server.join("Dropper").await;
     let contender = server.join("Contender").await;
     let spawn = dropper.position();
-    step_to(&server, &dropper, [spawn[0] + 4.0, spawn[1], spawn[2]], true).await;
-    step_to(&server, &contender, [spawn[0] + 4.0, spawn[1], spawn[2] + 3.0], true).await;
-    server.fixture_inventory(&dropper, &[(36, "diamond", 3)]).await;
+    step_to(
+        &server,
+        &dropper,
+        [spawn[0] + 4.0, spawn[1], spawn[2]],
+        true,
+    )
+    .await;
+    step_to(
+        &server,
+        &contender,
+        [spawn[0] + 4.0, spawn[1], spawn[2] + 3.0],
+        true,
+    )
+    .await;
+    server
+        .fixture_inventory(&dropper, &[(36, "diamond", 3)])
+        .await;
     let item_type = vanilla::entity_type("item");
     dropper.send(out::player_action(out::DROP_ALL_ITEMS, [0, 0, 0], 0, 0));
     server
@@ -294,11 +341,27 @@ async fn contested_ground_item_pickup_has_exactly_one_winner() {
         .await;
     let item_id = {
         let st = contender.st();
-        let (&id, _) = st.entities.iter().find(|(_, e)| e.kind == item_type).unwrap();
+        let (&id, _) = st
+            .entities
+            .iter()
+            .find(|(_, e)| e.kind == item_type)
+            .unwrap();
         id
     };
-    step_to(&server, &dropper, [spawn[0] + 7.0, spawn[1], spawn[2]], true).await;
-    step_to(&server, &contender, [spawn[0] + 1.0, spawn[1], spawn[2] + 3.0], true).await;
+    step_to(
+        &server,
+        &dropper,
+        [spawn[0] + 7.0, spawn[1], spawn[2]],
+        true,
+    )
+    .await;
+    step_to(
+        &server,
+        &contender,
+        [spawn[0] + 1.0, spawn[1], spawn[2] + 3.0],
+        true,
+    )
+    .await;
     server.tick(42).await;
 
     let item_pos = contender
@@ -323,7 +386,11 @@ async fn contested_ground_item_pickup_has_exactly_one_winner() {
                 client.move_to(tgt, true);
                 true
             } else {
-                *cur = [cur[0] + d[0] / dist, cur[1] + d[1] / dist, cur[2] + d[2] / dist];
+                *cur = [
+                    cur[0] + d[0] / dist,
+                    cur[1] + d[1] / dist,
+                    cur[2] + d[2] / dist,
+                ];
                 client.move_to(*cur, true);
                 false
             }
@@ -360,7 +427,11 @@ async fn contested_ground_item_pickup_has_exactly_one_winner() {
     };
     let d_count = count_diamonds(&dropper);
     let c_count = count_diamonds(&contender);
-    assert_eq!(d_count + c_count, 3, "exact conservation: Dropper={d_count}, Contender={c_count}");
+    assert_eq!(
+        d_count + c_count,
+        3,
+        "exact conservation: Dropper={d_count}, Contender={c_count}"
+    );
     assert!(
         (d_count == 3 && c_count == 0) || (d_count == 0 && c_count == 3),
         "single-stack pickup must have one winner: Dropper={d_count}, Contender={c_count}"
@@ -369,13 +440,23 @@ async fn contested_ground_item_pickup_has_exactly_one_winner() {
         .events_since(marks.0)
         .iter()
         .filter_map(|e| match e.pkt {
-            crate::vanilla_likeness::harness::packets::Cb::TakeItem { item, collector, amount } if item == item_id => Some((item, collector, amount)),
+            crate::vanilla_likeness::harness::packets::Cb::TakeItem {
+                item,
+                collector,
+                amount,
+            } if item == item_id => Some((item, collector, amount)),
             _ => None,
         })
         .collect();
-    let winner_entity = if d_count == 3 { dropper.entity() } else { contender.entity() };
+    let winner_entity = if d_count == 3 {
+        dropper.entity()
+    } else {
+        contender.entity()
+    };
     assert!(
-        take_ids.iter().any(|&(_, col, amt)| col == winner_entity && amt == 3),
+        take_ids
+            .iter()
+            .any(|&(_, col, amt)| col == winner_entity && amt == 3),
         "expected TakeItem for winner #{winner_entity} x3; saw {take_ids:?}\nDropper:\n{}\nContender:\n{}",
         fmt_events(&dropper.events_since(marks.0)),
         fmt_events(&contender.events_since(marks.1)),
@@ -399,9 +480,19 @@ async fn two_players_viewing_same_furnace_see_shared_smelting_progress() {
     let a = server.join("SmelterA").await;
     let b = server.join("SmelterB").await;
     server
-        .fixture_inventory(&a, &[(36, "furnace", 1), (9, "raw_iron", 1), (10, "coal", 1)])
+        .fixture_inventory(
+            &a,
+            &[(36, "furnace", 1), (9, "raw_iron", 1), (10, "coal", 1)],
+        )
         .await;
-    a.send(out::use_item_on(0, [2, 63, 0], 1, [0.5, 1.0, 0.5], false, 0));
+    a.send(out::use_item_on(
+        0,
+        [2, 63, 0],
+        1,
+        [0.5, 1.0, 0.5],
+        false,
+        0,
+    ));
     server
         .until(&a, 8, "placed furnace block", |state| {
             state
@@ -410,8 +501,22 @@ async fn two_players_viewing_same_furnace_see_shared_smelting_progress() {
         })
         .await;
     let furnace_menu = vanilla::menu("furnace");
-    a.send(out::use_item_on(0, [2, 64, 0], 4, [0.0, 0.5, 0.5], false, 1));
-    b.send(out::use_item_on(0, [2, 64, 0], 4, [0.0, 0.5, 0.5], false, 1));
+    a.send(out::use_item_on(
+        0,
+        [2, 64, 0],
+        4,
+        [0.0, 0.5, 0.5],
+        false,
+        1,
+    ));
+    b.send(out::use_item_on(
+        0,
+        [2, 64, 0],
+        4,
+        [0.0, 0.5, 0.5],
+        false,
+        1,
+    ));
     server
         .until(&a, 8, "SmelterA furnace menu", |state| {
             state.window.is_some_and(|(_, m)| m == furnace_menu) && state.window_items.len() == 39

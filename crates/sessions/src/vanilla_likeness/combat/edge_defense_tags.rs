@@ -74,15 +74,31 @@ pub(super) async fn lava_one_tick(b: &Backend, d: &Client) {
 ///   player tick (exact driver), well inside the 10-tick window.
 /// DETECTS: environmental damage treated as armor-bypassing, armor not worn
 ///   by block damage, fire-resistant items worn by fire damage.
-async fn magma_through_armor(b: &Backend, set: &[(usize, &str, i32)], armor: f32, toughness: f32, piece_wear: i32) {
+async fn magma_through_armor(
+    b: &Backend,
+    set: &[(usize, &str, i32)],
+    armor: f32,
+    toughness: f32,
+    piece_wear: i32,
+) {
     let (_a, d) = prepare(b, YAW_NEG_X, &[], set).await;
     let hot = dtype(&d, "hot_floor");
     let m = d.mark();
     magma_one_tick(b, &d).await;
     let ev = d.events_since(m);
     let want = 20.0f32 - after_armor(1.0, armor, toughness);
-    assert_eq!(health_after_first(&ev, d.entity(), hot), Some(want), "first hot_floor hit through armor: {}", quiet(&ev));
-    assert_eq!(armor_after_first(&ev, d.entity(), hot, [0; 4]), vec![piece_wear; 4], "armor durability synced after one 1.0 hot_floor hit: {}", quiet(&ev));
+    assert_eq!(
+        health_after_first(&ev, d.entity(), hot),
+        Some(want),
+        "first hot_floor hit through armor: {}",
+        quiet(&ev)
+    );
+    assert_eq!(
+        armor_after_first(&ev, d.entity(), hot, [0; 4]),
+        vec![piece_wear; 4],
+        "armor durability synced after one 1.0 hot_floor hit: {}",
+        quiet(&ev)
+    );
     d.assert_healthy();
 }
 #[tokio::test(start_paused = true)]
@@ -124,15 +140,31 @@ async fn stock_magma_reduced_by_netherite_armor_without_wear() {
 ///   packet, so later ticks combine an `on_fire` full hit with an in-window
 ///   lava difference hit (both burn-sound and wear evidence); those are not
 ///   asserted.
-async fn lava_through_armor(b: &Backend, set: &[(usize, &str, i32)], armor: f32, toughness: f32, piece_wear: i32) {
+async fn lava_through_armor(
+    b: &Backend,
+    set: &[(usize, &str, i32)],
+    armor: f32,
+    toughness: f32,
+    piece_wear: i32,
+) {
     let (_a, d) = prepare(b, YAW_NEG_X, &[], set).await;
     let lava = dtype(&d, "lava");
     let m = d.mark();
     lava_one_tick(b, &d).await;
     let ev = d.events_since(m);
     let want = 20.0f32 - after_armor(4.0, armor, toughness);
-    assert_eq!(health_after_first(&ev, d.entity(), lava), Some(want), "first lava hit through armor: {}", quiet(&ev));
-    assert_eq!(armor_after_first(&ev, d.entity(), lava, [0; 4]), vec![piece_wear; 4], "armor durability synced after the first 4.0 lava hit: {}", quiet(&ev));
+    assert_eq!(
+        health_after_first(&ev, d.entity(), lava),
+        Some(want),
+        "first lava hit through armor: {}",
+        quiet(&ev)
+    );
+    assert_eq!(
+        armor_after_first(&ev, d.entity(), lava, [0; 4]),
+        vec![piece_wear; 4],
+        "armor durability synced after the first 4.0 lava hit: {}",
+        quiet(&ev)
+    );
     d.assert_healthy();
 }
 #[tokio::test(start_paused = true)]
@@ -174,9 +206,17 @@ async fn fire_resistance_on_magma(b: &Backend) {
     step(b, &d, [4.6, 64.0, 0.5], true).await;
     b.tick_bulk(12).await;
     let ev = d.events_since(m);
-    assert!(damage_events(&ev, d.entity()).is_empty(), "no DamageEvent on magma with Fire Resistance: {}", quiet(&ev));
+    assert!(
+        damage_events(&ev, d.entity()).is_empty(),
+        "no DamageEvent on magma with Fire Resistance: {}",
+        quiet(&ev)
+    );
     assert_health(&d, 20.0, "magma with Fire Resistance");
-    assert_eq!(wear(b, &d, &ARMOR_SLOTS).await, vec![Some(0); 4], "no armor wear when hurtServer returns early");
+    assert_eq!(
+        wear(b, &d, &ARMOR_SLOTS).await,
+        vec![Some(0); 4],
+        "no armor wear when hurtServer returns early"
+    );
     d.assert_healthy();
 }
 #[tokio::test(start_paused = true)]
@@ -216,9 +256,17 @@ async fn fire_resistance_does_not_prevent_cactus_and_armor_reduces_it() {
         st.events[m..].iter().any(|e| matches!(e.pkt, Cb::DamageEvent { id, source_type, .. } if id == st.entity && source_type == cactus))
     })
     .await;
-    assert_health(&d, 20.0f32 - after_armor(1.0, 20.0, 8.0), "cactus through diamond armor with Fire Resistance");
+    assert_health(
+        &d,
+        20.0f32 - after_armor(1.0, 20.0, 8.0),
+        "cactus through diamond armor with Fire Resistance",
+    );
     step(&b, &d, [2.5, 64.0, 0.5], true).await;
-    assert_eq!(wear(&b, &d, &ARMOR_SLOTS).await, vec![Some(1); 4], "cactus wears every diamond piece by 1");
+    assert_eq!(
+        wear(&b, &d, &ARMOR_SLOTS).await,
+        vec![Some(1); 4],
+        "cactus wears every diamond piece by 1"
+    );
     d.assert_healthy();
 }
 
@@ -237,13 +285,30 @@ async fn effect_damage_through_armor_and_resistance(b: &Backend, kind: &str, typ
     effect(b, &d, DEFENDER, "resistance", 0).await;
     let m = d.mark();
     give_effect(b, &d, DEFENDER, kind, 0, 60, false).await;
-    b.until(&d, 30, "first effect damage tick", |st| st.health.is_some_and(|(h, ..)| h < 20.0)).await;
+    b.until(&d, 30, "first effect damage tick", |st| {
+        st.health.is_some_and(|(h, ..)| h < 20.0)
+    })
+    .await;
     let want = 20.0f32 - (1.0f32 * 20.0) / 25.0;
     let ev = d.events_since(m);
-    assert_eq!(dtype_names(&d, &ev, d.entity()).first().map(String::as_str), Some(type_name), "damage type: {}", quiet(&ev));
+    assert_eq!(
+        dtype_names(&d, &ev, d.entity()).first().map(String::as_str),
+        Some(type_name),
+        "damage type: {}",
+        quiet(&ev)
+    );
     let ty = dtype(&d, type_name.trim_start_matches("minecraft:"));
-    assert_eq!(health_after_first(&ev, d.entity(), ty), Some(want), "first {kind} tick through diamond armor and Resistance I: {}", quiet(&ev));
-    assert_eq!(wear(b, &d, &ARMOR_SLOTS).await, vec![Some(0); 4], "bypasses_armor damage never wears armor");
+    assert_eq!(
+        health_after_first(&ev, d.entity(), ty),
+        Some(want),
+        "first {kind} tick through diamond armor and Resistance I: {}",
+        quiet(&ev)
+    );
+    assert_eq!(
+        wear(b, &d, &ARMOR_SLOTS).await,
+        vec![Some(0); 4],
+        "bypasses_armor damage never wears armor"
+    );
     d.assert_healthy();
 }
 #[tokio::test(start_paused = true)]
@@ -272,11 +337,22 @@ async fn instant_damage_resistance_ii(b: &Backend) {
     let (_a, d) = prepare(b, YAW_NEG_X, &[], &DIAMOND_SET).await;
     effect(b, &d, DEFENDER, "resistance", 1).await;
     give_effect(b, &d, DEFENDER, "instant_damage", 0, 1, true).await;
-    b.until(&d, 5, "instant damage tick", |st| st.health.is_some_and(|(h, ..)| h < 20.0)).await;
+    b.until(&d, 5, "instant damage tick", |st| {
+        st.health.is_some_and(|(h, ..)| h < 20.0)
+    })
+    .await;
     b.tick(2).await;
     let want = 20.0f32 - (6.0f32 * 15.0) / 25.0;
-    assert_health(&d, want, "instant damage I through diamond armor and Resistance II");
-    assert_eq!(wear(b, &d, &ARMOR_SLOTS).await, vec![Some(0); 4], "magic never wears armor");
+    assert_health(
+        &d,
+        want,
+        "instant damage I through diamond armor and Resistance II",
+    );
+    assert_eq!(
+        wear(b, &d, &ARMOR_SLOTS).await,
+        vec![Some(0); 4],
+        "magic never wears armor"
+    );
     d.assert_healthy();
 }
 #[tokio::test(start_paused = true)]
@@ -307,9 +383,22 @@ async fn fall_with_armor_and_resistance(b: &Backend, amp: i32) {
     let ev = fall_seven(b, &d, B_POS[0], B_POS[2]).await;
     let absorb = 25 - (amp + 1) * 5;
     let want = 20.0f32 - ((4.0f32 * absorb as f32) / 25.0).max(0.0);
-    assert_health(&d, want, &format!("7-block fall, diamond armor, Resistance amp {amp}"));
-    assert_eq!(dtype_names(&d, &ev, d.entity()), vec!["minecraft:fall".to_string()], "one fall DamageEvent: {}", quiet(&ev));
-    assert_eq!(wear(b, &d, &ARMOR_SLOTS).await, vec![Some(0); 4], "fall never wears armor");
+    assert_health(
+        &d,
+        want,
+        &format!("7-block fall, diamond armor, Resistance amp {amp}"),
+    );
+    assert_eq!(
+        dtype_names(&d, &ev, d.entity()),
+        vec!["minecraft:fall".to_string()],
+        "one fall DamageEvent: {}",
+        quiet(&ev)
+    );
+    assert_eq!(
+        wear(b, &d, &ARMOR_SLOTS).await,
+        vec![Some(0); 4],
+        "fall never wears armor"
+    );
     d.assert_healthy();
 }
 #[tokio::test(start_paused = true)]
@@ -363,7 +452,11 @@ async fn in_wall_with_armor(b: &Backend) {
     .await;
     assert_health(&d, 19.0, "in_wall through diamond armor");
     b.set_block([2, 65, 0], "air", &[]).await;
-    assert_eq!(wear(b, &d, &ARMOR_SLOTS).await, vec![Some(0); 4], "in_wall never wears armor");
+    assert_eq!(
+        wear(b, &d, &ARMOR_SLOTS).await,
+        vec![Some(0); 4],
+        "in_wall never wears armor"
+    );
     d.assert_healthy();
 }
 #[tokio::test(start_paused = true)]

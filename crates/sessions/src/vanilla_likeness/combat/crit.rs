@@ -58,7 +58,10 @@ async fn crit_plays_only_crit_attack_sound() {
     jump_and_fall(&f).await;
     let m = f.a.mark();
     f.a_hits(f.b.entity()).await;
-    let n: Vec<String> = sound_names(&f.a.events_since(m)).into_iter().filter(|n| n.starts_with("entity.player.attack")).collect();
+    let n: Vec<String> = sound_names(&f.a.events_since(m))
+        .into_iter()
+        .filter(|n| n.starts_with("entity.player.attack"))
+        .collect();
     assert_eq!(n, ["entity.player.attack.crit"], "attack sounds on a crit");
 }
 
@@ -75,8 +78,17 @@ async fn crit_sends_critical_hit_animation() {
     f.a_hits(f.b.entity()).await;
     let bid = f.b.entity();
     for (who, ev) in [("A", f.a.events_since(ma)), ("B", f.b.events_since(mb))] {
-        let anim: Vec<_> = ev.iter().filter_map(|e| match e.pkt { Cb::Animate { id, action } => Some((id, action)), _ => None }).collect();
-        assert!(anim.contains(&(bid, 1)), "{who} must receive Animate(B, CRITICAL_HIT=1); got {anim:?}");
+        let anim: Vec<_> = ev
+            .iter()
+            .filter_map(|e| match e.pkt {
+                Cb::Animate { id, action } => Some((id, action)),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            anim.contains(&(bid, 1)),
+            "{who} must receive Animate(B, CRITICAL_HIT=1); got {anim:?}"
+        );
     }
 }
 
@@ -122,7 +134,11 @@ async fn no_crit_while_sprinting() {
     f.a_hits(f.b.entity()).await;
     assert_health(&f.b, 13.0, "sprinting falling hit");
     let n = sound_names(&f.a.events_since(m));
-    assert!(n.contains(&"entity.player.attack.knockback".to_string()) && !n.contains(&"entity.player.attack.crit".to_string()), "sounds: {n:?}");
+    assert!(
+        n.contains(&"entity.player.attack.knockback".to_string())
+            && !n.contains(&"entity.player.attack.crit".to_string()),
+        "sounds: {n:?}"
+    );
 }
 
 /// VANILLA: `isMobilityRestricted()` = `hasEffect(MobEffects.BLINDNESS)`.
@@ -159,8 +175,10 @@ async fn no_crit_in_water() {
 #[tokio::test(start_paused = true)]
 async fn no_crit_on_ladder() {
     let f = duel(Some("diamond_sword"), &[]).await;
-    f.s.fixture_block([0, 64, 0], "ladder", &[("facing", "east")]).await;
-    f.s.fixture_block([0, 65, 0], "ladder", &[("facing", "east")]).await;
+    f.s.fixture_block([0, 64, 0], "ladder", &[("facing", "east")])
+        .await;
+    f.s.fixture_block([0, 65, 0], "ladder", &[("facing", "east")])
+        .await;
     f.s.tick(1).await;
     jump_and_fall(&f).await;
     f.a_hits(f.b.entity()).await;
@@ -179,7 +197,11 @@ async fn no_crit_when_not_charged() {
     f.a.send(out::attack(f.b.entity()));
     f.s.tick(2).await;
     let s = strength_scale(2, strength_delay(attack_speed(-2.4)));
-    assert_health(&f.b, 20.0 - melee_damage(7.0, s, false), "uncharged falling hit");
+    assert_health(
+        &f.b,
+        20.0 - melee_damage(7.0, s, false),
+        "uncharged falling hit",
+    );
 }
 
 /// VANILLA: 12 ticks after another attack s = 12.5/12.500001 > 0.9 → crit
@@ -195,5 +217,9 @@ async fn crit_multiplies_scaled_damage() {
     f.a.send(out::attack(f.b.entity()));
     f.s.tick(2).await;
     let s = strength_scale(12, strength_delay(attack_speed(-2.4)));
-    assert_health(&f.b, 20.0 - melee_damage(7.0, s, true), "crit at s just below 1");
+    assert_health(
+        &f.b,
+        20.0 - melee_damage(7.0, s, true),
+        "crit at s just below 1",
+    );
 }

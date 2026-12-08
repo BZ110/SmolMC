@@ -19,27 +19,58 @@ fn harness_reads_charged_projectile_templates() {
     let mut wire = Wr::default();
     wire.varint(1)
         .varint(vanilla::item_id("crossbow"))
-        .varint(1).varint(0).varint(charged).varint(2)
-        .varint(arrow).varint(1).varint(0).varint(0)
-        .varint(tipped).varint(1).varint(2).varint(0).varint(intangible)
-        .raw(&[0x0a, 0x00]).varint(potion)
-        .bool(false).bool(true).i32(0x123456).varint(0).bool(false)
+        .varint(1)
+        .varint(0)
+        .varint(charged)
+        .varint(2)
+        .varint(arrow)
+        .varint(1)
+        .varint(0)
+        .varint(0)
+        .varint(tipped)
+        .varint(1)
+        .varint(2)
+        .varint(0)
+        .varint(intangible)
+        .raw(&[0x0a, 0x00])
+        .varint(potion)
+        .bool(false)
+        .bool(true)
+        .i32(0x123456)
+        .varint(0)
+        .bool(false)
         .varint(0);
     let mut reader = Rd::new(&wire.0);
     let crossbow = read_stack(&mut reader).unwrap();
     let templates = vec![
-        Stack { item: arrow, count: 1, ..Stack::default() },
+        Stack {
+            item: arrow,
+            count: 1,
+            ..Stack::default()
+        },
         Stack {
             item: tipped,
             count: 1,
-            components: vec![(intangible, Component::Unit), (potion, Component::Potion {
-                potion: None, color: Some(0x123456), effects: 0, name: None,
-            })],
+            components: vec![
+                (intangible, Component::Unit),
+                (
+                    potion,
+                    Component::Potion {
+                        potion: None,
+                        color: Some(0x123456),
+                        effects: 0,
+                        name: None,
+                    },
+                ),
+            ],
             removed: vec![],
         },
     ];
     assert_eq!(crossbow.name(), "crossbow");
-    assert_eq!(crossbow.components, [(charged, Component::ChargedProjectiles(templates))]);
+    assert_eq!(
+        crossbow.components,
+        [(charged, Component::ChargedProjectiles(templates))]
+    );
     assert!(read_stack(&mut reader).unwrap().is_empty());
     reader.finish().unwrap();
 }
@@ -63,7 +94,10 @@ fn harness_reads_dyed_color_inside_a_stack_patch() {
     let chestplate = read_stack(&mut reader).unwrap();
     assert_eq!(chestplate.name(), "leather_chestplate");
     assert_eq!(chestplate.count, 1);
-    assert_eq!(chestplate.components, [(component, Component::DyedColor(0xAD5398))]);
+    assert_eq!(
+        chestplate.components,
+        [(component, Component::DyedColor(0xAD5398))]
+    );
     assert!(chestplate.removed.is_empty());
     assert!(read_stack(&mut reader).unwrap().is_empty());
     reader.finish().unwrap();
@@ -96,10 +130,23 @@ fn harness_reads_particle_metadata_and_the_following_value() {
         Cb::EntityData {
             id: 27,
             values: vec![
-                (10, MetaValue::Particles(vec![
-                    Particle { kind: vanilla::particle("entity_effect"), block_state: None, item: None, data: vec![0xff, 0x32, 0x54, 0x76] },
-                    Particle { kind: vanilla::particle("smoke"), block_state: None, item: None, data: vec![] },
-                ])),
+                (
+                    10,
+                    MetaValue::Particles(vec![
+                        Particle {
+                            kind: vanilla::particle("entity_effect"),
+                            block_state: None,
+                            item: None,
+                            data: vec![0xff, 0x32, 0x54, 0x76]
+                        },
+                        Particle {
+                            kind: vanilla::particle("smoke"),
+                            block_state: None,
+                            item: None,
+                            data: vec![]
+                        },
+                    ])
+                ),
                 (11, MetaValue::Bool(true)),
             ],
         }
@@ -150,7 +197,11 @@ fn harness_event_debug_preserves_raw_payload_without_dumping_it() {
         raw: vec![0xab; 100_000],
     };
     let diagnostic = format!("{event:#?}");
-    assert!(diagnostic.len() < 500, "{} bytes of debug text", diagnostic.len());
+    assert!(
+        diagnostic.len() < 500,
+        "{} bytes of debug text",
+        diagnostic.len()
+    );
     assert!(diagnostic.contains("raw_len: 100000") && diagnostic.contains("x: -1"));
     assert_eq!(event.raw, vec![0xab; 100_000]);
 }
@@ -159,23 +210,41 @@ fn harness_event_debug_preserves_raw_payload_without_dumping_it() {
 async fn harness_fixture_inventory_syncs_to_client() {
     let s = Server::start(Spec::survival()).await;
     let a = s.join("Alice").await;
-    s.fixture_inventory(&a, &[(36, "stone", 64), (9, "oak_planks", 3)]).await;
+    s.fixture_inventory(&a, &[(36, "stone", 64), (9, "oak_planks", 3)])
+        .await;
     let st = a.st();
     assert_eq!(st.inventory.len(), 46);
-    assert_eq!((st.inventory[36].name(), st.inventory[36].count), ("stone", 64));
-    assert_eq!((st.inventory[9].name(), st.inventory[9].count), ("oak_planks", 3));
-    assert!(st.inventory.iter().enumerate().all(|(i, s)| i == 36 || i == 9 || s.is_empty()));
+    assert_eq!(
+        (st.inventory[36].name(), st.inventory[36].count),
+        ("stone", 64)
+    );
+    assert_eq!(
+        (st.inventory[9].name(), st.inventory[9].count),
+        ("oak_planks", 3)
+    );
+    assert!(
+        st.inventory
+            .iter()
+            .enumerate()
+            .all(|(i, s)| i == 36 || i == 9 || s.is_empty())
+    );
 }
 
 #[tokio::test(start_paused = true)]
 async fn harness_fixture_block_reaches_client() {
     let s = Server::start(Spec::survival()).await;
     let a = s.join("Alice").await;
-    assert_eq!(a.st().block([3, 63, 3]), Some(vanilla::default_state("grass_block")));
+    assert_eq!(
+        a.st().block([3, 63, 3]),
+        Some(vanilla::default_state("grass_block"))
+    );
     assert_eq!(a.st().block([3, 64, 3]), Some(0));
     s.fixture_block([3, 64, 3], "stone", &[]).await;
     s.tick(1).await;
-    assert_eq!(a.st().block([3, 64, 3]), Some(vanilla::default_state("stone")));
+    assert_eq!(
+        a.st().block([3, 64, 3]),
+        Some(vanilla::default_state("stone"))
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -193,7 +262,11 @@ async fn harness_two_clients_see_each_other() {
     let b = s.join("Bob").await;
     s.tick(5).await;
     let be = b.entity();
-    let seen = a.st().events.iter().any(|e| matches!(e.pkt, Cb::AddEntity { id, .. } if id == be));
+    let seen = a
+        .st()
+        .events
+        .iter()
+        .any(|e| matches!(e.pkt, Cb::AddEntity { id, .. } if id == be));
     assert!(seen, "Alice should receive an AddEntity for Bob");
     a.assert_healthy();
     b.assert_healthy();
@@ -206,18 +279,33 @@ async fn harness_two_clients_see_each_other() {
 fn harness_cached_base_is_byte_identical_to_fresh_generation() {
     use crate::vanilla_likeness::harness::{cached_base, fresh_base};
     let biomes = crate::Service::biome_names().unwrap().len();
-    let biome = *crate::Service::biome_names().unwrap().get("minecraft:plains").unwrap();
-    for preset in [smolmc_world::BuiltinPreset::Flat, smolmc_world::BuiltinPreset::Void, smolmc_world::BuiltinPreset::Islands] {
+    let biome = *crate::Service::biome_names()
+        .unwrap()
+        .get("minecraft:plains")
+        .unwrap();
+    for preset in [
+        smolmc_world::BuiltinPreset::Flat,
+        smolmc_world::BuiltinPreset::Void,
+        smolmc_world::BuiltinPreset::Islands,
+    ] {
         let (cached, cached_spawn) = cached_base(preset);
         let (fresh, fresh_spawn) = fresh_base(preset);
         assert_eq!(cached_spawn, fresh_spawn, "{preset:?} spawn");
         assert_eq!(cached.bounds.min, fresh.bounds.min);
         assert_eq!(cached.bounds.max, fresh.bounds.max);
-        assert_eq!(cached.chunks.keys().collect::<Vec<_>>(), fresh.chunks.keys().collect::<Vec<_>>(), "{preset:?} chunk set");
+        assert_eq!(
+            cached.chunks.keys().collect::<Vec<_>>(),
+            fresh.chunks.keys().collect::<Vec<_>>(),
+            "{preset:?} chunk set"
+        );
         let a = smolmc_chunks::ImportedChunks::new(&cached, biome, biomes).unwrap();
         let b = smolmc_chunks::ImportedChunks::new(&fresh, biome, biomes).unwrap();
         for pos in cached.chunks.keys() {
-            assert_eq!(a.packet(*pos), b.packet(*pos), "{preset:?} chunk {pos:?} encoding differs");
+            assert_eq!(
+                a.packet(*pos),
+                b.packet(*pos),
+                "{preset:?} chunk {pos:?} encoding differs"
+            );
         }
         // A second lookup returns the same shared allocation (cache is live).
         assert!(std::sync::Arc::ptr_eq(&cached, &cached_base(preset).0));
@@ -235,11 +323,20 @@ async fn harness_cached_base_isolates_edits_between_servers() {
     s1.fixture_block(pos, "stone", &[]).await;
     s1.tick(1).await;
     assert_eq!(a.st().block(pos), Some(vanilla::default_state("stone")));
-    let (base, _) = crate::vanilla_likeness::harness::cached_base(smolmc_world::BuiltinPreset::Flat);
-    assert_eq!(base.material(pos), smolmc_world::Material::Air, "edit leaked into the shared base");
+    let (base, _) =
+        crate::vanilla_likeness::harness::cached_base(smolmc_world::BuiltinPreset::Flat);
+    assert_eq!(
+        base.material(pos),
+        smolmc_world::Material::Air,
+        "edit leaked into the shared base"
+    );
     let s2 = Server::start(Spec::survival()).await;
     let b = s2.join("Bob").await;
-    assert_eq!(b.st().block(pos), Some(0), "edit from another server is visible");
+    assert_eq!(
+        b.st().block(pos),
+        Some(0),
+        "edit from another server is visible"
+    );
     a.assert_healthy();
     b.assert_healthy();
 }
@@ -270,7 +367,12 @@ async fn harness_until_is_bounded() {
 /// does not leave its timer thread blocking shutdown.
 #[tokio::test(start_paused = true)]
 async fn harness_real_deadline_passes_through_ready_futures() {
-    let v = crate::vanilla_likeness::harness::real_deadline(std::time::Duration::from_secs(5), "ready", async { 7 }).await;
+    let v = crate::vanilla_likeness::harness::real_deadline(
+        std::time::Duration::from_secs(5),
+        "ready",
+        async { 7 },
+    )
+    .await;
     assert_eq!(v, 7);
 }
 
@@ -278,7 +380,12 @@ async fn harness_real_deadline_passes_through_ready_futures() {
 #[tokio::test(start_paused = true)]
 #[should_panic(expected = "HARNESS TIMEOUT")]
 async fn harness_real_deadline_fires_for_pending_futures() {
-    crate::vanilla_likeness::harness::real_deadline(std::time::Duration::from_millis(200), "never", std::future::pending::<()>()).await;
+    crate::vanilla_likeness::harness::real_deadline(
+        std::time::Duration::from_millis(200),
+        "never",
+        std::future::pending::<()>(),
+    )
+    .await;
 }
 
 /// `Server::settle()` must wait until any async terrain/lighting commit
@@ -301,7 +408,8 @@ async fn harness_settle_waits_for_async_block_commit() {
         s.settle().await;
         let ev = a.events_since(mark);
         assert!(
-            ev.iter().any(|e| matches!(e.pkt, Cb::BlockChangedAck { sequence } if sequence == seq)),
+            ev.iter()
+                .any(|e| matches!(e.pkt, Cb::BlockChangedAck { sequence } if sequence == seq)),
             "missing BlockChangedAck({seq}) after settle (iter {seq}); events:\n{}",
             crate::vanilla_likeness::harness::fmt_events(&ev)
         );
@@ -324,11 +432,16 @@ async fn harness_settle_waits_for_async_block_commit() {
     s.settle().await;
     let ev = a.events_since(mark);
     assert!(
-        ev.iter().any(|e| matches!(e.pkt, Cb::BlockChangedAck { sequence: 11 })),
+        ev.iter()
+            .any(|e| matches!(e.pkt, Cb::BlockChangedAck { sequence: 11 })),
         "missing BlockChangedAck(11) after settle for timed stone break; events:\n{}",
         crate::vanilla_likeness::harness::fmt_events(&ev)
     );
-    assert_eq!(a.st().block(pos), Some(0), "stone must be broken to air before settle returns");
+    assert_eq!(
+        a.st().block(pos),
+        Some(0),
+        "stone must be broken to air before settle returns"
+    );
     a.assert_healthy();
 }
 
@@ -345,8 +458,14 @@ fn harness_extended_26_3_codecs_match_wire_format() {
     assert_eq!(&chat[2..7], b"hello");
     assert_eq!(chat.len(), 1 + 1 + 5 + 8 + 8 + 1 + 1 + 3 + 1);
 
-    assert_eq!(out::player_abilities(true), vec![vanilla::play_sb::PLAYER_ABILITIES as u8, 2]);
-    assert_eq!(out::player_abilities(false), vec![vanilla::play_sb::PLAYER_ABILITIES as u8, 0]);
+    assert_eq!(
+        out::player_abilities(true),
+        vec![vanilla::play_sb::PLAYER_ABILITIES as u8, 2]
+    );
+    assert_eq!(
+        out::player_abilities(false),
+        vec![vanilla::play_sb::PLAYER_ABILITIES as u8, 0]
+    );
     assert_eq!(
         out::creative_slot(36, None),
         vec![vanilla::play_sb::SET_CREATIVE_MODE_SLOT as u8, 0, 36, 0]
@@ -371,7 +490,14 @@ fn harness_extended_26_3_codecs_match_wire_format() {
 
     // Round-trip SetObjective ADD (method=0, blank number format).
     let mut w = Wr::default();
-    w.string("obj").u8(0).u8(8).i16(3).raw(b"Top").varint(0).bool(true).varint(0);
+    w.string("obj")
+        .u8(0)
+        .u8(8)
+        .i16(3)
+        .raw(b"Top")
+        .varint(0)
+        .bool(true)
+        .varint(0);
     let pkt = decode(vanilla::play_cb::SET_OBJECTIVE, &mut Rd::new(&w.0)).unwrap();
     assert!(matches!(
         pkt,
@@ -382,25 +508,47 @@ fn harness_extended_26_3_codecs_match_wire_format() {
     let mut w = Wr::default();
     w.u8(8).i16(2).raw(b"Hi");
     let pkt = decode(vanilla::play_cb::SET_TITLE_TEXT, &mut Rd::new(&w.0)).unwrap();
-    assert_eq!(pkt, Cb::SetTitleText { text: crate::vanilla_likeness::harness::codec::Text(Nbt::String("Hi".into())) });
+    assert_eq!(
+        pkt,
+        Cb::SetTitleText {
+            text: crate::vanilla_likeness::harness::codec::Text(Nbt::String("Hi".into()))
+        }
+    );
 }
 
-fn synthetic(seq: usize, id: i32, pkt: Cb, raw: Vec<u8>) -> crate::vanilla_likeness::harness::Event {
-    crate::vanilla_likeness::harness::Event { tick: 0, seq, id, pkt, raw }
+fn synthetic(
+    seq: usize,
+    id: i32,
+    pkt: Cb,
+    raw: Vec<u8>,
+) -> crate::vanilla_likeness::harness::Event {
+    crate::vanilla_likeness::harness::Event {
+        tick: 0,
+        seq,
+        id,
+        pkt,
+        raw,
+    }
 }
 
 fn translated(key: &str, args: &[&str]) -> Cb {
     use crate::vanilla_likeness::harness::codec::{Nbt, Text};
     let mut fields = vec![("translate".to_owned(), Nbt::String(key.to_owned()))];
     if !args.is_empty() {
-        fields.push(("with".to_owned(), Nbt::List(args.iter().map(|a| Nbt::String((*a).to_owned())).collect())));
+        fields.push((
+            "with".to_owned(),
+            Nbt::List(args.iter().map(|a| Nbt::String((*a).to_owned())).collect()),
+        ));
     }
     // `sendFailure` wraps the message as `Component.empty().append(message)`.
     let wrapped = Nbt::Compound(vec![
         ("text".to_owned(), Nbt::String(String::new())),
         ("extra".to_owned(), Nbt::List(vec![Nbt::Compound(fields)])),
     ]);
-    Cb::SystemChat { text: Text(wrapped), overlay: false }
+    Cb::SystemChat {
+        text: Text(wrapped),
+        overlay: false,
+    }
 }
 
 /// The operator gate accepts only the vanilla order for the player's own
@@ -410,13 +558,42 @@ fn translated(key: &str, args: &[&str]) -> Cb {
 fn harness_operator_gate_requires_own_owner_event_then_commands() {
     use crate::vanilla_likeness::harness::operator_gate_reached;
     let commands = vanilla::play_cb::COMMANDS;
-    let ev = |seq, entity, event| synthetic(seq, vanilla::play_cb::ENTITY_EVENT, Cb::EntityEvent { id: entity, event }, vec![]);
-    let cmd = |seq| synthetic(seq, commands, Cb::Other { id: commands, len: 0 }, vec![]);
+    let ev = |seq, entity, event| {
+        synthetic(
+            seq,
+            vanilla::play_cb::ENTITY_EVENT,
+            Cb::EntityEvent { id: entity, event },
+            vec![],
+        )
+    };
+    let cmd = |seq| {
+        synthetic(
+            seq,
+            commands,
+            Cb::Other {
+                id: commands,
+                len: 0,
+            },
+            vec![],
+        )
+    };
     assert!(operator_gate_reached(&[ev(0, 7, 28), cmd(1)], 7));
-    assert!(!operator_gate_reached(&[cmd(0), ev(1, 7, 28)], 7), "Commands before the event");
-    assert!(!operator_gate_reached(&[ev(0, 8, 28), cmd(1)], 7), "another entity's event");
-    assert!(!operator_gate_reached(&[ev(0, 7, 26), cmd(1)], 7), "GAMEMASTERS level, not the OWNERS default");
-    assert!(!operator_gate_reached(&[ev(0, 7, 28)], 7), "no Commands resend");
+    assert!(
+        !operator_gate_reached(&[cmd(0), ev(1, 7, 28)], 7),
+        "Commands before the event"
+    );
+    assert!(
+        !operator_gate_reached(&[ev(0, 8, 28), cmd(1)], 7),
+        "another entity's event"
+    );
+    assert!(
+        !operator_gate_reached(&[ev(0, 7, 26), cmd(1)], 7),
+        "GAMEMASTERS level, not the OWNERS default"
+    );
+    assert!(
+        !operator_gate_reached(&[ev(0, 7, 28)], 7),
+        "no Commands resend"
+    );
     assert!(!operator_gate_reached(&[], 7));
 }
 
@@ -425,14 +602,44 @@ fn harness_operator_gate_requires_own_owner_event_then_commands() {
 #[test]
 fn harness_command_feedback_matches_translated_system_chat_prefix() {
     use crate::vanilla_likeness::harness::system_chat_starts_with;
-    let chat = synthetic(0, vanilla::play_cb::SYSTEM_CHAT, translated("commands.gamerule.set", &["pvp", "false"]), vec![]);
-    assert!(system_chat_starts_with(&chat, "commands.gamerule.set[pvp,false]"));
-    assert!(!system_chat_starts_with(&chat, "commands.gamerule.set[pvp,true]"));
+    let chat = synthetic(
+        0,
+        vanilla::play_cb::SYSTEM_CHAT,
+        translated("commands.gamerule.set", &["pvp", "false"]),
+        vec![],
+    );
+    assert!(system_chat_starts_with(
+        &chat,
+        "commands.gamerule.set[pvp,false]"
+    ));
+    assert!(!system_chat_starts_with(
+        &chat,
+        "commands.gamerule.set[pvp,true]"
+    ));
     assert!(!system_chat_starts_with(&chat, "commands.gamerule.query"));
-    let bare = synthetic(1, vanilla::play_cb::SYSTEM_CHAT, translated("commands.summon.failed.peaceful", &[]), vec![]);
-    assert!(system_chat_starts_with(&bare, "commands.summon.failed.peaceful"));
-    let other = synthetic(2, vanilla::play_cb::GAME_EVENT, Cb::GameEvent { event: 3, param: 0.0 }, vec![]);
-    assert!(!system_chat_starts_with(&other, ""), "non-chat packets never match");
+    let bare = synthetic(
+        1,
+        vanilla::play_cb::SYSTEM_CHAT,
+        translated("commands.summon.failed.peaceful", &[]),
+        vec![],
+    );
+    assert!(system_chat_starts_with(
+        &bare,
+        "commands.summon.failed.peaceful"
+    ));
+    let other = synthetic(
+        2,
+        vanilla::play_cb::GAME_EVENT,
+        Cb::GameEvent {
+            event: 3,
+            param: 0.0,
+        },
+        vec![],
+    );
+    assert!(
+        !system_chat_starts_with(&other, ""),
+        "non-chat packets never match"
+    );
 }
 
 /// `ClientboundChangeDifficultyPacket` is a `Difficulty` id varint then the
@@ -515,15 +722,40 @@ fn harness_reads_extended_stack_component_codecs() {
     // 2. writable_book_content: 1 page ("p1", no filtered)
     wire.varint(wb).varint(1).string("p1").bool(false);
     // 3. fireworks: duration=2, 1 star (shape=1, colors=[0xff0000], fade=[], trail=true, twinkle=false)
-    wire.varint(fw).varint(2).varint(1).varint(1).varint(1).i32(0xff0000).varint(0).bool(true).bool(false);
+    wire.varint(fw)
+        .varint(2)
+        .varint(1)
+        .varint(1)
+        .varint(1)
+        .i32(0xff0000)
+        .varint(0)
+        .bool(true)
+        .bool(false);
     // 4. banner_patterns: 1 inline layer (stripe_top, dye 14)
-    wire.varint(bp).varint(1).varint(0).string("minecraft:stripe_top").string("block.minecraft.banner.stripe_top").varint(14);
+    wire.varint(bp)
+        .varint(1)
+        .varint(0)
+        .string("minecraft:stripe_top")
+        .string("block.minecraft.banner.stripe_top")
+        .varint(14);
     // 5. trim: holder ids 1 (#0) and 2 (#1)
     wire.varint(tr).varint(1).varint(2);
     // 6. bundle_contents: 1 ItemStackTemplate (stone x3, empty patch)
-    wire.varint(bnd).varint(1).varint(vanilla::item_id("stone")).varint(3).varint(0).varint(0);
+    wire.varint(bnd)
+        .varint(1)
+        .varint(vanilla::item_id("stone"))
+        .varint(3)
+        .varint(0)
+        .varint(0);
     // 7. container: [None, Some(dirt x2)]
-    wire.varint(ctr).varint(2).bool(false).bool(true).varint(vanilla::item_id("dirt")).varint(2).varint(0).varint(0);
+    wire.varint(ctr)
+        .varint(2)
+        .bool(false)
+        .bool(true)
+        .varint(vanilla::item_id("dirt"))
+        .varint(2)
+        .varint(0)
+        .varint(0);
     // Sentinel trailing empty stack
     wire.varint(0);
 
@@ -531,8 +763,14 @@ fn harness_reads_extended_stack_component_codecs() {
     let s = read_stack(&mut r).unwrap();
     assert_eq!(s.name(), "diamond_chestplate");
     assert_eq!(s.components.len(), 7);
-    assert_eq!(s.components[0], (enc, Component::Enchantments(vec![(3, 4)])));
-    assert_eq!(s.components[1], (wb, Component::WritableBook(vec!["p1".into()])));
+    assert_eq!(
+        s.components[0],
+        (enc, Component::Enchantments(vec![(3, 4)]))
+    );
+    assert_eq!(
+        s.components[1],
+        (wb, Component::WritableBook(vec!["p1".into()]))
+    );
     assert_eq!(
         s.components[2],
         (
@@ -549,8 +787,23 @@ fn harness_reads_extended_stack_component_codecs() {
             }
         )
     );
-    assert_eq!(s.components[3], (bp, Component::BannerPatterns(vec![("minecraft:stripe_top".into(), 14)])));
-    assert_eq!(s.components[4], (tr, Component::Trim { material: "#0".into(), pattern: "#1".into() }));
+    assert_eq!(
+        s.components[3],
+        (
+            bp,
+            Component::BannerPatterns(vec![("minecraft:stripe_top".into(), 14)])
+        )
+    );
+    assert_eq!(
+        s.components[4],
+        (
+            tr,
+            Component::Trim {
+                material: "#0".into(),
+                pattern: "#1".into()
+            }
+        )
+    );
     match &s.components[5] {
         (id, Component::Bundle(items)) => {
             assert_eq!(*id, bnd);
@@ -583,12 +836,20 @@ async fn harness_virtual_clock_and_event_stamps_are_exact_and_monotonic() {
     let t0 = s.now();
     for step in 1..=25u64 {
         s.tick(1).await;
-        assert_eq!(s.now(), t0 + step, "Server::now() must advance by exact +1 per tick(1)");
+        assert_eq!(
+            s.now(),
+            t0 + step,
+            "Server::now() must advance by exact +1 per tick(1)"
+        );
     }
     let ev = a.events_since(0);
     assert!(!ev.is_empty(), "join + 25 ticks must record events");
     for (i, w) in ev.windows(2).enumerate() {
-        assert_eq!(w[1].seq, w[0].seq + 1, "event seq must be contiguous at index {i}");
+        assert_eq!(
+            w[1].seq,
+            w[0].seq + 1,
+            "event seq must be contiguous at index {i}"
+        );
         assert!(
             w[1].tick >= w[0].tick,
             "event tick must be monotonic at seq {}: {} -> {}",
@@ -624,7 +885,11 @@ async fn harness_packet_ordering_preserved_across_bursts() {
             _ => None,
         })
         .collect();
-    assert_eq!(acks, (101..=108).collect::<Vec<i32>>(), "BlockChangedAck must preserve strict FIFO order");
+    assert_eq!(
+        acks,
+        (101..=108).collect::<Vec<i32>>(),
+        "BlockChangedAck must preserve strict FIFO order"
+    );
     a.assert_healthy();
 }
 
@@ -640,13 +905,24 @@ async fn harness_fixtures_are_isolated_across_servers() {
         s1.fixture_inventory(&a1, &[(36, "diamond_sword", 1)]).await;
         s1.fixture_time(15_000, false).await;
         s1.tick(2).await;
-        assert_eq!(a1.st().block([2, 64, 0]), Some(vanilla::default_state("stone")));
+        assert_eq!(
+            a1.st().block([2, 64, 0]),
+            Some(vanilla::default_state("stone"))
+        );
         assert_eq!(a1.st().inventory[36].name(), "diamond_sword");
     }
     let s2 = Server::start(Spec::survival()).await;
     let a2 = s2.join("Second").await;
-    assert_eq!(a2.st().block([2, 64, 0]), Some(vanilla::default_state("air")), "block edit leaked across servers");
-    assert_ne!(a2.st().inventory[36].name(), "diamond_sword", "inventory fixture leaked across servers");
+    assert_eq!(
+        a2.st().block([2, 64, 0]),
+        Some(vanilla::default_state("air")),
+        "block edit leaked across servers"
+    );
+    assert_ne!(
+        a2.st().inventory[36].name(),
+        "diamond_sword",
+        "inventory fixture leaked across servers"
+    );
     a2.assert_healthy();
 }
 
@@ -658,7 +934,11 @@ async fn harness_tick_no_light_wait_advances_exact_virtual_ticks() {
     let a = s.join("RawTick").await;
     let t0 = s.now();
     s.tick_no_light_wait(5).await;
-    assert_eq!(s.now(), t0 + 5, "tick_no_light_wait(5) must advance virtual clock by exact 5 ticks");
+    assert_eq!(
+        s.now(),
+        t0 + 5,
+        "tick_no_light_wait(5) must advance virtual clock by exact 5 ticks"
+    );
     a.assert_healthy();
 }
 
@@ -674,34 +954,68 @@ async fn harness_tick_no_light_wait_advances_exact_virtual_ticks() {
 fn harness_reads_combat_item_components() {
     use crate::vanilla_likeness::harness::codec::{Rd, Wr};
     use crate::vanilla_likeness::harness::packets::{
-        BlocksAttacksData, Component, ConsumeEffectData, DamageReductionData, HolderSetRef, SoundRef, read_stack,
+        BlocksAttacksData, Component, ConsumeEffectData, DamageReductionData, HolderSetRef,
+        SoundRef, read_stack,
     };
     let weapon = vanilla::component_id("weapon");
     let blocks = vanilla::component_id("blocks_attacks");
     let resist = vanilla::component_id("damage_resistant");
     let death = vanilla::component_id("death_protection");
     let mut wire = Wr::default();
-    wire.varint(1).varint(vanilla::item_id("shield")).varint(4).varint(0);
+    wire.varint(1)
+        .varint(vanilla::item_id("shield"))
+        .varint(4)
+        .varint(0);
     wire.varint(weapon).varint(3).f32(5.0);
     wire.varint(blocks).f32(0.25).f32(1.0);
     // one reduction: angle 90, no type set, base 0, factor 1; then a direct-set row (ids 7, 9)
     wire.varint(2);
     wire.f32(90.0).bool(false).f32(0.0).f32(1.0);
-    wire.f32(45.0).bool(true).varint(3).varint(7).varint(9).f32(1.0).f32(0.5);
+    wire.f32(45.0)
+        .bool(true)
+        .varint(3)
+        .varint(7)
+        .varint(9)
+        .f32(1.0)
+        .f32(0.5);
     wire.f32(3.0).f32(1.0).f32(1.0);
-    wire.bool(true).varint(0).string("minecraft:bypasses_shield");
+    wire.bool(true)
+        .varint(0)
+        .string("minecraft:bypasses_shield");
     wire.bool(true).varint(11);
-    wire.bool(true).varint(0).string("minecraft:custom.break").bool(true).f32(16.0);
+    wire.bool(true)
+        .varint(0)
+        .string("minecraft:custom.break")
+        .bool(true)
+        .f32(16.0);
     wire.varint(resist).varint(0).string("minecraft:is_fire");
     // apply_effects [regeneration-like id 9, amp 1, 900 ticks], prob 1; clear_all; play_sound id 5
     wire.varint(death).varint(3);
-    wire.varint(0).varint(1).varint(9).varint(1).varint(900).bool(false).bool(true).bool(true).bool(false).f32(1.0);
+    wire.varint(0)
+        .varint(1)
+        .varint(9)
+        .varint(1)
+        .varint(900)
+        .bool(false)
+        .bool(true)
+        .bool(true)
+        .bool(false)
+        .f32(1.0);
     wire.varint(2);
     wire.varint(4).varint(6);
     let mut r = Rd::new(&wire.0);
     let s = read_stack(&mut r).unwrap();
     r.finish().unwrap();
-    assert_eq!(s.components[0], (weapon, Component::Weapon { damage_per_attack: 3, disable_blocking_seconds: 5.0 }));
+    assert_eq!(
+        s.components[0],
+        (
+            weapon,
+            Component::Weapon {
+                damage_per_attack: 3,
+                disable_blocking_seconds: 5.0
+            }
+        )
+    );
     assert_eq!(
         s.components[1],
         (
@@ -710,7 +1024,12 @@ fn harness_reads_combat_item_components() {
                 block_delay_seconds: 0.25,
                 disable_cooldown_scale: 1.0,
                 damage_reductions: vec![
-                    DamageReductionData { horizontal_blocking_angle: 90.0, types: None, base: 0.0, factor: 1.0 },
+                    DamageReductionData {
+                        horizontal_blocking_angle: 90.0,
+                        types: None,
+                        base: 0.0,
+                        factor: 1.0
+                    },
                     DamageReductionData {
                         horizontal_blocking_angle: 45.0,
                         types: Some(HolderSetRef::Direct(vec![7, 9])),
@@ -721,17 +1040,29 @@ fn harness_reads_combat_item_components() {
                 item_damage: (3.0, 1.0, 1.0),
                 bypassed_by: Some(HolderSetRef::Tag("minecraft:bypasses_shield".into())),
                 block_sound: Some(SoundRef::Registry(10)),
-                disable_sound: Some(SoundRef::Inline { location: "minecraft:custom.break".into(), fixed_range: Some(16.0) }),
+                disable_sound: Some(SoundRef::Inline {
+                    location: "minecraft:custom.break".into(),
+                    fixed_range: Some(16.0)
+                }),
             })
         )
     );
-    assert_eq!(s.components[2], (resist, Component::DamageResistant(HolderSetRef::Tag("minecraft:is_fire".into()))));
+    assert_eq!(
+        s.components[2],
+        (
+            resist,
+            Component::DamageResistant(HolderSetRef::Tag("minecraft:is_fire".into()))
+        )
+    );
     assert_eq!(
         s.components[3],
         (
             death,
             Component::DeathProtection(vec![
-                ConsumeEffectData::ApplyEffects { effects: vec![(9, 1, 900)], probability: 1.0 },
+                ConsumeEffectData::ApplyEffects {
+                    effects: vec![(9, 1, 900)],
+                    probability: 1.0
+                },
                 ConsumeEffectData::ClearAllEffects,
                 ConsumeEffectData::PlaySound(SoundRef::Registry(5)),
             ])
@@ -744,8 +1075,26 @@ fn harness_reads_combat_item_components() {
 fn spawn_login(dim_type: i32, dimension: &str) -> Vec<u8> {
     use crate::vanilla_likeness::harness::codec::Wr;
     let mut w = Wr::packet(vanilla::play_cb::LOGIN);
-    w.i32(7).bool(false).varint(1).string(dimension).varint(20).varint(8).varint(8).bool(false).bool(true).bool(false);
-    w.varint(dim_type).string(dimension).i64(0).varint(0).varint(0).bool(false).bool(false).bool(false).varint(0).varint(63);
+    w.i32(7)
+        .bool(false)
+        .varint(1)
+        .string(dimension)
+        .varint(20)
+        .varint(8)
+        .varint(8)
+        .bool(false)
+        .bool(true)
+        .bool(false);
+    w.varint(dim_type)
+        .string(dimension)
+        .i64(0)
+        .varint(0)
+        .varint(0)
+        .bool(false)
+        .bool(false)
+        .bool(false)
+        .varint(0)
+        .varint(63);
     w.bool(false).bool(false);
     w.0
 }
@@ -754,7 +1103,16 @@ fn spawn_login(dim_type: i32, dimension: &str) -> Vec<u8> {
 fn spawn_respawn(dim_type: i32, dimension: &str) -> Vec<u8> {
     use crate::vanilla_likeness::harness::codec::Wr;
     let mut w = Wr::packet(vanilla::play_cb::RESPAWN);
-    w.varint(dim_type).string(dimension).i64(0).varint(0).varint(0).bool(false).bool(false).bool(false).varint(0).varint(63);
+    w.varint(dim_type)
+        .string(dimension)
+        .i64(0)
+        .varint(0)
+        .varint(0)
+        .bool(false)
+        .bool(false)
+        .bool(false)
+        .varint(0)
+        .varint(63);
     w.u8(0);
     w.0
 }
@@ -767,12 +1125,27 @@ fn sectioned_chunk(x: i32, z: i32, sections: usize, first: i32) -> Vec<u8> {
     for i in 0..sections {
         // LevelChunkSection.write: nonEmptyBlockCount, fluidCount, states, biomes;
         // PalettedContainer single-value: bits 0, VarInt value, no data longs.
-        data.i16(4096).i16(0).u8(0).varint(first + i as i32).u8(0).varint(0);
+        data.i16(4096)
+            .i16(0)
+            .u8(0)
+            .varint(first + i as i32)
+            .u8(0)
+            .varint(0);
     }
     let mut w = Wr::packet(vanilla::play_cb::LEVEL_CHUNK_WITH_LIGHT);
-    w.i32(x).i32(z).varint(0).varint(data.0.len() as i32).raw(&data.0);
+    w.i32(x)
+        .i32(z)
+        .varint(0)
+        .varint(data.0.len() as i32)
+        .raw(&data.0);
     // Block entities, then ClientboundLightUpdatePacketData (empty masks and arrays).
-    w.varint(0).varint(0).varint(0).varint(0).varint(0).varint(0).varint(0);
+    w.varint(0)
+        .varint(0)
+        .varint(0)
+        .varint(0)
+        .varint(0)
+        .varint(0)
+        .varint(0);
     w.0
 }
 
@@ -791,7 +1164,10 @@ fn harness_decodes_chunks_with_the_current_dimension_layout() {
     use crate::vanilla_likeness::harness::{ClientState, receive};
 
     let mut st = ClientState::default();
-    let tall = Nbt::Compound(vec![("min_y".into(), Nbt::Int(-128)), ("height".into(), Nbt::Int(512))]);
+    let tall = Nbt::Compound(vec![
+        ("min_y".into(), Nbt::Int(-128)),
+        ("height".into(), Nbt::Int(512)),
+    ]);
     st.record_registry(
         "minecraft:dimension_type".into(),
         vec![
@@ -803,26 +1179,54 @@ fn harness_decodes_chunks_with_the_current_dimension_layout() {
         ],
     );
     assert_eq!(st.layout, ChunkLayout::OVERWORLD, "layout before Login");
-    assert_eq!((ChunkLayout::OVERWORLD.sections(), ChunkLayout::THE_NETHER.sections(), ChunkLayout::THE_END.sections()), (24, 16, 16));
+    assert_eq!(
+        (
+            ChunkLayout::OVERWORLD.sections(),
+            ChunkLayout::THE_NETHER.sections(),
+            ChunkLayout::THE_END.sections()
+        ),
+        (24, 16, 16)
+    );
 
     // Nether: 16 sections decode; the old fixed overworld count cannot.
     let nether_chunk = sectioned_chunk(2, -3, 16, 1);
-    assert!(decode(vanilla::play_cb::LEVEL_CHUNK_WITH_LIGHT, &mut Rd::new(&nether_chunk[1..])).is_err(), "overworld layout must reject a 16-section chunk");
+    assert!(
+        decode(
+            vanilla::play_cb::LEVEL_CHUNK_WITH_LIGHT,
+            &mut Rd::new(&nether_chunk[1..])
+        )
+        .is_err(),
+        "overworld layout must reject a 16-section chunk"
+    );
     receive(&mut st, &spawn_login(0, "minecraft:the_nether"), 0);
-    assert_eq!((st.layout, st.dimension.as_deref()), (ChunkLayout::THE_NETHER, Some("minecraft:the_nether")));
+    assert_eq!(
+        (st.layout, st.dimension.as_deref()),
+        (ChunkLayout::THE_NETHER, Some("minecraft:the_nether"))
+    );
     receive(&mut st, &nether_chunk, 1);
     assert!(st.decode_errors.is_empty(), "{:?}", st.decode_errors);
     assert_eq!(st.chunks[&(2, -3)].len(), 16);
     assert_eq!(st.block([32, 0, -48]), Some(1), "y 0 is section 0");
     assert_eq!(st.block([47, 255, -33]), Some(16), "y 255 is section 15");
-    assert_eq!((st.block([32, -1, -48]), st.block([32, 256, -48])), (None, None), "outside the nether's build height");
+    assert_eq!(
+        (st.block([32, -1, -48]), st.block([32, 256, -48])),
+        (None, None),
+        "outside the nether's build height"
+    );
 
     // Respawn into the overworld: new level, old chunks dropped, 24 sections.
     receive(&mut st, &spawn_respawn(1, "minecraft:overworld"), 2);
     assert_eq!((st.layout, st.chunks.len()), (ChunkLayout::OVERWORLD, 0));
     receive(&mut st, &sectioned_chunk(0, 0, 24, 100), 3);
     assert!(st.decode_errors.is_empty(), "{:?}", st.decode_errors);
-    assert_eq!((st.block([0, -64, 0]), st.block([0, 319, 0]), st.block([0, 320, 0])), (Some(100), Some(123), None));
+    assert_eq!(
+        (
+            st.block([0, -64, 0]),
+            st.block([0, 319, 0]),
+            st.block([0, 320, 0])
+        ),
+        (Some(100), Some(123), None)
+    );
 
     // Same-level respawn keeps the client's chunks.
     receive(&mut st, &spawn_respawn(1, "minecraft:overworld"), 4);
@@ -836,15 +1240,28 @@ fn harness_decodes_chunks_with_the_current_dimension_layout() {
 
     // Synchronised data wins: min_y -128, height 512 → 32 sections.
     receive(&mut st, &spawn_respawn(3, "test:tall_level"), 7);
-    assert_eq!(st.layout, ChunkLayout { min_y: -128, height: 512 });
+    assert_eq!(
+        st.layout,
+        ChunkLayout {
+            min_y: -128,
+            height: 512
+        }
+    );
     receive(&mut st, &sectioned_chunk(1, 1, 32, 1), 8);
     assert!(st.decode_errors.is_empty(), "{:?}", st.decode_errors);
-    assert_eq!((st.block([16, -128, 16]), st.block([16, 383, 16])), (Some(1), Some(32)));
+    assert_eq!(
+        (st.block([16, -128, 16]), st.block([16, 383, 16])),
+        (Some(1), Some(32))
+    );
 
     // A type with neither data nor a vanilla definition is reported.
     receive(&mut st, &spawn_respawn(4, "test:unknown_level"), 9);
     assert_eq!(st.decode_errors.len(), 1, "{:?}", st.decode_errors);
-    assert!(st.decode_errors[0].contains("test:unknown"), "{:?}", st.decode_errors);
+    assert!(
+        st.decode_errors[0].contains("test:unknown"),
+        "{:?}",
+        st.decode_errors
+    );
 }
 
 /// The SmolMC join path resolves the Login dimension type to the overworld
@@ -882,25 +1299,69 @@ fn harness_reads_vibration_particle_options() {
         source(&mut w);
         w.varint(arrival);
         w.bool(false).bool(true).f64(1.5).f64(64.0).f64(-2.5);
-        w.f32(0.0).f32(0.0).f32(0.0).f32(0.0).f32(0.0).f32(0.0).varint(1).varint(0);
+        w.f32(0.0)
+            .f32(0.0)
+            .f32(0.0)
+            .f32(0.0)
+            .f32(0.0)
+            .f32(0.0)
+            .varint(1)
+            .varint(0);
         w.0
     };
     let cases: [(&dyn Fn(&mut Wr), i32, Vibration); 2] = [
-        (&|w: &mut Wr| { w.varint(0).block_pos([5, -60, -7]); }, 3, Vibration { destination: PositionSource::Block([5, -60, -7]), arrival_ticks: 3 }),
-        (&|w: &mut Wr| { w.varint(1).varint(42).f32(1.62); }, 17, Vibration { destination: PositionSource::Entity { id: 42, y_offset: 1.62 }, arrival_ticks: 17 }),
+        (
+            &|w: &mut Wr| {
+                w.varint(0).block_pos([5, -60, -7]);
+            },
+            3,
+            Vibration {
+                destination: PositionSource::Block([5, -60, -7]),
+                arrival_ticks: 3,
+            },
+        ),
+        (
+            &|w: &mut Wr| {
+                w.varint(1).varint(42).f32(1.62);
+            },
+            17,
+            Vibration {
+                destination: PositionSource::Entity {
+                    id: 42,
+                    y_offset: 1.62,
+                },
+                arrival_ticks: 17,
+            },
+        ),
     ];
     for (source, arrival, want) in cases {
         let wire = level_particles(source, arrival);
         let mut r = Rd::new(&wire);
-        let Cb::Particles { particle, always, pos, count, .. } = decode(vanilla::play_cb::LEVEL_PARTICLES, &mut r).unwrap() else {
+        let Cb::Particles {
+            particle,
+            always,
+            pos,
+            count,
+            ..
+        } = decode(vanilla::play_cb::LEVEL_PARTICLES, &mut r).unwrap()
+        else {
             panic!("not a particles packet")
         };
         r.finish().unwrap();
         assert_eq!(particle.name(), "vibration");
         assert_eq!(particle.vibration(), Some(want));
-        assert_eq!((always, pos, count), (true, [1.5, 64.0, -2.5], 1), "fields after the options misaligned");
+        assert_eq!(
+            (always, pos, count),
+            (true, [1.5, 64.0, -2.5], 1),
+            "fields after the options misaligned"
+        );
     }
     // An unregistered position source type is a decode error, not a guess.
-    let wire = level_particles(&|w: &mut Wr| { w.varint(2).varint(0); }, 1);
+    let wire = level_particles(
+        &|w: &mut Wr| {
+            w.varint(2).varint(0);
+        },
+        1,
+    );
     assert!(decode(vanilla::play_cb::LEVEL_PARTICLES, &mut Rd::new(&wire)).is_err());
 }

@@ -51,8 +51,18 @@ async fn absorption_amount_cleared_when_the_effect_expires() {
     s.fixture_effect(&a, "absorption", 1, 20).await;
     s.tick(25).await;
     let ev = a.events_since(m);
-    assert_eq!(effect_removals(&ev, a.entity(), "absorption"), vec![t0 + 20], "{}", quiet(&ev));
-    assert_eq!(absorption_steps(&ev, a.entity(), t0), vec![(1, 8.0), (21, 0.0)], "{}", quiet(&ev));
+    assert_eq!(
+        effect_removals(&ev, a.entity(), "absorption"),
+        vec![t0 + 20],
+        "{}",
+        quiet(&ev)
+    );
+    assert_eq!(
+        absorption_steps(&ev, a.entity(), t0),
+        vec![(1, 8.0), (21, 0.0)],
+        "{}",
+        quiet(&ev)
+    );
 }
 
 /// VANILLA: Absorption I (D = 600) then Absorption II (D = 20) in one gap:
@@ -76,11 +86,29 @@ async fn absorption_downgrade_to_hidden_effect_clamps_the_amount() {
     let ev = a.events_since(m);
     let me = a.entity();
     let packets = effect_packets(&ev, me, "absorption");
-    let downgrade: Vec<_> = packets.iter().filter(|x| (x.1, x.2) == (0, 580)).map(|x| (x.0 - t0, x.3)).collect();
-    assert_eq!(downgrade, vec![(20, 6)], "downgrade packet (tick - t0, flags):\n{}", quiet(&ev));
+    let downgrade: Vec<_> = packets
+        .iter()
+        .filter(|x| (x.1, x.2) == (0, 580))
+        .map(|x| (x.0 - t0, x.3))
+        .collect();
+    assert_eq!(
+        downgrade,
+        vec![(20, 6)],
+        "downgrade packet (tick - t0, flags):\n{}",
+        quiet(&ev)
+    );
     let shapes: Vec<_> = packets.iter().map(|x| (x.1, x.2, x.3)).collect();
-    assert_eq!(shapes, vec![(0, 600, 14), (1, 20, 6), (0, 580, 6)], "absorption packets (amp, duration, flags)");
-    assert_eq!(absorption_steps(&ev, me, t0).last().copied(), Some((21, 4.0)), "{}", quiet(&ev));
+    assert_eq!(
+        shapes,
+        vec![(0, 600, 14), (1, 20, 6), (0, 580, 6)],
+        "absorption packets (amp, duration, flags)"
+    );
+    assert_eq!(
+        absorption_steps(&ev, me, t0).last().copied(),
+        Some((21, 4.0)),
+        "{}",
+        quiet(&ev)
+    );
     assert_eq!(effect_removals(&ev, me, "absorption"), Vec::<u64>::new());
 }
 
@@ -98,15 +126,33 @@ async fn weaker_absorption_reapplication_refills_the_amount() {
     s.tick(2).await;
     s.fixture_effect(&a, "instant_damage", 0, 1).await;
     s.tick(3).await;
-    assert_eq!(a.st().self_meta.get(&META_ABSORPTION).cloned(), Some(MetaValue::Float(2.0)), "PRECONDITION: 8 - 6 absorbed");
-    assert_eq!(health(&a), 20.0, "PRECONDITION: absorbed hit left health alone");
+    assert_eq!(
+        a.st().self_meta.get(&META_ABSORPTION).cloned(),
+        Some(MetaValue::Float(2.0)),
+        "PRECONDITION: 8 - 6 absorbed"
+    );
+    assert_eq!(
+        health(&a),
+        20.0,
+        "PRECONDITION: absorbed hit left health alone"
+    );
     let m = a.mark();
     let t0 = s.now();
     s.fixture_effect(&a, "absorption", 0, 100).await;
     s.tick(3).await;
     let ev = a.events_since(m);
-    assert_eq!(effect_packets(&ev, a.entity(), "absorption"), vec![], "{}", quiet(&ev));
-    assert_eq!(absorption_steps(&ev, a.entity(), t0), vec![(1, 4.0)], "{}", quiet(&ev));
+    assert_eq!(
+        effect_packets(&ev, a.entity(), "absorption"),
+        vec![],
+        "{}",
+        quiet(&ev)
+    );
+    assert_eq!(
+        absorption_steps(&ev, a.entity(), t0),
+        vec![(1, 4.0)],
+        "{}",
+        quiet(&ev)
+    );
 }
 
 /// VANILLA: `update` with the same amplifier and the same duration: neither
@@ -123,8 +169,16 @@ async fn identical_strength_reapplication_sends_no_update() {
     s.fixture_effect(&a, "strength", 0, 600).await;
     s.tick(2).await;
     let ev = a.events_since(m);
-    let got: Vec<_> = effect_packets(&ev, a.entity(), "strength").into_iter().map(|x| (x.1, x.2, x.3)).collect();
-    assert_eq!(got.len(), 1, "one packet for two identical applications (t0 {t0}): {got:?}\n{}", quiet(&ev));
+    let got: Vec<_> = effect_packets(&ev, a.entity(), "strength")
+        .into_iter()
+        .map(|x| (x.1, x.2, x.3))
+        .collect();
+    assert_eq!(
+        got.len(),
+        1,
+        "one packet for two identical applications (t0 {t0}): {got:?}\n{}",
+        quiet(&ev)
+    );
     assert_eq!(got, vec![(0, 600, 14)], "the add packet");
 }
 
@@ -141,7 +195,10 @@ async fn infinite_strength_extends_a_finite_one() {
     s.fixture_effect(&a, "strength", 0, -1).await;
     s.tick(2).await;
     let ev = a.events_since(m);
-    let got: Vec<_> = effect_packets(&ev, a.entity(), "strength").into_iter().map(|x| (x.1, x.2, x.3)).collect();
+    let got: Vec<_> = effect_packets(&ev, a.entity(), "strength")
+        .into_iter()
+        .map(|x| (x.1, x.2, x.3))
+        .collect();
     assert_eq!(got, vec![(0, 200, 14), (0, -1, 6)], "{}", quiet(&ev));
 }
 
@@ -179,10 +236,22 @@ async fn strength_hidden_chain_controls_melee_damage() {
         assert_eq!(h, want, "B's health after A's hit at t0+{at}");
     }
     let packets = effect_packets(&ev, f.a.entity(), "strength");
-    let downgrades: Vec<_> = packets.iter().filter(|x| x.0 > t0 + 1).map(|x| (x.0 - t0, x.1, x.2, x.3)).collect();
-    assert_eq!(downgrades, vec![(20, 1, 80, 6), (100, 0, 500, 6)], "downgrades (tick - t0, amp, duration, flags)");
+    let downgrades: Vec<_> = packets
+        .iter()
+        .filter(|x| x.0 > t0 + 1)
+        .map(|x| (x.0 - t0, x.1, x.2, x.3))
+        .collect();
+    assert_eq!(
+        downgrades,
+        vec![(20, 1, 80, 6), (100, 0, 500, 6)],
+        "downgrades (tick - t0, amp, duration, flags)"
+    );
     let shapes: Vec<_> = packets.iter().map(|x| (x.1, x.2, x.3)).collect();
-    assert_eq!(shapes, vec![(0, 600, 14), (2, 20, 6), (1, 80, 6), (0, 500, 6)], "strength packets (amp, duration, flags)");
+    assert_eq!(
+        shapes,
+        vec![(0, 600, 14), (2, 20, 6), (1, 80, 6), (0, 500, 6)],
+        "strength packets (amp, duration, flags)"
+    );
 }
 
 /// A observes B (`B_POS`) dying from Wither (D = 40, due at k = 1) while B
@@ -197,7 +266,10 @@ async fn wither_death_with(effect: &str) -> (Fight, u64, Vec<Event>) {
     f.s.fixture_effect(&f.b, "wither", 0, 40).await;
     f.s.tick(30).await;
     let ev = f.a.events_since(m);
-    assert!(kill_messages(&f.b.events_since(0)).len() == 1, "PRECONDITION: B died to Wither");
+    assert!(
+        kill_messages(&f.b.events_since(0)).len() == 1,
+        "PRECONDITION: B died to Wither"
+    );
     (f, t0, ev)
 }
 
@@ -212,8 +284,16 @@ async fn wither_death_with(effect: &str) -> (Fight, u64, Vec<Event>) {
 #[tokio::test(start_paused = true)]
 async fn oozing_spawns_two_slimes_when_the_corpse_is_removed() {
     let (_f, t0, ev) = wither_death_with("oozing").await;
-    let slimes: Vec<_> = added_of(&ev, "slime").into_iter().map(|(t, _, p)| (t - t0, p)).collect();
-    assert_eq!(slimes, vec![(21, [2.5, 64.5, 0.5]), (21, [2.5, 64.5, 0.5])], "{}", quiet(&ev));
+    let slimes: Vec<_> = added_of(&ev, "slime")
+        .into_iter()
+        .map(|(t, _, p)| (t - t0, p))
+        .collect();
+    assert_eq!(
+        slimes,
+        vec![(21, [2.5, 64.5, 0.5]), (21, [2.5, 64.5, 0.5])],
+        "{}",
+        quiet(&ev)
+    );
 }
 
 /// VANILLA: Wind Charged's `onMobRemoved(KILLED)` explodes at
@@ -233,7 +313,11 @@ async fn wind_charged_bursts_when_the_corpse_is_removed() {
         .collect();
     assert_eq!(bursts.len(), 1, "{}", quiet(&ev));
     let (t, c, r) = bursts[0];
-    assert_eq!((t, c), (21, [2.5, 64.0 + f64::from(1.8f32 / 2.0f32), 0.5]), "burst tick and centre");
+    assert_eq!(
+        (t, c),
+        (21, [2.5, 64.0 + f64::from(1.8f32 / 2.0f32), 0.5]),
+        "burst tick and centre"
+    );
     assert!((3.0..5.0).contains(&r), "radius {r} outside [3, 5)");
 }
 
@@ -252,7 +336,9 @@ async fn weaving_places_cobwebs_when_the_corpse_is_removed() {
     let webs: Vec<(u64, [i32; 3])> = ev
         .iter()
         .filter_map(|e| match e.pkt {
-            Cb::LevelEvent { kind: 3018, pos, .. } => Some((e.tick - t0, pos)),
+            Cb::LevelEvent {
+                kind: 3018, pos, ..
+            } => Some((e.tick - t0, pos)),
             _ => None,
         })
         .collect();
@@ -262,16 +348,28 @@ async fn weaving_places_cobwebs_when_the_corpse_is_removed() {
     for e in &ev {
         match &e.pkt {
             Cb::BlockUpdate { pos, state } if *state == cobweb => placed.push(*pos),
-            Cb::SectionBlocks { updates } => placed.extend(updates.iter().filter(|u| u.1 == cobweb).map(|u| u.0)),
+            Cb::SectionBlocks { updates } => {
+                placed.extend(updates.iter().filter(|u| u.1 == cobweb).map(|u| u.0))
+            }
             _ => {}
         }
     }
     for (t, p) in &webs {
         assert_eq!(*t, 21, "cobweb event tick for {p:?}");
-        assert!(p[1] == 64 && (p[0] - 2).abs() <= 1 && p[2].abs() <= 1, "cobweb {p:?} outside the valid cube");
-        assert!(placed.contains(p), "no cobweb block update at {p:?}: {placed:?}");
+        assert!(
+            p[1] == 64 && (p[0] - 2).abs() <= 1 && p[2].abs() <= 1,
+            "cobweb {p:?} outside the valid cube"
+        );
+        assert!(
+            placed.contains(p),
+            "no cobweb block update at {p:?}: {placed:?}"
+        );
     }
-    assert_eq!(placed.len(), webs.len(), "one cobweb per level event: {placed:?} vs {webs:?}");
+    assert_eq!(
+        placed.len(),
+        webs.len(),
+        "one cobweb per level event: {placed:?} vs {webs:?}"
+    );
 }
 
 /// VANILLA: Oozing on a melee death: A's punch kills B (1 health) in the
@@ -291,7 +389,10 @@ async fn oozing_on_melee_death_spawns_two_slimes_twenty_ticks_later() {
     f.s.tick(25).await;
     let ev = f.a.events_since(m);
     assert_health(&f.b, 0.0, "PRECONDITION: B killed by the punch");
-    let ticks: Vec<u64> = added_of(&ev, "slime").into_iter().map(|x| x.0 - t0).collect();
+    let ticks: Vec<u64> = added_of(&ev, "slime")
+        .into_iter()
+        .map(|x| x.0 - t0)
+        .collect();
     assert_eq!(ticks, vec![20, 20], "{}", quiet(&ev));
 }
 
@@ -316,14 +417,31 @@ async fn respawned_player_starts_without_the_corpse_effects() {
     f.s.tick(28).await;
     let before = f.b.events_since(mb);
     assert_health(&f.b, 0.0, "PRECONDITION: B killed by the punch");
-    assert_eq!(all_removals(&before, f.b.entity()), vec![], "no RemoveMobEffect from death to corpse removal:\n{}", quiet(&before));
+    assert_eq!(
+        all_removals(&before, f.b.entity()),
+        vec![],
+        "no RemoveMobEffect from death to corpse removal:\n{}",
+        quiet(&before)
+    );
     let mr = f.b.mark();
     f.b.send(out::client_command(0));
     f.s.tick(100).await;
     let after = f.b.events_since(mr);
-    let respawn_at = after.iter().find(|e| e.id == vanilla::play_cb::RESPAWN).map(|e| e.seq).expect("PRECONDITION: Respawn packet");
-    let resent: Vec<_> = after.iter().filter(|e| e.seq > respawn_at && matches!(e.pkt, Cb::UpdateMobEffect { .. })).collect();
+    let respawn_at = after
+        .iter()
+        .find(|e| e.id == vanilla::play_cb::RESPAWN)
+        .map(|e| e.seq)
+        .expect("PRECONDITION: Respawn packet");
+    let resent: Vec<_> = after
+        .iter()
+        .filter(|e| e.seq > respawn_at && matches!(e.pkt, Cb::UpdateMobEffect { .. }))
+        .collect();
     assert!(resent.is_empty(), "no effects after respawn: {resent:?}");
-    assert_eq!(damage_events(&after, f.b.entity()), vec![], "{}", quiet(&after));
+    assert_eq!(
+        damage_events(&after, f.b.entity()),
+        vec![],
+        "{}",
+        quiet(&after)
+    );
     assert_eq!(f.b.st().health.map(|h| h.0), Some(20.0), "respawned health");
 }

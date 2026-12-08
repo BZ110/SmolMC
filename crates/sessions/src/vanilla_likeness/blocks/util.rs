@@ -53,7 +53,12 @@ pub fn state_ticks(ev: &[Event], pos: [i32; 3]) -> Vec<(u64, i32)> {
         match &e.pkt {
             Cb::BlockUpdate { pos: p, state } if *p == pos => out.push((e.tick, *state)),
             Cb::SectionBlocks { updates } => {
-                out.extend(updates.iter().filter(|(p, _)| *p == pos).map(|(_, s)| (e.tick, *s)));
+                out.extend(
+                    updates
+                        .iter()
+                        .filter(|(p, _)| *p == pos)
+                        .map(|(_, s)| (e.tick, *s)),
+                );
             }
             _ => {}
         }
@@ -107,7 +112,14 @@ pub fn abort(a: &Client, pos: [i32; 3], seq: i32) {
 /// Right-click a block face with the main hand (`ServerboundUseItemOnPacket`).
 /// `cursor` is relative to the block (BlockHitResult location - pos).
 pub fn use_on(a: &Client, pos: [i32; 3], face: u8, cursor: [f32; 3], seq: i32) {
-    a.send(out::use_item_on(0, pos, i32::from(face), cursor, false, seq));
+    a.send(out::use_item_on(
+        0,
+        pos,
+        i32::from(face),
+        cursor,
+        false,
+        seq,
+    ));
 }
 /// Cursor at the centre of `face` (what a client sends when aiming at it).
 pub fn face_center(face: u8) -> [f32; 3] {
@@ -135,7 +147,9 @@ pub fn rel(pos: [i32; 3], face: u8) -> [i32; 3] {
 
 /// Block state the client currently models at `pos` (panics if unloaded).
 pub fn block_at(a: &Client, pos: [i32; 3]) -> i32 {
-    a.st().block(pos).unwrap_or_else(|| panic!("chunk for {pos:?} not loaded on client"))
+    a.st()
+        .block(pos)
+        .unwrap_or_else(|| panic!("chunk for {pos:?} not loaded on client"))
 }
 pub fn describe(state: i32) -> String {
     vanilla::describe_state(state)
@@ -144,11 +158,25 @@ pub fn describe(state: i32) -> String {
 pub fn show(ev: &[Event]) -> String {
     let v: Vec<String> = ev
         .iter()
-        .filter(|e| !matches!(e.pkt, Cb::Chunk { .. } | Cb::ChunkBatchStart | Cb::ChunkBatchFinished { .. } | Cb::KeepAlive { .. } | Cb::ChunkCacheCenter { .. } | Cb::ForgetChunk { .. }))
+        .filter(|e| {
+            !matches!(
+                e.pkt,
+                Cb::Chunk { .. }
+                    | Cb::ChunkBatchStart
+                    | Cb::ChunkBatchFinished { .. }
+                    | Cb::KeepAlive { .. }
+                    | Cb::ChunkCacheCenter { .. }
+                    | Cb::ForgetChunk { .. }
+            )
+        })
         .map(|e| format!("t{} {:?}", e.tick, e.pkt))
         .collect();
     let n = v.len();
-    if n > 60 { format!("...{} earlier...\n{}", n - 60, v[n - 60..].join("\n")) } else { v.join("\n") }
+    if n > 60 {
+        format!("...{} earlier...\n{}", n - 60, v[n - 60..].join("\n"))
+    } else {
+        v.join("\n")
+    }
 }
 
 /// Item entities spawned in `ev`: (entity id, pos, velocity, stack from
@@ -158,14 +186,18 @@ pub fn item_drops(ev: &[Event]) -> Vec<(i32, [f64; 3], [f64; 3], Option<(String,
     let item = vanilla::entity_type("item");
     let mut out = Vec::new();
     for e in ev {
-        if let Cb::AddEntity { id, kind, pos, vel, .. } = &e.pkt
+        if let Cb::AddEntity {
+            id, kind, pos, vel, ..
+        } = &e.pkt
             && *kind == item
         {
             let stack = ev.iter().find_map(|d| match &d.pkt {
-                Cb::EntityData { id: i, values } if i == id => values.iter().find_map(|(k, v)| match (k, v) {
-                    (8, MetaValue::Stack(s)) => Some((s.name().to_string(), s.count)),
-                    _ => None,
-                }),
+                Cb::EntityData { id: i, values } if i == id => {
+                    values.iter().find_map(|(k, v)| match (k, v) {
+                        (8, MetaValue::Stack(s)) => Some((s.name().to_string(), s.count)),
+                        _ => None,
+                    })
+                }
                 _ => None,
             });
             out.push((*id, *pos, *vel, stack));
@@ -193,21 +225,52 @@ pub fn updates_at(ev: &[Event], pos: [i32; 3]) -> Vec<(u64, i32)> {
     v
 }
 pub fn acks(ev: &[Event]) -> Vec<(u64, i32)> {
-    ev.iter().filter_map(|e| match e.pkt { Cb::BlockChangedAck { sequence } => Some((e.tick, sequence)), _ => None }).collect()
+    ev.iter()
+        .filter_map(|e| match e.pkt {
+            Cb::BlockChangedAck { sequence } => Some((e.tick, sequence)),
+            _ => None,
+        })
+        .collect()
 }
 pub fn destruction(ev: &[Event], pos: [i32; 3]) -> Vec<(u64, i32, i8)> {
-    ev.iter().filter_map(|e| match e.pkt { Cb::BlockDestruction { id, pos: p, progress } if p == pos => Some((e.tick, id, progress)), _ => None }).collect()
+    ev.iter()
+        .filter_map(|e| match e.pkt {
+            Cb::BlockDestruction {
+                id,
+                pos: p,
+                progress,
+            } if p == pos => Some((e.tick, id, progress)),
+            _ => None,
+        })
+        .collect()
 }
 pub fn level_events(ev: &[Event], kind: i32) -> Vec<(u64, [i32; 3], i32)> {
-    ev.iter().filter_map(|e| match e.pkt { Cb::LevelEvent { kind: k, pos, data, .. } if k == kind => Some((e.tick, pos, data)), _ => None }).collect()
+    ev.iter()
+        .filter_map(|e| match e.pkt {
+            Cb::LevelEvent {
+                kind: k, pos, data, ..
+            } if k == kind => Some((e.tick, pos, data)),
+            _ => None,
+        })
+        .collect()
 }
 /// `ClientboundSoundPacket` events: (tick, sound name, source, fixed-point pos, volume, pitch).
 pub fn sounds(ev: &[Event]) -> Vec<(u64, String, i32, [i32; 3], f32, f32)> {
     ev.iter()
         .filter_map(|e| match &e.pkt {
-            Cb::Sound { sound, inline, source, pos, volume, pitch, .. } => Some((
+            Cb::Sound {
+                sound,
+                inline,
+                source,
+                pos,
+                volume,
+                pitch,
+                ..
+            } => Some((
                 e.tick,
-                inline.clone().unwrap_or_else(|| vanilla::sound_name(*sound).to_string()),
+                inline
+                    .clone()
+                    .unwrap_or_else(|| vanilla::sound_name(*sound).to_string()),
                 *source,
                 *pos,
                 *volume,
@@ -220,13 +283,22 @@ pub fn sounds(ev: &[Event]) -> Vec<(u64, String, i32, [i32; 3], f32, f32)> {
 /// `ClientboundSoundPacket` position encoding: `(int)(coord * 8.0D)` of the
 /// block centre (`Level.playSound(except, BlockPos, ...)` adds 0.5).
 pub fn sound_pos(pos: [i32; 3]) -> [i32; 3] {
-    [((pos[0] as f64 + 0.5) * 8.0) as i32, ((pos[1] as f64 + 0.5) * 8.0) as i32, ((pos[2] as f64 + 0.5) * 8.0) as i32]
+    [
+        ((pos[0] as f64 + 0.5) * 8.0) as i32,
+        ((pos[1] as f64 + 0.5) * 8.0) as i32,
+        ((pos[2] as f64 + 0.5) * 8.0) as i32,
+    ]
 }
 /// System chat (overlay) messages with their translation keys.
 pub fn chat_keys(ev: &[Event]) -> Vec<(String, bool)> {
     ev.iter()
         .filter_map(|e| match &e.pkt {
-            Cb::SystemChat { text, overlay } => Some((text.translate_key().map(str::to_owned).unwrap_or_else(|| text.plain()), *overlay)),
+            Cb::SystemChat { text, overlay } => Some((
+                text.translate_key()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| text.plain()),
+                *overlay,
+            )),
             _ => None,
         })
         .collect()
@@ -234,7 +306,12 @@ pub fn chat_keys(ev: &[Event]) -> Vec<(String, bool)> {
 
 /// `ClientboundOpenScreenPacket` menus opened in `ev`.
 pub fn opened_menus(ev: &[Event]) -> Vec<i32> {
-    ev.iter().filter_map(|e| match e.pkt { Cb::OpenScreen { menu, .. } => Some(menu), _ => None }).collect()
+    ev.iter()
+        .filter_map(|e| match e.pkt {
+            Cb::OpenScreen { menu, .. } => Some(menu),
+            _ => None,
+        })
+        .collect()
 }
 
 /// Decodes the `Cb::Other` raw payload of `ClientboundBlockEntityDataPacket`

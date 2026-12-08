@@ -50,7 +50,7 @@
 //!   (only reached through `super.hurtServer`); health is
 //!   `DATA_HEALTH_ID` (entity data index 9).
 use super::edge_audit_support::*;
-use super::edge_death_common::{damage, duelists, ATTACKER};
+use super::edge_death_common::{ATTACKER, damage, duelists};
 use super::edge_defense_support::{dtype, health_after_first};
 use super::edge_mobs_support::dual;
 use super::formulas::after_armor;
@@ -63,10 +63,13 @@ const MOB_POS: [f64; 3] = [6.5, 64.0, 0.5];
 fn health_meta(ev: &[Event], id: i32) -> Vec<f32> {
     ev.iter()
         .filter_map(|e| match &e.pkt {
-            Cb::EntityData { id: i, values } if *i == id => values.iter().find(|(k, _)| *k == 9).and_then(|(_, v)| match v {
-                MetaValue::Float(f) => Some(*f),
-                _ => None,
-            }),
+            Cb::EntityData { id: i, values } if *i == id => values
+                .iter()
+                .find(|(k, _)| *k == 9)
+                .and_then(|(_, v)| match v {
+                    MetaValue::Float(f) => Some(*f),
+                    _ => None,
+                }),
             _ => None,
         })
         .collect()
@@ -88,7 +91,15 @@ async fn mob(b: &Backend, a: &Client, kind: &str, pos: [f64; 3], nbt: &str) -> (
 
 /// Applies `/damage <kind> <amount> minecraft:<ty>` and returns the events
 /// the attacker saw over `settle` ticks.
-async fn hit_mob(b: &Backend, a: &Client, kind: &str, amount: f32, ty: &str, by: Option<&str>, settle: u64) -> Vec<Event> {
+async fn hit_mob(
+    b: &Backend,
+    a: &Client,
+    kind: &str,
+    amount: f32,
+    ty: &str,
+    by: Option<&str>,
+    settle: u64,
+) -> Vec<Event> {
     let m = a.mark();
     damage(b, a, &selector(kind), amount, ty, by).await;
     b.tick_bulk(settle).await;
@@ -107,9 +118,19 @@ async fn witch(b: &Backend, ty: &str, resisted: bool) {
     let (w, h0) = mob(b, &a, "witch", MOB_POS, "{NoAI:1b,PersistenceRequired:1b}").await;
     assert_eq!(h0, 26.0, "PRECONDITION: witch max health");
     let ev = hit_mob(b, &a, "witch", 10.0, ty, None, 2).await;
-    assert_eq!(count_hits(&a, &ev, w, ty), 1, "one {ty} hit on the witch: {}", quiet(&ev));
+    assert_eq!(
+        count_hits(&a, &ev, w, ty),
+        1,
+        "one {ty} hit on the witch: {}",
+        quiet(&ev)
+    );
     let dealt = if resisted { 10.0f32 * 0.15f32 } else { 10.0 };
-    assert_eq!(health_meta(&ev, w).first().copied(), Some(26.0f32 - dealt), "witch health after {ty}: {}", quiet(&ev));
+    assert_eq!(
+        health_meta(&ev, w).first().copied(),
+        Some(26.0f32 - dealt),
+        "witch health after {ty}: {}",
+        quiet(&ev)
+    );
     a.assert_healthy();
 }
 async fn witch_magic(b: &Backend) {
@@ -128,21 +149,46 @@ async fn witch_generic(b: &Backend) {
 /// DETECTS: withers drowning, or the immunity applied to other types.
 async fn wither(b: &Backend, immune: bool) {
     let (a, _d) = duelists(b, &[], &[]).await;
-    let (w, h0) = mob(b, &a, "wither", [8.5, 66.0, 0.5], "{NoAI:1b,PersistenceRequired:1b}").await;
+    let (w, h0) = mob(
+        b,
+        &a,
+        "wither",
+        [8.5, 66.0, 0.5],
+        "{NoAI:1b,PersistenceRequired:1b}",
+    )
+    .await;
     assert_eq!(h0, 300.0, "PRECONDITION: wither max health");
     let m = a.mark();
     if immune {
         damage_rejected(b, &a, &selector("wither"), 5.0, "drown").await;
         b.tick_bulk(5).await;
         let ev = a.events_since(m);
-        assert!(damage_events(&ev, w).is_empty(), "no DamageEvent for drown on a wither: {}", quiet(&ev));
-        assert!(health_meta(&ev, w).is_empty(), "wither health unchanged: {}", quiet(&ev));
+        assert!(
+            damage_events(&ev, w).is_empty(),
+            "no DamageEvent for drown on a wither: {}",
+            quiet(&ev)
+        );
+        assert!(
+            health_meta(&ev, w).is_empty(),
+            "wither health unchanged: {}",
+            quiet(&ev)
+        );
     } else {
         damage(b, &a, &selector("wither"), 5.0, "generic", None).await;
         b.tick_bulk(2).await;
         let ev = a.events_since(m);
-        assert_eq!(count_hits(&a, &ev, w, "generic"), 1, "one generic hit on the wither: {}", quiet(&ev));
-        assert_eq!(health_meta(&ev, w).first().copied(), Some(295.0), "wither health: {}", quiet(&ev));
+        assert_eq!(
+            count_hits(&a, &ev, w, "generic"),
+            1,
+            "one generic hit on the wither: {}",
+            quiet(&ev)
+        );
+        assert_eq!(
+            health_meta(&ev, w).first().copied(),
+            Some(295.0),
+            "wither health: {}",
+            quiet(&ev)
+        );
     }
     a.assert_healthy();
 }
@@ -168,11 +214,29 @@ async fn dragon(b: &Backend, ty: &str, hurts: bool) {
     assert_eq!(h0, 200.0, "PRECONDITION: dragon max health");
     let ev = hit_mob(b, &a, "ender_dragon", 8.0, ty, None, 5).await;
     if hurts {
-        assert_eq!(count_hits(&a, &ev, dr, ty), 1, "one {ty} hit on the dragon: {}", quiet(&ev));
-        assert_eq!(health_meta(&ev, dr).first().copied(), Some(197.0), "body damage 8/4 + 1: {}", quiet(&ev));
+        assert_eq!(
+            count_hits(&a, &ev, dr, ty),
+            1,
+            "one {ty} hit on the dragon: {}",
+            quiet(&ev)
+        );
+        assert_eq!(
+            health_meta(&ev, dr).first().copied(),
+            Some(197.0),
+            "body damage 8/4 + 1: {}",
+            quiet(&ev)
+        );
     } else {
-        assert!(damage_events(&ev, dr).is_empty(), "entity-less {ty} does not reach reallyHurt: {}", quiet(&ev));
-        assert!(health_meta(&ev, dr).is_empty(), "dragon health unchanged: {}", quiet(&ev));
+        assert!(
+            damage_events(&ev, dr).is_empty(),
+            "entity-less {ty} does not reach reallyHurt: {}",
+            quiet(&ev)
+        );
+        assert!(
+            health_meta(&ev, dr).is_empty(),
+            "dragon health unchanged: {}",
+            quiet(&ev)
+        );
     }
     a.assert_healthy();
 }
@@ -194,13 +258,30 @@ async fn dragon_generic(b: &Backend) {
 ///   non-melee damage from a living direct entity.
 async fn guardian(b: &Backend, ty: &str, spikes: bool) {
     let (a, _d) = duelists(b, &[], &[]).await;
-    let (g, _) = mob(b, &a, "guardian", MOB_POS, "{NoAI:1b,PersistenceRequired:1b}").await;
+    let (g, _) = mob(
+        b,
+        &a,
+        "guardian",
+        MOB_POS,
+        "{NoAI:1b,PersistenceRequired:1b}",
+    )
+    .await;
     let ev = hit_mob(b, &a, "guardian", 1.0, ty, Some(ATTACKER), 5).await;
-    assert_eq!(count_hits(&a, &ev, g, ty), 1, "one {ty} hit on the guardian: {}", quiet(&ev));
+    assert_eq!(
+        count_hits(&a, &ev, g, ty),
+        1,
+        "one {ty} hit on the guardian: {}",
+        quiet(&ev)
+    );
     let thorns = count_hits(&a, &ev, a.entity(), "thorns");
     if spikes {
         assert_eq!(thorns, 1, "guardian spikes the attacker: {}", quiet(&ev));
-        assert_eq!(health_after_first(&ev, a.entity(), dtype(&a, "thorns")), Some(18.0), "thorns 2.0 (EASY-scaled 2): {}", quiet(&ev));
+        assert_eq!(
+            health_after_first(&ev, a.entity(), dtype(&a, "thorns")),
+            Some(18.0),
+            "thorns 2.0 (EASY-scaled 2): {}",
+            quiet(&ev)
+        );
     } else {
         assert_eq!(thorns, 0, "{ty} avoids guardian thorns: {}", quiet(&ev));
         assert_health(&a, 20.0, "no guardian thorns");
@@ -244,16 +325,41 @@ fn body_damage(ev: &[Event], id: i32) -> Option<Option<i32>> {
 ///   armor worn by an amount other than `ceil(damage)`.
 async fn wolf(b: &Backend, ty: &str, absorbed: bool) {
     let (a, _d) = duelists(b, &[], &[]).await;
-    let (w, h0) =
-        mob(b, &a, "wolf", MOB_POS, "{NoAI:1b,PersistenceRequired:1b,equipment:{body:{id:\"minecraft:wolf_armor\",count:1}}}").await;
+    let (w, h0) = mob(
+        b,
+        &a,
+        "wolf",
+        MOB_POS,
+        "{NoAI:1b,PersistenceRequired:1b,equipment:{body:{id:\"minecraft:wolf_armor\",count:1}}}",
+    )
+    .await;
     assert_eq!(h0, 8.0, "PRECONDITION: untamed wolf max health");
     let ev = hit_mob(b, &a, "wolf", 4.0, ty, None, 5).await;
-    assert_eq!(count_hits(&a, &ev, w, ty), 1, "one {ty} hit on the wolf: {}", quiet(&ev));
+    assert_eq!(
+        count_hits(&a, &ev, w, ty),
+        1,
+        "one {ty} hit on the wolf: {}",
+        quiet(&ev)
+    );
     if absorbed {
-        assert!(health_meta(&ev, w).is_empty(), "wolf armor absorbs {ty}: {}", quiet(&ev));
-        assert_eq!(body_damage(&ev, w), Some(Some(4)), "armor worn by ceil(4): {}", quiet(&ev));
+        assert!(
+            health_meta(&ev, w).is_empty(),
+            "wolf armor absorbs {ty}: {}",
+            quiet(&ev)
+        );
+        assert_eq!(
+            body_damage(&ev, w),
+            Some(Some(4)),
+            "armor worn by ceil(4): {}",
+            quiet(&ev)
+        );
     } else {
-        assert_eq!(health_meta(&ev, w).first().copied(), Some(4.0), "{ty} bypasses wolf armor: {}", quiet(&ev));
+        assert_eq!(
+            health_meta(&ev, w).first().copied(),
+            Some(4.0),
+            "{ty} bypasses wolf armor: {}",
+            quiet(&ev)
+        );
         assert_eq!(body_damage(&ev, w), None, "armor untouched: {}", quiet(&ev));
     }
     a.assert_healthy();
@@ -285,11 +391,29 @@ async fn sulfur(b: &Backend, with_block: bool, ty: &str, immune: bool) {
     let (c, h0) = mob(b, &a, "sulfur_cube", MOB_POS, nbt).await;
     let ev = hit_mob(b, &a, "sulfur_cube", 2.0, ty, None, 5).await;
     if immune {
-        assert!(damage_events(&ev, c).is_empty(), "block-carrying cube immune to {ty}: {}", quiet(&ev));
-        assert!(health_meta(&ev, c).is_empty(), "cube health unchanged: {}", quiet(&ev));
+        assert!(
+            damage_events(&ev, c).is_empty(),
+            "block-carrying cube immune to {ty}: {}",
+            quiet(&ev)
+        );
+        assert!(
+            health_meta(&ev, c).is_empty(),
+            "cube health unchanged: {}",
+            quiet(&ev)
+        );
     } else {
-        assert_eq!(count_hits(&a, &ev, c, ty), 1, "one {ty} hit on the cube: {}", quiet(&ev));
-        assert_eq!(health_meta(&ev, c).first().copied(), Some(h0 - 2.0f32), "cube health: {}", quiet(&ev));
+        assert_eq!(
+            count_hits(&a, &ev, c, ty),
+            1,
+            "one {ty} hit on the cube: {}",
+            quiet(&ev)
+        );
+        assert_eq!(
+            health_meta(&ev, c).first().copied(),
+            Some(h0 - 2.0f32),
+            "cube health: {}",
+            quiet(&ev)
+        );
     }
     a.assert_healthy();
 }
@@ -315,11 +439,23 @@ async fn sulfur_empty_cactus(b: &Backend) {
 ///   player-equipped animals.
 async fn body_armor(b: &Backend, kind: &str, armor: &str) {
     let (a, _d) = duelists(b, &[], &[]).await;
-    let nbt = format!("{{NoAI:1b,PersistenceRequired:1b,equipment:{{body:{{id:\"minecraft:{armor}\",count:1}}}}}}");
+    let nbt = format!(
+        "{{NoAI:1b,PersistenceRequired:1b,equipment:{{body:{{id:\"minecraft:{armor}\",count:1}}}}}}"
+    );
     let (m, h0) = mob(b, &a, kind, MOB_POS, &nbt).await;
     let ev = hit_mob(b, &a, kind, 10.0, "mob_attack", None, 2).await;
-    assert_eq!(count_hits(&a, &ev, m, "mob_attack"), 1, "one mob_attack hit on the {kind}: {}", quiet(&ev));
-    assert_eq!(health_meta(&ev, m).first().copied(), Some(h0 - after_armor(10.0, 11.0, 2.0)), "{armor}: armor 11, toughness 2: {}", quiet(&ev));
+    assert_eq!(
+        count_hits(&a, &ev, m, "mob_attack"),
+        1,
+        "one mob_attack hit on the {kind}: {}",
+        quiet(&ev)
+    );
+    assert_eq!(
+        health_meta(&ev, m).first().copied(),
+        Some(h0 - after_armor(10.0, 11.0, 2.0)),
+        "{armor}: armor 11, toughness 2: {}",
+        quiet(&ev)
+    );
     a.assert_healthy();
 }
 async fn horse_armor(b: &Backend) {

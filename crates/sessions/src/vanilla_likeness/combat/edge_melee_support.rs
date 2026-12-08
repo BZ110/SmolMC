@@ -69,7 +69,11 @@ pub(super) async fn arena(b: &Backend, a: P<'_>, d: P<'_>, c: Option<P<'_>>) -> 
     };
     b.freeze().await;
     if let Backend::Stock(s) = b {
-        s.run("gamerule natural_health_regeneration false", "natural_health_regeneration").await;
+        s.run(
+            "gamerule natural_health_regeneration false",
+            "natural_health_regeneration",
+        )
+        .await;
     }
     let mut who: Vec<(&Client, &str, P<'_>)> = vec![(&ca, NA, a), (&cd, ND, d)];
     if let (Some(cc), Some(c)) = (&cc, c) {
@@ -93,19 +97,32 @@ pub(super) async fn arena(b: &Backend, a: P<'_>, d: P<'_>, c: Option<P<'_>>) -> 
     }
     b.tick_bulk(CHARGE).await;
     let ids: Vec<i32> = who.iter().skip(1).map(|(cl, _, _)| cl.entity()).collect();
-    b.until(&ca, 10, "PRECONDITION: attacker tracks the other players", |st| ids.iter().all(|id| st.entities.contains_key(id))).await;
+    b.until(
+        &ca,
+        10,
+        "PRECONDITION: attacker tracks the other players",
+        |st| ids.iter().all(|id| st.entities.contains_key(id)),
+    )
+    .await;
     for (cl, name, _) in &who {
         assert_health(cl, 20.0, &format!("PRECONDITION: {name} at full health"));
         cl.assert_healthy();
     }
     drop(who);
-    Arena { a: ca, d: cd, c: cc }
+    Arena {
+        a: ca,
+        d: cd,
+        c: cc,
+    }
 }
 
 /// A move to `pos` (with rotation) followed by ClientTickEnd, as one batch.
 pub(super) fn mv(c: &Client, pos: [f64; 3], yaw: f32, on_ground: bool) -> Vec<Vec<u8>> {
     c.st().position = Some(pos);
-    vec![out::move_pos_rot(pos, yaw, 0.0, on_ground), out::client_tick_end()]
+    vec![
+        out::move_pos_rot(pos, yaw, 0.0, on_ground),
+        out::client_tick_end(),
+    ]
 }
 /// An attack followed by ClientTickEnd (the vanilla client ends every tick).
 pub(super) fn atk(target: i32) -> Vec<Vec<u8>> {
@@ -138,7 +155,10 @@ pub(super) async fn exact(b: &Backend, steps: Vec<S<'_>>) {
 
 /// Attack sounds (`entity.player.attack.*`) heard in `ev`, in order.
 pub(super) fn attack_sounds(ev: &[Event]) -> Vec<String> {
-    sound_names(ev).into_iter().filter(|n| n.starts_with("entity.player.attack.")).collect()
+    sound_names(ev)
+        .into_iter()
+        .filter(|n| n.starts_with("entity.player.attack."))
+        .collect()
 }
 
 /// Runs a console/op command on both backends (stock console; SmolMC needs

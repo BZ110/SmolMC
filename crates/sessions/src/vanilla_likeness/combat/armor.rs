@@ -119,7 +119,12 @@ set! {
     set_netherite, set_netherite_durability: "netherite", 20, 3.0;
 }
 
-const IRON_SET: [(usize, &str, i32); 4] = [(HEAD, "iron_helmet", 1), (CHEST, "iron_chestplate", 1), (LEGS, "iron_leggings", 1), (FEET, "iron_boots", 1)];
+const IRON_SET: [(usize, &str, i32); 4] = [
+    (HEAD, "iron_helmet", 1),
+    (CHEST, "iron_chestplate", 1),
+    (LEGS, "iron_leggings", 1),
+    (FEET, "iron_boots", 1),
+];
 
 /// VANILLA: `doHurtEquipment`: `(int) Math.max(1.0F, damage / 4.0F)` with
 ///   damage 9 (diamond axe, full strength) → 2 per piece.
@@ -131,8 +136,15 @@ async fn armor_durability_scales_with_incoming_damage() {
     let f = duel(Some("diamond_axe"), &IRON_SET).await;
     f.a_hits(f.b.entity()).await;
     f.s.tick(1).await;
-    let got: Vec<Option<i32>> = [HEAD, CHEST, LEGS, FEET].iter().map(|s| slot_damage(&f.b, *s)).collect();
-    assert_eq!(got, vec![Some(2); 4], "iron armour damage after a 9-damage hit");
+    let got: Vec<Option<i32>> = [HEAD, CHEST, LEGS, FEET]
+        .iter()
+        .map(|s| slot_damage(&f.b, *s))
+        .collect();
+    assert_eq!(
+        got,
+        vec![Some(2); 4],
+        "iron armour damage after a 9-damage hit"
+    );
 }
 
 /// VANILLA: the `Math.max(1.0F, ...)` floor: a 1-damage punch still costs
@@ -144,8 +156,15 @@ async fn armor_durability_minimum_one() {
     let f = duel(None, &IRON_SET).await;
     f.a_hits(f.b.entity()).await;
     f.s.tick(1).await;
-    let got: Vec<Option<i32>> = [HEAD, CHEST, LEGS, FEET].iter().map(|s| slot_damage(&f.b, *s)).collect();
-    assert_eq!(got, vec![Some(1); 4], "iron armour damage after a 1-damage hit");
+    let got: Vec<Option<i32>> = [HEAD, CHEST, LEGS, FEET]
+        .iter()
+        .map(|s| slot_damage(&f.b, *s))
+        .collect();
+    assert_eq!(
+        got,
+        vec![Some(1); 4],
+        "iron armour damage after a 1-damage hit"
+    );
 }
 
 /// VANILLA: `getDamageAfterAbsorb(1.0, 20, 8)`: real armour clamps to
@@ -154,10 +173,19 @@ async fn armor_durability_minimum_one() {
 /// DETECTS: integer/rounded damage, minimum-damage rules not in vanilla.
 #[tokio::test(start_paused = true)]
 async fn diamond_set_vs_fist() {
-    let items = [(HEAD, "diamond_helmet", 1), (CHEST, "diamond_chestplate", 1), (LEGS, "diamond_leggings", 1), (FEET, "diamond_boots", 1)];
+    let items = [
+        (HEAD, "diamond_helmet", 1),
+        (CHEST, "diamond_chestplate", 1),
+        (LEGS, "diamond_leggings", 1),
+        (FEET, "diamond_boots", 1),
+    ];
     let f = duel(None, &items).await;
     f.a_hits(f.b.entity()).await;
-    assert_health(&f.b, 20.0 - after_armor(1.0, 20.0, 8.0), "fist vs full diamond");
+    assert_health(
+        &f.b,
+        20.0 - after_armor(1.0, 20.0, 8.0),
+        "fist vs full diamond",
+    );
 }
 
 /// VANILLA: armour in the hotbar is not worn: `getArmorValue` reads only the

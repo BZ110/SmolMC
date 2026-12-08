@@ -90,13 +90,20 @@ async fn creeper_swell_aborts_when_player_retreats_beyond_seven_blocks() {
             Cb::EntityData { id, values } if *id == cid && values.iter().any(|(k, v)| *k == 16 && matches!(v, MetaValue::Int(-1)))
         )
     });
-    assert!(aborted, "creeper must reset DATA_SWELL_DIR (index 16) to -1 after >7 block retreat:\n{}", fmt_events(&ev));
+    assert!(
+        aborted,
+        "creeper must reset DATA_SWELL_DIR (index 16) to -1 after >7 block retreat:\n{}",
+        fmt_events(&ev)
+    );
     assert!(
         !ev.iter().any(|e| matches!(e.pkt, Cb::Explode { .. })),
         "aborted creeper must not explode:\n{}",
         fmt_events(&ev)
     );
-    assert!(a.st().entities.contains_key(&cid), "aborted creeper must remain alive");
+    assert!(
+        a.st().entities.contains_key(&cid),
+        "aborted creeper must remain alive"
+    );
     a.assert_healthy();
 }
 
@@ -138,7 +145,11 @@ async fn flint_and_steel_ignites_creeper_and_forces_30_tick_explosion() {
 
     let ev = a.events_since(mark);
     let oev = o.events_since(omark);
-    assert!(has_sound(&oev, "item.flintandsteel.use"), "observer expected item.flintandsteel.use sound:\n{}", fmt_events(&oev));
+    assert!(
+        has_sound(&oev, "item.flintandsteel.use"),
+        "observer expected item.flintandsteel.use sound:\n{}",
+        fmt_events(&oev)
+    );
     assert!(
         !has_sound(&ev, "item.flintandsteel.use"),
         "the igniting player is excluded from its own flint sound:\n{}",
@@ -150,14 +161,26 @@ async fn flint_and_steel_ignites_creeper_and_forces_30_tick_explosion() {
             Cb::EntityData { id, values } if *id == cid && values.iter().any(|(k, v)| *k == 18 && matches!(v, MetaValue::Bool(true)))
         )
     });
-    assert!(ignited, "expected DATA_IS_IGNITED (index 18) = true:\n{}", fmt_events(&ev));
     assert!(
-        ev.iter().any(|e| matches!(e.pkt, Cb::Explode { radius, .. } if (radius - 3.0).abs() < 0.01)),
+        ignited,
+        "expected DATA_IS_IGNITED (index 18) = true:\n{}",
+        fmt_events(&ev)
+    );
+    assert!(
+        ev.iter()
+            .any(|e| matches!(e.pkt, Cb::Explode { radius, .. } if (radius - 3.0).abs() < 0.01)),
         "forced creeper ignition must explode at radius 3.0:\n{}",
         fmt_events(&ev)
     );
-    assert!(!a.st().entities.contains_key(&cid), "ignited creeper must be removed after explosion");
-    assert_eq!(a.st().inventory[36].damage(), Some(1), "flint_and_steel must take 1 durability damage");
+    assert!(
+        !a.st().entities.contains_key(&cid),
+        "ignited creeper must be removed after explosion"
+    );
+    assert_eq!(
+        a.st().inventory[36].damage(),
+        Some(1),
+        "flint_and_steel must take 1 durability damage"
+    );
     a.assert_healthy();
 }
 
@@ -184,14 +207,22 @@ async fn shearing_sheep_drops_wool_sets_sheared_flag_wears_shears_and_blocks_res
     s.tick(3).await;
 
     let ev1 = a.events_since(mark1);
-    assert!(has_sound(&ev1, "entity.sheep.shear"), "expected entity.sheep.shear sound:\n{}", fmt_events(&ev1));
+    assert!(
+        has_sound(&ev1, "entity.sheep.shear"),
+        "expected entity.sheep.shear sound:\n{}",
+        fmt_events(&ev1)
+    );
     let sheared_flag = ev1.iter().any(|e| {
         matches!(
             &e.pkt,
             Cb::EntityData { id, values } if *id == sid && values.iter().any(|(k, v)| *k == 18 && matches!(v, MetaValue::Byte(b) if *b & 0x10 != 0))
         )
     });
-    assert!(sheared_flag, "expected Sheep DATA_WOOL_ID (index 18) & 0x10:\n{}", fmt_events(&ev1));
+    assert!(
+        sheared_flag,
+        "expected Sheep DATA_WOOL_ID (index 18) & 0x10:\n{}",
+        fmt_events(&ev1)
+    );
 
     let item_kind = vanilla::entity_type("item");
     let mut wool_count = 0;
@@ -200,19 +231,31 @@ async fn shearing_sheep_drops_wool_sets_sheared_flag_wears_shears_and_blocks_res
             && kind == item_kind
         {
             if let Some((name, n)) = ev1.iter().find_map(|d| match &d.pkt {
-                Cb::EntityData { id: did, values } if *did == eid => values.iter().find_map(|(k, v)| match (k, v) {
-                    (8, MetaValue::Stack(st)) => Some((st.name().to_string(), st.count)),
-                    _ => None,
-                }),
+                Cb::EntityData { id: did, values } if *did == eid => {
+                    values.iter().find_map(|(k, v)| match (k, v) {
+                        (8, MetaValue::Stack(st)) => Some((st.name().to_string(), st.count)),
+                        _ => None,
+                    })
+                }
                 _ => None,
             }) {
-                assert!(name.ends_with("_wool"), "expected wool drop from shearing, got {name}");
+                assert!(
+                    name.ends_with("_wool"),
+                    "expected wool drop from shearing, got {name}"
+                );
                 wool_count += n;
             }
         }
     }
-    assert!((1..=3).contains(&wool_count), "shearing sheep must drop 1..=3 wool, got {wool_count}");
-    assert_eq!(a.st().inventory[36].damage(), Some(1), "shears must wear by 1 durability");
+    assert!(
+        (1..=3).contains(&wool_count),
+        "shearing sheep must drop 1..=3 wool, got {wool_count}"
+    );
+    assert_eq!(
+        a.st().inventory[36].damage(),
+        Some(1),
+        "shears must wear by 1 durability"
+    );
 
     // Second shear while already sheared must be a no-op.
     let mark2 = a.mark();
@@ -220,13 +263,21 @@ async fn shearing_sheep_drops_wool_sets_sheared_flag_wears_shears_and_blocks_res
     s.settle().await;
     s.tick(3).await;
     let ev2 = a.events_since(mark2);
-    assert!(!has_sound(&ev2, "entity.sheep.shear"), "already-sheared sheep must not emit shear sound");
     assert!(
-        !ev2.iter().any(|e| matches!(e.pkt, Cb::AddEntity { kind, .. } if kind == item_kind)),
+        !has_sound(&ev2, "entity.sheep.shear"),
+        "already-sheared sheep must not emit shear sound"
+    );
+    assert!(
+        !ev2.iter()
+            .any(|e| matches!(e.pkt, Cb::AddEntity { kind, .. } if kind == item_kind)),
         "already-sheared sheep must drop no wool:\n{}",
         fmt_events(&ev2)
     );
-    assert_eq!(a.st().inventory[36].damage(), Some(1), "failed re-shear must not wear shears");
+    assert_eq!(
+        a.st().inventory[36].damage(),
+        Some(1),
+        "failed re-shear must not wear shears"
+    );
     a.assert_healthy();
 }
 
@@ -249,18 +300,25 @@ async fn sheared_sheep_eats_grass_with_event_10_and_regrows_wool() {
 
     let mut sheep = Vec::new();
     for i in 0..4 {
-        let sid = s.fixture_mob("sheep", [2.5 + (i as f64) * 0.5, 64.0, 0.5]).await;
+        let sid = s
+            .fixture_mob("sheep", [2.5 + (i as f64) * 0.5, 64.0, 0.5])
+            .await;
         a.send(out::interact(sid, 0, [0.0, 0.5, 0.0], false));
         s.tick(1).await;
         sheep.push(sid);
     }
 
     let mark = a.mark();
-    s.until(&a, 2500, "at least one sheared sheep emits EntityEvent(10) EAT_GRASS", |st| {
-        st.events[mark..]
-            .iter()
-            .any(|e| matches!(e.pkt, Cb::EntityEvent { id, event: 10 } if sheep.contains(&id)))
-    })
+    s.until(
+        &a,
+        2500,
+        "at least one sheared sheep emits EntityEvent(10) EAT_GRASS",
+        |st| {
+            st.events[mark..]
+                .iter()
+                .any(|e| matches!(e.pkt, Cb::EntityEvent { id, event: 10 } if sheep.contains(&id)))
+        },
+    )
     .await;
     // Allow remaining 40 ticks of EatBlockGoal animation so eatAnimationTick reaches 4 -> ate().
     s.tick(45).await;
@@ -279,7 +337,11 @@ async fn sheared_sheep_eats_grass_with_event_10_and_regrows_wool() {
             Cb::EntityData { id, values } if *id == eating_id && values.iter().any(|(k, v)| *k == 18 && matches!(v, MetaValue::Byte(b) if *b & 0x10 == 0))
         )
     });
-    assert!(regrew, "sheep #{eating_id} must clear sheared bit 0x10 after EntityEvent(10):\n{}", fmt_events(&ev));
+    assert!(
+        regrew,
+        "sheep #{eating_id} must clear sheared bit 0x10 after EntityEvent(10):\n{}",
+        fmt_events(&ev)
+    );
     a.assert_healthy();
 }
 
@@ -313,11 +375,22 @@ async fn cow_milking_with_empty_bucket_fills_milk_bucket_and_plays_sound() {
 
     let ev = a.events_since(mark);
     let oev = o.events_since(omark);
-    assert!(has_sound(&oev, "entity.cow.milk"), "observer expected entity.cow.milk sound:\n{}", fmt_events(&oev));
-    assert!(!has_sound(&ev, "entity.cow.milk"), "the milking player is excluded from its own milk sound:\n{}", fmt_events(&ev));
+    assert!(
+        has_sound(&oev, "entity.cow.milk"),
+        "observer expected entity.cow.milk sound:\n{}",
+        fmt_events(&oev)
+    );
+    assert!(
+        !has_sound(&ev, "entity.cow.milk"),
+        "the milking player is excluded from its own milk sound:\n{}",
+        fmt_events(&ev)
+    );
     {
         let st = a.st();
-        assert_eq!((st.inventory[36].name(), st.inventory[36].count), ("milk_bucket", 1));
+        assert_eq!(
+            (st.inventory[36].name(), st.inventory[36].count),
+            ("milk_bucket", 1)
+        );
     }
 
     // Also test stacked buckets (2 -> 1 bucket + 1 milk_bucket elsewhere in inventory).
@@ -327,14 +400,20 @@ async fn cow_milking_with_empty_bucket_fills_milk_bucket_and_plays_sound() {
     s.tick(2).await;
     {
         let st = a.st();
-        assert_eq!((st.inventory[36].name(), st.inventory[36].count), ("bucket", 1));
+        assert_eq!(
+            (st.inventory[36].name(), st.inventory[36].count),
+            ("bucket", 1)
+        );
         let milk_total: i32 = st
             .inventory
             .iter()
             .filter(|stack| stack.name() == "milk_bucket")
             .map(|stack| stack.count)
             .sum();
-        assert_eq!(milk_total, 1, "milking with 2-bucket stack must grant 1 milk_bucket");
+        assert_eq!(
+            milk_total, 1,
+            "milking with 2-bucket stack must grant 1 milk_bucket"
+        );
     }
     a.assert_healthy();
 }
@@ -367,26 +446,36 @@ async fn breeding_two_cows_with_wheat_emits_love_spawns_baby_awards_xp_and_sets_
     let orb_kind = vanilla::entity_type("experience_orb");
     s.until(&a, 100, "baby cow and XP orb spawned from breeding", |st| {
         let has_baby = st.entities.iter().any(|(&id, e)| {
-            id != c1 && id != c2 && e.kind == cow_kind
+            id != c1
+                && id != c2
+                && e.kind == cow_kind
                 && matches!(e.meta.get(&16), Some(MetaValue::Bool(true)))
         });
-        let has_orb = st.events[mark..].iter().any(|e| matches!(e.pkt, Cb::AddEntity { kind, .. } if kind == orb_kind));
+        let has_orb = st.events[mark..]
+            .iter()
+            .any(|e| matches!(e.pkt, Cb::AddEntity { kind, .. } if kind == orb_kind));
         has_baby && has_orb
     })
     .await;
 
     let ev = a.events_since(mark);
     assert!(
-        ev.iter().any(|e| matches!(e.pkt, Cb::EntityEvent { id, event: 18 } if id == c1)),
+        ev.iter()
+            .any(|e| matches!(e.pkt, Cb::EntityEvent { id, event: 18 } if id == c1)),
         "cow 1 must emit EntityEvent(18) IN_LOVE_HEARTS:\n{}",
         fmt_events(&ev)
     );
     assert!(
-        ev.iter().any(|e| matches!(e.pkt, Cb::EntityEvent { id, event: 18 } if id == c2)),
+        ev.iter()
+            .any(|e| matches!(e.pkt, Cb::EntityEvent { id, event: 18 } if id == c2)),
         "cow 2 must emit EntityEvent(18) IN_LOVE_HEARTS:\n{}",
         fmt_events(&ev)
     );
-    assert_eq!(a.st().inventory[36].count, 2, "feeding two cows must consume 2 wheat");
+    assert_eq!(
+        a.st().inventory[36].count,
+        2,
+        "feeding two cows must consume 2 wheat"
+    );
 
     // Walk to parents to pick up the breeding XP orb and confirm 1..=7 XP.
     walk_to(&s, &a, [2.2, 64.0, 0.7]).await;
@@ -400,14 +489,21 @@ async fn breeding_two_cows_with_wheat_emits_love_spawns_baby_awards_xp_and_sets_
             _ => None,
         })
         .unwrap_or(0);
-    assert!((1..=7).contains(&xp_total), "breeding XP reward must be 1..=7, got {xp_total}");
+    assert!(
+        (1..=7).contains(&xp_total),
+        "breeding XP reward must be 1..=7, got {xp_total}"
+    );
 
     // Immediate re-feed must be rejected due to 6000-tick breeding cooldown (`age == 6000`).
     let mark2 = a.mark();
     a.send(out::interact(c1, 0, [0.0, 0.5, 0.0], false));
     s.settle().await;
     s.tick(3).await;
-    assert_eq!(a.st().inventory[36].count, 2, "parent cow on 6000-tick cooldown must not consume wheat");
+    assert_eq!(
+        a.st().inventory[36].count,
+        2,
+        "parent cow on 6000-tick cooldown must not consume wheat"
+    );
     assert!(
         !a.events_since(mark2)
             .iter()
@@ -449,7 +545,8 @@ async fn skeleton_stops_shooting_when_target_switches_to_creative() {
     s.tick(70).await;
     let ev2 = a.events_since(mark2);
     assert!(
-        !ev2.iter().any(|e| matches!(e.pkt, Cb::AddEntity { kind, .. } if kind == arrow)),
+        !ev2.iter()
+            .any(|e| matches!(e.pkt, Cb::AddEntity { kind, .. } if kind == arrow)),
         "skeleton must stop shooting when target enters Creative mode:\n{}",
         fmt_events(&ev2)
     );
@@ -492,7 +589,8 @@ async fn skeleton_stops_shooting_when_out_of_range_behind_wall() {
     s.tick(70).await;
     let ev2 = a.events_since(mark2);
     assert!(
-        !ev2.iter().any(|e| matches!(e.pkt, Cb::AddEntity { kind, .. } if kind == arrow)),
+        !ev2.iter()
+            .any(|e| matches!(e.pkt, Cb::AddEntity { kind, .. } if kind == arrow)),
         "skeleton must not shoot player >22 blocks away behind stone wall:\n{}",
         fmt_events(&ev2)
     );
@@ -526,10 +624,12 @@ async fn slime_size_greater_than_one_splits_into_2_to_4_smaller_slimes_on_death(
             .events_since(mark)
             .iter()
             .find_map(|e| match &e.pkt {
-                Cb::EntityData { id, values } if *id == sid => values.iter().find_map(|(k, v)| match (k, v) {
-                    (18, MetaValue::Int(sz)) => Some(*sz),
-                    _ => None,
-                }),
+                Cb::EntityData { id, values } if *id == sid => {
+                    values.iter().find_map(|(k, v)| match (k, v) {
+                        (18, MetaValue::Int(sz)) => Some(*sz),
+                        _ => None,
+                    })
+                }
                 _ => None,
             })
             .unwrap_or(1);
@@ -542,7 +642,8 @@ async fn slime_size_greater_than_one_splits_into_2_to_4_smaller_slimes_on_death(
         s.tick(25).await;
     }
 
-    let (sid, parent_size) = target_slime.expect("failed to roll a slime with size > 1 in 12 spawns");
+    let (sid, parent_size) =
+        target_slime.expect("failed to roll a slime with size > 1 in 12 spawns");
     let split_mark = a.mark();
     for _ in 0..8 {
         if !a.st().entities.contains_key(&sid) {
@@ -574,10 +675,12 @@ async fn slime_size_greater_than_one_splits_into_2_to_4_smaller_slimes_on_death(
     );
     for child_id in children {
         let child_size = ev.iter().find_map(|e| match &e.pkt {
-            Cb::EntityData { id, values } if *id == child_id => values.iter().find_map(|(k, v)| match (k, v) {
-                (18, MetaValue::Int(sz)) => Some(*sz),
-                _ => None,
-            }),
+            Cb::EntityData { id, values } if *id == child_id => {
+                values.iter().find_map(|(k, v)| match (k, v) {
+                    (18, MetaValue::Int(sz)) => Some(*sz),
+                    _ => None,
+                })
+            }
             _ => None,
         });
         assert_eq!(
@@ -619,7 +722,9 @@ async fn entity_cramming_deals_cramming_damage_above_24_entities_in_1x1_pen() {
     s.tick(30).await;
     let ev24 = a.events_since(mark24);
     assert!(
-        !ev24.iter().any(|e| matches!(e.pkt, Cb::DamageEvent { id, .. } if cows.contains(&id))),
+        !ev24
+            .iter()
+            .any(|e| matches!(e.pkt, Cb::DamageEvent { id, .. } if cows.contains(&id))),
         "24 cows (<= MAX_ENTITY_CRAMMING) must take 0 cramming damage:\n{}",
         fmt_events(&ev24)
     );
@@ -634,12 +739,17 @@ async fn entity_cramming_deals_cramming_damage_above_24_entities_in_1x1_pen() {
         .registry_index("minecraft:damage_type", "minecraft:cramming")
         .expect("minecraft:cramming missing from synced minecraft:damage_type registry");
     let mark25 = a.mark();
-    s.until(&a, 50, "25 cows in 1x1 pen trigger cramming DamageEvent", |st| {
-        st.events[mark25..].iter().any(|e| matches!(
+    s.until(
+        &a,
+        50,
+        "25 cows in 1x1 pen trigger cramming DamageEvent",
+        |st| {
+            st.events[mark25..].iter().any(|e| matches!(
             e.pkt,
             Cb::DamageEvent { id, source_type, .. } if cows.contains(&id) && source_type == cram_idx
         ))
-    })
+        },
+    )
     .await;
     a.assert_healthy();
 }
@@ -679,7 +789,11 @@ async fn named_mob_persists_beyond_128_blocks_while_unnamed_hostile_mob_despawns
             Cb::EntityData { id, values } if *id == z_named && values.iter().any(|(k, v)| *k == 2 && matches!(v, MetaValue::OptText(Some(_))))
         )
     });
-    assert!(has_name_meta, "name_tag must set DATA_CUSTOM_NAME (index 2):\n{}", fmt_events(&tag_ev));
+    assert!(
+        has_name_meta,
+        "name_tag must set DATA_CUSTOM_NAME (index 2):\n{}",
+        fmt_events(&tag_ev)
+    );
 
     // Move >128 blocks away (to x=136.5) so ChunkMap untracks both zombies and Mob.checkDespawn runs.
     walk_to(&s, &a, [136.5, 64.0, 0.5]).await;

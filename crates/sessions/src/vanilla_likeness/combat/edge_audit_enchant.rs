@@ -30,7 +30,7 @@
 //!   (`component/Weapon.java` `itemDamagePerAttack`, `ItemStack.postHurtEnemy`)
 //!   only when it hurt.
 use super::edge_audit_support::*;
-use super::edge_death_common::{damage, duelists, ATTACKER, DEFENDER};
+use super::edge_death_common::{ATTACKER, DEFENDER, damage, duelists};
 use super::edge_defense_support::{dtype, health_after_first, wear};
 use super::edge_defense_tags::magma_one_tick;
 use super::edge_mobs_support::dual;
@@ -61,13 +61,22 @@ async fn frost_walker(b: &Backend, worn: bool, ty: &str, immune: bool) {
         damage_rejected(b, &a, DEFENDER, 1.0, ty).await;
         b.tick_bulk(3).await;
         let dev = d.events_since(dm);
-        assert!(damage_events(&dev, d.entity()).is_empty(), "Frost Walker boots make {ty} harmless: {}", quiet(&dev));
+        assert!(
+            damage_events(&dev, d.entity()).is_empty(),
+            "Frost Walker boots make {ty} harmless: {}",
+            quiet(&dev)
+        );
         assert_health(&d, 20.0, &format!("{ty} with Frost Walker boots"));
     } else {
         damage(b, &a, DEFENDER, 1.0, ty, None).await;
         b.tick_bulk(2).await;
         let dev = d.events_since(dm);
-        assert_eq!(health_after_first(&dev, d.entity(), dtype(&d, ty)), Some(19.0), "{ty}, boots worn: {worn}: {}", quiet(&dev));
+        assert_eq!(
+            health_after_first(&dev, d.entity(), dtype(&d, ty)),
+            Some(19.0),
+            "{ty}, boots worn: {worn}: {}",
+            quiet(&dev)
+        );
     }
     a.assert_healthy();
     d.assert_healthy();
@@ -98,7 +107,12 @@ async fn fw_magma_contact(b: &Backend) {
     magma_one_tick(b, &d).await;
     b.tick_bulk(3).await;
     let dev = d.events_since(dm);
-    assert_eq!(count_hits(&d, &dev, d.entity(), "hot_floor"), 0, "Frost Walker on magma: {}", quiet(&dev));
+    assert_eq!(
+        count_hits(&d, &dev, d.entity(), "hot_floor"),
+        0,
+        "Frost Walker on magma: {}",
+        quiet(&dev)
+    );
     assert_health(&d, 20.0, "Frost Walker on magma");
     d.assert_healthy();
 }
@@ -120,23 +134,56 @@ async fn fw_magma_contact(b: &Backend) {
 ///   the wrong sound per level, missing extra durability.
 async fn lunge(b: &Backend, level: i32, offhand: bool) {
     let spec = format!("diamond_sword[enchantments={{\"minecraft:lunge\":{level}}}]");
-    let items: Vec<(usize, &str, i32)> =
-        if offhand { vec![(HOTBAR0, "diamond_sword", 1), (OFFHAND, spec.as_str(), 1)] } else { vec![(HOTBAR0, spec.as_str(), 1)] };
+    let items: Vec<(usize, &str, i32)> = if offhand {
+        vec![(HOTBAR0, "diamond_sword", 1), (OFFHAND, spec.as_str(), 1)]
+    } else {
+        vec![(HOTBAR0, spec.as_str(), 1)]
+    };
     let (a, d) = duelists(b, &[], &[]).await;
     equip(b, &a, ATTACKER, &items).await;
     b.tick_bulk(CHARGE).await;
     let dm = d.mark();
     hit(b, &a, &d).await;
     let dev = d.events_since(dm);
-    assert_health(&d, 13.0, "PRECONDITION: full-strength diamond sword hit (7)");
-    let lunges: Vec<_> = sounds(&dev).into_iter().filter(|s| s.name.starts_with("item.spear.lunge")).collect();
+    assert_health(
+        &d,
+        13.0,
+        "PRECONDITION: full-strength diamond sword hit (7)",
+    );
+    let lunges: Vec<_> = sounds(&dev)
+        .into_iter()
+        .filter(|s| s.name.starts_with("item.spear.lunge"))
+        .collect();
     if offhand {
-        assert!(lunges.is_empty(), "off-hand Lunge must not fire: {:?}", sound_rows(&lunges));
-        assert_eq!(wear(b, &a, &[HOTBAR0, OFFHAND]).await, vec![Some(1), Some(0)], "main hand 1, off hand 0");
+        assert!(
+            lunges.is_empty(),
+            "off-hand Lunge must not fire: {:?}",
+            sound_rows(&lunges)
+        );
+        assert_eq!(
+            wear(b, &a, &[HOTBAR0, OFFHAND]).await,
+            vec![Some(1), Some(0)],
+            "main hand 1, off hand 0"
+        );
     } else {
-        let want = vec![(format!("item.spear.lunge_{level}"), SRC_PLAYERS, sound_pos(A_POS), 1.0f32, 1.0f32)];
-        assert_eq!(sound_rows(&lunges), want, "Lunge {level} sound heard by the defender: {}", quiet(&dev));
-        assert_eq!(wear(b, &a, &[HOTBAR0]).await, vec![Some(2)], "sword wear: hit 1 + Lunge 1");
+        let want = vec![(
+            format!("item.spear.lunge_{level}"),
+            SRC_PLAYERS,
+            sound_pos(A_POS),
+            1.0f32,
+            1.0f32,
+        )];
+        assert_eq!(
+            sound_rows(&lunges),
+            want,
+            "Lunge {level} sound heard by the defender: {}",
+            quiet(&dev)
+        );
+        assert_eq!(
+            wear(b, &a, &[HOTBAR0]).await,
+            vec![Some(2)],
+            "sword wear: hit 1 + Lunge 1"
+        );
     }
     a.assert_healthy();
     d.assert_healthy();
@@ -166,7 +213,17 @@ async fn lunge_offhand(b: &Backend) {
 ///   wearing the weapon.
 async fn lunge_on_rejected_hit(b: &Backend) {
     let (a, d) = duelists(b, &[], &[]).await;
-    equip(b, &a, ATTACKER, &[(HOTBAR0, "diamond_sword[enchantments={\"minecraft:lunge\":1}]", 1)]).await;
+    equip(
+        b,
+        &a,
+        ATTACKER,
+        &[(
+            HOTBAR0,
+            "diamond_sword[enchantments={\"minecraft:lunge\":1}]",
+            1,
+        )],
+    )
+    .await;
     b.tick_bulk(CHARGE).await;
     begin_exact(b).await;
     send_exact(b, &a, vec![out::attack(d.entity()), out::client_tick_end()]).await;
@@ -182,9 +239,23 @@ async fn lunge_on_rejected_hit(b: &Backend) {
     let dev = d.events_since(dm);
     assert_health(&d, 13.0, "second hit inside the damage cooldown");
     let names = sound_names(&dev);
-    assert!(names.iter().any(|n| n == "entity.player.attack.nodamage"), "nodamage for the rejected hit: {names:?}");
-    assert_eq!(names.iter().filter(|n| n.starts_with("item.spear.lunge")).count(), 1, "Lunge fires on the rejected hit too: {names:?}");
-    assert_eq!(wear(b, &a, &[HOTBAR0]).await, vec![Some(3)], "sword wear after a hit and a rejected hit");
+    assert!(
+        names.iter().any(|n| n == "entity.player.attack.nodamage"),
+        "nodamage for the rejected hit: {names:?}"
+    );
+    assert_eq!(
+        names
+            .iter()
+            .filter(|n| n.starts_with("item.spear.lunge"))
+            .count(),
+        1,
+        "Lunge fires on the rejected hit too: {names:?}"
+    );
+    assert_eq!(
+        wear(b, &a, &[HOTBAR0]).await,
+        vec![Some(3)],
+        "sword wear after a hit and a rejected hit"
+    );
     a.assert_healthy();
     d.assert_healthy();
 }

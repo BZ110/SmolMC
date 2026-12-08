@@ -45,7 +45,15 @@ const MOB_POS: [f64; 3] = [6.5, 64.0, 4.5];
 
 /// `/damage PvpDefender <amount> minecraft:mob_attack by @e[type=<kind>]`.
 async fn damage_by(b: &Backend, a: &Client, kind: &str, amount: f32) {
-    damage(b, a, DEFENDER, amount, "mob_attack", Some(&format!("@e[type=minecraft:{kind},limit=1]"))).await;
+    damage(
+        b,
+        a,
+        DEFENDER,
+        amount,
+        "mob_attack",
+        Some(&format!("@e[type=minecraft:{kind},limit=1]")),
+    )
+    .await;
 }
 
 /// VANILLA: a zombie (LivingEntity) as causing entity enters combat; with
@@ -70,10 +78,19 @@ async fn zombie_enters_and_ends(b: &Backend) {
     let k = kinds(&got);
     assert_eq!(k.len(), 2, "victim combat packets: {got:?}");
     assert_eq!(k[0], Combat::Enter, "{got:?}");
-    let Combat::End(dur) = k[1] else { panic!("second combat packet must be End: {got:?}") };
-    assert!((301..=320).contains(&dur), "End duration {dur}, vanilla in [301, 320]: {got:?}");
+    let Combat::End(dur) = k[1] else {
+        panic!("second combat packet must be End: {got:?}")
+    };
+    assert!(
+        (301..=320).contains(&dur),
+        "End duration {dur}, vanilla in [301, 320]: {got:?}"
+    );
     if !b.is_stock() {
-        assert_eq!((got[1].1 - got[0].1) as i32, dur, "End must arrive `duration` ticks after Enter: {got:?}");
+        assert_eq!(
+            (got[1].1 - got[0].1) as i32,
+            dur,
+            "End must arrive `duration` ticks after Enter: {got:?}"
+        );
     }
     a.assert_healthy();
     d.assert_healthy();
@@ -92,7 +109,12 @@ async fn armor_stand_enters(b: &Backend) {
     b.tick_bulk(2).await;
     assert_health(&d, 19.0, "PRECONDITION armor stand damage landed");
     b.tick_bulk(20).await;
-    assert_eq!(kinds(&status(&d, dm)), vec![Combat::Enter], "{}", quiet(&d.events_since(dm)));
+    assert_eq!(
+        kinds(&status(&d, dm)),
+        vec![Combat::Enter],
+        "{}",
+        quiet(&d.events_since(dm))
+    );
     a.assert_healthy();
     d.assert_healthy();
 }
@@ -111,7 +133,12 @@ async fn minecart_no_combat(b: &Backend) {
     b.tick_bulk(2).await;
     assert_health(&d, 19.0, "PRECONDITION minecart damage landed");
     b.tick_bulk(130).await;
-    assert_eq!(kinds(&status(&d, dm)), vec![], "{}", quiet(&d.events_since(dm)));
+    assert_eq!(
+        kinds(&status(&d, dm)),
+        vec![],
+        "{}",
+        quiet(&d.events_since(dm))
+    );
     a.assert_healthy();
     d.assert_healthy();
 }
@@ -129,10 +156,23 @@ async fn zombie_one_hit_kill(b: &Backend) {
     b.tick_bulk(2).await;
     assert_health(&d, 0.0, "PRECONDITION lethal zombie damage");
     let got = status(&d, dm);
-    assert_eq!(kinds(&got), vec![Combat::Enter, Combat::Kill, Combat::End(0)], "{got:?}");
-    assert!(got.iter().all(|(_, t)| *t == got[0].1), "same tick: {got:?}");
-    let kill: Vec<String> = kill_messages(&d.events_since(dm)).into_iter().map(|(_, p)| p).collect();
-    assert_eq!(kill, vec!["death.attack.mob[PvpDefender,entity.minecraft.zombie]".to_owned()]);
+    assert_eq!(
+        kinds(&got),
+        vec![Combat::Enter, Combat::Kill, Combat::End(0)],
+        "{got:?}"
+    );
+    assert!(
+        got.iter().all(|(_, t)| *t == got[0].1),
+        "same tick: {got:?}"
+    );
+    let kill: Vec<String> = kill_messages(&d.events_since(dm))
+        .into_iter()
+        .map(|(_, p)| p)
+        .collect();
+    assert_eq!(
+        kill,
+        vec!["death.attack.mob[PvpDefender,entity.minecraft.zombie]".to_owned()]
+    );
     a.assert_healthy();
     d.assert_healthy();
 }
@@ -151,12 +191,19 @@ async fn boundary(s: &Stock) -> (u64, Instant) {
     let t1 = Instant::now();
     let line = s.run("time query gametime", "The game time is ").await;
     let t2 = Instant::now();
-    assert!(t2 - t1 >= PERIOD / 2, "INFRA: stock tick boundaries {:?} apart (catch-up tick); the measured window is unreliable", t2 - t1);
+    assert!(
+        t2 - t1 >= PERIOD / 2,
+        "INFRA: stock tick boundaries {:?} apart (catch-up tick); the measured window is unreliable",
+        t2 - t1
+    );
     (parse_game_time(&line).expect("game time"), t2)
 }
 fn send_in_window(c: &Client, at: Instant, packets: Vec<Vec<u8>>) {
     let late = at.elapsed();
-    assert!(late < PERIOD * 8 / 10, "INFRA: packets sent {late:?} after the tick boundary; the measured window is unreliable");
+    assert!(
+        late < PERIOD * 8 / 10,
+        "INFRA: packets sent {late:?} after the tick boundary; the measured window is unreliable"
+    );
     c.send_all(packets);
 }
 async fn wait_game_time(s: &Stock, target: u64) {
@@ -195,7 +242,8 @@ async fn second_hit_measured(b: &Backend) {
             200
         }
         Backend::Stock(s) => {
-            s.run(&format!("tick rate {TPS}"), "Set the target tick rate to ").await;
+            s.run(&format!("tick rate {TPS}"), "Set the target tick rate to ")
+                .await;
             s.run("tick unfreeze", "The game is running normally").await;
             let (g1, t1) = boundary(s).await;
             send_in_window(&a, t1, attack());
@@ -215,9 +263,14 @@ async fn second_hit_measured(b: &Backend) {
     let k = kinds(&got);
     assert_eq!(k.len(), 2, "victim combat packets (gap {gap}): {got:?}");
     assert_eq!(k[0], Combat::Enter);
-    let Combat::End(dur) = k[1] else { panic!("second combat packet must be End: {got:?}") };
+    let Combat::End(dur) = k[1] else {
+        panic!("second combat packet must be End: {got:?}")
+    };
     let after_second = i64::from(dur) - gap as i64;
-    assert!((301..=320).contains(&after_second), "End duration {dur} with hits {gap} ticks apart: {after_second} after the second hit, vanilla 301..320");
+    assert!(
+        (301..=320).contains(&after_second),
+        "End duration {dur} with hits {gap} ticks apart: {after_second} after the second hit, vanilla 301..320"
+    );
     a.assert_healthy();
     d.assert_healthy();
 }

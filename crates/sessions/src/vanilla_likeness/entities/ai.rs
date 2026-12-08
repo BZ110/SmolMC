@@ -43,9 +43,19 @@ async fn creeper_swells_within_three_blocks_and_explodes_after_30_ticks() {
         }
         _ => false,
     });
-    assert!(primed_sfx, "expected entity.creeper.primed sound:\n{}", fmt_events(&ev));
-    let exploded = ev.iter().any(|e| matches!(e.pkt, Cb::Explode { radius, .. } if (radius - 3.0).abs() < 0.01));
-    assert!(exploded, "expected Cb::Explode with radius 3.0:\n{}", fmt_events(&ev));
+    assert!(
+        primed_sfx,
+        "expected entity.creeper.primed sound:\n{}",
+        fmt_events(&ev)
+    );
+    let exploded = ev
+        .iter()
+        .any(|e| matches!(e.pkt, Cb::Explode { radius, .. } if (radius - 3.0).abs() < 0.01));
+    assert!(
+        exploded,
+        "expected Cb::Explode with radius 3.0:\n{}",
+        fmt_events(&ev)
+    );
     assert!(
         !a.st().entities.contains_key(&id),
         "creeper must be removed after exploding"
@@ -77,7 +87,11 @@ async fn zombie_and_skeleton_burn_in_direct_daylight() {
         let on_fire = ev.iter().any(|e| {
             matches!(&e.pkt, Cb::EntityData { id: eid, values } if *eid == id && values.iter().any(|(k, v)| *k == 0 && matches!(v, MetaValue::Byte(b) if *b & 0x01 != 0)))
         });
-        assert!(on_fire, "{kind} must ignite in noon daylight (DATA_SHARED_FLAGS bit 0):\n{}", fmt_events(&ev));
+        assert!(
+            on_fire,
+            "{kind} must ignite in noon daylight (DATA_SHARED_FLAGS bit 0):\n{}",
+            fmt_events(&ev)
+        );
         a.assert_healthy();
     }
 }
@@ -106,7 +120,8 @@ async fn zombie_pursues_and_attacks_nearby_survival_player() {
     .await;
     let ev = a.events_since(mark);
     assert!(
-        ev.iter().any(|e| matches!(e.pkt, Cb::DamageEvent { id, .. } if id == a.entity())),
+        ev.iter()
+            .any(|e| matches!(e.pkt, Cb::DamageEvent { id, .. } if id == a.entity())),
         "expected DamageEvent on player from zombie melee:\n{}",
         fmt_events(&ev)
     );
@@ -146,9 +161,12 @@ async fn zombie_navigates_around_solid_wall_and_ignores_creative_player() {
     // Switch to survival and verify zombie moves around the wall rather than sitting inside x=3.
     s.fixture_game_mode(&a, 0).await;
     s.fixture_vitals(&a, 20.0, 17, 0.0, 0.0).await;
-    s.until(&a, 120, "zombie routes around stone wall to reach player", |st| {
-        st.entities.get(&zid).is_some_and(|e| e.pos[0] < 2.5)
-    })
+    s.until(
+        &a,
+        120,
+        "zombie routes around stone wall to reach player",
+        |st| st.entities.get(&zid).is_some_and(|e| e.pos[0] < 2.5),
+    )
     .await;
     let zpos = a.st().entities.get(&zid).unwrap().pos;
     assert!(
@@ -201,9 +219,9 @@ async fn attacked_passive_mob_panics_and_moves_away() {
     s.tick(2).await;
     a.send(out::attack(cid));
     s.until(&a, 40, "cow flees > 0.5 blocks after being hit", |st| {
-        st.entities.get(&cid).is_some_and(|e| {
-            (e.pos[0] - start_pos[0]).hypot(e.pos[2] - start_pos[2]) > 0.5
-        })
+        st.entities
+            .get(&cid)
+            .is_some_and(|e| (e.pos[0] - start_pos[0]).hypot(e.pos[2] - start_pos[2]) > 0.5)
     })
     .await;
     a.assert_healthy();

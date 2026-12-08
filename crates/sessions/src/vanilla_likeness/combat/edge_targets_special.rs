@@ -75,7 +75,11 @@ fn s(v: &[&str]) -> Vec<String> {
 async fn crystal(b: &Backend) {
     let f = solo(b, &[]).await;
     if b.is_stock() {
-        assert_eq!(f.a.observed_difficulty(), Some(1), "PRECONDITION: EASY (dedicated default)");
+        assert_eq!(
+            f.a.observed_difficulty(),
+            Some(1),
+            "PRECONDITION: EASY (dedicated default)"
+        );
     }
     let center = [6.5, 64.0, 0.5];
     let (c, _) = summon(b, &f.a, "end_crystal", center, "{}").await;
@@ -88,16 +92,34 @@ async fn crystal(b: &Backend) {
     let explodes: Vec<_> = ev
         .iter()
         .filter_map(|e| match &e.pkt {
-            Cb::Explode { center, radius, knockback, .. } => Some((*center, *radius, *knockback)),
+            Cb::Explode {
+                center,
+                radius,
+                knockback,
+                ..
+            } => Some((*center, *radius, *knockback)),
             _ => None,
         })
         .collect();
-    assert_eq!(explodes, vec![(center, 6.0f32, Some(kb))], "explosion packet");
-    let ty = f.a.st().registry_index("minecraft:damage_type", "minecraft:player_explosion").expect("player_explosion");
-    let got: Vec<_> = damage_events(&ev, f.a.entity()).into_iter().map(|(t, cause, direct, _)| (t, cause, direct)).collect();
+    assert_eq!(
+        explodes,
+        vec![(center, 6.0f32, Some(kb))],
+        "explosion packet"
+    );
+    let ty =
+        f.a.st()
+            .registry_index("minecraft:damage_type", "minecraft:player_explosion")
+            .expect("player_explosion");
+    let got: Vec<_> = damage_events(&ev, f.a.entity())
+        .into_iter()
+        .map(|(t, cause, direct, _)| (t, cause, direct))
+        .collect();
     assert_eq!(got, vec![(ty, f.a.entity(), c)], "A's DamageEvent");
     let dmg = super::edge_mobs_support::explosion_damage(center, A_POS, 6.0, 1.0);
-    let want = super::edge_mobs_support::health_after(20.0, super::edge_mobs_support::scaled(dmg, super::edge_mobs_support::Diff::Easy));
+    let want = super::edge_mobs_support::health_after(
+        20.0,
+        super::edge_mobs_support::scaled(dmg, super::edge_mobs_support::Diff::Easy),
+    );
     assert_eq!(want, 2.75, "ROW SELF-CHECK");
     assert_health(&f.a, want, "A after its own crystal explosion");
     f.a.assert_healthy();
@@ -109,10 +131,20 @@ async fn crystal(b: &Backend) {
 /// DETECTS: invulnerable crystals exploding.
 async fn invulnerable_crystal(b: &Backend) {
     let f = solo(b, &[]).await;
-    let (c, _) = summon(b, &f.a, "end_crystal", [6.5, 64.0, 0.5], "{Invulnerable:1b}").await;
+    let (c, _) = summon(
+        b,
+        &f.a,
+        "end_crystal",
+        [6.5, 64.0, 0.5],
+        "{Invulnerable:1b}",
+    )
+    .await;
     let ev = hit(b, &f.a, c).await;
     assert_eq!(attack_sounds(&ev), s(&[NODAMAGE]));
-    assert!(!ev.iter().any(|e| matches!(e.pkt, Cb::Explode { .. })), "no explosion");
+    assert!(
+        !ev.iter().any(|e| matches!(e.pkt, Cb::Explode { .. })),
+        "no explosion"
+    );
     assert!(!removed(&ev, c));
     assert_health(&f.a, 20.0, "no damage");
     f.a.assert_healthy();
@@ -134,7 +166,12 @@ async fn deflect(b: &Backend, kind: &str) {
     let ev = hit(b, &f.a, pr).await;
     assert_eq!(attack_sounds(&ev), s(&[NODAMAGE]), "{kind}");
     let want = lp_vec3_roundtrip(look_angle(0.0, YAW_POS_X));
-    assert_eq!(first_motion(&ev, pr), Some(want), "{kind} deflected along the look angle:\n{}", quiet(&ev));
+    assert_eq!(
+        first_motion(&ev, pr),
+        Some(want),
+        "{kind} deflected along the look angle:\n{}",
+        quiet(&ev)
+    );
     assert!(!removed(&ev, pr), "{kind} survives the deflection");
     f.a.assert_healthy();
 }
@@ -163,9 +200,18 @@ async fn wind_charge_grace(b: &Backend, extra: u64) {
     let (pr, _) = summon(b, &f.a, "wind_charge", [2.5, 65.0, 0.5], "{}").await;
     b.tick_bulk(extra).await;
     let ev = hit(b, &f.a, pr).await;
-    assert_eq!(attack_sounds(&ev), s(&[NODAMAGE]), "wind_charge after 1 + {extra} ticks");
+    assert_eq!(
+        attack_sounds(&ev),
+        s(&[NODAMAGE]),
+        "wind_charge after 1 + {extra} ticks"
+    );
     let want = (extra >= 4).then(|| lp_vec3_roundtrip(look_angle(0.0, YAW_POS_X)));
-    assert_eq!(first_motion(&ev, pr), want, "wind_charge after 1 + {extra} own ticks:\n{}", quiet(&ev));
+    assert_eq!(
+        first_motion(&ev, pr),
+        want,
+        "wind_charge after 1 + {extra} own ticks:\n{}",
+        quiet(&ev)
+    );
     assert!(!removed(&ev, pr), "wind_charge survives");
     f.a.assert_healthy();
 }
@@ -192,12 +238,25 @@ async fn not_deflected(b: &Backend, kind: &str) {
 /// DETECTS: bullets immune to melee or treated as deflectable.
 async fn shulker_bullet(b: &Backend) {
     let f = solo(b, &[]).await;
-    let (pr, _) = summon(b, &f.a, "shulker_bullet", [2.5, 65.0, 0.5], "{NoGravity:1b}").await;
+    let (pr, _) = summon(
+        b,
+        &f.a,
+        "shulker_bullet",
+        [2.5, 65.0, 0.5],
+        "{NoGravity:1b}",
+    )
+    .await;
     let ev = hit(b, &f.a, pr).await;
     assert_eq!(attack_sounds(&ev), s(&[STRONG]));
     assert!(removed(&ev, pr), "bullet destroyed:\n{}", quiet(&ev));
     assert_eq!(sound_count(&ev, "entity.shulker_bullet.hurt"), 1);
-    assert_eq!(particles(&ev, "crit").iter().map(|p| p.0).collect::<Vec<_>>(), vec![15]);
+    assert_eq!(
+        particles(&ev, "crit")
+            .iter()
+            .map(|p| p.0)
+            .collect::<Vec<_>>(),
+        vec![15]
+    );
     f.a.assert_healthy();
 }
 
@@ -225,12 +284,28 @@ async fn marker(b: &Backend) {
     let f = solo(b, &[]).await;
     let m = f.a.mark();
     let (i1, _) = summon(b, &f.a, "interaction", [6.5, 64.0, 6.5], "{}").await;
-    op(b, &f.a, "summon minecraft:marker 2.5 64.5 0.5", "Summoned new", "commands.summon.success[").await;
+    op(
+        b,
+        &f.a,
+        "summon minecraft:marker 2.5 64.5 0.5",
+        "Summoned new",
+        "commands.summon.success[",
+    )
+    .await;
     b.tick_bulk(1).await;
     let (i2, _) = summon(b, &f.a, "interaction", [6.5, 64.0, 8.5], "{}").await;
-    assert_eq!(i2, i1 + 2, "PRECONDITION: marker id is between the interaction ids");
+    assert_eq!(
+        i2,
+        i1 + 2,
+        "PRECONDITION: marker id is between the interaction ids"
+    );
     let marker_kind = vanilla::entity_type("marker");
-    assert!(!f.a.events_since(m).iter().any(|e| matches!(e.pkt, Cb::AddEntity { kind, .. } if kind == marker_kind)), "markers are never sent");
+    assert!(
+        !f.a.events_since(m)
+            .iter()
+            .any(|e| matches!(e.pkt, Cb::AddEntity { kind, .. } if kind == marker_kind)),
+        "markers are never sent"
+    );
     let ev = hit(b, &f.a, i1 + 1).await;
     assert_eq!(attack_sounds(&ev), s(&[NODAMAGE]));
     f.a.assert_healthy();
@@ -245,19 +320,36 @@ async fn marker(b: &Backend) {
 /// DETECTS: attacks on interaction entities not recorded.
 async fn interaction_records(b: &Backend) {
     let f = solo(b, &[]).await;
-    let (i, _) = summon(b, &f.a, "interaction", [2.5, 64.0, 0.5], "{width:1f,height:1f,response:0b}").await;
+    let (i, _) = summon(
+        b,
+        &f.a,
+        "interaction",
+        [2.5, 64.0, 0.5],
+        "{width:1f,height:1f,response:0b}",
+    )
+    .await;
     let ev = hit(b, &f.a, i).await;
-    assert!(attack_sounds(&ev).is_empty(), "silent interaction, got {:?}", attack_sounds(&ev));
+    assert!(
+        attack_sounds(&ev).is_empty(),
+        "silent interaction, got {:?}",
+        attack_sounds(&ev)
+    );
     let want = uuid_int_array(f.a.uuid());
     let cmd = "data get entity @e[type=minecraft:interaction,limit=1] attack.player";
     let text = match b {
         Backend::Stock(s) => s.run(cmd, "has the following entity data").await,
         Backend::SmolMc(s) => {
             s.grant_operator(&f.a).await;
-            let ev = s.command_feedback(&f.a, cmd, "commands.data.entity.query[", 10).await;
+            let ev = s
+                .command_feedback(&f.a, cmd, "commands.data.entity.query[", 10)
+                .await;
             ev.iter()
                 .find_map(|e| match &e.pkt {
-                    Cb::SystemChat { text, .. } if text.translate_key() == Some("commands.data.entity.query") => Some(text.plain()),
+                    Cb::SystemChat { text, .. }
+                        if text.translate_key() == Some("commands.data.entity.query") =>
+                    {
+                        Some(text.plain())
+                    }
                     _ => None,
                 })
                 .unwrap_or_default()
@@ -278,7 +370,11 @@ async fn interaction_records(b: &Backend) {
 /// DETECTS: part ids unresolved by `getEntityOrPart`, part damage factor
 ///   missing, damage applied to the part instead of the dragon.
 async fn dragon_part(b: &Backend, offset: i32, sword: bool) {
-    let items: Vec<(usize, &str, i32)> = if sword { vec![(HOTBAR0, "diamond_sword", 1)] } else { vec![] };
+    let items: Vec<(usize, &str, i32)> = if sword {
+        vec![(HOTBAR0, "diamond_sword", 1)]
+    } else {
+        vec![]
+    };
     let f = solo(b, &items).await;
     b.set_block([3, 0, 0], "stone", &[]).await;
     let spot = [3.5, 1.0, 0.5];
@@ -290,15 +386,36 @@ async fn dragon_part(b: &Backend, offset: i32, sword: bool) {
     b.tick_bulk(CHARGE).await;
     let ev = hit(b, &f.a, dragon + offset).await;
     let base = if sword { 7.0f32 } else { 1.0 };
-    let dealt = if offset <= 2 { base } else { base / 4.0 + base.min(1.0) };
+    let dealt = if offset <= 2 {
+        base
+    } else {
+        base / 4.0 + base.min(1.0)
+    };
     let hp = data_floats(&ev, dragon, 9);
-    assert_eq!(hp.last(), Some(&(200.0 - dealt)), "dragon health after hitting part +{offset}: {hp:?}\n{}", quiet(&ev));
-    assert_eq!(damage_events(&ev, dragon).len(), 1, "one DamageEvent for the dragon");
-    assert!(damage_events(&ev, dragon + offset).is_empty(), "no DamageEvent addressed to the part");
+    assert_eq!(
+        hp.last(),
+        Some(&(200.0 - dealt)),
+        "dragon health after hitting part +{offset}: {hp:?}\n{}",
+        quiet(&ev)
+    );
+    assert_eq!(
+        damage_events(&ev, dragon).len(),
+        1,
+        "one DamageEvent for the dragon"
+    );
+    assert!(
+        damage_events(&ev, dragon + offset).is_empty(),
+        "no DamageEvent addressed to the part"
+    );
     if sword {
         assert_eq!(attack_sounds(&ev), s(&["entity.player.attack.sweep"]));
         b.refresh_inventory(&f.a).await;
-        assert_eq!(slot_damage(&f.a, HOTBAR0), Some(1), "sword wear via the parent: {}", slot_show(&f.a, HOTBAR0));
+        assert_eq!(
+            slot_damage(&f.a, HOTBAR0),
+            Some(1),
+            "sword wear via the parent: {}",
+            slot_show(&f.a, HOTBAR0)
+        );
     } else {
         assert_eq!(attack_sounds(&ev), s(&[STRONG]));
     }
@@ -326,14 +443,32 @@ async fn lightning(b: &Backend, x: f64, hits: bool) {
     b.tick_bulk(40).await;
     let ev = f.a.events_since(m);
     let me = f.a.entity();
-    let healths: Vec<f32> = ev.iter().filter_map(|e| match e.pkt { Cb::Health { health, .. } => Some(health), _ => None }).collect();
+    let healths: Vec<f32> = ev
+        .iter()
+        .filter_map(|e| match e.pkt {
+            Cb::Health { health, .. } => Some(health),
+            _ => None,
+        })
+        .collect();
     let dmg = damage_events(&ev, me);
     let fire = ev.iter().any(|e| matches!(&e.pkt, Cb::EntityData { id, values } if *id == me && values.iter().any(|(k, v)| *k == 0 && matches!(v, MetaValue::Byte(b) if b & 1 != 0))));
     assert!(!fire, "a lightning strike does not ignite a server player");
     if hits {
-        let ty = f.a.st().registry_index("minecraft:damage_type", "minecraft:lightning_bolt").expect("lightning_bolt");
-        assert_eq!(dmg.first().map(|d| (d.0, d.1, d.2)), Some((ty, -1, -1)), "first DamageEvent:\n{}", quiet(&ev));
-        assert_eq!(healths.first(), Some(&15.0), "first health update after the strike: {healths:?}");
+        let ty =
+            f.a.st()
+                .registry_index("minecraft:damage_type", "minecraft:lightning_bolt")
+                .expect("lightning_bolt");
+        assert_eq!(
+            dmg.first().map(|d| (d.0, d.1, d.2)),
+            Some((ty, -1, -1)),
+            "first DamageEvent:\n{}",
+            quiet(&ev)
+        );
+        assert_eq!(
+            healths.first(),
+            Some(&15.0),
+            "first health update after the strike: {healths:?}"
+        );
     } else {
         assert!(dmg.is_empty(), "bolt at x {x}: A outside x±3, got {dmg:?}");
         assert_health(&f.a, 20.0, "missed strike");

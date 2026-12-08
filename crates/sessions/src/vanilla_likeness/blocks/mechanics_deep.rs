@@ -142,7 +142,15 @@ async fn close_menu(s: &Server, a: &Client, window: i32) {
 
 async fn click_slot(s: &Server, a: &Client, window: i32, slot: i16) {
     let state = a.st().window_state;
-    a.send(out::container_click(window, state, slot, 0, out::PICKUP, &[], None));
+    a.send(out::container_click(
+        window,
+        state,
+        slot,
+        0,
+        out::PICKUP,
+        &[],
+        None,
+    ));
     s.settle().await;
     s.tick(1).await;
 }
@@ -200,7 +208,14 @@ async fn fixture_dyed_leather(s: &Server, a: &Client, slot: i16, rgb: i32) {
 
 /// Gives a `written_book` with `pages` plain-text pages encoded via `WrittenBookContent.STREAM_CODEC`
 /// (`world/item/component/WrittenBookContent.java:48` + network NBT `TAG_String` per `ComponentSerialization`).
-async fn fixture_written_book(s: &Server, a: &Client, slot: i16, title: &str, author: &str, pages: &[&str]) {
+async fn fixture_written_book(
+    s: &Server,
+    a: &Client,
+    slot: i16,
+    title: &str,
+    author: &str,
+    pages: &[&str],
+) {
     let mut payload = Wr::default();
     payload
         .string(title)
@@ -230,7 +245,14 @@ async fn fixture_written_book(s: &Server, a: &Client, slot: i16, title: &str, au
     s.tick(1).await;
 }
 
-async fn shoot_bow(s: &Server, a: &Client, yaw: f32, pitch: f32, draw_ticks: u64, seq_base: i32) -> i32 {
+async fn shoot_bow(
+    s: &Server,
+    a: &Client,
+    yaw: f32,
+    pitch: f32,
+    draw_ticks: u64,
+    seq_base: i32,
+) -> i32 {
     let pos = a.position();
     send_step(a, pos, yaw, pitch, true);
     s.tick(1).await;
@@ -238,7 +260,12 @@ async fn shoot_bow(s: &Server, a: &Client, yaw: f32, pitch: f32, draw_ticks: u64
     a.send(out::use_item(0, seq_base, yaw, pitch));
     s.settle().await;
     s.tick(draw_ticks).await;
-    a.send(out::player_action(out::RELEASE_USE_ITEM, [0; 3], 0, seq_base + 1));
+    a.send(out::player_action(
+        out::RELEASE_USE_ITEM,
+        [0; 3],
+        0,
+        seq_base + 1,
+    ));
     s.settle().await;
     let arrow_kind = vanilla::entity_type("arrow");
     s.until(a, 5, "bow releases arrow", |st| {
@@ -371,10 +398,12 @@ fn spawned_item_stacks(ev: &[Event]) -> Vec<Stack> {
         if let Cb::AddEntity { id, kind, .. } = &e.pkt
             && *kind == item
             && let Some(stack) = ev.iter().find_map(|d| match &d.pkt {
-                Cb::EntityData { id: i, values } if i == id => values.iter().find_map(|(k, v)| match (k, v) {
-                    (8, MetaValue::Stack(s)) => Some(s.clone()),
-                    _ => None,
-                }),
+                Cb::EntityData { id: i, values } if i == id => {
+                    values.iter().find_map(|(k, v)| match (k, v) {
+                        (8, MetaValue::Stack(s)) => Some(s.clone()),
+                        _ => None,
+                    })
+                }
                 _ => None,
             })
         {
@@ -463,21 +492,38 @@ async fn observer_ignores_non_facing_sides_and_outputs_only_from_back() {
     let back_wire = [4, y, 0];
     let side_wire_s = [3, y, 1];
     let non_facing_side = [3, y, -1];
-    for p in [[2, y - 1, 0], [3, y - 1, 0], [4, y - 1, 0], [3, y - 1, 1], [3, y - 1, -1]] {
+    for p in [
+        [2, y - 1, 0],
+        [3, y - 1, 0],
+        [4, y - 1, 0],
+        [3, y - 1, 1],
+        [3, y - 1, -1],
+    ] {
         s.fixture_block(p, "stone", &[]).await;
     }
     s.fixture_block(obs, "observer", &[("facing", "west"), ("powered", "false")])
         .await;
-    s.fixture_block(back_wire, "redstone_wire", &[("west", "side"), ("power", "0")])
-        .await;
-    s.fixture_block(side_wire_s, "redstone_wire", &[("north", "side"), ("power", "0")])
-        .await;
+    s.fixture_block(
+        back_wire,
+        "redstone_wire",
+        &[("west", "side"), ("power", "0")],
+    )
+    .await;
+    s.fixture_block(
+        side_wire_s,
+        "redstone_wire",
+        &[("north", "side"), ("power", "0")],
+    )
+    .await;
     s.tick(1).await;
 
     // Modify north side (not FACING=west) -> must NOT pulse.
     use_on(&a, [3, y - 1, -1], UP, face_center(UP), 1);
     s.settle().await;
-    assert_eq!(block_at(&a, non_facing_side), vanilla::default_state("stone"));
+    assert_eq!(
+        block_at(&a, non_facing_side),
+        vanilla::default_state("stone")
+    );
     for _ in 0..4 {
         s.tick(1).await;
         assert_prop(&a, obs, "observer", "powered=false");
@@ -593,7 +639,8 @@ async fn target_block_arrow_hit_outputs_signal_for_exactly_20_ticks() {
     s.fixture_block(target, "target", &[("power", "0")]).await;
     s.fixture_block(wire, "redstone_wire", &[("west", "side"), ("power", "0")])
         .await;
-    s.fixture_inventory(&a, &[(36, "bow", 1), (9, "arrow", 2)]).await;
+    s.fixture_inventory(&a, &[(36, "bow", 1), (9, "arrow", 2)])
+        .await;
     s.tick(1).await;
 
     let mark = a.mark();
@@ -672,7 +719,11 @@ async fn target_block_snowball_hit_pulses_for_exactly_8_ticks() {
     while s.now() < hit_tick + 7 {
         s.tick(1).await;
     }
-    assert_eq!(block_at(&a, target), hit_state, "target must remain active at hit_tick + 7");
+    assert_eq!(
+        block_at(&a, target),
+        hit_state,
+        "target must remain active at hit_tick + 7"
+    );
     s.tick(1).await;
     assert_eq!(s.now(), hit_tick + 8);
     assert_prop(&a, target, "target", "power=0");
@@ -709,12 +760,20 @@ async fn copper_bulb_toggles_lit_on_rising_edge_and_holds_on_falling_edge() {
         &[("face", "floor"), ("facing", "north"), ("powered", "false")],
     )
     .await;
-    s.fixture_block(bulb, "copper_bulb", &[("lit", "false"), ("powered", "false")])
-        .await;
+    s.fixture_block(
+        bulb,
+        "copper_bulb",
+        &[("lit", "false"), ("powered", "false")],
+    )
+    .await;
     s.fixture_block(
         comp,
         "comparator",
-        &[("facing", "west"), ("mode", "compare"), ("powered", "false")],
+        &[
+            ("facing", "west"),
+            ("mode", "compare"),
+            ("powered", "false"),
+        ],
     )
     .await;
     s.fixture_block(wire, "redstone_wire", &[("west", "side"), ("power", "0")])
@@ -730,7 +789,11 @@ async fn copper_bulb_toggles_lit_on_rising_edge_and_holds_on_falling_edge() {
     assert_prop(&a, bulb, "copper_bulb", "powered=true");
     assert_prop(&a, wire, "redstone_wire", "power=15");
     assert!(
-        heard_sound(&a.events_since(m1), "block.copper_bulb.turn_on", SOURCE_BLOCKS),
+        heard_sound(
+            &a.events_since(m1),
+            "block.copper_bulb.turn_on",
+            SOURCE_BLOCKS
+        ),
         "expected block.copper_bulb.turn_on:\n{}",
         show(&a.events_since(m1))
     );
@@ -744,8 +807,15 @@ async fn copper_bulb_toggles_lit_on_rising_edge_and_holds_on_falling_edge() {
     assert_prop(&a, bulb, "copper_bulb", "powered=false");
     assert_prop(&a, wire, "redstone_wire", "power=15");
     assert!(
-        !heard_sound(&a.events_since(m2), "block.copper_bulb.turn_on", SOURCE_BLOCKS)
-            && !heard_sound(&a.events_since(m2), "block.copper_bulb.turn_off", SOURCE_BLOCKS),
+        !heard_sound(
+            &a.events_since(m2),
+            "block.copper_bulb.turn_on",
+            SOURCE_BLOCKS
+        ) && !heard_sound(
+            &a.events_since(m2),
+            "block.copper_bulb.turn_off",
+            SOURCE_BLOCKS
+        ),
         "falling edge must not emit copper bulb sound:\n{}",
         show(&a.events_since(m2))
     );
@@ -759,7 +829,11 @@ async fn copper_bulb_toggles_lit_on_rising_edge_and_holds_on_falling_edge() {
     assert_prop(&a, bulb, "copper_bulb", "powered=true");
     assert_prop(&a, wire, "redstone_wire", "power=0");
     assert!(
-        heard_sound(&a.events_since(m3), "block.copper_bulb.turn_off", SOURCE_BLOCKS),
+        heard_sound(
+            &a.events_since(m3),
+            "block.copper_bulb.turn_off",
+            SOURCE_BLOCKS
+        ),
         "expected block.copper_bulb.turn_off:\n{}",
         show(&a.events_since(m3))
     );
@@ -793,8 +867,12 @@ async fn copper_bulb_emits_block_light_15_when_lit_and_0_when_unlit() {
         &[("face", "floor"), ("facing", "north"), ("powered", "false")],
     )
     .await;
-    s.fixture_block(bulb, "copper_bulb", &[("lit", "false"), ("powered", "false")])
-        .await;
+    s.fixture_block(
+        bulb,
+        "copper_bulb",
+        &[("lit", "false"), ("powered", "false")],
+    )
+    .await;
     send_step(&a, [2.5, f64::from(y), 4.5], -90.0, 0.0, true);
     s.tick(2).await;
 
@@ -851,11 +929,16 @@ async fn cauldron_empty_bucket_scoops_only_full_level_3_water_cauldron() {
     for x in 2..=4 {
         s.fixture_block([x, y - 1, 0], "stone", &[]).await;
     }
-    s.fixture_block(cpos, "water_cauldron", &[("level", "2")]).await;
+    s.fixture_block(cpos, "water_cauldron", &[("level", "2")])
+        .await;
     s.fixture_block(
         comp,
         "comparator",
-        &[("facing", "west"), ("mode", "compare"), ("powered", "false")],
+        &[
+            ("facing", "west"),
+            ("mode", "compare"),
+            ("powered", "false"),
+        ],
     )
     .await;
     s.fixture_block(wire, "redstone_wire", &[("west", "side"), ("power", "0")])
@@ -868,11 +951,15 @@ async fn cauldron_empty_bucket_scoops_only_full_level_3_water_cauldron() {
     use_on(&a, cpos, UP, face_center(UP), 1);
     s.settle().await;
     s.tick(1).await;
-    assert_eq!(block_at(&a, cpos), vanilla::state("water_cauldron", &[("level", "2")]));
+    assert_eq!(
+        block_at(&a, cpos),
+        vanilla::state("water_cauldron", &[("level", "2")])
+    );
     assert_eq!((held(&a).name(), held(&a).count), ("bucket", 1));
 
     // Upgrade to full level=3 -> comparator reads 3, empty bucket scoops to cauldron + water_bucket.
-    s.fixture_block(cpos, "water_cauldron", &[("level", "3")]).await;
+    s.fixture_block(cpos, "water_cauldron", &[("level", "3")])
+        .await;
     s.tick(3).await;
     assert_prop(&a, wire, "redstone_wire", "power=3");
 
@@ -910,7 +997,11 @@ async fn lava_cauldron_burns_entity_inside_and_outputs_comparator_signal_3() {
     s.fixture_block(
         comp,
         "comparator",
-        &[("facing", "west"), ("mode", "compare"), ("powered", "false")],
+        &[
+            ("facing", "west"),
+            ("mode", "compare"),
+            ("powered", "false"),
+        ],
     )
     .await;
     s.fixture_block(wire, "redstone_wire", &[("west", "side"), ("power", "0")])
@@ -961,12 +1052,16 @@ async fn lava_cauldron_burns_entity_inside_and_outputs_comparator_signal_3() {
 async fn water_cauldron_washes_dyed_leather_armor_and_consumes_one_level() {
     let (s, a, y) = setup_controlled("hand").await;
     let cpos = [2, y, 0];
-    s.fixture_block(cpos, "water_cauldron", &[("level", "3")]).await;
+    s.fixture_block(cpos, "water_cauldron", &[("level", "3")])
+        .await;
     fixture_dyed_leather(&s, &a, 36, 0x00B0_2E26).await;
 
     let dyed_id = vanilla::component_id("dyed_color");
     assert!(
-        held(&a).components.iter().any(|(c, v)| *c == dyed_id && matches!(v, Component::DyedColor(0x00B0_2E26))),
+        held(&a)
+            .components
+            .iter()
+            .any(|(c, v)| *c == dyed_id && matches!(v, Component::DyedColor(0x00B0_2E26))),
         "precondition: held leather_chestplate must have dyed_color, got {}",
         held(&a).show()
     );
@@ -975,7 +1070,10 @@ async fn water_cauldron_washes_dyed_leather_armor_and_consumes_one_level() {
     s.settle().await;
     s.tick(2).await;
 
-    assert_eq!(block_at(&a, cpos), vanilla::state("water_cauldron", &[("level", "2")]));
+    assert_eq!(
+        block_at(&a, cpos),
+        vanilla::state("water_cauldron", &[("level", "2")])
+    );
     let washed = held(&a);
     assert_eq!(washed.name(), "leather_chestplate");
     assert!(
@@ -1016,9 +1114,11 @@ async fn sponge_caps_absorption_at_64_water_blocks_and_triggers_on_neighbor_wate
     for x in 2..=8 {
         for yy in (y - 1)..=(y + 4) {
             for z in -2..=3 {
-                let inside = (3..=7).contains(&x) && (y..=(y + 3)).contains(&yy) && (-1..=2).contains(&z);
+                let inside =
+                    (3..=7).contains(&x) && (y..=(y + 3)).contains(&yy) && (-1..=2).contains(&z);
                 if inside {
-                    s.fixture_block([x, yy, z], "water", &[("level", "0")]).await;
+                    s.fixture_block([x, yy, z], "water", &[("level", "0")])
+                        .await;
                 } else if yy == y - 1 || x == 2 || x == 8 || z == -2 || z == 3 {
                     s.fixture_block([x, yy, z], "stone", &[]).await;
                 }
@@ -1035,7 +1135,10 @@ async fn sponge_caps_absorption_at_64_water_blocks_and_triggers_on_neighbor_wate
     s.settle().await;
     s.tick(1).await;
 
-    assert_eq!(block_at(&a, sponge_pos), vanilla::default_state("wet_sponge"));
+    assert_eq!(
+        block_at(&a, sponge_pos),
+        vanilla::default_state("wet_sponge")
+    );
     assert!(
         heard_sound(&a.events_since(mark), "block.sponge.absorb", SOURCE_BLOCKS),
         "expected block.sponge.absorb:\n{}",
@@ -1118,12 +1221,22 @@ async fn water_2x2_pool_converts_diagonal_flowing_cells_into_infinite_sources() 
         }
     }
     let source = vanilla::state("water", &[("level", "0")]);
-    s.fixture_block([2, y - 1, 2], "water", &[("level", "0")]).await;
-    s.fixture_block([3, y - 1, 3], "water", &[("level", "0")]).await;
+    s.fixture_block([2, y - 1, 2], "water", &[("level", "0")])
+        .await;
+    s.fixture_block([3, y - 1, 3], "water", &[("level", "0")])
+        .await;
     s.tick(12).await;
 
-    assert_eq!(block_at(&a, [3, y - 1, 2]), source, "corner [3, y-1, 2] must become water source");
-    assert_eq!(block_at(&a, [2, y - 1, 3]), source, "corner [2, y-1, 3] must become water source");
+    assert_eq!(
+        block_at(&a, [3, y - 1, 2]),
+        source,
+        "corner [3, y-1, 2] must become water source"
+    );
+    assert_eq!(
+        block_at(&a, [2, y - 1, 3]),
+        source,
+        "corner [2, y-1, 3] must become water source"
+    );
 
     // Scoop [2, y-1, 2] with empty bucket -> refills to source from its two orthogonal source neighbors.
     s.fixture_inventory(&a, &[(36, "bucket", 1)]).await;
@@ -1159,7 +1272,13 @@ async fn water_2x2_pool_converts_diagonal_flowing_cells_into_infinite_sources() 
 async fn concrete_powder_solidifies_on_placement_adjacent_to_water() {
     let (s, a, y) = setup_controlled("hand").await;
     // Recessed water cell at [3, y, 0] walled on 3 sides; open on west [2, y, 0].
-    for p in [[3, y - 1, 0], [4, y, 0], [3, y, -1], [3, y, 1], [2, y - 1, 0]] {
+    for p in [
+        [3, y - 1, 0],
+        [4, y, 0],
+        [3, y, -1],
+        [3, y, 1],
+        [2, y - 1, 0],
+    ] {
         s.fixture_block(p, "stone", &[]).await;
     }
     s.fixture_block([3, y, 0], "water", &[("level", "0")]).await;
@@ -1201,12 +1320,21 @@ async fn concrete_powder_solidifies_on_placement_adjacent_to_water() {
 async fn concrete_powder_solidifies_on_water_arrival_and_when_falling_into_water() {
     let (s, a, y) = setup_controlled("hand").await;
     // Part A: dry red_concrete_powder at [2, y, 0], walled basin at [3, y, 0].
-    for p in [[2, y - 1, 0], [3, y - 1, 0], [4, y, 0], [3, y, -1], [3, y, 1]] {
+    for p in [
+        [2, y - 1, 0],
+        [3, y - 1, 0],
+        [4, y, 0],
+        [3, y, -1],
+        [3, y, 1],
+    ] {
         s.fixture_block(p, "stone", &[]).await;
     }
     s.fixture_block([2, y, 0], "red_concrete_powder", &[]).await;
     s.tick(1).await;
-    assert_eq!(block_at(&a, [2, y, 0]), vanilla::default_state("red_concrete_powder"));
+    assert_eq!(
+        block_at(&a, [2, y, 0]),
+        vanilla::default_state("red_concrete_powder")
+    );
 
     s.fixture_block([3, y, 0], "water", &[("level", "0")]).await;
     s.tick(2).await;
@@ -1217,18 +1345,29 @@ async fn concrete_powder_solidifies_on_water_arrival_and_when_falling_into_water
     );
 
     // Part B: unsupported blue_concrete_powder placed at [2, y + 3, 3] above water at [2, y, 3].
-    for p in [[2, y - 1, 3], [1, y, 3], [3, y, 3], [2, y, 2], [2, y, 4], [1, y + 3, 3]] {
+    for p in [
+        [2, y - 1, 3],
+        [1, y, 3],
+        [3, y, 3],
+        [2, y, 2],
+        [2, y, 4],
+        [1, y + 3, 3],
+    ] {
         s.fixture_block(p, "stone", &[]).await;
     }
     s.fixture_block([2, y, 3], "water", &[("level", "0")]).await;
-    s.fixture_inventory(&a, &[(36, "blue_concrete_powder", 1)]).await;
+    s.fixture_inventory(&a, &[(36, "blue_concrete_powder", 1)])
+        .await;
     send_step(&a, [0.5, f64::from(y), 3.5], -90.0, -30.0, true);
     s.tick(1).await;
     use_on(&a, [1, y + 3, 3], EAST, face_center(EAST), 1);
     s.settle().await;
-    s.until(&a, 40, "falling blue_concrete_powder solidifies in water", |st| {
-        st.block([2, y, 3]) == Some(vanilla::default_state("blue_concrete"))
-    })
+    s.until(
+        &a,
+        40,
+        "falling blue_concrete_powder solidifies in water",
+        |st| st.block([2, y, 3]) == Some(vanilla::default_state("blue_concrete")),
+    )
     .await;
     assert_eq!(block_at(&a, [2, y + 3, 3]), vanilla::default_state("air"));
     a.assert_healthy();
@@ -1267,7 +1406,10 @@ async fn cactus_contact_deals_1_cactus_damage_to_player() {
         show(&ev)
     );
     let hp = a.st().health.expect("health").0;
-    assert_eq!(hp, 19.0, "cactus contact must deal exactly 1.0 damage (20 -> 19), got {hp}");
+    assert_eq!(
+        hp, 19.0,
+        "cactus contact must deal exactly 1.0 damage (20 -> 19), got {hp}"
+    );
     a.assert_healthy();
 }
 
@@ -1319,7 +1461,12 @@ async fn cactus_rejects_stone_base_and_breaks_on_1_tick_scheduled_tick_next_to_s
         .filter_map(|(_, _, _, stack)| stack)
         .filter(|(name, _)| name == "cactus")
         .collect();
-    assert_eq!(drops, vec![("cactus".to_string(), 1)], "expected 1x cactus drop:\n{}", show(&ev));
+    assert_eq!(
+        drops,
+        vec![("cactus".to_string(), 1)],
+        "expected 1x cactus drop:\n{}",
+        show(&ev)
+    );
     a.assert_healthy();
 }
 
@@ -1341,7 +1488,8 @@ async fn sweet_berry_bush_bonemeal_grows_age_0_to_3_and_stops_at_max() {
     let (s, a, y) = setup_controlled("bone_meal").await;
     let bush = [2, y, 0];
     s.fixture_block([2, y - 1, 0], "grass_block", &[]).await;
-    s.fixture_block(bush, "sweet_berry_bush", &[("age", "0")]).await;
+    s.fixture_block(bush, "sweet_berry_bush", &[("age", "0")])
+        .await;
     s.fixture_inventory(&a, &[(36, "bone_meal", 5)]).await;
     s.tick(1).await;
 
@@ -1351,7 +1499,11 @@ async fn sweet_berry_bush_bonemeal_grows_age_0_to_3_and_stops_at_max() {
         s.settle().await;
         s.tick(1).await;
         assert_prop(&a, bush, "sweet_berry_bush", &format!("age={expected_age}"));
-        assert_eq!(held(&a).count, 5 - expected_age, "bonemeal consumed for age={expected_age}");
+        assert_eq!(
+            held(&a).count,
+            5 - expected_age,
+            "bonemeal consumed for age={expected_age}"
+        );
     }
     let ev = a.events_since(mark);
     assert_eq!(
@@ -1366,7 +1518,11 @@ async fn sweet_berry_bush_bonemeal_grows_age_0_to_3_and_stops_at_max() {
     use_on(&a, bush, UP, face_center(UP), 4);
     s.settle().await;
     s.tick(1).await;
-    assert_eq!(held(&a).count, 2, "bonemeal must NOT be consumed at max age=3");
+    assert_eq!(
+        held(&a).count,
+        2,
+        "bonemeal must NOT be consumed at max age=3"
+    );
     assert!(
         level_events(&a.events_since(m4), 1505).is_empty(),
         "no bonemeal particle event at max age=3"
@@ -1387,7 +1543,8 @@ async fn sweet_berry_bush_damages_moving_player_at_age_1_plus_and_not_at_age_0()
     let (s, a, y) = setup_controlled("hand").await;
     let bush = [2, y, 0];
     s.fixture_block([2, y - 1, 0], "grass_block", &[]).await;
-    s.fixture_block(bush, "sweet_berry_bush", &[("age", "0")]).await;
+    s.fixture_block(bush, "sweet_berry_bush", &[("age", "0")])
+        .await;
     s.tick(1).await;
 
     let berry_dmg = a
@@ -1401,16 +1558,21 @@ async fn sweet_berry_bush_damages_moving_player_at_age_1_plus_and_not_at_age_0()
     s.tick(1).await;
     send_step(&a, [2.7, f64::from(y), 0.5], -90.0, 0.0, true);
     s.tick(2).await;
-    assert_eq!(a.st().health.expect("health").0, 20.0, "age=0 bush must not deal damage");
+    assert_eq!(
+        a.st().health.expect("health").0,
+        20.0,
+        "age=0 bush must not deal damage"
+    );
     assert!(
-        !a.events_since(m0)
-            .iter()
-            .any(|e| matches!(e.pkt, Cb::DamageEvent { source_type, .. } if source_type == berry_dmg)),
+        !a.events_since(m0).iter().any(
+            |e| matches!(e.pkt, Cb::DamageEvent { source_type, .. } if source_type == berry_dmg)
+        ),
         "age=0 bush must not emit sweet_berry_bush DamageEvent"
     );
 
     // Upgrade to age=1 and move horizontally inside it -> 1.0 damage.
-    s.fixture_block(bush, "sweet_berry_bush", &[("age", "1")]).await;
+    s.fixture_block(bush, "sweet_berry_bush", &[("age", "1")])
+        .await;
     s.tick(1).await;
     let m1 = a.mark();
     send_step(&a, [2.3, f64::from(y), 0.5], 90.0, 0.0, true);
@@ -1424,7 +1586,11 @@ async fn sweet_berry_bush_damages_moving_player_at_age_1_plus_and_not_at_age_0()
         "age=1 bush must emit minecraft:sweet_berry_bush DamageEvent:\n{}",
         show(&ev)
     );
-    assert_eq!(a.st().health.expect("health").0, 19.0, "sweet_berry_bush must deal 1.0 damage");
+    assert_eq!(
+        a.st().health.expect("health").0,
+        19.0,
+        "sweet_berry_bush must deal 1.0 damage"
+    );
     a.assert_healthy();
 }
 
@@ -1445,7 +1611,8 @@ async fn sweet_berry_bush_right_click_harvest_at_age_2_and_3_drops_berries_and_r
     s.fixture_block([2, y - 1, 0], "grass_block", &[]).await;
 
     for (seq, start_age, min_berries, max_berries) in [(1, "2", 1, 2), (2, "3", 2, 3)] {
-        s.fixture_block(bush, "sweet_berry_bush", &[("age", start_age)]).await;
+        s.fixture_block(bush, "sweet_berry_bush", &[("age", start_age)])
+            .await;
         s.tick(1).await;
         let mark = a.mark();
         use_on(&a, bush, WEST, face_center(WEST), seq);
@@ -1469,7 +1636,9 @@ async fn sweet_berry_bush_right_click_harvest_at_age_2_and_3_drops_berries_and_r
         assert!(
             pick_sounds
                 .iter()
-                .any(|(_, _, src, _, vol, pitch)| *src == SOURCE_BLOCKS && (*vol - 1.0).abs() < 1e-4 && (0.8..=1.2).contains(pitch)),
+                .any(|(_, _, src, _, vol, pitch)| *src == SOURCE_BLOCKS
+                    && (*vol - 1.0).abs() < 1e-4
+                    && (0.8..=1.2).contains(pitch)),
             "expected block.sweet_berry_bush.pick_berries (vol=1.0, pitch in 0.8..=1.2):\n{}",
             show(&ev)
         );
@@ -1518,7 +1687,8 @@ async fn sugar_cane_requires_adjacent_water_and_base_break_cascades_upward() {
     );
 
     // Place water adjacent to [2, y-1, 0] at [3, y-1, 0], then stack 3 sugar cane.
-    s.fixture_block([3, y - 1, 0], "water", &[("level", "0")]).await;
+    s.fixture_block([3, y - 1, 0], "water", &[("level", "0")])
+        .await;
     s.tick(1).await;
     use_on(&a, [2, y - 1, 0], UP, face_center(UP), 2);
     s.settle().await;
@@ -1551,7 +1721,10 @@ async fn sugar_cane_requires_adjacent_water_and_base_break_cascades_upward() {
         .filter(|(n, _)| n == "sugar_cane")
         .map(|(_, c)| c)
         .sum();
-    assert_eq!(dropped, 3, "breaking 3-tall sugar cane must drop 3 sugar_cane items");
+    assert_eq!(
+        dropped, 3,
+        "breaking 3-tall sugar cane must drop 3 sugar_cane items"
+    );
     a.assert_healthy();
 }
 
@@ -1594,11 +1767,18 @@ async fn bamboo_stalk_cascades_upward_on_base_break_and_grows_with_bonemeal() {
         .filter(|(n, _)| n == "bamboo")
         .map(|(_, c)| c)
         .sum();
-    assert_eq!(dropped, 3, "breaking 3-tall bamboo must drop 3 bamboo items");
+    assert_eq!(
+        dropped, 3,
+        "breaking 3-tall bamboo must drop 3 bamboo items"
+    );
 
     // Bonemeal a fresh bamboo stalk -> grows 1 or 2 blocks upward.
-    s.fixture_block([2, y, 0], "bamboo", &[("age", "0"), ("leaves", "none"), ("stage", "0")])
-        .await;
+    s.fixture_block(
+        [2, y, 0],
+        "bamboo",
+        &[("age", "0"), ("leaves", "none"), ("stage", "0")],
+    )
+    .await;
     s.fixture_inventory(&a, &[(36, "bone_meal", 1)]).await;
     s.tick(1).await;
     use_on(&a, [2, y, 0], WEST, face_center(WEST), 3);
@@ -1653,9 +1833,9 @@ async fn falling_anvil_deals_exact_falling_anvil_damage_and_emits_land_event() {
     use_on(&placer, [1, y + 5, 0], EAST, face_center(EAST), 1);
     s.settle().await;
     s.until(&victim, 40, "falling anvil lands on victim", |st| {
-        st.events[vmark..]
-            .iter()
-            .any(|e| matches!(e.pkt, Cb::LevelEvent { kind: 1031 | 1029, pos, .. } if pos == [2, y, 0]))
+        st.events[vmark..].iter().any(
+            |e| matches!(e.pkt, Cb::LevelEvent { kind: 1031 | 1029, pos, .. } if pos == [2, y, 0]),
+        )
     })
     .await;
     s.tick(2).await;
@@ -1668,7 +1848,8 @@ async fn falling_anvil_deals_exact_falling_anvil_damage_and_emits_land_event() {
     );
     let hp = victim.st().health.expect("victim health").0;
     assert_eq!(
-        hp, 12.0,
+        hp,
+        12.0,
         "5-block anvil drop must deal floor(ceil(5-1)*2) = 8.0 damage (20 -> 12), got {hp}:\n{}",
         show(&vev)
     );
@@ -1706,11 +1887,16 @@ async fn falling_anvil_degrades_through_chipped_and_damaged_to_break_with_event_
         let mark = a.mark();
         use_on(&a, [1, drop_y, 0], EAST, face_center(EAST), seq);
         s.settle().await;
-        s.until(&a, 80, &format!("{item} lands and degrades to {expected_block}"), |st| {
-            st.events[mark..]
-                .iter()
-                .any(|e| matches!(e.pkt, Cb::LevelEvent { kind: 1031, pos, .. } if pos == [2, y, 0]))
-        })
+        s.until(
+            &a,
+            80,
+            &format!("{item} lands and degrades to {expected_block}"),
+            |st| {
+                st.events[mark..].iter().any(
+                    |e| matches!(e.pkt, Cb::LevelEvent { kind: 1031, pos, .. } if pos == [2, y, 0]),
+                )
+            },
+        )
         .await;
         let got = describe(block_at(&a, [2, y, 0]));
         assert!(
@@ -1725,11 +1911,16 @@ async fn falling_anvil_degrades_through_chipped_and_damaged_to_break_with_event_
     let mark3 = a.mark();
     use_on(&a, [1, drop_y, 0], EAST, face_center(EAST), 3);
     s.settle().await;
-    s.until(&a, 80, "damaged_anvil shatters with LevelEvent 1029", |st| {
-        st.events[mark3..]
-            .iter()
-            .any(|e| matches!(e.pkt, Cb::LevelEvent { kind: 1029, pos, .. } if pos == [2, y, 0]))
-    })
+    s.until(
+        &a,
+        80,
+        "damaged_anvil shatters with LevelEvent 1029",
+        |st| {
+            st.events[mark3..].iter().any(
+                |e| matches!(e.pkt, Cb::LevelEvent { kind: 1029, pos, .. } if pos == [2, y, 0]),
+            )
+        },
+    )
     .await;
     s.tick(2).await;
     assert_eq!(block_at(&a, [2, y, 0]), vanilla::default_state("air"));
@@ -1770,8 +1961,15 @@ async fn composter_fills_to_7_transitions_to_8_after_20_ticks_and_pops_bonemeal(
         assert_prop(&a, cpos, "composter", &format!("level={lvl}"));
     }
     let fill_ev = a.events_since(fill_mark);
-    let fill_events: Vec<_> = level_events(&fill_ev, 1500).into_iter().filter(|(_, p, d)| *p == cpos && *d == 1).collect();
-    assert_eq!(fill_events.len(), 7, "expected 7 LevelEvent(1500, data=1) fill events");
+    let fill_events: Vec<_> = level_events(&fill_ev, 1500)
+        .into_iter()
+        .filter(|(_, p, d)| *p == cpos && *d == 1)
+        .collect();
+    assert_eq!(
+        fill_events.len(),
+        7,
+        "expected 7 LevelEvent(1500, data=1) fill events"
+    );
     assert_eq!(held(&a).count, 3, "7 pumpkin_pie items must be consumed");
 
     // 20-tick scheduled tick from level=7 -> level=8.
@@ -1781,7 +1979,11 @@ async fn composter_fills_to_7_transitions_to_8_after_20_ticks_and_pops_bonemeal(
     s.tick(1).await;
     assert_prop(&a, cpos, "composter", "level=8");
     assert!(
-        heard_sound(&a.events_since(ready_mark), "block.composter.ready", SOURCE_BLOCKS),
+        heard_sound(
+            &a.events_since(ready_mark),
+            "block.composter.ready",
+            SOURCE_BLOCKS
+        ),
         "expected block.composter.ready at tick 20:\n{}",
         show(&a.events_since(ready_mark))
     );
@@ -1805,7 +2007,12 @@ async fn composter_fills_to_7_transitions_to_8_after_20_ticks_and_pops_bonemeal(
         .filter_map(|(_, _, _, st)| st)
         .filter(|(n, _)| n == "bone_meal")
         .collect();
-    assert_eq!(drops, vec![("bone_meal".to_string(), 1)], "expected 1x bone_meal pop:\n{}", show(&hev));
+    assert_eq!(
+        drops,
+        vec![("bone_meal".to_string(), 1)],
+        "expected 1x bone_meal pop:\n{}",
+        show(&hev)
+    );
     a.assert_healthy();
 }
 
@@ -1827,7 +2034,11 @@ async fn composter_comparator_signal_matches_exact_fill_level_0_through_8() {
     s.fixture_block(
         comp,
         "comparator",
-        &[("facing", "west"), ("mode", "compare"), ("powered", "false")],
+        &[
+            ("facing", "west"),
+            ("mode", "compare"),
+            ("powered", "false"),
+        ],
     )
     .await;
     s.fixture_block(wire, "redstone_wire", &[("west", "side"), ("power", "0")])
@@ -1877,11 +2088,16 @@ async fn jukebox_inserts_music_disc_13_outputs_comparator_1_and_ejects() {
     for x in 2..=4 {
         s.fixture_block([x, y - 1, 0], "stone", &[]).await;
     }
-    s.fixture_block(jpos, "jukebox", &[("has_record", "false")]).await;
+    s.fixture_block(jpos, "jukebox", &[("has_record", "false")])
+        .await;
     s.fixture_block(
         comp,
         "comparator",
-        &[("facing", "west"), ("mode", "compare"), ("powered", "false")],
+        &[
+            ("facing", "west"),
+            ("mode", "compare"),
+            ("powered", "false"),
+        ],
     )
     .await;
     s.fixture_block(wire, "redstone_wire", &[("west", "side"), ("power", "0")])
@@ -1896,7 +2112,10 @@ async fn jukebox_inserts_music_disc_13_outputs_comparator_1_and_ejects() {
 
     let ins_ev = a.events_since(ins_mark);
     assert_prop(&a, jpos, "jukebox", "has_record=true");
-    assert!(held(&a).is_empty(), "music_disc_13 must be consumed into jukebox");
+    assert!(
+        held(&a).is_empty(),
+        "music_disc_13 must be consumed into jukebox"
+    );
     assert!(
         !level_events(&ins_ev, 1010).is_empty(),
         "inserting disc must emit LevelEvent 1010 (PLAY_RECORD):\n{}",
@@ -1921,7 +2140,12 @@ async fn jukebox_inserts_music_disc_13_outputs_comparator_1_and_ejects() {
         .filter_map(|(_, _, _, st)| st)
         .filter(|(n, _)| n == "music_disc_13")
         .collect();
-    assert_eq!(drops, vec![("music_disc_13".to_string(), 1)], "expected ejected music_disc_13:\n{}", show(&ej_ev));
+    assert_eq!(
+        drops,
+        vec![("music_disc_13".to_string(), 1)],
+        "expected ejected music_disc_13:\n{}",
+        show(&ej_ev)
+    );
     assert_prop(&a, wire, "redstone_wire", "power=0");
     a.assert_healthy();
 }
@@ -1942,17 +2166,30 @@ async fn jukebox_outputs_per_disc_comparator_signals_and_direct_signal_15_while_
     for p in [[2, y - 1, 0], [3, y - 1, 0], [4, y - 1, 0], [2, y - 1, 1]] {
         s.fixture_block(p, "stone", &[]).await;
     }
-    s.fixture_block(jpos, "jukebox", &[("has_record", "false")]).await;
+    s.fixture_block(jpos, "jukebox", &[("has_record", "false")])
+        .await;
     s.fixture_block(
         comp,
         "comparator",
-        &[("facing", "west"), ("mode", "compare"), ("powered", "false")],
+        &[
+            ("facing", "west"),
+            ("mode", "compare"),
+            ("powered", "false"),
+        ],
     )
     .await;
-    s.fixture_block(comp_wire, "redstone_wire", &[("west", "side"), ("power", "0")])
-        .await;
-    s.fixture_block(direct_wire, "redstone_wire", &[("north", "side"), ("power", "0")])
-        .await;
+    s.fixture_block(
+        comp_wire,
+        "redstone_wire",
+        &[("west", "side"), ("power", "0")],
+    )
+    .await;
+    s.fixture_block(
+        direct_wire,
+        "redstone_wire",
+        &[("north", "side"), ("power", "0")],
+    )
+    .await;
     s.fixture_inventory(&a, &[(36, "music_disc_cat", 1)]).await;
     s.tick(2).await;
 
@@ -1992,8 +2229,16 @@ async fn jukebox_outputs_per_disc_comparator_signals_and_direct_signal_15_while_
 async fn lectern_accepts_written_book_sets_has_book_and_opens_lectern_menu() {
     let (s, a, y) = setup_controlled("hand").await;
     let lpos = [2, y, 0];
-    s.fixture_block(lpos, "lectern", &[("facing", "west"), ("has_book", "false"), ("powered", "false")])
-        .await;
+    s.fixture_block(
+        lpos,
+        "lectern",
+        &[
+            ("facing", "west"),
+            ("has_book", "false"),
+            ("powered", "false"),
+        ],
+    )
+    .await;
     fixture_written_book(&s, &a, 36, "Notes", "Tester", &["Page 1", "Page 2"]).await;
 
     let mark = a.mark();
@@ -2002,7 +2247,10 @@ async fn lectern_accepts_written_book_sets_has_book_and_opens_lectern_menu() {
     s.tick(2).await;
 
     assert_prop(&a, lpos, "lectern", "has_book=true");
-    assert!(held(&a).is_empty(), "written_book must be consumed onto lectern");
+    assert!(
+        held(&a).is_empty(),
+        "written_book must be consumed onto lectern"
+    );
     assert!(
         heard_sound(&a.events_since(mark), "item.book.put", SOURCE_BLOCKS),
         "expected item.book.put sound:\n{}",
@@ -2034,17 +2282,37 @@ async fn lectern_comparator_reads_page_signal_and_page_turn_pulses_2_ticks() {
     for x in 2..=4 {
         s.fixture_block([x, y - 1, 0], "stone", &[]).await;
     }
-    s.fixture_block(lpos, "lectern", &[("facing", "north"), ("has_book", "false"), ("powered", "false")])
-        .await;
+    s.fixture_block(
+        lpos,
+        "lectern",
+        &[
+            ("facing", "north"),
+            ("has_book", "false"),
+            ("powered", "false"),
+        ],
+    )
+    .await;
     s.fixture_block(
         comp,
         "comparator",
-        &[("facing", "west"), ("mode", "compare"), ("powered", "false")],
+        &[
+            ("facing", "west"),
+            ("mode", "compare"),
+            ("powered", "false"),
+        ],
     )
     .await;
     s.fixture_block(wire, "redstone_wire", &[("west", "side"), ("power", "0")])
         .await;
-    fixture_written_book(&s, &a, 36, "Manual", "Tester", &["P0", "P1", "P2", "P3", "P4"]).await;
+    fixture_written_book(
+        &s,
+        &a,
+        36,
+        "Manual",
+        "Tester",
+        &["P0", "P1", "P2", "P3", "P4"],
+    )
+    .await;
 
     use_on(&a, lpos, UP, face_center(UP), 1);
     s.settle().await;
@@ -2176,7 +2444,9 @@ async fn note_block_redstone_rising_edge_plays_without_cycling_note() {
     assert!(
         sounds_named(&ev1, "minecraft:block.note_block.harp")
             .iter()
-            .any(|(_, _, src, _, vol, pitch)| *src == SOURCE_RECORDS && (*vol - 3.0).abs() < 1e-4 && (*pitch - 1.0).abs() < 1e-3),
+            .any(|(_, _, src, _, vol, pitch)| *src == SOURCE_RECORDS
+                && (*vol - 3.0).abs() < 1e-4
+                && (*pitch - 1.0).abs() < 1e-3),
         "rising edge must play harp at pitch 1.0:\n{}",
         show(&ev1)
     );
@@ -2222,7 +2492,11 @@ async fn note_block_selects_instrument_from_block_below_and_requires_air_above()
     s.tick(1).await;
     assert_prop(&a, npos, "note_block", "note=1");
     assert!(
-        heard_sound(&a.events_since(m1), "block.note_block.basedrum", SOURCE_RECORDS),
+        heard_sound(
+            &a.events_since(m1),
+            "block.note_block.basedrum",
+            SOURCE_RECORDS
+        ),
         "expected block.note_block.basedrum over stone:\n{}",
         show(&a.events_since(m1))
     );
@@ -2265,7 +2539,11 @@ async fn bell_right_click_on_proper_face_rings_with_sound_and_block_event() {
     s.fixture_block(
         bpos,
         "bell",
-        &[("attachment", "floor"), ("facing", "north"), ("powered", "false")],
+        &[
+            ("attachment", "floor"),
+            ("facing", "north"),
+            ("powered", "false"),
+        ],
     )
     .await;
     s.tick(1).await;
@@ -2278,9 +2556,11 @@ async fn bell_right_click_on_proper_face_rings_with_sound_and_block_event() {
 
     let ev1 = a.events_since(m1);
     assert!(
-        sounds_named(&ev1, "minecraft:block.bell.use")
-            .iter()
-            .any(|(_, _, src, _, vol, pitch)| *src == SOURCE_BLOCKS && (*vol - 2.0).abs() < 1e-4 && (*pitch - 1.0).abs() < 1e-4),
+        sounds_named(&ev1, "minecraft:block.bell.use").iter().any(
+            |(_, _, src, _, vol, pitch)| *src == SOURCE_BLOCKS
+                && (*vol - 2.0).abs() < 1e-4
+                && (*pitch - 1.0).abs() < 1e-4
+        ),
         "expected block.bell.use (vol=2.0, pitch=1.0):\n{}",
         show(&ev1)
     );
@@ -2327,7 +2607,11 @@ async fn bell_redstone_rising_edge_rings_and_tracks_powered_state() {
     s.fixture_block(
         bpos,
         "bell",
-        &[("attachment", "floor"), ("facing", "north"), ("powered", "false")],
+        &[
+            ("attachment", "floor"),
+            ("facing", "north"),
+            ("powered", "false"),
+        ],
     )
     .await;
     s.tick(1).await;
@@ -2396,7 +2680,11 @@ async fn candle_stacks_1_to_4_lights_with_flint_and_steel_and_extinguishes_by_ha
         assert_prop(&a, cpos, "candle", &format!("candles={count}"));
         assert_prop(&a, cpos, "candle", "lit=false");
     }
-    assert_eq!(held(&a).count, 1, "4 candles placed from stack of 5 must leave 1");
+    assert_eq!(
+        held(&a).count,
+        1,
+        "4 candles placed from stack of 5 must leave 1"
+    );
 
     // Light with flint_and_steel -> lit=true, damage=1.
     s.fixture_inventory(&a, &[(36, "flint_and_steel", 1)]).await;
@@ -2405,7 +2693,11 @@ async fn candle_stacks_1_to_4_lights_with_flint_and_steel_and_extinguishes_by_ha
     s.tick(1).await;
     assert_prop(&a, cpos, "candle", "candles=4");
     assert_prop(&a, cpos, "candle", "lit=true");
-    assert_eq!(held(&a).damage(), Some(1), "lighting candle must wear flint_and_steel by 1");
+    assert_eq!(
+        held(&a).damage(),
+        Some(1),
+        "lighting candle must wear flint_and_steel by 1"
+    );
 
     // Extinguish with empty hand -> lit=false + block.candle.extinguish.
     s.fixture_inventory(&a, &[]).await;
@@ -2415,7 +2707,11 @@ async fn candle_stacks_1_to_4_lights_with_flint_and_steel_and_extinguishes_by_ha
     s.tick(1).await;
     assert_prop(&a, cpos, "candle", "lit=false");
     assert!(
-        heard_sound(&a.events_since(mark), "block.candle.extinguish", SOURCE_BLOCKS),
+        heard_sound(
+            &a.events_since(mark),
+            "block.candle.extinguish",
+            SOURCE_BLOCKS
+        ),
         "expected block.candle.extinguish:\n{}",
         show(&a.events_since(mark))
     );
@@ -2452,8 +2748,16 @@ async fn candle_emits_light_3_times_count_and_water_extinguishes_it() {
     s.tick(2).await;
 
     let lit_viewer = s.join("CandleLitViewer").await;
-    assert_eq!(block_light_at(&lit_viewer, c1), 3, "1 lit candle must emit block light 3");
-    assert_eq!(block_light_at(&lit_viewer, c4), 12, "4 lit candles must emit block light 12");
+    assert_eq!(
+        block_light_at(&lit_viewer, c1),
+        3,
+        "1 lit candle must emit block light 3"
+    );
+    assert_eq!(
+        block_light_at(&lit_viewer, c4),
+        12,
+        "4 lit candles must emit block light 12"
+    );
     lit_viewer.assert_healthy();
 
     // Stand near [12, y, 4] and pour water_bucket directly onto the candle to waterlog & extinguish it.
@@ -2468,12 +2772,20 @@ async fn candle_emits_light_3_times_count_and_water_extinguishes_it() {
     assert_prop(&a, c4, "candle", "waterlogged=true");
     assert_prop(&a, c4, "candle", "lit=false");
     assert!(
-        heard_sound(&a.events_since(mark), "block.candle.extinguish", SOURCE_BLOCKS),
+        heard_sound(
+            &a.events_since(mark),
+            "block.candle.extinguish",
+            SOURCE_BLOCKS
+        ),
         "waterlogging lit candle must play block.candle.extinguish:\n{}",
         show(&a.events_since(mark))
     );
     let wet_viewer = s.join("CandleWetViewer").await;
-    assert_eq!(block_light_at(&wet_viewer, c4), 0, "extinguished candle must emit block light 0");
+    assert_eq!(
+        block_light_at(&wet_viewer, c4),
+        0,
+        "extinguished candle must emit block light 0"
+    );
     wet_viewer.assert_healthy();
     a.assert_healthy();
 }
@@ -2499,11 +2811,16 @@ async fn respawn_anchor_charges_0_to_4_with_glowstone_and_outputs_comparator_sig
     for x in 2..=4 {
         s.fixture_block([x, y - 1, 0], "stone", &[]).await;
     }
-    s.fixture_block(apos, "respawn_anchor", &[("charges", "0")]).await;
+    s.fixture_block(apos, "respawn_anchor", &[("charges", "0")])
+        .await;
     s.fixture_block(
         comp,
         "comparator",
-        &[("facing", "west"), ("mode", "compare"), ("powered", "false")],
+        &[
+            ("facing", "west"),
+            ("mode", "compare"),
+            ("powered", "false"),
+        ],
     )
     .await;
     s.fixture_block(wire, "redstone_wire", &[("west", "side"), ("power", "0")])
@@ -2520,11 +2837,20 @@ async fn respawn_anchor_charges_0_to_4_with_glowstone_and_outputs_comparator_sig
         assert_prop(&a, apos, "respawn_anchor", &format!("charges={charge}"));
         assert_eq!(held(&a).count, 6 - charge);
         assert!(
-            heard_sound(&a.events_since(mark), "block.respawn_anchor.charge", SOURCE_BLOCKS),
+            heard_sound(
+                &a.events_since(mark),
+                "block.respawn_anchor.charge",
+                SOURCE_BLOCKS
+            ),
             "expected block.respawn_anchor.charge at charges={charge}:\n{}",
             show(&a.events_since(mark))
         );
-        assert_prop(&a, wire, "redstone_wire", &format!("power={expected_power}"));
+        assert_prop(
+            &a,
+            wire,
+            "redstone_wire",
+            &format!("power={expected_power}"),
+        );
     }
     a.assert_healthy();
 }
@@ -2541,7 +2867,8 @@ async fn respawn_anchor_charges_0_to_4_with_glowstone_and_outputs_comparator_sig
 async fn respawn_anchor_explodes_when_used_in_overworld() {
     let (s, a, y) = setup_controlled("hand").await;
     let apos = [2, y, 0];
-    s.fixture_block(apos, "respawn_anchor", &[("charges", "1")]).await;
+    s.fixture_block(apos, "respawn_anchor", &[("charges", "1")])
+        .await;
     s.tick(1).await;
 
     let bad_respawn = a
@@ -2554,9 +2881,14 @@ async fn respawn_anchor_explodes_when_used_in_overworld() {
     s.tick(2).await;
 
     let ev = a.events_since(mark);
-    assert_eq!(block_at(&a, apos), vanilla::default_state("air"), "exploded respawn_anchor must be removed");
+    assert_eq!(
+        block_at(&a, apos),
+        vanilla::default_state("air"),
+        "exploded respawn_anchor must be removed"
+    );
     assert!(
-        ev.iter().any(|e| matches!(e.pkt, Cb::Explode { radius, .. } if (radius - 5.0).abs() < 1e-4)),
+        ev.iter()
+            .any(|e| matches!(e.pkt, Cb::Explode { radius, .. } if (radius - 5.0).abs() < 1e-4)),
         "expected Cb::Explode(radius=5.0) from Overworld respawn anchor:\n{}",
         show(&ev)
     );
@@ -2591,10 +2923,17 @@ async fn lightning_rod_placement_waterlogging_and_powered_8_tick_direct_signal()
     s.fixture_block([2, y - 1, 0], "stone", &[]).await;
     s.fixture_block([2, y, 2], "stone", &[]).await;
     // Walled water cell for waterlogged placement at [2, y, -2].
-    for p in [[2, y - 1, -2], [1, y, -2], [3, y, -2], [2, y, -3], [2, y, -1]] {
+    for p in [
+        [2, y - 1, -2],
+        [1, y, -2],
+        [3, y, -2],
+        [2, y, -3],
+        [2, y, -1],
+    ] {
         s.fixture_block(p, "stone", &[]).await;
     }
-    s.fixture_block([2, y, -2], "water", &[("level", "0")]).await;
+    s.fixture_block([2, y, -2], "water", &[("level", "0")])
+        .await;
     s.tick(1).await;
 
     // 1. Floor placement -> facing=up, waterlogged=false.
@@ -2629,7 +2968,11 @@ async fn lightning_rod_placement_waterlogging_and_powered_8_tick_direct_signal()
     s.fixture_block(
         rod,
         "lightning_rod",
-        &[("facing", "up"), ("powered", "true"), ("waterlogged", "false")],
+        &[
+            ("facing", "up"),
+            ("powered", "true"),
+            ("waterlogged", "false"),
+        ],
     )
     .await;
     s.tick(1).await;
@@ -2677,7 +3020,11 @@ async fn bed_two_part_placement_and_breaking_either_half_removes_both() {
     s.fixture_inventory(&a, &[]).await;
     mine_full(&s, &a, foot, 7, 2).await;
     assert_eq!(block_at(&a, foot), vanilla::default_state("air"));
-    assert_eq!(block_at(&a, head), vanilla::default_state("air"), "head must break when foot is broken");
+    assert_eq!(
+        block_at(&a, head),
+        vanilla::default_state("air"),
+        "head must break when foot is broken"
+    );
     let drops1: i32 = item_drops(&a.events_since(m1))
         .into_iter()
         .filter_map(|(_, _, _, st)| st)
@@ -2697,7 +3044,11 @@ async fn bed_two_part_placement_and_breaking_either_half_removes_both() {
     s.fixture_inventory(&a, &[]).await;
     mine_full(&s, &a, head, 7, 5).await;
     assert_eq!(block_at(&a, head), vanilla::default_state("air"));
-    assert_eq!(block_at(&a, foot), vanilla::default_state("air"), "foot must break when head is broken");
+    assert_eq!(
+        block_at(&a, foot),
+        vanilla::default_state("air"),
+        "foot must break when head is broken"
+    );
     let drops2: i32 = item_drops(&a.events_since(m2))
         .into_iter()
         .filter_map(|(_, _, _, st)| st)
@@ -2766,9 +3117,9 @@ async fn bed_reduces_fall_distance_by_50_percent_and_bounces_falling_mob() {
         }
     }
     let ev = a.events_since(mark);
-    let upward_vel = ev.iter().any(|e| {
-        matches!(e.pkt, Cb::EntityMotion { id, vel } if id == pig_id && vel[1] > 0.15)
-    });
+    let upward_vel = ev
+        .iter()
+        .any(|e| matches!(e.pkt, Cb::EntityMotion { id, vel } if id == pig_id && vel[1] > 0.15));
     assert!(
         bounced_up || upward_vel,
         "pig dropped onto bed (bounceRestitution=0.75) must bounce upward (min_y={min_y}):\n{}",
@@ -2826,7 +3177,12 @@ async fn shulker_box_opens_27_slot_menu_and_break_preserves_container_component(
     let dropped_shulker = spawned_item_stacks(&ev)
         .into_iter()
         .find(|st| st.name() == "shulker_box")
-        .unwrap_or_else(|| panic!("mining shulker_box must drop a shulker_box item:\n{}", show(&ev)));
+        .unwrap_or_else(|| {
+            panic!(
+                "mining shulker_box must drop a shulker_box item:\n{}",
+                show(&ev)
+            )
+        });
     let contents = dropped_shulker
         .components
         .iter()
@@ -2870,8 +3226,12 @@ async fn ender_chest_isolates_per_player_inventories_on_same_block() {
     send_step(&b, [0.5, f64::from(y), 2.5], -45.0, 0.0, true);
     let epos = [2, y, 0];
     s.fixture_block([2, y - 1, 0], "stone", &[]).await;
-    s.fixture_block(epos, "ender_chest", &[("facing", "west"), ("waterlogged", "false")])
-        .await;
+    s.fixture_block(
+        epos,
+        "ender_chest",
+        &[("facing", "west"), ("waterlogged", "false")],
+    )
+    .await;
     s.fixture_inventory(&a, &[(36, "diamond", 5)]).await;
     s.fixture_inventory(&b, &[(36, "emerald", 3)]).await;
     s.tick(1).await;
@@ -2936,7 +3296,11 @@ async fn barrel_opens_with_solid_block_above_while_chest_is_blocked() {
     s.fixture_block(
         chest,
         "chest",
-        &[("facing", "west"), ("type", "single"), ("waterlogged", "false")],
+        &[
+            ("facing", "west"),
+            ("type", "single"),
+            ("waterlogged", "false"),
+        ],
     )
     .await;
     s.fixture_block([2, y + 1, 2], "stone", &[]).await;

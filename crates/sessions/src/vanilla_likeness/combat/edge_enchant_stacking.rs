@@ -41,14 +41,20 @@ fn s_of(k: i32) -> f32 {
 async fn airborne(b: &Backend, a: &Client) {
     for y in [65.0, 64.5] {
         a.st().position = Some([0.5, y, 0.5]);
-        a.send_all(vec![out::move_pos_rot([0.5, y, 0.5], YAW_POS_X, 0.0, false), out::client_tick_end()]);
+        a.send_all(vec![
+            out::move_pos_rot([0.5, y, 0.5], YAW_POS_X, 0.0, false),
+            out::client_tick_end(),
+        ]);
         b.quiet().await;
         b.tick(1).await;
     }
 }
 async fn land(b: &Backend, a: &Client) {
     a.st().position = Some(A_POS);
-    a.send_all(vec![out::move_pos_rot(A_POS, YAW_POS_X, 0.0, true), out::client_tick_end()]);
+    a.send_all(vec![
+        out::move_pos_rot(A_POS, YAW_POS_X, 0.0, true),
+        out::client_tick_end(),
+    ]);
     b.quiet().await;
     b.tick_bulk(2).await;
 }
@@ -71,12 +77,37 @@ async fn charged_attack(b: &Backend, a: &Client, target: i32, k: u64) -> Vec<Eve
     a.events_since(m)
 }
 
-fn check(ar: &Arena, t: Tgt, id: i32, ev: &[Event], total: f32, magic: bool, crit: bool, what: &str) {
+fn check(
+    ar: &Arena,
+    t: Tgt,
+    id: i32,
+    ev: &[Event],
+    total: f32,
+    magic: bool,
+    crit: bool,
+    what: &str,
+) {
     let want = (t.max_health() - after_armor(total, t.armor(), 0.0)).max(0.0);
     let got = target_health(ar, t, id);
-    assert!(got == want, "{what}: vanilla total {total}, health {want} ({:#x}), got {got} ({:#x})\n{}", want.to_bits(), got.to_bits(), quiet(ev));
-    assert_eq!(animations(ev, id, 2), usize::from(magic), "{what}: Animate(target, 2) iff magicBoost > 0\n{}", quiet(ev));
-    assert_eq!(animations(ev, id, 1), usize::from(crit), "{what}: Animate(target, 1) iff crit\n{}", quiet(ev));
+    assert!(
+        got == want,
+        "{what}: vanilla total {total}, health {want} ({:#x}), got {got} ({:#x})\n{}",
+        want.to_bits(),
+        got.to_bits(),
+        quiet(ev)
+    );
+    assert_eq!(
+        animations(ev, id, 2),
+        usize::from(magic),
+        "{what}: Animate(target, 2) iff magicBoost > 0\n{}",
+        quiet(ev)
+    );
+    assert_eq!(
+        animations(ev, id, 1),
+        usize::from(crit),
+        "{what}: Animate(target, 1) iff crit\n{}",
+        quiet(ev)
+    );
     ar.a.assert_healthy();
 }
 
@@ -95,7 +126,16 @@ async fn crit_row(b: &Backend, ar: &Arena, ench: &'static [(&'static str, i32)],
     let ev = strike(b, &ar.a, id).await;
     land(b, &ar.a).await;
     let add = damage_bonus(7.0, ench, t);
-    check(ar, t, id, &ev, melee_ench(7.0, add, 1.0, true), add > 0.0, true, &format!("crit {ench:?} vs {t:?}"));
+    check(
+        ar,
+        t,
+        id,
+        &ev,
+        melee_ench(7.0, add, 1.0, true),
+        add > 0.0,
+        true,
+        &format!("crit {ench:?} vs {t:?}"),
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -143,14 +183,49 @@ async fn effect_row(b: &Backend, ar: &Arena, strength: i32, weakness: i32, crit:
     if crit {
         land(b, &ar.a).await;
     }
-    let attr = (BASE_ATTACK_DAMAGE + 6.0 + if strength < 0 { 0.0 } else { 3.0 * f64::from(strength + 1) } - if weakness < 0 { 0.0 } else { 4.0 * f64::from(weakness + 1) })
-        .clamp(0.0, 2048.0) as f32;
+    let attr = (BASE_ATTACK_DAMAGE
+        + 6.0
+        + if strength < 0 {
+            0.0
+        } else {
+            3.0 * f64::from(strength + 1)
+        }
+        - if weakness < 0 {
+            0.0
+        } else {
+            4.0 * f64::from(weakness + 1)
+        })
+    .clamp(0.0, 2048.0) as f32;
     let total = melee_ench(attr, 3.0, 1.0, crit);
-    check(ar, Tgt::Player, id, &ev, total, true, crit, &format!("strength {strength} weakness {weakness} crit {crit}: attr {attr}"));
-    let attack = ar.a.st().registry_index("minecraft:damage_type", "minecraft:player_attack").expect("player_attack");
-    assert_eq!(damage_events(&ev, id).iter().map(|e| e.0).collect::<Vec<_>>(), vec![attack], "one player_attack DamageEvent");
+    check(
+        ar,
+        Tgt::Player,
+        id,
+        &ev,
+        total,
+        true,
+        crit,
+        &format!("strength {strength} weakness {weakness} crit {crit}: attr {attr}"),
+    );
+    let attack =
+        ar.a.st()
+            .registry_index("minecraft:damage_type", "minecraft:player_attack")
+            .expect("player_attack");
+    assert_eq!(
+        damage_events(&ev, id)
+            .iter()
+            .map(|e| e.0)
+            .collect::<Vec<_>>(),
+        vec![attack],
+        "one player_attack DamageEvent"
+    );
     b.refresh_inventory(&ar.a).await;
-    assert_eq!(slot_damage(&ar.a, HOTBAR0), Some(1), "a successful hit wears the sword once: {}", slot_show(&ar.a, HOTBAR0));
+    assert_eq!(
+        slot_damage(&ar.a, HOTBAR0),
+        Some(1),
+        "a successful hit wears the sword once: {}",
+        slot_show(&ar.a, HOTBAR0)
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -186,12 +261,31 @@ async fn weakness_smite_case(b: &Backend, ar: &Arena) {
     let id = ar.d().entity();
     let ev = strike(b, &ar.a, id).await;
     assert_health(ar.d(), 20.0, "Weakness II + Smite V vs player: no attack");
-    assert!(damage_events(&ev, id).is_empty(), "no DamageEvent\n{}", quiet(&ev));
-    let attack_sounds: Vec<String> = sound_names(&ev).into_iter().filter(|n| n.starts_with("entity.player.attack")).collect();
-    assert!(attack_sounds.is_empty(), "no attack sound of any kind: {attack_sounds:?}");
-    assert_eq!(animations(&ev, id, 1) + animations(&ev, id, 2), 0, "no crit or magic-crit animation");
+    assert!(
+        damage_events(&ev, id).is_empty(),
+        "no DamageEvent\n{}",
+        quiet(&ev)
+    );
+    let attack_sounds: Vec<String> = sound_names(&ev)
+        .into_iter()
+        .filter(|n| n.starts_with("entity.player.attack"))
+        .collect();
+    assert!(
+        attack_sounds.is_empty(),
+        "no attack sound of any kind: {attack_sounds:?}"
+    );
+    assert_eq!(
+        animations(&ev, id, 1) + animations(&ev, id, 2),
+        0,
+        "no crit or magic-crit animation"
+    );
     b.refresh_inventory(&ar.a).await;
-    assert_eq!(slot_damage(&ar.a, HOTBAR0), Some(0), "no wear: {}", slot_show(&ar.a, HOTBAR0));
+    assert_eq!(
+        slot_damage(&ar.a, HOTBAR0),
+        Some(0),
+        "no wear: {}",
+        slot_show(&ar.a, HOTBAR0)
+    );
     ar.a.assert_healthy();
 }
 #[tokio::test(start_paused = true)]
@@ -218,7 +312,16 @@ async fn charge_row(b: &Backend, ar: &Arena, ench: &'static [(&'static str, i32)
     let ev = charged_attack(b, &ar.a, id, k).await;
     let s = s_of(k as i32);
     let add = damage_bonus(7.0, ench, t);
-    check(ar, t, id, &ev, melee_ench(7.0, add, s, false), add > 0.0, false, &format!("{ench:?} vs {t:?} at ticker {k} (s = {s})"));
+    check(
+        ar,
+        t,
+        id,
+        &ev,
+        melee_ench(7.0, add, s, false),
+        add > 0.0,
+        false,
+        &format!("{ench:?} vs {t:?} at ticker {k} (s = {s})"),
+    );
 }
 macro_rules! charge {
     ($($name:ident: $ench:literal, $lvl:literal, $tgt:expr, $k:literal;)*) => {$(
@@ -260,7 +363,13 @@ fn ratio(level: i32) -> f32 {
 /// DETECTS: Sweeping Edge on the primary target, ratio not L/(L+1),
 ///   Sharpness missing from the sweep, sweep damage not charge-scaled,
 ///   magic-crit sent for bystanders.
-async fn sweep_row(b: &Backend, ar: &Arena, ench: &'static [(&'static str, i32)], k: Option<u64>, crit: bool) {
+async fn sweep_row(
+    b: &Backend,
+    ar: &Arena,
+    ench: &'static [(&'static str, i32)],
+    k: Option<u64>,
+    crit: bool,
+) {
     arm(b, ar, kit("diamond_sword", ench), &[]).await;
     let (d, c) = (ar.d(), ar.c());
     let id = d.entity();
@@ -276,15 +385,34 @@ async fn sweep_row(b: &Backend, ar: &Arena, ench: &'static [(&'static str, i32)]
     };
     let s = k.map_or(1.0, |k| s_of(k as i32));
     let add = damage_bonus(7.0, ench, Tgt::Player);
-    let se = ench.iter().find(|(n, _)| *n == "sweeping_edge").map_or(0, |e| e.1);
+    let se = ench
+        .iter()
+        .find(|(n, _)| *n == "sweeping_edge")
+        .map_or(0, |e| e.1);
     let what = format!("sweep {ench:?} ticker {k:?} crit {crit}");
     let primary = melee_ench(7.0, add, s, crit);
     assert_health(d, 20.0 - primary, &format!("{what}: primary"));
     let base = 7.0f32 * damage_factor(s);
-    let sweep = if crit { 0.0 } else { ((1.0f32 + ratio(se) * base) + add) * s };
-    assert_health(c, 20.0 - sweep, &format!("{what}: bystander (ratio {})", ratio(se)));
-    assert_eq!(animations(&ev, id, 2), usize::from(add > 0.0), "{what}: primary magic crit");
-    assert_eq!(animations(&ev, c.entity(), 2), 0, "{what}: no magic crit for the bystander");
+    let sweep = if crit {
+        0.0
+    } else {
+        ((1.0f32 + ratio(se) * base) + add) * s
+    };
+    assert_health(
+        c,
+        20.0 - sweep,
+        &format!("{what}: bystander (ratio {})", ratio(se)),
+    );
+    assert_eq!(
+        animations(&ev, id, 2),
+        usize::from(add > 0.0),
+        "{what}: primary magic crit"
+    );
+    assert_eq!(
+        animations(&ev, c.entity(), 2),
+        0,
+        "{what}: no magic crit for the bystander"
+    );
     ar.a.assert_healthy();
     c.assert_healthy();
 }

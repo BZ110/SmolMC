@@ -13,7 +13,9 @@ async fn check_enchantment_registry(name: &str) {
     let a = s.join("Enchanter").await;
     let key = format!("minecraft:{name}");
     assert!(
-        a.st().registry_index("minecraft:enchantment", &key).is_some(),
+        a.st()
+            .registry_index("minecraft:enchantment", &key)
+            .is_some(),
         "minecraft:enchantment registry missing {key}"
     );
     a.assert_healthy();

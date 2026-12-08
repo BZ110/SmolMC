@@ -50,15 +50,34 @@ const Z_POS: [f64; 3] = [6.5, 64.0, 4.5];
 fn assert_death(a: &Client, d: &Client, am: usize, dm: usize, want: &str, what: &str) {
     let (a_ev, d_ev) = (a.events_since(am), d.events_since(dm));
     let kill: Vec<String> = kill_messages(&d_ev).into_iter().map(|(_, p)| p).collect();
-    assert_eq!(health(d), 0.0, "{what}: the victim must be dead; events:\n{}", quiet(&d_ev));
-    assert_eq!(kill, vec![want.to_owned()], "{what}: victim CombatKill; events:\n{}", quiet(&d_ev));
-    assert_eq!(death_chat(&a_ev), vec![want.to_owned()], "{what}: attacker death chat");
+    assert_eq!(
+        health(d),
+        0.0,
+        "{what}: the victim must be dead; events:\n{}",
+        quiet(&d_ev)
+    );
+    assert_eq!(
+        kill,
+        vec![want.to_owned()],
+        "{what}: victim CombatKill; events:\n{}",
+        quiet(&d_ev)
+    );
+    assert_eq!(
+        death_chat(&a_ev),
+        vec![want.to_owned()],
+        "{what}: attacker death chat"
+    );
     a.assert_healthy();
     d.assert_healthy();
 }
 
 fn healths(ev: &[Event]) -> Vec<f32> {
-    ev.iter().filter_map(|e| match e.pkt { Cb::Health { health, .. } => Some(health), _ => None }).collect()
+    ev.iter()
+        .filter_map(|e| match e.pkt {
+            Cb::Health { health, .. } => Some(health),
+            _ => None,
+        })
+        .collect()
 }
 
 // ---- water ----------------------------------------------------------------
@@ -90,14 +109,26 @@ async fn water_scenario(b: &Backend, hp: f32, steps: &[(f32, &str, bool)], want:
 /// DETECTS: no water fall location, `altDamage >= 5` vs `> 5` confusion,
 ///   requiring a real fall distance for location messages.
 async fn water_fall_damage_6(b: &Backend) {
-    water_scenario(b, 6.0, &[(6.0, "fall", false)], "death.fell.accident.water[PvpDefender]").await;
+    water_scenario(
+        b,
+        6.0,
+        &[(6.0, "fall", false)],
+        "death.fell.accident.water[PvpDefender]",
+    )
+    .await;
 }
 /// VANILLA: same with 5 damage: `altDamage` 5 is not > 5 → null →
 ///   `getLocalizedDeathMessage` → `death.attack.fall`.
 /// EXPECT: `death.attack.fall[PvpDefender]`.
 /// DETECTS: location message at exactly 5 damage.
 async fn water_fall_damage_5(b: &Backend) {
-    water_scenario(b, 5.0, &[(5.0, "fall", false)], "death.attack.fall[PvpDefender]").await;
+    water_scenario(
+        b,
+        5.0,
+        &[(5.0, "fall", false)],
+        "death.attack.fall[PvpDefender]",
+    )
+    .await;
 }
 /// VANILLA: entries [player_attack by A, 6, WATER], [fall 1, WATER]: the
 ///   alternative is the LARGEST-damage located entry (A's 6), not a fall →
@@ -106,7 +137,13 @@ async fn water_fall_damage_5(b: &Backend) {
 /// DETECTS: the alternative taken as the last/killing entry, ignoring
 ///   non-fall located entries.
 async fn water_assist_by_largest_entry(b: &Backend) {
-    water_scenario(b, 7.0, &[(6.0, "player_attack", true), (1.0, "fall", false)], "death.fell.assist[PvpDefender,PvpAttacker]").await;
+    water_scenario(
+        b,
+        7.0,
+        &[(6.0, "player_attack", true), (1.0, "fall", false)],
+        "death.fell.assist[PvpDefender,PvpAttacker]",
+    )
+    .await;
 }
 /// VANILLA: entries [player_attack by A, 6, WATER], [fall 7, WATER]: the
 ///   lethal fall's 7 > 6 replaces the alternative → a fall knock-off →
@@ -114,21 +151,41 @@ async fn water_assist_by_largest_entry(b: &Backend) {
 /// EXPECT: `death.fell.accident.water[PvpDefender]`.
 /// DETECTS: the first located entry kept regardless of damage.
 async fn water_larger_fall_entry(b: &Backend) {
-    water_scenario(b, 13.0, &[(6.0, "player_attack", true), (7.0, "fall", false)], "death.fell.accident.water[PvpDefender]").await;
+    water_scenario(
+        b,
+        13.0,
+        &[(6.0, "player_attack", true), (7.0, "fall", false)],
+        "death.fell.accident.water[PvpDefender]",
+    )
+    .await;
 }
 
 // ---- trapdoors ------------------------------------------------------------
 
 type Blocks = Vec<([i32; 3], &'static str, Vec<(&'static str, &'static str)>)>;
 
-fn trapdoor(y: i32, open: &'static str) -> ([i32; 3], &'static str, Vec<(&'static str, &'static str)>) {
-    ([4, y, 0], "oak_trapdoor", vec![("facing", "north"), ("half", "bottom"), ("open", open)])
+fn trapdoor(
+    y: i32,
+    open: &'static str,
+) -> ([i32; 3], &'static str, Vec<(&'static str, &'static str)>) {
+    (
+        [4, y, 0],
+        "oak_trapdoor",
+        vec![("facing", "north"), ("half", "bottom"), ("open", open)],
+    )
 }
 /// Ladder below the trapdoor; LadderBlock FACING north is attached to the
 /// block at z + 1, FACING south to z - 1.
 fn ladder_below(y: i32, facing: &'static str) -> Blocks {
-    let support = if facing == "north" { [4, y - 1, 1] } else { [4, y - 1, -1] };
-    vec![(support, "stone", vec![]), ([4, y - 1, 0], "ladder", vec![("facing", facing)])]
+    let support = if facing == "north" {
+        [4, y - 1, 1]
+    } else {
+        [4, y - 1, -1]
+    };
+    vec![
+        (support, "stone", vec![]),
+        ([4, y - 1, 0], "ladder", vec![("facing", facing)]),
+    ]
 }
 
 /// Victim at 5 HP rises beside the column to `peak`, steps into the
@@ -159,7 +216,13 @@ async fn open_trapdoor_over_ladder(b: &Backend) {
     let y = B_POS[1] as i32 + 8;
     let mut blocks = ladder_below(y, "north");
     blocks.push(trapdoor(y, "true"));
-    trapdoor_fall(b, blocks, f64::from(y), "death.fell.accident.ladder[PvpDefender]").await;
+    trapdoor_fall(
+        b,
+        blocks,
+        f64::from(y),
+        "death.fell.accident.ladder[PvpDefender]",
+    )
+    .await;
 }
 /// VANILLA: the ladder below faces south while the trapdoor faces north:
 ///   FACING differs → not climbable → no location → bestFall 8 → the fall
@@ -170,14 +233,26 @@ async fn open_trapdoor_over_mismatched_ladder(b: &Backend) {
     let y = B_POS[1] as i32 + 8;
     let mut blocks = ladder_below(y, "south");
     blocks.push(trapdoor(y, "true"));
-    trapdoor_fall(b, blocks, f64::from(y), "death.fell.accident.generic[PvpDefender]").await;
+    trapdoor_fall(
+        b,
+        blocks,
+        f64::from(y),
+        "death.fell.accident.generic[PvpDefender]",
+    )
+    .await;
 }
 /// VANILLA: an open trapdoor with air below is not climbable.
 /// EXPECT: `death.fell.accident.generic[PvpDefender]`.
 /// DETECTS: every open trapdoor treated as a ladder.
 async fn open_trapdoor_without_ladder(b: &Backend) {
     let y = B_POS[1] as i32 + 8;
-    trapdoor_fall(b, vec![trapdoor(y, "true")], f64::from(y), "death.fell.accident.generic[PvpDefender]").await;
+    trapdoor_fall(
+        b,
+        vec![trapdoor(y, "true")],
+        f64::from(y),
+        "death.fell.accident.generic[PvpDefender]",
+    )
+    .await;
 }
 /// VANILLA: a CLOSED trapdoor over a matching ladder is not climbable
 ///   (`trapdoorUsableAsLadder` requires OPEN). The victim stands in the
@@ -190,7 +265,13 @@ async fn closed_trapdoor_over_ladder(b: &Backend) {
     let y = B_POS[1] as i32 + 8;
     let mut blocks = ladder_below(y, "north");
     blocks.push(trapdoor(y, "false"));
-    trapdoor_fall(b, blocks, f64::from(y) + 0.1875, "death.fell.accident.generic[PvpDefender]").await;
+    trapdoor_fall(
+        b,
+        blocks,
+        f64::from(y) + 0.1875,
+        "death.fell.accident.generic[PvpDefender]",
+    )
+    .await;
 }
 
 // ---- mob attackers and killers --------------------------------------------
@@ -224,8 +305,19 @@ async fn zombie_knock_off_assist(b: &Backend) {
     fall_exact(b, &d, B_POS[1] + 6.0, 3).await;
     settle_exact(b).await;
     end_exact(b).await;
-    assert_eq!(healths(&d.events_since(dm)), vec![3.0, 0.0], "PRECONDITION zombie knock-off, then a lethal 6-block fall");
-    assert_death(&a, &d, am, dm, "death.fell.assist.item[PvpDefender,entity.minecraft.zombie,chat.square_brackets[Blade]]", "zombie assist");
+    assert_eq!(
+        healths(&d.events_since(dm)),
+        vec![3.0, 0.0],
+        "PRECONDITION zombie knock-off, then a lethal 6-block fall"
+    );
+    assert_death(
+        &a,
+        &d,
+        am,
+        dm,
+        "death.fell.assist.item[PvpDefender,entity.minecraft.zombie,chat.square_brackets[Blade]]",
+        "zombie assist",
+    );
 }
 
 /// Entries [knock-off (10, `knock`), fall 6 (survived, 3), fall 1000 by
@@ -243,7 +335,11 @@ async fn knock_fall_finish(b: &Backend, nbt: &str, knock: &str, killer: &str, wa
     fall_exact(b, &d, B_POS[1] + 6.0, 12).await;
     settle_exact(b).await;
     end_exact(b).await;
-    assert_eq!(healths(&d.events_since(dm)), vec![10.0, 7.0], "PRECONDITION knock-off, then a survived 6-block fall");
+    assert_eq!(
+        healths(&d.events_since(dm)),
+        vec![10.0, 7.0],
+        "PRECONDITION knock-off, then a survived 6-block fall"
+    );
     damage(b, &a, DEFENDER, 1000.0, "fall", Some(killer)).await;
     b.tick_bulk(2).await;
     assert_death(&a, &d, am, dm, want, "finished fall");
@@ -254,14 +350,28 @@ async fn knock_fall_finish(b: &Backend, nbt: &str, knock: &str, killer: &str, wa
 ///   chat.square_brackets[Blade]]`.
 /// DETECTS: finish variants only for player killers.
 async fn zombie_finishes_named(b: &Backend) {
-    knock_fall_finish(b, NAMED, "generic", ZOMBIE, "death.fell.finish.item[PvpDefender,entity.minecraft.zombie,chat.square_brackets[Blade]]").await;
+    knock_fall_finish(
+        b,
+        NAMED,
+        "generic",
+        ZOMBIE,
+        "death.fell.finish.item[PvpDefender,entity.minecraft.zombie,chat.square_brackets[Blade]]",
+    )
+    .await;
 }
 /// VANILLA: as above with an UNNAMED diamond sword: no CUSTOM_NAME → the
 ///   plain variant.
 /// EXPECT: `death.fell.finish[PvpDefender,entity.minecraft.zombie]`.
 /// DETECTS: `.item` for any held item, not just named ones.
 async fn zombie_finishes_unnamed(b: &Backend) {
-    knock_fall_finish(b, UNNAMED, "generic", ZOMBIE, "death.fell.finish[PvpDefender,entity.minecraft.zombie]").await;
+    knock_fall_finish(
+        b,
+        UNNAMED,
+        "generic",
+        ZOMBIE,
+        "death.fell.finish[PvpDefender,entity.minecraft.zombie]",
+    )
+    .await;
 }
 /// VANILLA: the zombie both knocks off and kills: `attackerName.equals(
 ///   killerName)` (same entity, equal display components) → NOT assist →
@@ -270,7 +380,14 @@ async fn zombie_finishes_unnamed(b: &Backend) {
 ///   chat.square_brackets[Blade]]`.
 /// DETECTS: "assisted by X" when X also finished the victim.
 async fn zombie_knocks_off_and_finishes(b: &Backend) {
-    knock_fall_finish(b, NAMED, "zombie", ZOMBIE, "death.fell.finish.item[PvpDefender,entity.minecraft.zombie,chat.square_brackets[Blade]]").await;
+    knock_fall_finish(
+        b,
+        NAMED,
+        "zombie",
+        ZOMBIE,
+        "death.fell.finish.item[PvpDefender,entity.minecraft.zombie,chat.square_brackets[Blade]]",
+    )
+    .await;
 }
 /// VANILLA: the zombie knocks off, player A (empty hand) kills with a fall
 ///   `by` A: attacker zombie ≠ killer A → assist, item from the ATTACKER
@@ -279,7 +396,14 @@ async fn zombie_knocks_off_and_finishes(b: &Backend) {
 ///   chat.square_brackets[Blade]]`.
 /// DETECTS: crediting the killer instead of the knock-off attacker.
 async fn zombie_knocks_off_player_finishes(b: &Backend) {
-    knock_fall_finish(b, NAMED, "zombie", ATTACKER, "death.fell.assist.item[PvpDefender,entity.minecraft.zombie,chat.square_brackets[Blade]]").await;
+    knock_fall_finish(
+        b,
+        NAMED,
+        "zombie",
+        ATTACKER,
+        "death.fell.assist.item[PvpDefender,entity.minecraft.zombie,chat.square_brackets[Blade]]",
+    )
+    .await;
 }
 
 super::edge_mobs_support::dual! {

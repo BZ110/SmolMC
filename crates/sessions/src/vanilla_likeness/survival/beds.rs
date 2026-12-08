@@ -6,9 +6,19 @@ const BED_HEAD: [i32; 3] = [2, 64, -1];
 async fn place_bed(s: &Server, a: &Client) {
     s.fixture_inventory(a, &[(36, "white_bed", 1)]).await;
     // Look north (yaw 180) so BedBlock faces north: foot at [2,64,0], head at [2,64,-1].
-    a.send_all(vec![out::move_pos_rot([0.5, 64.0, 0.5], 180.0, 0.0, true), out::client_tick_end()]);
+    a.send_all(vec![
+        out::move_pos_rot([0.5, 64.0, 0.5], 180.0, 0.0, true),
+        out::client_tick_end(),
+    ]);
     s.tick(1).await;
-    a.send(out::use_item_on(0, [2, 63, 0], 1, [0.5, 1.0, 0.5], false, 1));
+    a.send(out::use_item_on(
+        0,
+        [2, 63, 0],
+        1,
+        [0.5, 1.0, 0.5],
+        false,
+        1,
+    ));
     s.settle().await;
     s.until(a, 8, "white_bed placed", |st| {
         st.block(BED_FOOT)
@@ -34,7 +44,14 @@ async fn daytime_bed_interaction_sets_respawn_and_sends_no_sleep_overlay() {
     place_bed(&s, &a).await;
 
     let mark = a.mark();
-    a.send(out::use_item_on(0, BED_FOOT, 1, [0.5, 0.5625, 0.5], false, 2));
+    a.send(out::use_item_on(
+        0,
+        BED_FOOT,
+        1,
+        [0.5, 0.5625, 0.5],
+        false,
+        2,
+    ));
     s.settle().await;
     s.tick(2).await;
 
@@ -42,23 +59,31 @@ async fn daytime_bed_interaction_sets_respawn_and_sends_no_sleep_overlay() {
     let overlay_keys: Vec<_> = ev
         .iter()
         .filter_map(|e| match &e.pkt {
-            Cb::SystemChat { text, overlay: true } => Some(text.plain()),
+            Cb::SystemChat {
+                text,
+                overlay: true,
+            } => Some(text.plain()),
             _ => None,
         })
         .collect();
     assert!(
-        overlay_keys.iter().any(|k| k.contains("block.minecraft.bed.no_sleep")),
+        overlay_keys
+            .iter()
+            .any(|k| k.contains("block.minecraft.bed.no_sleep")),
         "vanilla daytime bed click sends overlay block.minecraft.bed.no_sleep, got {overlay_keys:?}\n{}",
         ctx(&ev)
     );
 
     // Die via fall and verify respawn near [2, 64, 0] rather than [0.5, 64, 0.5].
     let _ = fall(&s, &a, 90.0, [0.5, 64.0, 0.5], 2.0, true).await;
-    s.until(&a, 10, "died", |st| st.health.is_some_and(|h| h.0 <= 0.0)).await;
+    s.until(&a, 10, "died", |st| st.health.is_some_and(|h| h.0 <= 0.0))
+        .await;
     let rmark = a.mark();
     a.send(out::client_command(0));
     s.until(&a, 15, "respawn teleport", |st| {
-        st.events[rmark..].iter().any(|e| matches!(e.pkt, Cb::PlayerPosition { .. }))
+        st.events[rmark..]
+            .iter()
+            .any(|e| matches!(e.pkt, Cb::PlayerPosition { .. }))
     })
     .await;
     let pos = a.position();
@@ -86,7 +111,14 @@ async fn nighttime_bed_interaction_enters_sleeping_pose_and_skips_after_100_tick
 
     let mark_b = b.mark();
     let mark_a = a.mark();
-    a.send(out::use_item_on(0, BED_FOOT, 1, [0.5, 0.5625, 0.5], false, 2));
+    a.send(out::use_item_on(
+        0,
+        BED_FOOT,
+        1,
+        [0.5, 0.5625, 0.5],
+        false,
+        2,
+    ));
     s.settle().await;
     s.tick(2).await;
 
@@ -99,16 +131,22 @@ async fn nighttime_bed_interaction_enters_sleeping_pose_and_skips_after_100_tick
     );
     let sleep_pos = meta(&ev_b, a.entity(), 14);
     assert!(
-        sleep_pos.iter().any(|(_, v)| matches!(v, MetaValue::OptPos(Some(p)) if *p == BED_FOOT || *p == BED_HEAD)),
+        sleep_pos.iter().any(
+            |(_, v)| matches!(v, MetaValue::OptPos(Some(p)) if *p == BED_FOOT || *p == BED_HEAD)
+        ),
         "expected SLEEPING_POS_ID (14) OptPos(Some(bed)) in observer metadata, got {sleep_pos:?}"
     );
 
     // Must NOT skip before 100 ticks (check at 50 ticks).
     s.tick(48).await;
-    let mid_time = a.events_since(mark_a).into_iter().rev().find_map(|e| match e.pkt {
-        Cb::SetTime { clocks, .. } if !clocks.is_empty() => Some(clocks[0].1),
-        _ => None,
-    });
+    let mid_time = a
+        .events_since(mark_a)
+        .into_iter()
+        .rev()
+        .find_map(|e| match e.pkt {
+            Cb::SetTime { clocks, .. } if !clocks.is_empty() => Some(clocks[0].1),
+            _ => None,
+        });
     assert!(
         mid_time.is_none_or(|t| (t % 24_000) >= 13_000),
         "sleep skipped before 100 ticks: time={mid_time:?}"
@@ -142,7 +180,14 @@ async fn nighttime_bed_interaction_enters_sleeping_pose_and_skips_after_100_tick
 async fn broken_bed_respawn_sends_no_respawn_block_available_game_event() {
     let (s, a) = setup().await;
     place_bed(&s, &a).await;
-    a.send(out::use_item_on(0, BED_FOOT, 1, [0.5, 0.5625, 0.5], false, 2));
+    a.send(out::use_item_on(
+        0,
+        BED_FOOT,
+        1,
+        [0.5, 0.5625, 0.5],
+        false,
+        2,
+    ));
     s.settle().await;
     s.tick(1).await;
 
@@ -153,14 +198,18 @@ async fn broken_bed_respawn_sends_no_respawn_block_available_game_event() {
     s.tick(1).await;
     a.send(out::player_action(out::STOP_DESTROY_BLOCK, BED_FOOT, 1, 4));
     s.settle().await;
-    s.until(&a, 8, "bed broken", |st| st.block(BED_FOOT) == Some(0)).await;
+    s.until(&a, 8, "bed broken", |st| st.block(BED_FOOT) == Some(0))
+        .await;
 
     let _ = fall(&s, &a, 90.0, [0.5, 64.0, 0.5], 2.0, true).await;
-    s.until(&a, 10, "died", |st| st.health.is_some_and(|h| h.0 <= 0.0)).await;
+    s.until(&a, 10, "died", |st| st.health.is_some_and(|h| h.0 <= 0.0))
+        .await;
     let mark = a.mark();
     a.send(out::client_command(0));
     s.until(&a, 15, "respawn teleport", |st| {
-        st.events[mark..].iter().any(|e| matches!(e.pkt, Cb::PlayerPosition { .. }))
+        st.events[mark..]
+            .iter()
+            .any(|e| matches!(e.pkt, Cb::PlayerPosition { .. }))
     })
     .await;
     s.tick(1).await;

@@ -21,7 +21,13 @@ const NEAR: [f64; 3] = [2.5, 64.0, 1.5];
 
 async fn sweep_fight(weapon: &str, c_pos: [f64; 3]) -> Fight {
     let w = [(HOTBAR0, weapon, 1)];
-    fight_with(Spec::survival(), at(A_POS, YAW_POS_X, &w), at(B_POS, YAW_NEG_X, &[]), Some(at(c_pos, YAW_NEG_X, &[]))).await
+    fight_with(
+        Spec::survival(),
+        at(A_POS, YAW_POS_X, &w),
+        at(B_POS, YAW_NEG_X, &[]),
+        Some(at(c_pos, YAW_NEG_X, &[])),
+    )
+    .await
 }
 
 /// VANILLA: sweep damage 1.0 × strength 1.0 to a bystander.
@@ -45,8 +51,22 @@ async fn sweep_sound_replaces_strong_sound() {
     let m = f.a.mark();
     f.a_hits(f.b.entity()).await;
     let s = sounds(&f.a.events_since(m));
-    let attack: Vec<_> = s.iter().filter(|s| s.name.starts_with("entity.player.attack")).map(|s| (s.name.clone(), s.source, s.pos, s.volume, s.pitch)).collect();
-    assert_eq!(attack, vec![("entity.player.attack.sweep".to_string(), SRC_PLAYERS, sound_pos(A_POS), 1.0, 1.0)], "attack sounds of a sweep");
+    let attack: Vec<_> = s
+        .iter()
+        .filter(|s| s.name.starts_with("entity.player.attack"))
+        .map(|s| (s.name.clone(), s.source, s.pos, s.volume, s.pitch))
+        .collect();
+    assert_eq!(
+        attack,
+        vec![(
+            "entity.player.attack.sweep".to_string(),
+            SRC_PLAYERS,
+            sound_pos(A_POS),
+            1.0,
+            1.0
+        )],
+        "attack sounds of a sweep"
+    );
 }
 
 /// VANILLA: the sweep sound and particle play whenever the attack qualifies,
@@ -58,7 +78,11 @@ async fn sweep_effects_without_bystander() {
     let f = duel(Some("iron_sword"), &[]).await;
     let m = f.a.mark();
     f.a_hits(f.b.entity()).await;
-    assert!(has_sound(&f.a.events_since(m), "entity.player.attack.sweep"), "sweep sound expected; sounds {:?}", sound_names(&f.a.events_since(m)));
+    assert!(
+        has_sound(&f.a.events_since(m), "entity.player.attack.sweep"),
+        "sweep sound expected; sounds {:?}",
+        sound_names(&f.a.events_since(m))
+    );
 }
 
 /// VANILLA: SWEEP_ATTACK particle: position (x - sin(yaw), y + 1.8F·0.5,
@@ -74,12 +98,42 @@ async fn sweep_particle_packet() {
     let r = yaw_rad(YAW_POS_X);
     let dx = -f64::from(mth_sin(r));
     let dz = f64::from(mth_cos(r));
-    let want_pos = [A_POS[0] + dx, A_POS[1] + f64::from(1.8f32) * 0.5, A_POS[2] + dz];
-    let got: Vec<_> = f.a.events_since(m).iter().filter_map(|e| match &e.pkt {
-        Cb::Particles { particle, long_distance, always, pos, dist, speed, count, .. } if particle.name() == "sweep_attack" => Some((*long_distance, *always, *pos, *dist, *speed, *count)),
-        _ => None,
-    }).collect();
-    assert_eq!(got, vec![(false, false, want_pos, [dx as f32, 0.0, dz as f32], [0.0; 3], 0)], "sweep particle");
+    let want_pos = [
+        A_POS[0] + dx,
+        A_POS[1] + f64::from(1.8f32) * 0.5,
+        A_POS[2] + dz,
+    ];
+    let got: Vec<_> =
+        f.a.events_since(m)
+            .iter()
+            .filter_map(|e| match &e.pkt {
+                Cb::Particles {
+                    particle,
+                    long_distance,
+                    always,
+                    pos,
+                    dist,
+                    speed,
+                    count,
+                    ..
+                } if particle.name() == "sweep_attack" => {
+                    Some((*long_distance, *always, *pos, *dist, *speed, *count))
+                }
+                _ => None,
+            })
+            .collect();
+    assert_eq!(
+        got,
+        vec![(
+            false,
+            false,
+            want_pos,
+            [dx as f32, 0.0, dz as f32],
+            [0.0; 3],
+            0
+        )],
+        "sweep particle"
+    );
 }
 
 /// VANILLA: axes are not in `ItemTags.SWORDS` → no sweep.
@@ -193,7 +247,11 @@ async fn sweep_damage_scaled_by_strength() {
     f.a_hits(f.b.entity()).await;
     let s = strength_scale(12, strength_delay(attack_speed(-2.4)));
     assert_health(f.c(), 20.0 - 1.0f32 * s, "bystander, s just below 1");
-    assert_health(&f.b, 20.0 - melee_damage(7.0, s, false), "target, s just below 1");
+    assert_health(
+        &f.b,
+        20.0 - melee_damage(7.0, s, false),
+        "target, s just below 1",
+    );
 }
 
 /// VANILLA: the sweep calls `nearby.hurtServer(serverLevel, damageSource, ...)`
@@ -207,5 +265,9 @@ async fn sweep_damage_event_names_attacker() {
     f.a_hits(f.b.entity()).await;
     let a = f.a.entity();
     let got = damage_events(&f.c().events_since(m), f.c().entity());
-    assert_eq!(got, vec![(player_attack_type(f.c()), a, a, None)], "sweep DamageEvent");
+    assert_eq!(
+        got,
+        vec![(player_attack_type(f.c()), a, a, None)],
+        "sweep DamageEvent"
+    );
 }

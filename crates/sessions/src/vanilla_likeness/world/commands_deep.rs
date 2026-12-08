@@ -133,7 +133,9 @@ async fn tp_nearest_player_selector_with_distance_bound() {
 
     let npos = near.position();
     assert!(
-        (npos[0] - 5.5).abs() < 1e-4 && (npos[1] - 64.0).abs() < 1e-4 && (npos[2] - 5.5).abs() < 1e-4,
+        (npos[0] - 5.5).abs() < 1e-4
+            && (npos[1] - 64.0).abs() < 1e-4
+            && (npos[2] - 5.5).abs() < 1e-4,
         "expected Near at [5.5, 64.0, 5.5], got {npos:?}"
     );
     assert!(
@@ -166,13 +168,21 @@ async fn kill_entity_type_selector_with_limit_one_removes_single_cow() {
     })
     .await;
 
-    s.command_feedback(&a, "kill @e[type=cow,limit=1]", "commands.kill.success.single[", 5).await;
+    s.command_feedback(
+        &a,
+        "kill @e[type=cow,limit=1]",
+        "commands.kill.success.single[",
+        5,
+    )
+    .await;
     s.tick(25).await;
 
     let st = a.st();
-    let alive = usize::from(st.entities.contains_key(&c1)) + usize::from(st.entities.contains_key(&c2));
+    let alive =
+        usize::from(st.entities.contains_key(&c1)) + usize::from(st.entities.contains_key(&c2));
     assert_eq!(
-        alive, 1,
+        alive,
+        1,
         "kill @e[type=cow,limit=1] must remove exactly 1 of 2 cows (c1={}, c2={})",
         st.entities.contains_key(&c1),
         st.entities.contains_key(&c2)
@@ -203,13 +213,31 @@ async fn give_command_adds_items_and_rejects_invalid_and_overflow() {
     let a = s.join("Getter").await;
     s.grant_operator(&a).await;
 
-    s.command_feedback(&a, "give Getter diamond 5", "commands.give.success.single[", 5).await;
+    s.command_feedback(
+        &a,
+        "give Getter diamond 5",
+        "commands.give.success.single[",
+        5,
+    )
+    .await;
     s.tick(2).await;
     let slot36 = a.st().inventory[36].clone();
     assert_eq!((slot36.name(), slot36.count), ("diamond", 5));
 
-    s.command_feedback(&a, "give Getter nonexistent_item_xyz 1", "argument.item.id.invalid[", 5).await;
-    s.command_feedback(&a, "give Getter diamond 6401", "commands.give.failed.toomanyitems[", 5).await;
+    s.command_feedback(
+        &a,
+        "give Getter nonexistent_item_xyz 1",
+        "argument.item.id.invalid[",
+        5,
+    )
+    .await;
+    s.command_feedback(
+        &a,
+        "give Getter diamond 6401",
+        "commands.give.failed.toomanyitems[",
+        5,
+    )
+    .await;
     s.tick(2).await;
     let slot36_after = a.st().inventory[36].clone();
     assert_eq!((slot36_after.name(), slot36_after.count), ("diamond", 5));
@@ -234,16 +262,36 @@ async fn clear_command_partial_count_and_full_clear() {
     s.grant_operator(&a).await;
     s.fixture_inventory(&a, &[(36, "stone", 10)]).await;
 
-    s.command_feedback(&a, "clear Clearer stone 2", "commands.clear.success.single[", 5).await;
+    s.command_feedback(
+        &a,
+        "clear Clearer stone 2",
+        "commands.clear.success.single[",
+        5,
+    )
+    .await;
     s.tick(2).await;
     let slot36 = a.st().inventory[36].clone();
-    assert_eq!((slot36.name(), slot36.count), ("stone", 8), "partial clear of 2 must leave 8");
+    assert_eq!(
+        (slot36.name(), slot36.count),
+        ("stone", 8),
+        "partial clear of 2 must leave 8"
+    );
 
-    s.command_feedback(&a, "clear Clearer stone", "commands.clear.success.single[", 5).await;
+    s.command_feedback(
+        &a,
+        "clear Clearer stone",
+        "commands.clear.success.single[",
+        5,
+    )
+    .await;
     s.tick(2).await;
-    assert!(a.st().inventory[36].is_empty(), "full clear must empty stone");
+    assert!(
+        a.st().inventory[36].is_empty(),
+        "full clear must empty stone"
+    );
 
-    s.command_feedback(&a, "clear Clearer stone", "clear.failed.single[", 5).await;
+    s.command_feedback(&a, "clear Clearer stone", "clear.failed.single[", 5)
+        .await;
     a.assert_healthy();
 }
 
@@ -266,16 +314,35 @@ async fn effect_give_and_clear_updates_mob_effects() {
     s.grant_operator(&a).await;
     let speed = vanilla::mob_effect("speed");
 
-    s.command_feedback(&a, "effect give Runner speed 10 1", "commands.effect.give.success.single[", 5).await;
-    s.until(&a, 6, "speed effect applied", |st| st.effects.contains_key(&speed))
-        .await;
+    s.command_feedback(
+        &a,
+        "effect give Runner speed 10 1",
+        "commands.effect.give.success.single[",
+        5,
+    )
+    .await;
+    s.until(&a, 6, "speed effect applied", |st| {
+        st.effects.contains_key(&speed)
+    })
+    .await;
     let (amp, dur, _) = a.st().effects[&speed];
     assert_eq!(amp, 1, "amplifier must be 1");
-    assert!((195..=200).contains(&dur), "10s must be 200 ticks, got {dur}");
+    assert!(
+        (195..=200).contains(&dur),
+        "10s must be 200 ticks, got {dur}"
+    );
 
-    s.command_feedback(&a, "effect clear Runner speed", "commands.effect.clear.specific.success.single[", 5).await;
-    s.until(&a, 6, "speed effect removed", |st| !st.effects.contains_key(&speed))
-        .await;
+    s.command_feedback(
+        &a,
+        "effect clear Runner speed",
+        "commands.effect.clear.specific.success.single[",
+        5,
+    )
+    .await;
+    s.until(&a, 6, "speed effect removed", |st| {
+        !st.effects.contains_key(&speed)
+    })
+    .await;
     a.assert_healthy();
 }
 
@@ -296,8 +363,15 @@ async fn time_add_and_query_advances_world_clock() {
     s.grant_operator(&before).await;
     let t0 = latest_clock_ticks(&before.events_since(0)).expect("initial SetTime clock");
 
-    s.command_feedback(&before, "time add 1000", "commands.time.set.absolute[", 5).await;
-    s.command_feedback(&before, "time query time", "commands.time.query.absolute[", 5).await;
+    s.command_feedback(&before, "time add 1000", "commands.time.set.absolute[", 5)
+        .await;
+    s.command_feedback(
+        &before,
+        "time query time",
+        "commands.time.query.absolute[",
+        5,
+    )
+    .await;
     s.tick(1).await;
 
     let after = s.join("ClockAfter").await;
@@ -322,7 +396,13 @@ async fn setblock_places_gold_block_at_exact_coords() {
     let a = s.join("Architect").await;
     s.grant_operator(&a).await;
 
-    s.command_feedback(&a, "setblock 2 64 0 gold_block", "commands.setblock.success[", 5).await;
+    s.command_feedback(
+        &a,
+        "setblock 2 64 0 gold_block",
+        "commands.setblock.success[",
+        5,
+    )
+    .await;
     s.until(&a, 8, "gold_block synced", |st| {
         st.block([2, 64, 0]) == Some(vanilla::default_state("gold_block"))
     })
@@ -344,19 +424,30 @@ async fn fill_replaces_box_region_with_stone() {
     s.grant_operator(&a).await;
     let stone = vanilla::default_state("stone");
 
-    s.command_feedback(&a, "fill 1 64 1 3 65 2 stone", "commands.fill.success[", 5).await;
-    s.until(&a, 8, "fill corner updated", |st| st.block([3, 65, 2]) == Some(stone))
+    s.command_feedback(&a, "fill 1 64 1 3 65 2 stone", "commands.fill.success[", 5)
         .await;
+    s.until(&a, 8, "fill corner updated", |st| {
+        st.block([3, 65, 2]) == Some(stone)
+    })
+    .await;
 
     let st = a.st();
     for x in 1..=3 {
         for y in 64..=65 {
             for z in 1..=2 {
-                assert_eq!(st.block([x, y, z]), Some(stone), "filled cell [{x},{y},{z}]");
+                assert_eq!(
+                    st.block([x, y, z]),
+                    Some(stone),
+                    "filled cell [{x},{y},{z}]"
+                );
             }
         }
     }
-    assert_eq!(st.block([4, 64, 1]), Some(0), "cell outside fill box must stay air");
+    assert_eq!(
+        st.block([4, 64, 1]),
+        Some(0),
+        "cell outside fill box must stay air"
+    );
     drop(st);
     a.assert_healthy();
 }
@@ -377,13 +468,15 @@ async fn summon_pig_at_relative_coords_and_kill_by_type_selector() {
     s.grant_operator(&a).await;
     let pig_kind = vanilla::entity_type("pig");
 
-    s.command_feedback(&a, "summon pig ~ ~ ~", "commands.summon.success[", 5).await;
+    s.command_feedback(&a, "summon pig ~ ~ ~", "commands.summon.success[", 5)
+        .await;
     s.until(&a, 8, "pig summoned", |st| {
         st.entities.values().any(|e| e.kind == pig_kind)
     })
     .await;
 
-    s.command_feedback(&a, "kill @e[type=pig]", "commands.kill.success.single[", 5).await;
+    s.command_feedback(&a, "kill @e[type=pig]", "commands.kill.success.single[", 5)
+        .await;
     s.until(&a, 25, "pig killed and removed", |st| {
         !st.entities.values().any(|e| e.kind == pig_kind)
     })
@@ -409,7 +502,13 @@ async fn xp_add_points_and_query_levels() {
     s.grant_operator(&a).await;
     let mark = a.mark();
 
-    s.command_feedback(&a, "xp add ExpPlayer 10 points", "commands.experience.add.points.success.single[", 5).await;
+    s.command_feedback(
+        &a,
+        "xp add ExpPlayer 10 points",
+        "commands.experience.add.points.success.single[",
+        5,
+    )
+    .await;
     s.until(&a, 8, "SetExperience received", |st| {
         st.events[mark..]
             .iter()
@@ -422,15 +521,29 @@ async fn xp_add_points_and_query_levels() {
         .into_iter()
         .rev()
         .find_map(|e| match e.pkt {
-            Cb::Experience { progress, level, total } => Some((progress, level, total)),
+            Cb::Experience {
+                progress,
+                level,
+                total,
+            } => Some((progress, level, total)),
             _ => None,
         })
         .unwrap();
     assert_eq!(xp.1, 1, "10 XP must be level 1");
     assert_eq!(xp.2, 10, "total XP must be 10");
-    assert!((xp.0 - (3.0f32 / 9.0f32)).abs() < 1e-4, "progress must be 3/9, got {}", xp.0);
+    assert!(
+        (xp.0 - (3.0f32 / 9.0f32)).abs() < 1e-4,
+        "progress must be 3/9, got {}",
+        xp.0
+    );
 
-    s.command_feedback(&a, "xp query ExpPlayer levels", "commands.experience.query.levels[", 5).await;
+    s.command_feedback(
+        &a,
+        "xp query ExpPlayer levels",
+        "commands.experience.query.levels[",
+        5,
+    )
+    .await;
     a.assert_healthy();
 }
 
@@ -455,7 +568,8 @@ async fn difficulty_peaceful_despawns_zombie_and_rejects_hostile_summon() {
         .await;
 
     let mark = a.mark();
-    s.command_feedback(&a, "difficulty peaceful", "commands.difficulty.success[", 5).await;
+    s.command_feedback(&a, "difficulty peaceful", "commands.difficulty.success[", 5)
+        .await;
     s.until(&a, 10, "zombie despawned in peaceful", |st| {
         !st.entities.contains_key(&zid)
     })
@@ -463,11 +577,18 @@ async fn difficulty_peaceful_despawns_zombie_and_rejects_hostile_summon() {
 
     let ev = a.events_since(mark);
     assert!(
-        ev.iter().any(|e| e.id == cb::CHANGE_DIFFICULTY && e.raw.first().copied() == Some(0)),
+        ev.iter()
+            .any(|e| e.id == cb::CHANGE_DIFFICULTY && e.raw.first().copied() == Some(0)),
         "expected ChangeDifficulty PEACEFUL(0):\n{}",
         fmt_events(&ev)
     );
-    s.command_feedback(&a, "summon zombie 2 64 0", "commands.summon.failed.peaceful", 5).await;
+    s.command_feedback(
+        &a,
+        "summon zombie 2 64 0",
+        "commands.summon.failed.peaceful",
+        5,
+    )
+    .await;
     a.assert_healthy();
 }
 
@@ -485,7 +606,13 @@ async fn spawnpoint_sets_player_respawn_location() {
     let a = s.join("Respawner").await;
     s.grant_operator(&a).await;
 
-    s.command_feedback(&a, "spawnpoint Respawner 8 64 8", "commands.spawnpoint.success.single[", 5).await;
+    s.command_feedback(
+        &a,
+        "spawnpoint Respawner 8 64 8",
+        "commands.spawnpoint.success.single[",
+        5,
+    )
+    .await;
     s.tick(1).await;
 
     // Kill via fall damage.
@@ -500,8 +627,10 @@ async fn spawnpoint_sets_player_respawn_location() {
         send_move(&a, [0.5, y, 0.5], y <= 64.0);
         s.tick(1).await;
     }
-    s.until(&a, 12, "player died", |st| st.health.is_some_and(|h| h.0 <= 0.0))
-        .await;
+    s.until(&a, 12, "player died", |st| {
+        st.health.is_some_and(|h| h.0 <= 0.0)
+    })
+    .await;
 
     let mark = a.mark();
     a.send(out::client_command(0)); // PERFORM_RESPAWN

@@ -37,7 +37,10 @@ pub(super) async fn relocate(b: &Backend, c: &Client, name: &str, pos: [f64; 3],
     // on-ground state are the target on both backends.
     c.st().position = Some(pos);
     c.st().rotation = (yaw, 0.0);
-    c.send_all(vec![out::move_pos_rot(pos, yaw, 0.0, true), out::client_tick_end()]);
+    c.send_all(vec![
+        out::move_pos_rot(pos, yaw, 0.0, true),
+        out::client_tick_end(),
+    ]);
     b.quiet().await;
     b.tick_bulk(2).await;
 }
@@ -64,17 +67,31 @@ pub(super) struct RespawnView {
     pub tp: ([f64; 3], f32, f32),
 }
 pub(super) fn respawn_view(ev: &[Event]) -> RespawnView {
-    let notices = ev.iter().enumerate().filter(|(_, e)| matches!(e.pkt, Cb::GameEvent { event: 0, .. })).map(|(i, _)| i).collect();
-    let ri = ev.iter().position(|e| e.id == vanilla::play_cb::RESPAWN).unwrap_or_else(|| panic!("no Respawn packet:\n{}", quiet(ev)));
+    let notices = ev
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| matches!(e.pkt, Cb::GameEvent { event: 0, .. }))
+        .map(|(i, _)| i)
+        .collect();
+    let ri = ev
+        .iter()
+        .position(|e| e.id == vanilla::play_cb::RESPAWN)
+        .unwrap_or_else(|| panic!("no Respawn packet:\n{}", quiet(ev)));
     let (info, _) = respawn_packet(&ev[ri].raw);
     let tp = ev[ri..]
         .iter()
         .find_map(|e| match e.pkt {
-            Cb::PlayerPosition { pos, yaw, pitch, .. } => Some((pos, yaw, pitch)),
+            Cb::PlayerPosition {
+                pos, yaw, pitch, ..
+            } => Some((pos, yaw, pitch)),
             _ => None,
         })
         .unwrap_or_else(|| panic!("no PlayerPosition after the Respawn:\n{}", quiet(ev)));
-    RespawnView { notices, respawn: (ri, info), tp }
+    RespawnView {
+        notices,
+        respawn: (ri, info),
+        tp,
+    }
 }
 
 /// `Mth.wrapDegrees(double)`: Java `%` on doubles is IEEE fmod, as Rust's.
@@ -94,10 +111,22 @@ pub(super) fn wrap_degrees(angle: f64) -> f64 {
 /// `normalize`: divide by `Math.sqrt` length, zero below 9.999999747378752E-6),
 /// then `(float) Mth.wrapDegrees(Mth.atan2(z, x) * 57.2957763671875D - 90.0D)`.
 pub(super) fn look_at_yaw(position: [f64; 3], block: [i32; 3]) -> f32 {
-    let target = [f64::from(block[0]) + 0.5, f64::from(block[1]), f64::from(block[2]) + 0.5];
-    let v = [target[0] - position[0], target[1] - position[1], target[2] - position[2]];
+    let target = [
+        f64::from(block[0]) + 0.5,
+        f64::from(block[1]),
+        f64::from(block[2]) + 0.5,
+    ];
+    let v = [
+        target[0] - position[0],
+        target[1] - position[1],
+        target[2] - position[2],
+    ];
     let dist = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
-    let n = if dist < 9.999999747378752E-6 { [0.0; 3] } else { [v[0] / dist, v[1] / dist, v[2] / dist] };
+    let n = if dist < 9.999999747378752E-6 {
+        [0.0; 3]
+    } else {
+        [v[0] / dist, v[1] / dist, v[2] / dist]
+    };
     wrap_degrees(mth_atan2(n[2], n[0]) * 57.2957763671875 - 90.0) as f32
 }
 
@@ -120,10 +149,26 @@ pub(super) fn is_facing_angle(step: (i32, i32), yaw: f32) -> bool {
 /// other decode error and any disconnect still fail.
 pub(super) fn assert_healthy_except_dimension_chunks(c: &Client) {
     let st = c.st();
-    let chunk = format!("play packet {:#04x} ", vanilla::play_cb::LEVEL_CHUNK_WITH_LIGHT);
-    let other: Vec<&String> = st.decode_errors.iter().filter(|e| !e.starts_with(&chunk)).collect();
-    assert!(other.is_empty(), "{}: packets failed vanilla decoding: {other:#?}", st.name);
-    assert!(st.closed.is_none(), "{}: connection closed: {:?}", st.name, st.closed);
+    let chunk = format!(
+        "play packet {:#04x} ",
+        vanilla::play_cb::LEVEL_CHUNK_WITH_LIGHT
+    );
+    let other: Vec<&String> = st
+        .decode_errors
+        .iter()
+        .filter(|e| !e.starts_with(&chunk))
+        .collect();
+    assert!(
+        other.is_empty(),
+        "{}: packets failed vanilla decoding: {other:#?}",
+        st.name
+    );
+    assert!(
+        st.closed.is_none(),
+        "{}: connection closed: {:?}",
+        st.name,
+        st.closed
+    );
 }
 
 /// `ClientboundSetPassengersPacket`: VarInt vehicle id, VarInt array of
@@ -164,10 +209,12 @@ pub(super) fn item_drops(obs: &Client, ev: &[Event]) -> Vec<String> {
         .collect();
     let st = obs.st();
     ids.into_iter()
-        .map(|id| match st.entities.get(&id).and_then(|e| e.meta.get(&8)) {
-            Some(MetaValue::Stack(s)) => format!("{}x{}", s.count, s.name()),
-            _ => "<no item data>".into(),
-        })
+        .map(
+            |id| match st.entities.get(&id).and_then(|e| e.meta.get(&8)) {
+                Some(MetaValue::Stack(s)) => format!("{}x{}", s.count, s.name()),
+                _ => "<no item data>".into(),
+            },
+        )
         .collect()
 }
 
@@ -184,10 +231,12 @@ pub(super) fn orb_values(ev: &[Event]) -> Vec<i32> {
         .map(|id| {
             ev.iter()
                 .find_map(|e| match &e.pkt {
-                    Cb::EntityData { id: i, values } if *i == id => values.iter().find_map(|(k, val)| match (k, val) {
-                        (8, MetaValue::Int(x)) => Some(*x),
-                        _ => None,
-                    }),
+                    Cb::EntityData { id: i, values } if *i == id => {
+                        values.iter().find_map(|(k, val)| match (k, val) {
+                            (8, MetaValue::Int(x)) => Some(*x),
+                            _ => None,
+                        })
+                    }
                     _ => None,
                 })
                 .unwrap_or_else(|| panic!("experience orb {id}: no DATA_VALUE in its entity data"))
@@ -208,17 +257,33 @@ pub(super) fn nth(n: &Nbt, i: usize) -> Option<&Nbt> {
 /// `/experience set <name> <n> levels|points` (`ExperienceCommand`).
 pub(super) async fn set_xp(b: &Backend, op: &Client, name: &str, n: i32, unit: &str) {
     let (stock, key) = match unit {
-        "levels" => ("experience levels on", "commands.experience.set.levels.success.single["),
-        _ => ("experience points on", "commands.experience.set.points.success.single["),
+        "levels" => (
+            "experience levels on",
+            "commands.experience.set.levels.success.single[",
+        ),
+        _ => (
+            "experience points on",
+            "commands.experience.set.points.success.single[",
+        ),
     };
-    admin(b, op, &format!("experience set {name} {n} {unit}"), stock, key).await;
+    admin(
+        b,
+        op,
+        &format!("experience set {name} {n} {unit}"),
+        stock,
+        key,
+    )
+    .await;
     b.tick_bulk(2).await;
 }
 
 #[test]
 fn edge_death2_formula_self_check() {
     // Axis-aligned look directions: Mth.atan2 is exact on the axes.
-    assert_eq!(look_at_yaw([23.5, 64.0, 0.5], [22, 64, 0]), (std::f64::consts::PI * 57.2957763671875 - 90.0) as f32);
+    assert_eq!(
+        look_at_yaw([23.5, 64.0, 0.5], [22, 64, 0]),
+        (std::f64::consts::PI * 57.2957763671875 - 90.0) as f32
+    );
     assert_eq!(look_at_yaw([21.5, 64.0, 0.5], [22, 64, 0]), -90.0);
     // Yaw 90 faces -x: east (+x) is not the facing side, west is.
     assert!(!is_facing_angle((1, 0), 90.0));

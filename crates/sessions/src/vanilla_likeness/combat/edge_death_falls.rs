@@ -54,14 +54,27 @@ const BLADE: &str = "diamond_sword[custom_name=\"Blade\"]";
 /// Kill message (victim CombatKill) and the attacker's death chat after a
 /// scenario.
 fn messages(a_ev: &[Event], d_ev: &[Event]) -> (Vec<String>, Vec<String>) {
-    (kill_messages(d_ev).into_iter().map(|(_, p)| p).collect(), death_chat(a_ev))
+    (
+        kill_messages(d_ev).into_iter().map(|(_, p)| p).collect(),
+        death_chat(a_ev),
+    )
 }
 
 fn assert_message(a: &Client, d: &Client, am: usize, dm: usize, want: &str, what: &str) {
     let (a_ev, d_ev) = (a.events_since(am), d.events_since(dm));
     let (kill, chat) = messages(&a_ev, &d_ev);
-    assert_eq!(health(d), 0.0, "{what}: the victim must be dead; events:\n{}", quiet(&d_ev));
-    assert_eq!(kill, vec![want.to_owned()], "{what}: victim CombatKill; events:\n{}", quiet(&d_ev));
+    assert_eq!(
+        health(d),
+        0.0,
+        "{what}: the victim must be dead; events:\n{}",
+        quiet(&d_ev)
+    );
+    assert_eq!(
+        kill,
+        vec![want.to_owned()],
+        "{what}: victim CombatKill; events:\n{}",
+        quiet(&d_ev)
+    );
     assert_eq!(chat, vec![want.to_owned()], "{what}: attacker death chat");
     a.assert_healthy();
     d.assert_healthy();
@@ -92,7 +105,13 @@ async fn five_block_fall(b: &Backend) {
 /// EXPECT: `death.fell.accident.generic[PvpDefender]`.
 /// DETECTS: no fall variants ("hit the ground too hard" for every fall).
 async fn six_block_fall(b: &Backend) {
-    plain_fall(b, 3.0, B_POS[1] + 6.0, "death.fell.accident.generic[PvpDefender]").await;
+    plain_fall(
+        b,
+        3.0,
+        B_POS[1] + 6.0,
+        "death.fell.accident.generic[PvpDefender]",
+    )
+    .await;
 }
 
 /// Victim at `hp` is hit by A (punch or the held weapon), then, 12 player
@@ -100,7 +119,14 @@ async fn six_block_fall(b: &Backend) {
 /// window), falls from `peak`. Exact player-tick driver: on stock the
 /// players are not frozen, and a slow fall would let the 100-tick kill
 /// credit expire.
-async fn hit_then_fall(b: &Backend, a_items: &[(usize, &str, i32)], hp: f32, after_hit: f32, peak: f64, want: &str) {
+async fn hit_then_fall(
+    b: &Backend,
+    a_items: &[(usize, &str, i32)],
+    hp: f32,
+    after_hit: f32,
+    peak: f64,
+    want: &str,
+) {
     let (a, d) = duelists(b, &[], &[]).await;
     if !a_items.is_empty() {
         equip(b, &a, ATTACKER, a_items).await;
@@ -127,7 +153,15 @@ async fn hit_then_fall(b: &Backend, a_items: &[(usize, &str, i32)], hp: f32, aft
 /// EXPECT: `death.fell.assist[PvpDefender,PvpAttacker]`.
 /// DETECTS: ignoring the knock-off entry, crediting A with a melee message.
 async fn punch_then_six_block_fall(b: &Backend) {
-    hit_then_fall(b, &[], 4.0, 3.0, B_POS[1] + 6.0, "death.fell.assist[PvpDefender,PvpAttacker]").await;
+    hit_then_fall(
+        b,
+        &[],
+        4.0,
+        3.0,
+        B_POS[1] + 6.0,
+        "death.fell.assist[PvpDefender,PvpAttacker]",
+    )
+    .await;
 }
 /// VANILLA: entries [player_attack (A), fall 5]: bestFall 5 is not > 5 and
 ///   no entry has a fall location → null → sourceless fall message with
@@ -135,7 +169,15 @@ async fn punch_then_six_block_fall(b: &Backend) {
 /// EXPECT: `death.attack.fall.player[PvpDefender,PvpAttacker]`.
 /// DETECTS: assist messages below the threshold, losing kill credit.
 async fn punch_then_five_block_fall(b: &Backend) {
-    hit_then_fall(b, &[], 3.0, 2.0, B_POS[1] + 5.0, "death.attack.fall.player[PvpDefender,PvpAttacker]").await;
+    hit_then_fall(
+        b,
+        &[],
+        3.0,
+        2.0,
+        B_POS[1] + 5.0,
+        "death.attack.fall.player[PvpDefender,PvpAttacker]",
+    )
+    .await;
 }
 /// VANILLA: as the assist case, A holds a diamond sword named "Blade"
 ///   (7 damage): `getMessageForAssistedFall` reads A's main hand at death →
@@ -143,22 +185,67 @@ async fn punch_then_five_block_fall(b: &Backend) {
 /// EXPECT: that text.
 /// DETECTS: missing `.item` variant for assisted falls.
 async fn named_sword_then_six_block_fall(b: &Backend) {
-    hit_then_fall(b, &[(HOTBAR0, BLADE, 1)], 10.0, 3.0, B_POS[1] + 6.0, "death.fell.assist.item[PvpDefender,PvpAttacker,chat.square_brackets[Blade]]").await;
+    hit_then_fall(
+        b,
+        &[(HOTBAR0, BLADE, 1)],
+        10.0,
+        3.0,
+        B_POS[1] + 6.0,
+        "death.fell.assist.item[PvpDefender,PvpAttacker,chat.square_brackets[Blade]]",
+    )
+    .await;
 }
 
 /// Climbable fixtures: blocks at the climb height `y` and `y + 1` in column
 /// (4, *, 0), plus support so every block can survive. Returns the block
 /// list `(pos, name, props)`.
-fn climbable(kind: &str, y: i32) -> Vec<([i32; 3], &'static str, Vec<(&'static str, &'static str)>)> {
+fn climbable(
+    kind: &str,
+    y: i32,
+) -> Vec<([i32; 3], &'static str, Vec<(&'static str, &'static str)>)> {
     let (lo, hi) = ([4, y, 0], [4, y + 1, 0]);
     match kind {
         // LadderBlock FACING north: shape z 13..16, attached to z + 1.
-        "ladder" => vec![([4, y, 1], "stone", vec![]), ([4, y + 1, 1], "stone", vec![]), (lo, "ladder", vec![("facing", "north")]), (hi, "ladder", vec![("facing", "north")])],
-        "vine" => vec![([4, y, -1], "stone", vec![]), ([4, y + 1, -1], "stone", vec![]), (lo, "vine", vec![("north", "true")]), (hi, "vine", vec![("north", "true")])],
-        "weeping_vines" => vec![([4, y + 2, 0], "stone", vec![]), (hi, "weeping_vines_plant", vec![]), (lo, "weeping_vines", vec![])],
-        "twisting_vines" => vec![([4, y - 1, 0], "stone", vec![]), (lo, "twisting_vines_plant", vec![]), (hi, "twisting_vines", vec![])],
-        "cave_vines" => vec![([4, y + 2, 0], "stone", vec![]), (hi, "cave_vines_plant", vec![]), (lo, "cave_vines", vec![])],
-        "scaffolding" => vec![([4, y - 1, 0], "stone", vec![]), (lo, "scaffolding", vec![("distance", "0"), ("bottom", "false")]), (hi, "scaffolding", vec![("distance", "0"), ("bottom", "false")])],
+        "ladder" => vec![
+            ([4, y, 1], "stone", vec![]),
+            ([4, y + 1, 1], "stone", vec![]),
+            (lo, "ladder", vec![("facing", "north")]),
+            (hi, "ladder", vec![("facing", "north")]),
+        ],
+        "vine" => vec![
+            ([4, y, -1], "stone", vec![]),
+            ([4, y + 1, -1], "stone", vec![]),
+            (lo, "vine", vec![("north", "true")]),
+            (hi, "vine", vec![("north", "true")]),
+        ],
+        "weeping_vines" => vec![
+            ([4, y + 2, 0], "stone", vec![]),
+            (hi, "weeping_vines_plant", vec![]),
+            (lo, "weeping_vines", vec![]),
+        ],
+        "twisting_vines" => vec![
+            ([4, y - 1, 0], "stone", vec![]),
+            (lo, "twisting_vines_plant", vec![]),
+            (hi, "twisting_vines", vec![]),
+        ],
+        "cave_vines" => vec![
+            ([4, y + 2, 0], "stone", vec![]),
+            (hi, "cave_vines_plant", vec![]),
+            (lo, "cave_vines", vec![]),
+        ],
+        "scaffolding" => vec![
+            ([4, y - 1, 0], "stone", vec![]),
+            (
+                lo,
+                "scaffolding",
+                vec![("distance", "0"), ("bottom", "false")],
+            ),
+            (
+                hi,
+                "scaffolding",
+                vec![("distance", "0"), ("bottom", "false")],
+            ),
+        ],
         _ => panic!("unknown climbable {kind}"),
     }
 }
@@ -192,22 +279,64 @@ async fn climbable_fall(b: &Backend, kind: &str, hp: f32, drop: f64, want: &str)
 /// LIMITS: the climbable is touched only at the peak, two blocks to the
 ///   side of the fall column.
 async fn ladder_fall(b: &Backend) {
-    climbable_fall(b, "ladder", 5.0, 8.0, "death.fell.accident.ladder[PvpDefender]").await;
+    climbable_fall(
+        b,
+        "ladder",
+        5.0,
+        8.0,
+        "death.fell.accident.ladder[PvpDefender]",
+    )
+    .await;
 }
 async fn vine_fall(b: &Backend) {
-    climbable_fall(b, "vine", 5.0, 8.0, "death.fell.accident.vines[PvpDefender]").await;
+    climbable_fall(
+        b,
+        "vine",
+        5.0,
+        8.0,
+        "death.fell.accident.vines[PvpDefender]",
+    )
+    .await;
 }
 async fn weeping_vines_fall(b: &Backend) {
-    climbable_fall(b, "weeping_vines", 5.0, 8.0, "death.fell.accident.weeping_vines[PvpDefender]").await;
+    climbable_fall(
+        b,
+        "weeping_vines",
+        5.0,
+        8.0,
+        "death.fell.accident.weeping_vines[PvpDefender]",
+    )
+    .await;
 }
 async fn twisting_vines_fall(b: &Backend) {
-    climbable_fall(b, "twisting_vines", 5.0, 8.0, "death.fell.accident.twisting_vines[PvpDefender]").await;
+    climbable_fall(
+        b,
+        "twisting_vines",
+        5.0,
+        8.0,
+        "death.fell.accident.twisting_vines[PvpDefender]",
+    )
+    .await;
 }
 async fn cave_vines_fall(b: &Backend) {
-    climbable_fall(b, "cave_vines", 5.0, 8.0, "death.fell.accident.other_climbable[PvpDefender]").await;
+    climbable_fall(
+        b,
+        "cave_vines",
+        5.0,
+        8.0,
+        "death.fell.accident.other_climbable[PvpDefender]",
+    )
+    .await;
 }
 async fn scaffolding_fall(b: &Backend) {
-    climbable_fall(b, "scaffolding", 5.0, 8.0, "death.fell.accident.scaffolding[PvpDefender]").await;
+    climbable_fall(
+        b,
+        "scaffolding",
+        5.0,
+        8.0,
+        "death.fell.accident.scaffolding[PvpDefender]",
+    )
+    .await;
 }
 /// VANILLA: a 5-block fall off a ladder (damage 2 kills a 2-HP victim):
 ///   bestFall 5 not > 5; the entry has location ladder but damage 2 is not
@@ -237,9 +366,27 @@ async fn generic_then_fall_is_doomed(b: &Backend) {
     fall_exact(b, &d, B_POS[1] + 6.0, 3).await;
     settle_exact(b).await;
     end_exact(b).await;
-    let hs: Vec<f32> = d.events_since(dm).iter().filter_map(|e| match e.pkt { Cb::Health { health, .. } => Some(health), _ => None }).collect();
-    assert_eq!(hs.first(), Some(&3.0), "PRECONDITION generic knock-off: {hs:?}");
-    assert_message(&a, &d, am, dm, "death.fell.killer[PvpDefender]", "generic then fall");
+    let hs: Vec<f32> = d
+        .events_since(dm)
+        .iter()
+        .filter_map(|e| match e.pkt {
+            Cb::Health { health, .. } => Some(health),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        hs.first(),
+        Some(&3.0),
+        "PRECONDITION generic knock-off: {hs:?}"
+    );
+    assert_message(
+        &a,
+        &d,
+        am,
+        dm,
+        "death.fell.killer[PvpDefender]",
+        "generic then fall",
+    );
 }
 /// VANILLA: entries [generic 10, fall 6 (3 damage, survived), fall by A
 ///   (lethal, fall distance 0)]: bestFall 6 at index 1 → knock-off generic;
@@ -262,11 +409,26 @@ async fn generic_fall_then_finished_by(b: &Backend, named: bool) {
     fall_exact(b, &d, B_POS[1] + 6.0, 12).await;
     settle_exact(b).await;
     end_exact(b).await;
-    let hs: Vec<f32> = d.events_since(dm).iter().filter_map(|e| match e.pkt { Cb::Health { health, .. } => Some(health), _ => None }).collect();
-    assert_eq!(hs, vec![10.0, 7.0], "PRECONDITION generic knock-off, then a survived 6-block fall");
+    let hs: Vec<f32> = d
+        .events_since(dm)
+        .iter()
+        .filter_map(|e| match e.pkt {
+            Cb::Health { health, .. } => Some(health),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        hs,
+        vec![10.0, 7.0],
+        "PRECONDITION generic knock-off, then a survived 6-block fall"
+    );
     damage(b, &a, DEFENDER, 1000.0, "fall", Some(ATTACKER)).await;
     b.tick_bulk(2).await;
-    let want = if named { "death.fell.finish.item[PvpDefender,PvpAttacker,chat.square_brackets[Blade]]" } else { "death.fell.finish[PvpDefender,PvpAttacker]" };
+    let want = if named {
+        "death.fell.finish.item[PvpDefender,PvpAttacker,chat.square_brackets[Blade]]"
+    } else {
+        "death.fell.finish[PvpDefender,PvpAttacker]"
+    };
     assert_message(&a, &d, am, dm, want, "finished fall");
 }
 /// VANILLA: `out_of_world` is in `#always_most_significant_fall` (fall
@@ -289,7 +451,11 @@ async fn out_of_world_counts_as_fall(b: &Backend, generic_first: bool) {
     b.tick_bulk(12).await;
     damage(b, &a, DEFENDER, 1000.0, "fall", None).await;
     b.tick_bulk(2).await;
-    let want = if generic_first { "death.fell.killer[PvpDefender]" } else { "death.fell.accident.generic[PvpDefender]" };
+    let want = if generic_first {
+        "death.fell.killer[PvpDefender]"
+    } else {
+        "death.fell.accident.generic[PvpDefender]"
+    };
     assert_message(&a, &d, am, dm, want, "out_of_world knock-off");
 }
 
@@ -335,11 +501,27 @@ async fn credit_window(b: &Backend, ticks: u64) {
     }
     assert_eq!(ys.len() as u64, before, "fall schedule");
     d.st().position = Some(B_POS);
-    send_exact(b, &d, vec![out::move_pos(B_POS, true), out::client_tick_end()]).await;
+    send_exact(
+        b,
+        &d,
+        vec![out::move_pos(B_POS, true), out::client_tick_end()],
+    )
+    .await;
     ticks_exact(b, 2).await;
     end_exact(b).await;
-    let want = if ticks <= 100 { "death.attack.fall.player[PvpDefender,PvpAttacker]" } else { "death.attack.fall[PvpDefender]" };
-    assert_message(&a, &d, am, dm, want, &format!("fall {ticks} ticks after the punch"));
+    let want = if ticks <= 100 {
+        "death.attack.fall.player[PvpDefender,PvpAttacker]"
+    } else {
+        "death.attack.fall[PvpDefender]"
+    };
+    assert_message(
+        &a,
+        &d,
+        am,
+        dm,
+        want,
+        &format!("fall {ticks} ticks after the punch"),
+    );
 }
 async fn credit_after_100_ticks(b: &Backend) {
     credit_window(b, 100).await;

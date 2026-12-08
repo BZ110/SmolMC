@@ -55,7 +55,9 @@ use crate::vanilla_likeness::vanilla;
 /// idempotent once no player is connected.
 pub async fn start() -> Server {
     let s = Server::start(Spec::survival()).await;
-    s.service.enable_control().expect("enable_control before any player joins");
+    s.service
+        .enable_control()
+        .expect("enable_control before any player joins");
     s
 }
 /// Server plus one joined player ("Alice") standing at the flat-world
@@ -124,7 +126,14 @@ pub fn fall_damage(fd: f64, modifier: f32, safe: f64) -> i32 {
 /// `land` with `land_on_ground`. Returns the virtual tick at which the
 /// landing packet was sent (it is handled before server tick `n + 1`) and the
 /// vanilla fall distance of the descent.
-pub async fn fall(s: &Server, c: &Client, peak: f64, land: [f64; 3], step_size: f64, land_on_ground: bool) -> (u64, f64) {
+pub async fn fall(
+    s: &Server,
+    c: &Client,
+    peak: f64,
+    land: [f64; 3],
+    step_size: f64,
+    land_on_ground: bool,
+) -> (u64, f64) {
     let p = c.position();
     self::step(s, c, p, false).await;
     let mut y = p[1];
@@ -154,19 +163,33 @@ pub async fn fall(s: &Server, c: &Client, peak: f64, land: [f64; 3], step_size: 
 pub fn healths(ev: &[Event]) -> Vec<(u64, f32, i32, f32)> {
     ev.iter()
         .filter_map(|e| match e.pkt {
-            Cb::Health { health, food, saturation } => Some((e.tick, health, food, saturation)),
+            Cb::Health {
+                health,
+                food,
+                saturation,
+            } => Some((e.tick, health, food, saturation)),
             _ => None,
         })
         .collect()
 }
 /// DamageEvent packets addressed to `entity` as (tick, damage_type name).
 pub fn damage_events(c: &Client, ev: &[Event], entity: i32) -> Vec<(u64, String)> {
-    let names = c.st().registries.get("minecraft:damage_type").cloned().unwrap_or_default();
+    let names = c
+        .st()
+        .registries
+        .get("minecraft:damage_type")
+        .cloned()
+        .unwrap_or_default();
     ev.iter()
         .filter_map(|e| match e.pkt {
-            Cb::DamageEvent { id, source_type, .. } if id == entity => Some((
+            Cb::DamageEvent {
+                id, source_type, ..
+            } if id == entity => Some((
                 e.tick,
-                names.get(source_type as usize).cloned().unwrap_or_else(|| format!("<index {source_type}>")),
+                names
+                    .get(source_type as usize)
+                    .cloned()
+                    .unwrap_or_else(|| format!("<index {source_type}>")),
             )),
             _ => None,
         })
@@ -176,9 +199,10 @@ pub fn damage_events(c: &Client, ev: &[Event], entity: i32) -> Vec<(u64, String)
 pub fn meta(ev: &[Event], entity: i32, index: u8) -> Vec<(u64, MetaValue)> {
     ev.iter()
         .filter_map(|e| match &e.pkt {
-            Cb::EntityData { id, values } if *id == entity => {
-                values.iter().find(|(k, _)| *k == index).map(|(_, v)| (e.tick, v.clone()))
-            }
+            Cb::EntityData { id, values } if *id == entity => values
+                .iter()
+                .find(|(k, _)| *k == index)
+                .map(|(_, v)| (e.tick, v.clone())),
             _ => None,
         })
         .collect()
@@ -187,16 +211,34 @@ pub fn meta(ev: &[Event], entity: i32, index: u8) -> Vec<(u64, MetaValue)> {
 pub fn sounds(ev: &[Event]) -> Vec<(u64, String, i32, f32, f32)> {
     ev.iter()
         .filter_map(|e| match &e.pkt {
-            Cb::Sound { sound, inline, source, volume, pitch, .. } => Some((
+            Cb::Sound {
+                sound,
+                inline,
+                source,
+                volume,
+                pitch,
+                ..
+            } => Some((
                 e.tick,
-                inline.clone().unwrap_or_else(|| vanilla::sound_name(*sound).to_string()),
+                inline
+                    .clone()
+                    .unwrap_or_else(|| vanilla::sound_name(*sound).to_string()),
                 *source,
                 *volume,
                 *pitch,
             )),
-            Cb::SoundEntity { sound, inline, source, volume, pitch, .. } => Some((
+            Cb::SoundEntity {
+                sound,
+                inline,
+                source,
+                volume,
+                pitch,
+                ..
+            } => Some((
                 e.tick,
-                inline.clone().unwrap_or_else(|| vanilla::sound_name(*sound).to_string()),
+                inline
+                    .clone()
+                    .unwrap_or_else(|| vanilla::sound_name(*sound).to_string()),
                 *source,
                 *volume,
                 *pitch,
@@ -223,7 +265,16 @@ pub const META_ABSORPTION: u8 = 17;
 pub fn ctx(ev: &[Event]) -> String {
     let keep: Vec<Event> = ev
         .iter()
-        .filter(|e| !matches!(e.pkt, Cb::Chunk { .. } | Cb::KeepAlive { .. } | Cb::ChunkBatchStart | Cb::ChunkBatchFinished { .. } | Cb::SetTime { .. }))
+        .filter(|e| {
+            !matches!(
+                e.pkt,
+                Cb::Chunk { .. }
+                    | Cb::KeepAlive { .. }
+                    | Cb::ChunkBatchStart
+                    | Cb::ChunkBatchFinished { .. }
+                    | Cb::SetTime { .. }
+            )
+        })
         .cloned()
         .collect();
     let n = keep.len();

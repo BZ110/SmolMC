@@ -24,10 +24,19 @@ use super::*;
 fn container_packets(ev: &[Event]) -> Vec<String> {
     ev.iter()
         .filter_map(|e| match &e.pkt {
-            Cb::ContainerContent { window, state, .. } => Some(format!("SetContent w{window} s{state}")),
-            Cb::ContainerSlot { window, state, slot, item } => Some(format!("SetSlot w{window} s{state} {slot}={}", item.show())),
+            Cb::ContainerContent { window, state, .. } => {
+                Some(format!("SetContent w{window} s{state}"))
+            }
+            Cb::ContainerSlot {
+                window,
+                state,
+                slot,
+                item,
+            } => Some(format!("SetSlot w{window} s{state} {slot}={}", item.show())),
             Cb::CursorItem { item } => Some(format!("SetCursor {}", item.show())),
-            Cb::PlayerInventory { slot, item } => Some(format!("SetPlayerInventory {slot}={}", item.show())),
+            Cb::PlayerInventory { slot, item } => {
+                Some(format!("SetPlayerInventory {slot}={}", item.show()))
+            }
             _ => None,
         })
         .collect()
@@ -48,7 +57,10 @@ async fn sync_correct_prediction_sends_no_container_packets() {
     raw_click(&a, state, 36, 0, PICKUP, &[(36, None)], pred("stone", 10));
     s.tick(3).await;
     let got = container_packets(&a.events_since(m));
-    assert!(got.is_empty(), "vanilla sends no container packets after a correctly predicted click; got {got:?}");
+    assert!(
+        got.is_empty(),
+        "vanilla sends no container packets after a correctly predicted click; got {got:?}"
+    );
     a.assert_healthy();
 }
 
@@ -62,12 +74,41 @@ async fn sync_stale_state_id_applies_click_and_sends_full_content() {
     let (s, a) = setup(&[(36, "stone", 10)]).await;
     let state = a.st().inventory_state;
     let m = a.mark();
-    raw_click(&a, (state + 100) & 32767, 36, 0, PICKUP, &[(36, None)], pred("stone", 10));
+    raw_click(
+        &a,
+        (state + 100) & 32767,
+        36,
+        0,
+        PICKUP,
+        &[(36, None)],
+        pred("stone", 10),
+    );
     s.tick(3).await;
     let ev = a.events_since(m);
-    let full: Vec<_> = ev.iter().filter_map(|e| match &e.pkt { Cb::ContainerContent { window: 0, items, carried, .. } => Some((items[36].clone(), carried.clone())), _ => None }).collect();
-    assert_eq!(full.len(), 1, "exactly one ContainerSetContent after a stale click; got {:?}", container_packets(&ev));
-    assert!(full[0].0.is_empty() && full[0].1.name() == "stone" && full[0].1.count == 10, "resync must show the applied click: slot 36 {}, cursor {}", full[0].0.show(), full[0].1.show());
+    let full: Vec<_> = ev
+        .iter()
+        .filter_map(|e| match &e.pkt {
+            Cb::ContainerContent {
+                window: 0,
+                items,
+                carried,
+                ..
+            } => Some((items[36].clone(), carried.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        full.len(),
+        1,
+        "exactly one ContainerSetContent after a stale click; got {:?}",
+        container_packets(&ev)
+    );
+    assert!(
+        full[0].0.is_empty() && full[0].1.name() == "stone" && full[0].1.count == 10,
+        "resync must show the applied click: slot 36 {}, cursor {}",
+        full[0].0.show(),
+        full[0].1.show()
+    );
     a.assert_healthy();
 }
 
@@ -80,11 +121,32 @@ async fn sync_full_resync_state_id_is_server_state_plus_one() {
     let (s, a) = setup(&[(36, "stone", 10)]).await;
     let state = a.st().inventory_state;
     let m = a.mark();
-    raw_click(&a, (state + 100) & 32767, 36, 0, PICKUP, &[(36, None)], pred("stone", 10));
+    raw_click(
+        &a,
+        (state + 100) & 32767,
+        36,
+        0,
+        PICKUP,
+        &[(36, None)],
+        pred("stone", 10),
+    );
     s.tick(3).await;
     let ev = a.events_since(m);
-    let states: Vec<i32> = ev.iter().filter_map(|e| match &e.pkt { Cb::ContainerContent { window: 0, state, .. } => Some(*state), _ => None }).collect();
-    assert_eq!(states, vec![(state + 1) & 32767], "resync stateId; container packets {:?}", container_packets(&ev));
+    let states: Vec<i32> = ev
+        .iter()
+        .filter_map(|e| match &e.pkt {
+            Cb::ContainerContent {
+                window: 0, state, ..
+            } => Some(*state),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        states,
+        vec![(state + 1) & 32767],
+        "resync stateId; container packets {:?}",
+        container_packets(&ev)
+    );
     a.assert_healthy();
 }
 
@@ -99,7 +161,15 @@ async fn sync_wrong_slot_prediction_corrected_by_single_set_slot() {
     let (s, a) = setup(&[(36, "stone", 10), (9, "dirt", 3)]).await;
     let state = a.st().inventory_state;
     let m = a.mark();
-    raw_click(&a, state, 36, 0, PICKUP, &[(36, None), (9, Some(bogus()))], pred("stone", 10));
+    raw_click(
+        &a,
+        state,
+        36,
+        0,
+        PICKUP,
+        &[(36, None), (9, Some(bogus()))],
+        pred("stone", 10),
+    );
     s.tick(3).await;
     let ev = a.events_since(m);
     let got = container_packets(&ev);
@@ -120,7 +190,11 @@ async fn sync_wrong_carried_prediction_corrected_by_set_cursor() {
     raw_click(&a, state, 36, 0, PICKUP, &[(36, None)], None);
     s.tick(3).await;
     let got = container_packets(&a.events_since(m));
-    assert_eq!(got, vec!["SetCursor 10xstone".to_string()], "vanilla corrects only the cursor");
+    assert_eq!(
+        got,
+        vec!["SetCursor 10xstone".to_string()],
+        "vanilla corrects only the cursor"
+    );
     a.assert_healthy();
 }
 
@@ -131,13 +205,41 @@ async fn sync_wrong_carried_prediction_corrected_by_set_cursor() {
 /// DETECTS: stateId reuse, unordered corrections.
 #[tokio::test(start_paused = true)]
 async fn sync_set_slot_state_ids_increment_per_packet() {
-    let (s, a) = setup(&[(36, "stone", 10), (9, "dirt", 1), (10, "dirt", 2), (11, "dirt", 3)]).await;
+    let (s, a) = setup(&[
+        (36, "stone", 10),
+        (9, "dirt", 1),
+        (10, "dirt", 2),
+        (11, "dirt", 3),
+    ])
+    .await;
     let state = a.st().inventory_state;
     let m = a.mark();
-    raw_click(&a, state, 36, 0, PICKUP, &[(36, None), (9, Some(bogus())), (10, Some(bogus())), (11, Some(bogus()))], pred("stone", 10));
+    raw_click(
+        &a,
+        state,
+        36,
+        0,
+        PICKUP,
+        &[
+            (36, None),
+            (9, Some(bogus())),
+            (10, Some(bogus())),
+            (11, Some(bogus())),
+        ],
+        pred("stone", 10),
+    );
     s.tick(3).await;
     let got = container_packets(&a.events_since(m));
-    let want: Vec<String> = (0..3).map(|i| format!("SetSlot w0 s{} {}={}xdirt", (state + 1 + i) & 32767, 9 + i, 1 + i)).collect();
+    let want: Vec<String> = (0..3)
+        .map(|i| {
+            format!(
+                "SetSlot w0 s{} {}={}xdirt",
+                (state + 1 + i) & 32767,
+                9 + i,
+                1 + i
+            )
+        })
+        .collect();
     assert_eq!(got, want, "per-slot corrections");
     a.assert_healthy();
 }
@@ -193,7 +295,10 @@ async fn sync_invalid_slot_sends_nothing() {
     raw_click(&a, (state + 5) & 32767, 50, 0, PICKUP, &[], None);
     s.tick(3).await;
     let got = container_packets(&a.events_since(m));
-    assert!(got.is_empty(), "vanilla ignores invalid slots silently; got {got:?}");
+    assert!(
+        got.is_empty(),
+        "vanilla ignores invalid slots silently; got {got:?}"
+    );
     a.assert_healthy();
 }
 
@@ -208,8 +313,14 @@ async fn sync_drop_item_sends_no_inventory_packets() {
     let m = a.mark();
     a.send(action(act::DROP_ITEM));
     s.tick(3).await;
-    let got: Vec<String> = container_packets(&a.events_since(m)).into_iter().filter(|p| !p.starts_with("SetCursor")).collect();
-    assert!(got.is_empty(), "vanilla sends no slot update after a Q drop; got {got:?}");
+    let got: Vec<String> = container_packets(&a.events_since(m))
+        .into_iter()
+        .filter(|p| !p.starts_with("SetCursor"))
+        .collect();
+    assert!(
+        got.is_empty(),
+        "vanilla sends no slot update after a Q drop; got {got:?}"
+    );
     a.assert_healthy();
 }
 
@@ -228,10 +339,20 @@ async fn sync_pickup_sends_single_set_slot() {
     s.tick(1).await;
     let m = a.mark();
     a.send(out::player_action(act::START_DESTROY_BLOCK, feet, 1, 1));
-    s.until(&a, 40, "pickup of the sapling", |st| st.events[m..].iter().any(|e| matches!(e.pkt, Cb::TakeItem { .. }))).await;
+    s.until(&a, 40, "pickup of the sapling", |st| {
+        st.events[m..]
+            .iter()
+            .any(|e| matches!(e.pkt, Cb::TakeItem { .. }))
+    })
+    .await;
     s.tick(2).await;
     let got = container_packets(&a.events_since(m));
-    let state_ok = got.iter().any(|p| p.starts_with("SetSlot w0") && p.ends_with(" 36=1xoak_sapling"));
-    assert!(state_ok && !got.iter().any(|p| p.starts_with("SetContent")), "vanilla: one SetSlot for slot 36; got {got:?}");
+    let state_ok = got
+        .iter()
+        .any(|p| p.starts_with("SetSlot w0") && p.ends_with(" 36=1xoak_sapling"));
+    assert!(
+        state_ok && !got.iter().any(|p| p.starts_with("SetContent")),
+        "vanilla: one SetSlot for slot 36; got {got:?}"
+    );
     a.assert_healthy();
 }

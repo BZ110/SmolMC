@@ -26,8 +26,21 @@ use crate::vanilla_likeness::harness::backend::Backend;
 
 /// Waits (bounded) for the first DamageEvent on `victim` seen by `obs`
 /// since `mark`.
-async fn first_hit(b: &Backend, obs: &Client, victim: i32, mark: usize, max: u64, chunk: u64, what: &str) {
-    wait_bulk(b, obs, max, chunk, what, move |st| st.events[mark..].iter().any(|e| matches!(e.pkt, Cb::DamageEvent { id, .. } if id == victim))).await;
+async fn first_hit(
+    b: &Backend,
+    obs: &Client,
+    victim: i32,
+    mark: usize,
+    max: u64,
+    chunk: u64,
+    what: &str,
+) {
+    wait_bulk(b, obs, max, chunk, what, move |st| {
+        st.events[mark..]
+            .iter()
+            .any(|e| matches!(e.pkt, Cb::DamageEvent { id, .. } if id == victim))
+    })
+    .await;
     b.tick_bulk(2).await;
 }
 
@@ -55,7 +68,17 @@ async fn bullet(b: &Backend, owned: bool) {
     let mut nbt = format!("{{Target:{},TXD:-0.15d,TYD:0.0d,TZD:0.0d", uuid_nbt(&v));
     let shulker = if owned {
         nbt.push_str(",Owner:[I;1,2,3,4]");
-        Some(summon_cmd(b, &v, &v, "shulker", [6.5, 64.0, 0.5], Some("{NoAI:1b,PersistenceRequired:1b,UUID:[I;1,2,3,4]}")).await)
+        Some(
+            summon_cmd(
+                b,
+                &v,
+                &v,
+                "shulker",
+                [6.5, 64.0, 0.5],
+                Some("{NoAI:1b,PersistenceRequired:1b,UUID:[I;1,2,3,4]}"),
+            )
+            .await,
+        )
     } else {
         None
     };
@@ -64,10 +87,27 @@ async fn bullet(b: &Backend, owned: bool) {
     let id = summon_cmd(b, &v, &v, "shulker_bullet", [2.5, 64.9, 0.5], Some(&nbt)).await;
     first_hit(b, &v, v.entity(), m, 60, 2, "shulker bullet hit").await;
     let ev = v.events_since(m);
-    assert_eq!(typed(&v, &ev, v.entity()), vec![("minecraft:mob_projectile".to_string(), shulker.unwrap_or(-1), id)], "bullet hit:\n{}", quiet(&ev));
+    assert_eq!(
+        typed(&v, &ev, v.entity()),
+        vec![(
+            "minecraft:mob_projectile".to_string(),
+            shulker.unwrap_or(-1),
+            id
+        )],
+        "bullet hit:\n{}",
+        quiet(&ev)
+    );
     let want = 20.0f32 - if owned { scaled(4.0, Diff::Hard) } else { 4.0 };
-    assert_eq!(health_after_first_hit(&ev, v.entity()), Some(want), "bullet damage (owned {owned})");
-    assert_eq!(effect_updates(&ev, v.entity()), vec![(vanilla::mob_effect("levitation"), 0, 200)], "levitation from the bullet");
+    assert_eq!(
+        health_after_first_hit(&ev, v.entity()),
+        Some(want),
+        "bullet damage (owned {owned})"
+    );
+    assert_eq!(
+        effect_updates(&ev, v.entity()),
+        vec![(vanilla::mob_effect("levitation"), 0, 200)],
+        "levitation from the bullet"
+    );
     v.assert_healthy();
 }
 async fn bullet_owned(b: &Backend) {
@@ -97,7 +137,17 @@ async fn spit(b: &Backend, owned: bool) {
     let mut nbt = "{Motion:[-0.5d,0.0d,0.0d]".to_string();
     let llama = if owned {
         nbt.push_str(",Owner:[I;5,6,7,8]");
-        Some(summon_cmd(b, &v, &v, "llama", [6.5, 64.0, 0.5], Some("{NoAI:1b,PersistenceRequired:1b,UUID:[I;5,6,7,8]}")).await)
+        Some(
+            summon_cmd(
+                b,
+                &v,
+                &v,
+                "llama",
+                [6.5, 64.0, 0.5],
+                Some("{NoAI:1b,PersistenceRequired:1b,UUID:[I;5,6,7,8]}"),
+            )
+            .await,
+        )
     } else {
         None
     };
@@ -107,12 +157,29 @@ async fn spit(b: &Backend, owned: bool) {
     if let Some(llama) = llama {
         first_hit(b, &v, v.entity(), m, 20, 2, "llama spit hit").await;
         let ev = v.events_since(m);
-        assert_eq!(typed(&v, &ev, v.entity()).into_iter().take(1).collect::<Vec<_>>(), vec![("minecraft:spit".to_string(), llama, id)], "spit hit:\n{}", quiet(&ev));
-        assert_eq!(health_after_first_hit(&ev, v.entity()), Some(20.0 - scaled(1.0, Diff::Hard)), "spit damage");
+        assert_eq!(
+            typed(&v, &ev, v.entity())
+                .into_iter()
+                .take(1)
+                .collect::<Vec<_>>(),
+            vec![("minecraft:spit".to_string(), llama, id)],
+            "spit hit:\n{}",
+            quiet(&ev)
+        );
+        assert_eq!(
+            health_after_first_hit(&ev, v.entity()),
+            Some(20.0 - scaled(1.0, Diff::Hard)),
+            "spit damage"
+        );
     } else {
         b.tick_bulk(20).await;
         let ev = v.events_since(m);
-        assert_eq!(typed(&v, &ev, v.entity()), vec![], "an owner-less spit hurts nobody:\n{}", quiet(&ev));
+        assert_eq!(
+            typed(&v, &ev, v.entity()),
+            vec![],
+            "an owner-less spit hurts nobody:\n{}",
+            quiet(&ev)
+        );
         assert_health(&v, 20.0, "owner-less spit");
     }
     v.assert_healthy();
@@ -152,32 +219,63 @@ const STINGERS: u8 = 13;
 ///   keeps its stinger or never dies.
 async fn bee(b: &Backend, diff: Diff, dies: bool) {
     let v = arena(b, diff, &[]).await;
-    let nbt = format!("{{AngerTime:1200,angry_at:{},PersistenceRequired:1b}}", uuid_nbt(&v));
+    let nbt = format!(
+        "{{AngerTime:1200,angry_at:{},PersistenceRequired:1b}}",
+        uuid_nbt(&v)
+    );
     let bee = summon_cmd(b, &v, &v, "bee", [3.5, 65.0, 0.5], Some(&nbt)).await;
     let m = v.mark();
     first_hit(b, &v, v.entity(), m, 400, 5, "bee sting").await;
     let ev = v.events_since(m);
     // Later DamageEvents are the poison's own `magic` ticks.
-    let stings: Vec<_> = typed(&v, &ev, v.entity()).into_iter().filter(|h| h.0 != "minecraft:magic").collect();
-    assert_eq!(stings, vec![("minecraft:sting".to_string(), bee, bee)], "one sting:\n{}", quiet(&ev));
-    assert_eq!(health_after_first_hit(&ev, v.entity()), Some(20.0 - scaled(2.0, diff)), "sting damage on {diff:?}");
+    let stings: Vec<_> = typed(&v, &ev, v.entity())
+        .into_iter()
+        .filter(|h| h.0 != "minecraft:magic")
+        .collect();
+    assert_eq!(
+        stings,
+        vec![("minecraft:sting".to_string(), bee, bee)],
+        "one sting:\n{}",
+        quiet(&ev)
+    );
+    assert_eq!(
+        health_after_first_hit(&ev, v.entity()),
+        Some(20.0 - scaled(2.0, diff)),
+        "sting damage on {diff:?}"
+    );
     let poison: Vec<(i32, i32, i32)> = match diff {
         Diff::Normal => vec![(vanilla::mob_effect("poison"), 0, 200)],
         Diff::Hard => vec![(vanilla::mob_effect("poison"), 0, 360)],
         _ => vec![],
     };
-    assert_eq!(effect_updates(&ev, v.entity()), poison, "sting poison on {diff:?}");
-    assert_eq!(v.st().self_meta.get(&STINGERS).cloned(), Some(MetaValue::Int(1)), "victim's stinger count");
+    assert_eq!(
+        effect_updates(&ev, v.entity()),
+        poison,
+        "sting poison on {diff:?}"
+    );
+    assert_eq!(
+        v.st().self_meta.get(&STINGERS).cloned(),
+        Some(MetaValue::Int(1)),
+        "victim's stinger count"
+    );
     let flags = match super::edge_audit_support::meta_of(&v, bee, BEE_FLAGS) {
         Some(MetaValue::Byte(f)) => f,
         other => panic!("bee flags not synced: {other:?}"),
     };
-    assert_eq!(flags & 4, 4, "bee lost its stinger (HAS_STUNG flag), flags {flags:#x}");
+    assert_eq!(
+        flags & 4,
+        4,
+        "bee lost its stinger (HAS_STUNG flag), flags {flags:#x}"
+    );
     if dies {
         let dm = v.mark();
         b.tick_bulk(1205).await;
         let dev = v.events_since(dm);
-        assert!(entity_events(&dev, bee).contains(&3), "the stung bee dies within 1200 ticks: {:?}", entity_events(&dev, bee));
+        assert!(
+            entity_events(&dev, bee).contains(&3),
+            "the stung bee dies within 1200 ticks: {:?}",
+            entity_events(&dev, bee)
+        );
     }
     v.assert_healthy();
 }
@@ -208,12 +306,32 @@ async fn bee_hard(b: &Backend) {
 /// DETECTS: missing goat rams, rams typed `mob_attack`.
 async fn goat(b: &Backend) {
     let v = arena(b, Diff::Normal, &[]).await;
-    let goat = summon_cmd(b, &v, &v, "goat", [6.5, 64.0, 0.5], Some("{PersistenceRequired:1b}")).await;
+    let goat = summon_cmd(
+        b,
+        &v,
+        &v,
+        "goat",
+        [6.5, 64.0, 0.5],
+        Some("{PersistenceRequired:1b}"),
+    )
+    .await;
     let m = v.mark();
     first_hit(b, &v, v.entity(), m, 1200, 20, "goat ram").await;
     let ev = v.events_since(m);
-    assert_eq!(typed(&v, &ev, v.entity()).into_iter().take(1).collect::<Vec<_>>(), vec![("minecraft:mob_attack_no_aggro".to_string(), goat, goat)], "ram:\n{}", quiet(&ev));
-    assert_eq!(health_after_first_hit(&ev, v.entity()), Some(20.0 - scaled(2.0, Diff::Normal)), "ram damage");
+    assert_eq!(
+        typed(&v, &ev, v.entity())
+            .into_iter()
+            .take(1)
+            .collect::<Vec<_>>(),
+        vec![("minecraft:mob_attack_no_aggro".to_string(), goat, goat)],
+        "ram:\n{}",
+        quiet(&ev)
+    );
+    assert_eq!(
+        health_after_first_hit(&ev, v.entity()),
+        Some(20.0 - scaled(2.0, Diff::Normal)),
+        "ram damage"
+    );
     v.assert_healthy();
 }
 
@@ -249,7 +367,11 @@ async fn goat(b: &Backend) {
 async fn sonic_boom(b: &Backend) {
     let armor = [
         (HEAD, "diamond_helmet", 1),
-        (CHEST, "diamond_chestplate[enchantments={\"minecraft:protection\":4}]", 1),
+        (
+            CHEST,
+            "diamond_chestplate[enchantments={\"minecraft:protection\":4}]",
+            1,
+        ),
         (LEGS, "diamond_leggings", 1),
         (FEET, "diamond_boots", 1),
     ];
@@ -257,28 +379,75 @@ async fn sonic_boom(b: &Backend) {
     fill(b, [7, 64, -1], [9, 67, 1], "obsidian").await;
     fill(b, [8, 64, 0], [8, 66, 0], "air").await;
     let w = summon_cmd(b, &v, &v, "warden", [8.5, 64.0, 0.5], Some("{PersistenceRequired:1b,Brain:{memories:{\"minecraft:dig_cooldown\":{value:{},ttl:2400L}}}}")).await;
-    op_command(b, &v, &format!("damage @e[type=minecraft:warden,limit=1] 1 minecraft:player_attack by {VICTIM}"), "Applied ", "commands.damage.success[").await;
+    op_command(
+        b,
+        &v,
+        &format!("damage @e[type=minecraft:warden,limit=1] 1 minecraft:player_attack by {VICTIM}"),
+        "Applied ",
+        "commands.damage.success[",
+    )
+    .await;
     let m = v.mark();
     b.tick_bulk(190).await;
-    assert_eq!(typed(&v, &v.events_since(m), v.entity()), vec![], "no sonic boom inside the 200-tick cooldown");
+    assert_eq!(
+        typed(&v, &v.events_since(m), v.entity()),
+        vec![],
+        "no sonic boom inside the 200-tick cooldown"
+    );
     first_hit(b, &v, v.entity(), m, 120, 2, "sonic boom").await;
-    op_command(b, &v, "kill @e[type=minecraft:warden]", "Killed ", "commands.kill.success").await;
+    op_command(
+        b,
+        &v,
+        "kill @e[type=minecraft:warden]",
+        "Killed ",
+        "commands.kill.success",
+    )
+    .await;
     let ev = v.events_since(m);
-    assert_eq!(typed(&v, &ev, v.entity()).into_iter().take(1).collect::<Vec<_>>(), vec![("minecraft:sonic_boom".to_string(), w, w)], "boom:\n{}", quiet(&ev));
-    assert_eq!(health_after_first_hit(&ev, v.entity()), Some(20.0 - scaled(10.0, Diff::Normal)), "sonic boom ignores armour and Protection");
-    let i = ev.iter().position(|e| matches!(e.pkt, Cb::DamageEvent { id, .. } if id == v.entity())).unwrap();
-    let push = motions(&ev[i.saturating_sub(4)..], v.entity()).first().copied().unwrap_or_else(|| panic!("no SetEntityMotion after the boom:\n{}", quiet(&ev)));
+    assert_eq!(
+        typed(&v, &ev, v.entity())
+            .into_iter()
+            .take(1)
+            .collect::<Vec<_>>(),
+        vec![("minecraft:sonic_boom".to_string(), w, w)],
+        "boom:\n{}",
+        quiet(&ev)
+    );
+    assert_eq!(
+        health_after_first_hit(&ev, v.entity()),
+        Some(20.0 - scaled(10.0, Diff::Normal)),
+        "sonic boom ignores armour and Protection"
+    );
+    let i = ev
+        .iter()
+        .position(|e| matches!(e.pkt, Cb::DamageEvent { id, .. } if id == v.entity()))
+        .unwrap();
+    let push = motions(&ev[i.saturating_sub(4)..], v.entity())
+        .first()
+        .copied()
+        .unwrap_or_else(|| panic!("no SetEntityMotion after the boom:\n{}", quiet(&ev)));
     // The motion is sent by the next `ServerEntity.sendChanges`, after the
     // victim's own ground travel step (`travelInAir`: horizontal ×
     // 0.6F·0.91F; see combat-edge_proj2 traps), so the bound is scaled.
     let friction = (0.6f32 * 0.91f32) as f64;
-    assert!((-2.91 * friction..=-2.85 * friction).contains(&push[0]) && push[2].abs() < 0.01, "sonic boom push away from the warden after one ground travel step: {push:?}");
+    assert!(
+        (-2.91 * friction..=-2.85 * friction).contains(&push[0]) && push[2].abs() < 0.01,
+        "sonic boom push away from the warden after one ground travel step: {push:?}"
+    );
     // The warden's vibration listener sends `minecraft:vibration` particles,
     // which the shared decoder cannot read (harness gap also noted by
     // combat-edge_audit); every other decode error still fails.
     let st = v.st();
-    let other: Vec<&String> = st.decode_errors.iter().filter(|e| !e.contains("no codec for particle options vibration")).collect();
-    assert!(other.is_empty() && st.closed.is_none(), "victim decode errors {other:#?}, closed {:?}", st.closed);
+    let other: Vec<&String> = st
+        .decode_errors
+        .iter()
+        .filter(|e| !e.contains("no codec for particle options vibration"))
+        .collect();
+    assert!(
+        other.is_empty() && st.closed.is_none(),
+        "victim decode errors {other:#?}, closed {:?}",
+        st.closed
+    );
 }
 
 // ----------------------------------------------------------------- dry out
@@ -297,11 +466,24 @@ async fn sonic_boom(b: &Backend) {
 async fn axolotl(b: &Backend) {
     let v = arena(b, Diff::Normal, &[]).await;
     let m = v.mark();
-    let ax = summon_cmd(b, &v, &v, "axolotl", [3.5, 64.0, 0.5], Some("{Air:-15,PersistenceRequired:1b}")).await;
+    let ax = summon_cmd(
+        b,
+        &v,
+        &v,
+        "axolotl",
+        [3.5, 64.0, 0.5],
+        Some("{Air:-15,PersistenceRequired:1b}"),
+    )
+    .await;
     b.tick(30).await;
     let ev = v.events_since(m);
     let hits = typed(&v, &ev, ax);
-    assert_eq!(hits, vec![("minecraft:dry_out".to_string(), -1, -1); 2], "two dry-out hits:\n{}", quiet(&ev));
+    assert_eq!(
+        hits,
+        vec![("minecraft:dry_out".to_string(), -1, -1); 2],
+        "two dry-out hits:\n{}",
+        quiet(&ev)
+    );
     let t = hit_ticks(&ev, ax);
     assert_eq!(t[1] - t[0], 20, "air 0 → -20 takes 20 ticks");
     assert_eq!(tracked_health(&v, ax), Some(10.0), "14 - 2 - 2");
@@ -320,14 +502,36 @@ async fn axolotl(b: &Backend) {
 async fn dolphin(b: &Backend) {
     let v = arena(b, Diff::Normal, &[]).await;
     let m = v.mark();
-    let dol = summon_cmd(b, &v, &v, "dolphin", [3.5, 64.0, 0.5], Some("{Moistness:3,PersistenceRequired:1b}")).await;
+    let dol = summon_cmd(
+        b,
+        &v,
+        &v,
+        "dolphin",
+        [3.5, 64.0, 0.5],
+        Some("{Moistness:3,PersistenceRequired:1b}"),
+    )
+    .await;
     b.tick(26).await;
     let ev = v.events_since(m);
     let hits = typed(&v, &ev, dol);
-    assert!(hits.len() >= 2 && hits.iter().all(|h| *h == ("minecraft:dry_out".to_string(), -1, -1)), "dry-out hits:\n{}", quiet(&ev));
+    assert!(
+        hits.len() >= 2
+            && hits
+                .iter()
+                .all(|h| *h == ("minecraft:dry_out".to_string(), -1, -1)),
+        "dry-out hits:\n{}",
+        quiet(&ev)
+    );
     let t = hit_ticks(&ev, dol);
-    assert!(t.windows(2).all(|w| w[1] - w[0] == 10), "one full hit per 10 ticks: {t:?}");
-    assert_eq!(tracked_health(&v, dol), Some(10.0 - hits.len() as f32), "1.0 per hit");
+    assert!(
+        t.windows(2).all(|w| w[1] - w[0] == 10),
+        "one full hit per 10 ticks: {t:?}"
+    );
+    assert_eq!(
+        tracked_health(&v, dol),
+        Some(10.0 - hits.len() as f32),
+        "1.0 per hit"
+    );
     v.assert_healthy();
 }
 
@@ -360,13 +564,30 @@ async fn sulfur(b: &Backend, fire_resistance: bool) {
     if fire_resistance {
         b.tick_bulk(40).await;
         let ev = v.events_since(m);
-        assert_eq!(typed(&v, &ev, v.entity()), vec![], "fire resistance blocks sulfur_cube_hot:\n{}", quiet(&ev));
+        assert_eq!(
+            typed(&v, &ev, v.entity()),
+            vec![],
+            "fire resistance blocks sulfur_cube_hot:\n{}",
+            quiet(&ev)
+        );
         assert_health(&v, 20.0, "fire resistant victim");
     } else {
         first_hit(b, &v, v.entity(), m, 40, 2, "hot sulfur cube contact").await;
         let ev = v.events_since(m);
-        assert_eq!(typed(&v, &ev, v.entity()).into_iter().take(1).collect::<Vec<_>>(), vec![("minecraft:sulfur_cube_hot".to_string(), cube, cube)], "contact:\n{}", quiet(&ev));
-        assert_eq!(health_after_first_hit(&ev, v.entity()), Some(20.0 - scaled(1.0, Diff::Hard)), "contact damage");
+        assert_eq!(
+            typed(&v, &ev, v.entity())
+                .into_iter()
+                .take(1)
+                .collect::<Vec<_>>(),
+            vec![("minecraft:sulfur_cube_hot".to_string(), cube, cube)],
+            "contact:\n{}",
+            quiet(&ev)
+        );
+        assert_eq!(
+            health_after_first_hit(&ev, v.entity()),
+            Some(20.0 - scaled(1.0, Diff::Hard)),
+            "contact damage"
+        );
     }
     v.assert_healthy();
 }

@@ -40,16 +40,20 @@
 //!   (`timeEntitySatOnShoulder + 20 < gameTime` → respawn the parrot),
 //!   called from `Player.hurtServer` before scaling.
 use super::edge_audit_support::*;
-use super::edge_death_common::{damage, duelists, DEFENDER};
-use super::formulas::after_armor;
+use super::edge_death_common::{DEFENDER, damage, duelists};
 use super::edge_defense_support::{dtype, give_effect, health_after_first, wear};
-use super::edge_mobs_support::{dual, set_difficulty, summon_configured, Diff};
+use super::edge_mobs_support::{Diff, dual, set_difficulty, summon_configured};
+use super::formulas::after_armor;
 use super::pvp_support::op_command;
 use super::*;
 use crate::vanilla_likeness::harness::backend::Backend;
 
 fn block_name(c: &Client, p: [i32; 3]) -> Option<String> {
-    c.st().block(p).map(|s| vanilla::describe_state(s).trim_start_matches("minecraft:").to_string())
+    c.st().block(p).map(|s| {
+        vanilla::describe_state(s)
+            .trim_start_matches("minecraft:")
+            .to_string()
+    })
 }
 fn is_fire(c: &Client, p: [i32; 3]) -> bool {
     block_name(c, p).is_some_and(|d| d == "fire" || d.starts_with("fire["))
@@ -57,7 +61,13 @@ fn is_fire(c: &Client, p: [i32; 3]) -> bool {
 fn sensor_phase(c: &Client, p: [i32; 3]) -> Option<String> {
     let d = block_name(c, p)?;
     let i = d.find("sculk_sensor_phase=")?;
-    Some(d[i + "sculk_sensor_phase=".len()..].split([',', ']']).next().unwrap_or("").to_string())
+    Some(
+        d[i + "sculk_sensor_phase=".len()..]
+            .split([',', ']'])
+            .next()
+            .unwrap_or("")
+            .to_string(),
+    )
 }
 
 // ------------------------------------------------------- ENTITY_DAMAGE event
@@ -80,7 +90,11 @@ async fn sensor_hears_damage(b: &Backend, absorbed: bool) {
     let (a, d) = duelists(b, &[], &[]).await;
     b.set_block(SENSOR, "sculk_sensor", &[]).await;
     b.tick_bulk(20).await;
-    assert_eq!(sensor_phase(&a, SENSOR).as_deref(), Some("inactive"), "PRECONDITION: quiet sculk sensor");
+    assert_eq!(
+        sensor_phase(&a, SENSOR).as_deref(),
+        Some("inactive"),
+        "PRECONDITION: quiet sculk sensor"
+    );
     if absorbed {
         give_effect(b, &d, DEFENDER, "absorption", 0, 60, false).await;
         b.tick_bulk(2).await;
@@ -90,12 +104,23 @@ async fn sensor_hears_damage(b: &Backend, absorbed: bool) {
     if absorbed {
         b.tick_bulk(20).await;
         let dev = d.events_since(dm);
-        assert_eq!(count_hits(&d, &dev, d.entity(), "generic"), 1, "the absorbed hit is still a full hit: {}", quiet(&dev));
+        assert_eq!(
+            count_hits(&d, &dev, d.entity(), "generic"),
+            1,
+            "the absorbed hit is still a full hit: {}",
+            quiet(&dev)
+        );
         assert_health(&d, 20.0, "fully absorbed hit");
-        assert_eq!(sensor_phase(&a, SENSOR).as_deref(), Some("inactive"), "no entity_damage event for a fully absorbed hit: {}", quiet(&a.events_since(am)));
+        assert_eq!(
+            sensor_phase(&a, SENSOR).as_deref(),
+            Some("inactive"),
+            "no entity_damage event for a fully absorbed hit: {}",
+            quiet(&a.events_since(am))
+        );
     } else {
         b.until(&a, 10, "sculk sensor activated by entity_damage", |st| {
-            st.block(SENSOR).is_some_and(|s| vanilla::describe_state(s).contains("sculk_sensor_phase=active"))
+            st.block(SENSOR)
+                .is_some_and(|s| vanilla::describe_state(s).contains("sculk_sensor_phase=active"))
         })
         .await;
         assert_health(&d, 18.0, "PRECONDITION: plain 2.0 generic hit");
@@ -112,9 +137,22 @@ async fn sensor_hears_damage(b: &Backend, absorbed: bool) {
 /// disconnect still fail (harness request in the area doc).
 fn healthy_except_vibration_particles(c: &Client) {
     let st = c.st();
-    let other: Vec<&String> = st.decode_errors.iter().filter(|e| !e.contains("no codec for particle options vibration")).collect();
-    assert!(other.is_empty(), "{}: packets failed vanilla decoding: {other:#?}", st.name);
-    assert!(st.closed.is_none(), "{}: connection closed: {:?}", st.name, st.closed);
+    let other: Vec<&String> = st
+        .decode_errors
+        .iter()
+        .filter(|e| !e.contains("no codec for particle options vibration"))
+        .collect();
+    assert!(
+        other.is_empty(),
+        "{}: packets failed vanilla decoding: {other:#?}",
+        st.name
+    );
+    assert!(
+        st.closed.is_none(),
+        "{}: connection closed: {:?}",
+        st.name,
+        st.closed
+    );
 }
 async fn sensor_plain(b: &Backend) {
     sensor_hears_damage(b, false).await;
@@ -146,11 +184,25 @@ async fn clamp_row(b: &Backend, amp: u8) {
     damage(b, &a, DEFENDER, f32::MAX, "explosion", None).await;
     b.tick_bulk(5).await;
     let dev = d.events_since(dm);
-    assert_eq!(count_hits(&d, &dev, d.entity(), "explosion"), 1, "one explosion hit: {}", quiet(&dev));
+    assert_eq!(
+        count_hits(&d, &dev, d.entity(), "explosion"),
+        1,
+        "one explosion hit: {}",
+        quiet(&dev)
+    );
     if amp == 4 {
-        assert_health(&d, 20.0, "Float.MAX_VALUE x 0 (Resistance V) after the clamp");
+        assert_health(
+            &d,
+            20.0,
+            "Float.MAX_VALUE x 0 (Resistance V) after the clamp",
+        );
     } else {
-        assert_eq!(health_after_first(&dev, d.entity(), dtype(&d, "explosion")), Some(0.0), "lethal through Resistance IV: {}", quiet(&dev));
+        assert_eq!(
+            health_after_first(&dev, d.entity(), dtype(&d, "explosion")),
+            Some(0.0),
+            "lethal through Resistance IV: {}",
+            quiet(&dev)
+        );
     }
     a.assert_healthy();
     d.assert_healthy();
@@ -181,19 +233,43 @@ async fn clamp_resistance_four(b: &Backend) {
 async fn below_world(b: &Backend, y: f64, hurts: bool) {
     let (a, _d) = duelists(b, &[], &[]).await;
     let m = a.mark();
-    let pig = summon_configured(b, &a, "pig", [6.5, y, 0.5], "{NoGravity:1b,NoAI:1b,PersistenceRequired:1b}").await;
+    let pig = summon_configured(
+        b,
+        &a,
+        "pig",
+        [6.5, y, 0.5],
+        "{NoGravity:1b,NoAI:1b,PersistenceRequired:1b}",
+    )
+    .await;
     b.tick_bulk(if hurts { 14 } else { 30 }).await;
     let ev = a.events_since(m);
     let n = count_hits(&a, &ev, pig, "out_of_world");
     let health = meta_of(&a, pig, 9);
     if hurts {
         assert!(n >= 1, "pig at y = {y} is below minY - 64: {}", quiet(&ev));
-        assert_eq!(health, Some(MetaValue::Float(2.0)), "pig health after two 4.0 hits: {}", quiet(&ev));
+        assert_eq!(
+            health,
+            Some(MetaValue::Float(2.0)),
+            "pig health after two 4.0 hits: {}",
+            quiet(&ev)
+        );
     } else {
-        assert_eq!(n, 0, "pig at y = {y} is not below minY - 64: {}", quiet(&ev));
-        let removed = ev.iter().any(|e| matches!(&e.pkt, Cb::RemoveEntities { ids } if ids.contains(&pig)));
+        assert_eq!(
+            n,
+            0,
+            "pig at y = {y} is not below minY - 64: {}",
+            quiet(&ev)
+        );
+        let removed = ev
+            .iter()
+            .any(|e| matches!(&e.pkt, Cb::RemoveEntities { ids } if ids.contains(&pig)));
         assert!(!removed, "pig must stay: {}", quiet(&ev));
-        assert_eq!(health, Some(MetaValue::Float(10.0)), "pig health untouched: {}", quiet(&ev));
+        assert_eq!(
+            health,
+            Some(MetaValue::Float(10.0)),
+            "pig health untouched: {}",
+            quiet(&ev)
+        );
     }
     a.assert_healthy();
 }
@@ -224,20 +300,36 @@ const BOLT_BLOCK: [i32; 3] = [10, 64, 0];
 async fn lightning_fire(b: &Backend, diff: Diff) {
     let (a, _d) = duelists(b, &[], &[]).await;
     set_difficulty(b, &a, diff).await;
-    assert!(!is_fire(&a, BOLT_BLOCK), "PRECONDITION: no fire before the bolt");
+    assert!(
+        !is_fire(&a, BOLT_BLOCK),
+        "PRECONDITION: no fire before the bolt"
+    );
     summon_cmd(b, &a, &a, "lightning_bolt", BOLT, None).await;
     if diff == Diff::Normal {
-        assert!(is_fire(&a, BOLT_BLOCK), "NORMAL: fire at the strike block on the bolt's first tick: {:?}", block_name(&a, BOLT_BLOCK));
+        assert!(
+            is_fire(&a, BOLT_BLOCK),
+            "NORMAL: fire at the strike block on the bolt's first tick: {:?}",
+            block_name(&a, BOLT_BLOCK)
+        );
     } else {
         b.tick_bulk(1).await;
-        assert!(!is_fire(&a, BOLT_BLOCK), "EASY: no fire during the first two bolt ticks: {:?}", block_name(&a, BOLT_BLOCK));
-        b.until(&a, 12, "EASY: re-flash sets the strike block on fire", |st| {
-            st.block(BOLT_BLOCK).is_some_and(|s| {
-                let d = vanilla::describe_state(s);
-                let d = d.trim_start_matches("minecraft:");
-                d == "fire" || d.starts_with("fire[")
-            })
-        })
+        assert!(
+            !is_fire(&a, BOLT_BLOCK),
+            "EASY: no fire during the first two bolt ticks: {:?}",
+            block_name(&a, BOLT_BLOCK)
+        );
+        b.until(
+            &a,
+            12,
+            "EASY: re-flash sets the strike block on fire",
+            |st| {
+                st.block(BOLT_BLOCK).is_some_and(|s| {
+                    let d = vanilla::describe_state(s);
+                    let d = d.trim_start_matches("minecraft:");
+                    d == "fire" || d.starts_with("fire[")
+                })
+            },
+        )
         .await;
     }
     a.assert_healthy();
@@ -266,9 +358,22 @@ async fn helmet_row(b: &Backend, ty: &str) {
     damage(b, &a, DEFENDER, 8.0, ty, None).await;
     b.tick_bulk(2).await;
     let dev = d.events_since(dm);
-    assert_eq!(count_hits(&d, &dev, d.entity(), ty), 1, "one {ty} hit: {}", quiet(&dev));
-    assert_health(&d, 20.0f32 - after_armor(6.0, 2.0, 0.0), &format!("{ty} on an iron helmet"));
-    assert_eq!(wear(b, &d, &[HEAD]).await, vec![Some(3)], "{ty}: helmet worn by hurtHelmet(8) and hurtArmor(6)");
+    assert_eq!(
+        count_hits(&d, &dev, d.entity(), ty),
+        1,
+        "one {ty} hit: {}",
+        quiet(&dev)
+    );
+    assert_health(
+        &d,
+        20.0f32 - after_armor(6.0, 2.0, 0.0),
+        &format!("{ty} on an iron helmet"),
+    );
+    assert_eq!(
+        wear(b, &d, &[HEAD]).await,
+        vec![Some(3)],
+        "{ty}: helmet worn by hurtHelmet(8) and hurtArmor(6)"
+    );
     a.assert_healthy();
     d.assert_healthy();
 }
@@ -283,7 +388,10 @@ async fn helmet_falling_stalactite(b: &Backend) {
 
 /// `Owner:[I;...]` of a UUID (`UUIDUtil.uuidToIntArray`: four big-endian ints).
 fn uuid_ints(u: [u8; 16]) -> String {
-    let w: Vec<String> = u.chunks(4).map(|c| i32::from_be_bytes([c[0], c[1], c[2], c[3]]).to_string()).collect();
+    let w: Vec<String> = u
+        .chunks(4)
+        .map(|c| i32::from_be_bytes([c[0], c[1], c[2], c[3]]).to_string())
+        .collect();
     format!("[I;{}]", w.join(","))
 }
 
@@ -304,26 +412,59 @@ async fn shoulder(b: &Backend, gap: u64) {
     let m0 = a.mark();
     let parrot = summon_configured(b, &a, "parrot", B_POS, &nbt).await;
     b.tick_bulk(101).await;
-    let landed = |a: &Client| a.events_since(m0).iter().any(|e| matches!(&e.pkt, Cb::RemoveEntities { ids } if ids.contains(&parrot)));
+    let landed = |a: &Client| {
+        a.events_since(m0)
+            .iter()
+            .any(|e| matches!(&e.pkt, Cb::RemoveEntities { ids } if ids.contains(&parrot)))
+    };
     if !landed(&a) {
-        op_command(b, &a, &format!("tp @e[type=minecraft:parrot,limit=1] {DEFENDER}"), "Teleported ", "commands.teleport.success").await;
+        op_command(
+            b,
+            &a,
+            &format!("tp @e[type=minecraft:parrot,limit=1] {DEFENDER}"),
+            "Teleported ",
+            "commands.teleport.success",
+        )
+        .await;
     }
-    b.until(&a, 20, "PRECONDITION: parrot landed on the defender's shoulder", move |st| {
-        st.events[m0..].iter().any(|e| matches!(&e.pkt, Cb::RemoveEntities { ids } if ids.contains(&parrot)))
-    })
+    b.until(
+        &a,
+        20,
+        "PRECONDITION: parrot landed on the defender's shoulder",
+        move |st| {
+            st.events[m0..]
+                .iter()
+                .any(|e| matches!(&e.pkt, Cb::RemoveEntities { ids } if ids.contains(&parrot)))
+        },
+    )
     .await;
     b.tick_bulk(gap).await;
     let (am, dm) = (a.mark(), d.mark());
     damage(b, &a, DEFENDER, 1.0, "generic", None).await;
     b.tick_bulk(if gap > 20 { 2 } else { 5 }).await;
     let (aev, dev) = (a.events_since(am), d.events_since(dm));
-    assert_eq!(count_hits(&d, &dev, d.entity(), "generic"), 1, "one generic hit: {}", quiet(&dev));
+    assert_eq!(
+        count_hits(&d, &dev, d.entity(), "generic"),
+        1,
+        "one generic hit: {}",
+        quiet(&dev)
+    );
     assert_health(&d, 19.0, "1.0 generic");
-    let respawned = aev.iter().any(|e| matches!(&e.pkt, Cb::AddEntity { kind, .. } if *kind == vanilla::entity_type("parrot")));
+    let respawned = aev.iter().any(
+        |e| matches!(&e.pkt, Cb::AddEntity { kind, .. } if *kind == vanilla::entity_type("parrot")),
+    );
     if gap > 20 {
-        assert!(respawned, "damage {gap} ticks after landing drops the parrot: {}", quiet(&aev));
+        assert!(
+            respawned,
+            "damage {gap} ticks after landing drops the parrot: {}",
+            quiet(&aev)
+        );
     } else {
-        assert!(!respawned, "damage within 20 ticks of landing keeps the parrot: {}", quiet(&aev));
+        assert!(
+            !respawned,
+            "damage within 20 ticks of landing keeps the parrot: {}",
+            quiet(&aev)
+        );
     }
     a.assert_healthy();
     d.assert_healthy();
@@ -361,15 +502,34 @@ async fn changing_dimension(b: &Backend, pearl: bool) {
         "execute in minecraft:the_nether run fill -2 63 -2 2 63 2 minecraft:obsidian",
         "execute in minecraft:the_nether run fill -2 64 -2 2 67 2 minecraft:air",
     ] {
-        let fb = if cmd.contains("forceload") { "force loaded" } else { "illed" };
+        let fb = if cmd.contains("forceload") {
+            "force loaded"
+        } else {
+            "illed"
+        };
         op_command(b, &a, cmd, fb, "commands.").await;
     }
     d.st().auto.teleport = false;
     let m = d.mark();
-    op_command(b, &a, &format!("execute in minecraft:the_nether run tp {DEFENDER} 0.5 64 0.5"), "Teleported ", "commands.teleport.success").await;
-    b.until(&d, 20, "PRECONDITION: Respawn into the Nether and a pending teleport", move |st| {
-        st.events[m..].iter().any(|e| e.id == vanilla::play_cb::RESPAWN) && st.pending_teleport.is_some()
-    })
+    op_command(
+        b,
+        &a,
+        &format!("execute in minecraft:the_nether run tp {DEFENDER} 0.5 64 0.5"),
+        "Teleported ",
+        "commands.teleport.success",
+    )
+    .await;
+    b.until(
+        &d,
+        20,
+        "PRECONDITION: Respawn into the Nether and a pending teleport",
+        move |st| {
+            st.events[m..]
+                .iter()
+                .any(|e| e.id == vanilla::play_cb::RESPAWN)
+                && st.pending_teleport.is_some()
+        },
+    )
     .await;
     // The player's TrackedEntity in the new level (the target of
     // `sendToTrackingPlayersAndSelf`, hence of the DamageEvent) exists only
@@ -379,24 +539,44 @@ async fn changing_dimension(b: &Backend, pearl: bool) {
     // (the server re-sends the pending teleport every 20 ticks; the flag
     // stays set) before any damage.
     b.tick_bulk(40).await;
-    assert!(d.st().pending_teleport.is_some(), "PRECONDITION: teleport still unacknowledged");
+    assert!(
+        d.st().pending_teleport.is_some(),
+        "PRECONDITION: teleport still unacknowledged"
+    );
     let dm = d.mark();
     if pearl {
         damage(b, &a, DEFENDER, 2.0, "ender_pearl", None).await;
         b.tick_bulk(2).await;
         let dev = d.events_since(dm);
-        assert_eq!(super::edge_defense_support::health_values(&dev), vec![18.0], "ender pearl damage during the dimension change: {}", quiet(&dev));
+        assert_eq!(
+            super::edge_defense_support::health_values(&dev),
+            vec![18.0],
+            "ender pearl damage during the dimension change: {}",
+            quiet(&dev)
+        );
     } else {
         damage_rejected(b, &a, DEFENDER, 2.0, "generic").await;
         b.tick_bulk(3).await;
         let dev = d.events_since(dm);
-        assert!(super::edge_defense_support::health_values(&dev).is_empty(), "no health change while changing dimension: {}", quiet(&dev));
+        assert!(
+            super::edge_defense_support::health_values(&dev).is_empty(),
+            "no health change while changing dimension: {}",
+            quiet(&dev)
+        );
         assert_health(&d, 20.0, "generic while changing dimension");
         let (id, pos, rot) = {
             let st = d.st();
-            (st.pending_teleport.expect("pending teleport"), st.position.expect("position"), st.rotation)
+            (
+                st.pending_teleport.expect("pending teleport"),
+                st.position.expect("position"),
+                st.rotation,
+            )
         };
-        d.send_all(vec![out::accept_teleport(id, pos, rot.0, rot.1), out::move_pos(pos, true), out::client_tick_end()]);
+        d.send_all(vec![
+            out::accept_teleport(id, pos, rot.0, rot.1),
+            out::move_pos(pos, true),
+            out::client_tick_end(),
+        ]);
         d.st().pending_teleport = None;
         b.quiet().await;
         b.tick_bulk(5).await;
@@ -404,7 +584,12 @@ async fn changing_dimension(b: &Backend, pearl: bool) {
         damage(b, &a, DEFENDER, 2.0, "generic", None).await;
         b.tick_bulk(2).await;
         let dev2 = d.events_since(dm2);
-        assert_eq!(super::edge_defense_support::health_values(&dev2), vec![18.0], "generic damage after the teleport is accepted: {}", quiet(&dev2));
+        assert_eq!(
+            super::edge_defense_support::health_values(&dev2),
+            vec![18.0],
+            "generic damage after the teleport is accepted: {}",
+            quiet(&dev2)
+        );
     }
     a.assert_healthy();
     super::edge_death2_support::assert_healthy_except_dimension_chunks(&d);
@@ -445,5 +630,8 @@ fn edge_audit_events_anchor_values() {
     assert!((f32::MAX * 5.0f32 / 25.0f32).is_infinite());
     // f32::MAX prints as an integer literal that Float.parseFloat maps back to MAX.
     assert_eq!(format!("{}", f32::MAX).parse::<f32>().unwrap(), f32::MAX);
-    assert_eq!(uuid_ints([0, 0, 0, 1, 255, 255, 255, 255, 0, 0, 0, 0, 128, 0, 0, 0]), "[I;1,-1,0,-2147483648]");
+    assert_eq!(
+        uuid_ints([0, 0, 0, 1, 255, 255, 255, 255, 0, 0, 0, 0, 128, 0, 0, 0]),
+        "[I;1,-1,0,-2147483648]"
+    );
 }

@@ -3,8 +3,10 @@
 //! player.
 //! Awaiting independent validation.
 
+use super::edge_proj_support::{
+    SPREAD, TARGET, arrow_speed_bounds, bow_speed, crossing_tick, exact_off, exact_on,
+};
 use super::edge_proj2_support::*;
-use super::edge_proj_support::{SPREAD, TARGET, arrow_speed_bounds, bow_speed, crossing_tick, exact_off, exact_on};
 use super::formulas::lp_vec3_roundtrip;
 use super::pvp_layers::{equip_enchantment, prepare};
 use super::pvp_support::{added, living_flags, op_command, send_exact, ticks_exact};
@@ -43,16 +45,28 @@ use crate::vanilla_likeness::harness::backend::Backend;
 ///   without the travel step, missing velocity sync for projectile hits.
 /// LIMITS: the arrow's damage (crit roll) is not asserted.
 async fn punch(b: &Backend, level: i32) {
-    let (a, d) = prepare(b, YAW_NEG_X, &[(HOTBAR0, "bow", 1), (OFFHAND, "arrow", 1)], &[]).await;
+    let (a, d) = prepare(
+        b,
+        YAW_NEG_X,
+        &[(HOTBAR0, "bow", 1), (OFFHAND, "arrow", 1)],
+        &[],
+    )
+    .await;
     if level > 0 {
         equip_enchantment(b, &a, "punch", level).await;
     }
-    a.send_all(vec![out::use_item(0, 1, YAW_POS_X, 0.0), out::client_tick_end()]);
+    a.send_all(vec![
+        out::use_item(0, 1, YAW_POS_X, 0.0),
+        out::client_tick_end(),
+    ]);
     b.quiet().await;
     b.tick_bulk(25).await;
     let am = a.mark();
     let dm = d.mark();
-    a.send_all(vec![out::player_action(out::RELEASE_USE_ITEM, [0; 3], 0, 2), out::client_tick_end()]);
+    a.send_all(vec![
+        out::player_action(out::RELEASE_USE_ITEM, [0; 3], 0, 2),
+        out::client_tick_end(),
+    ]);
     b.quiet().await;
     for _ in 0..4 {
         b.tick(1).await;
@@ -61,16 +75,29 @@ async fn punch(b: &Backend, level: i32) {
     let de = d.events_since(dm);
     assert_eq!(added(&ae, "arrow").len(), 1, "one arrow:\n{}", quiet(&ae));
     assert!(health(&d) < 20.0, "PRECONDITION the arrow hit");
-    let first = motions(&de, d.entity()).first().copied().unwrap_or_else(|| panic!("no SetEntityMotion for the hit player:\n{}", quiet(&de)));
+    let first = motions(&de, d.entity())
+        .first()
+        .copied()
+        .unwrap_or_else(|| panic!("no SetEntityMotion for the hit player:\n{}", quiet(&de)));
     let (len, vy) = punch_motion(level);
     let q = 2.0 / 32766.0;
     let want_y = lp_vec3_roundtrip([len, vy, 0.0])[1];
-    assert!((first[1] - want_y).abs() <= q, "vertical motion {first:?}, vanilla {vy} (wire {want_y})");
+    assert!(
+        (first[1] - want_y).abs() <= q,
+        "vertical motion {first:?}, vanilla {vy} (wire {want_y})"
+    );
     let got = (first[0] * first[0] + first[2] * first[2]).sqrt();
-    assert!(first[0] > 0.0 && (got - len).abs() <= 2.0 * q, "horizontal motion {first:?} (length {got}), vanilla length {len}");
+    assert!(
+        first[0] > 0.0 && (got - len).abs() <= 2.0 * q,
+        "horizontal motion {first:?} (length {got}), vanilla length {len}"
+    );
     // |u.z| <= a / (1 - a) for an arrow aimed along +x.
     let ratio = SPREAD / (1.0 - SPREAD);
-    assert!(first[2].abs() <= len * ratio + q, "sideways motion {first:?} beyond the spread bound {}", len * ratio);
+    assert!(
+        first[2].abs() <= len * ratio + q,
+        "sideways motion {first:?} beyond the spread bound {}",
+        len * ratio
+    );
     a.assert_healthy();
     d.assert_healthy();
 }
@@ -99,18 +126,37 @@ async fn punch(b: &Backend, level: i32) {
 /// DETECTS: Punch (or the default projectile knockback) applied to a
 ///   blocked arrow, a shielded player pushed back by a projectile.
 async fn punch_blocked(b: &Backend) {
-    let (a, d) = prepare(b, YAW_NEG_X, &[(HOTBAR0, "bow", 1), (OFFHAND, "arrow", 1)], &[(OFFHAND, "shield", 1)]).await;
+    let (a, d) = prepare(
+        b,
+        YAW_NEG_X,
+        &[(HOTBAR0, "bow", 1), (OFFHAND, "arrow", 1)],
+        &[(OFFHAND, "shield", 1)],
+    )
+    .await;
     equip_enchantment(b, &a, "punch", 2).await;
-    d.send_all(vec![out::use_item(1, 1, YAW_NEG_X, 0.0), out::client_tick_end()]);
+    d.send_all(vec![
+        out::use_item(1, 1, YAW_NEG_X, 0.0),
+        out::client_tick_end(),
+    ]);
     b.quiet().await;
     b.tick_bulk(10).await;
-    assert_eq!(living_flags(&a, d.entity()) & 3, 3, "PRECONDITION offhand shield raised");
-    a.send_all(vec![out::use_item(0, 1, YAW_POS_X, 0.0), out::client_tick_end()]);
+    assert_eq!(
+        living_flags(&a, d.entity()) & 3,
+        3,
+        "PRECONDITION offhand shield raised"
+    );
+    a.send_all(vec![
+        out::use_item(0, 1, YAW_POS_X, 0.0),
+        out::client_tick_end(),
+    ]);
     b.quiet().await;
     b.tick_bulk(25).await;
     let am = a.mark();
     let dm = d.mark();
-    a.send_all(vec![out::player_action(out::RELEASE_USE_ITEM, [0; 3], 0, 2), out::client_tick_end()]);
+    a.send_all(vec![
+        out::player_action(out::RELEASE_USE_ITEM, [0; 3], 0, 2),
+        out::client_tick_end(),
+    ]);
     b.quiet().await;
     for _ in 0..4 {
         b.tick(1).await;
@@ -118,20 +164,39 @@ async fn punch_blocked(b: &Backend) {
     let ae = a.events_since(am);
     let de = d.events_since(dm);
     assert_eq!(added(&ae, "arrow").len(), 1, "one arrow:\n{}", quiet(&ae));
-    assert!(has_sound(&de, "item.shield.block"), "PRECONDITION the shield blocked the arrow:\n{}", quiet(&de));
+    assert!(
+        has_sound(&de, "item.shield.block"),
+        "PRECONDITION the shield blocked the arrow:\n{}",
+        quiet(&de)
+    );
     assert_health(&d, 20.0, "a front shield blocks the whole arrow");
-    assert!(damage_events(&de, d.entity()).is_empty(), "no DamageEvent for a blocked arrow:\n{}", quiet(&de));
-    assert!(motions(&de, d.entity()).is_empty(), "a fully blocked Punch II arrow pushes nobody:\n{}", quiet(&de));
+    assert!(
+        damage_events(&de, d.entity()).is_empty(),
+        "no DamageEvent for a blocked arrow:\n{}",
+        quiet(&de)
+    );
+    assert!(
+        motions(&de, d.entity()).is_empty(),
+        "a fully blocked Punch II arrow pushes nobody:\n{}",
+        quiet(&de)
+    );
     // `ceil(pow * 2)` over the ported speed bounds at the x 2.2 face (the
     // spread decides between 6 and 7), plus the crit roll
     // `nextInt(damage / 2 + 2)`.
     let speed = bow_speed(25);
     let (lo, hi) = arrow_speed_bounds(speed, crossing_tick(speed, B_POS[0] - 0.3));
-    let (min, max) = (((lo as f32) as f64 * 2.0).ceil() as i32, ((hi as f32) as f64 * 2.0).ceil() as i32);
+    let (min, max) = (
+        ((lo as f32) as f64 * 2.0).ceil() as i32,
+        ((hi as f32) as f64 * 2.0).ceil() as i32,
+    );
     let (min, max) = (min, max + max / 2 + 1);
     b.refresh_inventory(&d).await;
-    let wear = slot_damage(&d, OFFHAND).unwrap_or_else(|| panic!("shield still in the offhand: {}", slot_show(&d, OFFHAND)));
-    assert!((1 + min..=1 + max).contains(&wear), "shield wear 1 + crit damage in {min}..={max}, got {wear}");
+    let wear = slot_damage(&d, OFFHAND)
+        .unwrap_or_else(|| panic!("shield still in the offhand: {}", slot_show(&d, OFFHAND)));
+    assert!(
+        (1 + min..=1 + max).contains(&wear),
+        "shield wear 1 + crit damage in {min}..={max}, got {wear}"
+    );
     a.assert_healthy();
     d.assert_healthy();
 }
@@ -170,41 +235,102 @@ const AIR_POS: [f64; 3] = [2.5, 65.0, 0.5];
 ///   friction for an airborne victim, Punch lifting by more than 0.1,
 ///   server-side fall state ignored.
 async fn punch_airborne(b: &Backend, level: i32) {
-    let (a, d) = prepare(b, YAW_NEG_X, &[(HOTBAR0, "bow", 1), (OFFHAND, "arrow", 1)], &[]).await;
+    let (a, d) = prepare(
+        b,
+        YAW_NEG_X,
+        &[(HOTBAR0, "bow", 1), (OFFHAND, "arrow", 1)],
+        &[],
+    )
+    .await;
     if level > 0 {
         equip_enchantment(b, &a, "punch", level).await;
     }
     exact_on(b).await;
-    send_exact(b, &a, vec![out::use_item(0, 1, YAW_POS_X, 0.0), out::client_tick_end()]).await;
+    send_exact(
+        b,
+        &a,
+        vec![out::use_item(0, 1, YAW_POS_X, 0.0), out::client_tick_end()],
+    )
+    .await;
     ticks_exact(b, 22).await;
     let teleports = d.st().teleports;
-    let cmd = format!("tp {TARGET} {} {} {} {} 0", AIR_POS[0], AIR_POS[1], AIR_POS[2], YAW_NEG_X);
-    op_command(b, &a, &cmd, &format!("Teleported {TARGET} to "), "commands.teleport.success.location.single").await;
+    let cmd = format!(
+        "tp {TARGET} {} {} {} {} 0",
+        AIR_POS[0], AIR_POS[1], AIR_POS[2], YAW_NEG_X
+    );
+    op_command(
+        b,
+        &a,
+        &cmd,
+        &format!("Teleported {TARGET} to "),
+        "commands.teleport.success.location.single",
+    )
+    .await;
     ticks_exact(b, 1).await;
     let am = a.mark();
     let dm = d.mark();
-    send_exact(b, &a, vec![out::player_action(out::RELEASE_USE_ITEM, [0; 3], 0, 2), out::client_tick_end()]).await;
+    send_exact(
+        b,
+        &a,
+        vec![
+            out::player_action(out::RELEASE_USE_ITEM, [0; 3], 0, 2),
+            out::client_tick_end(),
+        ],
+    )
+    .await;
     let ticks = per_tick(b, &d, 4).await;
     exact_off(b).await;
-    assert_eq!(d.st().teleports, teleports + 1, "PRECONDITION the victim accepted one teleport");
-    assert_eq!(d.st().position, Some(AIR_POS), "PRECONDITION the victim was lifted to {AIR_POS:?}");
+    assert_eq!(
+        d.st().teleports,
+        teleports + 1,
+        "PRECONDITION the victim accepted one teleport"
+    );
+    assert_eq!(
+        d.st().position,
+        Some(AIR_POS),
+        "PRECONDITION the victim was lifted to {AIR_POS:?}"
+    );
     let ae = a.events_since(am);
     let de = d.events_since(dm);
     assert_eq!(added(&ae, "arrow").len(), 1, "one arrow:\n{}", quiet(&ae));
-    assert!(health(&d) < 20.0, "PRECONDITION the arrow hit:\n{}", quiet(&de));
-    let hit = ticks.iter().position(|ev| !damage_events(ev, d.entity()).is_empty());
-    let moved = ticks.iter().position(|ev| !motions(ev, d.entity()).is_empty());
-    assert!(hit.is_some() && moved >= hit, "PRECONDITION the hit (tick {hit:?}) precedes the first motion (tick {moved:?})");
-    let first = motions(&de, d.entity()).first().copied().unwrap_or_else(|| panic!("no SetEntityMotion for the hit player:\n{}", quiet(&de)));
+    assert!(
+        health(&d) < 20.0,
+        "PRECONDITION the arrow hit:\n{}",
+        quiet(&de)
+    );
+    let hit = ticks
+        .iter()
+        .position(|ev| !damage_events(ev, d.entity()).is_empty());
+    let moved = ticks
+        .iter()
+        .position(|ev| !motions(ev, d.entity()).is_empty());
+    assert!(
+        hit.is_some() && moved >= hit,
+        "PRECONDITION the hit (tick {hit:?}) precedes the first motion (tick {moved:?})"
+    );
+    let first = motions(&de, d.entity())
+        .first()
+        .copied()
+        .unwrap_or_else(|| panic!("no SetEntityMotion for the hit player:\n{}", quiet(&de)));
     let (len, vy) = punch_motion_airborne(level);
     let scale = len.max(vy.abs()).ceil();
     let q = 2.0 * scale / 32766.0;
     let want_y = lp_vec3_roundtrip([len, vy, 0.0])[1];
-    assert!((first[1] - want_y).abs() <= q, "airborne vertical motion {first:?}, vanilla {vy} (wire {want_y})");
+    assert!(
+        (first[1] - want_y).abs() <= q,
+        "airborne vertical motion {first:?}, vanilla {vy} (wire {want_y})"
+    );
     let got = (first[0] * first[0] + first[2] * first[2]).sqrt();
-    assert!(first[0] > 0.0 && (got - len).abs() <= 2.0 * q, "airborne horizontal motion {first:?} (length {got}), vanilla length {len}");
+    assert!(
+        first[0] > 0.0 && (got - len).abs() <= 2.0 * q,
+        "airborne horizontal motion {first:?} (length {got}), vanilla length {len}"
+    );
     let ratio = SPREAD / (1.0 - SPREAD);
-    assert!(first[2].abs() <= len * ratio + q, "sideways motion {first:?} beyond the spread bound {}", len * ratio);
+    assert!(
+        first[2].abs() <= len * ratio + q,
+        "sideways motion {first:?} beyond the spread bound {}",
+        len * ratio
+    );
     a.assert_healthy();
     d.assert_healthy();
 }

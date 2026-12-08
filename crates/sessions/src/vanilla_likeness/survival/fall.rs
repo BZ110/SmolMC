@@ -82,7 +82,12 @@ fall_height! {
 async fn fall_23_blocks_is_lethal() {
     let (s, a) = setup().await;
     let (n, _fd, ev) = drop_on_spawn(&s, &a, 23.0, 1.0).await;
-    assert_eq!(observed(&ev, n, 5).first().map(|x| (x.0, x.1)), Some((1, 0.0)), "{}", ctx(&ev));
+    assert_eq!(
+        observed(&ev, n, 5).first().map(|x| (x.0, x.1)),
+        Some((1, 0.0)),
+        "{}",
+        ctx(&ev)
+    );
 }
 /// VANILLA: Entity.checkFallDamage subtracts `(double)(float) ya` per packet;
 ///   40-odd packets of 0.1 sum (in float steps) to slightly more than 4.0,
@@ -96,7 +101,12 @@ async fn fall_4_blocks_in_small_packets_accumulates() {
     let (n, fd, ev) = drop_on_spawn(&s, &a, 4.0, 0.1).await;
     let dmg = fall_damage(fd, 1.0, 3.0);
     assert_eq!(dmg, 1, "port sanity (fd {fd})");
-    assert_eq!(observed(&ev, n, 5), vec![(1, 19.0, 20, 5.0)], "{}", ctx(&ev));
+    assert_eq!(
+        observed(&ev, n, 5),
+        vec![(1, 19.0, 20, 5.0)],
+        "{}",
+        ctx(&ev)
+    );
 }
 /// VANILLA: 3.0 blocks in 0.1 packets: f32 sum ≈ 3.00000004 → floor(…+1e-6-3) = 0.
 /// EXPECT: no SetHealth, no DamageEvent.
@@ -126,7 +136,12 @@ async fn upward_movement_resets_fall_distance() {
     let n = s.now();
     s.tick(5).await;
     let ev = a.events_since(m);
-    assert_eq!(observed(&ev, n, 5), vec![(1, 19.0, 20, 5.0)], "{}", ctx(&ev));
+    assert_eq!(
+        observed(&ev, n, 5),
+        vec![(1, 19.0, 20, 5.0)],
+        "{}",
+        ctx(&ev)
+    );
 }
 /// VANILLA: fall damage is applied only when a packet reports onGround=true
 ///   (Entity.checkFallDamage `if (onGround)`); reaching the surface with
@@ -148,8 +163,18 @@ async fn fall_damage_waits_for_on_ground_flag() {
     let n = s.now();
     s.tick(5).await;
     let ev = a.events_since(m);
-    assert_eq!(early, vec![], "no damage before onGround=true:\n{}", ctx(&ev));
-    assert_eq!(observed(&ev, n, 5), vec![(1, 13.0, 20, 5.0)], "{}", ctx(&ev));
+    assert_eq!(
+        early,
+        vec![],
+        "no damage before onGround=true:\n{}",
+        ctx(&ev)
+    );
+    assert_eq!(
+        observed(&ev, n, 5),
+        vec![(1, 13.0, 20, 5.0)],
+        "{}",
+        ctx(&ev)
+    );
 }
 /// VANILLA: LivingEntity.checkFallDamage calls updateFluidInteraction before
 ///   accumulating; landing inside water resets fallDistance
@@ -161,7 +186,8 @@ async fn fall_damage_waits_for_on_ground_flag() {
 #[tokio::test(start_paused = true)]
 async fn landing_in_water_prevents_fall_damage() {
     let (s, a) = setup().await;
-    s.fixture_block([3, 64, 0], "water", &[("level", "0")]).await;
+    s.fixture_block([3, 64, 0], "water", &[("level", "0")])
+        .await;
     s.tick(3).await;
     let m = a.mark();
     let (n, _) = fall(&s, &a, 74.0, [3.5, 64.0, 0.5], 1.0, true).await;
@@ -185,7 +211,12 @@ async fn hay_bale_reduces_fall_damage_to_a_fifth() {
     let ev = a.events_since(m);
     let dmg = fall_damage(fd, 0.2, 3.0);
     assert_eq!(dmg, 2, "port sanity");
-    assert_eq!(observed(&ev, n, 5), vec![(1, 18.0, 20, 5.0)], "{}", ctx(&ev));
+    assert_eq!(
+        observed(&ev, n, 5),
+        vec![(1, 18.0, 20, 5.0)],
+        "{}",
+        ctx(&ev)
+    );
 }
 /// VANILLA: Blocks.BED properties `.fallDistanceReduction(0.5F)`;
 ///   Block.fallOn multiplies fd by (1 - 0.5): 10 blocks → 5 → 2 damage.
@@ -196,14 +227,20 @@ async fn hay_bale_reduces_fall_damage_to_a_fifth() {
 #[tokio::test(start_paused = true)]
 async fn bed_halves_fall_distance() {
     let (s, a) = setup().await;
-    s.fixture_block([3, 64, 0], "white_bed", &[("part", "foot")]).await;
+    s.fixture_block([3, 64, 0], "white_bed", &[("part", "foot")])
+        .await;
     s.tick(2).await;
     let m = a.mark();
     let (n, fd) = fall(&s, &a, 74.5625, [3.5, 64.5625, 0.5], 1.0, true).await;
     s.tick(5).await;
     let ev = a.events_since(m);
     assert_eq!(fall_damage(fd * 0.5, 1.0, 3.0), 2, "port sanity");
-    assert_eq!(observed(&ev, n, 5), vec![(1, 18.0, 20, 5.0)], "{}", ctx(&ev));
+    assert_eq!(
+        observed(&ev, n, 5),
+        vec![(1, 18.0, 20, 5.0)],
+        "{}",
+        ctx(&ev)
+    );
 }
 /// VANILLA: SlimeBlock.fallOn (not sneaking) → causeFallDamage(fd, 0.0F) →
 ///   floor(x × 0) = 0: no damage from any height.
@@ -231,10 +268,20 @@ async fn jump_boost_raises_safe_fall_distance() {
     s.tick(2).await;
     let (n, fd, ev) = drop_on_spawn(&s, &a, 4.0, 1.0).await;
     assert_eq!(fall_damage(fd, 1.0, 4.0), 0);
-    assert_eq!(observed(&ev, n, 5), vec![], "4 blocks with jump boost I:\n{}", ctx(&ev));
+    assert_eq!(
+        observed(&ev, n, 5),
+        vec![],
+        "4 blocks with jump boost I:\n{}",
+        ctx(&ev)
+    );
     let (n, fd, ev) = drop_on_spawn(&s, &a, 5.0, 1.0).await;
     assert_eq!(fall_damage(fd, 1.0, 4.0), 1);
-    assert_eq!(observed(&ev, n, 5), vec![(1, 19.0, 20, 5.0)], "5 blocks with jump boost I:\n{}", ctx(&ev));
+    assert_eq!(
+        observed(&ev, n, 5),
+        vec![(1, 19.0, 20, 5.0)],
+        "5 blocks with jump boost I:\n{}",
+        ctx(&ev)
+    );
 }
 /// VANILLA: LivingEntity.getDamageAfterMagicAbsorb: resistance reduces by
 ///   `(amp + 1) × 5 / 25`; fall is not in bypasses_resistance. 8 blocks →
@@ -247,7 +294,12 @@ async fn resistance_reduces_fall_damage() {
     s.fixture_effect(&a, "resistance", 0, 2000).await;
     s.tick(2).await;
     let (n, _fd, ev) = drop_on_spawn(&s, &a, 8.0, 1.0).await;
-    assert_eq!(observed(&ev, n, 5), vec![(1, 16.0, 20, 5.0)], "{}", ctx(&ev));
+    assert_eq!(
+        observed(&ev, n, 5),
+        vec![(1, 16.0, 20, 5.0)],
+        "{}",
+        ctx(&ev)
+    );
 }
 /// VANILLA: ClientboundDamageEventPacket for fall: source type
 ///   minecraft:fall, no causing/direct entity (written as 0 → -1), no
@@ -259,8 +311,22 @@ async fn fall_damage_event_has_no_cause_or_position() {
     let (s, a) = setup().await;
     let (_n, _fd, ev) = drop_on_spawn(&s, &a, 10.0, 1.0).await;
     let me = a.entity();
-    let fall_idx = a.st().registry_index("minecraft:damage_type", "minecraft:fall");
-    let d: Vec<_> = ev.iter().filter_map(|e| match e.pkt { Cb::DamageEvent { id, source_type, cause, direct, pos } if id == me => Some((Some(source_type), cause, direct, pos)), _ => None }).collect();
+    let fall_idx = a
+        .st()
+        .registry_index("minecraft:damage_type", "minecraft:fall");
+    let d: Vec<_> = ev
+        .iter()
+        .filter_map(|e| match e.pkt {
+            Cb::DamageEvent {
+                id,
+                source_type,
+                cause,
+                direct,
+                pos,
+            } if id == me => Some((Some(source_type), cause, direct, pos)),
+            _ => None,
+        })
+        .collect();
     assert_eq!(d, vec![(fall_idx, -1, -1, None)]);
 }
 /// VANILLA: `fall` is in tags/damage_type/no_knockback.json → hurtServer
@@ -272,8 +338,17 @@ async fn fall_damage_event_has_no_cause_or_position() {
 async fn fall_damage_sends_no_hurt_animation() {
     let (s, a) = setup().await;
     let (_n, _fd, ev) = drop_on_spawn(&s, &a, 10.0, 1.0).await;
-    assert_eq!(damage_events(&a, &ev, a.entity()).len(), 1, "precondition: damaging fall\n{}", ctx(&ev));
-    assert!(ev.of(|p| matches!(p, Cb::HurtAnimation { .. })).is_empty(), "{}", ctx(&ev));
+    assert_eq!(
+        damage_events(&a, &ev, a.entity()).len(),
+        1,
+        "precondition: damaging fall\n{}",
+        ctx(&ev)
+    );
+    assert!(
+        ev.of(|p| matches!(p, Cb::HurtAnimation { .. })).is_empty(),
+        "{}",
+        ctx(&ev)
+    );
 }
 macro_rules! fall_sound {
     ($($(#[$doc:meta])* $name:ident: height = $h:expr, sound = $snd:literal;)*) => {$(
@@ -316,7 +391,10 @@ async fn harmless_fall_plays_no_fall_sound() {
     let (s, a, b) = setup_two().await;
     let mb = b.mark();
     let (_n, _fd, _ev) = drop_on_spawn(&s, &a, 3.5, 1.0).await;
-    let snd: Vec<_> = sounds(&b.events_since(mb)).into_iter().filter(|x| x.1.contains("fall")).collect();
+    let snd: Vec<_> = sounds(&b.events_since(mb))
+        .into_iter()
+        .filter(|x| x.1.contains("fall"))
+        .collect();
     assert!(snd.is_empty(), "{snd:?}");
 }
 /// VANILLA: Player.causeFallDamage returns false when `abilities.mayfly`
@@ -361,8 +439,21 @@ async fn absorption_soaks_fall_and_effect_ends_when_depleted() {
     let (n, _fd, ev) = drop_on_spawn(&s, &a, 7.0, 1.0).await;
     let me = a.entity();
     let abs = vanilla::mob_effect("absorption");
-    assert!(observed(&ev, n, 5).iter().all(|x| x.1 == 20.0), "health must stay 20:\n{}", ctx(&ev));
-    let rem: Vec<u64> = ev.iter().filter_map(|e| match e.pkt { Cb::RemoveMobEffect { id, effect } if id == me && effect == abs => Some(e.tick), _ => None }).collect();
+    assert!(
+        observed(&ev, n, 5).iter().all(|x| x.1 == 20.0),
+        "health must stay 20:\n{}",
+        ctx(&ev)
+    );
+    let rem: Vec<u64> = ev
+        .iter()
+        .filter_map(|e| match e.pkt {
+            Cb::RemoveMobEffect { id, effect } if id == me && effect == abs => Some(e.tick),
+            _ => None,
+        })
+        .collect();
     assert_eq!(rem, vec![n + 1], "{}", ctx(&ev));
-    assert_eq!(meta(&ev, me, META_ABSORPTION).last().map(|x| x.1.clone()), Some(MetaValue::Float(0.0)));
+    assert_eq!(
+        meta(&ev, me, META_ABSORPTION).last().map(|x| x.1.clone()),
+        Some(MetaValue::Float(0.0))
+    );
 }

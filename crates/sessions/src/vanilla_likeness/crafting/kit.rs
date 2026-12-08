@@ -33,7 +33,10 @@ pub struct Win {
 }
 impl Win {
     pub fn inventory() -> Self {
-        Self { id: 0, kind: Kind::Inventory }
+        Self {
+            id: 0,
+            kind: Kind::Inventory,
+        }
     }
     pub fn width(&self) -> usize {
         match self.kind {
@@ -73,7 +76,10 @@ impl Win {
 }
 
 pub fn max_stack(item: &str) -> i32 {
-    MAX_STACK.iter().find(|(n, _)| *n == item).map_or(64, |(_, m)| *m)
+    MAX_STACK
+        .iter()
+        .find(|(n, _)| *n == item)
+        .map_or(64, |(_, m)| *m)
 }
 pub fn remainder(item: &str) -> Option<&'static str> {
     REMAINDERS.iter().find(|(n, _)| *n == item).map(|(_, r)| *r)
@@ -82,7 +88,11 @@ pub fn stack(item: &str, count: i32) -> Stack {
     if count <= 0 || item.is_empty() {
         Stack::empty()
     } else {
-        Stack { count, item: vanilla::item_id(item), ..Default::default() }
+        Stack {
+            count,
+            item: vanilla::item_id(item),
+            ..Default::default()
+        }
     }
 }
 pub fn show(s: &Stack) -> String {
@@ -114,11 +124,30 @@ pub fn container_events(ev: &[Event]) -> String {
             ) || matches!(e.pkt, Cb::Other { .. })
         })
         .map(|e| match &e.pkt {
-            Cb::ContainerContent { window, state, items, carried } => {
-                format!("t{} ContainerContent w{window} s{state} [{}] carried {}", e.tick, show_all(items), carried.show())
+            Cb::ContainerContent {
+                window,
+                state,
+                items,
+                carried,
+            } => {
+                format!(
+                    "t{} ContainerContent w{window} s{state} [{}] carried {}",
+                    e.tick,
+                    show_all(items),
+                    carried.show()
+                )
             }
-            Cb::ContainerSlot { window, state, slot, item } => {
-                format!("t{} ContainerSlot w{window} s{state} #{slot} {}", e.tick, item.show())
+            Cb::ContainerSlot {
+                window,
+                state,
+                slot,
+                item,
+            } => {
+                format!(
+                    "t{} ContainerSlot w{window} s{state} #{slot} {}",
+                    e.tick,
+                    item.show()
+                )
             }
             Cb::Other { id, len } => format!("t{} Other id={id:#04x} len={len}", e.tick),
             p => format!("t{} {p:?}", e.tick).chars().take(200).collect(),
@@ -143,7 +172,11 @@ impl Kit {
     /// Current client view of a window's slots and the cursor.
     pub fn view(&self, w: &Win) -> (Vec<Stack>, Stack) {
         let st = self.c.st();
-        let slots = if w.id == 0 { st.inventory.clone() } else { st.window_items.clone() };
+        let slots = if w.id == 0 {
+            st.inventory.clone()
+        } else {
+            st.window_items.clone()
+        };
         (slots, st.cursor.clone())
     }
     pub fn slot(&self, w: &Win, i: i16) -> Stack {
@@ -154,7 +187,11 @@ impl Kit {
     }
     fn state_of(&self, w: &Win) -> i32 {
         let st = self.c.st();
-        if w.id == 0 { st.inventory_state } else { st.window_state }
+        if w.id == 0 {
+            st.inventory_state
+        } else {
+            st.window_state
+        }
     }
     pub fn events(&self, mark: usize) -> String {
         container_events(&self.c.events_since(mark))
@@ -170,19 +207,31 @@ impl Kit {
         self.open_at(TABLE, 1).await;
         let w = self.c.st().window;
         let (id, _) = w.unwrap_or_else(|| panic!("no OpenScreen after using the crafting table"));
-        Win { id, kind: Kind::Table }
+        Win {
+            id,
+            kind: Kind::Table,
+        }
     }
     /// Uses the block at `pos` (top face) and waits for a window with its
     /// contents. Returns the ticks waited.
     pub async fn open_at(&self, pos: [i32; 3], seq: i32) -> u64 {
         let m = self.c.mark();
-        self.c.send(out::use_item_on(0, pos, 1, [0.5, 1.0, 0.5], false, seq));
-        self
-            .s
-            .until(&self.c, 40, "OpenScreen + ContainerSetContent after using the block", move |s| {
-                s.events[m..].iter().any(|e| matches!(e.pkt, Cb::OpenScreen { .. }))
-                    && s.events[m..].iter().any(|e| matches!(e.pkt, Cb::ContainerContent { window, .. } if window != 0))
-            })
+        self.c
+            .send(out::use_item_on(0, pos, 1, [0.5, 1.0, 0.5], false, seq));
+        self.s
+            .until(
+                &self.c,
+                40,
+                "OpenScreen + ContainerSetContent after using the block",
+                move |s| {
+                    s.events[m..]
+                        .iter()
+                        .any(|e| matches!(e.pkt, Cb::OpenScreen { .. }))
+                        && s.events[m..].iter().any(
+                            |e| matches!(e.pkt, Cb::ContainerContent { window, .. } if window != 0),
+                        )
+                },
+            )
             .await
     }
     /// Places a furnace-type block by using `item` from hotbar slot 0 on the
@@ -192,12 +241,21 @@ impl Kit {
     pub async fn place_block_item(&self, item: &str, at: [i32; 3]) -> i32 {
         self.give(&[(36, item, 1)]).await;
         self.c.send(out::set_carried_item(0));
-        self.c.send(out::use_item_on(0, [at[0], at[1] - 1, at[2]], 1, [0.5, 1.0, 0.5], false, 7));
+        self.c.send(out::use_item_on(
+            0,
+            [at[0], at[1] - 1, at[2]],
+            1,
+            [0.5, 1.0, 0.5],
+            false,
+            7,
+        ));
         let what = format!("{item} placed at {at:?}");
         let name = item.to_string();
         self.s
             .until(&self.c, 200, &what, move |s| {
-                s.block(at).is_some_and(|st| vanilla::describe_state(st).split('[').next() == Some(name.as_str()))
+                s.block(at).is_some_and(|st| {
+                    vanilla::describe_state(st).split('[').next() == Some(name.as_str())
+                })
             })
             .await;
         self.c.st().block(at).unwrap()
@@ -206,7 +264,10 @@ impl Kit {
     pub async fn open_furnace(&self) -> Win {
         self.open_at(FURNACE, 8).await;
         let (id, _) = self.c.st().window.expect("furnace window");
-        Win { id, kind: Kind::Furnace }
+        Win {
+            id,
+            kind: Kind::Furnace,
+        }
     }
 
     /// Sends a ServerboundContainerClick for `w` with the client's current
@@ -222,7 +283,12 @@ impl Kit {
         let (mut slots, mut cursor) = self.view(w);
         let mut changed: Vec<(i16, Option<out::Predicted>)> = Vec::new();
         let mut carried = pred(&cursor);
-        if predict && input == out::PICKUP && slot >= 0 && !w.is_result(slot) && (slot as usize) < slots.len() {
+        if predict
+            && input == out::PICKUP
+            && slot >= 0
+            && !w.is_result(slot)
+            && (slot as usize) < slots.len()
+        {
             let before = slots[slot as usize].clone();
             predict_pickup(&mut slots[slot as usize], &mut cursor, button);
             if slots[slot as usize] != before {
@@ -237,7 +303,9 @@ impl Kit {
             }
             st.cursor = cursor.clone();
         }
-        self.c.send(out::container_click(w.id, state, slot, button, input, &changed, carried));
+        self.c.send(out::container_click(
+            w.id, state, slot, button, input, &changed, carried,
+        ));
         self.s.tick(1).await;
     }
     /// Moves exactly one item: PICKUP-left the source (whole stack), PICKUP-
@@ -266,12 +334,25 @@ impl Kit {
         let state = self.state_of(w);
         let m = self.c.mark();
         let cursor = pred(&self.cursor());
-        self.c.send(out::container_click(w.id, state.wrapping_add(7) & 0x7fff, -1, 0, out::PICKUP, &[], cursor));
+        self.c.send(out::container_click(
+            w.id,
+            state.wrapping_add(7) & 0x7fff,
+            -1,
+            0,
+            out::PICKUP,
+            &[],
+            cursor,
+        ));
         self.s.settle().await;
         self.s.tick(1).await;
         let ev = self.c.events_since(m);
         ev.iter().rev().find_map(|e| match &e.pkt {
-            Cb::ContainerContent { window, items, carried, .. } if *window == w.id => Some((items.clone(), carried.clone())),
+            Cb::ContainerContent {
+                window,
+                items,
+                carried,
+                ..
+            } if *window == w.id => Some((items.clone(), carried.clone())),
             _ => None,
         })
     }
@@ -282,7 +363,10 @@ impl Kit {
 }
 
 fn pred(s: &Stack) -> Option<out::Predicted> {
-    (!s.is_empty()).then(|| out::Predicted { item: s.item, count: s.count })
+    (!s.is_empty()).then(|| out::Predicted {
+        item: s.item,
+        count: s.count,
+    })
 }
 
 /// Client-side `AbstractContainerMenu.doClick` PICKUP for an ordinary slot
@@ -294,15 +378,25 @@ pub fn predict_pickup(slot: &mut Stack, cursor: &mut Stack, button: i8) {
             let n = if primary { cursor.count } else { 1 };
             let max = max_stack(cursor.name());
             let put = n.min(max);
-            *slot = Stack { count: put, ..cursor.clone() };
+            *slot = Stack {
+                count: put,
+                ..cursor.clone()
+            };
             cursor.count -= put;
             if cursor.count <= 0 {
                 *cursor = Stack::empty();
             }
         }
     } else if cursor.is_empty() {
-        let n = if primary { slot.count } else { (slot.count + 1) / 2 };
-        *cursor = Stack { count: n, ..slot.clone() };
+        let n = if primary {
+            slot.count
+        } else {
+            (slot.count + 1) / 2
+        };
+        *cursor = Stack {
+            count: n,
+            ..slot.clone()
+        };
         slot.count -= n;
         if slot.count <= 0 {
             *slot = Stack::empty();
@@ -325,9 +419,15 @@ pub fn predict_pickup(slot: &mut Stack, cursor: &mut Stack, button: i8) {
 pub fn assert_stack(what: &str, got: &Stack, item: &str, count: i32, ctx: &str) {
     let want = stack(item, count);
     assert!(
-        got.count == want.count && (want.is_empty() || (got.item == want.item && got.components.is_empty() && got.removed.is_empty())),
+        got.count == want.count
+            && (want.is_empty()
+                || (got.item == want.item && got.components.is_empty() && got.removed.is_empty())),
         "{what}: vanilla expects {}, got {}\n{ctx}",
-        if want.is_empty() { "empty".to_string() } else { want.show() },
+        if want.is_empty() {
+            "empty".to_string()
+        } else {
+            want.show()
+        },
         got.show()
     );
 }

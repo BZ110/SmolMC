@@ -17,7 +17,9 @@ async fn attacking_self_entity_id_disconnects_with_invalid_entity() {
     s.tick(3).await;
     let ev = a.events_since(mark);
     let dc = ev.iter().any(|e| match &e.pkt {
-        Cb::Disconnect { reason } => reason.plain().contains("multiplayer.disconnect.invalid_entity_attacked"),
+        Cb::Disconnect { reason } => reason
+            .plain()
+            .contains("multiplayer.disconnect.invalid_entity_attacked"),
         _ => false,
     });
     assert!(
@@ -46,19 +48,39 @@ async fn container_click_and_block_break_while_dead_are_ignored() {
     let mut y = 64.0_f64;
     while y < 90.0 {
         y = (y + 4.0).min(90.0);
-        a.send_all(vec![out::move_pos([0.5, y, 0.5], false), out::client_tick_end()]);
+        a.send_all(vec![
+            out::move_pos([0.5, y, 0.5], false),
+            out::client_tick_end(),
+        ]);
         s.tick(1).await;
     }
     while y > 64.0 {
         y = (y - 2.0).max(64.0);
-        a.send_all(vec![out::move_pos([0.5, y, 0.5], y <= 64.0), out::client_tick_end()]);
+        a.send_all(vec![
+            out::move_pos([0.5, y, 0.5], y <= 64.0),
+            out::client_tick_end(),
+        ]);
         s.tick(1).await;
     }
-    s.until(&a, 10, "dead", |st| st.health.is_some_and(|h| h.0 <= 0.0)).await;
+    s.until(&a, 10, "dead", |st| st.health.is_some_and(|h| h.0 <= 0.0))
+        .await;
 
     let inv_state = a.st().inventory_state;
-    a.send(out::container_click(0, inv_state, 36, 0, out::PICKUP, &[], None));
-    a.send(out::player_action(out::START_DESTROY_BLOCK, [2, 64, 0], 4, 1));
+    a.send(out::container_click(
+        0,
+        inv_state,
+        36,
+        0,
+        out::PICKUP,
+        &[],
+        None,
+    ));
+    a.send(out::player_action(
+        out::START_DESTROY_BLOCK,
+        [2, 64, 0],
+        4,
+        1,
+    ));
     s.settle().await;
     s.tick(3).await;
 
@@ -67,7 +89,10 @@ async fn container_click_and_block_break_while_dead_are_ignored() {
         Some(vanilla::default_state("torch")),
         "dead player must not break torch"
     );
-    assert!(a.st().cursor.is_empty(), "dead player click must not pick up item onto cursor");
+    assert!(
+        a.st().cursor.is_empty(),
+        "dead player click must not pick up item onto cursor"
+    );
     a.assert_healthy();
 }
 
@@ -80,13 +105,19 @@ async fn container_click_and_block_break_while_dead_are_ignored() {
 async fn swap_offhand_cancels_active_item_use() {
     let s = Server::start(Spec::survival()).await;
     let a = s.join("Swapper").await;
-    s.fixture_inventory(&a, &[(36, "bow", 1), (9, "arrow", 2)]).await;
+    s.fixture_inventory(&a, &[(36, "bow", 1), (9, "arrow", 2)])
+        .await;
     let mark = a.mark();
 
     a.send(out::use_item(0, 1, 0.0, 0.0));
     s.settle().await;
     s.tick(10).await;
-    a.send(out::player_action(out::SWAP_ITEM_WITH_OFFHAND, [0; 3], 0, 2));
+    a.send(out::player_action(
+        out::SWAP_ITEM_WITH_OFFHAND,
+        [0; 3],
+        0,
+        2,
+    ));
     s.settle().await;
     s.tick(12).await;
     a.send(out::player_action(out::RELEASE_USE_ITEM, [0; 3], 0, 3));
@@ -96,13 +127,21 @@ async fn swap_offhand_cancels_active_item_use() {
     let ev = a.events_since(mark);
     let arrow_kind = vanilla::entity_type("arrow");
     assert!(
-        !ev.iter().any(|e| matches!(e.pkt, Cb::AddEntity { kind, .. } if kind == arrow_kind)),
+        !ev.iter()
+            .any(|e| matches!(e.pkt, Cb::AddEntity { kind, .. } if kind == arrow_kind)),
         "swapping bow to offhand must cancel draw and never fire an arrow:\n{}",
         fmt_events(&ev)
     );
     let st = a.st();
-    assert!(st.inventory[36].is_empty(), "mainhand must be empty after swap");
-    assert_eq!(st.inventory[45].name(), "bow", "offhand must hold bow after swap");
+    assert!(
+        st.inventory[36].is_empty(),
+        "mainhand must be empty after swap"
+    );
+    assert_eq!(
+        st.inventory[45].name(),
+        "bow",
+        "offhand must hold bow after swap"
+    );
     assert_eq!(st.inventory[9].count, 2, "arrows must be untouched");
     drop(st);
     a.assert_healthy();
@@ -161,7 +200,9 @@ async fn mining_abort_then_stop_does_not_destroy_block() {
     );
     let ev_w = w.events_since(mark_w);
     assert!(
-        ev_w.iter().any(|e| matches!(e.pkt, Cb::BlockDestruction { pos: p, progress: -1, .. } if p == pos)),
+        ev_w.iter().any(
+            |e| matches!(e.pkt, Cb::BlockDestruction { pos: p, progress: -1, .. } if p == pos)
+        ),
         "ABORT must broadcast BlockDestruction progress -1 to watcher:\n{}",
         fmt_events(&ev_w)
     );

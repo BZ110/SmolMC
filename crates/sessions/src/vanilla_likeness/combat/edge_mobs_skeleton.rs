@@ -39,15 +39,28 @@ use super::*;
 use crate::vanilla_likeness::harness::backend::Backend;
 
 const SKELETON_POS: [f64; 3] = [6.5, 64.0, 0.5];
-const BOW_SKELETON: &str = "{PersistenceRequired:1b,equipment:{mainhand:{id:\"minecraft:bow\",count:1}}}";
+const BOW_SKELETON: &str =
+    "{PersistenceRequired:1b,equipment:{mainhand:{id:\"minecraft:bow\",count:1}}}";
 
 /// Summons a bow skeleton and waits until it has shot `n` arrows.
-async fn skeleton_shots(b: &Backend, diff: Diff, items: &[(usize, &str, i32)], n: usize) -> (Client, i32, usize) {
+async fn skeleton_shots(
+    b: &Backend,
+    diff: Diff,
+    items: &[(usize, &str, i32)],
+    n: usize,
+) -> (Client, i32, usize) {
     let v = arena(b, diff, items).await;
     let m = v.mark();
     let s = summon(b, &v, "skeleton", SKELETON_POS, BOW_SKELETON).await;
-    assert_eq!(mainhand(&v, s), "bow", "PRECONDITION: the skeleton holds a bow");
-    b.until(&v, 150 + 70 * n as u64, "skeleton arrows", move |st| adds(&st.events[m..], "arrow").len() >= n).await;
+    assert_eq!(
+        mainhand(&v, s),
+        "bow",
+        "PRECONDITION: the skeleton holds a bow"
+    );
+    b.until(&v, 150 + 70 * n as u64, "skeleton arrows", move |st| {
+        adds(&st.events[m..], "arrow").len() >= n
+    })
+    .await;
     (v, s, m)
 }
 
@@ -66,7 +79,13 @@ async fn skeleton_interval(b: &Backend, diff: Diff) {
     let (v, _, m) = skeleton_shots(b, diff, &[], 2).await;
     let ev = v.events_since(m);
     let a = adds(&ev, "arrow");
-    assert_eq!(a[1].0 - a[0].0, shot_interval(diff), "ticks between skeleton arrows on {}:\n{}", diff.name(), quiet(&ev));
+    assert_eq!(
+        a[1].0 - a[0].0,
+        shot_interval(diff),
+        "ticks between skeleton arrows on {}:\n{}",
+        diff.name(),
+        quiet(&ev)
+    );
     v.assert_healthy();
 }
 
@@ -87,7 +106,11 @@ async fn skeleton_launch_speed(b: &Backend, diff: Diff) {
     let (lo, hi) = (pow * (1.0 - spread) - 2e-4, pow * (1.0 + spread) + 2e-4);
     for (tick, id, vel) in adds(&v.events_since(m), "arrow").into_iter().take(2) {
         let speed = (vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]).sqrt();
-        assert!(speed >= lo && speed <= hi, "arrow {id} at tick {tick} on {}: speed {speed} outside [{lo}, {hi}] (vel {vel:?})", diff.name());
+        assert!(
+            speed >= lo && speed <= hi,
+            "arrow {id} at tick {tick} on {}: speed {speed} outside [{lo}, {hi}] (vel {vel:?})",
+            diff.name()
+        );
     }
     v.assert_healthy();
 }
@@ -108,18 +131,39 @@ async fn skeleton_arrow_hit(b: &Backend, diff: Diff) {
     let v = arena(b, diff, &[]).await;
     let m = v.mark();
     let s = summon(b, &v, "skeleton", SKELETON_POS, BOW_SKELETON).await;
-    assert_eq!(mainhand(&v, s), "bow", "PRECONDITION: the skeleton holds a bow");
+    assert_eq!(
+        mainhand(&v, s),
+        "bow",
+        "PRECONDITION: the skeleton holds a bow"
+    );
     let me = v.entity();
-    b.until(&v, 400, "first arrow hit on the victim", move |st| !hits(&st.events[m..], me).is_empty()).await;
+    b.until(&v, 400, "first arrow hit on the victim", move |st| {
+        !hits(&st.events[m..], me).is_empty()
+    })
+    .await;
     b.tick(1).await;
     let ev = v.events_since(m);
     let h = hits(&ev, me);
     let arrows: Vec<i32> = adds(&ev, "arrow").iter().map(|a| a.1).collect();
-    assert_eq!((h[0].1, h[0].2), (dmg_type(&v, "arrow"), s), "arrow DamageEvent (type, cause):\n{}", quiet(&ev));
-    assert!(arrows.contains(&h[0].3), "direct entity {} must be one of the skeleton's arrows {arrows:?}", h[0].3);
+    assert_eq!(
+        (h[0].1, h[0].2),
+        (dmg_type(&v, "arrow"), s),
+        "arrow DamageEvent (type, cause):\n{}",
+        quiet(&ev)
+    );
+    assert!(
+        arrows.contains(&h[0].3),
+        "direct entity {} must be one of the skeleton's arrows {arrows:?}",
+        h[0].3
+    );
     let lost = 20.0 - health(&v);
     let possible: Vec<f32> = (1..=40).map(|r| scaled(r as f32, diff)).collect();
-    assert!(possible.contains(&lost), "health lost {lost} on {} is not min/identity/1.5·r of an integer arrow damage r; possible {:?}", diff.name(), &possible[..8]);
+    assert!(
+        possible.contains(&lost),
+        "health lost {lost} on {} is not min/identity/1.5·r of an integer arrow damage r; possible {:?}",
+        diff.name(),
+        &possible[..8]
+    );
     v.assert_healthy();
 }
 
@@ -132,10 +176,18 @@ async fn skeleton_arrow_hit(b: &Backend, diff: Diff) {
 async fn skeleton_interval_fixed_at_spawn(b: &Backend) {
     let (v, _, m) = skeleton_shots(b, Diff::Easy, &[], 1).await;
     set_difficulty(b, &v, Diff::Hard).await;
-    b.until(&v, 300, "two more skeleton arrows", move |st| adds(&st.events[m..], "arrow").len() >= 3).await;
+    b.until(&v, 300, "two more skeleton arrows", move |st| {
+        adds(&st.events[m..], "arrow").len() >= 3
+    })
+    .await;
     let ev = v.events_since(m);
     let a = adds(&ev, "arrow");
-    assert_eq!(a[2].0 - a[1].0, 60, "interval after switching EASY → HARD:\n{}", quiet(&ev));
+    assert_eq!(
+        a[2].0 - a[1].0,
+        60,
+        "interval after switching EASY → HARD:\n{}",
+        quiet(&ev)
+    );
     v.assert_healthy();
 }
 
@@ -151,7 +203,11 @@ async fn shield_blocks_arrow(b: &Backend) {
     raise_shield(b, &v).await;
     let m = v.mark();
     let s = summon(b, &v, "skeleton", SKELETON_POS, BOW_SKELETON).await;
-    assert_eq!(mainhand(&v, s), "bow", "PRECONDITION: the skeleton holds a bow");
+    assert_eq!(
+        mainhand(&v, s),
+        "bow",
+        "PRECONDITION: the skeleton holds a bow"
+    );
     let me = v.entity();
     b.until(&v, 400, "arrow blocked or landed", move |st| {
         let ev = &st.events[m..];
@@ -160,7 +216,11 @@ async fn shield_blocks_arrow(b: &Backend) {
     .await;
     b.tick(1).await;
     let ev = v.events_since(m);
-    assert!(hits(&ev, me).is_empty(), "arrow went through the raised shield:\n{}", quiet(&ev));
+    assert!(
+        hits(&ev, me).is_empty(),
+        "arrow went through the raised shield:\n{}",
+        quiet(&ev)
+    );
     assert_health(&v, 20.0, "shield-blocked arrow");
     v.assert_healthy();
 }

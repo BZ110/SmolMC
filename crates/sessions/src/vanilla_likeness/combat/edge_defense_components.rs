@@ -53,17 +53,39 @@ fn cooldowns(ev: &[Event]) -> Vec<(String, i32)> {
 ///   defender, defender still using the shield, shield damage 10.
 /// DETECTS: axe disable applied regardless of the attacker's active item.
 async fn axe_while_using_item(b: &Backend) {
-    let (a, d) = prepare(b, YAW_NEG_X, &[(HOTBAR0, "diamond_axe", 1), (OFFHAND, "shield", 1)], &[(OFFHAND, "shield", 1)]).await;
+    let (a, d) = prepare(
+        b,
+        YAW_NEG_X,
+        &[(HOTBAR0, "diamond_axe", 1), (OFFHAND, "shield", 1)],
+        &[(OFFHAND, "shield", 1)],
+    )
+    .await;
     raise_shield(b, &d, &a, OFFHAND, YAW_POS_X).await;
     raise_shield(b, &a, &d, OFFHAND, YAW_NEG_X).await;
     let (ae, de) = hit(b, &a, &d).await;
-    assert_eq!(cooldowns(&de), vec![], "no shield cooldown while the attacker's active item is its own shield");
+    assert_eq!(
+        cooldowns(&de),
+        vec![],
+        "no shield cooldown while the attacker's active item is its own shield"
+    );
     assert_health(&d, 20.0, "axe hit blocked");
-    assert!(has_sound(&ae, "item.shield.block"), "the axe hit is blocked: {}", quiet(&ae));
+    assert!(
+        has_sound(&ae, "item.shield.block"),
+        "the axe hit is blocked: {}",
+        quiet(&ae)
+    );
     assert!(!has_sound(&ae, "item.shield.break"), "no disable sound");
     b.tick(1).await;
-    assert_eq!(living_flags(&a, d.entity()) & 1, 1, "defender keeps blocking");
-    assert_eq!(wear(b, &d, &[OFFHAND]).await, vec![Some(10)], "blocked 9.0 wears floor(1 + 9)");
+    assert_eq!(
+        living_flags(&a, d.entity()) & 1,
+        1,
+        "defender keeps blocking"
+    );
+    assert_eq!(
+        wear(b, &d, &[OFFHAND]).await,
+        vec![Some(10)],
+        "blocked 9.0 wears floor(1 + 9)"
+    );
     a.assert_healthy();
     d.assert_healthy();
 }
@@ -98,7 +120,11 @@ async fn armor_attribute(b: &Backend, base: f32) {
     .await;
     b.tick_bulk(2).await;
     hit(b, &a, &d).await;
-    assert_health(&d, 20.0f32 - after_armor(7.0, base.floor(), 0.0), &format!("sword vs base armor {base}"));
+    assert_health(
+        &d,
+        20.0f32 - after_armor(7.0, base.floor(), 0.0),
+        &format!("sword vs base armor {base}"),
+    );
     d.assert_healthy();
 }
 #[tokio::test(start_paused = true)]

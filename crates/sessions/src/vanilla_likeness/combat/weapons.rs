@@ -56,7 +56,12 @@ macro_rules! weapon {
                 let f = duel(Some($item), &[]).await;
                 f.a_hits(f.b.entity()).await;
                 f.s.tick(1).await;
-                assert_eq!(slot_damage(&f.a, HOTBAR0), Some($per_hit), concat!($item, " damage after one hit; slot: {}"), slot_show(&f.a, HOTBAR0));
+                assert_eq!(
+                    slot_damage(&f.a, HOTBAR0),
+                    Some($per_hit),
+                    concat!($item, " damage after one hit; slot: {}"),
+                    slot_show(&f.a, HOTBAR0)
+                );
                 f.a.assert_healthy();
             }
             /// VANILLA: `Player.attack` → `onAttack` resets attackStrengthTicker
@@ -78,7 +83,11 @@ macro_rules! weapon {
                 f.s.tick(2).await;
                 let s = strength_scale(4, strength_delay(attack_speed($speed)));
                 let want = 20.0f32 - melee_damage(attack_damage($base, $bonus), s, false);
-                assert_health(&f.b, want, concat!($item, " hit 4 ticks after a previous attack"));
+                assert_health(
+                    &f.b,
+                    want,
+                    concat!($item, " hit 4 ticks after a previous attack"),
+                );
                 f.a.assert_healthy();
             }
         }

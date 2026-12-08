@@ -14,19 +14,19 @@ mod explosions;
 mod families_catalog;
 mod fire_neighbors;
 mod fluids;
+pub mod generated;
 mod hoppers_dispensers;
 mod jukebox_discs_catalog;
 mod mechanics_deep;
+pub(crate) mod mining_matrix;
 mod placement;
 mod placement_generated;
 mod placement_matrix;
 mod redstone;
+pub mod reference;
 mod terracotta_and_falling_catalog;
 mod tools_durability_catalog;
-pub mod generated;
-pub mod reference;
 pub mod util;
-pub(crate) mod mining_matrix;
 
 mod cake_matrix;
 
@@ -42,8 +42,8 @@ mod cauldron_matrix;
 
 mod note_instruments;
 
-mod potted_matrix;
 mod compost_matrix;
+mod potted_matrix;
 mod waterlog_bucket;
 
 mod pumpkin_carve;

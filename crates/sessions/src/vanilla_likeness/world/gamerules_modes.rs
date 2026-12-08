@@ -17,9 +17,7 @@ fn item_spawns(ev: &[Event]) -> Vec<(i32, Option<(String, i32)>)> {
             let stack = ev.iter().find_map(|m| match &m.pkt {
                 Cb::EntityData { id: mid, values } if *mid == id => {
                     values.iter().find_map(|(idx, val)| match val {
-                        MetaValue::Stack(st) if *idx == 8 => {
-                            Some((st.name().to_owned(), st.count))
-                        }
+                        MetaValue::Stack(st) if *idx == 8 => Some((st.name().to_owned(), st.count)),
                         _ => None,
                     })
                 }
@@ -100,17 +98,33 @@ async fn creative_instant_breaks_stone_with_zero_drops_and_infinite_block_placem
     );
 
     let mark_break = a.mark();
-    a.send(out::player_action(out::START_DESTROY_BLOCK, [2, 64, 0], 4, 1));
+    a.send(out::player_action(
+        out::START_DESTROY_BLOCK,
+        [2, 64, 0],
+        4,
+        1,
+    ));
     s.settle().await;
     s.tick(2).await;
-    assert_eq!(a.st().block([2, 64, 0]), Some(0), "creative must insta-break stone");
+    assert_eq!(
+        a.st().block([2, 64, 0]),
+        Some(0),
+        "creative must insta-break stone"
+    );
     assert!(
         item_spawns(&a.events_since(mark_break)).is_empty(),
         "creative break must produce zero item drops:\n{}",
         fmt_events(&a.events_since(mark_break))
     );
 
-    a.send(out::use_item_on(0, [2, 63, 0], 1, [0.5, 1.0, 0.5], false, 2));
+    a.send(out::use_item_on(
+        0,
+        [2, 63, 0],
+        1,
+        [0.5, 1.0, 0.5],
+        false,
+        2,
+    ));
     s.settle().await;
     s.tick(2).await;
     assert_eq!(
@@ -147,7 +161,12 @@ async fn creative_sword_cannot_destroy_blocks() {
     s.tick(1).await;
 
     let mark = a.mark();
-    a.send(out::player_action(out::START_DESTROY_BLOCK, [2, 64, 0], 4, 1));
+    a.send(out::player_action(
+        out::START_DESTROY_BLOCK,
+        [2, 64, 0],
+        4,
+        1,
+    ));
     s.settle().await;
     s.tick(2).await;
 
@@ -159,7 +178,8 @@ async fn creative_sword_cannot_destroy_blocks() {
     );
     let ev = a.events_since(mark);
     assert!(
-        ev.iter().any(|e| matches!(e.pkt, Cb::BlockUpdate { pos: [2, 64, 0], state } if state == stone)),
+        ev.iter()
+            .any(|e| matches!(e.pkt, Cb::BlockUpdate { pos: [2, 64, 0], state } if state == stone)),
         "expected BlockUpdate resync for rejected creative sword break:\n{}",
         fmt_events(&ev)
     );
@@ -225,9 +245,12 @@ async fn creative_takes_void_damage_and_dies_below_world() {
         send_move(&a, [0.5, y, 0.5], false);
         s.tick(1).await;
     }
-    s.until(&a, 80, "creative player killed by void below y=-128", |st| {
-        st.health.is_some_and(|h| h.0 <= 0.0)
-    })
+    s.until(
+        &a,
+        80,
+        "creative player killed by void below y=-128",
+        |st| st.health.is_some_and(|h| h.0 <= 0.0),
+    )
     .await;
     a.assert_healthy();
 }
@@ -246,35 +269,66 @@ async fn adventure_rejects_block_break_and_placement_with_resync() {
     let s = Server::start(Spec::survival()).await;
     s.service.enable_control().expect("enable_control");
     let a = s.join("Adventurer").await;
-    s.fixture_inventory(&a, &[(36, "diamond_pickaxe", 1), (37, "stone", 5)]).await;
+    s.fixture_inventory(&a, &[(36, "diamond_pickaxe", 1), (37, "stone", 5)])
+        .await;
     s.fixture_block([2, 64, 0], "stone", &[]).await;
     s.fixture_game_mode(&a, 2).await;
     s.tick(1).await;
 
     let stone = vanilla::default_state("stone");
     let mark = a.mark();
-    a.send(out::player_action(out::START_DESTROY_BLOCK, [2, 64, 0], 4, 1));
+    a.send(out::player_action(
+        out::START_DESTROY_BLOCK,
+        [2, 64, 0],
+        4,
+        1,
+    ));
     s.settle().await;
     s.tick(4).await;
-    a.send(out::player_action(out::STOP_DESTROY_BLOCK, [2, 64, 0], 4, 2));
+    a.send(out::player_action(
+        out::STOP_DESTROY_BLOCK,
+        [2, 64, 0],
+        4,
+        2,
+    ));
     s.settle().await;
     s.tick(2).await;
-    assert_eq!(a.st().block([2, 64, 0]), Some(stone), "adventure cannot break stone");
+    assert_eq!(
+        a.st().block([2, 64, 0]),
+        Some(stone),
+        "adventure cannot break stone"
+    );
     let ev = a.events_since(mark);
     assert!(
-        ev.iter().any(|e| matches!(e.pkt, Cb::BlockUpdate { pos: [2, 64, 0], state } if state == stone)),
+        ev.iter()
+            .any(|e| matches!(e.pkt, Cb::BlockUpdate { pos: [2, 64, 0], state } if state == stone)),
         "adventure break rejection must send BlockUpdate resync:\n{}",
         fmt_events(&ev)
     );
 
     a.send(out::set_carried_item(1));
     s.settle().await;
-    a.send(out::use_item_on(0, [3, 63, 0], 1, [0.5, 1.0, 0.5], false, 3));
+    a.send(out::use_item_on(
+        0,
+        [3, 63, 0],
+        1,
+        [0.5, 1.0, 0.5],
+        false,
+        3,
+    ));
     s.settle().await;
     s.tick(2).await;
-    assert_eq!(a.st().block([3, 64, 0]), Some(0), "adventure cannot place stone");
+    assert_eq!(
+        a.st().block([3, 64, 0]),
+        Some(0),
+        "adventure cannot place stone"
+    );
     let slot37 = a.st().inventory[37].clone();
-    assert_eq!((slot37.name(), slot37.count), ("stone", 5), "stone count unchanged");
+    assert_eq!(
+        (slot37.name(), slot37.count),
+        ("stone", 5),
+        "stone count unchanged"
+    );
     a.assert_healthy();
 }
 
@@ -290,7 +344,14 @@ async fn adventure_allows_chest_interaction_and_attacking_mobs() {
     s.service.enable_control().expect("enable_control");
     let a = s.join("Hero").await;
     s.fixture_inventory(&a, &[(36, "chest", 1)]).await;
-    a.send(out::use_item_on(0, [2, 63, 0], 1, [0.5, 1.0, 0.5], false, 0));
+    a.send(out::use_item_on(
+        0,
+        [2, 63, 0],
+        1,
+        [0.5, 1.0, 0.5],
+        false,
+        0,
+    ));
     s.until(&a, 8, "chest placed before adventure switch", |st| {
         st.block([2, 64, 0])
             .is_some_and(|id| vanilla::describe_state(id).starts_with("chest["))
@@ -301,9 +362,17 @@ async fn adventure_allows_chest_interaction_and_attacking_mobs() {
     s.fixture_game_mode(&a, 2).await;
     s.tick(2).await;
 
-    a.send(out::use_item_on(0, [2, 64, 0], 4, [0.0, 0.5, 0.5], false, 1));
+    a.send(out::use_item_on(
+        0,
+        [2, 64, 0],
+        4,
+        [0.0, 0.5, 0.5],
+        false,
+        1,
+    ));
     s.until(&a, 8, "chest opens in adventure mode", |st| {
-        st.window.is_some_and(|(_, m)| m == vanilla::menu("generic_9x3"))
+        st.window
+            .is_some_and(|(_, m)| m == vanilla::menu("generic_9x3"))
     })
     .await;
     let win = a.st().window.unwrap().0;
@@ -359,25 +428,47 @@ async fn spectator_abilities_game_event_and_actions_rejected() {
         fmt_events(&mode_ev)
     );
     assert!(
-        mode_ev.iter().any(|e| matches!(
-            e.pkt,
-            Cb::PlayerAbilities { flags: 7, .. }
-        )),
+        mode_ev
+            .iter()
+            .any(|e| matches!(e.pkt, Cb::PlayerAbilities { flags: 7, .. })),
         "expected spectator PlayerAbilities flags=7 (invulnerable|flying|mayfly):\n{}",
         fmt_events(&mode_ev)
     );
 
     let mark_act = a.mark();
-    a.send(out::player_action(out::START_DESTROY_BLOCK, [2, 64, 0], 4, 1));
-    a.send(out::use_item_on(0, [3, 63, 0], 1, [0.5, 1.0, 0.5], false, 2));
+    a.send(out::player_action(
+        out::START_DESTROY_BLOCK,
+        [2, 64, 0],
+        4,
+        1,
+    ));
+    a.send(out::use_item_on(
+        0,
+        [3, 63, 0],
+        1,
+        [0.5, 1.0, 0.5],
+        false,
+        2,
+    ));
     a.send(out::attack(cow_id));
     let inv_state = a.st().inventory_state;
-    a.send(out::container_click(0, inv_state, 36, 0, out::PICKUP, &[], None));
+    a.send(out::container_click(
+        0,
+        inv_state,
+        36,
+        0,
+        out::PICKUP,
+        &[],
+        None,
+    ));
     s.settle().await;
     s.tick(3).await;
 
     let ev = a.events_since(mark_act);
-    assert_eq!(a.st().block([2, 64, 0]), Some(vanilla::default_state("stone")));
+    assert_eq!(
+        a.st().block([2, 64, 0]),
+        Some(vanilla::default_state("stone"))
+    );
     assert_eq!(a.st().block([3, 64, 0]), Some(0));
     assert!(
         !ev.iter().any(|e| matches!(
@@ -387,7 +478,10 @@ async fn spectator_abilities_game_event_and_actions_rejected() {
         "spectator attack must be ignored:\n{}",
         fmt_events(&ev)
     );
-    assert!(a.st().cursor.is_empty(), "spectator container click must not pick up items");
+    assert!(
+        a.st().cursor.is_empty(),
+        "spectator container click must not pick up items"
+    );
     let slot36 = a.st().inventory[36].clone();
     assert_eq!((slot36.name(), slot36.count), ("stone", 5));
     a.assert_healthy();
@@ -409,15 +503,30 @@ async fn gamerule_advance_time_false_freezes_world_clock() {
     s.service.enable_control().expect("enable_control");
     let w1 = s.join("Watch1").await;
     s.grant_operator(&w1).await;
-    s.command_feedback(&w1, "gamerule advance_time false", "commands.gamerule.set[advance_time,false]", 5).await;
+    s.command_feedback(
+        &w1,
+        "gamerule advance_time false",
+        "commands.gamerule.set[advance_time,false]",
+        5,
+    )
+    .await;
     let t1 = latest_clock_ticks(&w1.events_since(0)).expect("SetTime clock after freezing");
 
     s.tick(40).await;
     let w2 = s.join("Watch2").await;
     let t2 = latest_clock_ticks(&w2.events_since(0)).expect("clock after 40 frozen ticks");
-    assert_eq!(t2, t1, "clock must remain frozen when advance_time=false (t1={t1}, t2={t2})");
+    assert_eq!(
+        t2, t1,
+        "clock must remain frozen when advance_time=false (t1={t1}, t2={t2})"
+    );
 
-    s.command_feedback(&w1, "gamerule advance_time true", "commands.gamerule.set[advance_time,true]", 5).await;
+    s.command_feedback(
+        &w1,
+        "gamerule advance_time true",
+        "commands.gamerule.set[advance_time,true]",
+        5,
+    )
+    .await;
     let w3 = s.join("Watch3").await;
     let t3 = latest_clock_ticks(&w3.events_since(0)).expect("clock on resume");
     s.tick(40).await;
@@ -449,9 +558,21 @@ async fn gamerule_keep_inventory_true_preserves_items_and_xp_across_death() {
     s.service.enable_control().expect("enable_control");
     let a = s.join("Keeper").await;
     s.grant_operator(&a).await;
-    s.command_feedback(&a, "gamerule keep_inventory true", "commands.gamerule.set[keep_inventory,true]", 5).await;
+    s.command_feedback(
+        &a,
+        "gamerule keep_inventory true",
+        "commands.gamerule.set[keep_inventory,true]",
+        5,
+    )
+    .await;
     s.fixture_inventory(&a, &[(36, "diamond", 5)]).await;
-    s.command_feedback(&a, "xp add Keeper 10 points", "commands.experience.add.points.success.single[", 5).await;
+    s.command_feedback(
+        &a,
+        "xp add Keeper 10 points",
+        "commands.experience.add.points.success.single[",
+        5,
+    )
+    .await;
     s.tick(2).await;
 
     let mark = a.mark();
@@ -478,7 +599,11 @@ async fn gamerule_keep_inventory_true_preserves_items_and_xp_across_death() {
         Cb::Experience { level, total, .. } => Some((level, total)),
         _ => None,
     });
-    assert_eq!(xp, Some((1, 10)), "XP must be preserved on respawn with keep_inventory=true");
+    assert_eq!(
+        xp,
+        Some((1, 10)),
+        "XP must be preserved on respawn with keep_inventory=true"
+    );
     drop(st);
     a.assert_healthy();
 }
@@ -499,11 +624,27 @@ async fn gamerule_block_drops_false_suppresses_stone_drop() {
     s.fixture_block([3, 64, 0], "stone", &[]).await;
     s.tick(1).await;
 
-    s.command_feedback(&a, "gamerule block_drops false", "commands.gamerule.set[block_drops,false]", 5).await;
+    s.command_feedback(
+        &a,
+        "gamerule block_drops false",
+        "commands.gamerule.set[block_drops,false]",
+        5,
+    )
+    .await;
     let m1 = a.mark();
-    a.send(out::player_action(out::START_DESTROY_BLOCK, [2, 64, 0], 4, 1));
+    a.send(out::player_action(
+        out::START_DESTROY_BLOCK,
+        [2, 64, 0],
+        4,
+        1,
+    ));
     s.tick(5).await;
-    a.send(out::player_action(out::STOP_DESTROY_BLOCK, [2, 64, 0], 4, 2));
+    a.send(out::player_action(
+        out::STOP_DESTROY_BLOCK,
+        [2, 64, 0],
+        4,
+        2,
+    ));
     s.settle().await;
     s.tick(2).await;
     assert_eq!(a.st().block([2, 64, 0]), Some(0));
@@ -512,17 +653,35 @@ async fn gamerule_block_drops_false_suppresses_stone_drop() {
         "block_drops=false must suppress cobblestone drop"
     );
 
-    s.command_feedback(&a, "gamerule block_drops true", "commands.gamerule.set[block_drops,true]", 5).await;
+    s.command_feedback(
+        &a,
+        "gamerule block_drops true",
+        "commands.gamerule.set[block_drops,true]",
+        5,
+    )
+    .await;
     let m2 = a.mark();
-    a.send(out::player_action(out::START_DESTROY_BLOCK, [3, 64, 0], 4, 3));
+    a.send(out::player_action(
+        out::START_DESTROY_BLOCK,
+        [3, 64, 0],
+        4,
+        3,
+    ));
     s.tick(5).await;
-    a.send(out::player_action(out::STOP_DESTROY_BLOCK, [3, 64, 0], 4, 4));
+    a.send(out::player_action(
+        out::STOP_DESTROY_BLOCK,
+        [3, 64, 0],
+        4,
+        4,
+    ));
     s.settle().await;
     s.tick(2).await;
     assert_eq!(a.st().block([3, 64, 0]), Some(0));
     let drops = item_spawns(&a.events_since(m2));
     assert!(
-        drops.iter().any(|(_, st)| st.as_ref().is_some_and(|(n, _)| n == "cobblestone")),
+        drops
+            .iter()
+            .any(|(_, st)| st.as_ref().is_some_and(|(n, _)| n == "cobblestone")),
         "block_drops=true must drop cobblestone: {drops:?}"
     );
     a.assert_healthy();
@@ -538,7 +697,13 @@ async fn gamerule_mob_drops_false_suppresses_cow_loot() {
     s.service.enable_control().expect("enable_control");
     let a = s.join("Hunter").await;
     s.grant_operator(&a).await;
-    s.command_feedback(&a, "gamerule mob_drops false", "commands.gamerule.set[mob_drops,false]", 5).await;
+    s.command_feedback(
+        &a,
+        "gamerule mob_drops false",
+        "commands.gamerule.set[mob_drops,false]",
+        5,
+    )
+    .await;
     s.fixture_inventory(&a, &[(36, "diamond_sword", 1)]).await;
     let cow_id = s.fixture_mob("cow", [2.0, 64.0, 0.5]).await;
     s.tick(1).await;
@@ -573,7 +738,13 @@ async fn gamerule_fall_damage_false_suppresses_fall_damage() {
     s.service.enable_control().expect("enable_control");
     let a = s.join("Feather").await;
     s.grant_operator(&a).await;
-    s.command_feedback(&a, "gamerule fall_damage false", "commands.gamerule.set[fall_damage,false]", 5).await;
+    s.command_feedback(
+        &a,
+        "gamerule fall_damage false",
+        "commands.gamerule.set[fall_damage,false]",
+        5,
+    )
+    .await;
     s.tick(1).await;
 
     let pos = a.position();
@@ -586,7 +757,11 @@ async fn gamerule_fall_damage_false_suppresses_fall_damage() {
         s.tick(1).await;
     }
     s.tick(3).await;
-    assert_eq!(a.st().health.map(|h| h.0), Some(20.0), "fall_damage=false must prevent fall damage");
+    assert_eq!(
+        a.st().health.map(|h| h.0),
+        Some(20.0),
+        "fall_damage=false must prevent fall damage"
+    );
     a.assert_healthy();
 }
 
@@ -603,14 +778,30 @@ async fn gamerule_fire_and_drowning_damage_false_suppress_respective_damage() {
     s.service.enable_control().expect("enable_control");
     let a = s.join("Immune").await;
     s.grant_operator(&a).await;
-    s.command_feedback(&a, "gamerule fire_damage false", "commands.gamerule.set[fire_damage,false]", 5).await;
-    s.command_feedback(&a, "gamerule drowning_damage false", "commands.gamerule.set[drowning_damage,false]", 5).await;
+    s.command_feedback(
+        &a,
+        "gamerule fire_damage false",
+        "commands.gamerule.set[fire_damage,false]",
+        5,
+    )
+    .await;
+    s.command_feedback(
+        &a,
+        "gamerule drowning_damage false",
+        "commands.gamerule.set[drowning_damage,false]",
+        5,
+    )
+    .await;
     s.fixture_block([0, 63, 0], "lava", &[("level", "0")]).await;
     s.tick(2).await;
 
     send_move(&a, [0.5, 63.0, 0.5], true);
     s.tick(15).await;
-    assert_eq!(a.st().health.map(|h| h.0), Some(20.0), "fire_damage=false must prevent lava damage");
+    assert_eq!(
+        a.st().health.map(|h| h.0),
+        Some(20.0),
+        "fire_damage=false must prevent lava damage"
+    );
 
     // Move out of lava onto enclosed water shaft at [2, 61..=63, 0].
     for y in 61..=63 {
@@ -671,7 +862,13 @@ async fn gamerule_immediate_respawn_true_emits_game_event_and_hides_death_screen
     let a = s.join("First").await;
     s.grant_operator(&a).await;
     let mark = a.mark();
-    s.command_feedback(&a, "gamerule immediate_respawn true", "commands.gamerule.set[immediate_respawn,true]", 5).await;
+    s.command_feedback(
+        &a,
+        "gamerule immediate_respawn true",
+        "commands.gamerule.set[immediate_respawn,true]",
+        5,
+    )
+    .await;
     s.tick(2).await;
 
     let ev = a.events_since(mark);
@@ -714,14 +911,24 @@ async fn gamerule_pvp_false_blocks_player_melee_damage() {
     s.until(&a, 10, "target paired", |st| st.entities.contains_key(&bid))
         .await;
 
-    s.command_feedback(&a, "gamerule pvp false", "commands.gamerule.set[pvp,false]", 5).await;
+    s.command_feedback(
+        &a,
+        "gamerule pvp false",
+        "commands.gamerule.set[pvp,false]",
+        5,
+    )
+    .await;
     s.tick(1).await;
 
     let mark = a.mark();
     a.send(out::attack(bid));
     s.tick(3).await;
 
-    assert_eq!(b.st().health.map(|h| h.0), Some(20.0), "pvp=false must block PvP damage");
+    assert_eq!(
+        b.st().health.map(|h| h.0),
+        Some(20.0),
+        "pvp=false must block PvP damage"
+    );
     let nodamage = vanilla::sound("entity.player.attack.nodamage");
     let ev = a.events_since(mark);
     assert!(

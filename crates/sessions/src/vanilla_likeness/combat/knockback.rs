@@ -28,7 +28,11 @@ fn only_motion(f: &Fight, m: usize) -> Vec<[f64; 3]> {
 }
 fn expect_motion(got: Vec<[f64; 3]>, want: [f64; 3], what: &str) {
     let q = lp_vec3_roundtrip(want);
-    assert_eq!(got, vec![q], "{what}: vanilla sends exactly one SetEntityMotion {want:?} (wire {q:?})");
+    assert_eq!(
+        got,
+        vec![q],
+        "{what}: vanilla sends exactly one SetEntityMotion {want:?} (wire {q:?})"
+    );
 }
 
 /// VANILLA: default knockback only (not sprinting): A at x 0.5, B at x 2.5,
@@ -41,7 +45,14 @@ async fn default_knockback_velocity() {
     let f = duel(Some("diamond_axe"), &[]).await;
     let m = f.b.mark();
     f.a_hits(f.b.entity()).await;
-    let want = knockback([0.0; 3], DEFAULT_KNOCKBACK, A_POS[0] - B_POS[0], A_POS[2] - B_POS[2], 0.0, true);
+    let want = knockback(
+        [0.0; 3],
+        DEFAULT_KNOCKBACK,
+        A_POS[0] - B_POS[0],
+        A_POS[2] - B_POS[2],
+        0.0,
+        true,
+    );
     expect_motion(only_motion(&f, m), want, "non-sprint hit");
 }
 
@@ -50,7 +61,13 @@ async fn default_knockback_velocity() {
 /// DETECTS: axis mix-ups in the knockback direction.
 #[tokio::test(start_paused = true)]
 async fn default_knockback_along_z() {
-    let f = fight_with(Spec::survival(), at(A_POS, YAW_POS_Z, &[]), at([0.5, 64.0, 2.5], 180.0, &[]), None).await;
+    let f = fight_with(
+        Spec::survival(),
+        at(A_POS, YAW_POS_Z, &[]),
+        at([0.5, 64.0, 2.5], 180.0, &[]),
+        None,
+    )
+    .await;
     let m = f.b.mark();
     f.a_hits(f.b.entity()).await;
     let want = knockback([0.0; 3], DEFAULT_KNOCKBACK, 0.0, -2.0, 0.0, true);
@@ -88,7 +105,14 @@ async fn sprint_knockback_velocity() {
     f.a_hits(f.b.entity()).await;
     let base = knockback([0.0; 3], DEFAULT_KNOCKBACK, -2.0, 0.0, 0.0, true);
     let r = yaw_rad(YAW_POS_X);
-    let want = knockback(base, 0.5, f64::from(mth_sin(r)), -f64::from(mth_cos(r)), 0.0, true);
+    let want = knockback(
+        base,
+        0.5,
+        f64::from(mth_sin(r)),
+        -f64::from(mth_cos(r)),
+        0.0,
+        true,
+    );
     expect_motion(only_motion(&f, m), want, "sprint hit");
 }
 
@@ -106,7 +130,14 @@ async fn sprint_knockback_uses_attacker_yaw() {
     f.a_hits(f.b.entity()).await;
     let base = knockback([0.0; 3], DEFAULT_KNOCKBACK, -2.0, 0.0, 0.0, true);
     let r = yaw_rad(YAW_POS_Z);
-    let want = knockback(base, 0.5, f64::from(mth_sin(r)), -f64::from(mth_cos(r)), 0.0, true);
+    let want = knockback(
+        base,
+        0.5,
+        f64::from(mth_sin(r)),
+        -f64::from(mth_cos(r)),
+        0.0,
+        true,
+    );
     expect_motion(only_motion(&f, m), want, "sprint hit facing +z");
 }
 
@@ -123,9 +154,20 @@ async fn sprint_hit_plays_knockback_sound() {
     let m = f.a.mark();
     f.a_hits(f.b.entity()).await;
     let s = sounds(&f.a.events_since(m));
-    let kb: Vec<_> = s.iter().filter(|s| s.name == "entity.player.attack.knockback").map(|s| (s.source, s.pos, s.volume, s.pitch)).collect();
-    assert_eq!(kb, vec![(SRC_PLAYERS, sound_pos(A_POS), 1.0, 1.0)], "knockback sound; all sounds {s:?}");
-    assert!(s.iter().any(|s| s.name == "entity.player.attack.strong"), "strong sound also plays; sounds {s:?}");
+    let kb: Vec<_> = s
+        .iter()
+        .filter(|s| s.name == "entity.player.attack.knockback")
+        .map(|s| (s.source, s.pos, s.volume, s.pitch))
+        .collect();
+    assert_eq!(
+        kb,
+        vec![(SRC_PLAYERS, sound_pos(A_POS), 1.0, 1.0)],
+        "knockback sound; all sounds {s:?}"
+    );
+    assert!(
+        s.iter().any(|s| s.name == "entity.player.attack.strong"),
+        "strong sound also plays; sounds {s:?}"
+    );
 }
 
 /// VANILLA: `causeExtraKnockback` → `setSprinting(false)` → shared flags
@@ -137,9 +179,17 @@ async fn sprint_hit_stops_sprinting() {
     let f = duel(Some("diamond_axe"), &[]).await;
     f.a.send(out::player_command(f.a.entity(), out::START_SPRINTING, 0));
     f.s.tick(2).await;
-    assert_eq!(own_flags(&f.a).map(|b| b & FLAG_SPRINTING), Some(FLAG_SPRINTING), "precondition: A sprinting after START_SPRINTING");
+    assert_eq!(
+        own_flags(&f.a).map(|b| b & FLAG_SPRINTING),
+        Some(FLAG_SPRINTING),
+        "precondition: A sprinting after START_SPRINTING"
+    );
     f.a_hits(f.b.entity()).await;
-    assert_eq!(own_flags(&f.a).map(|b| b & FLAG_SPRINTING), Some(0), "vanilla clears sprinting after a knockback hit");
+    assert_eq!(
+        own_flags(&f.a).map(|b| b & FLAG_SPRINTING),
+        Some(0),
+        "vanilla clears sprinting after a knockback hit"
+    );
 }
 
 /// VANILLA: an uncharged sprint hit (s ≤ 0.9) is not a knockback attack:
@@ -155,8 +205,15 @@ async fn weak_sprint_hit_keeps_sprinting() {
     f.s.tick(2).await;
     let m = f.a.mark();
     f.a_hits(f.b.entity()).await;
-    assert!(!has_sound(&f.a.events_since(m), "entity.player.attack.knockback"), "no knockback sound on a weak hit");
-    assert_eq!(own_flags(&f.a).map(|b| b & FLAG_SPRINTING), Some(FLAG_SPRINTING), "sprint kept after a weak hit");
+    assert!(
+        !has_sound(&f.a.events_since(m), "entity.player.attack.knockback"),
+        "no knockback sound on a weak hit"
+    );
+    assert_eq!(
+        own_flags(&f.a).map(|b| b & FLAG_SPRINTING),
+        Some(FLAG_SPRINTING),
+        "sprint kept after a weak hit"
+    );
 }
 
 /// VANILLA: full netherite: KNOCKBACK_RESISTANCE = 4 × (double)0.1F;
@@ -165,7 +222,12 @@ async fn weak_sprint_hit_keeps_sprinting() {
 /// DETECTS: knockback resistance ignored or applied to damage only.
 #[tokio::test(start_paused = true)]
 async fn netherite_knockback_resistance() {
-    let items = [(HEAD, "netherite_helmet", 1), (CHEST, "netherite_chestplate", 1), (LEGS, "netherite_leggings", 1), (FEET, "netherite_boots", 1)];
+    let items = [
+        (HEAD, "netherite_helmet", 1),
+        (CHEST, "netherite_chestplate", 1),
+        (LEGS, "netherite_leggings", 1),
+        (FEET, "netherite_boots", 1),
+    ];
     let f = duel(None, &items).await;
     let m = f.b.mark();
     f.a_hits(f.b.entity()).await;
@@ -184,5 +246,9 @@ async fn rejected_hit_has_no_knockback() {
     f.s.tick(5).await;
     let m = f.b.mark();
     f.a_hits(f.b.entity()).await;
-    assert!(only_motion(&f, m).is_empty(), "rejected hit must not knock back:\n{}", quiet(&f.b.events_since(m)));
+    assert!(
+        only_motion(&f, m).is_empty(),
+        "rejected hit must not knock back:\n{}",
+        quiet(&f.b.events_since(m))
+    );
 }

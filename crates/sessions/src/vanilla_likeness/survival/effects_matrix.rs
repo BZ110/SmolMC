@@ -71,7 +71,11 @@ async fn assert_mining_boundary(
         block_util::start(&a, block_util::P, 1);
         s.settle().await;
         s.tick(ticks).await;
-        assert_eq!(block_util::block_at(&a, block_util::P), initial, "before STOP");
+        assert_eq!(
+            block_util::block_at(&a, block_util::P),
+            initial,
+            "before STOP"
+        );
         block_util::stop(&a, block_util::P, 2);
         s.settle().await;
         s.tick(1).await;
@@ -98,9 +102,16 @@ async fn haste_ii_speeds_mining_matching_get_destroy_progress() {
     let p = reference::progress(
         "diamond_pickaxe",
         reference::facts("deepslate"),
-        Mods { haste: Some(1), ..Default::default() },
+        Mods {
+            haste: Some(1),
+            ..Default::default()
+        },
     );
-    assert_eq!(reference::stop_ticks(p), Some(5), "reference Haste II deepslate stop_ticks");
+    assert_eq!(
+        reference::stop_ticks(p),
+        Some(5),
+        "reference Haste II deepslate stop_ticks"
+    );
 
     assert_mining_boundary("deepslate", "haste", 1, p, 5).await;
 }
@@ -118,9 +129,16 @@ async fn mining_fatigue_i_slows_mining_matching_get_destroy_progress() {
     let p = reference::progress(
         "diamond_pickaxe",
         reference::facts("stone"),
-        Mods { fatigue: Some(0), ..Default::default() },
+        Mods {
+            fatigue: Some(0),
+            ..Default::default()
+        },
     );
-    assert_eq!(reference::stop_ticks(p), Some(13), "reference Mining Fatigue I stone stop_ticks");
+    assert_eq!(
+        reference::stop_ticks(p),
+        Some(13),
+        "reference Mining Fatigue I stone stop_ticks"
+    );
 
     assert_mining_boundary("stone", "mining_fatigue", 0, p, 13).await;
 }
@@ -152,7 +170,11 @@ async fn speed_ii_syncs_attribute_and_accepts_movement() {
         Some(AttributeSnapshot {
             attribute: vanilla::attribute("movement_speed"),
             base: 0.10000000149011612,
-            modifiers: vec![("minecraft:effect.speed".into(), 0.20000000298023224 * 2.0, 2)],
+            modifiers: vec![(
+                "minecraft:effect.speed".into(),
+                0.20000000298023224 * 2.0,
+                2
+            )],
         }),
         "Speed II movement_speed attribute:\n{}",
         ctx(&ev_attr)
@@ -165,7 +187,9 @@ async fn speed_ii_syncs_attribute_and_accepts_movement() {
     s.tick(2).await;
     let ev_move = a.events_since(m_move);
     assert!(
-        !ev_move.iter().any(|e| matches!(e.pkt, Cb::PlayerPosition { .. })),
+        !ev_move
+            .iter()
+            .any(|e| matches!(e.pkt, Cb::PlayerPosition { .. })),
         "Speed II movement must not trigger corrective teleport:\n{}",
         ctx(&ev_move)
     );
@@ -202,7 +226,11 @@ async fn slowness_ii_syncs_attribute_and_accepts_movement() {
         Some(AttributeSnapshot {
             attribute: vanilla::attribute("movement_speed"),
             base: 0.10000000149011612,
-            modifiers: vec![("minecraft:effect.slowness".into(), -0.15000000596046448 * 2.0, 2)],
+            modifiers: vec![(
+                "minecraft:effect.slowness".into(),
+                -0.15000000596046448 * 2.0,
+                2
+            )],
         }),
         "Slowness II movement_speed attribute:\n{}",
         ctx(&ev_attr)
@@ -215,7 +243,9 @@ async fn slowness_ii_syncs_attribute_and_accepts_movement() {
     s.tick(2).await;
     let ev_move = a.events_since(m_move);
     assert!(
-        !ev_move.iter().any(|e| matches!(e.pkt, Cb::PlayerPosition { .. })),
+        !ev_move
+            .iter()
+            .any(|e| matches!(e.pkt, Cb::PlayerPosition { .. })),
         "Slowness II movement must not trigger corrective teleport:\n{}",
         ctx(&ev_move)
     );
@@ -268,7 +298,10 @@ async fn health_boost_i_raises_max_health_and_expiry_clamps_health() {
     s.fixture_effect(&a, "instant_health", 1, 1).await;
     s.tick(2).await;
     let boosted_hp = a.st().health.expect("SetHealth").0;
-    assert_eq!(boosted_hp, 24.0, "Health Boost I must allow healing up to 24.0");
+    assert_eq!(
+        boosted_hp, 24.0,
+        "Health Boost I must allow healing up to 24.0"
+    );
 
     // Wait past t0 + 40 for expiry.
     let elapsed = s.now() - t0;
@@ -287,7 +320,10 @@ async fn health_boost_i_raises_max_health_and_expiry_clamps_health() {
         ctx(&ev2)
     );
     let final_hp = a.st().health.expect("SetHealth").0;
-    assert_eq!(final_hp, 20.0, "health 24.0 must clamp back down to 20.0 on Health Boost expiry");
+    assert_eq!(
+        final_hp, 20.0,
+        "health 24.0 must clamp back down to 20.0 on Health Boost expiry"
+    );
     a.assert_healthy();
 }
 
@@ -326,8 +362,15 @@ async fn glowing_sets_and_clears_shared_flag_for_observer() {
         .into_iter()
         .map(|(t, f)| (t, f & 0x40 != 0))
         .collect();
-    assert!(self_flags.iter().any(|&(_, g)| g), "Alice self_meta must also receive 0x40");
-    assert_eq!(self_flags.last().map(|x| x.1), Some(false), "Alice 0x40 must clear on expiry");
+    assert!(
+        self_flags.iter().any(|&(_, g)| g),
+        "Alice self_meta must also receive 0x40"
+    );
+    assert_eq!(
+        self_flags.last().map(|x| x.1),
+        Some(false),
+        "Alice 0x40 must clear on expiry"
+    );
     a.assert_healthy();
     b.assert_healthy();
 }
@@ -356,10 +399,15 @@ async fn levitation_i_allows_ascent_without_fly_kick_and_prevents_fall_damage() 
         s.settle().await;
         s.tick(1).await;
     }
-    assert!(a.st().closed.is_none(), "Levitation I must exempt player from flying kick");
+    assert!(
+        a.st().closed.is_none(),
+        "Levitation I must exempt player from flying kick"
+    );
     let ev_up = a.events_since(m);
     assert!(
-        !ev_up.iter().any(|e| matches!(e.pkt, Cb::PlayerPosition { .. })),
+        !ev_up
+            .iter()
+            .any(|e| matches!(e.pkt, Cb::PlayerPosition { .. })),
         "Levitation I ascent must not trigger corrective teleports:\n{}",
         ctx(&ev_up)
     );
@@ -410,7 +458,11 @@ async fn slow_falling_with_jump_boost_ii_negates_fall_damage() {
     let (n, _fd) = fall(&s, &a, 64.0 + 15.0, [0.5, 64.0, 0.5], 0.5, true).await;
     s.tick(5).await;
     let ev = a.events_since(m);
-    assert!(observed(&ev, n, 5).is_empty(), "Slow Falling + Jump Boost II must negate fall damage:\n{}", ctx(&ev));
+    assert!(
+        observed(&ev, n, 5).is_empty(),
+        "Slow Falling + Jump Boost II must negate fall damage:\n{}",
+        ctx(&ev)
+    );
     assert!(damage_events(&a, &ev, a.entity()).is_empty());
     a.assert_healthy();
 }
@@ -440,8 +492,17 @@ async fn saturation_restores_food_and_saturation_and_clamps_to_food_level() {
         s.fixture_effect(&a, "saturation", 0, 1).await;
         s.tick(3).await;
         let ev = a.events_since(m);
-        let got: Vec<_> = healths(&ev).into_iter().filter(|x| x.0 > t0).map(|x| (x.0 - t0, x.2, x.3)).collect();
-        assert_eq!(got, vec![(1, 11, 2.0)], "Saturation I (amp=0) from (10, 0.0):\n{}", ctx(&ev));
+        let got: Vec<_> = healths(&ev)
+            .into_iter()
+            .filter(|x| x.0 > t0)
+            .map(|x| (x.0 - t0, x.2, x.3))
+            .collect();
+        assert_eq!(
+            got,
+            vec![(1, 11, 2.0)],
+            "Saturation I (amp=0) from (10, 0.0):\n{}",
+            ctx(&ev)
+        );
         a.assert_healthy();
     }
     // 2. Saturation I (amp=0) from (19, 19.0) -> (20, 20.0) clamped to foodLevel
@@ -454,8 +515,17 @@ async fn saturation_restores_food_and_saturation_and_clamps_to_food_level() {
         s.fixture_effect(&a, "saturation", 0, 1).await;
         s.tick(3).await;
         let ev = a.events_since(m);
-        let got: Vec<_> = healths(&ev).into_iter().filter(|x| x.0 > t0).map(|x| (x.0 - t0, x.2, x.3)).collect();
-        assert_eq!(got, vec![(1, 20, 20.0)], "Saturation I must clamp saturation <= foodLevel:\n{}", ctx(&ev));
+        let got: Vec<_> = healths(&ev)
+            .into_iter()
+            .filter(|x| x.0 > t0)
+            .map(|x| (x.0 - t0, x.2, x.3))
+            .collect();
+        assert_eq!(
+            got,
+            vec![(1, 20, 20.0)],
+            "Saturation I must clamp saturation <= foodLevel:\n{}",
+            ctx(&ev)
+        );
         a.assert_healthy();
     }
     // 3. Saturation II (amp=1) from (10, 0.0) -> (12, 4.0)
@@ -468,8 +538,17 @@ async fn saturation_restores_food_and_saturation_and_clamps_to_food_level() {
         s.fixture_effect(&a, "saturation", 1, 1).await;
         s.tick(3).await;
         let ev = a.events_since(m);
-        let got: Vec<_> = healths(&ev).into_iter().filter(|x| x.0 > t0).map(|x| (x.0 - t0, x.2, x.3)).collect();
-        assert_eq!(got, vec![(1, 12, 4.0)], "Saturation II (amp=1) from (10, 0.0):\n{}", ctx(&ev));
+        let got: Vec<_> = healths(&ev)
+            .into_iter()
+            .filter(|x| x.0 > t0)
+            .map(|x| (x.0 - t0, x.2, x.3))
+            .collect();
+        assert_eq!(
+            got,
+            vec![(1, 12, 4.0)],
+            "Saturation II (amp=1) from (10, 0.0):\n{}",
+            ctx(&ev)
+        );
         a.assert_healthy();
     }
 }
@@ -507,23 +586,51 @@ async fn peaceful_difficulty_passively_heals_every_20_ticks_and_prevents_hunger_
         if h > prev_hp {
             assert_eq!(h, prev_hp + 1.0, "Peaceful heal must be +1.0 per 20 ticks");
             heal_ticks.push(t);
-            assert_eq!(sat, heal_ticks.len() as f32, "Peaceful saturation at each heal");
+            assert_eq!(
+                sat,
+                heal_ticks.len() as f32,
+                "Peaceful saturation at each heal"
+            );
             prev_hp = h;
         }
         if f > prev_food {
-            assert_eq!(f, prev_food + 1, "Peaceful food regen must be +1 per 10 ticks");
+            assert_eq!(
+                f,
+                prev_food + 1,
+                "Peaceful food regen must be +1 per 10 ticks"
+            );
             food_ticks.push(t);
             prev_food = f;
         }
     }
-    assert_eq!(prev_hp, 13.0, "60 Peaceful ticks must heal 3.0 HP (10 -> 13); events:\n{}", ctx(&ev));
+    assert_eq!(
+        prev_hp,
+        13.0,
+        "60 Peaceful ticks must heal 3.0 HP (10 -> 13); events:\n{}",
+        ctx(&ev)
+    );
     assert_eq!(heal_ticks.len(), 3);
-    assert_eq!(heal_ticks[1] - heal_ticks[0], 20, "Peaceful heals must be 20 ticks apart: {heal_ticks:?}");
-    assert_eq!(heal_ticks[2] - heal_ticks[1], 20, "Peaceful heals must be 20 ticks apart: {heal_ticks:?}");
-    assert_eq!(prev_food, 16, "60 Peaceful ticks must restore 6 food (10 -> 16)");
+    assert_eq!(
+        heal_ticks[1] - heal_ticks[0],
+        20,
+        "Peaceful heals must be 20 ticks apart: {heal_ticks:?}"
+    );
+    assert_eq!(
+        heal_ticks[2] - heal_ticks[1],
+        20,
+        "Peaceful heals must be 20 ticks apart: {heal_ticks:?}"
+    );
+    assert_eq!(
+        prev_food, 16,
+        "60 Peaceful ticks must restore 6 food (10 -> 16)"
+    );
     assert_eq!(food_ticks.len(), 6);
     for w in food_ticks.windows(2) {
-        assert_eq!(w[1] - w[0], 10, "Peaceful food restores must be 10 ticks apart: {food_ticks:?}");
+        assert_eq!(
+            w[1] - w[0],
+            10,
+            "Peaceful food restores must be 10 ticks apart: {food_ticks:?}"
+        );
     }
 
     // Verify exhaustion > 4.0 does NOT decrease food on Peaceful.
@@ -595,7 +702,8 @@ async fn normal_difficulty_starvation_stops_at_one_health() {
         ctx(&ev)
     );
     assert!(
-        !ev.iter().any(|e| matches!(e.pkt, Cb::PlayerCombatKill { .. })),
+        !ev.iter()
+            .any(|e| matches!(e.pkt, Cb::PlayerCombatKill { .. })),
         "Normal starvation must never kill"
     );
     a.assert_healthy();
@@ -625,10 +733,15 @@ async fn hard_difficulty_starvation_kills_player_to_zero() {
     );
     assert_eq!(
         damage_events(&a, &ev, a.entity()),
-        vec![(n + 80, "minecraft:starve".to_string()), (n + 160, "minecraft:starve".to_string())]
+        vec![
+            (n + 80, "minecraft:starve".to_string()),
+            (n + 160, "minecraft:starve".to_string())
+        ]
     );
     let kill = ev.iter().find_map(|e| match &e.pkt {
-        Cb::PlayerCombatKill { id, message } if *id == a.entity() => message.translate_key().map(str::to_owned),
+        Cb::PlayerCombatKill { id, message } if *id == a.entity() => {
+            message.translate_key().map(str::to_owned)
+        }
         _ => None,
     });
     assert_eq!(kill.as_deref(), Some("death.attack.starve"));

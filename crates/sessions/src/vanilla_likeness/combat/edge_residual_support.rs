@@ -17,7 +17,11 @@ use crate::vanilla_likeness::harness::backend::Backend;
 /// the client's profile UUID, for `Target`, `Owner` and `angry_at` NBT.
 pub(super) fn uuid_nbt(c: &Client) -> String {
     let u = c.uuid();
-    let w: Vec<String> = (0..4).map(|i| i32::from_be_bytes([u[4 * i], u[4 * i + 1], u[4 * i + 2], u[4 * i + 3]]).to_string()).collect();
+    let w: Vec<String> = (0..4)
+        .map(|i| {
+            i32::from_be_bytes([u[4 * i], u[4 * i + 1], u[4 * i + 2], u[4 * i + 3]]).to_string()
+        })
+        .collect();
     format!("[I;{}]", w.join(","))
 }
 
@@ -25,12 +29,28 @@ pub(super) fn uuid_nbt(c: &Client) -> String {
 /// arrival order; names from the observer's synced `minecraft:damage_type`
 /// registry, ids as decoded (`-1` = none; the packet carries id + 1).
 pub(super) fn typed(observer: &Client, ev: &[Event], victim: i32) -> Vec<(String, i32, i32)> {
-    let table = observer.st().registries.get("minecraft:damage_type").cloned().unwrap_or_default();
+    let table = observer
+        .st()
+        .registries
+        .get("minecraft:damage_type")
+        .cloned()
+        .unwrap_or_default();
     ev.iter()
         .filter_map(|e| match e.pkt {
-            Cb::DamageEvent { id, source_type, cause, direct, .. } if id == victim => {
-                Some((table.get(source_type as usize).cloned().unwrap_or_else(|| format!("<unknown {source_type}>")), cause, direct))
-            }
+            Cb::DamageEvent {
+                id,
+                source_type,
+                cause,
+                direct,
+                ..
+            } if id == victim => Some((
+                table
+                    .get(source_type as usize)
+                    .cloned()
+                    .unwrap_or_else(|| format!("<unknown {source_type}>")),
+                cause,
+                direct,
+            )),
             _ => None,
         })
         .collect()
@@ -48,7 +68,9 @@ pub(super) fn hit_ticks(ev: &[Event], victim: i32) -> Vec<u64> {
 /// for `victim` in `ev` (`ServerPlayer.doTick` sends it in the same player
 /// tick that applied the damage).
 pub(super) fn health_after_first_hit(ev: &[Event], victim: i32) -> Option<f32> {
-    let i = ev.iter().position(|e| matches!(e.pkt, Cb::DamageEvent { id, .. } if id == victim))?;
+    let i = ev
+        .iter()
+        .position(|e| matches!(e.pkt, Cb::DamageEvent { id, .. } if id == victim))?;
     ev[i..].iter().find_map(|e| match e.pkt {
         Cb::Health { health, .. } => Some(health),
         _ => None,
@@ -58,14 +80,26 @@ pub(super) fn health_after_first_hit(ev: &[Event], victim: i32) -> Option<f32> {
 /// Bounded wait in bulk steps of `chunk` ticks (stock: one `tick step
 /// <chunk>` per step) until `pred` holds on `c`'s state; at most `max`
 /// ticks. Returns the ticks advanced. Panics with `what` on timeout.
-pub(super) async fn wait_bulk(b: &Backend, c: &Client, max: u64, chunk: u64, what: &str, pred: impl Fn(&crate::vanilla_likeness::harness::ClientState) -> bool) -> u64 {
+pub(super) async fn wait_bulk(
+    b: &Backend,
+    c: &Client,
+    max: u64,
+    chunk: u64,
+    what: &str,
+    pred: impl Fn(&crate::vanilla_likeness::harness::ClientState) -> bool,
+) -> u64 {
     b.quiet().await;
     let mut t = 0;
     loop {
         if pred(&c.st()) {
             return t;
         }
-        assert!(t < max, "`{what}` not reached within {max} ticks (stock={}); last events:\n{}", b.is_stock(), tail(c, 40));
+        assert!(
+            t < max,
+            "`{what}` not reached within {max} ticks (stock={}); last events:\n{}",
+            b.is_stock(),
+            tail(c, 40)
+        );
         b.tick_bulk(chunk).await;
         t += chunk;
     }
@@ -101,8 +135,13 @@ pub(super) async fn crowd(b: &Backend, diff: Diff, who: &[(&str, [f64; 3], f32)]
     b.freeze().await;
     match b {
         Backend::Stock(s) => {
-            s.run("gamerule natural_health_regeneration false", "natural_health_regeneration").await;
-            s.run("gamerule spawn_monsters false", "spawn_monsters").await;
+            s.run(
+                "gamerule natural_health_regeneration false",
+                "natural_health_regeneration",
+            )
+            .await;
+            s.run("gamerule spawn_monsters false", "spawn_monsters")
+                .await;
             s.time_set(18_000).await;
             s.step(1).await;
         }
@@ -111,7 +150,10 @@ pub(super) async fn crowd(b: &Backend, diff: Diff, who: &[(&str, [f64; 3], f32)]
     set_difficulty(b, &cs[0], diff).await;
     for (c, (name, pos, yaw)) in cs.iter().zip(who) {
         b.move_player(c, name, *pos, Some((*yaw, 0.0))).await;
-        c.send_all(vec![out::move_pos_rot(*pos, *yaw, 0.0, true), out::client_tick_end()]);
+        c.send_all(vec![
+            out::move_pos_rot(*pos, *yaw, 0.0, true),
+            out::client_tick_end(),
+        ]);
     }
     b.quiet().await;
     for (c, (name, _, _)) in cs.iter().zip(who) {
@@ -130,7 +172,14 @@ pub(super) async fn crowd(b: &Backend, diff: Diff, who: &[(&str, [f64; 3], f32)]
 
 /// `/gamerule <rule> <value>` (console on stock, operator gate on SmolMC).
 pub(super) async fn rule(b: &Backend, op: &Client, name: &str, value: &str) {
-    op_command(b, op, &format!("gamerule {name} {value}"), &format!("is now set to {value}"), &format!("commands.gamerule.set[{name},{value}]")).await;
+    op_command(
+        b,
+        op,
+        &format!("gamerule {name} {value}"),
+        &format!("is now set to {value}"),
+        &format!("commands.gamerule.set[{name},{value}]"),
+    )
+    .await;
 }
 
 // --------------------------------------------------------------- elytra
@@ -176,7 +225,11 @@ pub(super) fn glide_update(m: [f64; 3]) -> [f64; 3] {
     // leanAngle < 0 branch skipped: leanAngle is exactly 0.
     x += (lx / look_hor * move_hor - x) * 0.1;
     z += (lz / look_hor * move_hor - z) * 0.1;
-    [x * 0.9900000095367432, y * 0.9800000190734863, z * 0.9900000095367432]
+    [
+        x * 0.9900000095367432,
+        y * 0.9800000190734863,
+        z * 0.9900000095367432,
+    ]
 }
 
 /// Free glide (no collision) from the resting motion: for each player tick
@@ -237,7 +290,11 @@ fn edge_residual_glide_port_anchors() {
     for n in [26, 27, 79, 80] {
         let g = wall_gap(n);
         let s = glide_sequence(n);
-        assert!(g - s[n - 2].1 > 1e-3 && s[n - 1].1 - g > 1e-3, "tick {n}: gap {g} vs {:?}", &s[n - 2..]);
+        assert!(
+            g - s[n - 2].1 > 1e-3 && s[n - 1].1 - g > 1e-3,
+            "tick {n}: gap {g} vs {:?}",
+            &s[n - 2..]
+        );
     }
     assert_eq!(resting_y(), -0.0784000015258789);
 }

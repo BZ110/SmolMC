@@ -27,7 +27,13 @@ const DRAW: u64 = 15;
 ///   applied to the speed instead of the base damage.
 /// LIMITS: needs `/enchant` (operator); SmolMC stops at the operator gate.
 async fn powered(b: &Backend, level: i32) {
-    let (a, d) = prepare(b, YAW_NEG_X, &[(HOTBAR0, "bow", 1), (OFFHAND, "arrow", 1)], &[]).await;
+    let (a, d) = prepare(
+        b,
+        YAW_NEG_X,
+        &[(HOTBAR0, "bow", 1), (OFFHAND, "arrow", 1)],
+        &[],
+    )
+    .await;
     equip_enchantment(b, &a, "power", level).await;
     let am = a.mark();
     let dm = d.mark();
@@ -43,9 +49,17 @@ async fn powered(b: &Backend, level: i32) {
     assert_eq!(shot.len(), 1, "one arrow:\n{}", quiet(&ae));
     let base = ARROW_BASE_DAMAGE + f64::from(1.0f32 + 0.5f32 * (level - 1) as f32);
     let damage = point_blank_damage(DRAW, base);
-    assert_health(&d, 20.0 - damage as f32, &format!("Power {level} arrow deals {damage}"));
+    assert_health(
+        &d,
+        20.0 - damage as f32,
+        &format!("Power {level} arrow deals {damage}"),
+    );
     let ty = damage_type(&d, "arrow");
-    assert_eq!(damage_events(&de, d.entity()), vec![(ty, a.entity(), shot[0].0, None)], "arrow DamageEvent");
+    assert_eq!(
+        damage_events(&de, d.entity()),
+        vec![(ty, a.entity(), shot[0].0, None)],
+        "arrow DamageEvent"
+    );
     a.assert_healthy();
     d.assert_healthy();
 }

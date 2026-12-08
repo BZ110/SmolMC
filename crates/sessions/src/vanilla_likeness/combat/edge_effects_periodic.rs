@@ -32,7 +32,11 @@ use super::*;
 
 /// Lone player at `health`; gives `effects` (name, amp, duration) in one gap
 /// at `t0`, lets `ticks` pass. Returns (server, client, t0, events).
-async fn periodic(health: f32, effects: &[(&str, u8, i32)], ticks: u64) -> (Server, Client, u64, Vec<Event>) {
+async fn periodic(
+    health: f32,
+    effects: &[(&str, u8, i32)],
+    ticks: u64,
+) -> (Server, Client, u64, Vec<Event>) {
     let (s, a) = lone("Target", health).await;
     let m = a.mark();
     let t0 = s.now();
@@ -47,7 +51,13 @@ async fn periodic(health: f32, effects: &[(&str, u8, i32)], ticks: u64) -> (Serv
 /// Expected SetHealth steps for 1.0-per-hit damage at `ticks`, from `health`.
 fn one_per_hit(health: f32, ticks: &[u64]) -> Vec<(u64, f32)> {
     let mut h = health;
-    ticks.iter().map(|&k| { h -= 1.0; (k, h) }).collect()
+    ticks
+        .iter()
+        .map(|&k| {
+            h -= 1.0;
+            (k, h)
+        })
+        .collect()
 }
 
 /// VANILLA: Poison checks `getHealth() > 1.0F` before hurting, not the
@@ -137,8 +147,16 @@ regen_interval! {
 #[tokio::test(start_paused = true)]
 async fn poison_and_wither_due_in_the_same_tick_cost_one_heart() {
     let (_s, a, t0, ev) = periodic(20.0, &[("poison", 0, 100), ("wither", 0, 80)], 85).await;
-    assert_eq!(health_steps(&ev, t0), one_per_hit(20.0, &[1, 26, 41, 51, 76]), "{}", quiet(&ev));
-    let at_one = damage_types(&a, &ev, a.entity()).into_iter().filter(|x| x.0 == t0 + 1).count();
+    assert_eq!(
+        health_steps(&ev, t0),
+        one_per_hit(20.0, &[1, 26, 41, 51, 76]),
+        "{}",
+        quiet(&ev)
+    );
+    let at_one = damage_types(&a, &ev, a.entity())
+        .into_iter()
+        .filter(|x| x.0 == t0 + 1)
+        .count();
     assert_eq!(at_one, 1, "DamageEvents at t0+1:\n{}", quiet(&ev));
 }
 
@@ -186,9 +204,18 @@ async fn poison_does_not_drain_absorption_at_one_health() {
     s.fixture_effect(&a, "poison", 0, 50).await;
     s.tick(55).await;
     let ev = a.events_since(m);
-    assert_eq!(absorption_steps(&ev, a.entity(), t0), vec![], "{}", quiet(&ev));
+    assert_eq!(
+        absorption_steps(&ev, a.entity(), t0),
+        vec![],
+        "{}",
+        quiet(&ev)
+    );
     assert_eq!(damage_types(&a, &ev, a.entity()), vec![]);
-    assert_eq!(a.st().self_meta.get(&META_ABSORPTION).cloned(), Some(MetaValue::Float(4.0)), "PRECONDITION: Absorption I gave 4.0");
+    assert_eq!(
+        a.st().self_meta.get(&META_ABSORPTION).cloned(),
+        Some(MetaValue::Float(4.0)),
+        "PRECONDITION: Absorption I gave 4.0"
+    );
 }
 
 /// VANILLA: `actuallyHurt` takes damage from absorption first. Poison D =
@@ -211,10 +238,22 @@ async fn poison_drains_absorption_before_health() {
     s.fixture_effect(&a, "poison", 0, 100).await;
     s.tick(85).await;
     let ev = a.events_since(m);
-    assert_eq!(absorption_steps(&ev, a.entity(), t0), vec![(2, 3.0), (27, 2.0), (52, 1.0), (77, 0.0)], "{}", quiet(&ev));
+    assert_eq!(
+        absorption_steps(&ev, a.entity(), t0),
+        vec![(2, 3.0), (27, 2.0), (52, 1.0), (77, 0.0)],
+        "{}",
+        quiet(&ev)
+    );
     assert_eq!(health_steps(&ev, t0), vec![], "health must not change");
-    let removed: Vec<u64> = effect_removals(&ev, a.entity(), "absorption").into_iter().map(|t| t - t0).collect();
-    assert!(removed.len() == 1 && (76..=77).contains(&removed[0]), "RemoveMobEffect(absorption) ticks {removed:?}\n{}", quiet(&ev));
+    let removed: Vec<u64> = effect_removals(&ev, a.entity(), "absorption")
+        .into_iter()
+        .map(|t| t - t0)
+        .collect();
+    assert!(
+        removed.len() == 1 && (76..=77).contains(&removed[0]),
+        "RemoveMobEffect(absorption) ticks {removed:?}\n{}",
+        quiet(&ev)
+    );
 }
 
 /// VANILLA: Wither with no attacker and no kill credit:
@@ -225,7 +264,16 @@ async fn poison_drains_absorption_before_health() {
 #[tokio::test(start_paused = true)]
 async fn wither_death_message_without_attacker() {
     let (_s, a, _t0, ev) = periodic(1.0, &[("wither", 0, 40)], 3).await;
-    assert_eq!(kill_messages(&ev), vec![(a.entity(), Some("death.attack.wither".to_string()), "death.attack.wither[Target]".to_string())], "{}", quiet(&ev));
+    assert_eq!(
+        kill_messages(&ev),
+        vec![(
+            a.entity(),
+            Some("death.attack.wither".to_string()),
+            "death.attack.wither[Target]".to_string()
+        )],
+        "{}",
+        quiet(&ev)
+    );
 }
 
 /// A's diamond sword takes B from 8 to 1 health in the gap before
@@ -255,7 +303,16 @@ async fn wither_kill_after_hit(j: u64) -> (Fight, Vec<(i32, Option<String>, Stri
 #[tokio::test(start_paused = true)]
 async fn wither_kill_100_ticks_after_a_hit_credits_the_attacker() {
     let (f, msgs) = wither_kill_after_hit(100).await;
-    assert_eq!(msgs, vec![(f.b.entity(), Some("death.attack.wither.player".to_string()), "death.attack.wither.player[B,A]".to_string())], "B's last events:\n{}", tail(&f.b, 12));
+    assert_eq!(
+        msgs,
+        vec![(
+            f.b.entity(),
+            Some("death.attack.wither.player".to_string()),
+            "death.attack.wither.player[B,A]".to_string()
+        )],
+        "B's last events:\n{}",
+        tail(&f.b, 12)
+    );
 }
 
 /// VANILLA: at tick 101 the memory is already 0 → `lastHurtByPlayer = null`,
@@ -266,7 +323,16 @@ async fn wither_kill_100_ticks_after_a_hit_credits_the_attacker() {
 #[tokio::test(start_paused = true)]
 async fn wither_kill_101_ticks_after_a_hit_has_no_credit() {
     let (f, msgs) = wither_kill_after_hit(101).await;
-    assert_eq!(msgs, vec![(f.b.entity(), Some("death.attack.wither".to_string()), "death.attack.wither[B]".to_string())], "B's last events:\n{}", tail(&f.b, 12));
+    assert_eq!(
+        msgs,
+        vec![(
+            f.b.entity(),
+            Some("death.attack.wither".to_string()),
+            "death.attack.wither[B]".to_string()
+        )],
+        "B's last events:\n{}",
+        tail(&f.b, 12)
+    );
 }
 
 /// VANILLA: a lethal Wither tick is not `bypasses_invulnerability`, so
@@ -285,7 +351,8 @@ async fn wither_kill_101_ticks_after_a_hit_has_no_credit() {
 #[tokio::test(start_paused = true)]
 async fn totem_pops_on_lethal_wither_and_clears_it() {
     let (s, a) = lone("Target", 1.0).await;
-    s.fixture_inventory(&a, &[(OFFHAND, "totem_of_undying", 1)]).await;
+    s.fixture_inventory(&a, &[(OFFHAND, "totem_of_undying", 1)])
+        .await;
     s.fixture_vitals(&a, 1.0, 17, 0.0, 0.0).await;
     s.tick(2).await;
     let m = a.mark();
@@ -296,11 +363,30 @@ async fn totem_pops_on_lethal_wither_and_clears_it() {
     let ev = a.events_since(m);
     let me = a.entity();
     assert_eq!(entity_events(&ev, me), vec![35], "{}", quiet(&ev));
-    assert_eq!(effect_removals(&ev, me, "wither"), vec![t0 + 1], "{}", quiet(&ev));
+    assert_eq!(
+        effect_removals(&ev, me, "wither"),
+        vec![t0 + 1],
+        "{}",
+        quiet(&ev)
+    );
     assert_eq!(effect_removals(&ev, me, "poison"), vec![t0 + 1]);
-    assert_eq!(effect_packets(&ev, me, "regeneration"), vec![(t0 + 1, 1, 900, 14)]);
-    assert_eq!(effect_packets(&ev, me, "absorption"), vec![(t0 + 1, 1, 100, 14)]);
-    assert_eq!(effect_packets(&ev, me, "fire_resistance"), vec![(t0 + 1, 0, 800, 14)]);
-    assert_eq!(health_steps(&ev, t0).first().copied(), Some((2, 2.0)), "{}", quiet(&ev));
+    assert_eq!(
+        effect_packets(&ev, me, "regeneration"),
+        vec![(t0 + 1, 1, 900, 14)]
+    );
+    assert_eq!(
+        effect_packets(&ev, me, "absorption"),
+        vec![(t0 + 1, 1, 100, 14)]
+    );
+    assert_eq!(
+        effect_packets(&ev, me, "fire_resistance"),
+        vec![(t0 + 1, 0, 800, 14)]
+    );
+    assert_eq!(
+        health_steps(&ev, t0).first().copied(),
+        Some((2, 2.0)),
+        "{}",
+        quiet(&ev)
+    );
     assert_eq!(kill_messages(&ev), vec![]);
 }

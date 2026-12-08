@@ -21,9 +21,9 @@
 //!   the defender wears nothing in every row anyway (`CombatRules` with
 //!   armor 0 is the identity), and has no effects.
 use super::edge_audit_support::*;
-use super::edge_death_common::{damage, duelists, ATTACKER, DEFENDER};
+use super::edge_death_common::{ATTACKER, DEFENDER, damage, duelists};
 use super::edge_defense_support::{dtype, health_after_first};
-use super::edge_mobs_support::{dual, scaled, set_difficulty, Diff};
+use super::edge_mobs_support::{Diff, dual, scaled, set_difficulty};
 use super::*;
 use crate::vanilla_likeness::harness::backend::Backend;
 
@@ -39,7 +39,14 @@ use crate::vanilla_likeness::harness::backend::Backend;
 /// DETECTS: scaling applied only to mob attacks, `always` types left
 ///   unscaled, the EASY `min` evaluated the wrong way round, player-caused or
 ///   entity-less `generic` damage scaled.
-async fn scaled_hit(b: &Backend, diff: Diff, ty: &str, amount: f32, by_attacker: bool, scales: bool) {
+async fn scaled_hit(
+    b: &Backend,
+    diff: Diff,
+    ty: &str,
+    amount: f32,
+    by_attacker: bool,
+    scales: bool,
+) {
     let (a, d) = duelists(b, &[], &[]).await;
     set_difficulty(b, &a, diff).await;
     let dm = d.mark();
@@ -55,7 +62,12 @@ async fn scaled_hit(b: &Backend, diff: Diff, ty: &str, amount: f32, by_attacker:
         diff.name(),
         quiet(&dev)
     );
-    assert_eq!(count_hits(&d, &dev, d.entity(), ty), 1, "one DamageEvent: {}", quiet(&dev));
+    assert_eq!(
+        count_hits(&d, &dev, d.entity(), ty),
+        1,
+        "one DamageEvent: {}",
+        quiet(&dev)
+    );
     a.assert_healthy();
     d.assert_healthy();
 }
@@ -76,8 +88,16 @@ async fn peaceful_explosion_rejected(b: &Backend) {
     damage_rejected(b, &a, DEFENDER, 4.0, "explosion").await;
     b.tick_bulk(5).await;
     let (aev, dev) = (a.events_since(am), d.events_since(dm));
-    assert!(damage_events(&dev, d.entity()).is_empty(), "no DamageEvent at PEACEFUL: {}", quiet(&dev));
-    assert!(hurt_family(&aev).is_empty(), "no hurt sound at PEACEFUL: {}", quiet(&aev));
+    assert!(
+        damage_events(&dev, d.entity()).is_empty(),
+        "no DamageEvent at PEACEFUL: {}",
+        quiet(&dev)
+    );
+    assert!(
+        hurt_family(&aev).is_empty(),
+        "no hurt sound at PEACEFUL: {}",
+        quiet(&aev)
+    );
     assert_health(&d, 20.0, "explosion at PEACEFUL");
     a.assert_healthy();
     d.assert_healthy();

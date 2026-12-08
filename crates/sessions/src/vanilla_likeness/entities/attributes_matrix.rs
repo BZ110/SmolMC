@@ -107,21 +107,37 @@ async fn verify_mob_pairing_and_health(spec: &MobSpec) {
         spec.id
     );
     assert_eq!(added[0].2, spawn, "AddEntity pos mismatch for {}", spec.id);
-    assert_eq!(added[0].3, [0.0; 3], "AddEntity vel must be zero for {}", spec.id);
+    assert_eq!(
+        added[0].3, [0.0; 3],
+        "AddEntity vel must be zero for {}",
+        spec.id
+    );
     assert_eq!(added[0].4, 0, "AddEntity data must be 0 for {}", spec.id);
 
     let health = ev
         .iter()
         .filter_map(|e| match &e.pkt {
-            Cb::EntityData { id: eid, values } if *eid == id => values.iter().find_map(|(k, v)| match (k, v) {
-                (9, MetaValue::Float(h)) => Some((e.seq, *h)),
-                _ => None,
-            }),
+            Cb::EntityData { id: eid, values } if *eid == id => {
+                values.iter().find_map(|(k, v)| match (k, v) {
+                    (9, MetaValue::Float(h)) => Some((e.seq, *h)),
+                    _ => None,
+                })
+            }
             _ => None,
         })
         .next()
-        .unwrap_or_else(|| panic!("missing initial DATA_HEALTH_ID (index 9) for {} #{id}:\n{}", spec.id, fmt_events(&ev)));
-    assert!(health.0 > added[0].0, "EntityData must follow AddEntity for {}", spec.id);
+        .unwrap_or_else(|| {
+            panic!(
+                "missing initial DATA_HEALTH_ID (index 9) for {} #{id}:\n{}",
+                spec.id,
+                fmt_events(&ev)
+            )
+        });
+    assert!(
+        health.0 > added[0].0,
+        "EntityData must follow AddEntity for {}",
+        spec.id
+    );
     check_initial_health(spec, health.1);
     viewer.assert_healthy();
 }
@@ -164,19 +180,34 @@ async fn all_summonable_mobs_pairing_and_initial_health_matrix() {
                 _ => None,
             });
             let (uuid, kind, pos) = add.unwrap_or_else(|| {
-                panic!("missing AddEntity for {} #{id}:\n{}", spec.id, fmt_events(&ev))
+                panic!(
+                    "missing AddEntity for {} #{id}:\n{}",
+                    spec.id,
+                    fmt_events(&ev)
+                )
             });
-            assert!(uuids.insert(uuid), "duplicate UUID {uuid:?} for {}", spec.id);
-            assert_eq!(kind, vanilla::entity_type(spec.entity_type), "wrong kind for {}", spec.id);
+            assert!(
+                uuids.insert(uuid),
+                "duplicate UUID {uuid:?} for {}",
+                spec.id
+            );
+            assert_eq!(
+                kind,
+                vanilla::entity_type(spec.entity_type),
+                "wrong kind for {}",
+                spec.id
+            );
             assert_eq!(pos, spawn, "wrong pos for {}", spec.id);
 
             let hp = ev
                 .iter()
                 .find_map(|e| match &e.pkt {
-                    Cb::EntityData { id: eid, values } if *eid == id => values.iter().find_map(|(k, v)| match (k, v) {
-                        (9, MetaValue::Float(h)) => Some(*h),
-                        _ => None,
-                    }),
+                    Cb::EntityData { id: eid, values } if *eid == id => {
+                        values.iter().find_map(|(k, v)| match (k, v) {
+                            (9, MetaValue::Float(h)) => Some(*h),
+                            _ => None,
+                        })
+                    }
                     _ => None,
                 })
                 .unwrap_or_else(|| panic!("missing DATA_HEALTH_ID index 9 for {}", spec.id));
@@ -249,7 +280,9 @@ async fn peaceful_difficulty_despawns_disallowed_monsters_and_keeps_allowed_mobs
     let mut spawned = Vec::new();
     for (i, id) in sample_ids.iter().enumerate() {
         let spec = mob_spec(id);
-        let eid = s.fixture_mob(spec.id, [4.5 + (i as f64) * 3.0, 64.0, 0.5]).await;
+        let eid = s
+            .fixture_mob(spec.id, [4.5 + (i as f64) * 3.0, 64.0, 0.5])
+            .await;
         spawned.push((spec, eid));
     }
     s.tick(2).await;
@@ -263,9 +296,17 @@ async fn peaceful_difficulty_despawns_disallowed_monsters_and_keeps_allowed_mobs
     for (spec, eid) in spawned {
         let alive = st.entities.contains_key(&eid);
         if spec.allowed_in_peaceful {
-            assert!(alive, "{} (allowed_in_peaceful=true) must survive peaceful difficulty", spec.id);
+            assert!(
+                alive,
+                "{} (allowed_in_peaceful=true) must survive peaceful difficulty",
+                spec.id
+            );
         } else {
-            assert!(!alive, "{} (allowed_in_peaceful=false) must despawn in peaceful difficulty", spec.id);
+            assert!(
+                !alive,
+                "{} (allowed_in_peaceful=false) must despawn in peaceful difficulty",
+                spec.id
+            );
         }
     }
     drop(st);
@@ -292,7 +333,9 @@ async fn check_lava_immunity(spec: &MobSpec) {
     s.tick(25).await;
 
     let ev = viewer.events_since(mark);
-    let took_damage = ev.iter().any(|e| matches!(e.pkt, Cb::DamageEvent { id: eid, .. } if eid == id));
+    let took_damage = ev
+        .iter()
+        .any(|e| matches!(e.pkt, Cb::DamageEvent { id: eid, .. } if eid == id));
     let on_fire = ev.iter().any(|e| {
         matches!(&e.pkt, Cb::EntityData { id: eid, values } if *eid == id && values.iter().any(|(k, v)| *k == 0 && matches!(v, MetaValue::Byte(b) if *b & 0x01 != 0)))
     });
@@ -382,16 +425,22 @@ async fn client_tracking_range_boundary_pairs_inside_and_untracks_outside() {
 
     // Move within 80 blocks of [84.5, 66.0, 0.5] (to x=12.5 -> distance 72 <= 80).
     walk_to(&s, &viewer, [12.5, 64.0, 0.5]).await;
-    s.until(&viewer, 10, "bat paired inside 80-block tracking range", |st| {
-        st.entities.contains_key(&bat_id)
-    })
+    s.until(
+        &viewer,
+        10,
+        "bat paired inside 80-block tracking range",
+        |st| st.entities.contains_key(&bat_id),
+    )
     .await;
 
     // Move back to [0.5, 64.0, 0.5] (distance 84 > 80) and verify bat is untracked.
     walk_to(&s, &viewer, [0.5, 64.0, 0.5]).await;
-    s.until(&viewer, 10, "bat untracked outside 80-block tracking range", |st| {
-        !st.entities.contains_key(&bat_id)
-    })
+    s.until(
+        &viewer,
+        10,
+        "bat untracked outside 80-block tracking range",
+        |st| !st.entities.contains_key(&bat_id),
+    )
     .await;
 
     viewer.assert_healthy();

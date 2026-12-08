@@ -15,7 +15,10 @@ fn send_move(c: &Client, pos: [f64; 3], on_ground: bool) {
 
 fn send_move_rot(c: &Client, pos: [f64; 3], yaw: f32, pitch: f32, on_ground: bool) {
     c.st().position = Some(pos);
-    c.send_all(vec![out::move_pos_rot(pos, yaw, pitch, on_ground), out::client_tick_end()]);
+    c.send_all(vec![
+        out::move_pos_rot(pos, yaw, pitch, on_ground),
+        out::client_tick_end(),
+    ]);
 }
 
 fn item_count(c: &Client, name: &str) -> i32 {
@@ -100,7 +103,13 @@ fn decode_set_player_team(raw: &[u8]) -> Option<TeamPacket> {
         Vec::new()
     };
     r.finish().ok()?;
-    Some(TeamPacket { name, method, color, options, players })
+    Some(TeamPacket {
+        name,
+        method,
+        color,
+        options,
+        players,
+    })
 }
 
 #[derive(Debug)]
@@ -138,7 +147,11 @@ fn decode_disguised_chat(raw: &[u8]) -> Option<DisguisedChat> {
     let _sender_name = r.text().ok()?;
     let _target_name = r.optional(|r| r.text()).ok()?;
     r.finish().ok()?;
-    Some(DisguisedChat { message, chat_type_index, inline_key })
+    Some(DisguisedChat {
+        message,
+        chat_type_index,
+        inline_key,
+    })
 }
 
 // ===========================================================================
@@ -160,29 +173,53 @@ async fn scoreboard_objectives_add_setdisplay_sidebar_and_remove() {
     let op = s.join("ScoreOp").await;
     s.grant_operator(&op).await;
 
-    s.command_feedback(&op, "scoreboard objectives add pts dummy", "commands.scoreboard.objectives.add.success[", 5).await;
+    s.command_feedback(
+        &op,
+        "scoreboard objectives add pts dummy",
+        "commands.scoreboard.objectives.add.success[",
+        5,
+    )
+    .await;
 
     let mark_disp = op.mark();
-    s.command_feedback(&op, "scoreboard objectives setdisplay sidebar pts", "commands.scoreboard.objectives.display.set[", 5).await;
+    s.command_feedback(
+        &op,
+        "scoreboard objectives setdisplay sidebar pts",
+        "commands.scoreboard.objectives.display.set[",
+        5,
+    )
+    .await;
     s.tick(2).await;
     let ev_disp = op.events_since(mark_disp);
     assert!(
-        ev_disp.iter().any(|e| matches!(&e.pkt, Cb::SetObjective { name, method: 0, .. } if name == "pts")),
+        ev_disp
+            .iter()
+            .any(|e| matches!(&e.pkt, Cb::SetObjective { name, method: 0, .. } if name == "pts")),
         "setdisplay sidebar must emit SetObjective(method=0, name=pts):\n{}",
         fmt_events(&ev_disp)
     );
     assert!(
-        ev_disp.iter().any(|e| matches!(&e.pkt, Cb::SetDisplayObjective { slot: 1, name } if name == "pts")),
+        ev_disp
+            .iter()
+            .any(|e| matches!(&e.pkt, Cb::SetDisplayObjective { slot: 1, name } if name == "pts")),
         "setdisplay sidebar must emit SetDisplayObjective(slot=1, name=pts):\n{}",
         fmt_events(&ev_disp)
     );
 
     let mark_rem = op.mark();
-    s.command_feedback(&op, "scoreboard objectives remove pts", "commands.scoreboard.objectives.remove.success[", 5).await;
+    s.command_feedback(
+        &op,
+        "scoreboard objectives remove pts",
+        "commands.scoreboard.objectives.remove.success[",
+        5,
+    )
+    .await;
     s.tick(2).await;
     let ev_rem = op.events_since(mark_rem);
     assert!(
-        ev_rem.iter().any(|e| matches!(&e.pkt, Cb::SetObjective { name, method: 1, .. } if name == "pts")),
+        ev_rem
+            .iter()
+            .any(|e| matches!(&e.pkt, Cb::SetObjective { name, method: 1, .. } if name == "pts")),
         "objectives remove must emit SetObjective(method=1, name=pts):\n{}",
         fmt_events(&ev_rem)
     );
@@ -204,11 +241,29 @@ async fn scoreboard_players_set_add_remove_and_reset() {
     let op = s.join("ScorePlayer").await;
     s.grant_operator(&op).await;
 
-    s.command_feedback(&op, "scoreboard objectives add pts dummy", "commands.scoreboard.objectives.add.success[", 5).await;
-    s.command_feedback(&op, "scoreboard objectives setdisplay sidebar pts", "commands.scoreboard.objectives.display.set[", 5).await;
+    s.command_feedback(
+        &op,
+        "scoreboard objectives add pts dummy",
+        "commands.scoreboard.objectives.add.success[",
+        5,
+    )
+    .await;
+    s.command_feedback(
+        &op,
+        "scoreboard objectives setdisplay sidebar pts",
+        "commands.scoreboard.objectives.display.set[",
+        5,
+    )
+    .await;
 
     let m1 = op.mark();
-    s.command_feedback(&op, "scoreboard players set ScorePlayer pts 10", "commands.scoreboard.players.set.success.single[", 5).await;
+    s.command_feedback(
+        &op,
+        "scoreboard players set ScorePlayer pts 10",
+        "commands.scoreboard.players.set.success.single[",
+        5,
+    )
+    .await;
     s.tick(1).await;
     assert!(
         op.events_since(m1).iter().any(|e| matches!(&e.pkt, Cb::SetScore { owner, objective, score: 10 } if owner == "ScorePlayer" && objective == "pts")),
@@ -216,7 +271,13 @@ async fn scoreboard_players_set_add_remove_and_reset() {
     );
 
     let m2 = op.mark();
-    s.command_feedback(&op, "scoreboard players add ScorePlayer pts 5", "commands.scoreboard.players.add.success.single[", 5).await;
+    s.command_feedback(
+        &op,
+        "scoreboard players add ScorePlayer pts 5",
+        "commands.scoreboard.players.add.success.single[",
+        5,
+    )
+    .await;
     s.tick(1).await;
     assert!(
         op.events_since(m2).iter().any(|e| matches!(&e.pkt, Cb::SetScore { owner, objective, score: 15 } if owner == "ScorePlayer" && objective == "pts")),
@@ -224,7 +285,13 @@ async fn scoreboard_players_set_add_remove_and_reset() {
     );
 
     let m3 = op.mark();
-    s.command_feedback(&op, "scoreboard players remove ScorePlayer pts 3", "commands.scoreboard.players.remove.success.single[", 5).await;
+    s.command_feedback(
+        &op,
+        "scoreboard players remove ScorePlayer pts 3",
+        "commands.scoreboard.players.remove.success.single[",
+        5,
+    )
+    .await;
     s.tick(1).await;
     assert!(
         op.events_since(m3).iter().any(|e| matches!(&e.pkt, Cb::SetScore { owner, objective, score: 12 } if owner == "ScorePlayer" && objective == "pts")),
@@ -232,7 +299,13 @@ async fn scoreboard_players_set_add_remove_and_reset() {
     );
 
     let m4 = op.mark();
-    s.command_feedback(&op, "scoreboard players reset ScorePlayer pts", "commands.scoreboard.players.reset.specific.single[", 5).await;
+    s.command_feedback(
+        &op,
+        "scoreboard players reset ScorePlayer pts",
+        "commands.scoreboard.players.reset.specific.single[",
+        5,
+    )
+    .await;
     s.tick(1).await;
     assert!(
         op.events_since(m4).iter().any(|e| matches!(&e.pkt, Cb::ResetScore { owner, objective: Some(obj) } if owner == "ScorePlayer" && obj == "pts")),
@@ -255,13 +328,43 @@ async fn scoreboard_players_operation_add_assign_and_swap() {
     let op = s.join("MathOp").await;
     s.grant_operator(&op).await;
 
-    s.command_feedback(&op, "scoreboard objectives add pts dummy", "commands.scoreboard.objectives.add.success[", 5).await;
-    s.command_feedback(&op, "scoreboard objectives setdisplay sidebar pts", "commands.scoreboard.objectives.display.set[", 5).await;
-    s.command_feedback(&op, "scoreboard players set Alpha pts 10", "commands.scoreboard.players.set.success.single[", 5).await;
-    s.command_feedback(&op, "scoreboard players set Beta pts 4", "commands.scoreboard.players.set.success.single[", 5).await;
+    s.command_feedback(
+        &op,
+        "scoreboard objectives add pts dummy",
+        "commands.scoreboard.objectives.add.success[",
+        5,
+    )
+    .await;
+    s.command_feedback(
+        &op,
+        "scoreboard objectives setdisplay sidebar pts",
+        "commands.scoreboard.objectives.display.set[",
+        5,
+    )
+    .await;
+    s.command_feedback(
+        &op,
+        "scoreboard players set Alpha pts 10",
+        "commands.scoreboard.players.set.success.single[",
+        5,
+    )
+    .await;
+    s.command_feedback(
+        &op,
+        "scoreboard players set Beta pts 4",
+        "commands.scoreboard.players.set.success.single[",
+        5,
+    )
+    .await;
 
     let m_add = op.mark();
-    s.command_feedback(&op, "scoreboard players operation Alpha pts += Beta pts", "commands.scoreboard.players.operation.success.single[", 5).await;
+    s.command_feedback(
+        &op,
+        "scoreboard players operation Alpha pts += Beta pts",
+        "commands.scoreboard.players.operation.success.single[",
+        5,
+    )
+    .await;
     s.tick(1).await;
     assert!(
         op.events_since(m_add).iter().any(|e| matches!(&e.pkt, Cb::SetScore { owner, objective, score: 14 } if owner == "Alpha" && objective == "pts")),
@@ -269,7 +372,13 @@ async fn scoreboard_players_operation_add_assign_and_swap() {
     );
 
     let m_eq = op.mark();
-    s.command_feedback(&op, "scoreboard players operation Gamma pts = Alpha pts", "commands.scoreboard.players.operation.success.single[", 5).await;
+    s.command_feedback(
+        &op,
+        "scoreboard players operation Gamma pts = Alpha pts",
+        "commands.scoreboard.players.operation.success.single[",
+        5,
+    )
+    .await;
     s.tick(1).await;
     assert!(
         op.events_since(m_eq).iter().any(|e| matches!(&e.pkt, Cb::SetScore { owner, objective, score: 14 } if owner == "Gamma" && objective == "pts")),
@@ -277,7 +386,13 @@ async fn scoreboard_players_operation_add_assign_and_swap() {
     );
 
     let m_swap = op.mark();
-    s.command_feedback(&op, "scoreboard players operation Alpha pts >< Beta pts", "commands.scoreboard.players.operation.success.single[", 5).await;
+    s.command_feedback(
+        &op,
+        "scoreboard players operation Alpha pts >< Beta pts",
+        "commands.scoreboard.players.operation.success.single[",
+        5,
+    )
+    .await;
     s.tick(1).await;
     let ev_swap = op.events_since(m_swap);
     assert!(
@@ -300,8 +415,20 @@ async fn scoreboard_duplicate_objective_fails() {
     let op = s.join("DupOp").await;
     s.grant_operator(&op).await;
 
-    s.command_feedback(&op, "scoreboard objectives add pts dummy", "commands.scoreboard.objectives.add.success[", 5).await;
-    s.command_feedback(&op, "scoreboard objectives add pts dummy", "commands.scoreboard.objectives.add.duplicate", 5).await;
+    s.command_feedback(
+        &op,
+        "scoreboard objectives add pts dummy",
+        "commands.scoreboard.objectives.add.success[",
+        5,
+    )
+    .await;
+    s.command_feedback(
+        &op,
+        "scoreboard objectives add pts dummy",
+        "commands.scoreboard.objectives.add.duplicate",
+        5,
+    )
+    .await;
     op.assert_healthy();
 }
 
@@ -325,27 +452,59 @@ async fn bossbar_add_players_and_remove_emits_add_and_remove_packets() {
     let op = s.join("BossOp").await;
     s.grant_operator(&op).await;
 
-    s.command_feedback(&op, "bossbar add custom:raid \"Raid\"", "commands.bossbar.create.success[", 5).await;
+    s.command_feedback(
+        &op,
+        "bossbar add custom:raid \"Raid\"",
+        "commands.bossbar.create.success[",
+        5,
+    )
+    .await;
 
     let m_add = op.mark();
-    s.command_feedback(&op, "bossbar set custom:raid players @a", "commands.bossbar.set.players.success.some[", 5).await;
+    s.command_feedback(
+        &op,
+        "bossbar set custom:raid players @a",
+        "commands.bossbar.set.players.success.some[",
+        5,
+    )
+    .await;
     s.tick(2).await;
     let ev_add = op.events_since(m_add);
     let bar_uuid = ev_add
         .iter()
         .find_map(|e| match &e.pkt {
-            Cb::BossEvent { id, op: 0, name: Some(n), progress: Some(p), color: Some(6), overlay: Some(0), .. }
-                if n.plain().contains("Raid") && p.abs() < 1e-5 => Some(*id),
+            Cb::BossEvent {
+                id,
+                op: 0,
+                name: Some(n),
+                progress: Some(p),
+                color: Some(6),
+                overlay: Some(0),
+                ..
+            } if n.plain().contains("Raid") && p.abs() < 1e-5 => Some(*id),
             _ => None,
         })
-        .unwrap_or_else(|| panic!("expected BossEvent ADD(op=0, Raid, progress=0, WHITE=6, PROGRESS=0):\n{}", fmt_events(&ev_add)));
+        .unwrap_or_else(|| {
+            panic!(
+                "expected BossEvent ADD(op=0, Raid, progress=0, WHITE=6, PROGRESS=0):\n{}",
+                fmt_events(&ev_add)
+            )
+        });
 
     let m_rem = op.mark();
-    s.command_feedback(&op, "bossbar remove custom:raid", "commands.bossbar.remove.success[", 5).await;
+    s.command_feedback(
+        &op,
+        "bossbar remove custom:raid",
+        "commands.bossbar.remove.success[",
+        5,
+    )
+    .await;
     s.tick(2).await;
     let ev_rem = op.events_since(m_rem);
     assert!(
-        ev_rem.iter().any(|e| matches!(e.pkt, Cb::BossEvent { id, op: 1, .. } if id == bar_uuid)),
+        ev_rem
+            .iter()
+            .any(|e| matches!(e.pkt, Cb::BossEvent { id, op: 1, .. } if id == bar_uuid)),
         "bossbar remove must emit BossEvent REMOVE(op=1) for bar UUID:\n{}",
         fmt_events(&ev_rem)
     );
@@ -365,11 +524,29 @@ async fn bossbar_set_value_and_max_updates_progress_ratio() {
     let op = s.join("BarValOp").await;
     s.grant_operator(&op).await;
 
-    s.command_feedback(&op, "bossbar add custom:hp \"HP\"", "commands.bossbar.create.success[", 5).await;
-    s.command_feedback(&op, "bossbar set custom:hp players @a", "commands.bossbar.set.players.success.some[", 5).await;
+    s.command_feedback(
+        &op,
+        "bossbar add custom:hp \"HP\"",
+        "commands.bossbar.create.success[",
+        5,
+    )
+    .await;
+    s.command_feedback(
+        &op,
+        "bossbar set custom:hp players @a",
+        "commands.bossbar.set.players.success.some[",
+        5,
+    )
+    .await;
 
     let m_val = op.mark();
-    s.command_feedback(&op, "bossbar set custom:hp value 50", "commands.bossbar.set.value.success[", 5).await;
+    s.command_feedback(
+        &op,
+        "bossbar set custom:hp value 50",
+        "commands.bossbar.set.value.success[",
+        5,
+    )
+    .await;
     s.tick(1).await;
     assert!(
         op.events_since(m_val).iter().any(|e| matches!(e.pkt, Cb::BossEvent { op: 2, progress: Some(p), .. } if (p - 0.5).abs() < 1e-4)),
@@ -377,7 +554,13 @@ async fn bossbar_set_value_and_max_updates_progress_ratio() {
     );
 
     let m_max = op.mark();
-    s.command_feedback(&op, "bossbar set custom:hp max 200", "commands.bossbar.set.max.success[", 5).await;
+    s.command_feedback(
+        &op,
+        "bossbar set custom:hp max 200",
+        "commands.bossbar.set.max.success[",
+        5,
+    )
+    .await;
     s.tick(1).await;
     assert!(
         op.events_since(m_max).iter().any(|e| matches!(e.pkt, Cb::BossEvent { op: 2, progress: Some(p), .. } if (p - 0.25).abs() < 1e-4)),
@@ -400,22 +583,62 @@ async fn bossbar_set_color_and_style_emits_update_style() {
     let op = s.join("BarStyleOp").await;
     s.grant_operator(&op).await;
 
-    s.command_feedback(&op, "bossbar add custom:st \"Style\"", "commands.bossbar.create.success[", 5).await;
-    s.command_feedback(&op, "bossbar set custom:st players @a", "commands.bossbar.set.players.success.some[", 5).await;
+    s.command_feedback(
+        &op,
+        "bossbar add custom:st \"Style\"",
+        "commands.bossbar.create.success[",
+        5,
+    )
+    .await;
+    s.command_feedback(
+        &op,
+        "bossbar set custom:st players @a",
+        "commands.bossbar.set.players.success.some[",
+        5,
+    )
+    .await;
 
     let m_col = op.mark();
-    s.command_feedback(&op, "bossbar set custom:st color red", "commands.bossbar.set.color.success[", 5).await;
+    s.command_feedback(
+        &op,
+        "bossbar set custom:st color red",
+        "commands.bossbar.set.color.success[",
+        5,
+    )
+    .await;
     s.tick(1).await;
     assert!(
-        op.events_since(m_col).iter().any(|e| matches!(e.pkt, Cb::BossEvent { op: 4, color: Some(2), overlay: Some(0), .. })),
+        op.events_since(m_col).iter().any(|e| matches!(
+            e.pkt,
+            Cb::BossEvent {
+                op: 4,
+                color: Some(2),
+                overlay: Some(0),
+                ..
+            }
+        )),
         "set color red must emit BossEvent(op=4, color=RED(2), overlay=PROGRESS(0))"
     );
 
     let m_sty = op.mark();
-    s.command_feedback(&op, "bossbar set custom:st style notched_10", "commands.bossbar.set.style.success[", 5).await;
+    s.command_feedback(
+        &op,
+        "bossbar set custom:st style notched_10",
+        "commands.bossbar.set.style.success[",
+        5,
+    )
+    .await;
     s.tick(1).await;
     assert!(
-        op.events_since(m_sty).iter().any(|e| matches!(e.pkt, Cb::BossEvent { op: 4, color: Some(2), overlay: Some(2), .. })),
+        op.events_since(m_sty).iter().any(|e| matches!(
+            e.pkt,
+            Cb::BossEvent {
+                op: 4,
+                color: Some(2),
+                overlay: Some(2),
+                ..
+            }
+        )),
         "set style notched_10 must emit BossEvent(op=4, color=RED(2), overlay=NOTCHED_10(2))"
     );
     op.assert_healthy();
@@ -438,26 +661,50 @@ async fn title_subtitle_and_actionbar_emit_exact_text_packets() {
     s.grant_operator(&op).await;
 
     let m1 = op.mark();
-    s.command_feedback(&op, "title @s title \"Wave 1\"", "commands.title.show.title.single[", 5).await;
+    s.command_feedback(
+        &op,
+        "title @s title \"Wave 1\"",
+        "commands.title.show.title.single[",
+        5,
+    )
+    .await;
     s.tick(1).await;
     assert!(
-        op.events_since(m1).iter().any(|e| matches!(&e.pkt, Cb::SetTitleText { text } if text.plain() == "Wave 1")),
+        op.events_since(m1)
+            .iter()
+            .any(|e| matches!(&e.pkt, Cb::SetTitleText { text } if text.plain() == "Wave 1")),
         "expected SetTitleText(\"Wave 1\")"
     );
 
     let m2 = op.mark();
-    s.command_feedback(&op, "title @s subtitle \"Defend\"", "commands.title.show.subtitle.single[", 5).await;
+    s.command_feedback(
+        &op,
+        "title @s subtitle \"Defend\"",
+        "commands.title.show.subtitle.single[",
+        5,
+    )
+    .await;
     s.tick(1).await;
     assert!(
-        op.events_since(m2).iter().any(|e| matches!(&e.pkt, Cb::SetSubtitleText { text } if text.plain() == "Defend")),
+        op.events_since(m2)
+            .iter()
+            .any(|e| matches!(&e.pkt, Cb::SetSubtitleText { text } if text.plain() == "Defend")),
         "expected SetSubtitleText(\"Defend\")"
     );
 
     let m3 = op.mark();
-    s.command_feedback(&op, "title @s actionbar \"Ready\"", "commands.title.show.actionbar.single[", 5).await;
+    s.command_feedback(
+        &op,
+        "title @s actionbar \"Ready\"",
+        "commands.title.show.actionbar.single[",
+        5,
+    )
+    .await;
     s.tick(1).await;
     assert!(
-        op.events_since(m3).iter().any(|e| matches!(&e.pkt, Cb::SetActionBarText { text } if text.plain() == "Ready")),
+        op.events_since(m3)
+            .iter()
+            .any(|e| matches!(&e.pkt, Cb::SetActionBarText { text } if text.plain() == "Ready")),
         "expected SetActionBarText(\"Ready\")"
     );
     op.assert_healthy();
@@ -476,11 +723,24 @@ async fn title_times_emits_animation_packet() {
     s.grant_operator(&op).await;
 
     let mark = op.mark();
-    s.command_feedback(&op, "title @s times 10 40 15", "commands.title.times.single[", 5).await;
+    s.command_feedback(
+        &op,
+        "title @s times 10 40 15",
+        "commands.title.times.single[",
+        5,
+    )
+    .await;
     s.tick(1).await;
     let ev = op.events_since(mark);
     assert!(
-        ev.iter().any(|e| matches!(e.pkt, Cb::SetTitlesAnimation { fade_in: 10, stay: 40, fade_out: 15 })),
+        ev.iter().any(|e| matches!(
+            e.pkt,
+            Cb::SetTitlesAnimation {
+                fade_in: 10,
+                stay: 40,
+                fade_out: 15
+            }
+        )),
         "expected SetTitlesAnimation(10, 40, 15):\n{}",
         fmt_events(&ev)
     );
@@ -500,18 +760,24 @@ async fn title_clear_and_reset_emit_clear_titles_packets() {
     s.grant_operator(&op).await;
 
     let m_clear = op.mark();
-    s.command_feedback(&op, "title @s clear", "commands.title.cleared.single[", 5).await;
+    s.command_feedback(&op, "title @s clear", "commands.title.cleared.single[", 5)
+        .await;
     s.tick(1).await;
     assert!(
-        op.events_since(m_clear).iter().any(|e| matches!(e.pkt, Cb::ClearTitles { reset_times: false })),
+        op.events_since(m_clear)
+            .iter()
+            .any(|e| matches!(e.pkt, Cb::ClearTitles { reset_times: false })),
         "title clear must emit ClearTitles {{ reset_times: false }}"
     );
 
     let m_reset = op.mark();
-    s.command_feedback(&op, "title @s reset", "commands.title.reset.single[", 5).await;
+    s.command_feedback(&op, "title @s reset", "commands.title.reset.single[", 5)
+        .await;
     s.tick(1).await;
     assert!(
-        op.events_since(m_reset).iter().any(|e| matches!(e.pkt, Cb::ClearTitles { reset_times: true })),
+        op.events_since(m_reset)
+            .iter()
+            .any(|e| matches!(e.pkt, Cb::ClearTitles { reset_times: true })),
         "title reset must emit ClearTitles {{ reset_times: true }}"
     );
     op.assert_healthy();
@@ -539,7 +805,8 @@ async fn team_add_join_color_leave_and_remove_lifecycle() {
     s.grant_operator(&op).await;
 
     let m_add = op.mark();
-    s.command_feedback(&op, "team add red", "commands.team.add.success[", 5).await;
+    s.command_feedback(&op, "team add red", "commands.team.add.success[", 5)
+        .await;
     s.tick(1).await;
     assert!(
         op.events_since(m_add)
@@ -551,7 +818,13 @@ async fn team_add_join_color_leave_and_remove_lifecycle() {
     );
 
     let m_join = op.mark();
-    s.command_feedback(&op, "team join red TeamOp", "commands.team.join.success.single[", 5).await;
+    s.command_feedback(
+        &op,
+        "team join red TeamOp",
+        "commands.team.join.success.single[",
+        5,
+    )
+    .await;
     s.tick(1).await;
     assert!(
         op.events_since(m_join)
@@ -563,7 +836,13 @@ async fn team_add_join_color_leave_and_remove_lifecycle() {
     );
 
     let m_color = op.mark();
-    s.command_feedback(&op, "team modify red color red", "commands.team.option.color.success[", 5).await;
+    s.command_feedback(
+        &op,
+        "team modify red color red",
+        "commands.team.option.color.success[",
+        5,
+    )
+    .await;
     s.tick(1).await;
     assert!(
         op.events_since(m_color)
@@ -575,7 +854,13 @@ async fn team_add_join_color_leave_and_remove_lifecycle() {
     );
 
     let m_leave = op.mark();
-    s.command_feedback(&op, "team leave TeamOp", "commands.team.leave.success.single[", 5).await;
+    s.command_feedback(
+        &op,
+        "team leave TeamOp",
+        "commands.team.leave.success.single[",
+        5,
+    )
+    .await;
     s.tick(1).await;
     assert!(
         op.events_since(m_leave)
@@ -587,7 +872,8 @@ async fn team_add_join_color_leave_and_remove_lifecycle() {
     );
 
     let m_rem = op.mark();
-    s.command_feedback(&op, "team remove red", "commands.team.remove.success[", 5).await;
+    s.command_feedback(&op, "team remove red", "commands.team.remove.success[", 5)
+        .await;
     s.tick(1).await;
     assert!(
         op.events_since(m_rem)
@@ -617,10 +903,29 @@ async fn team_friendly_fire_false_blocks_same_team_pvp_melee() {
     let ally_b = s.join("AllyB").await;
     s.grant_operator(&ally_a).await;
 
-    s.command_feedback(&ally_a, "team add blue", "commands.team.add.success[", 5).await;
-    s.command_feedback(&ally_a, "team join blue AllyA", "commands.team.join.success.single[", 5).await;
-    s.command_feedback(&ally_a, "team join blue AllyB", "commands.team.join.success.single[", 5).await;
-    s.command_feedback(&ally_a, "team modify blue friendlyFire false", "commands.team.option.friendlyfire.disabled[", 5).await;
+    s.command_feedback(&ally_a, "team add blue", "commands.team.add.success[", 5)
+        .await;
+    s.command_feedback(
+        &ally_a,
+        "team join blue AllyA",
+        "commands.team.join.success.single[",
+        5,
+    )
+    .await;
+    s.command_feedback(
+        &ally_a,
+        "team join blue AllyB",
+        "commands.team.join.success.single[",
+        5,
+    )
+    .await;
+    s.command_feedback(
+        &ally_a,
+        "team modify blue friendlyFire false",
+        "commands.team.option.friendlyfire.disabled[",
+        5,
+    )
+    .await;
 
     send_move_rot(&ally_a, [2.5, 64.0, 0.5], -90.0, 0.0, true);
     send_move(&ally_b, [4.0, 64.0, 0.5], true);
@@ -633,7 +938,9 @@ async fn team_friendly_fire_false_blocks_same_team_pvp_melee() {
 
     let ev_b = ally_b.events_since(mark_b);
     assert!(
-        !ev_b.iter().any(|e| matches!(e.pkt, Cb::DamageEvent { id, .. } if id == target_id)),
+        !ev_b
+            .iter()
+            .any(|e| matches!(e.pkt, Cb::DamageEvent { id, .. } if id == target_id)),
         "friendlyFire=false must block same-team melee DamageEvent:\n{}",
         fmt_events(&ev_b)
     );
@@ -660,9 +967,22 @@ async fn team_friendly_fire_default_true_allows_same_team_pvp_melee() {
     let ally_b = s.join("SparB").await;
     s.grant_operator(&ally_a).await;
 
-    s.command_feedback(&ally_a, "team add spar", "commands.team.add.success[", 5).await;
-    s.command_feedback(&ally_a, "team join spar SparA", "commands.team.join.success.single[", 5).await;
-    s.command_feedback(&ally_a, "team join spar SparB", "commands.team.join.success.single[", 5).await;
+    s.command_feedback(&ally_a, "team add spar", "commands.team.add.success[", 5)
+        .await;
+    s.command_feedback(
+        &ally_a,
+        "team join spar SparA",
+        "commands.team.join.success.single[",
+        5,
+    )
+    .await;
+    s.command_feedback(
+        &ally_a,
+        "team join spar SparB",
+        "commands.team.join.success.single[",
+        5,
+    )
+    .await;
 
     send_move_rot(&ally_a, [2.5, 64.0, 0.5], -90.0, 0.0, true);
     send_move(&ally_b, [4.0, 64.0, 0.5], true);
@@ -671,14 +991,22 @@ async fn team_friendly_fire_default_true_allows_same_team_pvp_melee() {
     let mark_b = ally_b.mark();
     let target_id = ally_b.entity();
     ally_a.send(out::attack(target_id));
-    s.until(&ally_b, 8, "teammate damaged when friendlyFire=true", |st| {
-        st.events[mark_b..]
-            .iter()
-            .any(|e| matches!(e.pkt, Cb::DamageEvent { id, .. } if id == target_id))
-    })
+    s.until(
+        &ally_b,
+        8,
+        "teammate damaged when friendlyFire=true",
+        |st| {
+            st.events[mark_b..]
+                .iter()
+                .any(|e| matches!(e.pkt, Cb::DamageEvent { id, .. } if id == target_id))
+        },
+    )
     .await;
     let hp = ally_b.st().health.map(|h| h.0).unwrap_or(20.0);
-    assert!(hp < 20.0, "SparB must lose health when friendlyFire=true, got {hp}");
+    assert!(
+        hp < 20.0,
+        "SparB must lose health when friendlyFire=true, got {hp}"
+    );
     ally_a.assert_healthy();
     ally_b.assert_healthy();
 }
@@ -700,15 +1028,25 @@ async fn tag_add_list_and_remove_lifecycle() {
     let op = s.join("TagOp").await;
     s.grant_operator(&op).await;
 
-    s.command_feedback(&op, "tag @s add vip", "commands.tag.add.success.single[", 5).await;
-    let ev_list = s.command_feedback(&op, "tag @s list", "commands.tag.list.single.success[", 5).await;
+    s.command_feedback(&op, "tag @s add vip", "commands.tag.add.success.single[", 5)
+        .await;
+    let ev_list = s
+        .command_feedback(&op, "tag @s list", "commands.tag.list.single.success[", 5)
+        .await;
     assert!(
         ev_list.iter().any(|e| event_mentions(e, "vip")),
         "tag list must include added tag `vip`:\n{}",
         fmt_events(&ev_list)
     );
-    s.command_feedback(&op, "tag @s remove vip", "commands.tag.remove.success.single[", 5).await;
-    s.command_feedback(&op, "tag @s list", "commands.tag.list.single.empty[", 5).await;
+    s.command_feedback(
+        &op,
+        "tag @s remove vip",
+        "commands.tag.remove.success.single[",
+        5,
+    )
+    .await;
+    s.command_feedback(&op, "tag @s list", "commands.tag.list.single.empty[", 5)
+        .await;
     op.assert_healthy();
 }
 
@@ -727,17 +1065,51 @@ async fn tag_positive_and_negated_selectors_filter_players() {
     let untagged = s.join("Untagged").await;
     s.grant_operator(&tagged).await;
 
-    s.command_feedback(&tagged, "tag Tagged add foo", "commands.tag.add.success.single[", 5).await;
+    s.command_feedback(
+        &tagged,
+        "tag Tagged add foo",
+        "commands.tag.add.success.single[",
+        5,
+    )
+    .await;
 
-    s.command_feedback(&tagged, "give @a[tag=foo] apple 1", "commands.give.success.single[", 5).await;
+    s.command_feedback(
+        &tagged,
+        "give @a[tag=foo] apple 1",
+        "commands.give.success.single[",
+        5,
+    )
+    .await;
     s.tick(2).await;
-    assert_eq!(item_count(&tagged, "apple"), 1, "Tagged must receive apple via @a[tag=foo]");
-    assert_eq!(item_count(&untagged, "apple"), 0, "Untagged must NOT receive apple via @a[tag=foo]");
+    assert_eq!(
+        item_count(&tagged, "apple"),
+        1,
+        "Tagged must receive apple via @a[tag=foo]"
+    );
+    assert_eq!(
+        item_count(&untagged, "apple"),
+        0,
+        "Untagged must NOT receive apple via @a[tag=foo]"
+    );
 
-    s.command_feedback(&tagged, "give @a[tag=!foo] bread 1", "commands.give.success.single[", 5).await;
+    s.command_feedback(
+        &tagged,
+        "give @a[tag=!foo] bread 1",
+        "commands.give.success.single[",
+        5,
+    )
+    .await;
     s.tick(2).await;
-    assert_eq!(item_count(&tagged, "bread"), 0, "Tagged must NOT receive bread via @a[tag=!foo]");
-    assert_eq!(item_count(&untagged, "bread"), 1, "Untagged must receive bread via @a[tag=!foo]");
+    assert_eq!(
+        item_count(&tagged, "bread"),
+        0,
+        "Tagged must NOT receive bread via @a[tag=!foo]"
+    );
+    assert_eq!(
+        item_count(&untagged, "bread"),
+        1,
+        "Untagged must receive bread via @a[tag=!foo]"
+    );
 
     tagged.assert_healthy();
     untagged.assert_healthy();
@@ -759,9 +1131,18 @@ async fn setblock_replace_overwrites_existing_block() {
     s.grant_operator(&op).await;
     s.fixture_block([2, 64, 0], "stone", &[]).await;
 
-    s.command_feedback(&op, "setblock 2 64 0 gold_block replace", "commands.setblock.success[", 5).await;
+    s.command_feedback(
+        &op,
+        "setblock 2 64 0 gold_block replace",
+        "commands.setblock.success[",
+        5,
+    )
+    .await;
     let gold = vanilla::default_state("gold_block");
-    s.until(&op, 8, "gold_block replaced stone", |st| st.block([2, 64, 0]) == Some(gold)).await;
+    s.until(&op, 8, "gold_block replaced stone", |st| {
+        st.block([2, 64, 0]) == Some(gold)
+    })
+    .await;
     op.assert_healthy();
 }
 
@@ -780,14 +1161,36 @@ async fn setblock_keep_fails_on_non_air_and_succeeds_on_air() {
     let stone = vanilla::default_state("stone");
     let gold = vanilla::default_state("gold_block");
     s.fixture_block([2, 64, 0], "stone", &[]).await;
-    s.until(&op, 8, "stone fixture synced", |st| st.block([2, 64, 0]) == Some(stone)).await;
+    s.until(&op, 8, "stone fixture synced", |st| {
+        st.block([2, 64, 0]) == Some(stone)
+    })
+    .await;
 
-    s.command_feedback(&op, "setblock 2 64 0 gold_block keep", "commands.setblock.failed", 5).await;
+    s.command_feedback(
+        &op,
+        "setblock 2 64 0 gold_block keep",
+        "commands.setblock.failed",
+        5,
+    )
+    .await;
     s.tick(2).await;
-    assert_eq!(op.st().block([2, 64, 0]), Some(stone), "keep must leave existing stone intact");
+    assert_eq!(
+        op.st().block([2, 64, 0]),
+        Some(stone),
+        "keep must leave existing stone intact"
+    );
 
-    s.command_feedback(&op, "setblock 3 64 0 gold_block keep", "commands.setblock.success[", 5).await;
-    s.until(&op, 8, "gold_block placed in air via keep", |st| st.block([3, 64, 0]) == Some(gold)).await;
+    s.command_feedback(
+        &op,
+        "setblock 3 64 0 gold_block keep",
+        "commands.setblock.success[",
+        5,
+    )
+    .await;
+    s.until(&op, 8, "gold_block placed in air via keep", |st| {
+        st.block([3, 64, 0]) == Some(gold)
+    })
+    .await;
     op.assert_healthy();
 }
 
@@ -810,11 +1213,23 @@ async fn setblock_destroy_breaks_block_with_level_event_2001_and_drop() {
     let glass = vanilla::default_state("glass");
     let item_kind = vanilla::entity_type("item");
     s.fixture_block([4, 64, 0], "oak_planks", &[]).await;
-    s.until(&op, 8, "oak_planks synced", |st| st.block([4, 64, 0]) == Some(planks)).await;
+    s.until(&op, 8, "oak_planks synced", |st| {
+        st.block([4, 64, 0]) == Some(planks)
+    })
+    .await;
 
     let mark = op.mark();
-    s.command_feedback(&op, "setblock 4 64 0 glass destroy", "commands.setblock.success[", 5).await;
-    s.until(&op, 8, "glass placed after destroy", |st| st.block([4, 64, 0]) == Some(glass)).await;
+    s.command_feedback(
+        &op,
+        "setblock 4 64 0 glass destroy",
+        "commands.setblock.success[",
+        5,
+    )
+    .await;
+    s.until(&op, 8, "glass placed after destroy", |st| {
+        st.block([4, 64, 0]) == Some(glass)
+    })
+    .await;
     s.tick(2).await;
 
     let ev = op.events_since(mark);
@@ -824,7 +1239,8 @@ async fn setblock_destroy_breaks_block_with_level_event_2001_and_drop() {
         fmt_events(&ev)
     );
     assert!(
-        ev.iter().any(|e| matches!(e.pkt, Cb::AddEntity { kind, .. } if kind == item_kind)),
+        ev.iter()
+            .any(|e| matches!(e.pkt, Cb::AddEntity { kind, .. } if kind == item_kind)),
         "setblock destroy must drop an item entity for oak_planks:\n{}",
         fmt_events(&ev)
     );
@@ -852,9 +1268,22 @@ async fn fill_replace_filter_only_replaces_matching_blocks() {
     s.fixture_block([1, 64, 1], "stone", &[]).await;
     s.fixture_block([2, 64, 1], "dirt", &[]).await;
 
-    s.command_feedback(&op, "fill 1 64 1 2 64 1 gold_block replace stone", "commands.fill.success[", 5).await;
-    s.until(&op, 8, "filtered stone replaced", |st| st.block([1, 64, 1]) == Some(gold)).await;
-    assert_eq!(op.st().block([2, 64, 1]), Some(dirt), "non-matching dirt must remain untouched");
+    s.command_feedback(
+        &op,
+        "fill 1 64 1 2 64 1 gold_block replace stone",
+        "commands.fill.success[",
+        5,
+    )
+    .await;
+    s.until(&op, 8, "filtered stone replaced", |st| {
+        st.block([1, 64, 1]) == Some(gold)
+    })
+    .await;
+    assert_eq!(
+        op.st().block([2, 64, 1]),
+        Some(dirt),
+        "non-matching dirt must remain untouched"
+    );
     op.assert_healthy();
 }
 
@@ -872,9 +1301,22 @@ async fn fill_keep_only_fills_air_blocks() {
     let stone = vanilla::default_state("stone");
     s.fixture_block([1, 64, 1], "dirt", &[]).await;
 
-    s.command_feedback(&op, "fill 1 64 1 2 64 1 stone keep", "commands.fill.success[", 5).await;
-    s.until(&op, 8, "air cell filled with stone", |st| st.block([2, 64, 1]) == Some(stone)).await;
-    assert_eq!(op.st().block([1, 64, 1]), Some(dirt), "fill keep must preserve existing dirt");
+    s.command_feedback(
+        &op,
+        "fill 1 64 1 2 64 1 stone keep",
+        "commands.fill.success[",
+        5,
+    )
+    .await;
+    s.until(&op, 8, "air cell filled with stone", |st| {
+        st.block([2, 64, 1]) == Some(stone)
+    })
+    .await;
+    assert_eq!(
+        op.st().block([1, 64, 1]),
+        Some(dirt),
+        "fill keep must preserve existing dirt"
+    );
     op.assert_healthy();
 }
 
@@ -894,15 +1336,32 @@ async fn fill_hollow_builds_shell_and_clears_interior_to_air() {
     let stone = vanilla::default_state("stone");
     s.fixture_block([2, 65, 2], "dirt", &[]).await;
 
-    s.command_feedback(&op, "fill 1 64 1 3 66 3 stone hollow", "commands.fill.success[", 5).await;
-    s.until(&op, 8, "hollow shell corner synced", |st| st.block([3, 66, 3]) == Some(stone)).await;
+    s.command_feedback(
+        &op,
+        "fill 1 64 1 3 66 3 stone hollow",
+        "commands.fill.success[",
+        5,
+    )
+    .await;
+    s.until(&op, 8, "hollow shell corner synced", |st| {
+        st.block([3, 66, 3]) == Some(stone)
+    })
+    .await;
 
     let st = op.st();
     for x in 1..=3 {
         for y in 64..=66 {
             for z in 1..=3 {
-                let expected = if x == 2 && y == 65 && z == 2 { 0 } else { stone };
-                assert_eq!(st.block([x, y, z]), Some(expected), "hollow cell [{x},{y},{z}]");
+                let expected = if x == 2 && y == 65 && z == 2 {
+                    0
+                } else {
+                    stone
+                };
+                assert_eq!(
+                    st.block([x, y, z]),
+                    Some(expected),
+                    "hollow cell [{x},{y},{z}]"
+                );
             }
         }
     }
@@ -926,15 +1385,32 @@ async fn fill_outline_builds_shell_and_preserves_interior() {
     let gold = vanilla::default_state("gold_block");
     s.fixture_block([2, 65, 2], "gold_block", &[]).await;
 
-    s.command_feedback(&op, "fill 1 64 1 3 66 3 stone outline", "commands.fill.success[", 5).await;
-    s.until(&op, 8, "outline shell corner synced", |st| st.block([3, 66, 3]) == Some(stone)).await;
+    s.command_feedback(
+        &op,
+        "fill 1 64 1 3 66 3 stone outline",
+        "commands.fill.success[",
+        5,
+    )
+    .await;
+    s.until(&op, 8, "outline shell corner synced", |st| {
+        st.block([3, 66, 3]) == Some(stone)
+    })
+    .await;
 
     let st = op.st();
     for x in 1..=3 {
         for y in 64..=66 {
             for z in 1..=3 {
-                let expected = if x == 2 && y == 65 && z == 2 { gold } else { stone };
-                assert_eq!(st.block([x, y, z]), Some(expected), "outline cell [{x},{y},{z}]");
+                let expected = if x == 2 && y == 65 && z == 2 {
+                    gold
+                } else {
+                    stone
+                };
+                assert_eq!(
+                    st.block([x, y, z]),
+                    Some(expected),
+                    "outline cell [{x},{y},{z}]"
+                );
             }
         }
     }
@@ -959,11 +1435,23 @@ async fn fill_destroy_breaks_existing_blocks_with_level_event_and_drops() {
     let item_kind = vanilla::entity_type("item");
     s.fixture_block([4, 64, 1], "oak_planks", &[]).await;
     s.fixture_block([5, 64, 1], "oak_planks", &[]).await;
-    s.until(&op, 8, "planks synced", |st| st.block([5, 64, 1]) == Some(planks)).await;
+    s.until(&op, 8, "planks synced", |st| {
+        st.block([5, 64, 1]) == Some(planks)
+    })
+    .await;
 
     let mark = op.mark();
-    s.command_feedback(&op, "fill 4 64 1 5 64 1 glass destroy", "commands.fill.success[", 5).await;
-    s.until(&op, 8, "glass filled", |st| st.block([4, 64, 1]) == Some(glass) && st.block([5, 64, 1]) == Some(glass)).await;
+    s.command_feedback(
+        &op,
+        "fill 4 64 1 5 64 1 glass destroy",
+        "commands.fill.success[",
+        5,
+    )
+    .await;
+    s.until(&op, 8, "glass filled", |st| {
+        st.block([4, 64, 1]) == Some(glass) && st.block([5, 64, 1]) == Some(glass)
+    })
+    .await;
     s.tick(2).await;
 
     let ev = op.events_since(mark);
@@ -973,8 +1461,14 @@ async fn fill_destroy_breaks_existing_blocks_with_level_event_and_drops() {
         "fill destroy must emit LevelEvent(2001) for both destroyed planks:\n{}",
         fmt_events(&ev)
     );
-    let dropped = ev.iter().filter(|e| matches!(e.pkt, Cb::AddEntity { kind, .. } if kind == item_kind)).count();
-    assert!(dropped >= 2, "fill destroy of 2 planks must drop >= 2 item entities, got {dropped}");
+    let dropped = ev
+        .iter()
+        .filter(|e| matches!(e.pkt, Cb::AddEntity { kind, .. } if kind == item_kind))
+        .count();
+    assert!(
+        dropped >= 2,
+        "fill destroy of 2 planks must drop >= 2 item entities, got {dropped}"
+    );
     op.assert_healthy();
 }
 
@@ -1010,17 +1504,37 @@ async fn clone_copies_2x2x2_region_accurately_to_destination() {
         s.fixture_block(pos, name, &[]).await;
     }
     let last_state = vanilla::default_state("diamond_block");
-    s.until(&op, 8, "source pattern synced", |st| st.block([2, 65, 2]) == Some(last_state)).await;
+    s.until(&op, 8, "source pattern synced", |st| {
+        st.block([2, 65, 2]) == Some(last_state)
+    })
+    .await;
 
-    s.command_feedback(&op, "clone 1 64 1 2 65 2 6 64 1", "commands.clone.success[", 5).await;
-    s.until(&op, 8, "cloned corner synced", |st| st.block([7, 65, 2]) == Some(last_state)).await;
+    s.command_feedback(
+        &op,
+        "clone 1 64 1 2 65 2 6 64 1",
+        "commands.clone.success[",
+        5,
+    )
+    .await;
+    s.until(&op, 8, "cloned corner synced", |st| {
+        st.block([7, 65, 2]) == Some(last_state)
+    })
+    .await;
 
     let st = op.st();
     for &(src, name) in &pattern {
         let want = vanilla::default_state(name);
         let dst = [src[0] + 5, src[1], src[2]];
-        assert_eq!(st.block(dst), Some(want), "cloned destination {dst:?} must be {name}");
-        assert_eq!(st.block(src), Some(want), "source {src:?} must remain {name} in default clone mode");
+        assert_eq!(
+            st.block(dst),
+            Some(want),
+            "cloned destination {dst:?} must be {name}"
+        );
+        assert_eq!(
+            st.block(src),
+            Some(want),
+            "source {src:?} must remain {name} in default clone mode"
+        );
     }
     drop(st);
     op.assert_healthy();
@@ -1052,7 +1566,13 @@ async fn damage_command_deals_exact_amount_and_damage_type() {
     let vid = victim.entity();
     let mark = victim.mark();
 
-    s.command_feedback(&op, "damage Victim 4 minecraft:magic", "commands.damage.success[", 5).await;
+    s.command_feedback(
+        &op,
+        "damage Victim 4 minecraft:magic",
+        "commands.damage.success[",
+        5,
+    )
+    .await;
     s.until(&victim, 8, "DamageEvent for magic damage", |st| {
         st.events[mark..]
             .iter()
@@ -1061,7 +1581,10 @@ async fn damage_command_deals_exact_amount_and_damage_type() {
     .await;
     s.tick(1).await;
     let hp = victim.st().health.expect("health synced").0;
-    assert!((hp - 16.0).abs() < 1e-4, "expected health 16.0 after 4 magic damage, got {hp}");
+    assert!(
+        (hp - 16.0).abs() < 1e-4,
+        "expected health 16.0 after 4 magic damage, got {hp}"
+    );
     op.assert_healthy();
     victim.assert_healthy();
 }
@@ -1083,12 +1606,14 @@ async fn attribute_base_get_and_set_syncs_max_health() {
     let op = s.join("AttrOp").await;
     s.grant_operator(&op).await;
 
-    let ev_get = s.command_feedback(
-        &op,
-        "attribute AttrOp minecraft:max_health base get",
-        "commands.attribute.base_value.get.success[",
-        5,
-    ).await;
+    let ev_get = s
+        .command_feedback(
+            &op,
+            "attribute AttrOp minecraft:max_health base get",
+            "commands.attribute.base_value.get.success[",
+            5,
+        )
+        .await;
     assert!(
         ev_get.iter().any(|e| event_mentions(e, "20")),
         "default max_health base get must report 20:\n{}",
@@ -1103,7 +1628,8 @@ async fn attribute_base_get_and_set_syncs_max_health() {
         "attribute AttrOp minecraft:max_health base set 30",
         "commands.attribute.base_value.set.success[",
         5,
-    ).await;
+    )
+    .await;
     s.until(&op, 8, "UpdateAttributes max_health base=30", |st| {
         st.events[mark..].iter().any(|e| match &e.pkt {
             Cb::UpdateAttributes { id, values } if *id == eid => values
@@ -1139,7 +1665,8 @@ async fn attribute_modifier_add_and_remove_syncs_modifiers() {
         "attribute AttrModOp minecraft:max_health modifier add custom:boost 4 add_value",
         "commands.attribute.modifier.add.success[",
         5,
-    ).await;
+    )
+    .await;
     s.until(&op, 8, "UpdateAttributes includes custom:boost", |st| {
         st.events[m_add..].iter().any(|e| match &e.pkt {
             Cb::UpdateAttributes { id, values } if *id == eid => values.iter().any(|v| {
@@ -1159,11 +1686,13 @@ async fn attribute_modifier_add_and_remove_syncs_modifiers() {
         "attribute AttrModOp minecraft:max_health modifier remove custom:boost",
         "commands.attribute.modifier.remove.success[",
         5,
-    ).await;
+    )
+    .await;
     s.until(&op, 8, "UpdateAttributes removes custom:boost", |st| {
         st.events[m_rem..].iter().any(|e| match &e.pkt {
             Cb::UpdateAttributes { id, values } if *id == eid => values.iter().any(|v| {
-                v.attribute == max_health && !v.modifiers.iter().any(|(mid, _, _)| mid == "custom:boost")
+                v.attribute == max_health
+                    && !v.modifiers.iter().any(|(mid, _, _)| mid == "custom:boost")
             }),
             _ => false,
         })
@@ -1191,14 +1720,28 @@ async fn experience_add_levels_and_set_points_sync_experience_packet() {
     s.grant_operator(&op).await;
 
     let m_lvl = op.mark();
-    s.command_feedback(&op, "experience add XpOp 2 levels", "commands.experience.add.levels.success.single[", 5).await;
+    s.command_feedback(
+        &op,
+        "experience add XpOp 2 levels",
+        "commands.experience.add.levels.success.single[",
+        5,
+    )
+    .await;
     s.until(&op, 8, "Experience level=2", |st| {
-        st.events[m_lvl..].iter().any(|e| matches!(e.pkt, Cb::Experience { level: 2, .. }))
+        st.events[m_lvl..]
+            .iter()
+            .any(|e| matches!(e.pkt, Cb::Experience { level: 2, .. }))
     })
     .await;
 
     let m_pts = op.mark();
-    s.command_feedback(&op, "experience set XpOp 5 points", "commands.experience.set.points.success.single[", 5).await;
+    s.command_feedback(
+        &op,
+        "experience set XpOp 5 points",
+        "commands.experience.set.points.success.single[",
+        5,
+    )
+    .await;
     s.until(&op, 8, "Experience progress=5/11 at level 2", |st| {
         st.events[m_pts..].iter().any(|e| {
             matches!(e.pkt, Cb::Experience { level: 2, progress, .. } if (progress - (5.0 / 11.0)).abs() < 1e-4)
@@ -1222,7 +1765,13 @@ async fn xp_alias_add_points_and_query_levels() {
     s.grant_operator(&op).await;
 
     let mark = op.mark();
-    s.command_feedback(&op, "xp add XpAlias 7 points", "commands.experience.add.points.success.single[", 5).await;
+    s.command_feedback(
+        &op,
+        "xp add XpAlias 7 points",
+        "commands.experience.add.points.success.single[",
+        5,
+    )
+    .await;
     s.until(&op, 8, "Experience level=1 total=7", |st| {
         st.events[mark..].iter().any(|e| {
             matches!(e.pkt, Cb::Experience { level: 1, total: 7, progress } if progress.abs() < 1e-4)
@@ -1230,7 +1779,14 @@ async fn xp_alias_add_points_and_query_levels() {
     })
     .await;
 
-    let ev_q = s.command_feedback(&op, "xp query XpAlias levels", "commands.experience.query.levels[", 5).await;
+    let ev_q = s
+        .command_feedback(
+            &op,
+            "xp query XpAlias levels",
+            "commands.experience.query.levels[",
+            5,
+        )
+        .await;
     assert!(
         ev_q.iter().any(|e| event_mentions(e, "1")),
         "xp query levels must report 1:\n{}",
@@ -1258,10 +1814,12 @@ async fn tick_query_and_rate_broadcast_ticking_state() {
     let op = s.join("TickOp").await;
     s.grant_operator(&op).await;
 
-    s.command_feedback(&op, "tick query", "commands.tick.query.rate.running[", 5).await;
+    s.command_feedback(&op, "tick query", "commands.tick.query.rate.running[", 5)
+        .await;
 
     let mark = op.mark();
-    s.command_feedback(&op, "tick rate 40", "commands.tick.rate.success[", 5).await;
+    s.command_feedback(&op, "tick rate 40", "commands.tick.rate.success[", 5)
+        .await;
     s.tick(1).await;
     let ev = op.events_since(mark);
     assert!(
@@ -1291,7 +1849,8 @@ async fn tick_freeze_step_and_unfreeze_broadcast_state_and_step_packets() {
     s.grant_operator(&op).await;
 
     let m_frz = op.mark();
-    s.command_feedback(&op, "tick freeze", "commands.tick.status.frozen", 5).await;
+    s.command_feedback(&op, "tick freeze", "commands.tick.status.frozen", 5)
+        .await;
     s.tick(1).await;
     assert!(
         op.events_since(m_frz)
@@ -1303,7 +1862,8 @@ async fn tick_freeze_step_and_unfreeze_broadcast_state_and_step_packets() {
     );
 
     let m_step = op.mark();
-    s.command_feedback(&op, "tick step 5", "commands.tick.step.success[", 5).await;
+    s.command_feedback(&op, "tick step 5", "commands.tick.step.success[", 5)
+        .await;
     s.tick(1).await;
     assert!(
         op.events_since(m_step)
@@ -1315,7 +1875,8 @@ async fn tick_freeze_step_and_unfreeze_broadcast_state_and_step_packets() {
     );
 
     let m_unfrz = op.mark();
-    s.command_feedback(&op, "tick unfreeze", "commands.tick.status.running", 5).await;
+    s.command_feedback(&op, "tick unfreeze", "commands.tick.status.running", 5)
+        .await;
     s.tick(1).await;
     assert!(
         op.events_since(m_unfrz)
@@ -1347,13 +1908,27 @@ async fn time_set_day_noon_night_midnight_markers_update_clock() {
     let op = s.join("TimeMarkerOp").await;
     s.grant_operator(&op).await;
 
-    for (marker, want_mod) in [("day", 1000i64), ("noon", 6000), ("night", 13000), ("midnight", 18000)] {
+    for (marker, want_mod) in [
+        ("day", 1000i64),
+        ("noon", 6000),
+        ("night", 13000),
+        ("midnight", 18000),
+    ] {
         let mark = op.mark();
-        s.command_feedback(&op, &format!("time set {marker}"), "commands.time.set.time_marker[", 5).await;
+        s.command_feedback(
+            &op,
+            &format!("time set {marker}"),
+            "commands.time.set.time_marker[",
+            5,
+        )
+        .await;
         s.tick(1).await;
         let ev = op.events_since(mark);
         let ticks = latest_clock_ticks(&ev).unwrap_or_else(|| {
-            panic!("time set {marker} must broadcast SetTime:\n{}", fmt_events(&ev))
+            panic!(
+                "time set {marker} must broadcast SetTime:\n{}",
+                fmt_events(&ev)
+            )
         });
         let got_mod = ticks.rem_euclid(24_000);
         assert!(
@@ -1380,15 +1955,32 @@ async fn time_add_and_query_timeline_and_gametime() {
     let op = s.join("TimeQueryOp").await;
     s.grant_operator(&op).await;
 
-    s.command_feedback(&op, "time set 100", "commands.time.set.absolute[", 5).await;
+    s.command_feedback(&op, "time set 100", "commands.time.set.absolute[", 5)
+        .await;
     let mark = op.mark();
-    s.command_feedback(&op, "time add 500", "commands.time.set.absolute[", 5).await;
+    s.command_feedback(&op, "time add 500", "commands.time.set.absolute[", 5)
+        .await;
     s.tick(1).await;
     let ticks = latest_clock_ticks(&op.events_since(mark)).expect("SetTime after time add");
-    assert!(ticks >= 600, "time set 100 + time add 500 must be >= 600, got {ticks}");
+    assert!(
+        ticks >= 600,
+        "time set 100 + time add 500 must be >= 600, got {ticks}"
+    );
 
-    s.command_feedback(&op, "time query minecraft:day", "commands.time.query.timeline[", 5).await;
-    s.command_feedback(&op, "time query gametime", "commands.time.query.gametime[", 5).await;
+    s.command_feedback(
+        &op,
+        "time query minecraft:day",
+        "commands.time.query.timeline[",
+        5,
+    )
+    .await;
+    s.command_feedback(
+        &op,
+        "time query gametime",
+        "commands.time.query.gametime[",
+        5,
+    )
+    .await;
     op.assert_healthy();
 }
 
@@ -1458,8 +2050,12 @@ async fn me_and_say_broadcast_with_emote_and_announcement_chat_types() {
     let actor = s.join("EmoteActor").await;
     let viewer = s.join("EmoteViewer").await;
 
-    let emote_idx = viewer.st().registry_index("minecraft:chat_type", "minecraft:emote_command");
-    let say_idx = viewer.st().registry_index("minecraft:chat_type", "minecraft:say_command");
+    let emote_idx = viewer
+        .st()
+        .registry_index("minecraft:chat_type", "minecraft:emote_command");
+    let say_idx = viewer
+        .st()
+        .registry_index("minecraft:chat_type", "minecraft:say_command");
 
     let m_me = viewer.mark();
     actor.send(out::chat_command("me waves_77"));
@@ -1509,7 +2105,8 @@ async fn seed_command_reports_world_seed() {
     let op = s.join("SeedOp").await;
     s.grant_operator(&op).await;
 
-    s.command_feedback(&op, "seed", "commands.seed.success[", 5).await;
+    s.command_feedback(&op, "seed", "commands.seed.success[", 5)
+        .await;
     op.assert_healthy();
 }
 
@@ -1532,8 +2129,17 @@ async fn kick_disconnects_target_with_custom_reason() {
     s.grant_operator(&admin).await;
 
     let mark_t = target.mark();
-    s.command_feedback(&admin, "kick KickTarget rule_violation_99", "commands.kick.success[", 5).await;
-    s.until(&target, 10, "target disconnected with reason", |st| st.closed.is_some()).await;
+    s.command_feedback(
+        &admin,
+        "kick KickTarget rule_violation_99",
+        "commands.kick.success[",
+        5,
+    )
+    .await;
+    s.until(&target, 10, "target disconnected with reason", |st| {
+        st.closed.is_some()
+    })
+    .await;
 
     let ev_t = target.events_since(mark_t);
     assert!(
@@ -1541,7 +2147,10 @@ async fn kick_disconnects_target_with_custom_reason() {
         "kicked client must receive Disconnect containing reason `rule_violation_99`:\n{}",
         fmt_events(&ev_t)
     );
-    assert!(target.st().decode_errors.is_empty(), "kicked client had decode errors");
+    assert!(
+        target.st().decode_errors.is_empty(),
+        "kicked client had decode errors"
+    );
     admin.assert_healthy();
 }
 
@@ -1562,7 +2171,8 @@ async fn op_and_deop_emit_permission_entity_events_and_commands_resend() {
     let pid = promo.entity();
 
     let m_op = promo.mark();
-    s.command_feedback(&admin, "op Promo", "commands.op.success[", 5).await;
+    s.command_feedback(&admin, "op Promo", "commands.op.success[", 5)
+        .await;
     s.until(&promo, 8, "op EntityEvent 28 then Commands", |st| {
         let slice = &st.events[m_op..];
         slice
@@ -1573,7 +2183,8 @@ async fn op_and_deop_emit_permission_entity_events_and_commands_resend() {
     .await;
 
     let m_deop = promo.mark();
-    s.command_feedback(&admin, "deop Promo", "commands.deop.success[", 5).await;
+    s.command_feedback(&admin, "deop Promo", "commands.deop.success[", 5)
+        .await;
     s.until(&promo, 8, "deop EntityEvent 24 then Commands", |st| {
         let slice = &st.events[m_deop..];
         slice
@@ -1611,25 +2222,58 @@ async fn selectors_all_self_nearest_and_gamemode_filter() {
     send_move(&creative, [5.5, 64.0, 0.5], true);
     s.tick(2).await;
 
-    s.command_feedback(&op, "give @a stick 1", "commands.give.success.multiple[", 5).await;
+    s.command_feedback(&op, "give @a stick 1", "commands.give.success.multiple[", 5)
+        .await;
     s.tick(2).await;
     assert_eq!(item_count(&op, "stick"), 1, "@a must include SelOp");
-    assert_eq!(item_count(&creative, "stick"), 1, "@a must include SelCreative");
+    assert_eq!(
+        item_count(&creative, "stick"),
+        1,
+        "@a must include SelCreative"
+    );
 
-    s.command_feedback(&op, "give @s apple 1", "commands.give.success.single[", 5).await;
+    s.command_feedback(&op, "give @s apple 1", "commands.give.success.single[", 5)
+        .await;
     s.tick(2).await;
     assert_eq!(item_count(&op, "apple"), 1, "@s must select SelOp");
-    assert_eq!(item_count(&creative, "apple"), 0, "@s must not select SelCreative");
+    assert_eq!(
+        item_count(&creative, "apple"),
+        0,
+        "@s must not select SelCreative"
+    );
 
-    s.command_feedback(&op, "give @p coal 1", "commands.give.success.single[", 5).await;
+    s.command_feedback(&op, "give @p coal 1", "commands.give.success.single[", 5)
+        .await;
     s.tick(2).await;
-    assert_eq!(item_count(&op, "coal"), 1, "@p from SelOp must select nearest player (SelOp)");
-    assert_eq!(item_count(&creative, "coal"), 0, "@p must select only 1 player");
+    assert_eq!(
+        item_count(&op, "coal"),
+        1,
+        "@p from SelOp must select nearest player (SelOp)"
+    );
+    assert_eq!(
+        item_count(&creative, "coal"),
+        0,
+        "@p must select only 1 player"
+    );
 
-    s.command_feedback(&op, "give @a[gamemode=creative] gold_ingot 1", "commands.give.success.single[", 5).await;
+    s.command_feedback(
+        &op,
+        "give @a[gamemode=creative] gold_ingot 1",
+        "commands.give.success.single[",
+        5,
+    )
+    .await;
     s.tick(2).await;
-    assert_eq!(item_count(&op, "gold_ingot"), 0, "survival SelOp must not match gamemode=creative");
-    assert_eq!(item_count(&creative, "gold_ingot"), 1, "SelCreative must match gamemode=creative");
+    assert_eq!(
+        item_count(&op, "gold_ingot"),
+        0,
+        "survival SelOp must not match gamemode=creative"
+    );
+    assert_eq!(
+        item_count(&creative, "gold_ingot"),
+        1,
+        "SelCreative must match gamemode=creative"
+    );
 
     op.assert_healthy();
     creative.assert_healthy();
@@ -1655,14 +2299,31 @@ async fn selectors_entity_type_and_negated_player_filter() {
     })
     .await;
 
-    s.command_feedback(&op, "kill @e[type=cow]", "commands.kill.success.single[", 5).await;
-    s.until(&op, 25, "cow removed", |st| !st.entities.contains_key(&cow)).await;
-    assert!(op.st().entities.contains_key(&pig), "pig must survive kill @e[type=cow]");
+    s.command_feedback(&op, "kill @e[type=cow]", "commands.kill.success.single[", 5)
+        .await;
+    s.until(&op, 25, "cow removed", |st| !st.entities.contains_key(&cow))
+        .await;
+    assert!(
+        op.st().entities.contains_key(&pig),
+        "pig must survive kill @e[type=cow]"
+    );
 
-    s.command_feedback(&op, "kill @e[type=!player]", "commands.kill.success.single[", 5).await;
-    s.until(&op, 25, "pig removed by type=!player", |st| !st.entities.contains_key(&pig)).await;
+    s.command_feedback(
+        &op,
+        "kill @e[type=!player]",
+        "commands.kill.success.single[",
+        5,
+    )
+    .await;
+    s.until(&op, 25, "pig removed by type=!player", |st| {
+        !st.entities.contains_key(&pig)
+    })
+    .await;
     let hp = op.st().health.map(|h| h.0).unwrap_or(20.0);
-    assert!((hp - 20.0).abs() < 1e-4, "player must survive kill @e[type=!player], got hp={hp}");
+    assert!(
+        (hp - 20.0).abs() < 1e-4,
+        "player must survive kill @e[type=!player], got hp={hp}"
+    );
     op.assert_healthy();
 }
 
@@ -1690,17 +2351,44 @@ async fn selectors_distance_bound_and_limit_sort_nearest() {
     })
     .await;
 
-    s.command_feedback(&op, "kill @e[type=cow,distance=..5]", "commands.kill.success.single[", 5).await;
-    s.until(&op, 25, "near cow removed", |st| !st.entities.contains_key(&near)).await;
-    assert!(op.st().entities.contains_key(&far), "far cow at 12 blocks must survive distance=..5");
+    s.command_feedback(
+        &op,
+        "kill @e[type=cow,distance=..5]",
+        "commands.kill.success.single[",
+        5,
+    )
+    .await;
+    s.until(&op, 25, "near cow removed", |st| {
+        !st.entities.contains_key(&near)
+    })
+    .await;
+    assert!(
+        op.st().entities.contains_key(&far),
+        "far cow at 12 blocks must survive distance=..5"
+    );
 
     // Now place an even closer cow at x=2.5 (dist 2) alongside `far` at x=12.5 (dist 12).
     let closest = s.fixture_mob("cow", [2.5, 64.0, 0.5]).await;
-    s.until(&op, 10, "closest cow paired", |st| st.entities.contains_key(&closest)).await;
+    s.until(&op, 10, "closest cow paired", |st| {
+        st.entities.contains_key(&closest)
+    })
+    .await;
 
-    s.command_feedback(&op, "kill @e[type=cow,limit=1,sort=nearest]", "commands.kill.success.single[", 5).await;
-    s.until(&op, 25, "closest cow removed by sort=nearest", |st| !st.entities.contains_key(&closest)).await;
-    assert!(op.st().entities.contains_key(&far), "farther cow must survive limit=1,sort=nearest");
+    s.command_feedback(
+        &op,
+        "kill @e[type=cow,limit=1,sort=nearest]",
+        "commands.kill.success.single[",
+        5,
+    )
+    .await;
+    s.until(&op, 25, "closest cow removed by sort=nearest", |st| {
+        !st.entities.contains_key(&closest)
+    })
+    .await;
+    assert!(
+        op.st().entities.contains_key(&far),
+        "farther cow must survive limit=1,sort=nearest"
+    );
     op.assert_healthy();
 }
 
@@ -1730,7 +2418,10 @@ async fn non_op_rejected_for_all_privileged_commands_without_side_effects() {
     let bystander = s.join("Bystander").await;
     let stone = vanilla::default_state("stone");
     s.fixture_block([1, 64, 1], "stone", &[]).await;
-    s.until(&non_op, 8, "stone fixture synced", |st| st.block([1, 64, 1]) == Some(stone)).await;
+    s.until(&non_op, 8, "stone fixture synced", |st| {
+        st.block([1, 64, 1]) == Some(stone)
+    })
+    .await;
 
     let privileged = [
         "scoreboard objectives add x dummy",
@@ -1776,13 +2467,22 @@ async fn non_op_rejected_for_all_privileged_commands_without_side_effects() {
         fmt_events(&ev_all)
     );
     assert!(
-        !ev_all.iter().any(|e| e.id == cb::SET_PLAYER_TEAM || e.id == cb::TICKING_STATE),
+        !ev_all
+            .iter()
+            .any(|e| e.id == cb::SET_PLAYER_TEAM || e.id == cb::TICKING_STATE),
         "rejected non-op commands must emit zero team or ticking-state packets:\n{}",
         fmt_events(&ev_all)
     );
-    assert_eq!(non_op.st().block([6, 64, 1]), Some(0), "rejected /clone must leave destination air");
+    assert_eq!(
+        non_op.st().block([6, 64, 1]),
+        Some(0),
+        "rejected /clone must leave destination air"
+    );
     let hp = non_op.st().health.map(|h| h.0).unwrap_or(20.0);
-    assert!((hp - 20.0).abs() < 1e-4, "rejected /damage must leave NonOp at 20.0 HP, got {hp}");
+    assert!(
+        (hp - 20.0).abs() < 1e-4,
+        "rejected /damage must leave NonOp at 20.0 HP, got {hp}"
+    );
 
     non_op.assert_healthy();
     bystander.assert_healthy();

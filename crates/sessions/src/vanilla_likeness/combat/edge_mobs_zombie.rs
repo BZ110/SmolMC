@@ -37,7 +37,13 @@ const PLAIN: &str = "{PersistenceRequired:1b}";
 
 /// Summons a zombie and waits until it has hit the victim `n` times.
 /// Returns (victim, zombie id, mark before the summon).
-async fn zombie_hits(b: &Backend, diff: Diff, items: &[(usize, &str, i32)], nbt: Option<&str>, n: usize) -> (Client, i32, usize) {
+async fn zombie_hits(
+    b: &Backend,
+    diff: Diff,
+    items: &[(usize, &str, i32)],
+    nbt: Option<&str>,
+    n: usize,
+) -> (Client, i32, usize) {
     let v = arena(b, diff, items).await;
     let m = v.mark();
     let z = match nbt {
@@ -45,10 +51,20 @@ async fn zombie_hits(b: &Backend, diff: Diff, items: &[(usize, &str, i32)], nbt:
         Some(nbt) => summon_configured(b, &v, "zombie", ZOMBIE_POS, nbt).await,
     };
     if nbt.is_none() {
-        assert_eq!(mainhand(&v, z), "air", "PRECONDITION: the zombie is unarmed");
+        assert_eq!(
+            mainhand(&v, z),
+            "air",
+            "PRECONDITION: the zombie is unarmed"
+        );
     }
     let me = v.entity();
-    b.until(&v, 200 + 20 * n as u64, "zombie melee hits on the victim", move |st| hits(&st.events[m..], me).len() >= n).await;
+    b.until(
+        &v,
+        200 + 20 * n as u64,
+        "zombie melee hits on the victim",
+        move |st| hits(&st.events[m..], me).len() >= n,
+    )
+    .await;
     (v, z, m)
 }
 
@@ -68,12 +84,25 @@ async fn zombie_first_hit(b: &Backend, diff: Diff) {
     let (v, z, m) = zombie_hits(b, diff, &[], None, 1).await;
     b.tick(2).await;
     let ev = v.events_since(m);
-    assert_health(&v, health_after(20.0, scaled(3.0, diff)), &format!("zombie first hit on {}", diff.name()));
+    assert_health(
+        &v,
+        health_after(20.0, scaled(3.0, diff)),
+        &format!("zombie first hit on {}", diff.name()),
+    );
     let got = hits(&ev, v.entity());
     let mob_attack = dmg_type(&v, "mob_attack");
-    assert_eq!(got.iter().map(|h| (h.1, h.2, h.3)).collect::<Vec<_>>(), vec![(mob_attack, z, z)], "DamageEvent(type, cause, direct):\n{}", quiet(&ev));
+    assert_eq!(
+        got.iter().map(|h| (h.1, h.2, h.3)).collect::<Vec<_>>(),
+        vec![(mob_attack, z, z)],
+        "DamageEvent(type, cause, direct):\n{}",
+        quiet(&ev)
+    );
     let hit_tick = got[0].0;
-    assert!(swings(&ev).contains(&(z, hit_tick)), "vanilla swings (SwingAnimation zombie) in the hit tick {hit_tick}; swings {:?}", swings(&ev));
+    assert!(
+        swings(&ev).contains(&(z, hit_tick)),
+        "vanilla swings (SwingAnimation zombie) in the hit tick {hit_tick}; swings {:?}",
+        swings(&ev)
+    );
     v.assert_healthy();
 }
 
@@ -94,9 +123,18 @@ async fn zombie_second_hit_after_20_ticks(b: &Backend, diff: Diff) {
     // victim); attribution is asserted by `zombie_first_hit`.
     let got = hits(&ev, v.entity());
     let _ = z;
-    assert_eq!(got[1].0 - got[0].0, 20, "ticks between zombie hits:\n{}", quiet(&ev));
+    assert_eq!(
+        got[1].0 - got[0].0,
+        20,
+        "ticks between zombie hits:\n{}",
+        quiet(&ev)
+    );
     let d = scaled(3.0, diff);
-    assert_health(&v, health_after(health_after(20.0, d), d), &format!("two zombie hits on {}", diff.name()));
+    assert_health(
+        &v,
+        health_after(health_after(20.0, d), d),
+        &format!("two zombie hits on {}", diff.name()),
+    );
     v.assert_healthy();
 }
 
@@ -115,8 +153,19 @@ async fn zombie_knockback_sent(b: &Backend) {
     let ev = v.events_since(m);
     let hit_tick = hits(&ev, v.entity())[0].0;
     let me = v.entity();
-    let mo: Vec<(u64, [f64; 3])> = ev.iter().filter(|e| e.tick >= hit_tick && e.tick <= hit_tick + 2).filter_map(|e| match e.pkt { Cb::EntityMotion { id, vel } if id == me => Some((e.tick, vel)), _ => None }).collect();
-    assert!(!mo.is_empty(), "no SetEntityMotion for the victim within 2 ticks of the zombie hit at {hit_tick}:\n{}", quiet(&ev));
+    let mo: Vec<(u64, [f64; 3])> = ev
+        .iter()
+        .filter(|e| e.tick >= hit_tick && e.tick <= hit_tick + 2)
+        .filter_map(|e| match e.pkt {
+            Cb::EntityMotion { id, vel } if id == me => Some((e.tick, vel)),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        !mo.is_empty(),
+        "no SetEntityMotion for the victim within 2 ticks of the zombie hit at {hit_tick}:\n{}",
+        quiet(&ev)
+    );
     v.assert_healthy();
 }
 
@@ -147,11 +196,28 @@ async fn zombie_stops_after_creative(b: &Backend) {
     let flags_after = mob_flags(&v, z);
     b.tick(60).await;
     let ev = v.events_since(m2);
-    assert_eq!(swings(&ev).iter().filter(|s| s.0 == z).count(), 0, "zombie swung at a creative player:\n{}", quiet(&ev));
-    assert!(hits(&ev, v.entity()).is_empty(), "creative victim hit:\n{}", quiet(&ev));
+    assert_eq!(
+        swings(&ev).iter().filter(|s| s.0 == z).count(),
+        0,
+        "zombie swung at a creative player:\n{}",
+        quiet(&ev)
+    );
+    assert!(
+        hits(&ev, v.entity()).is_empty(),
+        "creative victim hit:\n{}",
+        quiet(&ev)
+    );
     assert_health(&v, after_hit, "creative victim");
-    assert_ne!(flags_attacking & MOB_FLAG_AGGRESSIVE, 0, "zombie must raise its arms (Mob flags {flags_attacking:#x}) 12 ticks after its hit");
-    assert_eq!(flags_after & MOB_FLAG_AGGRESSIVE, 0, "zombie still aggressive 3 ticks after its target became creative (flags {flags_after:#x})");
+    assert_ne!(
+        flags_attacking & MOB_FLAG_AGGRESSIVE,
+        0,
+        "zombie must raise its arms (Mob flags {flags_attacking:#x}) 12 ticks after its hit"
+    );
+    assert_eq!(
+        flags_after & MOB_FLAG_AGGRESSIVE,
+        0,
+        "zombie still aggressive 3 ticks after its target became creative (flags {flags_after:#x})"
+    );
     v.assert_healthy();
 }
 
@@ -168,14 +234,27 @@ async fn zombie_stops_after_creative(b: &Backend) {
 async fn armed_zombie_first_hit(b: &Backend, diff: Diff, nbt: &str, raw: f32) {
     let (v, z, m) = zombie_hits(b, diff, &[], Some(nbt), 1).await;
     b.tick(2).await;
-    assert_eq!(mainhand(&v, z), "iron_sword", "PRECONDITION: zombie holds the iron sword");
+    assert_eq!(
+        mainhand(&v, z),
+        "iron_sword",
+        "PRECONDITION: zombie holds the iron sword"
+    );
     let ev = v.events_since(m);
     let got = hits(&ev, v.entity());
-    assert_eq!((got[0].1, got[0].2, got[0].3), (dmg_type(&v, "mob_attack"), z, z), "armed zombie DamageEvent");
-    assert_health(&v, health_after(20.0, scaled(raw, diff)), &format!("armed zombie ({nbt}) on {}", diff.name()));
+    assert_eq!(
+        (got[0].1, got[0].2, got[0].3),
+        (dmg_type(&v, "mob_attack"), z, z),
+        "armed zombie DamageEvent"
+    );
+    assert_health(
+        &v,
+        health_after(20.0, scaled(raw, diff)),
+        &format!("armed zombie ({nbt}) on {}", diff.name()),
+    );
     v.assert_healthy();
 }
-const IRON_SWORD: &str = "{PersistenceRequired:1b,equipment:{mainhand:{id:\"minecraft:iron_sword\",count:1}}}";
+const IRON_SWORD: &str =
+    "{PersistenceRequired:1b,equipment:{mainhand:{id:\"minecraft:iron_sword\",count:1}}}";
 const SHARP_SWORD: &str = "{PersistenceRequired:1b,equipment:{mainhand:{id:\"minecraft:iron_sword\",count:1,components:{\"minecraft:enchantments\":{\"minecraft:sharpness\":5}}}}}";
 
 /// VANILLA: shield (`Items.SHIELD` BlocksAttacks: 90° full reduction,
@@ -200,10 +279,24 @@ async fn zombie_vs_shield(b: &Backend, diff: Diff) {
     .await;
     b.tick(2).await;
     let ev = v.events_since(m);
-    assert!(hits(&ev, me).is_empty(), "zombie hit went through the shield:\n{}", quiet(&ev));
-    assert_eq!(sound_ticks(&ev, "item.shield.block").len(), 1, "one block sound");
+    assert!(
+        hits(&ev, me).is_empty(),
+        "zombie hit went through the shield:\n{}",
+        quiet(&ev)
+    );
+    assert_eq!(
+        sound_ticks(&ev, "item.shield.block").len(),
+        1,
+        "one block sound"
+    );
     assert_health(&v, 20.0, "shield-blocked zombie hit");
-    assert_eq!(slot_damage(&v, OFFHAND), Some(shield_wear(scaled(3.0, diff))), "shield after blocking a zombie on {}: {}", diff.name(), slot_show(&v, OFFHAND));
+    assert_eq!(
+        slot_damage(&v, OFFHAND),
+        Some(shield_wear(scaled(3.0, diff))),
+        "shield after blocking a zombie on {}: {}",
+        diff.name(),
+        slot_show(&v, OFFHAND)
+    );
     let _ = z;
     v.assert_healthy();
 }
@@ -223,7 +316,14 @@ async fn axe_zombie_disables_shield(b: &Backend) {
     let v = arena(b, Diff::Easy, &[(OFFHAND, "shield", 1)]).await;
     raise_shield(b, &v).await;
     let m = v.mark();
-    let z = summon_configured(b, &v, "zombie", ZOMBIE_POS, "{PersistenceRequired:1b,equipment:{mainhand:{id:\"minecraft:iron_axe\",count:1}}}").await;
+    let z = summon_configured(
+        b,
+        &v,
+        "zombie",
+        ZOMBIE_POS,
+        "{PersistenceRequired:1b,equipment:{mainhand:{id:\"minecraft:iron_axe\",count:1}}}",
+    )
+    .await;
     let me = v.entity();
     b.until(&v, 200, "axe zombie attack blocked or landed", move |st| {
         let ev = &st.events[m..];
@@ -231,13 +331,37 @@ async fn axe_zombie_disables_shield(b: &Backend) {
     })
     .await;
     b.tick(2).await;
-    assert_eq!(mainhand(&v, z), "iron_axe", "PRECONDITION: zombie holds the iron axe");
+    assert_eq!(
+        mainhand(&v, z),
+        "iron_axe",
+        "PRECONDITION: zombie holds the iron axe"
+    );
     let ev = v.events_since(m);
-    let cd: Vec<_> = ev.iter().filter_map(|e| match &e.pkt { Cb::Cooldown { group, ticks } => Some((group.clone(), *ticks)), _ => None }).collect();
-    assert_eq!(cd, vec![("minecraft:shield".to_string(), 100)], "shield cooldown:\n{}", quiet(&ev));
-    assert_eq!(sound_ticks(&ev, "item.shield.break").len(), 1, "shield break sound");
+    let cd: Vec<_> = ev
+        .iter()
+        .filter_map(|e| match &e.pkt {
+            Cb::Cooldown { group, ticks } => Some((group.clone(), *ticks)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        cd,
+        vec![("minecraft:shield".to_string(), 100)],
+        "shield cooldown:\n{}",
+        quiet(&ev)
+    );
+    assert_eq!(
+        sound_ticks(&ev, "item.shield.break").len(),
+        1,
+        "shield break sound"
+    );
     assert_health(&v, 20.0, "axe hit on a raised shield");
-    assert_eq!(slot_damage(&v, OFFHAND), Some(7), "shield: {}", slot_show(&v, OFFHAND));
+    assert_eq!(
+        slot_damage(&v, OFFHAND),
+        Some(7),
+        "shield: {}",
+        slot_show(&v, OFFHAND)
+    );
     v.assert_healthy();
 }
 
@@ -287,7 +411,13 @@ const STRIKER_POS: [f64; 3] = [-1.5, 64.0, 0.5];
 /// zombie hit.
 async fn zombie_then_player(k: u64, weapon: Option<&str>) -> (Fight, f32, usize) {
     let w: Vec<(usize, &str, i32)> = weapon.map(|w| vec![(HOTBAR0, w, 1)]).unwrap_or_default();
-    let f = fight_with(Spec::survival(), at(A_POS, YAW_POS_X, &[]), at(STRIKER_POS, YAW_POS_X, &w), None).await;
+    let f = fight_with(
+        Spec::survival(),
+        at(A_POS, YAW_POS_X, &[]),
+        at(STRIKER_POS, YAW_POS_X, &w),
+        None,
+    )
+    .await;
     // `Conflict`: control is already enabled for this service.
     let _ = f.s.service.enable_control();
     f.s.fixture_time(18_000, true).await;
@@ -295,7 +425,10 @@ async fn zombie_then_player(k: u64, weapon: Option<&str>) -> (Fight, f32, usize)
     let z = f.s.fixture_mob("zombie", ZOMBIE_POS).await;
     let me = f.a.entity();
     // Only the zombie can hurt A here (B has not attacked yet).
-    f.s.until(&f.a, 200, "zombie hits A", move |st| !hits(&st.events[m..], me).is_empty()).await;
+    f.s.until(&f.a, 200, "zombie hits A", move |st| {
+        !hits(&st.events[m..], me).is_empty()
+    })
+    .await;
     let _ = z;
     let after_zombie = health(&f.a);
     assert!(after_zombie < 20.0, "PRECONDITION: the zombie hit landed");
@@ -324,7 +457,11 @@ async fn zombie_then_player(k: u64, weapon: Option<&str>) -> (Fight, f32, usize)
 #[tokio::test(start_paused = true)]
 async fn sword_9_ticks_after_zombie_hit_deals_difference() {
     let (f, h, _) = zombie_then_player(9, Some("diamond_sword")).await;
-    assert_health(&f.a, h - (7.0 - (20.0 - h)), "sword inside the window opened by the zombie");
+    assert_health(
+        &f.a,
+        h - (7.0 - (20.0 - h)),
+        "sword inside the window opened by the zombie",
+    );
     f.a.assert_healthy();
 }
 /// See `sword_9_ticks_after_zombie_hit_deals_difference`.
@@ -339,6 +476,10 @@ async fn sword_10_ticks_after_zombie_hit_deals_full() {
 async fn fist_9_ticks_after_zombie_hit_rejected() {
     let (f, h, mb) = zombie_then_player(9, None).await;
     assert_health(&f.a, h, "fist inside the window opened by the zombie");
-    assert!(has_sound(&f.b.events_since(mb), "entity.player.attack.nodamage"), "rejected hit plays nodamage to the attacker; sounds {:?}", sound_names(&f.b.events_since(mb)));
+    assert!(
+        has_sound(&f.b.events_since(mb), "entity.player.attack.nodamage"),
+        "rejected hit plays nodamage to the attacker; sounds {:?}",
+        sound_names(&f.b.events_since(mb))
+    );
     f.a.assert_healthy();
 }

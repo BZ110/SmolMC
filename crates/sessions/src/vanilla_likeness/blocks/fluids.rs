@@ -169,7 +169,9 @@ async fn empty_bucket_scoops_water_source_and_not_flowing_water() {
     assert_eq!((held.name(), held.count), ("water_bucket", 1));
 
     // Reset to empty bucket and flowing level=1 water: must NOT scoop.
-    server.fixture_inventory(&client, &[(36, "bucket", 1)]).await;
+    server
+        .fixture_inventory(&client, &[(36, "bucket", 1)])
+        .await;
     server
         .fixture_block(SOURCE, "water", &[("level", "1")])
         .await;
@@ -297,7 +299,14 @@ async fn water_spread_is_not_delayed_by_concurrent_lighting() {
         if step % 5 == 4 {
             // Place a torch on tick 4, 9, 14, ... just before each 5-tick fluid wave.
             let x = -2 - (step / 5) as i32;
-            client.send(out::use_item_on(0, [x, 63, 0], 1, [0.5, 1.0, 0.5], false, seq));
+            client.send(out::use_item_on(
+                0,
+                [x, 63, 0],
+                1,
+                [0.5, 1.0, 0.5],
+                false,
+                seq,
+            ));
             seq += 1;
         }
         server.tick_no_light_wait(1).await;

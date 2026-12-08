@@ -753,7 +753,7 @@ impl Worlds {
     /// flight (`light_pending`), or while the catalog is locked (reported as
     /// pending so callers retry). The vanilla-likeness harness's `settle()`
     /// waits on it. Never blocks and changes no state or scheduling.
-    #[cfg(test)]
+    #[cfg(all(test, unix, feature = "vanilla-likeness"))]
     pub(crate) fn test_light_pending(&self) -> bool {
         self.catalog
             .try_lock()

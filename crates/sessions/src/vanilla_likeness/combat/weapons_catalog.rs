@@ -28,10 +28,24 @@ async fn check_weapon_attributes(item: &str, dmg_mod: f64, spd_mod: f64) {
         {
             for v in values {
                 if v.attribute == atk_attr {
-                    got_dmg = Some(v.base + v.modifiers.iter().filter(|m| m.2 == 0).map(|m| m.1).sum::<f64>());
+                    got_dmg = Some(
+                        v.base
+                            + v.modifiers
+                                .iter()
+                                .filter(|m| m.2 == 0)
+                                .map(|m| m.1)
+                                .sum::<f64>(),
+                    );
                 }
                 if v.attribute == spd_attr {
-                    got_spd = Some(v.base + v.modifiers.iter().filter(|m| m.2 == 0).map(|m| m.1).sum::<f64>());
+                    got_spd = Some(
+                        v.base
+                            + v.modifiers
+                                .iter()
+                                .filter(|m| m.2 == 0)
+                                .map(|m| m.1)
+                                .sum::<f64>(),
+                    );
                 }
             }
         }
@@ -58,7 +72,8 @@ async fn check_weapon_melee_damage(item: &str, dmg_mod: f64, spd_mod: f64) {
     let a = s.join("Attacker").await;
     let b = s.join("Target").await;
     let bid = b.entity();
-    s.until(&a, 10, "target paired", |st| st.entities.contains_key(&bid)).await;
+    s.until(&a, 10, "target paired", |st| st.entities.contains_key(&bid))
+        .await;
     a.move_to([0.5, 64.0, 0.5], true);
     b.move_to([2.0, 64.0, 0.5], true);
     s.fixture_inventory(&a, &[(36, item, 1)]).await;

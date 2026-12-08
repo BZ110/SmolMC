@@ -47,17 +47,31 @@ async fn to_nether(b: &Backend, a: &Client, d: &Client) {
         "execute in minecraft:the_nether run fill -2 63 -2 2 63 2 minecraft:obsidian",
         "execute in minecraft:the_nether run fill -2 64 -2 2 67 2 minecraft:air",
     ] {
-        let fb = if cmd.contains("forceload") { "force loaded" } else { "illed" };
+        let fb = if cmd.contains("forceload") {
+            "force loaded"
+        } else {
+            "illed"
+        };
         op_command(b, a, cmd, fb, "commands.").await;
     }
     let m = d.mark();
-    op_command(b, a, &format!("execute in minecraft:the_nether run tp {DEFENDER} 0.5 64 0.5"), "Teleported ", "commands.teleport.success").await;
+    op_command(
+        b,
+        a,
+        &format!("execute in minecraft:the_nether run tp {DEFENDER} 0.5 64 0.5"),
+        "Teleported ",
+        "commands.teleport.success",
+    )
+    .await;
     b.until(d, 20, "PRECONDITION: Respawn into the Nether", move |st| {
         st.events[m..].iter().any(|e| matches!(&e.pkt, Cb::Respawn { dimension, .. } if dimension == "minecraft:the_nether"))
     })
     .await;
     b.tick_bulk(10).await;
-    assert!(d.st().pending_teleport.is_none(), "PRECONDITION: the teleport was accepted");
+    assert!(
+        d.st().pending_teleport.is_none(),
+        "PRECONDITION: the teleport was accepted"
+    );
 }
 
 /// VANILLA: module docs. `nether`: the defender is in the Nether; `run_in`
@@ -78,17 +92,45 @@ async fn command_level(b: &Backend, nether: bool, run_in_nether: bool) {
         to_nether(b, &a, &d).await;
     }
     let (am, dm) = (a.mark(), d.mark());
-    let cmd = format!("{}damage {DEFENDER} 2 minecraft:generic", if run_in_nether { "execute in minecraft:the_nether run " } else { "" });
+    let cmd = format!(
+        "{}damage {DEFENDER} 2 minecraft:generic",
+        if run_in_nether {
+            "execute in minecraft:the_nether run "
+        } else {
+            ""
+        }
+    );
     op_command(b, &a, &cmd, "Applied ", "commands.damage.success[").await;
     b.tick_bulk(3).await;
     let (aev, dev) = (a.events_since(am), d.events_since(dm));
-    assert_eq!(health_values(&dev), vec![18.0], "damage applies in every row:\n{}", quiet(&dev));
+    assert_eq!(
+        health_values(&dev),
+        vec![18.0],
+        "damage applies in every row:\n{}",
+        quiet(&dev)
+    );
     let want = usize::from(nether == run_in_nether);
-    let generic = d.st().registry_index("minecraft:damage_type", "minecraft:generic").expect("generic damage type");
-    let seen: Vec<i32> = damage_events(&dev, d.entity()).into_iter().map(|e| e.0).collect();
-    assert_eq!(seen, vec![generic; want], "defender's DamageEvents (nether {nether}, command in nether {run_in_nether}):\n{}", quiet(&dev));
+    let generic = d
+        .st()
+        .registry_index("minecraft:damage_type", "minecraft:generic")
+        .expect("generic damage type");
+    let seen: Vec<i32> = damage_events(&dev, d.entity())
+        .into_iter()
+        .map(|e| e.0)
+        .collect();
+    assert_eq!(
+        seen,
+        vec![generic; want],
+        "defender's DamageEvents (nether {nether}, command in nether {run_in_nether}):\n{}",
+        quiet(&dev)
+    );
     if !nether {
-        assert_eq!(damage_events(&aev, d.entity()).len(), want, "tracking attacker's DamageEvents:\n{}", quiet(&aev));
+        assert_eq!(
+            damage_events(&aev, d.entity()).len(),
+            want,
+            "tracking attacker's DamageEvents:\n{}",
+            quiet(&aev)
+        );
     }
     a.assert_healthy();
     super::edge_death2_support::assert_healthy_except_dimension_chunks(&d);

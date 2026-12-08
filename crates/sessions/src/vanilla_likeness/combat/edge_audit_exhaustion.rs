@@ -28,7 +28,7 @@
 //!   `bad_respawn_point` scale `always`; at the dedicated-server default
 //!   EASY, `min(0.1 / 2 + 1, 0.1) = 0.1`, so the dealt amount is still 0.1.
 //!   No other type has a living non-player cause here (plain `/damage`).
-use super::edge_death_common::{damage, duelists, DEFENDER};
+use super::edge_death_common::{DEFENDER, damage, duelists};
 use super::edge_defense_support::dtype;
 use super::edge_mobs_support::dual;
 use super::*;
@@ -44,7 +44,11 @@ const GAP: u64 = 11;
 
 /// One `FoodData.tick` decrement applied to (food, saturation).
 fn after_one_decrement(food: i32, saturation: f32) -> (i32, f32) {
-    if saturation > 0.0 { (food, (saturation - 1.0f32).max(0.0)) } else { ((food - 1).max(0), saturation) }
+    if saturation > 0.0 {
+        (food, (saturation - 1.0f32).max(0.0))
+    } else {
+        ((food - 1).max(0), saturation)
+    }
 }
 
 /// VANILLA: module docs. The defender (survival, no armor, no effects,
@@ -64,7 +68,10 @@ fn after_one_decrement(food: i32, saturation: f32) -> (i32, f32) {
 async fn exhaustion_row(b: &Backend, ty: &str, exhausts: bool) {
     let (a, d) = duelists(b, &[], &[]).await;
     b.tick_bulk(2).await;
-    let (h0, food0, sat0) = d.st().health.expect("PRECONDITION: defender received SetHealth");
+    let (h0, food0, sat0) = d
+        .st()
+        .health
+        .expect("PRECONDITION: defender received SetHealth");
     assert_eq!(h0, 20.0, "PRECONDITION: defender at full health");
     let m = d.mark();
     for _ in 0..HITS {
@@ -74,7 +81,10 @@ async fn exhaustion_row(b: &Backend, ty: &str, exhausts: bool) {
     b.tick_bulk(2).await;
     let ev = d.events_since(m);
     let want_type = dtype(&d, ty);
-    let hits = damage_events(&ev, d.entity()).into_iter().filter(|(t, ..)| *t == want_type).count();
+    let hits = damage_events(&ev, d.entity())
+        .into_iter()
+        .filter(|(t, ..)| *t == want_type)
+        .count();
     assert_eq!(hits, HITS, "{ty}: one full hit per /damage: {}", quiet(&ev));
     let mut want_health = 20.0f32;
     for _ in 0..HITS {
@@ -82,7 +92,11 @@ async fn exhaustion_row(b: &Backend, ty: &str, exhausts: bool) {
     }
     let (h, food, sat) = d.st().health.expect("SetHealth");
     assert_eq!(h, want_health, "{ty}: 45 hits of 0.1");
-    let want = if exhausts { after_one_decrement(food0, sat0) } else { (food0, sat0) };
+    let want = if exhausts {
+        after_one_decrement(food0, sat0)
+    } else {
+        (food0, sat0)
+    };
     assert_eq!(
         (food, sat),
         want,

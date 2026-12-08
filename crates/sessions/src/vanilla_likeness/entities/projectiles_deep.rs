@@ -58,15 +58,30 @@ async fn give_splash_potion(s: &Server, client: &Client, slot: i16, potion: &str
     }
 }
 
-async fn shoot_bow(s: &Server, client: &Client, yaw: f32, pitch: f32, draw_ticks: u64, seq_base: i32) -> (i32, Vec<Event>) {
+async fn shoot_bow(
+    s: &Server,
+    client: &Client,
+    yaw: f32,
+    pitch: f32,
+    draw_ticks: u64,
+    seq_base: i32,
+) -> (i32, Vec<Event>) {
     let pos = client.position();
-    client.send_all(vec![out::move_pos_rot(pos, yaw, pitch, true), out::client_tick_end()]);
+    client.send_all(vec![
+        out::move_pos_rot(pos, yaw, pitch, true),
+        out::client_tick_end(),
+    ]);
     s.tick(1).await;
     let mark = client.mark();
     client.send(out::use_item(0, seq_base, yaw, pitch));
     s.settle().await;
     s.tick(draw_ticks).await;
-    client.send(out::player_action(out::RELEASE_USE_ITEM, [0; 3], 0, seq_base + 1));
+    client.send(out::player_action(
+        out::RELEASE_USE_ITEM,
+        [0; 3],
+        0,
+        seq_base + 1,
+    ));
     s.settle().await;
 
     let arrow_kind = vanilla::entity_type("arrow");
@@ -89,10 +104,12 @@ async fn shoot_bow(s: &Server, client: &Client, yaw: f32, pitch: f32, draw_ticks
 
 fn latest_health(ev: &[Event], eid: i32) -> Option<f32> {
     ev.iter().rev().find_map(|e| match &e.pkt {
-        Cb::EntityData { id, values } if *id == eid => values.iter().find_map(|(k, v)| match (k, v) {
-            (9, MetaValue::Float(h)) => Some(*h),
-            _ => None,
-        }),
+        Cb::EntityData { id, values } if *id == eid => {
+            values.iter().find_map(|(k, v)| match (k, v) {
+                (9, MetaValue::Float(h)) => Some(*h),
+                _ => None,
+            })
+        }
         _ => None,
     })
 }
@@ -109,7 +126,8 @@ async fn full_draw_arrow_sets_crit_flag_and_deals_more_damage_than_10_tick_draw(
     let s = Server::start(Spec::survival()).await;
     s.service.enable_control().expect("enable_control");
     let a = s.join("CritArcher").await;
-    s.fixture_inventory(&a, &[(36, "bow", 1), (9, "arrow", 4)]).await;
+    s.fixture_inventory(&a, &[(36, "bow", 1), (9, "arrow", 4)])
+        .await;
     a.move_to([0.5, 64.0, 0.5], true);
     s.tick(1).await;
 
@@ -125,9 +143,17 @@ async fn full_draw_arrow_sets_crit_flag_and_deals_more_damage_than_10_tick_draw(
             Cb::EntityData { id, values } if *id == arrow_crit && values.iter().any(|(k, v)| *k == 8 && matches!(v, MetaValue::Byte(b) if *b & 0x01 != 0))
         )
     });
-    assert!(crit_flag, "full-draw arrow must have FLAG_CRIT (0x01) at index 8:\n{}", fmt_events(&ev1));
-    let hp_after_crit = latest_health(&ev1, v_crit)
-        .unwrap_or_else(|| panic!("villager #{v_crit} must take arrow damage:\n{}", fmt_events(&ev1)));
+    assert!(
+        crit_flag,
+        "full-draw arrow must have FLAG_CRIT (0x01) at index 8:\n{}",
+        fmt_events(&ev1)
+    );
+    let hp_after_crit = latest_health(&ev1, v_crit).unwrap_or_else(|| {
+        panic!(
+            "villager #{v_crit} must take arrow damage:\n{}",
+            fmt_events(&ev1)
+        )
+    });
     assert!(
         (10.0..=14.0).contains(&hp_after_crit),
         "20-tick full draw must deal 6..=10 damage to 20 HP villager (HP 10..=14), got {hp_after_crit}"
@@ -145,14 +171,25 @@ async fn full_draw_arrow_sets_crit_flag_and_deals_more_damage_than_10_tick_draw(
             Cb::EntityData { id, values } if *id == arrow_half && values.iter().any(|(k, v)| *k == 8 && matches!(v, MetaValue::Byte(b) if *b & 0x01 != 0))
         )
     });
-    assert!(!half_has_crit, "10-tick half-draw arrow must NOT have FLAG_CRIT:\n{}", fmt_events(&ev2));
-    let hp_after_half = latest_health(&ev2, v_half)
-        .unwrap_or_else(|| panic!("villager #{v_half} must take half-draw arrow damage:\n{}", fmt_events(&ev2)));
+    assert!(
+        !half_has_crit,
+        "10-tick half-draw arrow must NOT have FLAG_CRIT:\n{}",
+        fmt_events(&ev2)
+    );
+    let hp_after_half = latest_health(&ev2, v_half).unwrap_or_else(|| {
+        panic!(
+            "villager #{v_half} must take half-draw arrow damage:\n{}",
+            fmt_events(&ev2)
+        )
+    });
     assert!(
         hp_after_half >= 17.0 && hp_after_half < 20.0,
         "10-tick draw must deal 1..=3 damage (HP 17..19.9), got {hp_after_half}"
     );
-    assert!(hp_after_crit < hp_after_half, "full draw must deal strictly more damage than 10-tick draw");
+    assert!(
+        hp_after_crit < hp_after_half,
+        "full draw must deal strictly more damage than 10-tick draw"
+    );
     a.assert_healthy();
 }
 
@@ -168,7 +205,8 @@ async fn arrow_embeds_in_stone_and_is_picked_up_by_survival_player() {
     let s = Server::start(Spec::survival()).await;
     s.service.enable_control().expect("enable_control");
     let a = s.join("Retriever").await;
-    s.fixture_inventory(&a, &[(36, "bow", 1), (9, "arrow", 1)]).await;
+    s.fixture_inventory(&a, &[(36, "bow", 1), (9, "arrow", 1)])
+        .await;
     for y in 64..=67 {
         for x in -1..=1 {
             s.fixture_block([x, y, 4], "stone", &[]).await;
@@ -211,7 +249,10 @@ async fn arrow_embeds_in_stone_and_is_picked_up_by_survival_player() {
         .filter(|st| st.name() == "arrow")
         .map(|st| st.count)
         .sum();
-    assert_eq!(total_arrows, 1, "survival player must regain 1 arrow after pickup");
+    assert_eq!(
+        total_arrows, 1,
+        "survival player must regain 1 arrow after pickup"
+    );
     a.assert_healthy();
 }
 
@@ -265,13 +306,19 @@ async fn creative_shot_arrow_is_creative_only_pickup() {
         .filter(|st| st.name() == "arrow")
         .map(|st| st.count)
         .sum();
-    assert_eq!(surv_arrows, 0, "survival player must gain 0 arrows from creative-shot arrow");
+    assert_eq!(
+        surv_arrows, 0,
+        "survival player must gain 0 arrows from creative-shot arrow"
+    );
 
     // Creative player walks over it: picks it up and removes entity.
     walk_to(&s, &creative, [0.5, 64.0, 3.5]).await;
-    s.until(&creative, 10, "creative player removes CREATIVE_ONLY arrow on touch", |st| {
-        !st.entities.contains_key(&arrow_id)
-    })
+    s.until(
+        &creative,
+        10,
+        "creative player removes CREATIVE_ONLY arrow on touch",
+        |st| !st.entities.contains_key(&arrow_id),
+    )
     .await;
     creative.assert_healthy();
     survival.assert_healthy();
@@ -287,7 +334,8 @@ async fn arrow_passing_through_lava_gains_on_fire_flag_and_ignites_target() {
     let s = Server::start(Spec::survival()).await;
     s.service.enable_control().expect("enable_control");
     let a = s.join("PyroArcher").await;
-    s.fixture_inventory(&a, &[(36, "bow", 1), (9, "arrow", 1)]).await;
+    s.fixture_inventory(&a, &[(36, "bow", 1), (9, "arrow", 1)])
+        .await;
     // Raised lava source at [0, 65, 3] on stone, with glass on its east and
     // west sides. North and south stay open for the arrow. Lava spreads only
     // after its 30-tick delay (`LavaFluid.getTickDelay`); the arrow crosses
@@ -320,14 +368,22 @@ async fn arrow_passing_through_lava_gains_on_fire_flag_and_ignites_target() {
             Cb::EntityData { id, values } if *id == arrow_id && values.iter().any(|(k, v)| *k == 0 && matches!(v, MetaValue::Byte(b) if *b & 0x01 != 0))
         )
     });
-    assert!(arrow_lit, "arrow passing through lava must gain FLAG_ONFIRE (0x01):\n{}", fmt_events(&ev));
+    assert!(
+        arrow_lit,
+        "arrow passing through lava must gain FLAG_ONFIRE (0x01):\n{}",
+        fmt_events(&ev)
+    );
     let target_lit = ev.iter().any(|e| {
         matches!(
             &e.pkt,
             Cb::EntityData { id, values } if *id == target && values.iter().any(|(k, v)| *k == 0 && matches!(v, MetaValue::Byte(b) if *b & 0x01 != 0))
         )
     });
-    assert!(target_lit, "flaming arrow hit must ignite villager #{target} (FLAG_ONFIRE 0x01):\n{}", fmt_events(&ev));
+    assert!(
+        target_lit,
+        "flaming arrow hit must ignite villager #{target} (FLAG_ONFIRE 0x01):\n{}",
+        fmt_events(&ev)
+    );
     a.assert_healthy();
 }
 
@@ -349,7 +405,10 @@ async fn snowball_deals_three_damage_specifically_to_blaze() {
 
     let blaze = s.fixture_mob("blaze", [0.5, 64.0, 3.0]).await;
     let mark_b = a.mark();
-    a.send_all(vec![out::move_pos_rot([0.5, 64.0, 0.5], 0.0, 0.0, true), out::client_tick_end()]);
+    a.send_all(vec![
+        out::move_pos_rot([0.5, 64.0, 0.5], 0.0, 0.0, true),
+        out::client_tick_end(),
+    ]);
     s.tick(1).await;
     a.send(out::use_item(0, 1, 0.0, 0.0));
     s.settle().await;
@@ -357,7 +416,8 @@ async fn snowball_deals_three_damage_specifically_to_blaze() {
 
     let ev_b = a.events_since(mark_b);
     assert!(
-        ev_b.iter().any(|e| matches!(e.pkt, Cb::DamageEvent { id, .. } if id == blaze)),
+        ev_b.iter()
+            .any(|e| matches!(e.pkt, Cb::DamageEvent { id, .. } if id == blaze)),
         "snowball must emit DamageEvent on blaze:\n{}",
         fmt_events(&ev_b)
     );
@@ -402,7 +462,10 @@ async fn snowball_hit_on_cow_registers_but_deals_zero_damage() {
     // Non-blaze control: cow at x=-2.5 (yaw=90 -> west -X) takes 0 HP damage.
     let cow = s.fixture_mob("cow", [-2.5, 64.0, 0.5]).await;
     let mark_c = a.mark();
-    a.send_all(vec![out::move_pos_rot([0.5, 64.0, 0.5], 90.0, 15.0, true), out::client_tick_end()]);
+    a.send_all(vec![
+        out::move_pos_rot([0.5, 64.0, 0.5], 90.0, 15.0, true),
+        out::client_tick_end(),
+    ]);
     s.tick(1).await;
     a.send(out::use_item(0, 1, 90.0, 15.0));
     s.settle().await;
@@ -410,7 +473,8 @@ async fn snowball_hit_on_cow_registers_but_deals_zero_damage() {
 
     let ev_c = a.events_since(mark_c);
     assert!(
-        ev_c.iter().any(|e| matches!(e.pkt, Cb::DamageEvent { id, .. } if id == cow)),
+        ev_c.iter()
+            .any(|e| matches!(e.pkt, Cb::DamageEvent { id, .. } if id == cow)),
         "snowball hit on cow must broadcast a DamageEvent even for 0.0 damage:\n{}",
         fmt_events(&ev_c)
     );
@@ -453,7 +517,11 @@ async fn thrown_egg_deals_zero_damage_and_hatches_baby_chicken_statistically() {
         "egg impact must trigger HurtAnimation/DamageEvent on player B:\n{}",
         fmt_events(&ev_b)
     );
-    assert_eq!(b.st().health.map(|h| h.0), Some(20.0), "egg must deal 0.0 HP damage");
+    assert_eq!(
+        b.st().health.map(|h| h.0),
+        Some(20.0),
+        "egg must deal 0.0 HP damage"
+    );
     let egg_kind = vanilla::entity_type("egg");
     let egg_id = ev_a
         .iter()
@@ -463,7 +531,8 @@ async fn thrown_egg_deals_zero_damage_and_hatches_baby_chicken_statistically() {
         })
         .unwrap();
     assert!(
-        ev_a.iter().any(|e| matches!(e.pkt, Cb::EntityEvent { id, event: 3 } if id == egg_id)),
+        ev_a.iter()
+            .any(|e| matches!(e.pkt, Cb::EntityEvent { id, event: 3 } if id == egg_id)),
         "egg impact must emit EntityEvent(3):\n{}",
         fmt_events(&ev_a)
     );
@@ -482,8 +551,14 @@ async fn thrown_egg_deals_zero_damage_and_hatches_baby_chicken_statistically() {
     let chicken_kind = vanilla::entity_type("chicken");
     let hatched_baby = a.st().entities.iter().any(|(_, e)| {
         e.kind == chicken_kind && matches!(e.meta.get(&16), Some(MetaValue::Bool(true)))
-    }) || ev_h.iter().any(|e| matches!(e.pkt, Cb::AddEntity { kind, .. } if kind == chicken_kind));
-    assert!(hatched_baby, "64 thrown eggs must hatch >= 1 baby chicken:\n{}", fmt_events(&ev_h));
+    }) || ev_h
+        .iter()
+        .any(|e| matches!(e.pkt, Cb::AddEntity { kind, .. } if kind == chicken_kind));
+    assert!(
+        hatched_baby,
+        "64 thrown eggs must hatch >= 1 baby chicken:\n{}",
+        fmt_events(&ev_h)
+    );
     a.assert_healthy();
     b.assert_healthy();
 }
@@ -511,17 +586,28 @@ async fn splash_potion_of_harming_scales_damage_inversely_with_distance_up_to_4_
 
     let mark = a.mark();
     // Aim downward at [0.5, 64.0, 2.5] (dx=0, dz=2, dy=-1.5 -> pitch ~ 37 degrees).
-    a.send_all(vec![out::move_pos_rot([0.5, 64.0, 0.5], 0.0, 35.0, true), out::client_tick_end()]);
+    a.send_all(vec![
+        out::move_pos_rot([0.5, 64.0, 0.5], 0.0, 35.0, true),
+        out::client_tick_end(),
+    ]);
     s.tick(1).await;
     a.send(out::use_item(0, 1, 0.0, 35.0));
     s.settle().await;
     s.tick(15).await;
 
     let ev = a.events_since(mark);
-    let hp_near = latest_health(&ev, v_near)
-        .unwrap_or_else(|| panic!("near villager must be damaged by harming splash:\n{}", fmt_events(&ev)));
-    let hp_mid = latest_health(&ev, v_mid)
-        .unwrap_or_else(|| panic!("2-block villager must be damaged by harming splash:\n{}", fmt_events(&ev)));
+    let hp_near = latest_health(&ev, v_near).unwrap_or_else(|| {
+        panic!(
+            "near villager must be damaged by harming splash:\n{}",
+            fmt_events(&ev)
+        )
+    });
+    let hp_mid = latest_health(&ev, v_mid).unwrap_or_else(|| {
+        panic!(
+            "2-block villager must be damaged by harming splash:\n{}",
+            fmt_events(&ev)
+        )
+    });
     let hp_far = latest_health(&ev, v_far).unwrap_or(20.0);
 
     assert!(
@@ -571,9 +657,9 @@ async fn splash_potion_poison_applies_effect_and_water_splash_extinguishes_fire(
     s.fixture_block([0, 64, 3], "fire", &[]).await;
     let cow = s.fixture_mob("cow", [0.5, 64.0, 3.5]).await;
     s.until(&a, 10, "cow ignites in fire before water splash", |st| {
-        st.entities
-            .get(&cow)
-            .is_some_and(|e| matches!(e.meta.get(&0), Some(MetaValue::Byte(flags)) if *flags & 0x01 != 0))
+        st.entities.get(&cow).is_some_and(
+            |e| matches!(e.meta.get(&0), Some(MetaValue::Byte(flags)) if *flags & 0x01 != 0),
+        )
     })
     .await;
 
@@ -597,7 +683,11 @@ async fn splash_potion_poison_applies_effect_and_water_splash_extinguishes_fire(
         )
     });
     assert!(
-        extinguished_cow || a.st().entities.get(&cow).is_some_and(|e| matches!(e.meta.get(&0), None | Some(MetaValue::Byte(0)))),
+        extinguished_cow
+            || a.st()
+                .entities
+                .get(&cow)
+                .is_some_and(|e| matches!(e.meta.get(&0), None | Some(MetaValue::Byte(0)))),
         "burning cow near water splash must be extinguished:\n{}",
         fmt_events(&ev_d)
     );
@@ -626,11 +716,17 @@ async fn ender_pearl_creative_no_damage_offline_owner_and_void_edge_behaviors() 
         let mark = a.mark();
         a.send(out::use_item(0, 1, 0.0, 45.0));
         s.until(&a, 30, "creative pearl teleports owner", |st| {
-            st.events[mark..].iter().any(|e| matches!(e.pkt, Cb::PlayerPosition { .. }))
+            st.events[mark..]
+                .iter()
+                .any(|e| matches!(e.pkt, Cb::PlayerPosition { .. }))
         })
         .await;
         s.tick(2).await;
-        assert_eq!(a.st().health.map(|h| h.0), Some(20.0), "creative pearl must deal 0 HP damage");
+        assert_eq!(
+            a.st().health.map(|h| h.0),
+            Some(20.0),
+            "creative pearl must deal 0 HP damage"
+        );
 
         // 2. Throw straight up and disconnect owner while airborne; observer sees clean RemoveEntities.
         let watcher = s.join("PearlWatcher").await;
@@ -648,9 +744,12 @@ async fn ender_pearl_creative_no_damage_offline_owner_and_void_edge_behaviors() 
             })
             .expect("watcher should observe airborne ender_pearl");
         a.disconnect().await;
-        s.until(&watcher, 100, "offline-owner pearl lands and discards cleanly", |st| {
-            !st.entities.contains_key(&pearl_id)
-        })
+        s.until(
+            &watcher,
+            100,
+            "offline-owner pearl lands and discards cleanly",
+            |st| !st.entities.contains_key(&pearl_id),
+        )
         .await;
         watcher.assert_healthy();
     }
@@ -670,7 +769,9 @@ async fn ender_pearl_creative_no_damage_offline_owner_and_void_edge_behaviors() 
         s.settle().await;
         let pearl_kind = vanilla::entity_type("ender_pearl");
         s.until(&a, 5, "void pearl spawned", |st| {
-            st.events[mark..].iter().any(|e| matches!(e.pkt, Cb::AddEntity { kind, .. } if kind == pearl_kind))
+            st.events[mark..]
+                .iter()
+                .any(|e| matches!(e.pkt, Cb::AddEntity { kind, .. } if kind == pearl_kind))
         })
         .await;
         let pearl_id = a
@@ -689,10 +790,15 @@ async fn ender_pearl_creative_no_damage_offline_owner_and_void_edge_behaviors() 
             fmt_events(&ev)
         );
         assert!(
-            !ev.iter().any(|e| matches!(e.pkt, Cb::PlayerPosition { .. })),
+            !ev.iter()
+                .any(|e| matches!(e.pkt, Cb::PlayerPosition { .. })),
             "void-discarded pearl must not teleport player"
         );
-        assert_eq!(a.st().health.map(|h| h.0), Some(20.0), "void-discarded pearl must deal 0 HP damage");
+        assert_eq!(
+            a.st().health.map(|h| h.0),
+            Some(20.0),
+            "void-discarded pearl must deal 0 HP damage"
+        );
         a.assert_healthy();
     }
 }
@@ -717,7 +823,10 @@ async fn fishing_bobber_hooks_cow_pulls_toward_angler_and_wears_rod_by_five() {
 
     let cow = s.fixture_mob("cow", [0.5, 64.0, 3.0]).await;
     let mark = a.mark();
-    a.send_all(vec![out::move_pos_rot([0.5, 64.0, 0.5], 0.0, 0.0, true), out::client_tick_end()]);
+    a.send_all(vec![
+        out::move_pos_rot([0.5, 64.0, 0.5], 0.0, 0.0, true),
+        out::client_tick_end(),
+    ]);
     s.tick(1).await;
     a.send(out::use_item(0, 1, 0.0, 0.0));
     s.settle().await;
@@ -749,7 +858,9 @@ async fn fishing_bobber_hooks_cow_pulls_toward_angler_and_wears_rod_by_five() {
 
     let ev_pull = a.events_since(pull_mark);
     assert!(
-        ev_pull.iter().any(|e| matches!(e.pkt, Cb::EntityEvent { id, event: 31 } if id == bobber_id)),
+        ev_pull
+            .iter()
+            .any(|e| matches!(e.pkt, Cb::EntityEvent { id, event: 31 } if id == bobber_id)),
         "expected EntityEvent(31) FISHING_ROD_REEL_IN on bobber #{bobber_id}:\n{}",
         fmt_events(&ev_pull)
     );
@@ -781,7 +892,8 @@ async fn fishing_bobber_hooks_item_entity_pulls_and_wears_rod_by_three() {
     let s = Server::start(Spec::survival()).await;
     s.service.enable_control().expect("enable_control");
     let a = s.join("ItemFisher").await;
-    s.fixture_inventory(&a, &[(36, "fishing_rod", 1), (37, "stone", 1)]).await;
+    s.fixture_inventory(&a, &[(36, "fishing_rod", 1), (37, "stone", 1)])
+        .await;
     a.send_all(vec![
         out::move_pos_rot([0.5, 64.0, 0.5], 0.0, 0.0, true),
         out::set_carried_item(1),
@@ -812,7 +924,10 @@ async fn fishing_bobber_hooks_item_entity_pulls_and_wears_rod_by_three() {
     let pitch = (-dy.atan2(horiz)).to_degrees() as f32;
 
     let mark = a.mark();
-    a.send_all(vec![out::move_pos_rot([0.5, 64.0, 0.5], yaw, pitch, true), out::client_tick_end()]);
+    a.send_all(vec![
+        out::move_pos_rot([0.5, 64.0, 0.5], yaw, pitch, true),
+        out::client_tick_end(),
+    ]);
     s.tick(1).await;
     a.send(out::use_item(0, 1, yaw, pitch));
     s.settle().await;
@@ -832,7 +947,9 @@ async fn fishing_bobber_hooks_item_entity_pulls_and_wears_rod_by_three() {
     s.tick(3).await;
     let ev_pull = a.events_since(pull_mark);
     assert!(
-        ev_pull.iter().any(|e| matches!(e.pkt, Cb::EntityMotion { id, vel } if id == item_id && vel[2] < -0.02)),
+        ev_pull.iter().any(
+            |e| matches!(e.pkt, Cb::EntityMotion { id, vel } if id == item_id && vel[2] < -0.02)
+        ),
         "retrieving hooked item entity must pull it toward angler:\n{}",
         fmt_events(&ev_pull)
     );

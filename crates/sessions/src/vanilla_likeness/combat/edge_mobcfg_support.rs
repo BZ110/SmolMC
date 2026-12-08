@@ -48,7 +48,8 @@ pub(super) const OWNER_UUID: &str = "[I;1129,2258,3387,4516]";
 pub(super) async fn kill_all(b: &Backend, kind: &str) {
     match b {
         Backend::Stock(s) => {
-            s.run(&format!("kill @e[type=minecraft:{kind}]"), "Killed").await;
+            s.run(&format!("kill @e[type=minecraft:{kind}]"), "Killed")
+                .await;
         }
         Backend::SmolMc(s) => s.console(&format!("kill @e[type=minecraft:{kind}]")).await,
     }
@@ -90,7 +91,11 @@ pub(super) fn grounded_player_travel(m: [f64; 3]) -> [f64; 3] {
     }
     let friction = modified_friction(0.6f32) * modified_friction(0.91f32);
     let vertical = modified_friction(0.98f32);
-    [m[0] * f64::from(friction), (m[1] - 0.08) * f64::from(vertical), m[2] * f64::from(friction)]
+    [
+        m[0] * f64::from(friction),
+        (m[1] - 0.08) * f64::from(vertical),
+        m[2] * f64::from(friction),
+    ]
 }
 
 /// Motion sent to a resting, grounded, unarmoured player hit by a mob that
@@ -102,7 +107,14 @@ pub(super) fn mob_hit_motion(extra: f64, mob_yaw: f32, push_y: f64) -> [f64; 3] 
     let mut m = knockback(resting, DEFAULT_KNOCKBACK, 1.0, 0.0, 0.0, true);
     if extra > 0.0 {
         let r = yaw_rad(mob_yaw);
-        m = knockback(m, extra, f64::from(mth_sin(r)), -f64::from(mth_cos(r)), 0.0, true);
+        m = knockback(
+            m,
+            extra,
+            f64::from(mth_sin(r)),
+            -f64::from(mth_cos(r)),
+            0.0,
+            true,
+        );
     }
     m[1] += push_y;
     grounded_player_travel(m)
@@ -146,7 +158,11 @@ pub(super) fn fire_window(ev: &[Event], id: i32) -> (Option<u64>, Option<u64>) {
 /// DamageEvents for `victim` of damage type `name`, as ticks.
 pub(super) fn hits_of(c: &Client, ev: &[Event], victim: i32, name: &str) -> Vec<u64> {
     let t = dmg_type(c, name);
-    hits(ev, victim).iter().filter(|h| h.1 == t).map(|h| h.0).collect()
+    hits(ev, victim)
+        .iter()
+        .filter(|h| h.1 == t)
+        .map(|h| h.0)
+        .collect()
 }
 
 /// SetEquipment main-hand stacks for `id`: (tick, item, damage).
@@ -203,7 +219,10 @@ pub(super) fn entity_events_at(ev: &[Event], id: i32) -> Vec<(u64, i8)> {
 /// Waits for the first DamageEvent on the victim after `m`; returns its tick.
 pub(super) async fn first_hit(b: &Backend, v: &Client, m: usize, max: u64, what: &str) -> u64 {
     let me = v.entity();
-    b.until(v, max, what, move |st| !hits(&st.events[m..], me).is_empty()).await;
+    b.until(v, max, what, move |st| {
+        !hits(&st.events[m..], me).is_empty()
+    })
+    .await;
     hits(&v.events_since(m), me)[0].0
 }
 
@@ -220,12 +239,24 @@ mod tests {
         // Plain zombie hit: (−0.4·0.546, (0.3608 − 0.08)·0.98, 0); stock
         // wave 1 observed (−0.218, 0.275, 0).
         let m = mob_hit_motion(0.0, 90.0, 0.0);
-        assert!((m[0] + 0.2184).abs() < 1e-6 && (m[1] - 0.275184).abs() < 1e-5 && m[2] == 0.0, "{m:?}");
+        assert!(
+            (m[0] + 0.2184).abs() < 1e-6 && (m[1] - 0.275184).abs() < 1e-5 && m[2] == 0.0,
+            "{m:?}"
+        );
         // Knockback I / II: x −0.7·0.546 / −1.2·0.546, y (0.4 − 0.08)·0.98.
         let k1 = mob_hit_motion(0.5, 90.0, 0.0);
         let k2 = mob_hit_motion(1.0, 90.0, 0.0);
-        assert!((k1[0] + 0.3822).abs() < 1e-5 && (k1[1] - 0.3136).abs() < 1e-5, "{k1:?}");
-        assert!((k2[0] + 0.6552).abs() < 1e-5 && (k2[1] - 0.3136).abs() < 1e-5, "{k2:?}");
-        assert_eq!(uuid_nbt([0, 0, 0, 1, 255, 255, 255, 255, 0, 0, 0, 0, 128, 0, 0, 0]), "[I;1,-1,0,-2147483648]");
+        assert!(
+            (k1[0] + 0.3822).abs() < 1e-5 && (k1[1] - 0.3136).abs() < 1e-5,
+            "{k1:?}"
+        );
+        assert!(
+            (k2[0] + 0.6552).abs() < 1e-5 && (k2[1] - 0.3136).abs() < 1e-5,
+            "{k2:?}"
+        );
+        assert_eq!(
+            uuid_nbt([0, 0, 0, 1, 255, 255, 255, 255, 0, 0, 0, 0, 128, 0, 0, 0]),
+            "[I;1,-1,0,-2147483648]"
+        );
     }
 }

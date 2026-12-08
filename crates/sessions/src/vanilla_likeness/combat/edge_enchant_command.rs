@@ -58,7 +58,9 @@ fn held_enchantments(c: &Client) -> Vec<(i32, i32)> {
         .components
         .iter()
         .filter_map(|(id, comp)| match comp {
-            Component::Enchantments(e) if *id == vanilla::component_id("enchantments") => Some(e.clone()),
+            Component::Enchantments(e) if *id == vanilla::component_id("enchantments") => {
+                Some(e.clone())
+            }
             _ => None,
         })
         .flatten()
@@ -69,7 +71,13 @@ fn held_enchantments(c: &Client) -> Vec<(i32, i32)> {
 
 /// Equips `start` (None = empty hand), runs each `/enchant` step expecting
 /// its outcome, then checks the final enchantment set.
-pub(super) async fn enchant_case(b: &Backend, ar: &Arena, start: Option<Kit>, steps: &[(&str, i32, Out)], end: &[(&str, i32)]) {
+pub(super) async fn enchant_case(
+    b: &Backend,
+    ar: &Arena,
+    start: Option<Kit>,
+    steps: &[(&str, i32, Out)],
+    end: &[(&str, i32)],
+) {
     let items: Vec<(usize, Kit)> = start.map(|k| vec![(HOTBAR0, k)]).unwrap_or_default();
     equip(b, &ar.a, ATK, &items).await;
     for &(name, level, outcome) in steps {
@@ -78,35 +86,183 @@ pub(super) async fn enchant_case(b: &Backend, ar: &Arena, start: Option<Kit>, st
         b.tick_bulk(1).await;
     }
     b.refresh_inventory(&ar.a).await;
-    let mut want: Vec<(i32, i32)> = end.iter().map(|&(n, l)| (ench_index(&ar.a, n), l)).collect();
+    let mut want: Vec<(i32, i32)> = end
+        .iter()
+        .map(|&(n, l)| (ench_index(&ar.a, n), l))
+        .collect();
     want.sort();
-    assert_eq!(held_enchantments(&ar.a), want, "main-hand enchantments after {steps:?} (names {end:?}): {}", slot_show(&ar.a, HOTBAR0));
+    assert_eq!(
+        held_enchantments(&ar.a),
+        want,
+        "main-hand enchantments after {steps:?} (names {end:?}): {}",
+        slot_show(&ar.a, HOTBAR0)
+    );
     ar.a.assert_healthy();
 }
 
-type Row = (Option<Kit>, &'static [(&'static str, i32, Out)], &'static [(&'static str, i32)]);
+type Row = (
+    Option<Kit>,
+    &'static [(&'static str, i32, Out)],
+    &'static [(&'static str, i32)],
+);
 
 const ROWS: &[(&str, Row)] = &[
-    ("smite_on_sharpness_sword", (Some(kit("diamond_sword", &[("sharpness", 5)])), &[("smite", 5, Out::Incompatible)], &[("sharpness", 5)])),
-    ("bane_on_smite_sword", (Some(kit("diamond_sword", &[("smite", 1)])), &[("bane_of_arthropods", 1, Out::Incompatible)], &[("smite", 1)])),
-    ("sharpness_again_on_sharpness_sword", (Some(kit("diamond_sword", &[("sharpness", 3)])), &[("sharpness", 5, Out::Incompatible)], &[("sharpness", 3)])),
-    ("knockback_on_sharpness_sword", (Some(kit("diamond_sword", &[("sharpness", 5)])), &[("knockback", 2, Out::Success)], &[("sharpness", 5), ("knockback", 2)])),
-    ("sharpness_on_axe", (Some(kit("diamond_axe", &[])), &[("sharpness", 5, Out::Success)], &[("sharpness", 5)])),
-    ("smite_on_axe", (Some(kit("diamond_axe", &[])), &[("smite", 5, Out::Success)], &[("smite", 5)])),
-    ("knockback_on_axe", (Some(kit("diamond_axe", &[])), &[("knockback", 1, Out::Incompatible)], &[])),
-    ("fire_aspect_on_axe", (Some(kit("diamond_axe", &[])), &[("fire_aspect", 1, Out::Incompatible)], &[])),
-    ("sweeping_edge_on_axe", (Some(kit("diamond_axe", &[])), &[("sweeping_edge", 1, Out::Incompatible)], &[])),
-    ("looting_on_axe", (Some(kit("diamond_axe", &[])), &[("looting", 1, Out::Incompatible)], &[])),
-    ("sharpness_on_mace", (Some(kit("mace", &[])), &[("sharpness", 1, Out::Incompatible)], &[])),
-    ("smite_on_mace", (Some(kit("mace", &[])), &[("smite", 5, Out::Success)], &[("smite", 5)])),
-    ("fire_aspect_on_mace", (Some(kit("mace", &[])), &[("fire_aspect", 2, Out::Success)], &[("fire_aspect", 2)])),
-    ("density_on_breach_mace", (Some(kit("mace", &[("breach", 4)])), &[("density", 5, Out::Incompatible)], &[("breach", 4)])),
-    ("smite_on_density_mace", (Some(kit("mace", &[("density", 1)])), &[("smite", 1, Out::Incompatible)], &[("density", 1)])),
-    ("sharpness_on_trident", (Some(kit("trident", &[])), &[("sharpness", 1, Out::Incompatible)], &[])),
-    ("sharpness_on_impaling_trident", (Some(kit("trident", &[("impaling", 1)])), &[("sharpness", 1, Out::Incompatible)], &[("impaling", 1)])),
-    ("sharpness_on_stick", (Some(kit("stick", &[])), &[("sharpness", 1, Out::Incompatible)], &[])),
-    ("empty_hand_is_itemless", (None, &[("sharpness", 1, Out::Itemless)], &[])),
-    ("level_zero_succeeds_without_change", (Some(kit("diamond_sword", &[])), &[("sharpness", 0, Out::Success)], &[])),
+    (
+        "smite_on_sharpness_sword",
+        (
+            Some(kit("diamond_sword", &[("sharpness", 5)])),
+            &[("smite", 5, Out::Incompatible)],
+            &[("sharpness", 5)],
+        ),
+    ),
+    (
+        "bane_on_smite_sword",
+        (
+            Some(kit("diamond_sword", &[("smite", 1)])),
+            &[("bane_of_arthropods", 1, Out::Incompatible)],
+            &[("smite", 1)],
+        ),
+    ),
+    (
+        "sharpness_again_on_sharpness_sword",
+        (
+            Some(kit("diamond_sword", &[("sharpness", 3)])),
+            &[("sharpness", 5, Out::Incompatible)],
+            &[("sharpness", 3)],
+        ),
+    ),
+    (
+        "knockback_on_sharpness_sword",
+        (
+            Some(kit("diamond_sword", &[("sharpness", 5)])),
+            &[("knockback", 2, Out::Success)],
+            &[("sharpness", 5), ("knockback", 2)],
+        ),
+    ),
+    (
+        "sharpness_on_axe",
+        (
+            Some(kit("diamond_axe", &[])),
+            &[("sharpness", 5, Out::Success)],
+            &[("sharpness", 5)],
+        ),
+    ),
+    (
+        "smite_on_axe",
+        (
+            Some(kit("diamond_axe", &[])),
+            &[("smite", 5, Out::Success)],
+            &[("smite", 5)],
+        ),
+    ),
+    (
+        "knockback_on_axe",
+        (
+            Some(kit("diamond_axe", &[])),
+            &[("knockback", 1, Out::Incompatible)],
+            &[],
+        ),
+    ),
+    (
+        "fire_aspect_on_axe",
+        (
+            Some(kit("diamond_axe", &[])),
+            &[("fire_aspect", 1, Out::Incompatible)],
+            &[],
+        ),
+    ),
+    (
+        "sweeping_edge_on_axe",
+        (
+            Some(kit("diamond_axe", &[])),
+            &[("sweeping_edge", 1, Out::Incompatible)],
+            &[],
+        ),
+    ),
+    (
+        "looting_on_axe",
+        (
+            Some(kit("diamond_axe", &[])),
+            &[("looting", 1, Out::Incompatible)],
+            &[],
+        ),
+    ),
+    (
+        "sharpness_on_mace",
+        (
+            Some(kit("mace", &[])),
+            &[("sharpness", 1, Out::Incompatible)],
+            &[],
+        ),
+    ),
+    (
+        "smite_on_mace",
+        (
+            Some(kit("mace", &[])),
+            &[("smite", 5, Out::Success)],
+            &[("smite", 5)],
+        ),
+    ),
+    (
+        "fire_aspect_on_mace",
+        (
+            Some(kit("mace", &[])),
+            &[("fire_aspect", 2, Out::Success)],
+            &[("fire_aspect", 2)],
+        ),
+    ),
+    (
+        "density_on_breach_mace",
+        (
+            Some(kit("mace", &[("breach", 4)])),
+            &[("density", 5, Out::Incompatible)],
+            &[("breach", 4)],
+        ),
+    ),
+    (
+        "smite_on_density_mace",
+        (
+            Some(kit("mace", &[("density", 1)])),
+            &[("smite", 1, Out::Incompatible)],
+            &[("density", 1)],
+        ),
+    ),
+    (
+        "sharpness_on_trident",
+        (
+            Some(kit("trident", &[])),
+            &[("sharpness", 1, Out::Incompatible)],
+            &[],
+        ),
+    ),
+    (
+        "sharpness_on_impaling_trident",
+        (
+            Some(kit("trident", &[("impaling", 1)])),
+            &[("sharpness", 1, Out::Incompatible)],
+            &[("impaling", 1)],
+        ),
+    ),
+    (
+        "sharpness_on_stick",
+        (
+            Some(kit("stick", &[])),
+            &[("sharpness", 1, Out::Incompatible)],
+            &[],
+        ),
+    ),
+    (
+        "empty_hand_is_itemless",
+        (None, &[("sharpness", 1, Out::Itemless)], &[]),
+    ),
+    (
+        "level_zero_succeeds_without_change",
+        (
+            Some(kit("diamond_sword", &[])),
+            &[("sharpness", 0, Out::Success)],
+            &[],
+        ),
+    ),
     (
         "full_compatible_sword",
         (
@@ -120,13 +276,24 @@ const ROWS: &[(&str, Row)] = &[
                 ("unbreaking", 3, Out::Success),
                 ("mending", 1, Out::Success),
             ],
-            &[("sharpness", 5), ("knockback", 2), ("fire_aspect", 2), ("looting", 3), ("sweeping_edge", 3), ("unbreaking", 3), ("mending", 1)],
+            &[
+                ("sharpness", 5),
+                ("knockback", 2),
+                ("fire_aspect", 2),
+                ("looting", 3),
+                ("sweeping_edge", 3),
+                ("unbreaking", 3),
+                ("mending", 1),
+            ],
         ),
     ),
 ];
 
 async fn row(b: &Backend, ar: &Arena, name: &str) {
-    let (_, (start, steps, end)) = ROWS.iter().find(|r| r.0 == name).unwrap_or_else(|| panic!("no row {name}"));
+    let (_, (start, steps, end)) = ROWS
+        .iter()
+        .find(|r| r.0 == name)
+        .unwrap_or_else(|| panic!("no row {name}"));
     enchant_case(b, ar, *start, steps, end).await;
 }
 

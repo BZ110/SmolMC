@@ -84,7 +84,11 @@ pub fn yaw_rad(yaw: f32) -> f64 {
 /// `Vec3.normalize`.
 pub fn normalize(v: [f64; 3]) -> [f64; 3] {
     let d = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
-    if d < 9.999999747378752E-6 { [0.0; 3] } else { [v[0] / d, v[1] / d, v[2] / d] }
+    if d < 9.999999747378752E-6 {
+        [0.0; 3]
+    } else {
+        [v[0] / d, v[1] / d, v[2] / d]
+    }
 }
 
 /// `LivingEntity.knockback(power, xd, zd, ...)` applied to `delta`
@@ -92,17 +96,31 @@ pub fn normalize(v: [f64; 3]) -> [f64; 3] {
 /// `power *= 1.0D - KNOCKBACK_RESISTANCE`; if `power > 0`:
 /// `delta = (d.x/2 - v.x, onGround ? min(0.4, d.y/2 + power) : d.y, d.z/2 - v.z)`
 /// with `v = normalize(xd, 0, zd) * power`.
-pub fn knockback(delta: [f64; 3], power: f64, xd: f64, zd: f64, kb_resistance: f64, on_ground: bool) -> [f64; 3] {
+pub fn knockback(
+    delta: [f64; 3],
+    power: f64,
+    xd: f64,
+    zd: f64,
+    kb_resistance: f64,
+    on_ground: bool,
+) -> [f64; 3] {
     let power = power * (1.0 - kb_resistance);
     if power <= 0.0 {
         return delta;
     }
-    assert!(xd * xd + zd * zd >= 9.999999747378752E-6, "random knockback direction is not deterministic");
+    assert!(
+        xd * xd + zd * zd >= 9.999999747378752E-6,
+        "random knockback direction is not deterministic"
+    );
     let n = normalize([xd, 0.0, zd]);
     let v = [n[0] * power, n[1] * power, n[2] * power];
     [
         delta[0] / 2.0 - v[0],
-        if on_ground { (0.4f64).min(delta[1] / 2.0 + power) } else { delta[1] },
+        if on_ground {
+            (0.4f64).min(delta[1] / 2.0 + power)
+        } else {
+            delta[1]
+        },
         delta[2] / 2.0 - v[2],
     ]
 }
@@ -120,7 +138,11 @@ pub fn lp_vec3_roundtrip(v: [f64; 3]) -> [f64; 3] {
     // Math.round(x) = floor(x + 0.5) for these non-negative arguments.
     let pack = |x: f64| ((x / scale as f64 * 0.5 + 0.5) * 32766.0 + 0.5).floor() as i64;
     let unpack = |q: i64| ((q & 32767) as f64).min(32766.0) * 2.0 / 32766.0 - 1.0;
-    [unpack(pack(v[0])) * scale as f64, unpack(pack(v[1])) * scale as f64, unpack(pack(v[2])) * scale as f64]
+    [
+        unpack(pack(v[0])) * scale as f64,
+        unpack(pack(v[1])) * scale as f64,
+        unpack(pack(v[2])) * scale as f64,
+    ]
 }
 
 /// `Mth.atan2(y, x)` (table-based approximation), ported exactly.

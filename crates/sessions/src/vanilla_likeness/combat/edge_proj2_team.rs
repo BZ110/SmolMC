@@ -3,8 +3,8 @@
 //! crossbow firework against a creative target. Awaiting independent
 //! validation.
 
-use super::edge_proj2_support::*;
 use super::edge_proj_support::{TARGET, damage_type, last_meta, removed};
+use super::edge_proj2_support::*;
 use super::pvp_layers::prepare;
 use super::pvp_support::{added, equip, living_flags};
 use super::pvp_teams::{create_teams, friendly, join_team};
@@ -52,33 +52,60 @@ async fn ally_throw(b: &Backend, item: &str, friendly_fire: bool) {
     b.tick_bulk(2).await;
     let am = a.mark();
     let dm = d.mark();
-    a.send_all(vec![out::use_item(0, 1, YAW_POS_X, 0.0), out::client_tick_end()]);
+    a.send_all(vec![
+        out::use_item(0, 1, YAW_POS_X, 0.0),
+        out::client_tick_end(),
+    ]);
     b.quiet().await;
     for _ in 0..6 {
         b.tick(1).await;
     }
     let ae = a.events_since(am);
     let de = d.events_since(dm);
-    let kind = if item == "fishing_rod" { "fishing_bobber" } else { item };
+    let kind = if item == "fishing_rod" {
+        "fishing_bobber"
+    } else {
+        item
+    };
     let thrown = added(&ae, kind);
     assert_eq!(thrown.len(), 1, "one {kind}:\n{}", quiet(&ae));
     let id = thrown[0].0;
     match kind {
         "snowball" | "egg" => {
-            assert!(entity_events(&ae, id).contains(&3), "{kind} breaks on the ally:\n{}", quiet(&ae));
+            assert!(
+                entity_events(&ae, id).contains(&3),
+                "{kind} breaks on the ally:\n{}",
+                quiet(&ae)
+            );
             assert!(removed(&ae, id), "{kind} removed on the ally");
-            assert!(damage_events(&de, d.entity()).is_empty(), "zero damage: no DamageEvent");
+            assert!(
+                damage_events(&de, d.entity()).is_empty(),
+                "zero damage: no DamageEvent"
+            );
             assert_health(&d, 20.0, "zero damage");
         }
         "ender_pearl" => {
             assert!(removed(&ae, id), "pearl removed on the ally");
-            let teleports = ae.iter().filter(|e| matches!(e.pkt, Cb::PlayerPosition { .. })).count();
-            assert_eq!(teleports, 1, "the pearl hits the ally and teleports its owner:\n{}", quiet(&ae));
+            let teleports = ae
+                .iter()
+                .filter(|e| matches!(e.pkt, Cb::PlayerPosition { .. }))
+                .count();
+            assert_eq!(
+                teleports,
+                1,
+                "the pearl hits the ally and teleports its owner:\n{}",
+                quiet(&ae)
+            );
             assert_health(&a, 15.0, "the owner's own pearl damage ignores teams");
             assert_health(&d, 20.0, "the ally takes nothing");
         }
         "fishing_bobber" => {
-            assert_eq!(last_meta(&ae, id, 8), Some(MetaValue::Int(d.entity() + 1)), "hook attached to the ally:\n{}", quiet(&ae));
+            assert_eq!(
+                last_meta(&ae, id, 8),
+                Some(MetaValue::Int(d.entity() + 1)),
+                "hook attached to the ally:\n{}",
+                quiet(&ae)
+            );
             assert_health(&d, 20.0, "hooking does not damage");
         }
         "wind_charge" => {
@@ -86,10 +113,23 @@ async fn ally_throw(b: &Backend, item: &str, friendly_fire: bool) {
             if friendly_fire {
                 assert_health(&d, 19.0, "friendly fire on: wind charge deals exactly 1");
                 let ty = damage_type(&d, "wind_charge");
-                assert_eq!(damage_events(&de, d.entity()), vec![(ty, a.entity(), id, None)], "wind charge DamageEvent:\n{}", quiet(&de));
+                assert_eq!(
+                    damage_events(&de, d.entity()),
+                    vec![(ty, a.entity(), id, None)],
+                    "wind charge DamageEvent:\n{}",
+                    quiet(&de)
+                );
             } else {
-                assert_health(&d, 20.0, "friendly fire off: no wind charge damage to an ally");
-                assert!(damage_events(&de, d.entity()).is_empty(), "no DamageEvent for an ally:\n{}", quiet(&de));
+                assert_health(
+                    &d,
+                    20.0,
+                    "friendly fire off: no wind charge damage to an ally",
+                );
+                assert!(
+                    damage_events(&de, d.entity()).is_empty(),
+                    "no DamageEvent for an ally:\n{}",
+                    quiet(&de)
+                );
             }
         }
         other => panic!("no expectation for {other}"),
@@ -131,29 +171,52 @@ enum Rocket {
 /// LIMITS: the explosion distance depends on the spread; damage is bounded.
 async fn rocket(b: &Backend, case: Rocket) {
     let (a, d) = prepare(b, YAW_NEG_X, &[], &[]).await;
-    equip(b, &a, "PvpAttacker", &[(HOTBAR0, "crossbow", 1), (OFFHAND, STAR_ROCKET, 1)]).await;
+    equip(
+        b,
+        &a,
+        "PvpAttacker",
+        &[(HOTBAR0, "crossbow", 1), (OFFHAND, STAR_ROCKET, 1)],
+    )
+    .await;
     match case {
         Rocket::AllyNoFriendlyFire => allies(b, &a, false).await,
         Rocket::AllyFriendlyFire => allies(b, &a, true).await,
         Rocket::CreativeTarget => game_mode(b, &d, TARGET, "creative", 1).await,
     }
     let target = [8.7, 64.0, 0.5];
-    b.move_player(&d, TARGET, target, Some((YAW_NEG_X, 0.0))).await;
-    d.send_all(vec![out::move_pos_rot(target, YAW_NEG_X, 0.0, true), out::client_tick_end()]);
+    b.move_player(&d, TARGET, target, Some((YAW_NEG_X, 0.0)))
+        .await;
+    d.send_all(vec![
+        out::move_pos_rot(target, YAW_NEG_X, 0.0, true),
+        out::client_tick_end(),
+    ]);
     for y in [64, 65] {
         b.set_block([11, y, 0], "stone", &[]).await;
     }
     b.tick_bulk(2).await;
-    a.send_all(vec![out::use_item(0, 1, YAW_POS_X, 0.0), out::client_tick_end()]);
+    a.send_all(vec![
+        out::use_item(0, 1, YAW_POS_X, 0.0),
+        out::client_tick_end(),
+    ]);
     b.quiet().await;
     b.tick_bulk(30).await;
-    assert_eq!(living_flags(&d, a.entity()) & 3, 1, "PRECONDITION crossbow charging");
+    assert_eq!(
+        living_flags(&d, a.entity()) & 3,
+        1,
+        "PRECONDITION crossbow charging"
+    );
     let am = a.mark();
     let dm = d.mark();
-    a.send_all(vec![out::player_action(out::RELEASE_USE_ITEM, [0; 3], 0, 2), out::client_tick_end()]);
+    a.send_all(vec![
+        out::player_action(out::RELEASE_USE_ITEM, [0; 3], 0, 2),
+        out::client_tick_end(),
+    ]);
     b.quiet().await;
     b.tick_bulk(1).await;
-    a.send_all(vec![out::use_item(0, 2, YAW_POS_X, 0.0), out::client_tick_end()]);
+    a.send_all(vec![
+        out::use_item(0, 2, YAW_POS_X, 0.0),
+        out::client_tick_end(),
+    ]);
     b.quiet().await;
     b.tick_bulk(12).await;
     let ae = a.events_since(am);
@@ -161,16 +224,32 @@ async fn rocket(b: &Backend, case: Rocket) {
     let launched = added(&ae, "firework_rocket");
     assert_eq!(launched.len(), 1, "one rocket:\n{}", quiet(&ae));
     let rocket = launched[0].0;
-    assert!(entity_events(&ae, rocket).contains(&17), "the rocket explodes on the target:\n{}", quiet(&ae));
+    assert!(
+        entity_events(&ae, rocket).contains(&17),
+        "the rocket explodes on the target:\n{}",
+        quiet(&ae)
+    );
     assert!(removed(&ae, rocket), "exploded rocket removed");
     if case == Rocket::AllyFriendlyFire {
         let ty = damage_type(&d, "fireworks");
-        assert_eq!(damage_events(&de, d.entity()), vec![(ty, a.entity(), rocket, None)], "fireworks DamageEvent:\n{}", quiet(&de));
+        assert_eq!(
+            damage_events(&de, d.entity()),
+            vec![(ty, a.entity(), rocket, None)],
+            "fireworks DamageEvent:\n{}",
+            quiet(&de)
+        );
         let hp = health(&d);
         let (low, high) = (20.0 - rocket_damage(1.3), 20.0 - rocket_damage(1.7));
-        assert!((low..=high).contains(&hp), "rocket damage to an ally with friendly fire leaves {hp}, expected {low}..={high}");
+        assert!(
+            (low..=high).contains(&hp),
+            "rocket damage to an ally with friendly fire leaves {hp}, expected {low}..={high}"
+        );
     } else {
-        assert!(damage_events(&de, d.entity()).is_empty(), "no DamageEvent ({case:?}):\n{}", quiet(&de));
+        assert!(
+            damage_events(&de, d.entity()).is_empty(),
+            "no DamageEvent ({case:?}):\n{}",
+            quiet(&de)
+        );
         assert_health(&d, 20.0, &format!("no rocket damage ({case:?})"));
     }
     assert_health(&a, 20.0, "the shooter is outside the explosion");

@@ -12,7 +12,8 @@ use crate::vanilla_likeness::harness::{Server, Spec};
 async fn check_stack_cap(item: &str, max_stack: i32) {
     let s = Server::start(Spec::survival()).await;
     let a = s.join("Stacker").await;
-    s.fixture_inventory(&a, &[(9, item, max_stack), (10, item, 1)]).await;
+    s.fixture_inventory(&a, &[(9, item, max_stack), (10, item, 1)])
+        .await;
     s.tick(1).await;
     // Pick up slot 10 (1 item) onto cursor, then left-click full slot 9.
     let st1 = a.st().inventory_state;
@@ -22,7 +23,15 @@ async fn check_stack_cap(item: &str, max_stack: i32) {
     a.send(out::container_click(0, st2, 9, 0, out::PICKUP, &[], None));
     s.tick(1).await;
     let stale = a.st().inventory_state.wrapping_add(1);
-    a.send(out::container_click(0, stale, -1, 0, out::PICKUP, &[], None));
+    a.send(out::container_click(
+        0,
+        stale,
+        -1,
+        0,
+        out::PICKUP,
+        &[],
+        None,
+    ));
     s.tick(1).await;
     let slot9 = a.st().inventory[9].clone();
     let cur = a.st().cursor.clone();

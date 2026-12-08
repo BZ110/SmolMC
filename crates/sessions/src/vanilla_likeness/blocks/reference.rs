@@ -16,10 +16,16 @@
 use super::generated::{FACTS, Facts, TAGS};
 
 pub fn facts(name: &str) -> &'static Facts {
-    FACTS.iter().find(|f| f.name == name).unwrap_or_else(|| panic!("no generated facts for {name}"))
+    FACTS
+        .iter()
+        .find(|f| f.name == name)
+        .unwrap_or_else(|| panic!("no generated facts for {name}"))
 }
 fn tag_bit(tag: &str) -> u32 {
-    1 << TAGS.iter().position(|t| *t == tag).unwrap_or_else(|| panic!("tag {tag} not generated"))
+    1 << TAGS
+        .iter()
+        .position(|t| *t == tag)
+        .unwrap_or_else(|| panic!("tag {tag} not generated"))
 }
 pub fn in_tag(f: &Facts, tag: &str) -> bool {
     f.tags & tag_bit(tag) != 0
@@ -64,10 +70,26 @@ pub fn tool(item: &str) -> Option<ToolComponent> {
         // ShearsItem.createToolProperties: Tool(rules, 1.0F, 1, true); Items.SHEARS durability 238.
         return Some(ToolComponent {
             rules: vec![
-                Rule { blocks: Blocks::Cobweb, speed: Some(15.0), correct: Some(true) },
-                Rule { blocks: Blocks::Tag("shears_extreme_breaking_speed"), speed: Some(15.0), correct: None },
-                Rule { blocks: Blocks::Tag("shears_major_breaking_speed"), speed: Some(5.0), correct: None },
-                Rule { blocks: Blocks::Tag("shears_minor_breaking_speed"), speed: Some(2.0), correct: None },
+                Rule {
+                    blocks: Blocks::Cobweb,
+                    speed: Some(15.0),
+                    correct: Some(true),
+                },
+                Rule {
+                    blocks: Blocks::Tag("shears_extreme_breaking_speed"),
+                    speed: Some(15.0),
+                    correct: None,
+                },
+                Rule {
+                    blocks: Blocks::Tag("shears_major_breaking_speed"),
+                    speed: Some(5.0),
+                    correct: None,
+                },
+                Rule {
+                    blocks: Blocks::Tag("shears_minor_breaking_speed"),
+                    speed: Some(2.0),
+                    correct: None,
+                },
             ],
             default_speed: 1.0,
             damage_per_block: 1,
@@ -79,9 +101,21 @@ pub fn tool(item: &str) -> Option<ToolComponent> {
     if kind == "sword" {
         return Some(ToolComponent {
             rules: vec![
-                Rule { blocks: Blocks::Cobweb, speed: Some(15.0), correct: Some(true) },
-                Rule { blocks: Blocks::Tag("sword_instantly_mines"), speed: Some(f32::MAX), correct: None },
-                Rule { blocks: Blocks::Tag("sword_efficient"), speed: Some(1.5), correct: None },
+                Rule {
+                    blocks: Blocks::Cobweb,
+                    speed: Some(15.0),
+                    correct: Some(true),
+                },
+                Rule {
+                    blocks: Blocks::Tag("sword_instantly_mines"),
+                    speed: Some(f32::MAX),
+                    correct: None,
+                },
+                Rule {
+                    blocks: Blocks::Tag("sword_efficient"),
+                    speed: Some(1.5),
+                    correct: None,
+                },
             ],
             default_speed: 1.0,
             damage_per_block: 2,
@@ -97,8 +131,16 @@ pub fn tool(item: &str) -> Option<ToolComponent> {
     };
     Some(ToolComponent {
         rules: vec![
-            Rule { blocks: Blocks::Tag(incorrect), speed: None, correct: Some(false) },
-            Rule { blocks: Blocks::Tag(mineable), speed: Some(speed), correct: Some(true) },
+            Rule {
+                blocks: Blocks::Tag(incorrect),
+                speed: None,
+                correct: Some(false),
+            },
+            Rule {
+                blocks: Blocks::Tag(mineable),
+                speed: Some(speed),
+                correct: Some(true),
+            },
         ],
         default_speed: 1.0,
         damage_per_block: 1,
@@ -124,13 +166,24 @@ fn matches(r: &Rule, f: &Facts) -> bool {
 pub fn item_speed(item: &str, f: &Facts) -> f32 {
     match tool(item) {
         None => 1.0,
-        Some(t) => t.rules.iter().find(|r| r.speed.is_some() && matches(r, f)).and_then(|r| r.speed).unwrap_or(t.default_speed),
+        Some(t) => t
+            .rules
+            .iter()
+            .find(|r| r.speed.is_some() && matches(r, f))
+            .and_then(|r| r.speed)
+            .unwrap_or(t.default_speed),
     }
 }
 /// `Player.hasCorrectToolForDrops`.
 pub fn has_correct_tool(item: &str, f: &Facts) -> bool {
     !f.requires_tool
-        || tool(item).is_some_and(|t| t.rules.iter().find(|r| r.correct.is_some() && matches(r, f)).and_then(|r| r.correct).unwrap_or(false))
+        || tool(item).is_some_and(|t| {
+            t.rules
+                .iter()
+                .find(|r| r.correct.is_some() && matches(r, f))
+                .and_then(|r| r.correct)
+                .unwrap_or(false)
+        })
 }
 
 /// Player-side modifiers of `Player.getDestroySpeed`.

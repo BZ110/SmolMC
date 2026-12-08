@@ -229,13 +229,12 @@ async fn level_15_emitters_and_lit_furnace_13_manhattan_attenuation() {
         s.tick(3).await;
         let view = s.join("View").await;
         let elapsed = s.now() - placed_at;
-        assert!(elapsed < 30, "{block}: observed {elapsed} ticks after placement; lava would have spread by tick 30");
-
-        assert_eq!(
-            block_light_at(&view, src),
-            emission,
-            "{block} source light"
+        assert!(
+            elapsed < 30,
+            "{block}: observed {elapsed} ticks after placement; lava would have spread by tick 30"
         );
+
+        assert_eq!(block_light_at(&view, src), emission, "{block} source light");
         for (dx, dy, dz) in [
             (1i32, 0i32, 0i32),
             (-1, 0, 0),
@@ -400,8 +399,7 @@ async fn glass_passes_sky_light_while_water_attenuates_sky_light() {
                 if edge {
                     s.fixture_block([x, y, z], "stone", &[]).await;
                 } else {
-                    s.fixture_block([x, y, z], "water", &[("level", "0")])
-                        .await;
+                    s.fixture_block([x, y, z], "water", &[("level", "0")]).await;
                 }
             }
         }
@@ -410,7 +408,11 @@ async fn glass_passes_sky_light_while_water_attenuates_sky_light() {
 
     let view = s.join("View").await;
     assert_eq!(sky_light_at(&view, [4, 67, 4]), 15, "sky light under glass");
-    assert_eq!(sky_light_at(&view, [4, 66, 4]), 15, "sky light 2 below glass");
+    assert_eq!(
+        sky_light_at(&view, [4, 66, 4]),
+        15,
+        "sky light 2 below glass"
+    );
 
     assert_eq!(sky_light_at(&view, [10, 69, 10]), 15, "air above water");
     assert_eq!(
@@ -458,7 +460,12 @@ async fn breaking_placed_torch_clears_block_light_to_zero() {
 
     // Break the torch (destroyTime = 0.0 -> insta-mine on START_DESTROY_BLOCK).
     let mark = builder.mark();
-    builder.send(out::player_action(out::START_DESTROY_BLOCK, torch_pos, 1, 2));
+    builder.send(out::player_action(
+        out::START_DESTROY_BLOCK,
+        torch_pos,
+        1,
+        2,
+    ));
     s.until(&builder, 8, "torch broken to air", |st| {
         st.block(torch_pos) == Some(0)
     })

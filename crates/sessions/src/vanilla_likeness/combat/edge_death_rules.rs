@@ -53,17 +53,38 @@ async fn show_death_messages(b: &Backend) {
     let (am, dm) = (a.mark(), d.mark());
     damage(b, &a, DEFENDER, 1000.0, "lava", None).await;
     b.tick_bulk(2).await;
-    assert_eq!(kill_messages(&d.events_since(dm)), vec![(Some("death.attack.lava".into()), "death.attack.lava[PvpDefender]".into())]);
-    assert_eq!(death_chat(&a.events_since(am)), vec!["death.attack.lava[PvpDefender]".to_string()]);
+    assert_eq!(
+        kill_messages(&d.events_since(dm)),
+        vec![(
+            Some("death.attack.lava".into()),
+            "death.attack.lava[PvpDefender]".into()
+        )]
+    );
+    assert_eq!(
+        death_chat(&a.events_since(am)),
+        vec!["death.attack.lava[PvpDefender]".to_string()]
+    );
     respawn(b, &d).await;
     gamerule(b, &a, "show_death_messages", "false").await;
     let (am, dm) = (a.mark(), d.mark());
     damage(b, &a, DEFENDER, 1000.0, "lava", None).await;
     b.tick_bulk(2).await;
     let dev = d.events_since(dm);
-    assert_eq!(kill_messages(&dev).into_iter().map(|(_, p)| p).collect::<Vec<_>>(), vec![String::new()], "empty CombatKill:\n{}", quiet(&dev));
+    assert_eq!(
+        kill_messages(&dev)
+            .into_iter()
+            .map(|(_, p)| p)
+            .collect::<Vec<_>>(),
+        vec![String::new()],
+        "empty CombatKill:\n{}",
+        quiet(&dev)
+    );
     assert_eq!(death_chat(&dev), Vec::<String>::new(), "victim death chat");
-    assert_eq!(death_chat(&a.events_since(am)), Vec::<String>::new(), "observer death chat");
+    assert_eq!(
+        death_chat(&a.events_since(am)),
+        Vec::<String>::new(),
+        "observer death chat"
+    );
     a.assert_healthy();
     d.assert_healthy();
 }
@@ -105,7 +126,13 @@ async fn immediate_respawn_still_waits(b: &Backend) {
     damage(b, &a, DEFENDER, 1000.0, "generic", None).await;
     b.tick_bulk(40).await;
     assert_health(&d, 0.0, "dead");
-    assert_eq!(d.events_since(dm).iter().filter(|e| e.id == vanilla::play_cb::RESPAWN).count(), 0);
+    assert_eq!(
+        d.events_since(dm)
+            .iter()
+            .filter(|e| e.id == vanilla::play_cb::RESPAWN)
+            .count(),
+        0
+    );
     d.assert_healthy();
 }
 
@@ -113,7 +140,15 @@ async fn immediate_respawn_still_waits(b: &Backend) {
 /// rejects it (`commands.damage.invulnerable`) and health is unchanged;
 /// otherwise health drops by exactly 1. Waits 12 ticks afterwards so the
 /// next hit is outside the damage-cooldown window.
-async fn one_damage(b: &Backend, a: &Client, d: &Client, ty: &str, by: Option<&str>, blocked: bool, errors: &mut Vec<String>) {
+async fn one_damage(
+    b: &Backend,
+    a: &Client,
+    d: &Client,
+    ty: &str,
+    by: Option<&str>,
+    blocked: bool,
+    errors: &mut Vec<String>,
+) {
     let before = health(d);
     let by_s = by.map(|e| format!(" by {e}")).unwrap_or_default();
     let cmd = format!("damage {DEFENDER} 1 minecraft:{ty}{by_s}");
@@ -159,7 +194,21 @@ async fn fall_damage_rule(b: &Backend) {
     damage_rule(b, "fall_damage", &["fall", "ender_pearl", "stalagmite"]).await;
 }
 async fn fire_damage_rule(b: &Backend) {
-    damage_rule(b, "fire_damage", &["in_fire", "campfire", "on_fire", "lava", "hot_floor", "sulfur_cube_hot", "unattributed_fireball", "fireball"]).await;
+    damage_rule(
+        b,
+        "fire_damage",
+        &[
+            "in_fire",
+            "campfire",
+            "on_fire",
+            "lava",
+            "hot_floor",
+            "sulfur_cube_hot",
+            "unattributed_fireball",
+            "fireball",
+        ],
+    )
+    .await;
 }
 async fn drowning_damage_rule(b: &Backend) {
     damage_rule(b, "drowning_damage", &["drown"]).await;
@@ -203,11 +252,17 @@ async fn pearl_owner_death(b: &Backend, vanish: bool) {
     // Look straight up first (a real client sends its rotation before
     // using an item), then throw with the same rotation in the packet
     // (`handleUseItem` snaps to the packet's rotation).
-    d.send_all(vec![out::move_rot(YAW_NEG_X, -90.0, true), out::client_tick_end()]);
+    d.send_all(vec![
+        out::move_rot(YAW_NEG_X, -90.0, true),
+        out::client_tick_end(),
+    ]);
     b.quiet().await;
     b.tick_bulk(1).await;
     let am = a.mark();
-    d.send_all(vec![out::use_item(0, 1, YAW_NEG_X, -90.0), out::client_tick_end()]);
+    d.send_all(vec![
+        out::use_item(0, 1, YAW_NEG_X, -90.0),
+        out::client_tick_end(),
+    ]);
     b.quiet().await;
     b.tick_bulk(2).await;
     let pearl = vanilla::entity_type("ender_pearl");
@@ -215,15 +270,32 @@ async fn pearl_owner_death(b: &Backend, vanish: bool) {
         Cb::AddEntity { id, kind, .. } if kind == pearl => Some(id),
         _ => None,
     });
-    let pid = pid.unwrap_or_else(|| panic!("PRECONDITION thrown pearl seen by A:\n{}", quiet(&a.events_since(am))));
-    assert!(a.st().entities.contains_key(&pid), "PRECONDITION pearl still in flight before the death:\n{}", quiet(&a.events_since(am)));
+    let pid = pid.unwrap_or_else(|| {
+        panic!(
+            "PRECONDITION thrown pearl seen by A:\n{}",
+            quiet(&a.events_since(am))
+        )
+    });
+    assert!(
+        a.st().entities.contains_key(&pid),
+        "PRECONDITION pearl still in flight before the death:\n{}",
+        quiet(&a.events_since(am))
+    );
     let km = a.mark();
     hit(b, &a, &d).await;
     assert_health(&d, 0.0, "PRECONDITION owner killed");
     b.tick_bulk(3).await;
-    let removed = a.events_since(km).iter().any(|e| matches!(&e.pkt, Cb::RemoveEntities { ids } if ids.contains(&pid)));
+    let removed = a
+        .events_since(km)
+        .iter()
+        .any(|e| matches!(&e.pkt, Cb::RemoveEntities { ids } if ids.contains(&pid)));
     let tracked = a.st().entities.contains_key(&pid);
-    assert_eq!((removed, tracked), (vanish, !vanish), "pearl (removed, still tracked) after owner death:\n{}", quiet(&a.events_since(km)));
+    assert_eq!(
+        (removed, tracked),
+        (vanish, !vanish),
+        "pearl (removed, still tracked) after owner death:\n{}",
+        quiet(&a.events_since(km))
+    );
     a.assert_healthy();
 }
 async fn pearl_vanishes_default(b: &Backend) {
@@ -263,13 +335,19 @@ async fn forgive(b: &Backend, rule: bool) {
             s.summon("minecraft:wolf", pos, None).await;
             b.tick_bulk(1).await;
             let kind = vanilla::entity_type("wolf");
-            d.events_since(m).iter().find_map(|e| match e.pkt {
-                Cb::AddEntity { id, kind: k, .. } if k == kind => Some(id),
-                _ => None,
-            }).expect("wolf AddEntity")
+            d.events_since(m)
+                .iter()
+                .find_map(|e| match e.pkt {
+                    Cb::AddEntity { id, kind: k, .. } if k == kind => Some(id),
+                    _ => None,
+                })
+                .expect("wolf AddEntity")
         }
     };
-    b.until(&a, 10, "wolf tracked by A", |st| st.entities.contains_key(&wolf)).await;
+    b.until(&a, 10, "wolf tracked by A", |st| {
+        st.entities.contains_key(&wolf)
+    })
+    .await;
     a.send_all(vec![out::attack(wolf), out::client_tick_end()]);
     b.quiet().await;
     b.until(&d, 40, "PRECONDITION wolf angry (anger end time > 0)", |st| {
@@ -277,11 +355,22 @@ async fn forgive(b: &Backend, rule: bool) {
     })
     .await;
     let before = anger_end(&d, wolf);
-    admin(b, &d, &format!("kill {ATTACKER}"), "Killed", "commands.kill.success.single[").await;
+    admin(
+        b,
+        &d,
+        &format!("kill {ATTACKER}"),
+        "Killed",
+        "commands.kill.success.single[",
+    )
+    .await;
     b.tick_bulk(3).await;
     let after = anger_end(&d, wolf);
     if rule {
-        assert_eq!(after, Some(-1), "anger end time after the target died (before {before:?})");
+        assert_eq!(
+            after,
+            Some(-1),
+            "anger end time after the target died (before {before:?})"
+        );
     } else {
         assert_eq!(after, before, "anger kept with forgive_dead_players false");
     }

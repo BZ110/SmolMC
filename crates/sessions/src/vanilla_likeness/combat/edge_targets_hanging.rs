@@ -62,11 +62,14 @@ async fn setup(b: &Backend, who: Who, kind: &str, nbt: &str) -> (Arena, i32) {
 
 /// `ItemFrame.DATA_ITEM` (index 9) of `frame` as last sent in `ev`.
 fn frame_item(ev: &[Event], frame: i32) -> Option<String> {
-    data_values(ev, frame, 9).into_iter().last().map(|v| match v {
-        MetaValue::Stack(s) if s.is_empty() => "empty".to_string(),
-        MetaValue::Stack(s) => format!("{} x{}", s.name(), s.count),
-        other => panic!("frame DATA_ITEM is not a stack: {other:?}"),
-    })
+    data_values(ev, frame, 9)
+        .into_iter()
+        .last()
+        .map(|v| match v {
+            MetaValue::Stack(s) if s.is_empty() => "empty".to_string(),
+            MetaValue::Stack(s) => format!("{} x{}", s.name(), s.count),
+            other => panic!("frame DATA_ITEM is not a stack: {other:?}"),
+        })
 }
 
 /// VANILLA: a frame holding a diamond, first hit: only the diamond drops
@@ -79,15 +82,45 @@ fn frame_item(ev: &[Event], frame: i32) -> Option<String> {
 /// DETECTS: frame and item dropped together, creative item duplication,
 ///   attack sounds for frames.
 async fn frame_with_item(b: &Backend, who: Who, kind: &str) {
-    let (f, id) = setup(b, who, kind, "{Facing:4b,Item:{id:\"minecraft:diamond\",count:1}}").await;
+    let (f, id) = setup(
+        b,
+        who,
+        kind,
+        "{Facing:4b,Item:{id:\"minecraft:diamond\",count:1}}",
+    )
+    .await;
     let ev = hit(b, &f.a, id).await;
-    let want: Vec<String> = if matches!(who, Who::Survival) { vec!["diamond x1".into()] } else { vec![] };
+    let want: Vec<String> = if matches!(who, Who::Survival) {
+        vec!["diamond x1".into()]
+    } else {
+        vec![]
+    };
     assert_eq!(dropped(&ev), want, "{kind}: dropped content");
-    assert!(!removed(&ev, id), "{kind}: the frame stays after its item is knocked out:\n{}", quiet(&ev));
-    assert_eq!(frame_item(&ev, id).as_deref(), Some("empty"), "{kind}: DATA_ITEM cleared");
-    assert_eq!(sound_count(&ev, &format!("entity.{kind}.remove_item")), 1, "{kind}: remove-item sound");
-    assert_eq!(sound_count(&ev, &format!("entity.{kind}.break")), 0, "{kind}: no break sound");
-    assert!(attack_sounds(&ev).is_empty(), "{kind}: the hit is consumed by skipAttackInteraction, got {:?}", attack_sounds(&ev));
+    assert!(
+        !removed(&ev, id),
+        "{kind}: the frame stays after its item is knocked out:\n{}",
+        quiet(&ev)
+    );
+    assert_eq!(
+        frame_item(&ev, id).as_deref(),
+        Some("empty"),
+        "{kind}: DATA_ITEM cleared"
+    );
+    assert_eq!(
+        sound_count(&ev, &format!("entity.{kind}.remove_item")),
+        1,
+        "{kind}: remove-item sound"
+    );
+    assert_eq!(
+        sound_count(&ev, &format!("entity.{kind}.break")),
+        0,
+        "{kind}: no break sound"
+    );
+    assert!(
+        attack_sounds(&ev).is_empty(),
+        "{kind}: the hit is consumed by skipAttackInteraction, got {:?}",
+        attack_sounds(&ev)
+    );
     f.a.assert_healthy();
 }
 
@@ -100,10 +133,22 @@ async fn empty_frame(b: &Backend, who: Who, kind: &str) {
     let (f, id) = setup(b, who, kind, "{Facing:4b}").await;
     let ev = hit(b, &f.a, id).await;
     assert!(removed(&ev, id), "{kind} removed:\n{}", quiet(&ev));
-    assert_eq!(sound_count(&ev, &format!("entity.{kind}.break")), 1, "{kind}: break sound");
-    let want: Vec<String> = if matches!(who, Who::Survival) { vec![format!("{kind} x1")] } else { vec![] };
+    assert_eq!(
+        sound_count(&ev, &format!("entity.{kind}.break")),
+        1,
+        "{kind}: break sound"
+    );
+    let want: Vec<String> = if matches!(who, Who::Survival) {
+        vec![format!("{kind} x1")]
+    } else {
+        vec![]
+    };
     assert_eq!(dropped(&ev), want, "{kind}: drops");
-    assert!(attack_sounds(&ev).is_empty(), "no attack sounds, got {:?}", attack_sounds(&ev));
+    assert!(
+        attack_sounds(&ev).is_empty(),
+        "no attack sounds, got {:?}",
+        attack_sounds(&ev)
+    );
     f.a.assert_healthy();
 }
 
@@ -116,19 +161,41 @@ async fn empty_frame(b: &Backend, who: Who, kind: &str) {
 ///   Creative: removal, one break sound, no drop, no attack sound.
 /// DETECTS: fixed frames losing items, creative unable to remove them.
 async fn fixed_frame(b: &Backend, who: Who) {
-    let (f, id) = setup(b, who, "item_frame", "{Facing:4b,Fixed:1b,Item:{id:\"minecraft:diamond\",count:1}}").await;
+    let (f, id) = setup(
+        b,
+        who,
+        "item_frame",
+        "{Facing:4b,Fixed:1b,Item:{id:\"minecraft:diamond\",count:1}}",
+    )
+    .await;
     let ev = hit(b, &f.a, id).await;
-    assert!(dropped(&ev).is_empty(), "a fixed frame drops nothing: {:?}", dropped(&ev));
+    assert!(
+        dropped(&ev).is_empty(),
+        "a fixed frame drops nothing: {:?}",
+        dropped(&ev)
+    );
     match who {
         Who::Survival => {
             assert_eq!(attack_sounds(&ev), vec![NODAMAGE.to_string()]);
             assert!(!removed(&ev, id));
-            assert_eq!(sound_count(&ev, "entity.item_frame.remove_item") + sound_count(&ev, "entity.item_frame.break"), 0);
+            assert_eq!(
+                sound_count(&ev, "entity.item_frame.remove_item")
+                    + sound_count(&ev, "entity.item_frame.break"),
+                0
+            );
         }
         Who::Creative => {
-            assert!(removed(&ev, id), "creative removes a fixed frame:\n{}", quiet(&ev));
+            assert!(
+                removed(&ev, id),
+                "creative removes a fixed frame:\n{}",
+                quiet(&ev)
+            );
             assert_eq!(sound_count(&ev, "entity.item_frame.break"), 1);
-            assert!(attack_sounds(&ev).is_empty(), "got {:?}", attack_sounds(&ev));
+            assert!(
+                attack_sounds(&ev).is_empty(),
+                "got {:?}",
+                attack_sounds(&ev)
+            );
         }
     }
     f.a.assert_healthy();
@@ -139,7 +206,13 @@ async fn fixed_frame(b: &Backend, who: Who) {
 /// EXPECT: `[nodamage]`, no removal, no drop.
 /// DETECTS: invulnerable hanging entities broken by players.
 async fn invulnerable_frame(b: &Backend) {
-    let (f, id) = setup(b, Who::Survival, "item_frame", "{Facing:4b,Invulnerable:1b}").await;
+    let (f, id) = setup(
+        b,
+        Who::Survival,
+        "item_frame",
+        "{Facing:4b,Invulnerable:1b}",
+    )
+    .await;
     let ev = hit(b, &f.a, id).await;
     assert_eq!(attack_sounds(&ev), vec![NODAMAGE.to_string()]);
     assert!(!removed(&ev, id));
@@ -154,13 +227,27 @@ async fn invulnerable_frame(b: &Backend) {
 ///   sounds.
 /// DETECTS: paintings that need several hits or drop in creative.
 async fn painting(b: &Backend, who: Who) {
-    let (f, id) = setup(b, who, "painting", "{facing:1b,variant:\"minecraft:kebab\"}").await;
+    let (f, id) = setup(
+        b,
+        who,
+        "painting",
+        "{facing:1b,variant:\"minecraft:kebab\"}",
+    )
+    .await;
     let ev = hit(b, &f.a, id).await;
     assert!(removed(&ev, id), "painting removed:\n{}", quiet(&ev));
     assert_eq!(sound_count(&ev, "entity.painting.break"), 1);
-    let want: Vec<String> = if matches!(who, Who::Survival) { vec!["painting x1".into()] } else { vec![] };
+    let want: Vec<String> = if matches!(who, Who::Survival) {
+        vec!["painting x1".into()]
+    } else {
+        vec![]
+    };
     assert_eq!(dropped(&ev), want);
-    assert!(attack_sounds(&ev).is_empty(), "got {:?}", attack_sounds(&ev));
+    assert!(
+        attack_sounds(&ev).is_empty(),
+        "got {:?}",
+        attack_sounds(&ev)
+    );
     f.a.assert_healthy();
 }
 
@@ -174,7 +261,11 @@ async fn leash_knot(b: &Backend) {
     assert!(removed(&ev, id), "leash knot removed:\n{}", quiet(&ev));
     assert_eq!(sound_count(&ev, "item.lead.untied"), 1);
     assert!(dropped(&ev).is_empty(), "got {:?}", dropped(&ev));
-    assert!(attack_sounds(&ev).is_empty(), "got {:?}", attack_sounds(&ev));
+    assert!(
+        attack_sounds(&ev).is_empty(),
+        "got {:?}",
+        attack_sounds(&ev)
+    );
     f.a.assert_healthy();
 }
 

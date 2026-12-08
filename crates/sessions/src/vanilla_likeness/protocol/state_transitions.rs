@@ -43,17 +43,25 @@ async fn connect_raw_to_configuration(server: &Server, name: &str) -> Connection
     hello.string(name).raw(&[0; 16]);
     conn.outbound.send(&hello.0).await.unwrap();
 
-    let p = real_deadline(Duration::from_secs(5), "login compression", conn.inbound.read_packet())
-        .await
-        .expect("login compression");
+    let p = real_deadline(
+        Duration::from_secs(5),
+        "login compression",
+        conn.inbound.read_packet(),
+    )
+    .await
+    .expect("login compression");
     let mut r = Rd::new(&p);
     assert_eq!(r.varint().unwrap(), vanilla::login_cb::LOGIN_COMPRESSION);
     let threshold = r.varint().unwrap();
     conn.enable_compression(threshold as usize).unwrap();
 
-    let p = real_deadline(Duration::from_secs(5), "login finished", conn.inbound.read_packet())
-        .await
-        .expect("login finished");
+    let p = real_deadline(
+        Duration::from_secs(5),
+        "login finished",
+        conn.inbound.read_packet(),
+    )
+    .await
+    .expect("login finished");
     let mut r = Rd::new(&p);
     assert_eq!(r.varint().unwrap(), vanilla::login_cb::LOGIN_FINISHED);
 
@@ -62,7 +70,10 @@ async fn connect_raw_to_configuration(server: &Server, name: &str) -> Connection
         .await
         .unwrap();
     conn.outbound
-        .send(&client_info_packet(vanilla::configuration_sb::CLIENT_INFORMATION, 8))
+        .send(&client_info_packet(
+            vanilla::configuration_sb::CLIENT_INFORMATION,
+            8,
+        ))
         .await
         .unwrap();
     conn
@@ -101,7 +112,8 @@ async fn ping_request_echoes_exact_i64_payload_in_pong_response() {
         })
         .collect();
     assert_eq!(
-        pongs, payloads,
+        pongs,
+        payloads,
         "PongResponse must echo exact i64 payloads:\n{}",
         fmt_events(&ev)
     );
@@ -149,7 +161,10 @@ async fn client_information_view_distance_caps_chunk_delivery_radius() {
         }
     }
     let st = a.st();
-    assert!(st.chunks.contains_key(&(cx, cz)), "center chunk must stay loaded");
+    assert!(
+        st.chunks.contains_key(&(cx, cz)),
+        "center chunk must stay loaded"
+    );
     for &(x, z) in st.chunks.keys() {
         assert!(
             within_view_distance(-1, cz, 2, x, z),
@@ -240,8 +255,10 @@ async fn player_loaded_timeout_expires_automatically_after_60_ticks() {
     })
     .await;
     let lid = late.entity();
-    s.until(&watcher, 10, "late paired", |st| st.entities.contains_key(&lid))
-        .await;
+    s.until(&watcher, 10, "late paired", |st| {
+        st.entities.contains_key(&lid)
+    })
+    .await;
 
     s.tick(61).await;
     let origin = late.position();
@@ -313,8 +330,14 @@ async fn malformed_varint_and_invalid_utf8_chat_disconnect_cleanly_without_affec
     bad_utf8.send(bad_chat.finish());
     s.tick(4).await;
 
-    assert!(bad_vi.st().closed.is_some(), "overlong VarInt must close connection");
-    assert!(bad_utf8.st().closed.is_some(), "invalid UTF-8 chat must close connection");
+    assert!(
+        bad_vi.st().closed.is_some(),
+        "overlong VarInt must close connection"
+    );
+    assert!(
+        bad_utf8.st().closed.is_some(),
+        "invalid UTF-8 chat must close connection"
+    );
     s.tick(2).await;
     peer.assert_healthy();
 }
@@ -335,8 +358,10 @@ async fn player_info_update_precedes_add_entity_for_newly_joined_player() {
     let joiner = s.join("Joiner").await;
     let jid = joiner.entity();
     let juuid = joiner.uuid();
-    s.until(&watcher, 10, "joiner paired", |st| st.entities.contains_key(&jid))
-        .await;
+    s.until(&watcher, 10, "joiner paired", |st| {
+        st.entities.contains_key(&jid)
+    })
+    .await;
 
     let ev = watcher.events_since(mark);
     let info_seq = ev.iter().find_map(|e| {
@@ -375,8 +400,10 @@ async fn entity_pairing_wraps_add_entity_and_metadata_in_bundle_delimiter() {
     let mark = watcher.mark();
 
     let cow_id = s.fixture_mob("cow", [2.5, 64.0, 0.5]).await;
-    s.until(&watcher, 10, "cow paired", |st| st.entities.contains_key(&cow_id))
-        .await;
+    s.until(&watcher, 10, "cow paired", |st| {
+        st.entities.contains_key(&cow_id)
+    })
+    .await;
     s.tick(1).await;
 
     let ev = watcher.events_since(mark);
@@ -410,17 +437,34 @@ async fn entity_pairing_wraps_add_entity_and_metadata_in_bundle_delimiter() {
 async fn container_set_content_and_slot_increment_state_id() {
     let s = Server::start(Spec::survival()).await;
     let a = s.join("Clicker").await;
-    s.fixture_inventory(&a, &[(36, "chest", 1), (9, "stone", 4)]).await;
-    a.send(out::use_item_on(0, [2, 63, 0], 1, [0.5, 1.0, 0.5], false, 1));
+    s.fixture_inventory(&a, &[(36, "chest", 1), (9, "stone", 4)])
+        .await;
+    a.send(out::use_item_on(
+        0,
+        [2, 63, 0],
+        1,
+        [0.5, 1.0, 0.5],
+        false,
+        1,
+    ));
     s.until(&a, 8, "chest placed", |st| {
         st.block([2, 64, 0])
             .is_some_and(|id| vanilla::describe_state(id).starts_with("chest["))
     })
     .await;
 
-    a.send(out::use_item_on(0, [2, 64, 0], 4, [0.0, 0.5, 0.5], false, 2));
+    a.send(out::use_item_on(
+        0,
+        [2, 64, 0],
+        4,
+        [0.0, 0.5, 0.5],
+        false,
+        2,
+    ));
     s.until(&a, 8, "chest opened", |st| {
-        st.window.is_some_and(|(_, m)| m == vanilla::menu("generic_9x3")) && st.window_items.len() == 63
+        st.window
+            .is_some_and(|(_, m)| m == vanilla::menu("generic_9x3"))
+            && st.window_items.len() == 63
     })
     .await;
     let (win, s1) = {
@@ -432,12 +476,18 @@ async fn container_set_content_and_slot_increment_state_id() {
     a.send(out::container_click(win, s1, 27, 0, out::PICKUP, &[], None));
     s.settle().await;
     let s2 = a.st().window_state;
-    assert!(s2 > s1, "stateId must increment after first click ({s1} -> {s2})");
+    assert!(
+        s2 > s1,
+        "stateId must increment after first click ({s1} -> {s2})"
+    );
 
     a.send(out::container_click(win, s2, 0, 0, out::PICKUP, &[], None));
     s.settle().await;
     let s3 = a.st().window_state;
-    assert!(s3 > s2, "stateId must increment after second click ({s2} -> {s3})");
+    assert!(
+        s3 > s2,
+        "stateId must increment after second click ({s2} -> {s3})"
+    );
     a.assert_healthy();
 }
 
@@ -455,15 +505,22 @@ async fn configuration_keep_alive_matches_reply_and_allows_finishing() {
 
     // Drain configuration packets up to FINISH_CONFIGURATION, replying to SELECT_KNOWN_PACKS.
     loop {
-        let p = real_deadline(Duration::from_secs(5), "config loop", conn.inbound.read_packet())
-            .await
-            .expect("config packet");
+        let p = real_deadline(
+            Duration::from_secs(5),
+            "config loop",
+            conn.inbound.read_packet(),
+        )
+        .await
+        .expect("config packet");
         let mut r = Rd::new(&p);
         let id = r.varint().unwrap();
         match id {
             vanilla::configuration_cb::SELECT_KNOWN_PACKS => {
                 let mut w = Wr::packet(vanilla::configuration_sb::SELECT_KNOWN_PACKS);
-                w.varint(1).string("minecraft").string("core").string("26.3");
+                w.varint(1)
+                    .string("minecraft")
+                    .string("core")
+                    .string("26.3");
                 conn.outbound.send(&w.0).await.unwrap();
             }
             vanilla::configuration_cb::KEEP_ALIVE => {
@@ -502,9 +559,13 @@ async fn configuration_keep_alive_matches_reply_and_allows_finishing() {
         .send(&Wr::packet(vanilla::configuration_sb::FINISH_CONFIGURATION).0)
         .await
         .unwrap();
-    let play_pkt = real_deadline(Duration::from_secs(5), "Play Login after config keepalive", conn.inbound.read_packet())
-        .await
-        .expect("Play Login");
+    let play_pkt = real_deadline(
+        Duration::from_secs(5),
+        "Play Login after config keepalive",
+        conn.inbound.read_packet(),
+    )
+    .await
+    .expect("Play Login");
     let mut pr = Rd::new(&play_pkt);
     assert_eq!(pr.varint().unwrap(), cb::LOGIN);
 }
@@ -525,9 +586,13 @@ async fn disconnect_during_configuration_cleans_up_without_ghost_player() {
 
     {
         let mut conn = connect_raw_to_configuration(&s, "AbortConf").await;
-        let _p = real_deadline(Duration::from_secs(5), "first config packet", conn.inbound.read_packet())
-            .await
-            .expect("config packet");
+        let _p = real_deadline(
+            Duration::from_secs(5),
+            "first config packet",
+            conn.inbound.read_packet(),
+        )
+        .await
+        .expect("config packet");
         drop(conn);
     }
     s.tick(4).await;

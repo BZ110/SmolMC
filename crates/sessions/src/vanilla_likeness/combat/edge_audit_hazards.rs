@@ -62,7 +62,12 @@ use crate::vanilla_likeness::harness::backend::Backend;
 ///   hurting, campfires only hurting entities inside the 7/16 shape.
 async fn campfire(b: &Backend, block: &str, lit: bool, want: Option<f32>) {
     let (a, d) = duelists(b, &[], &[]).await;
-    b.set_block([4, 64, 0], block, &[("lit", if lit { "true" } else { "false" })]).await;
+    b.set_block(
+        [4, 64, 0],
+        block,
+        &[("lit", if lit { "true" } else { "false" })],
+    )
+    .await;
     b.tick_bulk(2).await;
     step(b, &d, [3.5, 64.0, 0.5], true).await;
     let (am, dm) = (a.mark(), d.mark());
@@ -71,12 +76,26 @@ async fn campfire(b: &Backend, block: &str, lit: bool, want: Option<f32>) {
     let (aev, dev) = (a.events_since(am), d.events_since(dm));
     match want {
         Some(h) => {
-            assert_eq!(health_after_first(&dev, d.entity(), dtype(&d, "campfire")), Some(h), "{block} lit={lit}: {}", quiet(&dev));
+            assert_eq!(
+                health_after_first(&dev, d.entity(), dtype(&d, "campfire")),
+                Some(h),
+                "{block} lit={lit}: {}",
+                quiet(&dev)
+            );
             let heard: Vec<String> = hurt_family(&aev).into_iter().map(|s| s.name).collect();
-            assert_eq!(heard.first().map(String::as_str), Some("entity.player.hurt_on_fire"), "attacker sounds: {}", quiet(&aev));
+            assert_eq!(
+                heard.first().map(String::as_str),
+                Some("entity.player.hurt_on_fire"),
+                "attacker sounds: {}",
+                quiet(&aev)
+            );
         }
         None => {
-            assert!(damage_events(&dev, d.entity()).is_empty(), "unlit {block} must not hurt: {}", quiet(&dev));
+            assert!(
+                damage_events(&dev, d.entity()).is_empty(),
+                "unlit {block} must not hurt: {}",
+                quiet(&dev)
+            );
             assert_health(&d, 20.0, "unlit campfire");
         }
     }
@@ -112,9 +131,14 @@ async fn campfire_unlit(b: &Backend) {
 async fn sweet_berry(b: &Backend, age: &str, dx: f64, dz: f64, hit: bool) {
     let (a, d) = duelists(b, &[], &[]).await;
     let dm0 = d.mark();
-    b.set_block([2, 64, 0], "sweet_berry_bush", &[("age", age)]).await;
+    b.set_block([2, 64, 0], "sweet_berry_bush", &[("age", age)])
+        .await;
     b.tick_bulk(5).await;
-    assert_eq!(count_hits(&d, &d.events_since(dm0), d.entity(), "sweet_berry_bush"), 0, "PRECONDITION: a resting player in the bush is not hurt");
+    assert_eq!(
+        count_hits(&d, &d.events_since(dm0), d.entity(), "sweet_berry_bush"),
+        0,
+        "PRECONDITION: a resting player in the bush is not hurt"
+    );
     let (am, dm) = (a.mark(), d.mark());
     let to = [B_POS[0] + dx, B_POS[1], B_POS[2] + dz];
     begin_exact(b).await;
@@ -128,12 +152,32 @@ async fn sweet_berry(b: &Backend, age: &str, dx: f64, dz: f64, hit: bool) {
     let (aev, dev) = (a.events_since(am), d.events_since(dm));
     let n = count_hits(&d, &dev, d.entity(), "sweet_berry_bush");
     if hit {
-        assert_eq!(n, 1, "age {age} move ({dx}, {dz}): one hit: {}", quiet(&dev));
-        assert_eq!(health_after_first(&dev, d.entity(), dtype(&d, "sweet_berry_bush")), Some(19.0), "{}", quiet(&dev));
+        assert_eq!(
+            n,
+            1,
+            "age {age} move ({dx}, {dz}): one hit: {}",
+            quiet(&dev)
+        );
+        assert_eq!(
+            health_after_first(&dev, d.entity(), dtype(&d, "sweet_berry_bush")),
+            Some(19.0),
+            "{}",
+            quiet(&dev)
+        );
         let heard: Vec<String> = hurt_family(&aev).into_iter().map(|s| s.name).collect();
-        assert_eq!(heard, vec!["entity.player.hurt_sweet_berry_bush".to_string()], "attacker sounds: {}", quiet(&aev));
+        assert_eq!(
+            heard,
+            vec!["entity.player.hurt_sweet_berry_bush".to_string()],
+            "attacker sounds: {}",
+            quiet(&aev)
+        );
     } else {
-        assert_eq!(n, 0, "age {age} move ({dx}, {dz}) is below the threshold: {}", quiet(&dev));
+        assert_eq!(
+            n,
+            0,
+            "age {age} move ({dx}, {dz}) is below the threshold: {}",
+            quiet(&dev)
+        );
         assert_health(&d, 20.0, "below-threshold movement in a sweet berry bush");
     }
     a.assert_healthy();
@@ -176,13 +220,27 @@ async fn lightning(b: &Backend, x: f64, hit: bool) {
     let (aev, dev) = (a.events_since(am), d.events_since(dm));
     let n = count_hits(&d, &dev, d.entity(), "lightning_bolt");
     if hit {
-        assert!(n >= 1, "bolt at x = {x} must strike the defender: {}", quiet(&dev));
-        assert_eq!(health_after_first(&dev, d.entity(), dtype(&d, "lightning_bolt")), Some(15.0), "{}", quiet(&dev));
+        assert!(
+            n >= 1,
+            "bolt at x = {x} must strike the defender: {}",
+            quiet(&dev)
+        );
+        assert_eq!(
+            health_after_first(&dev, d.entity(), dtype(&d, "lightning_bolt")),
+            Some(15.0),
+            "{}",
+            quiet(&dev)
+        );
     } else {
         assert_eq!(n, 0, "bolt at x = {x} is out of reach: {}", quiet(&dev));
         assert_health(&d, 20.0, "lightning out of reach");
     }
-    assert_eq!(count_hits(&a, &aev, a.entity(), "lightning_bolt"), 0, "the attacker is outside the bolt box: {}", quiet(&aev));
+    assert_eq!(
+        count_hits(&a, &aev, a.entity(), "lightning_bolt"),
+        0,
+        "the attacker is outside the bolt box: {}",
+        quiet(&aev)
+    );
     a.assert_healthy();
     d.assert_healthy();
 }
@@ -217,11 +275,21 @@ async fn head_block(b: &Backend, block: &str, props: &[(&str, &str)], hurts: boo
         .await;
         b.tick_bulk(1).await;
         let dev = d.events_since(dm);
-        assert_eq!(health_after_first(&dev, d.entity(), t), Some(19.0), "{block} at head height: {}", quiet(&dev));
+        assert_eq!(
+            health_after_first(&dev, d.entity(), t),
+            Some(19.0),
+            "{block} at head height: {}",
+            quiet(&dev)
+        );
     } else {
         b.tick_bulk(25).await;
         let dev = d.events_since(dm);
-        assert_eq!(count_hits(&d, &dev, d.entity(), "in_wall"), 0, "{block} must not suffocate: {}", quiet(&dev));
+        assert_eq!(
+            count_hits(&d, &dev, d.entity(), "in_wall"),
+            0,
+            "{block} must not suffocate: {}",
+            quiet(&dev)
+        );
         assert_health(&d, 20.0, "non-suffocating block at head height");
     }
     b.set_block([2, 65, 0], "air", &[]).await;
@@ -268,11 +336,21 @@ async fn cramming(b: &Backend, rule: i32, cows: usize, hurts: bool) {
         .await;
         b.tick_bulk(1).await;
         let dev = d.events_since(dm);
-        assert_eq!(health_after_first(&dev, id, t), Some(14.0), "first cramming hit: {}", quiet(&dev));
+        assert_eq!(
+            health_after_first(&dev, id, t),
+            Some(14.0),
+            "first cramming hit: {}",
+            quiet(&dev)
+        );
     } else {
         b.tick_bulk(100).await;
         let dev = d.events_since(dm);
-        assert_eq!(count_hits(&d, &dev, id, "cramming"), 0, "rule {rule} with {cows} cows must not cram: {}", quiet(&dev));
+        assert_eq!(
+            count_hits(&d, &dev, id, "cramming"),
+            0,
+            "rule {rule} with {cows} cows must not cram: {}",
+            quiet(&dev)
+        );
         assert_health(&d, 20.0, "no cramming");
     }
     a.assert_healthy();
@@ -311,7 +389,15 @@ async fn frozen_mob(b: &Backend, kind: &str, native: bool, start: f32, want: Opt
     let id = if native {
         summon(b, &a, kind, pos, "{NoAI:1b,PersistenceRequired:1b}").await
     } else {
-        summon_cmd(b, &a, &a, kind, pos, Some("{NoAI:1b,PersistenceRequired:1b}")).await
+        summon_cmd(
+            b,
+            &a,
+            &a,
+            kind,
+            pos,
+            Some("{NoAI:1b,PersistenceRequired:1b}"),
+        )
+        .await
     };
     let t = dtype(&a, "freeze");
     b.tick_bulk(140).await;
@@ -325,18 +411,30 @@ async fn frozen_mob(b: &Backend, kind: &str, native: bool, start: f32, want: Opt
             let ev = a.events_since(am);
             let i = ev.iter().position(|e| matches!(e.pkt, Cb::DamageEvent { id: i, source_type, .. } if i == id && source_type == t)).unwrap();
             let health = ev[i..].iter().find_map(|e| match &e.pkt {
-                Cb::EntityData { id: i, values } if *i == id => values.iter().find_map(|(k, v)| match v {
-                    MetaValue::Float(x) if *k == 9 => Some(*x),
-                    _ => None,
-                }),
+                Cb::EntityData { id: i, values } if *i == id => {
+                    values.iter().find_map(|(k, v)| match v {
+                        MetaValue::Float(x) if *k == 9 => Some(*x),
+                        _ => None,
+                    })
+                }
                 _ => None,
             });
-            assert_eq!(health, Some(h), "{kind} (max {start}) health after its first freeze hit: {}", quiet(&ev[i..]));
+            assert_eq!(
+                health,
+                Some(h),
+                "{kind} (max {start}) health after its first freeze hit: {}",
+                quiet(&ev[i..])
+            );
         }
         None => {
             b.tick_bulk(180).await;
             let ev = a.events_since(am);
-            assert_eq!(count_hits(&a, &ev, id, "freeze"), 0, "{kind} is freeze immune: {}", quiet(&ev));
+            assert_eq!(
+                count_hits(&a, &ev, id, "freeze"),
+                0,
+                "{kind} is freeze immune: {}",
+                quiet(&ev)
+            );
         }
     }
     a.assert_healthy();
@@ -367,7 +465,15 @@ async fn blaze_in_water(b: &Backend) {
     let (a, _d) = duelists(b, &[], &[]).await;
     b.set_block([6, 64, 3], "water", &[("level", "0")]).await;
     let am = a.mark();
-    let id = summon_cmd(b, &a, &a, "blaze", [6.5, 64.0, 3.5], Some("{NoAI:1b,PersistenceRequired:1b}")).await;
+    let id = summon_cmd(
+        b,
+        &a,
+        &a,
+        "blaze",
+        [6.5, 64.0, 3.5],
+        Some("{NoAI:1b,PersistenceRequired:1b}"),
+    )
+    .await;
     let t = dtype(&a, "drown");
     b.until(&a, 5, "first drown DamageEvent on the blaze", |st| {
         st.events[am..].iter().any(|e| matches!(e.pkt, Cb::DamageEvent { id: i, source_type, .. } if i == id && source_type == t))
@@ -383,7 +489,12 @@ async fn blaze_in_water(b: &Backend) {
         }),
         _ => None,
     });
-    assert_eq!(health, Some(19.0), "blaze health after its first drown hit: {}", quiet(&ev[i..]));
+    assert_eq!(
+        health,
+        Some(19.0),
+        "blaze health after its first drown hit: {}",
+        quiet(&ev[i..])
+    );
     a.assert_healthy();
 }
 

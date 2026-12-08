@@ -79,7 +79,13 @@ async fn crafting_menu_distance_validation_closes_when_out_of_range() {
     kit.give(&[(9, "oak_log", 1)]).await;
     let w = kit.open_table().await;
     kit.move_stack(&w, w.inv(9), w.cell(0)).await;
-    assert_stack("grid cell 0", &kit.slot(&w, w.cell(0)), "oak_log", 1, "setup");
+    assert_stack(
+        "grid cell 0",
+        &kit.slot(&w, w.cell(0)),
+        "oak_log",
+        1,
+        "setup",
+    );
 
     // Within 8.5 blocks of TABLE AABB ([1.0, 64.0, 0.5] -> [-7.0, 65.62, 0.5] = 8.024).
     // Walk west (-X) so the path does not collide with the crafting table at [1, 64, 0].
@@ -95,12 +101,17 @@ async fn crafting_menu_distance_validation_closes_when_out_of_range() {
     let m = kit.c.mark();
     walk_to(&kit.s, &kit.c, [-8.0, 64.0, 0.5]).await;
     kit.s
-        .until(&kit.c, 10, "ContainerClose when moving out of range", |st| {
-            st.window.is_none()
-                && st.events[m..]
-                    .iter()
-                    .any(|e| matches!(e.pkt, Cb::ContainerClose { window } if window == w.id))
-        })
+        .until(
+            &kit.c,
+            10,
+            "ContainerClose when moving out of range",
+            |st| {
+                st.window.is_none()
+                    && st.events[m..]
+                        .iter()
+                        .any(|e| matches!(e.pkt, Cb::ContainerClose { window } if window == w.id))
+            },
+        )
         .await;
 
     let inv_has_log = {
@@ -162,7 +173,11 @@ async fn crafting_menu_close_returns_grid_items_to_inventory() {
             .sum();
         (p, s)
     };
-    assert_eq!((planks, sticks), (3, 2), "all grid items must return to inventory");
+    assert_eq!(
+        (planks, sticks),
+        (3, 2),
+        "all grid items must return to inventory"
+    );
     kit.c.assert_healthy();
 }
 
@@ -244,15 +259,20 @@ async fn crafting_menu_close_drops_grid_items_as_item_entity_when_inventory_full
     // Walk onto the exact settled sword_pos (staying clear of TABLE) to fill slots 9 and 36.
     walk_to(&kit.s, &kit.c, [sword_pos[0], 64.0, sword_pos[2]]).await;
     kit.s
-        .until(&kit.c, 25, "all 36 storage slots filled with wooden_swords", |st| {
-            st.window_items
-                .get(w.inv(9) as usize)
-                .is_some_and(|s| s.name() == "wooden_sword")
-                && st
-                    .window_items
-                    .get(w.inv(36) as usize)
+        .until(
+            &kit.c,
+            25,
+            "all 36 storage slots filled with wooden_swords",
+            |st| {
+                st.window_items
+                    .get(w.inv(9) as usize)
                     .is_some_and(|s| s.name() == "wooden_sword")
-        })
+                    && st
+                        .window_items
+                        .get(w.inv(36) as usize)
+                        .is_some_and(|s| s.name() == "wooden_sword")
+            },
+        )
         .await;
 
     // Close crafting table -> all 36 slots are full of wooden_swords, so oak_log must drop as ItemEntity!
@@ -306,13 +326,18 @@ async fn breaking_crafting_table_while_open_closes_menu_and_returns_grid_items()
     b.send(out::player_action(out::STOP_DESTROY_BLOCK, TABLE, 3, 2));
 
     kit.s
-        .until(&kit.c, 15, "table broken and A receives ContainerClose", |st| {
-            st.block(TABLE) == Some(0)
-                && st.window.is_none()
-                && st.events[m..]
-                    .iter()
-                    .any(|e| matches!(e.pkt, Cb::ContainerClose { window } if window == w.id))
-        })
+        .until(
+            &kit.c,
+            15,
+            "table broken and A receives ContainerClose",
+            |st| {
+                st.block(TABLE) == Some(0)
+                    && st.window.is_none()
+                    && st.events[m..]
+                        .iter()
+                        .any(|e| matches!(e.pkt, Cb::ContainerClose { window } if window == w.id))
+            },
+        )
         .await;
 
     let has_log = {
@@ -352,7 +377,9 @@ async fn breaking_burning_furnace_closes_viewer_drops_contents_and_spawns_xp() {
 
     kit.place_block_item("furnace", FURNACE).await;
     kit.give(&[(9, "raw_iron", 4), (10, "coal", 1)]).await;
-    kit.s.fixture_inventory(&b, &[(36, "diamond_pickaxe", 1)]).await;
+    kit.s
+        .fixture_inventory(&b, &[(36, "diamond_pickaxe", 1)])
+        .await;
 
     let w = kit.open_furnace().await;
     kit.move_stack(&w, w.inv(9), INGREDIENT).await;
@@ -379,16 +406,21 @@ async fn breaking_burning_furnace_closes_viewer_drops_contents_and_spawns_xp() {
 
     let xp_kind = vanilla::entity_type("experience_orb");
     kit.s
-        .until(&kit.c, 15, "furnace broken, viewer closed, XP orb spawned", |st| {
-            st.block(FURNACE) == Some(0)
-                && st.window.is_none()
-                && st.events[m..]
-                    .iter()
-                    .any(|e| matches!(e.pkt, Cb::ContainerClose { window } if window == w.id))
-                && st.events[m..]
-                    .iter()
-                    .any(|e| matches!(e.pkt, Cb::AddEntity { kind, .. } if kind == xp_kind))
-        })
+        .until(
+            &kit.c,
+            15,
+            "furnace broken, viewer closed, XP orb spawned",
+            |st| {
+                st.block(FURNACE) == Some(0)
+                    && st.window.is_none()
+                    && st.events[m..]
+                        .iter()
+                        .any(|e| matches!(e.pkt, Cb::ContainerClose { window } if window == w.id))
+                    && st.events[m..]
+                        .iter()
+                        .any(|e| matches!(e.pkt, Cb::AddEntity { kind, .. } if kind == xp_kind))
+            },
+        )
         .await;
 
     let ev = kit.c.events_since(m);
@@ -448,7 +480,8 @@ async fn multiple_viewers_share_furnace_slots_and_progress() {
 
     let wa = kit_a.open_furnace().await;
     b.send(out::use_item_on(0, FURNACE, 1, [0.5, 1.0, 0.5], false, 1));
-    kit_a.s
+    kit_a
+        .s
         .until(&b, 40, "ViewerB opens furnace", |st| {
             st.window.is_some() && st.window_items.len() == 39
         })
@@ -458,17 +491,24 @@ async fn multiple_viewers_share_furnace_slots_and_progress() {
     kit_a.move_stack(&wa, wa.inv(9), INGREDIENT).await;
     kit_a.move_stack(&wa, wa.inv(10), FUEL).await;
 
-    kit_a.s
+    kit_a
+        .s
         .until(&b, 20, "ViewerB sees furnace lit and input synced", |st| {
-            st.window_items.get(INGREDIENT as usize).is_some_and(|s| s.name() == "cobblestone" && s.count == 2)
+            st.window_items
+                .get(INGREDIENT as usize)
+                .is_some_and(|s| s.name() == "cobblestone" && s.count == 2)
                 && st.window_data.get(&LIT_TIME).is_some_and(|&v| v > 0)
                 && st.window_data.get(&COOKING_TOTAL) == Some(&200)
-                && st.window_data.get(&COOKING_PROGRESS).is_some_and(|&v| v > 0)
+                && st
+                    .window_data
+                    .get(&COOKING_PROGRESS)
+                    .is_some_and(|&v| v > 0)
         })
         .await;
 
     // Wait for first cobblestone -> stone completion on both clients.
-    kit_a.s
+    kit_a
+        .s
         .until(&b, 210, "ViewerB sees smelted stone in slot 2", |st| {
             st.window_items
                 .get(RESULT as usize)
@@ -485,13 +525,27 @@ async fn multiple_viewers_share_furnace_slots_and_progress() {
 
     // ViewerB takes the stone from slot 2; ViewerA must observe slot 2 cleared.
     let b_state = b.st().window_state;
-    b.send(out::container_click(wb_id, b_state, RESULT, 0, out::PICKUP, &[], None));
-    kit_a.s
-        .until(&kit_a.c, 10, "ViewerA sees slot 2 cleared after B takes result", |st| {
-            st.window_items
-                .get(RESULT as usize)
-                .is_some_and(|s| s.is_empty())
-        })
+    b.send(out::container_click(
+        wb_id,
+        b_state,
+        RESULT,
+        0,
+        out::PICKUP,
+        &[],
+        None,
+    ));
+    kit_a
+        .s
+        .until(
+            &kit_a.c,
+            10,
+            "ViewerA sees slot 2 cleared after B takes result",
+            |st| {
+                st.window_items
+                    .get(RESULT as usize)
+                    .is_some_and(|s| s.is_empty())
+            },
+        )
         .await;
 
     kit_a.c.assert_healthy();
@@ -529,7 +583,10 @@ async fn closing_inventory_menu_returns_2x2_grid_items_not_persisted() {
         .await
         .expect("resync after closing InventoryMenu");
     assert!(cursor.is_empty(), "cursor must be empty");
-    assert!(items[0].is_empty(), "result slot 0 must be cleared on close");
+    assert!(
+        items[0].is_empty(),
+        "result slot 0 must be cleared on close"
+    );
     for cell in 1..=4 {
         assert!(
             items[cell].is_empty(),
@@ -542,6 +599,9 @@ async fn closing_inventory_menu_returns_2x2_grid_items_not_persisted() {
         .skip(9)
         .take(36)
         .any(|s| s.name() == "oak_log" && s.count == 1);
-    assert!(returned, "oak_log must return to player inventory after closing window 0");
+    assert!(
+        returned,
+        "oak_log must return to player inventory after closing window 0"
+    );
     kit.c.assert_healthy();
 }

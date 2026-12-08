@@ -30,29 +30,53 @@ fn root_literal_commands(raw: &[u8]) -> Result<Vec<String>, String> {
                 match arg_type {
                     1 => {
                         let b = r.u8().map_err(|e| e.to_string())?;
-                        if b & 1 != 0 { r.f32().map_err(|e| e.to_string())?; }
-                        if b & 2 != 0 { r.f32().map_err(|e| e.to_string())?; }
+                        if b & 1 != 0 {
+                            r.f32().map_err(|e| e.to_string())?;
+                        }
+                        if b & 2 != 0 {
+                            r.f32().map_err(|e| e.to_string())?;
+                        }
                     }
                     2 => {
                         let b = r.u8().map_err(|e| e.to_string())?;
-                        if b & 1 != 0 { r.f64().map_err(|e| e.to_string())?; }
-                        if b & 2 != 0 { r.f64().map_err(|e| e.to_string())?; }
+                        if b & 1 != 0 {
+                            r.f64().map_err(|e| e.to_string())?;
+                        }
+                        if b & 2 != 0 {
+                            r.f64().map_err(|e| e.to_string())?;
+                        }
                     }
                     3 => {
                         let b = r.u8().map_err(|e| e.to_string())?;
-                        if b & 1 != 0 { r.i32().map_err(|e| e.to_string())?; }
-                        if b & 2 != 0 { r.i32().map_err(|e| e.to_string())?; }
+                        if b & 1 != 0 {
+                            r.i32().map_err(|e| e.to_string())?;
+                        }
+                        if b & 2 != 0 {
+                            r.i32().map_err(|e| e.to_string())?;
+                        }
                     }
                     4 => {
                         let b = r.u8().map_err(|e| e.to_string())?;
-                        if b & 1 != 0 { r.i64().map_err(|e| e.to_string())?; }
-                        if b & 2 != 0 { r.i64().map_err(|e| e.to_string())?; }
+                        if b & 1 != 0 {
+                            r.i64().map_err(|e| e.to_string())?;
+                        }
+                        if b & 2 != 0 {
+                            r.i64().map_err(|e| e.to_string())?;
+                        }
                     }
-                    5 => { r.varint().map_err(|e| e.to_string())?; }
-                    6 | 31 => { r.u8().map_err(|e| e.to_string())?; }
+                    5 => {
+                        r.varint().map_err(|e| e.to_string())?;
+                    }
+                    6 | 31 => {
+                        r.u8().map_err(|e| e.to_string())?;
+                    }
                     // 43 = minecraft:time (i32 minTime); 44..=48 = resource_or_tag / resource_or_tag_key / resource / resource_key / resource_selector (Identifier)
-                    43 => { r.i32().map_err(|e| e.to_string())?; }
-                    44..=48 => { r.identifier().map_err(|e| e.to_string())?; }
+                    43 => {
+                        r.i32().map_err(|e| e.to_string())?;
+                    }
+                    44..=48 => {
+                        r.identifier().map_err(|e| e.to_string())?;
+                    }
                     _ => {} // SingletonArgumentInfo carries 0 bytes
                 }
                 if flags & 16 != 0 {
@@ -66,7 +90,9 @@ fn root_literal_commands(raw: &[u8]) -> Result<Vec<String>, String> {
     }
     let root = r.varint().map_err(|e| e.to_string())? as usize;
     r.finish().map_err(|e| e.to_string())?;
-    let (_, children, _) = nodes.get(root).ok_or_else(|| "root index out of bounds".to_string())?;
+    let (_, children, _) = nodes
+        .get(root)
+        .ok_or_else(|| "root index out of bounds".to_string())?;
     Ok(children
         .iter()
         .filter_map(|&cid| nodes.get(cid as usize).and_then(|n| n.2.clone()))
@@ -171,8 +197,16 @@ async fn non_operator_gamemaster_commands_are_all_rejected_without_side_effects(
 
     let st = a.st();
     assert_eq!(st.game_mode, Some(0), "game mode must stay survival");
-    assert_eq!((st.inventory[36].name(), st.inventory[36].count), ("stone", 5), "inventory must be unchanged");
-    assert_eq!(st.health.map(|h| h.0), Some(20.0), "player must remain alive");
+    assert_eq!(
+        (st.inventory[36].name(), st.inventory[36].count),
+        ("stone", 5),
+        "inventory must be unchanged"
+    );
+    assert_eq!(
+        st.health.map(|h| h.0),
+        Some(20.0),
+        "player must remain alive"
+    );
     assert_eq!(st.position, Some(start_pos), "position must be unchanged");
     assert!(st.effects.is_empty(), "effects must remain empty");
     assert!(st.entities.is_empty(), "no mob should be summoned");
@@ -197,7 +231,9 @@ async fn chat_message_with_illegal_section_sign_disconnects() {
     s.tick(3).await;
     let ev = a.events_since(mark);
     let has_dc = ev.iter().any(|e| match &e.pkt {
-        Cb::Disconnect { reason } => reason.plain().contains("multiplayer.disconnect.illegal_characters"),
+        Cb::Disconnect { reason } => reason
+            .plain()
+            .contains("multiplayer.disconnect.illegal_characters"),
         _ => false,
     });
     assert!(

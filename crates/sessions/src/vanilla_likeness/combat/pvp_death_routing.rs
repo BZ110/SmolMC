@@ -32,22 +32,50 @@ impl Case {
         match self {
             Case::NamedSword => vec![(HOTBAR0, BLADE, 1)],
             Case::PlainBow => vec![(HOTBAR0, "bow", 1), (OFFHAND, "arrow", 4)],
-            Case::NamedBow | Case::NamedBowThenEmptyHand => vec![(HOTBAR0, LONGBOW, 1), (OFFHAND, "arrow", 4)],
-            Case::PlainBowThenNamedSword => vec![(HOTBAR0, "bow", 1), (HOTBAR0 + 1, BLADE, 1), (OFFHAND, "arrow", 4)],
+            Case::NamedBow | Case::NamedBowThenEmptyHand => {
+                vec![(HOTBAR0, LONGBOW, 1), (OFFHAND, "arrow", 4)]
+            }
+            Case::PlainBowThenNamedSword => vec![
+                (HOTBAR0, "bow", 1),
+                (HOTBAR0 + 1, BLADE, 1),
+                (OFFHAND, "arrow", 4),
+            ],
             Case::NamedTrident => vec![(HOTBAR0, SPIKE, 1)],
-            Case::GenericWithCredit | Case::GenericWithoutCredit => vec![(HOTBAR0, "diamond_sword", 1)],
+            Case::GenericWithCredit | Case::GenericWithoutCredit => {
+                vec![(HOTBAR0, "diamond_sword", 1)]
+            }
         }
     }
 
     fn message(self) -> (&'static str, &'static str) {
         match self {
-            Case::NamedSword => ("death.attack.player.item", "death.attack.player.item[PvpDefender,PvpAttacker,chat.square_brackets[Blade]]"),
-            Case::PlainBow | Case::NamedBowThenEmptyHand => ("death.attack.arrow", "death.attack.arrow[PvpDefender,PvpAttacker]"),
-            Case::NamedBow => ("death.attack.arrow.item", "death.attack.arrow.item[PvpDefender,PvpAttacker,chat.square_brackets[Longbow]]"),
-            Case::PlainBowThenNamedSword => ("death.attack.arrow.item", "death.attack.arrow.item[PvpDefender,PvpAttacker,chat.square_brackets[Blade]]"),
-            Case::NamedTrident => ("death.attack.trident", "death.attack.trident[PvpDefender,PvpAttacker]"),
-            Case::GenericWithCredit => ("death.attack.generic.player", "death.attack.generic.player[PvpDefender,PvpAttacker]"),
-            Case::GenericWithoutCredit => ("death.attack.generic", "death.attack.generic[PvpDefender]"),
+            Case::NamedSword => (
+                "death.attack.player.item",
+                "death.attack.player.item[PvpDefender,PvpAttacker,chat.square_brackets[Blade]]",
+            ),
+            Case::PlainBow | Case::NamedBowThenEmptyHand => (
+                "death.attack.arrow",
+                "death.attack.arrow[PvpDefender,PvpAttacker]",
+            ),
+            Case::NamedBow => (
+                "death.attack.arrow.item",
+                "death.attack.arrow.item[PvpDefender,PvpAttacker,chat.square_brackets[Longbow]]",
+            ),
+            Case::PlainBowThenNamedSword => (
+                "death.attack.arrow.item",
+                "death.attack.arrow.item[PvpDefender,PvpAttacker,chat.square_brackets[Blade]]",
+            ),
+            Case::NamedTrident => (
+                "death.attack.trident",
+                "death.attack.trident[PvpDefender,PvpAttacker]",
+            ),
+            Case::GenericWithCredit => (
+                "death.attack.generic.player",
+                "death.attack.generic.player[PvpDefender,PvpAttacker]",
+            ),
+            Case::GenericWithoutCredit => {
+                ("death.attack.generic", "death.attack.generic[PvpDefender]")
+            }
         }
     }
 }
@@ -56,7 +84,8 @@ impl Case {
 async fn weaken(b: &Backend, d: &Client) {
     match b {
         Backend::Stock(s) => {
-            s.run("damage PvpDefender 15 minecraft:generic", "Applied").await;
+            s.run("damage PvpDefender 15 minecraft:generic", "Applied")
+                .await;
         }
         Backend::SmolMc(s) => s.fixture_vitals(d, 5.0, 17, 0.0, 0.0).await,
     }
@@ -99,8 +128,14 @@ async fn death_message(b: &Backend, case: Case) {
         Case::NamedSword => {
             hit(b, &a, &d).await;
         }
-        Case::PlainBow | Case::NamedBow | Case::NamedBowThenEmptyHand | Case::PlainBowThenNamedSword => {
-            a.send_all(vec![out::use_item(0, 1, YAW_POS_X, 0.0), out::client_tick_end()]);
+        Case::PlainBow
+        | Case::NamedBow
+        | Case::NamedBowThenEmptyHand
+        | Case::PlainBowThenNamedSword => {
+            a.send_all(vec![
+                out::use_item(0, 1, YAW_POS_X, 0.0),
+                out::client_tick_end(),
+            ]);
             b.quiet().await;
             b.tick_bulk(30).await;
             let mut release = vec![out::player_action(out::RELEASE_USE_ITEM, [0; 3], 0, 2)];
@@ -115,10 +150,16 @@ async fn death_message(b: &Backend, case: Case) {
             b.tick_bulk(10).await;
         }
         Case::NamedTrident => {
-            a.send_all(vec![out::use_item(0, 1, YAW_POS_X, 0.0), out::client_tick_end()]);
+            a.send_all(vec![
+                out::use_item(0, 1, YAW_POS_X, 0.0),
+                out::client_tick_end(),
+            ]);
             b.quiet().await;
             b.tick_bulk(12).await;
-            a.send_all(vec![out::player_action(out::RELEASE_USE_ITEM, [0; 3], 0, 2), out::client_tick_end()]);
+            a.send_all(vec![
+                out::player_action(out::RELEASE_USE_ITEM, [0; 3], 0, 2),
+                out::client_tick_end(),
+            ]);
             b.quiet().await;
             b.tick_bulk(10).await;
         }
@@ -126,20 +167,47 @@ async fn death_message(b: &Backend, case: Case) {
             hit(b, &a, &d).await;
             assert_health(&d, 13.0, "PRECONDITION credited player hit");
             b.tick_bulk(25).await;
-            op_command(b, &a, "damage PvpDefender 30 minecraft:generic", "Applied", "commands.damage.success[").await;
+            op_command(
+                b,
+                &a,
+                "damage PvpDefender 30 minecraft:generic",
+                "Applied",
+                "commands.damage.success[",
+            )
+            .await;
             b.tick_bulk(2).await;
         }
         Case::GenericWithoutCredit => {
-            op_command(b, &a, "damage PvpDefender 30 minecraft:generic", "Applied", "commands.damage.success[").await;
+            op_command(
+                b,
+                &a,
+                "damage PvpDefender 30 minecraft:generic",
+                "Applied",
+                "commands.damage.success[",
+            )
+            .await;
             b.tick_bulk(2).await;
         }
     }
     assert_health(&d, 0.0, "lethal blow");
     let incoming = d.events_since(dm);
     let outgoing = a.events_since(am);
-    assert_eq!(combat_kills(&incoming), vec![(d.entity(), message.to_owned())], "victim CombatKill:\n{}", quiet(&incoming));
-    assert_eq!(chat_with_key(&incoming, key), vec![message.to_owned()], "victim death chat");
-    assert_eq!(chat_with_key(&outgoing, key), vec![message.to_owned()], "killer death chat");
+    assert_eq!(
+        combat_kills(&incoming),
+        vec![(d.entity(), message.to_owned())],
+        "victim CombatKill:\n{}",
+        quiet(&incoming)
+    );
+    assert_eq!(
+        chat_with_key(&incoming, key),
+        vec![message.to_owned()],
+        "victim death chat"
+    );
+    assert_eq!(
+        chat_with_key(&outgoing, key),
+        vec![message.to_owned()],
+        "killer death chat"
+    );
     a.assert_healthy();
     d.assert_healthy();
 }

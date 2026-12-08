@@ -61,19 +61,21 @@ fn creative_slot_potion(slot: i16, item: &str, potion: &str) -> Vec<u8> {
 }
 
 /// (title, author, generation) of a stack's `written_book_content`.
-fn written_book(stack: &crate::vanilla_likeness::harness::packets::Stack) -> Option<(String, String, i32)> {
+fn written_book(
+    stack: &crate::vanilla_likeness::harness::packets::Stack,
+) -> Option<(String, String, i32)> {
     stack.components.iter().find_map(|(_, c)| match c {
-        Component::WrittenBook { title, author, generation, .. } => Some((title.clone(), author.clone(), *generation)),
+        Component::WrittenBook {
+            title,
+            author,
+            generation,
+            ..
+        } => Some((title.clone(), author.clone(), *generation)),
         _ => None,
     })
 }
 
-fn creative_slot_written_book(
-    slot: i16,
-    title: &str,
-    author: &str,
-    generation: i32,
-) -> Vec<u8> {
+fn creative_slot_written_book(slot: i16, title: &str, author: &str, generation: i32) -> Vec<u8> {
     // WrittenBookContent.STREAM_CODEC: Filterable<String>(raw, Optional<filtered>),
     // String author, VarInt generation, List<Filterable<Component>> pages, bool resolved.
     let mut payload = Wr::default();
@@ -155,7 +157,8 @@ async fn repair_item_recipe_strips_custom_name_and_rejects_mismatched_items() {
 
     // Give custom-named wooden_pickaxe in hotbar 0 (slot 36) via creative slot.
     kit.s.fixture_game_mode(&kit.c, 1).await;
-    kit.c.send(creative_slot_named(36, "wooden_pickaxe", "Lucky"));
+    kit.c
+        .send(creative_slot_named(36, "wooden_pickaxe", "Lucky"));
     kit.s.tick(2).await;
     kit.s.fixture_game_mode(&kit.c, 0).await;
     kit.s.tick(1).await;
@@ -165,11 +168,19 @@ async fn repair_item_recipe_strips_custom_name_and_rejects_mismatched_items() {
     for i in 1..=10 {
         kit.s.fixture_block(target, "dirt", &[]).await;
         kit.s.tick(1).await;
-        kit.c
-            .send(out::player_action(out::START_DESTROY_BLOCK, target, 4, i * 2));
+        kit.c.send(out::player_action(
+            out::START_DESTROY_BLOCK,
+            target,
+            4,
+            i * 2,
+        ));
         kit.s.tick(1).await;
-        kit.c
-            .send(out::player_action(out::STOP_DESTROY_BLOCK, target, 4, i * 2 + 1));
+        kit.c.send(out::player_action(
+            out::STOP_DESTROY_BLOCK,
+            target,
+            4,
+            i * 2 + 1,
+        ));
         kit.s.tick(1).await;
     }
     kit.c.send(out::set_carried_item(1));
@@ -254,12 +265,22 @@ async fn armor_dye_recipe_crafts_dyed_leather_chestplate() {
     );
     assert_eq!(
         res.components,
-        [(vanilla::component_id("dyed_color"), Component::DyedColor(0xAD5398))],
+        [(
+            vanilla::component_id("dyed_color"),
+            Component::DyedColor(0xAD5398)
+        )],
         "intensity-normalized blend of red and blue"
     );
-    assert!(res.removed.is_empty(), "armor prototype components remain intact");
+    assert!(
+        res.removed.is_empty(),
+        "armor prototype components remain intact"
+    );
     kit.click(&inv, 0, 0, out::PICKUP, false).await;
-    assert_eq!(kit.cursor(), res, "taking the result preserves the color patch");
+    assert_eq!(
+        kit.cursor(),
+        res,
+        "taking the result preserves the color patch"
+    );
     for c_idx in 0..3 {
         assert!(
             kit.slot(&inv, inv.cell(c_idx)).is_empty(),
@@ -303,8 +324,10 @@ async fn book_cloning_recipe_increments_generation_and_rejects_tattered_copy() {
     // are inserted through creative-mode slot packets.
     kit.give(&[(9, "writable_book", 2)]).await;
     kit.s.fixture_game_mode(&kit.c, 1).await;
-    kit.c.send(creative_slot_written_book(36, "Chronicle", "Alex", 0));
-    kit.c.send(creative_slot_written_book(37, "Tattered", "Alex", 2));
+    kit.c
+        .send(creative_slot_written_book(36, "Chronicle", "Alex", 0));
+    kit.c
+        .send(creative_slot_written_book(37, "Tattered", "Alex", 2));
     kit.s.tick(2).await;
     kit.s.fixture_game_mode(&kit.c, 0).await;
     kit.s.tick(1).await;
@@ -328,7 +351,11 @@ async fn book_cloning_recipe_increments_generation_and_rejects_tattered_copy() {
     );
     kit.click(&inv, 0, 0, out::PICKUP, false).await;
     assert_eq!(kit.cursor().name(), "written_book");
-    assert_eq!(written_book(&kit.cursor()).map(|b| b.2), Some(1), "taken copy is generation 1");
+    assert_eq!(
+        written_book(&kit.cursor()).map(|b| b.2),
+        Some(1),
+        "taken copy is generation 1"
+    );
     // Original written_book remains in grid cell 0; writable_book consumed.
     assert_eq!(
         kit.slot(&inv, inv.cell(0)).name(),
@@ -419,7 +446,8 @@ async fn tipped_arrow_imbue_recipe_inherits_potion_contents() {
 
     kit.give(&[(9, "arrow", 8)]).await;
     kit.s.fixture_game_mode(&kit.c, 1).await;
-    kit.c.send(creative_slot_potion(36, "lingering_potion", "swiftness"));
+    kit.c
+        .send(creative_slot_potion(36, "lingering_potion", "swiftness"));
     kit.s.tick(2).await;
     kit.s.fixture_game_mode(&kit.c, 0).await;
     kit.s.tick(1).await;
@@ -441,9 +469,10 @@ async fn tipped_arrow_imbue_recipe_inherits_potion_contents() {
         "8 arrows + lingering_potion must yield 8x tipped_arrow, got {}",
         res.show()
     );
-    let has_swiftness = res.components.iter().any(|(_, c)| {
-        matches!(c, Component::Potion { potion: Some(p), .. } if *p == swiftness_id)
-    });
+    let has_swiftness = res
+        .components
+        .iter()
+        .any(|(_, c)| matches!(c, Component::Potion { potion: Some(p), .. } if *p == swiftness_id));
     assert!(
         has_swiftness,
         "tipped_arrow must inherit POTION_CONTENTS (swiftness={swiftness_id}), got {}",
@@ -481,10 +510,15 @@ async fn banner_duplicate_and_shield_decoration_recipes() {
     let c = s.join("Herald").await;
     let kit = Kit { s, c };
 
-    kit.give(&[(9, "white_banner", 1), (10, "red_banner", 1), (11, "shield", 1)])
-        .await;
+    kit.give(&[
+        (9, "white_banner", 1),
+        (10, "red_banner", 1),
+        (11, "shield", 1),
+    ])
+    .await;
     kit.s.fixture_game_mode(&kit.c, 1).await;
-    kit.c.send(creative_slot_patterned_banner(36, "white_banner"));
+    kit.c
+        .send(creative_slot_patterned_banner(36, "white_banner"));
     kit.s.tick(2).await;
     kit.s.fixture_game_mode(&kit.c, 0).await;
     kit.s.tick(1).await;
@@ -621,12 +655,8 @@ async fn stacked_inputs_consume_one_per_pickup_vs_quick_move_batch() {
 #[tokio::test(start_paused = true)]
 async fn shaped_recipe_offset_invariance_and_mirroring() {
     let kit = Kit::new().await;
-    kit.give(&[
-        (9, "coal", 2),
-        (10, "stick", 6),
-        (11, "oak_planks", 6),
-    ])
-    .await;
+    kit.give(&[(9, "coal", 2), (10, "stick", 6), (11, "oak_planks", 6)])
+        .await;
 
     // 1. Offset invariance of 1x2 torch in 2x2 InventoryMenu (right column cells 1 & 3).
     let inv = Win::inventory();
@@ -714,14 +744,25 @@ async fn furnace_xp_pop_on_output_take_awards_exact_summed_xp() {
             _ => None,
         })
         .unwrap_or(0);
-    assert_eq!(xp_before, 0, "XP must not be awarded before taking furnace result");
+    assert_eq!(
+        xp_before, 0,
+        "XP must not be awarded before taking furnace result"
+    );
 
     // Take 10 iron_ingot -> spawns 7 XP -> player collects 7 XP.
     kit.click(&bw, RESULT, 0, out::PICKUP, false).await;
     kit.s
-        .until(&kit.c, 20, "player receives 7 XP after taking 10 smelted iron", |st| {
-            st.events.iter().rev().any(|e| matches!(e.pkt, Cb::Experience { total: 7, .. }))
-        })
+        .until(
+            &kit.c,
+            20,
+            "player receives 7 XP after taking 10 smelted iron",
+            |st| {
+                st.events
+                    .iter()
+                    .rev()
+                    .any(|e| matches!(e.pkt, Cb::Experience { total: 7, .. }))
+            },
+        )
         .await;
     kit.close(&bw).await;
 
@@ -747,12 +788,17 @@ async fn furnace_xp_pop_on_output_take_awards_exact_summed_xp() {
 
     kit.click(&fw, RESULT, 0, out::PICKUP, false).await;
     kit.s
-        .until(&kit.c, 20, "player receives +1 XP from 10 * 0.1 stone", |st| {
-            st.events
-                .iter()
-                .rev()
-                .any(|e| matches!(e.pkt, Cb::Experience { total: 8, .. }))
-        })
+        .until(
+            &kit.c,
+            20,
+            "player receives +1 XP from 10 * 0.1 stone",
+            |st| {
+                st.events
+                    .iter()
+                    .rev()
+                    .any(|e| matches!(e.pkt, Cb::Experience { total: 8, .. }))
+            },
+        )
         .await;
     kit.c.assert_healthy();
 }
@@ -800,8 +846,14 @@ async fn campfire_and_soul_campfire_cook_up_to_4_items_in_600_ticks() {
     );
 
     // Place 1 beef on soul_campfire (leaves 1x beef in hand).
-    kit.c
-        .send(out::use_item_on(0, soul_camp, 1, [0.5, 0.4375, 0.5], false, 10));
+    kit.c.send(out::use_item_on(
+        0,
+        soul_camp,
+        1,
+        [0.5, 0.4375, 0.5],
+        false,
+        10,
+    ));
     kit.s.tick(1).await;
     assert_eq!(kit.c.st().inventory[36].count, 1);
 
@@ -851,7 +903,8 @@ async fn unlit_campfire_accepts_food_without_cooking_it() {
         .send(out::use_item_on(0, camp, 1, [0.5, 0.4375, 0.5], false, 8));
     kit.s
         .until(&kit.c, 10, "shovel extinguishes the campfire", |st| {
-            st.block(camp).is_some_and(|state| vanilla::describe_state(state).contains("lit=false"))
+            st.block(camp)
+                .is_some_and(|state| vanilla::describe_state(state).contains("lit=false"))
         })
         .await;
 
@@ -860,10 +913,15 @@ async fn unlit_campfire_accepts_food_without_cooking_it() {
     kit.c
         .send(out::use_item_on(0, camp, 1, [0.5, 0.4375, 0.5], false, 9));
     kit.s
-        .until(&kit.c, 10, "the unlit campfire consumes one raw beef", |st| {
-            let hand = &st.inventory[37];
-            hand.name() == "beef" && hand.count == 1
-        })
+        .until(
+            &kit.c,
+            10,
+            "the unlit campfire consumes one raw beef",
+            |st| {
+                let hand = &st.inventory[37];
+                hand.name() == "beef" && hand.count == 1
+            },
+        )
         .await;
 
     kit.s.tick(600).await;

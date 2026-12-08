@@ -40,9 +40,23 @@ use crate::vanilla_likeness::harness::backend::Backend;
 ///   any resting y in [-0.08, 0]. The LpVec3 round trip is the only wire
 ///   error (`formulas::lp_vec3_roundtrip`).
 fn kb_motion(extra: f64, resistance: f64) -> [f64; 3] {
-    let first = knockback([0.0; 3], DEFAULT_KNOCKBACK, A_POS[0] - B_POS[0], A_POS[2] - B_POS[2], resistance, true);
+    let first = knockback(
+        [0.0; 3],
+        DEFAULT_KNOCKBACK,
+        A_POS[0] - B_POS[0],
+        A_POS[2] - B_POS[2],
+        resistance,
+        true,
+    );
     let r = yaw_rad(YAW_POS_X);
-    lp_vec3_roundtrip(knockback(first, extra, f64::from(mth_sin(r)), -f64::from(mth_cos(r)), resistance, true))
+    lp_vec3_roundtrip(knockback(
+        first,
+        extra,
+        f64::from(mth_sin(r)),
+        -f64::from(mth_cos(r)),
+        resistance,
+        true,
+    ))
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -67,7 +81,13 @@ enum Kb {
 /// DETECTS: Knockback scaled by charge, the sprint bonus missing or
 ///   replacing the enchantment, resistance ignored, off-hand or
 ///   level-blind knockback.
-async fn kb_row(b: &Backend, ar: &Arena, item: &'static str, ench: &'static [(&'static str, i32)], mode: Kb) {
+async fn kb_row(
+    b: &Backend,
+    ar: &Arena,
+    item: &'static str,
+    ench: &'static [(&'static str, i32)],
+    mode: Kb,
+) {
     let armor = [
         (HEAD, kit("netherite_helmet", &[])),
         (CHEST, kit("netherite_chestplate", &[])),
@@ -78,7 +98,10 @@ async fn kb_row(b: &Backend, ar: &Arena, item: &'static str, ench: &'static [(&'
     if matches!(mode, Kb::Netherite) {
         equip(b, d, DEF, &armor).await;
     }
-    let level = ench.iter().find(|(n, _)| *n == "knockback").map_or(0, |e| e.1);
+    let level = ench
+        .iter()
+        .find(|(n, _)| *n == "knockback")
+        .map_or(0, |e| e.1);
     let (main, extra_slots) = match mode {
         Kb::Offhand => (kit(item, &[]), vec![(OFFHAND, kit(item, ench))]),
         _ => (kit(item, ench), vec![]),
@@ -111,22 +134,50 @@ async fn kb_row(b: &Backend, ar: &Arena, item: &'static str, ench: &'static [(&'
     };
     let _ = ev;
     let got = motions(&d.events_since(m), id);
-    let eff_level = if matches!(mode, Kb::Offhand) { 0 } else { level };
-    let extra = f64::from(eff_level as f32 / 2.0) + if matches!(mode, Kb::Sprint) { 0.5 } else { 0.0 };
+    let eff_level = if matches!(mode, Kb::Offhand) {
+        0
+    } else {
+        level
+    };
+    let extra =
+        f64::from(eff_level as f32 / 2.0) + if matches!(mode, Kb::Sprint) { 0.5 } else { 0.0 };
     // KNOCKBACK_RESISTANCE: four `(double) 0.1F` modifiers (`ArmorMaterials.NETHERITE`).
-    let res = if matches!(mode, Kb::Netherite) { 0.0 + f64::from(0.1f32) + f64::from(0.1f32) + f64::from(0.1f32) + f64::from(0.1f32) } else { 0.0 };
+    let res = if matches!(mode, Kb::Netherite) {
+        0.0 + f64::from(0.1f32) + f64::from(0.1f32) + f64::from(0.1f32) + f64::from(0.1f32)
+    } else {
+        0.0
+    };
     let want = kb_motion(extra, res);
     let what = format!("{item} {ench:?} {mode:?}: extra knockback {extra}");
     if matches!(mode, Kb::Offhand) {
         assert_eq!(got.len(), 1, "{what}: one SetEntityMotion: {got:?}");
-        let plain = lp_vec3_roundtrip(knockback([0.0; 3], DEFAULT_KNOCKBACK, A_POS[0] - B_POS[0], A_POS[2] - B_POS[2], 0.0, true));
-        assert_eq!((got[0][0], got[0][2]), (plain[0], plain[2]), "{what}: only the default knockback horizontally");
+        let plain = lp_vec3_roundtrip(knockback(
+            [0.0; 3],
+            DEFAULT_KNOCKBACK,
+            A_POS[0] - B_POS[0],
+            A_POS[2] - B_POS[2],
+            0.0,
+            true,
+        ));
+        assert_eq!(
+            (got[0][0], got[0][2]),
+            (plain[0], plain[2]),
+            "{what}: only the default knockback horizontally"
+        );
     } else {
         assert_eq!(got, vec![want], "{what}: SetEntityMotion to the victim");
     }
-    let s = if matches!(mode, Kb::Weak) { strength_scale(0, strength_delay(attack_speed(-2.4))) } else { 1.0 };
+    let s = if matches!(mode, Kb::Weak) {
+        strength_scale(0, strength_delay(attack_speed(-2.4)))
+    } else {
+        1.0
+    };
     let raw = melee_ench(attr_of(item), 0.0, s, false);
-    let dealt = if matches!(mode, Kb::Netherite) { after_armor(raw, 20.0, 12.0) } else { raw };
+    let dealt = if matches!(mode, Kb::Netherite) {
+        after_armor(raw, 20.0, 12.0)
+    } else {
+        raw
+    };
     assert_health(d, 20.0 - dealt, &what);
     ar.a.assert_healthy();
     d.assert_healthy();
@@ -177,7 +228,9 @@ enum FireCase {
 async fn fire_player(b: &Backend, ar: &Arena, case: FireCase) {
     let d = ar.d();
     match case {
-        FireCase::FireResistance => super::pvp_layers::effect(b, d, DEF, "fire_resistance", 0).await,
+        FireCase::FireResistance => {
+            super::pvp_layers::effect(b, d, DEF, "fire_resistance", 0).await
+        }
         FireCase::InWater => {
             // Stone on the four sides keeps the source from spreading.
             for p in [[1, 64, 0], [3, 64, 0], [2, 64, -1], [2, 64, 1]] {
@@ -199,10 +252,23 @@ async fn fire_player(b: &Backend, ar: &Arena, case: FireCase) {
     let at90 = on_fire(d, id);
     let ev = d.events_since(m);
     let what = format!("Fire Aspect I vs player, {case:?}");
-    assert_eq!(damage_of_type(d, &ev, id, "minecraft:on_fire"), 0, "{what}: no on_fire damage\n{}", quiet(&ev));
+    assert_eq!(
+        damage_of_type(d, &ev, id, "minecraft:on_fire"),
+        0,
+        "{what}: no on_fire damage\n{}",
+        quiet(&ev)
+    );
     match case {
-        FireCase::FireResistance => assert_eq!((at40, at90), (true, false), "{what}: burning flag at +40 and +90"),
-        FireCase::InWater => assert_eq!((at5, at40, at90), (false, false, false), "{what}: flag at +5, +40, +90"),
+        FireCase::FireResistance => assert_eq!(
+            (at40, at90),
+            (true, false),
+            "{what}: burning flag at +40 and +90"
+        ),
+        FireCase::InWater => assert_eq!(
+            (at5, at40, at90),
+            (false, false, false),
+            "{what}: flag at +5, +40, +90"
+        ),
     }
     assert_health(d, 16.0, &what);
     d.assert_healthy();
@@ -243,13 +309,30 @@ async fn fire_mob(b: &Backend, ar: &Arena, mob: Mob, level: i32) {
     let hits = (4 * level - 1) as f32;
     let want = mob.health - after_armor(4.0, mob.armor, 0.0) - hits;
     let what = format!("Fire Aspect {level} vs {}", mob.kind);
-    assert!(at40, "{what}: on fire 40 ticks after the hit\n{}", quiet(&ev));
+    assert!(
+        at40,
+        "{what}: on fire 40 ticks after the hit\n{}",
+        quiet(&ev)
+    );
     if want > 0.0 {
-        assert_eq!(damage_of_type(&ar.a, &ev, id, "minecraft:on_fire"), hits as usize, "{what}: on_fire hits\n{}", quiet(&ev));
-        assert_eq!(tracked_health(&ar.a, id), Some(want), "{what}: health after the burn");
+        assert_eq!(
+            damage_of_type(&ar.a, &ev, id, "minecraft:on_fire"),
+            hits as usize,
+            "{what}: on_fire hits\n{}",
+            quiet(&ev)
+        );
+        assert_eq!(
+            tracked_health(&ar.a, id),
+            Some(want),
+            "{what}: health after the burn"
+        );
         assert!(!on_fire(&ar.a, id), "{what}: flag clear at +{end}");
     } else {
-        assert!(entity_events(&ev, id).contains(&3), "{what}: burns to death (needs {hits} fire hits)\n{}", quiet(&ev));
+        assert!(
+            entity_events(&ev, id).contains(&3),
+            "{what}: burns to death (needs {hits} fire hits)\n{}",
+            quiet(&ev)
+        );
     }
     ar.a.assert_healthy();
 }

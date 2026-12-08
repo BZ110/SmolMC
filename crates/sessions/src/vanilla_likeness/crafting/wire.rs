@@ -32,11 +32,8 @@ struct TempSaveDir(PathBuf);
 impl TempSaveDir {
     fn new(tag: &str) -> Self {
         let n = WIRE_SAVE_SEQ.fetch_add(1, Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "smolmc_vl_wire_{tag}_{}_{}",
-            std::process::id(),
-            n
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("smolmc_vl_wire_{tag}_{}_{}", std::process::id(), n));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("create temp save dir");
         Self(dir)
@@ -87,7 +84,11 @@ fn decode_slot_display_item(r: &mut Rd<'_>) -> R<Option<String>> {
                     .copied()
                     .unwrap_or("?");
                 match name {
-                    "max_stack_size" | "max_damage" | "damage" | "repair_cost" | "map_id"
+                    "max_stack_size"
+                    | "max_damage"
+                    | "damage"
+                    | "repair_cost"
+                    | "map_id"
                     | "ominous_bottle_amplifier" => {
                         r.varint()?;
                     }
@@ -293,17 +294,35 @@ async fn container_click_state_id_mismatch_forces_full_resync() {
                 fmt_events(&ev)
             )
         });
-    assert_ne!(content.0, stale_state, "authoritative stateId must differ from stale");
-    assert!(content.1[w.inv(9) as usize].is_empty(), "slot 9 must be picked up");
-    assert_stack("carried after stale click", &content.2, "oak_planks", 4, "resync carried");
+    assert_ne!(
+        content.0, stale_state,
+        "authoritative stateId must differ from stale"
+    );
+    assert!(
+        content.1[w.inv(9) as usize].is_empty(),
+        "slot 9 must be picked up"
+    );
+    assert_stack(
+        "carried after stale click",
+        &content.2,
+        "oak_planks",
+        4,
+        "resync carried",
+    );
 
     // Second check: slot -1 with stale stateId forces full resync without altering state.
     let (items, carried) = kit
         .resync(&w)
         .await
         .expect("slot -1 with stale stateId must emit ContainerContent");
-    assert_eq!(items, content.1, "slot -1 must leave all menu slots unchanged");
-    assert_eq!(carried, content.2, "slot -1 must leave the carried stack unchanged");
+    assert_eq!(
+        items, content.1,
+        "slot -1 must leave all menu slots unchanged"
+    );
+    assert_eq!(
+        carried, content.2,
+        "slot -1 must leave the carried stack unchanged"
+    );
     kit.c.assert_healthy();
 }
 
@@ -335,8 +354,15 @@ async fn container_click_rejects_out_of_range_slot_and_malformed_button() {
         (w.inv(9), 9, out::SWAP),
         (w.inv(9), 5, out::QUICK_MOVE),
     ] {
-        kit.c
-            .send(out::container_click(w.id, state, slot, button, input, &[], None));
+        kit.c.send(out::container_click(
+            w.id,
+            state,
+            slot,
+            button,
+            input,
+            &[],
+            None,
+        ));
     }
     kit.s.tick(2).await;
 
@@ -345,8 +371,20 @@ async fn container_click_rejects_out_of_range_slot_and_malformed_button() {
         .await
         .expect("resync after invalid container clicks");
     assert!(cursor.is_empty(), "cursor must remain empty");
-    assert_stack("slot 9 intact", &items[w.inv(9) as usize], "diamond", 5, "diamond");
-    assert_stack("hotbar 0 intact", &items[w.inv(36) as usize], "stick", 3, "stick");
+    assert_stack(
+        "slot 9 intact",
+        &items[w.inv(9) as usize],
+        "diamond",
+        5,
+        "diamond",
+    );
+    assert_stack(
+        "hotbar 0 intact",
+        &items[w.inv(36) as usize],
+        "stick",
+        3,
+        "stick",
+    );
     kit.c.assert_healthy();
 }
 
@@ -429,7 +467,12 @@ async fn place_recipe_wire_packet_checks_unlock_and_window_id() {
 
     let m_give = kit.c.mark();
     kit.s
-        .command_feedback(&kit.c, "recipe give WirePlacer minecraft:stick", "commands.recipe.give.success.single[", 5)
+        .command_feedback(
+            &kit.c,
+            "recipe give WirePlacer minecraft:stick",
+            "commands.recipe.give.success.single[",
+            5,
+        )
         .await;
     kit.s.tick(2).await;
     let stick_id = decode_book_add_entries(&kit.c.events_since(m_give))
@@ -440,7 +483,12 @@ async fn place_recipe_wire_packet_checks_unlock_and_window_id() {
 
     // Revoke stick to verify locked recipe rejection on wire.
     kit.s
-        .command_feedback(&kit.c, "recipe take WirePlacer minecraft:stick", "commands.recipe.take.success.single[", 5)
+        .command_feedback(
+            &kit.c,
+            "recipe take WirePlacer minecraft:stick",
+            "commands.recipe.take.success.single[",
+            5,
+        )
         .await;
     kit.s.tick(2).await;
 
@@ -455,7 +503,12 @@ async fn place_recipe_wire_packet_checks_unlock_and_window_id() {
 
     // Re-award stick, then test mismatched containerId (0 instead of tbl.id).
     kit.s
-        .command_feedback(&kit.c, "recipe give WirePlacer minecraft:stick", "commands.recipe.give.success.single[", 5)
+        .command_feedback(
+            &kit.c,
+            "recipe give WirePlacer minecraft:stick",
+            "commands.recipe.give.success.single[",
+            5,
+        )
         .await;
     kit.s.tick(2).await;
     kit.c.send(out::place_recipe(0, stick_id, false));
@@ -468,7 +521,13 @@ async fn place_recipe_wire_packet_checks_unlock_and_window_id() {
     // Matching containerId places 2 planks -> 4 sticks.
     kit.c.send(out::place_recipe(tbl.id, stick_id, false));
     kit.s.tick(2).await;
-    assert_stack("stick result", &kit.slot(&tbl, 0), "stick", 4, "valid place_recipe");
+    assert_stack(
+        "stick result",
+        &kit.slot(&tbl, 0),
+        "stick",
+        4,
+        "valid place_recipe",
+    );
 
     // Take sticks, leaving 0 planks -> PLACE_RECIPE emits ClientboundPlaceGhostRecipePacket (0x40).
     kit.click(&tbl, 0, 0, out::PICKUP, false).await;
@@ -512,10 +571,20 @@ async fn recipe_book_seen_recipe_clears_highlight_across_save_and_rejoin() {
 
         let m_give = kit.c.mark();
         kit.s
-            .command_feedback(&kit.c, "recipe give SeenUser minecraft:stick", "commands.recipe.give.success.single[", 5)
+            .command_feedback(
+                &kit.c,
+                "recipe give SeenUser minecraft:stick",
+                "commands.recipe.give.success.single[",
+                5,
+            )
             .await;
         kit.s
-            .command_feedback(&kit.c, "recipe give SeenUser minecraft:torch", "commands.recipe.give.success.single[", 5)
+            .command_feedback(
+                &kit.c,
+                "recipe give SeenUser minecraft:torch",
+                "commands.recipe.give.success.single[",
+                5,
+            )
             .await;
         kit.s.tick(2).await;
 
@@ -599,16 +668,31 @@ async fn rename_item_leaves_crafting_menu_stacks_and_components_unchanged() {
     kit.give(&[(9, "oak_log", 1)]).await;
     let table = kit.open_table().await;
     kit.move_stack(&table, table.inv(9), table.cell(0)).await;
-    let before = kit.resync(&table).await.expect("crafting menu before rename");
-    assert_stack("crafting result", &before.0[0], "oak_planks", 4, "rename setup");
+    let before = kit
+        .resync(&table)
+        .await
+        .expect("crafting menu before rename");
+    assert_stack(
+        "crafting result",
+        &before.0[0],
+        "oak_planks",
+        4,
+        "rename setup",
+    );
 
     let mark = kit.c.mark();
     kit.c.send(pkt_rename_item("BogusName"));
     kit.s.settle().await;
     kit.s.tick(2).await;
     let after = kit.resync(&table).await.unwrap_or_else(|| {
-        panic!("crafting menu must still resync after rename:\n{}", fmt_events(&kit.c.events_since(mark)))
+        panic!(
+            "crafting menu must still resync after rename:\n{}",
+            fmt_events(&kit.c.events_since(mark))
+        )
     });
-    assert_eq!(after, before, "rename must leave every stack and component unchanged");
+    assert_eq!(
+        after, before,
+        "rename must leave every stack and component unchanged"
+    );
     kit.c.assert_healthy();
 }

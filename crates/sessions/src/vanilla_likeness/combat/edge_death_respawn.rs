@@ -57,11 +57,18 @@ async fn kill_d(b: &Backend, a: &Client, d: &Client) {
 
 fn login_info(c: &Client) -> SpawnInfo {
     let st = c.st();
-    let e = st.events.iter().find(|e| e.id == vanilla::play_cb::LOGIN).expect("Login packet");
+    let e = st
+        .events
+        .iter()
+        .find(|e| e.id == vanilla::play_cb::LOGIN)
+        .expect("Login packet");
     login_spawn_info(&e.raw)
 }
 fn respawns(ev: &[Event]) -> Vec<(SpawnInfo, i8)> {
-    ev.iter().filter(|e| e.id == vanilla::play_cb::RESPAWN).map(|e| respawn_packet(&e.raw)).collect()
+    ev.iter()
+        .filter(|e| e.id == vanilla::play_cb::RESPAWN)
+        .map(|e| respawn_packet(&e.raw))
+        .collect()
 }
 
 /// VANILLA: Respawn's `CommonPlayerSpawnInfo` is built from the same level
@@ -79,7 +86,12 @@ async fn spawn_info_matches_login(b: &Backend) {
     kill_d(b, &a, &d).await;
     let login = login_info(&d);
     let ev = respawn(b, &d).await;
-    let want = SpawnInfo { previous: None, death: Some((login.dimension.clone(), [2, 64, 0])), portal_cooldown: 0, ..login.clone() };
+    let want = SpawnInfo {
+        previous: None,
+        death: Some((login.dimension.clone(), [2, 64, 0])),
+        portal_cooldown: 0,
+        ..login.clone()
+    };
     assert_eq!(respawns(&ev), vec![(want, 0)], "Respawn vs Login {login:?}");
     d.assert_healthy();
 }
@@ -96,11 +108,25 @@ async fn respawn_packet_order(b: &Backend) {
     kill_d(b, &a, &d).await;
     let ev = respawn(b, &d).await;
     use vanilla::play_cb as cb;
-    let wanted = [cb::RESPAWN, cb::PLAYER_POSITION, cb::SET_DEFAULT_SPAWN_POSITION, cb::CHANGE_DIFFICULTY, cb::SET_EXPERIENCE];
-    let mut firsts: Vec<(usize, i32)> = wanted.iter().filter_map(|id| ev.iter().position(|e| e.id == *id).map(|i| (i, *id))).collect();
+    let wanted = [
+        cb::RESPAWN,
+        cb::PLAYER_POSITION,
+        cb::SET_DEFAULT_SPAWN_POSITION,
+        cb::CHANGE_DIFFICULTY,
+        cb::SET_EXPERIENCE,
+    ];
+    let mut firsts: Vec<(usize, i32)> = wanted
+        .iter()
+        .filter_map(|id| ev.iter().position(|e| e.id == *id).map(|i| (i, *id)))
+        .collect();
     firsts.sort();
     let order: Vec<i32> = firsts.into_iter().map(|(_, id)| id).collect();
-    assert_eq!(order, wanted.to_vec(), "first-occurrence order of respawn packets:\n{}", quiet(&ev));
+    assert_eq!(
+        order,
+        wanted.to_vec(),
+        "first-occurrence order of respawn packets:\n{}",
+        quiet(&ev)
+    );
     d.assert_healthy();
 }
 
@@ -114,10 +140,19 @@ async fn respawn_experience_zero(b: &Backend) {
     kill_d(b, &a, &d).await;
     let ev = respawn(b, &d).await;
     let xp = ev.iter().find_map(|e| match e.pkt {
-        Cb::Experience { progress, level, total } => Some((progress, level, total)),
+        Cb::Experience {
+            progress,
+            level,
+            total,
+        } => Some((progress, level, total)),
         _ => None,
     });
-    assert_eq!(xp, Some((0.0, 0, 0)), "SetExperience after respawn:\n{}", quiet(&ev));
+    assert_eq!(
+        xp,
+        Some((0.0, 0, 0)),
+        "SetExperience after respawn:\n{}",
+        quiet(&ev)
+    );
     d.assert_healthy();
 }
 
@@ -138,27 +173,50 @@ async fn respawn_position(b: &Backend, radius: i32) {
         // stock rule to 0, and `GameRuleCommand.setRule` rejects an
         // unchanged value (`commands.gamerule.not_set`): query it instead.
         Backend::Stock(s) if radius == 0 => {
-            let q = s.run("gamerule respawn_radius", "is currently set to").await;
-            assert!(q.trim_end().ends_with(" 0"), "PRECONDITION stock respawn_radius 0: {q}");
+            let q = s
+                .run("gamerule respawn_radius", "is currently set to")
+                .await;
+            assert!(
+                q.trim_end().ends_with(" 0"),
+                "PRECONDITION stock respawn_radius 0: {q}"
+            );
         }
         Backend::SmolMc(_) if radius == 10 => {}
         _ => gamerule(b, &a, "respawn_radius", &radius.to_string()).await,
     }
     kill_d(b, &a, &d).await;
     let ev = respawn(b, &d).await;
-    let (_, spawn, syaw, spitch) = last_default_spawn(&ev).unwrap_or_else(|| panic!("SetDefaultSpawnPosition after respawn:\n{}", quiet(&ev)));
+    let (_, spawn, syaw, spitch) = last_default_spawn(&ev)
+        .unwrap_or_else(|| panic!("SetDefaultSpawnPosition after respawn:\n{}", quiet(&ev)));
     let tp = ev.iter().find_map(|e| match e.pkt {
-        Cb::PlayerPosition { pos, yaw, pitch, relatives, .. } => Some((pos, yaw, pitch, relatives)),
+        Cb::PlayerPosition {
+            pos,
+            yaw,
+            pitch,
+            relatives,
+            ..
+        } => Some((pos, yaw, pitch, relatives)),
         _ => None,
     });
-    let (pos, yaw, pitch, relatives) = tp.unwrap_or_else(|| panic!("PlayerPosition after respawn:\n{}", quiet(&ev)));
+    let (pos, yaw, pitch, relatives) =
+        tp.unwrap_or_else(|| panic!("PlayerPosition after respawn:\n{}", quiet(&ev)));
     assert_eq!(relatives, 0, "absolute respawn teleport");
-    assert_eq!((yaw, pitch), (syaw, spitch), "respawn rotation = respawn data rotation");
+    assert_eq!(
+        (yaw, pitch),
+        (syaw, spitch),
+        "respawn rotation = respawn data rotation"
+    );
     assert_eq!(pos[1], 64.0, "flat surface");
     let (bx, bz) = (pos[0] - 0.5, pos[2] - 0.5);
-    assert!(bx.fract() == 0.0 && bz.fract() == 0.0, "bottom-centre position {pos:?}");
+    assert!(
+        bx.fract() == 0.0 && bz.fract() == 0.0,
+        "bottom-centre position {pos:?}"
+    );
     let (dx, dz) = (bx as i32 - spawn[0], bz as i32 - spawn[2]);
-    assert!(dx.abs() <= radius && dz.abs() <= radius, "respawn {pos:?} vs spawn {spawn:?}: offset ({dx}, {dz}) beyond radius {radius}");
+    assert!(
+        dx.abs() <= radius && dz.abs() <= radius,
+        "respawn {pos:?} vs spawn {spawn:?}: offset ({dx}, {dz}) beyond radius {radius}"
+    );
     d.assert_healthy();
 }
 async fn respawn_default_radius(b: &Backend) {
@@ -195,26 +253,63 @@ async fn early_respawn_replaces_corpse(b: &Backend) {
     d.send(out::player_loaded());
     b.quiet().await;
     let dev = d.events_since(dm);
-    assert!(dev.iter().any(|e| matches!(e.pkt, Cb::Health { health, .. } if health == 0.0)), "PRECONDITION lethal punch:\n{}", quiet(&dev));
-    let respawns_n = dev.iter().filter(|e| e.id == vanilla::play_cb::RESPAWN).count();
+    assert!(
+        dev.iter()
+            .any(|e| matches!(e.pkt, Cb::Health { health, .. } if health == 0.0)),
+        "PRECONDITION lethal punch:\n{}",
+        quiet(&dev)
+    );
+    let respawns_n = dev
+        .iter()
+        .filter(|e| e.id == vanilla::play_cb::RESPAWN)
+        .count();
     assert_eq!(respawns_n, 1, "PRECONDITION one Respawn");
-    let respawn_pos = dev.iter().skip_while(|e| e.id != vanilla::play_cb::RESPAWN).find_map(|e| match e.pkt {
-        Cb::PlayerPosition { pos, .. } => Some(pos),
-        _ => None,
-    });
+    let respawn_pos = dev
+        .iter()
+        .skip_while(|e| e.id != vanilla::play_cb::RESPAWN)
+        .find_map(|e| match e.pkt {
+            Cb::PlayerPosition { pos, .. } => Some(pos),
+            _ => None,
+        });
     let ev = a.events_since(am);
-    let died = ev.iter().position(|e| matches!(e.pkt, Cb::EntityEvent { id: i, event: 3 } if i == id));
-    let removed = ev.iter().position(|e| matches!(&e.pkt, Cb::RemoveEntities { ids } if ids.contains(&id)));
+    let died = ev
+        .iter()
+        .position(|e| matches!(e.pkt, Cb::EntityEvent { id: i, event: 3 } if i == id));
+    let removed = ev
+        .iter()
+        .position(|e| matches!(&e.pkt, Cb::RemoveEntities { ids } if ids.contains(&id)));
     let player = vanilla::entity_type("player");
-    let added: Vec<(usize, [f64; 3])> = ev.iter().enumerate().filter_map(|(i, e)| match e.pkt {
-        Cb::AddEntity { id: eid, kind, pos, .. } if eid == id && kind == player => Some((i, pos)),
-        _ => None,
-    }).collect();
-    assert!(died.is_some() && removed > died, "death event then corpse removal for observers:\n{}", quiet(&ev));
-    assert_eq!(added.len(), 1, "one AddEntity with the old id:\n{}", quiet(&ev));
+    let added: Vec<(usize, [f64; 3])> = ev
+        .iter()
+        .enumerate()
+        .filter_map(|(i, e)| match e.pkt {
+            Cb::AddEntity {
+                id: eid, kind, pos, ..
+            } if eid == id && kind == player => Some((i, pos)),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        died.is_some() && removed > died,
+        "death event then corpse removal for observers:\n{}",
+        quiet(&ev)
+    );
+    assert_eq!(
+        added.len(),
+        1,
+        "one AddEntity with the old id:\n{}",
+        quiet(&ev)
+    );
     assert!(Some(added[0].0) > removed, "AddEntity after RemoveEntities");
-    assert_eq!(Some(added[0].1), respawn_pos, "observer sees the respawn position");
-    assert!(!entity_events(&ev, id).contains(&60), "no poof event on an early respawn");
+    assert_eq!(
+        Some(added[0].1),
+        respawn_pos,
+        "observer sees the respawn position"
+    );
+    assert!(
+        !entity_events(&ev, id).contains(&60),
+        "no poof event on an early respawn"
+    );
     a.assert_healthy();
     d.assert_healthy();
 }
@@ -230,7 +325,11 @@ async fn double_respawn_request(b: &Backend) {
     d.send_all(vec![out::client_command(0), out::client_command(0)]);
     b.quiet().await;
     b.tick_bulk(3).await;
-    let n = d.events_since(m).iter().filter(|e| e.id == vanilla::play_cb::RESPAWN).count();
+    let n = d
+        .events_since(m)
+        .iter()
+        .filter(|e| e.id == vanilla::play_cb::RESPAWN)
+        .count();
     assert_eq!(n, 1, "Respawn packets:\n{}", quiet(&d.events_since(m)));
     d.assert_healthy();
 }
@@ -248,7 +347,10 @@ async fn effects_cleared_on_respawn(b: &Backend) {
     b.tick_bulk(5).await;
     let ev = [ev, d.events_since(d.mark())].concat();
     let id = d.entity();
-    let upd: Vec<_> = ev.iter().filter(|e| matches!(e.pkt, Cb::UpdateMobEffect { id: t, .. } if t == id)).collect();
+    let upd: Vec<_> = ev
+        .iter()
+        .filter(|e| matches!(e.pkt, Cb::UpdateMobEffect { id: t, .. } if t == id))
+        .collect();
     assert!(upd.is_empty(), "effects re-sent after respawn: {upd:?}");
     d.assert_healthy();
 }
@@ -263,7 +365,13 @@ async fn no_respawn_without_request(b: &Backend) {
     let m = d.mark();
     kill_d(b, &a, &d).await;
     b.tick_bulk(100).await;
-    assert_eq!(d.events_since(m).iter().filter(|e| e.id == vanilla::play_cb::RESPAWN).count(), 0);
+    assert_eq!(
+        d.events_since(m)
+            .iter()
+            .filter(|e| e.id == vanilla::play_cb::RESPAWN)
+            .count(),
+        0
+    );
     assert_health(&d, 0.0, "still dead");
     d.assert_healthy();
 }
@@ -284,14 +392,20 @@ async fn adventure_kept(b: &Backend) {
     }
     kill_d(b, &a, &d).await;
     let ev = respawn(b, &d).await;
-    let got: Vec<(i32, Option<i32>)> = respawns(&ev).into_iter().map(|(i, _)| (i.game_type, i.previous)).collect();
+    let got: Vec<(i32, Option<i32>)> = respawns(&ev)
+        .into_iter()
+        .map(|(i, _)| (i.game_type, i.previous))
+        .collect();
     assert_eq!(got, vec![(2, Some(0))]);
     d.assert_healthy();
 }
 
 /// `ClientboundAwardStatsPacket` after REQUEST_STATS, as (type, stat) → value.
 fn stats_in(ev: &[Event]) -> BTreeMap<(i32, i32), i32> {
-    let p = ev.iter().find(|e| e.id == vanilla::play_cb::AWARD_STATS).expect("AwardStats reply");
+    let p = ev
+        .iter()
+        .find(|e| e.id == vanilla::play_cb::AWARD_STATS)
+        .expect("AwardStats reply");
     let mut r = Rd::new(&p.raw);
     let n = r.varint().unwrap();
     let mut m = BTreeMap::new();
@@ -326,10 +440,23 @@ async fn death_statistics(b: &Backend) {
     send_exact(b, &d, vec![out::client_command(1)]).await;
     settle_exact(b).await;
     end_exact(b).await;
-    b.until(&d, 5, "AwardStats", |st| st.events[m..].iter().any(|e| e.id == vanilla::play_cb::AWARD_STATS)).await;
+    b.until(&d, 5, "AwardStats", |st| {
+        st.events[m..]
+            .iter()
+            .any(|e| e.id == vanilla::play_cb::AWARD_STATS)
+    })
+    .await;
     let s = stats_in(&d.events_since(m));
-    let got = (s.get(&DEATHS).copied(), s.get(&TIME_SINCE_DEATH).copied(), s.get(&TIME_SINCE_REST).copied());
-    assert_eq!(got, (Some(1), Some(7), Some(17)), "(deaths, time_since_death, time_since_rest); all stats {s:?}");
+    let got = (
+        s.get(&DEATHS).copied(),
+        s.get(&TIME_SINCE_DEATH).copied(),
+        s.get(&TIME_SINCE_REST).copied(),
+    );
+    assert_eq!(
+        got,
+        (Some(1), Some(7), Some(17)),
+        "(deaths, time_since_death, time_since_rest); all stats {s:?}"
+    );
     d.assert_healthy();
 }
 

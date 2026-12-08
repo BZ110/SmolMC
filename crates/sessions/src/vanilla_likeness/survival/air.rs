@@ -55,7 +55,11 @@ async fn air_decreases_one_per_tick_underwater() {
     submerge(&s, &a).await;
     s.tick(35).await;
     let ev = a.events_since(m);
-    let v: Vec<i32> = air_values(&ev, a.entity()).into_iter().map(|x| x.1).take(30).collect();
+    let v: Vec<i32> = air_values(&ev, a.entity())
+        .into_iter()
+        .map(|x| x.1)
+        .take(30)
+        .collect();
     assert_eq!(v, (270..=299).rev().collect::<Vec<_>>(), "{}", ctx(&ev));
 }
 /// VANILLA: air goes 300 → 0 in 300 ticks and to -20 after 20 more; the
@@ -71,7 +75,12 @@ async fn first_drowning_damage_after_320_ticks() {
     s.tick(330).await;
     let ev = a.events_since(m);
     let d = damage_events(&a, &ev, a.entity());
-    assert_eq!(d.first().cloned(), Some((n + 320, "minecraft:drown".to_string())), "{}", ctx(&ev));
+    assert_eq!(
+        d.first().cloned(),
+        Some((n + 320, "minecraft:drown".to_string())),
+        "{}",
+        ctx(&ev)
+    );
 }
 /// VANILLA: after a drowning hit air is set to 0, so the next hit comes 20
 ///   ticks later (air 0 → -20).
@@ -85,7 +94,11 @@ async fn drowning_repeats_every_20_ticks() {
     let n = submerge(&s, &a).await;
     s.tick(365).await;
     let ev = a.events_since(m);
-    let d: Vec<u64> = damage_events(&a, &ev, a.entity()).into_iter().filter(|x| x.1 == "minecraft:drown").map(|x| x.0).collect();
+    let d: Vec<u64> = damage_events(&a, &ev, a.entity())
+        .into_iter()
+        .filter(|x| x.1 == "minecraft:drown")
+        .map(|x| x.0)
+        .collect();
     assert_eq!(d, vec![n + 320, n + 340, n + 360], "{}", ctx(&ev));
 }
 /// VANILLA: drowning damage is 2.0 (`hurtServer(drown, 2.0F)`); drown is
@@ -102,8 +115,17 @@ async fn drowning_damage_is_two() {
     let n = submerge(&s, &a).await;
     s.tick(345).await;
     let ev = a.events_since(m);
-    let h: Vec<f32> = healths(&ev).into_iter().filter(|x| x.0 > n).map(|x| x.1).collect();
-    assert_eq!(h.get(..2), Some(&[18.0f32, 16.0][..]), "health values {h:?}; context:\n{}", ctx(&ev));
+    let h: Vec<f32> = healths(&ev)
+        .into_iter()
+        .filter(|x| x.0 > n)
+        .map(|x| x.1)
+        .collect();
+    assert_eq!(
+        h.get(..2),
+        Some(&[18.0f32, 16.0][..]),
+        "health values {h:?}; context:\n{}",
+        ctx(&ev)
+    );
 }
 /// VANILLA: the drowning tick sets air to 0 before the data is synced, so
 ///   the client sees ..., -18, -19, 0, -1, ... (never -20).
@@ -117,8 +139,14 @@ async fn air_resets_to_zero_on_drowning() {
     submerge(&s, &a).await;
     s.tick(330).await;
     let ev = a.events_since(m);
-    let v: Vec<i32> = air_values(&ev, a.entity()).into_iter().map(|x| x.1).collect();
-    let i = v.iter().position(|&x| x == -19).unwrap_or_else(|| panic!("air never reached -19: {v:?}"));
+    let v: Vec<i32> = air_values(&ev, a.entity())
+        .into_iter()
+        .map(|x| x.1)
+        .collect();
+    let i = v
+        .iter()
+        .position(|&x| x == -19)
+        .unwrap_or_else(|| panic!("air never reached -19: {v:?}"));
     assert_eq!(v.get(i..i + 3), Some(&[-19, 0, -1][..]), "air values {v:?}");
     assert!(!v.contains(&-20), "-20 must never be synced: {v:?}");
 }
@@ -134,7 +162,13 @@ async fn drowning_sends_entity_event_67() {
     s.tick(325).await;
     let ev = a.events_since(m);
     let me = a.entity();
-    let e67: Vec<u64> = ev.iter().filter_map(|e| match e.pkt { Cb::EntityEvent { id, event: 67 } if id == me => Some(e.tick), _ => None }).collect();
+    let e67: Vec<u64> = ev
+        .iter()
+        .filter_map(|e| match e.pkt {
+            Cb::EntityEvent { id, event: 67 } if id == me => Some(e.tick),
+            _ => None,
+        })
+        .collect();
     assert_eq!(e67, vec![n + 320], "{}", ctx(&ev));
 }
 /// VANILLA: out of water air regenerates by 4 per tick up to 300
@@ -150,13 +184,19 @@ async fn air_regenerates_four_per_tick() {
     s.tick(50).await;
     let me = a.entity();
     let all = a.st().events.clone();
-    let before = air_values(&all, me).last().map(|x| x.1).expect("air values while submerged");
+    let before = air_values(&all, me)
+        .last()
+        .map(|x| x.1)
+        .expect("air values while submerged");
     let m = a.mark();
     step(&s, &a, [0.5, 64.0, 0.5], false).await;
     step(&s, &a, [2.5, 64.0, 0.5], true).await;
     s.tick(40).await;
     let ev = a.events_since(m);
-    let v: Vec<i32> = air_values(&ev, a.entity()).into_iter().map(|x| x.1).collect();
+    let v: Vec<i32> = air_values(&ev, a.entity())
+        .into_iter()
+        .map(|x| x.1)
+        .collect();
     // Vanilla `ServerEntity.sendDirtyEntityData` syncs inside `level.tick()` BEFORE
     // `tickConnection()` -> `ServerPlayer.doTick()`, so `before` was tick n+50's air
     // while doTick left `before - 1` at the end of tick n+51; refilling by +4 starts
@@ -168,7 +208,11 @@ async fn air_regenerates_four_per_tick() {
         want.push(x);
     }
     let start = v.iter().position(|&y| y > before).unwrap_or(v.len());
-    assert_eq!(v[start..].to_vec(), want, "air after leaving water (last underwater {before}): {v:?}");
+    assert_eq!(
+        v[start..].to_vec(),
+        want,
+        "air after leaving water (last underwater {before}): {v:?}"
+    );
 }
 /// VANILLA: MobEffectUtil.hasWaterBreathing (WATER_BREATHING or
 ///   CONDUIT_POWER) → canDrownInWater false → air is not decreased.
@@ -183,7 +227,10 @@ async fn water_breathing_keeps_full_air() {
     submerge(&s, &a).await;
     s.tick(60).await;
     let ev = a.events_since(m);
-    let low: Vec<_> = air_values(&ev, a.entity()).into_iter().filter(|x| x.1 < 300).collect();
+    let low: Vec<_> = air_values(&ev, a.entity())
+        .into_iter()
+        .filter(|x| x.1 < 300)
+        .collect();
     assert!(low.is_empty(), "{low:?}");
 }
 /// VANILLA: air only decreases when the EYES are in water
@@ -194,12 +241,16 @@ async fn water_breathing_keeps_full_air() {
 #[tokio::test(start_paused = true)]
 async fn shallow_water_does_not_consume_air() {
     let (s, a) = setup().await;
-    s.fixture_block([3, 64, 0], "water", &[("level", "0")]).await;
+    s.fixture_block([3, 64, 0], "water", &[("level", "0")])
+        .await;
     s.tick(2).await;
     let m = a.mark();
     step(&s, &a, [3.5, 64.0, 0.5], true).await;
     s.tick(60).await;
     let ev = a.events_since(m);
-    let low: Vec<_> = air_values(&ev, a.entity()).into_iter().filter(|x| x.1 < 300).collect();
+    let low: Vec<_> = air_values(&ev, a.entity())
+        .into_iter()
+        .filter(|x| x.1 < 300)
+        .collect();
     assert!(low.is_empty(), "{low:?}");
 }

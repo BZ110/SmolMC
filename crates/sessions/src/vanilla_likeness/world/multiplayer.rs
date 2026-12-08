@@ -176,7 +176,9 @@ async fn player_breaking_block_broadcasts_level_event_2001_and_destruction_stage
     let target = [spawn[0].floor() as i32 + 2, 64, spawn[2].floor() as i32];
     let stone = crate::vanilla_likeness::vanilla::default_state("stone");
     server.fixture_block(target, "stone", &[]).await;
-    server.fixture_inventory(&breaker, &[(36, "iron_pickaxe", 1)]).await;
+    server
+        .fixture_inventory(&breaker, &[(36, "iron_pickaxe", 1)])
+        .await;
 
     let mark = watcher.mark();
     breaker.send(out::player_action(out::START_DESTROY_BLOCK, target, 1, 1));
@@ -229,9 +231,13 @@ async fn player_equipment_change_broadcasts_set_equipment_to_observer() {
     let actor = server.join("Actor").await;
     let actor_id = actor.entity();
     server
-        .until(&watcher, 10, "actor paired", |state| state.entities.contains_key(&actor_id))
+        .until(&watcher, 10, "actor paired", |state| {
+            state.entities.contains_key(&actor_id)
+        })
         .await;
-    server.fixture_inventory(&actor, &[(37, "diamond_sword", 1)]).await;
+    server
+        .fixture_inventory(&actor, &[(37, "diamond_sword", 1)])
+        .await;
 
     let mark = watcher.mark();
     actor.send(out::set_carried_item(1));
@@ -326,11 +332,17 @@ async fn combat_knockback_into_lava_combines_attack_and_environmental_damage() {
     let vpos = [0.5, 64.0, 0.5];
     victim.send(out::move_pos_rot(vpos, 180.0, 0.0, true));
     attacker.send(out::move_pos_rot([0.5, 64.0, -1.0], 0.0, 0.0, true));
-    server.fixture_block([0, 63, 2], "lava", &[("level", "0")]).await;
-    server.fixture_block([1, 63, 2], "lava", &[("level", "0")]).await;
+    server
+        .fixture_block([0, 63, 2], "lava", &[("level", "0")])
+        .await;
+    server
+        .fixture_block([1, 63, 2], "lava", &[("level", "0")])
+        .await;
     server.fixture_vitals(&victim, 20.0, 17, 0.0, 0.0).await;
     server
-        .until(&attacker, 10, "victim paired", |state| state.entities.contains_key(&victim_id))
+        .until(&attacker, 10, "victim paired", |state| {
+            state.entities.contains_key(&victim_id)
+        })
         .await;
 
     let mark = victim.mark();
@@ -339,7 +351,10 @@ async fn combat_knockback_into_lava_combines_attack_and_environmental_damage() {
     server.tick(2).await;
 
     let hp_after_hit = victim.st().health.map(|h| h.0).unwrap_or(20.0);
-    assert!(hp_after_hit < 20.0, "melee attack must deal damage; hp={hp_after_hit}");
+    assert!(
+        hp_after_hit < 20.0,
+        "melee attack must deal damage; hp={hp_after_hit}"
+    );
     let kb = victim
         .events_since(mark)
         .iter()
@@ -348,7 +363,10 @@ async fn combat_knockback_into_lava_combines_attack_and_environmental_damage() {
             _ => None,
         })
         .expect("victim must receive SetEntityMotion knockback packet");
-    assert!(kb[2] > 0.05, "expected +Z knockback toward lava, got {kb:?}");
+    assert!(
+        kb[2] > 0.05,
+        "expected +Z knockback toward lava, got {kb:?}"
+    );
 
     // Client simulates knockback displacement in <= 0.5-block steps into [0.5, 63.1, 2.5].
     for z in [1.0, 1.5, 2.0, 2.5] {

@@ -8,7 +8,14 @@
 use crate::vanilla_likeness::harness::packets::out;
 use crate::vanilla_likeness::harness::{Server, Spec};
 
-async fn check_food(item: &str, nutrition: i32, saturation: f32, can_always_eat: bool, ticks: u64, remainder: Option<&str>) {
+async fn check_food(
+    item: &str,
+    nutrition: i32,
+    saturation: f32,
+    can_always_eat: bool,
+    ticks: u64,
+    remainder: Option<&str>,
+) {
     let s = Server::start(Spec::survival()).await;
     let a = s.join("Eater").await;
     let start_food = if can_always_eat { 20 } else { 10 };
@@ -20,12 +27,26 @@ async fn check_food(item: &str, nutrition: i32, saturation: f32, can_always_eat:
     let (_, got_food, got_sat) = a.st().health.expect("missing SetHealth after eating");
     let want_food = (start_food + nutrition).min(20);
     let want_sat = (start_sat + saturation).min(want_food as f32);
-    assert_eq!(got_food, want_food, "{item}: food after eating {ticks}t (start={start_food}, +{nutrition})");
-    assert!((got_sat - want_sat).abs() < 1e-3, "{item}: saturation got {got_sat}, want {want_sat}");
+    assert_eq!(
+        got_food, want_food,
+        "{item}: food after eating {ticks}t (start={start_food}, +{nutrition})"
+    );
+    assert!(
+        (got_sat - want_sat).abs() < 1e-3,
+        "{item}: saturation got {got_sat}, want {want_sat}"
+    );
     let slot = a.st().inventory[36].clone();
     match remainder {
-        None => assert!(slot.is_empty(), "{item}: expected empty slot 36 after eating, got {}", slot.show()),
-        Some(rem) => assert!(!slot.is_empty() && slot.name() == rem, "{item}: expected use_remainder {rem}, got {}", slot.show()),
+        None => assert!(
+            slot.is_empty(),
+            "{item}: expected empty slot 36 after eating, got {}",
+            slot.show()
+        ),
+        Some(rem) => assert!(
+            !slot.is_empty() && slot.name() == rem,
+            "{item}: expected use_remainder {rem}, got {}",
+            slot.show()
+        ),
     }
     a.assert_healthy();
 }
@@ -34,262 +55,350 @@ async fn check_food(item: &str, nutrition: i32, saturation: f32, can_always_eat:
 /// EXPECT: holding use for 32 ticks restores exact food/saturation (at full hunger if `can_always_eat`) and leaves `empty`.
 /// DETECTS: missing food item `apple`, wrong nutrition/saturation, wrong consume duration, ignored `can_always_eat`, or missing `use_remainder`.
 #[tokio::test(start_paused = true)]
-async fn food_catalog_apple() { check_food("apple", 4, 2.4_f32, false, 32, None).await; }
+async fn food_catalog_apple() {
+    check_food("apple", 4, 2.4_f32, false, 32, None).await;
+}
 
 /// VANILLA: `Foods.java` + 26.3 datagen `components/item/baked_potato.json`: nutrition=5, saturation=6.0, consume_ticks=32, can_always_eat=false, use_remainder=None.
 /// EXPECT: holding use for 32 ticks restores exact food/saturation (at full hunger if `can_always_eat`) and leaves `empty`.
 /// DETECTS: missing food item `baked_potato`, wrong nutrition/saturation, wrong consume duration, ignored `can_always_eat`, or missing `use_remainder`.
 #[tokio::test(start_paused = true)]
-async fn food_catalog_baked_potato() { check_food("baked_potato", 5, 6.0_f32, false, 32, None).await; }
+async fn food_catalog_baked_potato() {
+    check_food("baked_potato", 5, 6.0_f32, false, 32, None).await;
+}
 
 /// VANILLA: `Foods.java` + 26.3 datagen `components/item/beef.json`: nutrition=3, saturation=1.8, consume_ticks=32, can_always_eat=false, use_remainder=None.
 /// EXPECT: holding use for 32 ticks restores exact food/saturation (at full hunger if `can_always_eat`) and leaves `empty`.
 /// DETECTS: missing food item `beef`, wrong nutrition/saturation, wrong consume duration, ignored `can_always_eat`, or missing `use_remainder`.
 #[tokio::test(start_paused = true)]
-async fn food_catalog_beef() { check_food("beef", 3, 1.8_f32, false, 32, None).await; }
+async fn food_catalog_beef() {
+    check_food("beef", 3, 1.8_f32, false, 32, None).await;
+}
 
 /// VANILLA: `Foods.java` + 26.3 datagen `components/item/beetroot.json`: nutrition=1, saturation=1.2, consume_ticks=32, can_always_eat=false, use_remainder=None.
 /// EXPECT: holding use for 32 ticks restores exact food/saturation (at full hunger if `can_always_eat`) and leaves `empty`.
 /// DETECTS: missing food item `beetroot`, wrong nutrition/saturation, wrong consume duration, ignored `can_always_eat`, or missing `use_remainder`.
 #[tokio::test(start_paused = true)]
-async fn food_catalog_beetroot() { check_food("beetroot", 1, 1.2_f32, false, 32, None).await; }
+async fn food_catalog_beetroot() {
+    check_food("beetroot", 1, 1.2_f32, false, 32, None).await;
+}
 
 /// VANILLA: `Foods.java` + 26.3 datagen `components/item/beetroot_soup.json`: nutrition=6, saturation=7.2, consume_ticks=32, can_always_eat=false, use_remainder=bowl.
 /// EXPECT: holding use for 32 ticks restores exact food/saturation (at full hunger if `can_always_eat`) and leaves `bowl`.
 /// DETECTS: missing food item `beetroot_soup`, wrong nutrition/saturation, wrong consume duration, ignored `can_always_eat`, or missing `use_remainder`.
 #[tokio::test(start_paused = true)]
-async fn food_catalog_beetroot_soup() { check_food("beetroot_soup", 6, 7.2_f32, false, 32, Some("bowl")).await; }
+async fn food_catalog_beetroot_soup() {
+    check_food("beetroot_soup", 6, 7.2_f32, false, 32, Some("bowl")).await;
+}
 
 /// VANILLA: `Foods.java` + 26.3 datagen `components/item/bread.json`: nutrition=5, saturation=6.0, consume_ticks=32, can_always_eat=false, use_remainder=None.
 /// EXPECT: holding use for 32 ticks restores exact food/saturation (at full hunger if `can_always_eat`) and leaves `empty`.
 /// DETECTS: missing food item `bread`, wrong nutrition/saturation, wrong consume duration, ignored `can_always_eat`, or missing `use_remainder`.
 #[tokio::test(start_paused = true)]
-async fn food_catalog_bread() { check_food("bread", 5, 6.0_f32, false, 32, None).await; }
+async fn food_catalog_bread() {
+    check_food("bread", 5, 6.0_f32, false, 32, None).await;
+}
 
 /// VANILLA: `Foods.java` + 26.3 datagen `components/item/carrot.json`: nutrition=3, saturation=3.6, consume_ticks=32, can_always_eat=false, use_remainder=None.
 /// EXPECT: holding use for 32 ticks restores exact food/saturation (at full hunger if `can_always_eat`) and leaves `empty`.
 /// DETECTS: missing food item `carrot`, wrong nutrition/saturation, wrong consume duration, ignored `can_always_eat`, or missing `use_remainder`.
 #[tokio::test(start_paused = true)]
-async fn food_catalog_carrot() { check_food("carrot", 3, 3.6_f32, false, 32, None).await; }
+async fn food_catalog_carrot() {
+    check_food("carrot", 3, 3.6_f32, false, 32, None).await;
+}
 
 /// VANILLA: `Foods.java` + 26.3 datagen `components/item/chicken.json`: nutrition=2, saturation=1.2, consume_ticks=32, can_always_eat=false, use_remainder=None.
 /// EXPECT: holding use for 32 ticks restores exact food/saturation (at full hunger if `can_always_eat`) and leaves `empty`.
 /// DETECTS: missing food item `chicken`, wrong nutrition/saturation, wrong consume duration, ignored `can_always_eat`, or missing `use_remainder`.
 #[tokio::test(start_paused = true)]
-async fn food_catalog_chicken() { check_food("chicken", 2, 1.2_f32, false, 32, None).await; }
+async fn food_catalog_chicken() {
+    check_food("chicken", 2, 1.2_f32, false, 32, None).await;
+}
 
 /// VANILLA: `Foods.java` + 26.3 datagen `components/item/chorus_fruit.json`: nutrition=4, saturation=2.4, consume_ticks=32, can_always_eat=true, use_remainder=None.
 /// EXPECT: holding use for 32 ticks restores exact food/saturation (at full hunger if `can_always_eat`) and leaves `empty`.
 /// DETECTS: missing food item `chorus_fruit`, wrong nutrition/saturation, wrong consume duration, ignored `can_always_eat`, or missing `use_remainder`.
 #[tokio::test(start_paused = true)]
-async fn food_catalog_chorus_fruit() { check_food("chorus_fruit", 4, 2.4_f32, true, 32, None).await; }
+async fn food_catalog_chorus_fruit() {
+    check_food("chorus_fruit", 4, 2.4_f32, true, 32, None).await;
+}
 
 /// VANILLA: `Foods.java` + 26.3 datagen `components/item/cod.json`: nutrition=2, saturation=0.4, consume_ticks=32, can_always_eat=false, use_remainder=None.
 /// EXPECT: holding use for 32 ticks restores exact food/saturation (at full hunger if `can_always_eat`) and leaves `empty`.
 /// DETECTS: missing food item `cod`, wrong nutrition/saturation, wrong consume duration, ignored `can_always_eat`, or missing `use_remainder`.
 #[tokio::test(start_paused = true)]
-async fn food_catalog_cod() { check_food("cod", 2, 0.4_f32, false, 32, None).await; }
+async fn food_catalog_cod() {
+    check_food("cod", 2, 0.4_f32, false, 32, None).await;
+}
 
 /// VANILLA: `Foods.java` + 26.3 datagen `components/item/cod_bucket.json`: nutrition=2, saturation=0.4, consume_ticks=32, can_always_eat=false, use_remainder=None.
 /// EXPECT: holding use for 32 ticks restores exact food/saturation (at full hunger if `can_always_eat`) and leaves `empty`.
 /// DETECTS: missing food item `cod_bucket`, wrong nutrition/saturation, wrong consume duration, ignored `can_always_eat`, or missing `use_remainder`.
 #[tokio::test(start_paused = true)]
-async fn food_catalog_cod_bucket() { check_food("cod_bucket", 2, 0.4_f32, false, 32, None).await; }
+async fn food_catalog_cod_bucket() {
+    check_food("cod_bucket", 2, 0.4_f32, false, 32, None).await;
+}
 
 /// VANILLA: `Foods.java` + 26.3 datagen `components/item/cooked_beef.json`: nutrition=8, saturation=12.8, consume_ticks=32, can_always_eat=false, use_remainder=None.
 /// EXPECT: holding use for 32 ticks restores exact food/saturation (at full hunger if `can_always_eat`) and leaves `empty`.
 /// DETECTS: missing food item `cooked_beef`, wrong nutrition/saturation, wrong consume duration, ignored `can_always_eat`, or missing `use_remainder`.
 #[tokio::test(start_paused = true)]
-async fn food_catalog_cooked_beef() { check_food("cooked_beef", 8, 12.8_f32, false, 32, None).await; }
+async fn food_catalog_cooked_beef() {
+    check_food("cooked_beef", 8, 12.8_f32, false, 32, None).await;
+}
 
 /// VANILLA: `Foods.java` + 26.3 datagen `components/item/cooked_chicken.json`: nutrition=6, saturation=7.2, consume_ticks=32, can_always_eat=false, use_remainder=None.
 /// EXPECT: holding use for 32 ticks restores exact food/saturation (at full hunger if `can_always_eat`) and leaves `empty`.
 /// DETECTS: missing food item `cooked_chicken`, wrong nutrition/saturation, wrong consume duration, ignored `can_always_eat`, or missing `use_remainder`.
 #[tokio::test(start_paused = true)]
-async fn food_catalog_cooked_chicken() { check_food("cooked_chicken", 6, 7.2_f32, false, 32, None).await; }
+async fn food_catalog_cooked_chicken() {
+    check_food("cooked_chicken", 6, 7.2_f32, false, 32, None).await;
+}
 
 /// VANILLA: `Foods.java` + 26.3 datagen `components/item/cooked_cod.json`: nutrition=5, saturation=6.0, consume_ticks=32, can_always_eat=false, use_remainder=None.
 /// EXPECT: holding use for 32 ticks restores exact food/saturation (at full hunger if `can_always_eat`) and leaves `empty`.
 /// DETECTS: missing food item `cooked_cod`, wrong nutrition/saturation, wrong consume duration, ignored `can_always_eat`, or missing `use_remainder`.
 #[tokio::test(start_paused = true)]
-async fn food_catalog_cooked_cod() { check_food("cooked_cod", 5, 6.0_f32, false, 32, None).await; }
+async fn food_catalog_cooked_cod() {
+    check_food("cooked_cod", 5, 6.0_f32, false, 32, None).await;
+}
 
 /// VANILLA: `Foods.java` + 26.3 datagen `components/item/cooked_mutton.json`: nutrition=6, saturation=9.6, consume_ticks=32, can_always_eat=false, use_remainder=None.
 /// EXPECT: holding use for 32 ticks restores exact food/saturation (at full hunger if `can_always_eat`) and leaves `empty`.
 /// DETECTS: missing food item `cooked_mutton`, wrong nutrition/saturation, wrong consume duration, ignored `can_always_eat`, or missing `use_remainder`.
 #[tokio::test(start_paused = true)]
-async fn food_catalog_cooked_mutton() { check_food("cooked_mutton", 6, 9.6_f32, false, 32, None).await; }
+async fn food_catalog_cooked_mutton() {
+    check_food("cooked_mutton", 6, 9.6_f32, false, 32, None).await;
+}
 
 /// VANILLA: `Foods.java` + 26.3 datagen `components/item/cooked_porkchop.json`: nutrition=8, saturation=12.8, consume_ticks=32, can_always_eat=false, use_remainder=None.
 /// EXPECT: holding use for 32 ticks restores exact food/saturation (at full hunger if `can_always_eat`) and leaves `empty`.
 /// DETECTS: missing food item `cooked_porkchop`, wrong nutrition/saturation, wrong consume duration, ignored `can_always_eat`, or missing `use_remainder`.
 #[tokio::test(start_paused = true)]
-async fn food_catalog_cooked_porkchop() { check_food("cooked_porkchop", 8, 12.8_f32, false, 32, None).await; }
+async fn food_catalog_cooked_porkchop() {
+    check_food("cooked_porkchop", 8, 12.8_f32, false, 32, None).await;
+}
 
 /// VANILLA: `Foods.java` + 26.3 datagen `components/item/cooked_rabbit.json`: nutrition=5, saturation=6.0, consume_ticks=32, can_always_eat=false, use_remainder=None.
 /// EXPECT: holding use for 32 ticks restores exact food/saturation (at full hunger if `can_always_eat`) and leaves `empty`.
 /// DETECTS: missing food item `cooked_rabbit`, wrong nutrition/saturation, wrong consume duration, ignored `can_always_eat`, or missing `use_remainder`.
 #[tokio::test(start_paused = true)]
-async fn food_catalog_cooked_rabbit() { check_food("cooked_rabbit", 5, 6.0_f32, false, 32, None).await; }
+async fn food_catalog_cooked_rabbit() {
+    check_food("cooked_rabbit", 5, 6.0_f32, false, 32, None).await;
+}
 
 /// VANILLA: `Foods.java` + 26.3 datagen `components/item/cooked_salmon.json`: nutrition=6, saturation=9.6, consume_ticks=32, can_always_eat=false, use_remainder=None.
 /// EXPECT: holding use for 32 ticks restores exact food/saturation (at full hunger if `can_always_eat`) and leaves `empty`.
 /// DETECTS: missing food item `cooked_salmon`, wrong nutrition/saturation, wrong consume duration, ignored `can_always_eat`, or missing `use_remainder`.
 #[tokio::test(start_paused = true)]
-async fn food_catalog_cooked_salmon() { check_food("cooked_salmon", 6, 9.6_f32, false, 32, None).await; }
+async fn food_catalog_cooked_salmon() {
+    check_food("cooked_salmon", 6, 9.6_f32, false, 32, None).await;
+}
 
 /// VANILLA: `Foods.java` + 26.3 datagen `components/item/cookie.json`: nutrition=2, saturation=0.4, consume_ticks=32, can_always_eat=false, use_remainder=None.
 /// EXPECT: holding use for 32 ticks restores exact food/saturation (at full hunger if `can_always_eat`) and leaves `empty`.
 /// DETECTS: missing food item `cookie`, wrong nutrition/saturation, wrong consume duration, ignored `can_always_eat`, or missing `use_remainder`.
 #[tokio::test(start_paused = true)]
-async fn food_catalog_cookie() { check_food("cookie", 2, 0.4_f32, false, 32, None).await; }
+async fn food_catalog_cookie() {
+    check_food("cookie", 2, 0.4_f32, false, 32, None).await;
+}
 
 /// VANILLA: `Foods.java` + 26.3 datagen `components/item/dried_kelp.json`: nutrition=1, saturation=0.6, consume_ticks=16, can_always_eat=false, use_remainder=None.
 /// EXPECT: holding use for 16 ticks restores exact food/saturation (at full hunger if `can_always_eat`) and leaves `empty`.
 /// DETECTS: missing food item `dried_kelp`, wrong nutrition/saturation, wrong consume duration, ignored `can_always_eat`, or missing `use_remainder`.
 #[tokio::test(start_paused = true)]
-async fn food_catalog_dried_kelp() { check_food("dried_kelp", 1, 0.6_f32, false, 16, None).await; }
+async fn food_catalog_dried_kelp() {
+    check_food("dried_kelp", 1, 0.6_f32, false, 16, None).await;
+}
 
 /// VANILLA: `Foods.java` + 26.3 datagen `components/item/enchanted_golden_apple.json`: nutrition=4, saturation=9.6, consume_ticks=32, can_always_eat=true, use_remainder=None.
 /// EXPECT: holding use for 32 ticks restores exact food/saturation (at full hunger if `can_always_eat`) and leaves `empty`.
 /// DETECTS: missing food item `enchanted_golden_apple`, wrong nutrition/saturation, wrong consume duration, ignored `can_always_eat`, or missing `use_remainder`.
 #[tokio::test(start_paused = true)]
-async fn food_catalog_enchanted_golden_apple() { check_food("enchanted_golden_apple", 4, 9.6_f32, true, 32, None).await; }
+async fn food_catalog_enchanted_golden_apple() {
+    check_food("enchanted_golden_apple", 4, 9.6_f32, true, 32, None).await;
+}
 
 /// VANILLA: `Foods.java` + 26.3 datagen `components/item/glow_berries.json`: nutrition=2, saturation=0.4, consume_ticks=32, can_always_eat=false, use_remainder=None.
 /// EXPECT: holding use for 32 ticks restores exact food/saturation (at full hunger if `can_always_eat`) and leaves `empty`.
 /// DETECTS: missing food item `glow_berries`, wrong nutrition/saturation, wrong consume duration, ignored `can_always_eat`, or missing `use_remainder`.
 #[tokio::test(start_paused = true)]
-async fn food_catalog_glow_berries() { check_food("glow_berries", 2, 0.4_f32, false, 32, None).await; }
+async fn food_catalog_glow_berries() {
+    check_food("glow_berries", 2, 0.4_f32, false, 32, None).await;
+}
 
 /// VANILLA: `Foods.java` + 26.3 datagen `components/item/golden_apple.json`: nutrition=4, saturation=9.6, consume_ticks=32, can_always_eat=true, use_remainder=None.
 /// EXPECT: holding use for 32 ticks restores exact food/saturation (at full hunger if `can_always_eat`) and leaves `empty`.
 /// DETECTS: missing food item `golden_apple`, wrong nutrition/saturation, wrong consume duration, ignored `can_always_eat`, or missing `use_remainder`.
 #[tokio::test(start_paused = true)]
-async fn food_catalog_golden_apple() { check_food("golden_apple", 4, 9.6_f32, true, 32, None).await; }
+async fn food_catalog_golden_apple() {
+    check_food("golden_apple", 4, 9.6_f32, true, 32, None).await;
+}
 
 /// VANILLA: `Foods.java` + 26.3 datagen `components/item/golden_carrot.json`: nutrition=6, saturation=14.4, consume_ticks=32, can_always_eat=false, use_remainder=None.
 /// EXPECT: holding use for 32 ticks restores exact food/saturation (at full hunger if `can_always_eat`) and leaves `empty`.
 /// DETECTS: missing food item `golden_carrot`, wrong nutrition/saturation, wrong consume duration, ignored `can_always_eat`, or missing `use_remainder`.
 #[tokio::test(start_paused = true)]
-async fn food_catalog_golden_carrot() { check_food("golden_carrot", 6, 14.4_f32, false, 32, None).await; }
+async fn food_catalog_golden_carrot() {
+    check_food("golden_carrot", 6, 14.4_f32, false, 32, None).await;
+}
 
 /// VANILLA: `Foods.java` + 26.3 datagen `components/item/honey_bottle.json`: nutrition=6, saturation=1.2, consume_ticks=40, can_always_eat=true, use_remainder=glass_bottle.
 /// EXPECT: holding use for 40 ticks restores exact food/saturation (at full hunger if `can_always_eat`) and leaves `glass_bottle`.
 /// DETECTS: missing food item `honey_bottle`, wrong nutrition/saturation, wrong consume duration, ignored `can_always_eat`, or missing `use_remainder`.
 #[tokio::test(start_paused = true)]
-async fn food_catalog_honey_bottle() { check_food("honey_bottle", 6, 1.2_f32, true, 40, Some("glass_bottle")).await; }
+async fn food_catalog_honey_bottle() {
+    check_food("honey_bottle", 6, 1.2_f32, true, 40, Some("glass_bottle")).await;
+}
 
 /// VANILLA: `Foods.java` + 26.3 datagen `components/item/melon_slice.json`: nutrition=2, saturation=1.2, consume_ticks=32, can_always_eat=false, use_remainder=None.
 /// EXPECT: holding use for 32 ticks restores exact food/saturation (at full hunger if `can_always_eat`) and leaves `empty`.
 /// DETECTS: missing food item `melon_slice`, wrong nutrition/saturation, wrong consume duration, ignored `can_always_eat`, or missing `use_remainder`.
 #[tokio::test(start_paused = true)]
-async fn food_catalog_melon_slice() { check_food("melon_slice", 2, 1.2_f32, false, 32, None).await; }
+async fn food_catalog_melon_slice() {
+    check_food("melon_slice", 2, 1.2_f32, false, 32, None).await;
+}
 
 /// VANILLA: `Foods.java` + 26.3 datagen `components/item/mushroom_stew.json`: nutrition=6, saturation=7.2, consume_ticks=32, can_always_eat=false, use_remainder=bowl.
 /// EXPECT: holding use for 32 ticks restores exact food/saturation (at full hunger if `can_always_eat`) and leaves `bowl`.
 /// DETECTS: missing food item `mushroom_stew`, wrong nutrition/saturation, wrong consume duration, ignored `can_always_eat`, or missing `use_remainder`.
 #[tokio::test(start_paused = true)]
-async fn food_catalog_mushroom_stew() { check_food("mushroom_stew", 6, 7.2_f32, false, 32, Some("bowl")).await; }
+async fn food_catalog_mushroom_stew() {
+    check_food("mushroom_stew", 6, 7.2_f32, false, 32, Some("bowl")).await;
+}
 
 /// VANILLA: `Foods.java` + 26.3 datagen `components/item/mutton.json`: nutrition=2, saturation=1.2, consume_ticks=32, can_always_eat=false, use_remainder=None.
 /// EXPECT: holding use for 32 ticks restores exact food/saturation (at full hunger if `can_always_eat`) and leaves `empty`.
 /// DETECTS: missing food item `mutton`, wrong nutrition/saturation, wrong consume duration, ignored `can_always_eat`, or missing `use_remainder`.
 #[tokio::test(start_paused = true)]
-async fn food_catalog_mutton() { check_food("mutton", 2, 1.2_f32, false, 32, None).await; }
+async fn food_catalog_mutton() {
+    check_food("mutton", 2, 1.2_f32, false, 32, None).await;
+}
 
 /// VANILLA: `Foods.java` + 26.3 datagen `components/item/poisonous_potato.json`: nutrition=2, saturation=1.2, consume_ticks=32, can_always_eat=false, use_remainder=None.
 /// EXPECT: holding use for 32 ticks restores exact food/saturation (at full hunger if `can_always_eat`) and leaves `empty`.
 /// DETECTS: missing food item `poisonous_potato`, wrong nutrition/saturation, wrong consume duration, ignored `can_always_eat`, or missing `use_remainder`.
 #[tokio::test(start_paused = true)]
-async fn food_catalog_poisonous_potato() { check_food("poisonous_potato", 2, 1.2_f32, false, 32, None).await; }
+async fn food_catalog_poisonous_potato() {
+    check_food("poisonous_potato", 2, 1.2_f32, false, 32, None).await;
+}
 
 /// VANILLA: `Foods.java` + 26.3 datagen `components/item/porkchop.json`: nutrition=3, saturation=1.8, consume_ticks=32, can_always_eat=false, use_remainder=None.
 /// EXPECT: holding use for 32 ticks restores exact food/saturation (at full hunger if `can_always_eat`) and leaves `empty`.
 /// DETECTS: missing food item `porkchop`, wrong nutrition/saturation, wrong consume duration, ignored `can_always_eat`, or missing `use_remainder`.
 #[tokio::test(start_paused = true)]
-async fn food_catalog_porkchop() { check_food("porkchop", 3, 1.8_f32, false, 32, None).await; }
+async fn food_catalog_porkchop() {
+    check_food("porkchop", 3, 1.8_f32, false, 32, None).await;
+}
 
 /// VANILLA: `Foods.java` + 26.3 datagen `components/item/potato.json`: nutrition=1, saturation=0.6, consume_ticks=32, can_always_eat=false, use_remainder=None.
 /// EXPECT: holding use for 32 ticks restores exact food/saturation (at full hunger if `can_always_eat`) and leaves `empty`.
 /// DETECTS: missing food item `potato`, wrong nutrition/saturation, wrong consume duration, ignored `can_always_eat`, or missing `use_remainder`.
 #[tokio::test(start_paused = true)]
-async fn food_catalog_potato() { check_food("potato", 1, 0.6_f32, false, 32, None).await; }
+async fn food_catalog_potato() {
+    check_food("potato", 1, 0.6_f32, false, 32, None).await;
+}
 
 /// VANILLA: `Foods.java` + 26.3 datagen `components/item/pufferfish.json`: nutrition=1, saturation=0.2, consume_ticks=32, can_always_eat=false, use_remainder=None.
 /// EXPECT: holding use for 32 ticks restores exact food/saturation (at full hunger if `can_always_eat`) and leaves `empty`.
 /// DETECTS: missing food item `pufferfish`, wrong nutrition/saturation, wrong consume duration, ignored `can_always_eat`, or missing `use_remainder`.
 #[tokio::test(start_paused = true)]
-async fn food_catalog_pufferfish() { check_food("pufferfish", 1, 0.2_f32, false, 32, None).await; }
+async fn food_catalog_pufferfish() {
+    check_food("pufferfish", 1, 0.2_f32, false, 32, None).await;
+}
 
 /// VANILLA: `Foods.java` + 26.3 datagen `components/item/pufferfish_bucket.json`: nutrition=1, saturation=0.2, consume_ticks=32, can_always_eat=false, use_remainder=None.
 /// EXPECT: holding use for 32 ticks restores exact food/saturation (at full hunger if `can_always_eat`) and leaves `empty`.
 /// DETECTS: missing food item `pufferfish_bucket`, wrong nutrition/saturation, wrong consume duration, ignored `can_always_eat`, or missing `use_remainder`.
 #[tokio::test(start_paused = true)]
-async fn food_catalog_pufferfish_bucket() { check_food("pufferfish_bucket", 1, 0.2_f32, false, 32, None).await; }
+async fn food_catalog_pufferfish_bucket() {
+    check_food("pufferfish_bucket", 1, 0.2_f32, false, 32, None).await;
+}
 
 /// VANILLA: `Foods.java` + 26.3 datagen `components/item/pumpkin_pie.json`: nutrition=8, saturation=4.8, consume_ticks=32, can_always_eat=false, use_remainder=None.
 /// EXPECT: holding use for 32 ticks restores exact food/saturation (at full hunger if `can_always_eat`) and leaves `empty`.
 /// DETECTS: missing food item `pumpkin_pie`, wrong nutrition/saturation, wrong consume duration, ignored `can_always_eat`, or missing `use_remainder`.
 #[tokio::test(start_paused = true)]
-async fn food_catalog_pumpkin_pie() { check_food("pumpkin_pie", 8, 4.8_f32, false, 32, None).await; }
+async fn food_catalog_pumpkin_pie() {
+    check_food("pumpkin_pie", 8, 4.8_f32, false, 32, None).await;
+}
 
 /// VANILLA: `Foods.java` + 26.3 datagen `components/item/rabbit.json`: nutrition=3, saturation=1.8, consume_ticks=32, can_always_eat=false, use_remainder=None.
 /// EXPECT: holding use for 32 ticks restores exact food/saturation (at full hunger if `can_always_eat`) and leaves `empty`.
 /// DETECTS: missing food item `rabbit`, wrong nutrition/saturation, wrong consume duration, ignored `can_always_eat`, or missing `use_remainder`.
 #[tokio::test(start_paused = true)]
-async fn food_catalog_rabbit() { check_food("rabbit", 3, 1.8_f32, false, 32, None).await; }
+async fn food_catalog_rabbit() {
+    check_food("rabbit", 3, 1.8_f32, false, 32, None).await;
+}
 
 /// VANILLA: `Foods.java` + 26.3 datagen `components/item/rabbit_stew.json`: nutrition=10, saturation=12.0, consume_ticks=32, can_always_eat=false, use_remainder=bowl.
 /// EXPECT: holding use for 32 ticks restores exact food/saturation (at full hunger if `can_always_eat`) and leaves `bowl`.
 /// DETECTS: missing food item `rabbit_stew`, wrong nutrition/saturation, wrong consume duration, ignored `can_always_eat`, or missing `use_remainder`.
 #[tokio::test(start_paused = true)]
-async fn food_catalog_rabbit_stew() { check_food("rabbit_stew", 10, 12.0_f32, false, 32, Some("bowl")).await; }
+async fn food_catalog_rabbit_stew() {
+    check_food("rabbit_stew", 10, 12.0_f32, false, 32, Some("bowl")).await;
+}
 
 /// VANILLA: `Foods.java` + 26.3 datagen `components/item/rotten_flesh.json`: nutrition=4, saturation=0.8, consume_ticks=32, can_always_eat=false, use_remainder=None.
 /// EXPECT: holding use for 32 ticks restores exact food/saturation (at full hunger if `can_always_eat`) and leaves `empty`.
 /// DETECTS: missing food item `rotten_flesh`, wrong nutrition/saturation, wrong consume duration, ignored `can_always_eat`, or missing `use_remainder`.
 #[tokio::test(start_paused = true)]
-async fn food_catalog_rotten_flesh() { check_food("rotten_flesh", 4, 0.8_f32, false, 32, None).await; }
+async fn food_catalog_rotten_flesh() {
+    check_food("rotten_flesh", 4, 0.8_f32, false, 32, None).await;
+}
 
 /// VANILLA: `Foods.java` + 26.3 datagen `components/item/salmon.json`: nutrition=2, saturation=0.4, consume_ticks=32, can_always_eat=false, use_remainder=None.
 /// EXPECT: holding use for 32 ticks restores exact food/saturation (at full hunger if `can_always_eat`) and leaves `empty`.
 /// DETECTS: missing food item `salmon`, wrong nutrition/saturation, wrong consume duration, ignored `can_always_eat`, or missing `use_remainder`.
 #[tokio::test(start_paused = true)]
-async fn food_catalog_salmon() { check_food("salmon", 2, 0.4_f32, false, 32, None).await; }
+async fn food_catalog_salmon() {
+    check_food("salmon", 2, 0.4_f32, false, 32, None).await;
+}
 
 /// VANILLA: `Foods.java` + 26.3 datagen `components/item/salmon_bucket.json`: nutrition=2, saturation=0.4, consume_ticks=32, can_always_eat=false, use_remainder=None.
 /// EXPECT: holding use for 32 ticks restores exact food/saturation (at full hunger if `can_always_eat`) and leaves `empty`.
 /// DETECTS: missing food item `salmon_bucket`, wrong nutrition/saturation, wrong consume duration, ignored `can_always_eat`, or missing `use_remainder`.
 #[tokio::test(start_paused = true)]
-async fn food_catalog_salmon_bucket() { check_food("salmon_bucket", 2, 0.4_f32, false, 32, None).await; }
+async fn food_catalog_salmon_bucket() {
+    check_food("salmon_bucket", 2, 0.4_f32, false, 32, None).await;
+}
 
 /// VANILLA: `Foods.java` + 26.3 datagen `components/item/spider_eye.json`: nutrition=2, saturation=3.2, consume_ticks=32, can_always_eat=false, use_remainder=None.
 /// EXPECT: holding use for 32 ticks restores exact food/saturation (at full hunger if `can_always_eat`) and leaves `empty`.
 /// DETECTS: missing food item `spider_eye`, wrong nutrition/saturation, wrong consume duration, ignored `can_always_eat`, or missing `use_remainder`.
 #[tokio::test(start_paused = true)]
-async fn food_catalog_spider_eye() { check_food("spider_eye", 2, 3.2_f32, false, 32, None).await; }
+async fn food_catalog_spider_eye() {
+    check_food("spider_eye", 2, 3.2_f32, false, 32, None).await;
+}
 
 /// VANILLA: `Foods.java` + 26.3 datagen `components/item/suspicious_stew.json`: nutrition=6, saturation=7.2, consume_ticks=32, can_always_eat=true, use_remainder=bowl.
 /// EXPECT: holding use for 32 ticks restores exact food/saturation (at full hunger if `can_always_eat`) and leaves `bowl`.
 /// DETECTS: missing food item `suspicious_stew`, wrong nutrition/saturation, wrong consume duration, ignored `can_always_eat`, or missing `use_remainder`.
 #[tokio::test(start_paused = true)]
-async fn food_catalog_suspicious_stew() { check_food("suspicious_stew", 6, 7.2_f32, true, 32, Some("bowl")).await; }
+async fn food_catalog_suspicious_stew() {
+    check_food("suspicious_stew", 6, 7.2_f32, true, 32, Some("bowl")).await;
+}
 
 /// VANILLA: `Foods.java` + 26.3 datagen `components/item/sweet_berries.json`: nutrition=2, saturation=0.4, consume_ticks=32, can_always_eat=false, use_remainder=None.
 /// EXPECT: holding use for 32 ticks restores exact food/saturation (at full hunger if `can_always_eat`) and leaves `empty`.
 /// DETECTS: missing food item `sweet_berries`, wrong nutrition/saturation, wrong consume duration, ignored `can_always_eat`, or missing `use_remainder`.
 #[tokio::test(start_paused = true)]
-async fn food_catalog_sweet_berries() { check_food("sweet_berries", 2, 0.4_f32, false, 32, None).await; }
+async fn food_catalog_sweet_berries() {
+    check_food("sweet_berries", 2, 0.4_f32, false, 32, None).await;
+}
 
 /// VANILLA: `Foods.java` + 26.3 datagen `components/item/tropical_fish.json`: nutrition=1, saturation=0.2, consume_ticks=32, can_always_eat=false, use_remainder=None.
 /// EXPECT: holding use for 32 ticks restores exact food/saturation (at full hunger if `can_always_eat`) and leaves `empty`.
 /// DETECTS: missing food item `tropical_fish`, wrong nutrition/saturation, wrong consume duration, ignored `can_always_eat`, or missing `use_remainder`.
 #[tokio::test(start_paused = true)]
-async fn food_catalog_tropical_fish() { check_food("tropical_fish", 1, 0.2_f32, false, 32, None).await; }
+async fn food_catalog_tropical_fish() {
+    check_food("tropical_fish", 1, 0.2_f32, false, 32, None).await;
+}
 
 /// VANILLA: `Foods.java` + 26.3 datagen `components/item/tropical_fish_bucket.json`: nutrition=1, saturation=0.2, consume_ticks=32, can_always_eat=false, use_remainder=None.
 /// EXPECT: holding use for 32 ticks restores exact food/saturation (at full hunger if `can_always_eat`) and leaves `empty`.
 /// DETECTS: missing food item `tropical_fish_bucket`, wrong nutrition/saturation, wrong consume duration, ignored `can_always_eat`, or missing `use_remainder`.
 #[tokio::test(start_paused = true)]
-async fn food_catalog_tropical_fish_bucket() { check_food("tropical_fish_bucket", 1, 0.2_f32, false, 32, None).await; }
+async fn food_catalog_tropical_fish_bucket() {
+    check_food("tropical_fish_bucket", 1, 0.2_f32, false, 32, None).await;
+}

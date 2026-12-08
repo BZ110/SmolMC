@@ -25,7 +25,7 @@
 //! - `server/commands/DamageCommand.java`: `/damage <t> <n> <type>` →
 //!   `hurtServer(new DamageSource(type))` (no entity, no position).
 use super::edge_audit_support::*;
-use super::edge_death_common::{damage, duelists, weaken, DEFENDER};
+use super::edge_death_common::{DEFENDER, damage, duelists, weaken};
 use super::edge_defense_support::{dtype, health_after_first};
 use super::edge_defense_tags::{lava_one_tick, magma_one_tick};
 use super::edge_mobs_support::dual;
@@ -48,12 +48,33 @@ async fn hurt_sound(b: &Backend, ty: &str, want: &[&str], victim_hears: &[&str])
     damage(b, &a, DEFENDER, 1.0, ty, None).await;
     b.tick_bulk(2).await;
     let (aev, dev) = (a.events_since(am), d.events_since(dm));
-    assert_eq!(health_after_first(&dev, d.entity(), dtype(&d, ty)), Some(19.0), "health after /damage 1 {ty}: {}", quiet(&dev));
+    assert_eq!(
+        health_after_first(&dev, d.entity(), dtype(&d, ty)),
+        Some(19.0),
+        "health after /damage 1 {ty}: {}",
+        quiet(&dev)
+    );
     let at = sound_pos(B_POS);
-    let expect: Vec<_> = want.iter().map(|n| (n.to_string(), SRC_PLAYERS, at, 1.0f32, 1.0f32)).collect();
-    assert_eq!(sound_rows(&hurt_family(&aev)), expect, "sounds heard by the attacker for {ty}: {}", quiet(&aev));
-    let expect_victim: Vec<_> = victim_hears.iter().map(|n| (n.to_string(), SRC_PLAYERS, at, 1.0f32, 1.0f32)).collect();
-    assert_eq!(sound_rows(&hurt_family(&dev)), expect_victim, "sounds heard by the victim for {ty}: {}", quiet(&dev));
+    let expect: Vec<_> = want
+        .iter()
+        .map(|n| (n.to_string(), SRC_PLAYERS, at, 1.0f32, 1.0f32))
+        .collect();
+    assert_eq!(
+        sound_rows(&hurt_family(&aev)),
+        expect,
+        "sounds heard by the attacker for {ty}: {}",
+        quiet(&aev)
+    );
+    let expect_victim: Vec<_> = victim_hears
+        .iter()
+        .map(|n| (n.to_string(), SRC_PLAYERS, at, 1.0f32, 1.0f32))
+        .collect();
+    assert_eq!(
+        sound_rows(&hurt_family(&dev)),
+        expect_victim,
+        "sounds heard by the victim for {ty}: {}",
+        quiet(&dev)
+    );
     a.assert_healthy();
     d.assert_healthy();
 }
@@ -73,13 +94,25 @@ async fn freeze_plays_hurt_freeze(b: &Backend) {
     hurt_sound(b, "freeze", &["entity.player.hurt_freeze"], &[]).await;
 }
 async fn sweet_berry_plays_hurt_sweet_berry_bush(b: &Backend) {
-    hurt_sound(b, "sweet_berry_bush", &["entity.player.hurt_sweet_berry_bush"], &[]).await;
+    hurt_sound(
+        b,
+        "sweet_berry_bush",
+        &["entity.player.hurt_sweet_berry_bush"],
+        &[],
+    )
+    .await;
 }
 async fn cactus_plays_plain_hurt(b: &Backend) {
     hurt_sound(b, "cactus", &["entity.player.hurt"], &[]).await;
 }
 async fn thorns_plays_hurt_and_thorns_hit_to_both(b: &Backend) {
-    hurt_sound(b, "thorns", &["entity.player.hurt", "enchant.thorns.hit"], &["enchant.thorns.hit"]).await;
+    hurt_sound(
+        b,
+        "thorns",
+        &["entity.player.hurt", "enchant.thorns.hit"],
+        &["enchant.thorns.hit"],
+    )
+    .await;
 }
 
 /// VANILLA: `LivingEntity.hurtServer` death branch: `if (tookFullDamage)
@@ -103,17 +136,39 @@ async fn lethal_sound(b: &Backend, ty: &str, want: &[&str], victim_hears: &[&str
     let (aev, dev) = (a.events_since(am), d.events_since(dm));
     assert_health(&d, 0.0, &format!("lethal /damage 2 {ty}"));
     let at = sound_pos(B_POS);
-    let expect: Vec<_> = want.iter().map(|n| (n.to_string(), SRC_PLAYERS, at, 1.0f32, 1.0f32)).collect();
-    assert_eq!(sound_rows(&hurt_family(&aev)), expect, "sounds heard by the attacker for a lethal {ty}: {}", quiet(&aev));
-    let expect_victim: Vec<_> = victim_hears.iter().map(|n| (n.to_string(), SRC_PLAYERS, at, 1.0f32, 1.0f32)).collect();
-    assert_eq!(sound_rows(&hurt_family(&dev)), expect_victim, "sounds heard by the dying victim for {ty}: {}", quiet(&dev));
+    let expect: Vec<_> = want
+        .iter()
+        .map(|n| (n.to_string(), SRC_PLAYERS, at, 1.0f32, 1.0f32))
+        .collect();
+    assert_eq!(
+        sound_rows(&hurt_family(&aev)),
+        expect,
+        "sounds heard by the attacker for a lethal {ty}: {}",
+        quiet(&aev)
+    );
+    let expect_victim: Vec<_> = victim_hears
+        .iter()
+        .map(|n| (n.to_string(), SRC_PLAYERS, at, 1.0f32, 1.0f32))
+        .collect();
+    assert_eq!(
+        sound_rows(&hurt_family(&dev)),
+        expect_victim,
+        "sounds heard by the dying victim for {ty}: {}",
+        quiet(&dev)
+    );
     a.assert_healthy();
 }
 async fn lethal_in_fire_plays_only_death(b: &Backend) {
     lethal_sound(b, "in_fire", &["entity.player.death"], &[]).await;
 }
 async fn lethal_thorns_scenario(b: &Backend) {
-    lethal_sound(b, "thorns", &["entity.player.death", "enchant.thorns.hit"], &["enchant.thorns.hit"]).await;
+    lethal_sound(
+        b,
+        "thorns",
+        &["entity.player.death", "enchant.thorns.hit"],
+        &["enchant.thorns.hit"],
+    )
+    .await;
 }
 
 /// VANILLA: `LivingEntity.hurtServer` cooldown branch: while
@@ -134,9 +189,19 @@ async fn difference_hit_is_silent(b: &Backend) {
     b.tick_bulk(3).await;
     let (aev, dev) = (a.events_since(am), d.events_since(dm));
     assert_health(&d, 17.0, "1 then 3 in_fire inside the damage cooldown");
-    assert_eq!(count_hits(&d, &dev, d.entity(), "in_fire"), 1, "DamageEvents for the defender: {}", quiet(&dev));
+    assert_eq!(
+        count_hits(&d, &dev, d.entity(), "in_fire"),
+        1,
+        "DamageEvents for the defender: {}",
+        quiet(&dev)
+    );
     let heard: Vec<String> = hurt_family(&aev).into_iter().map(|s| s.name).collect();
-    assert_eq!(heard, vec!["entity.player.hurt_on_fire".to_string()], "attacker sounds: {}", quiet(&aev));
+    assert_eq!(
+        heard,
+        vec!["entity.player.hurt_on_fire".to_string()],
+        "attacker sounds: {}",
+        quiet(&aev)
+    );
     a.assert_healthy();
     d.assert_healthy();
 }
@@ -172,11 +237,20 @@ async fn environment_burning_sound(b: &Backend, lava: bool) {
     let after = hurt_family(&aev[first..]);
     assert_eq!(
         sound_rows_unplaced(&after[..after.len().min(1)]),
-        vec![("entity.player.hurt_on_fire".to_string(), SRC_PLAYERS, 1.0f32, 1.0f32)],
+        vec![(
+            "entity.player.hurt_on_fire".to_string(),
+            SRC_PLAYERS,
+            1.0f32,
+            1.0f32
+        )],
         "first hurt sound after the {ty} hit: {}",
         quiet(&aev[first..])
     );
-    assert!(hurt_family(&dev).is_empty(), "the defender must not hear its own hurt sound: {:?}", sound_rows(&hurt_family(&dev)));
+    assert!(
+        hurt_family(&dev).is_empty(),
+        "the defender must not hear its own hurt sound: {:?}",
+        sound_rows(&hurt_family(&dev))
+    );
     a.assert_healthy();
     d.assert_healthy();
 }

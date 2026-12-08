@@ -25,19 +25,38 @@ async fn oak_door_placement_creates_lower_and_upper_halves_and_right_click_toggl
 
     let lo_desc = describe(block_at(&a, lower));
     let up_desc = describe(block_at(&a, upper));
-    assert!(lo_desc.contains("oak_door[") && lo_desc.contains("half=lower") && lo_desc.contains("open=false"), "lower={lo_desc}");
-    assert!(up_desc.contains("oak_door[") && up_desc.contains("half=upper") && up_desc.contains("open=false"), "upper={up_desc}");
+    assert!(
+        lo_desc.contains("oak_door[")
+            && lo_desc.contains("half=lower")
+            && lo_desc.contains("open=false"),
+        "lower={lo_desc}"
+    );
+    assert!(
+        up_desc.contains("oak_door[")
+            && up_desc.contains("half=upper")
+            && up_desc.contains("open=false"),
+        "upper={up_desc}"
+    );
 
     let mark1 = a.mark();
     let wmark1 = w.mark();
     use_on(&a, lower, WEST, face_center(WEST), 2);
     s.settle().await;
     s.tick(1).await;
-    assert!(describe(block_at(&a, lower)).contains("open=true"), "lower after open");
-    assert!(describe(block_at(&a, upper)).contains("open=true"), "upper after open");
+    assert!(
+        describe(block_at(&a, lower)).contains("open=true"),
+        "lower after open"
+    );
+    assert!(
+        describe(block_at(&a, upper)).contains("open=true"),
+        "upper after open"
+    );
     let ev1 = w.events_since(wmark1);
     assert!(
-        sounds(&ev1).iter().any(|(_, name, src, _, _, _)| *src == SOURCE_BLOCKS && name == "minecraft:block.wooden_door.open"),
+        sounds(&ev1)
+            .iter()
+            .any(|(_, name, src, _, _, _)| *src == SOURCE_BLOCKS
+                && name == "minecraft:block.wooden_door.open"),
         "watcher expected block.wooden_door.open sound:\n{}",
         show(&ev1)
     );
@@ -52,11 +71,20 @@ async fn oak_door_placement_creates_lower_and_upper_halves_and_right_click_toggl
     use_on(&a, upper, WEST, face_center(WEST), 3);
     s.settle().await;
     s.tick(1).await;
-    assert!(describe(block_at(&a, lower)).contains("open=false"), "lower after close");
-    assert!(describe(block_at(&a, upper)).contains("open=false"), "upper after close");
+    assert!(
+        describe(block_at(&a, lower)).contains("open=false"),
+        "lower after close"
+    );
+    assert!(
+        describe(block_at(&a, upper)).contains("open=false"),
+        "upper after close"
+    );
     let ev2 = w.events_since(wmark2);
     assert!(
-        sounds(&ev2).iter().any(|(_, name, src, _, _, _)| *src == SOURCE_BLOCKS && name == "minecraft:block.wooden_door.close"),
+        sounds(&ev2)
+            .iter()
+            .any(|(_, name, src, _, _, _)| *src == SOURCE_BLOCKS
+                && name == "minecraft:block.wooden_door.close"),
         "watcher expected block.wooden_door.close sound:\n{}",
         show(&ev2)
     );
@@ -93,7 +121,11 @@ async fn breaking_upper_half_of_oak_door_removes_both_and_drops_one_door() {
     s.settle().await;
     s.tick(3).await;
 
-    assert_eq!(block_at(&a, lower), 0, "lower door half must break when upper is mined");
+    assert_eq!(
+        block_at(&a, lower),
+        0,
+        "lower door half must break when upper is mined"
+    );
     assert_eq!(block_at(&a, upper), 0, "upper door half must break");
     let ev = a.events_since(mark);
     let drops: Vec<_> = item_drops(&ev)
@@ -138,10 +170,17 @@ async fn hoe_tills_dirt_and_grass_into_farmland_with_wear_and_sound() {
         show(&ev)
     );
     let tool = held(&a);
-    assert_eq!((tool.name(), tool.damage()), ("wooden_hoe", Some(1)), "hoe must take 1 durability wear");
+    assert_eq!(
+        (tool.name(), tool.damage()),
+        ("wooden_hoe", Some(1)),
+        "hoe must take 1 durability wear"
+    );
     let wev = w.events_since(wmark);
     assert!(
-        sounds(&wev).iter().any(|(_, name, src, _, _, _)| *src == SOURCE_BLOCKS && name == "minecraft:item.hoe.till"),
+        sounds(&wev)
+            .iter()
+            .any(|(_, name, src, _, _, _)| *src == SOURCE_BLOCKS
+                && name == "minecraft:item.hoe.till"),
         "watcher expected item.hoe.till sound:\n{}",
         show(&wev)
     );
@@ -164,7 +203,8 @@ async fn hoe_tills_dirt_and_grass_into_farmland_with_wear_and_sound() {
 async fn bonemeal_on_wheat_advances_age_emits_level_event_1505_and_consumes() {
     let (s, a) = setup("bone_meal").await;
     s.fixture_inventory(&a, &[(36, "bone_meal", 3)]).await;
-    s.fixture_block([2, 63, 0], "farmland", &[("moisture", "0")]).await;
+    s.fixture_block([2, 63, 0], "farmland", &[("moisture", "0")])
+        .await;
     s.fixture_block([2, 64, 0], "wheat", &[("age", "0")]).await;
     s.tick(1).await;
 
@@ -176,7 +216,10 @@ async fn bonemeal_on_wheat_advances_age_emits_level_event_1505_and_consumes() {
     let ev = a.events_since(mark);
     let state_desc = describe(block_at(&a, [2, 64, 0]));
     let age_ok = (2..=5).any(|age| state_desc == format!("wheat[age={age}]"));
-    assert!(age_ok, "expected wheat[age=2..=5] after bonemeal, got {state_desc}");
+    assert!(
+        age_ok,
+        "expected wheat[age=2..=5] after bonemeal, got {state_desc}"
+    );
     assert_eq!(held(&a).count, 2, "one bone_meal consumed");
     assert!(
         !level_events(&ev, 1505).is_empty(),
@@ -196,7 +239,8 @@ async fn bonemeal_on_wheat_advances_age_emits_level_event_1505_and_consumes() {
 async fn bonemeal_on_oak_sapling_grows_tree() {
     let (s, a) = setup("bone_meal").await;
     s.fixture_inventory(&a, &[(36, "bone_meal", 16)]).await;
-    s.fixture_block([2, 64, 0], "oak_sapling", &[("stage", "0")]).await;
+    s.fixture_block([2, 64, 0], "oak_sapling", &[("stage", "0")])
+        .await;
     s.tick(1).await;
 
     for seq in 1..=16 {

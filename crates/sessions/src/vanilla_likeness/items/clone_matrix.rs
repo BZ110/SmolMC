@@ -13,7 +13,15 @@ use crate::vanilla_likeness::harness::backend::Backend;
 /// receives the item-specific cap for every signed byte button, survival empty.
 /// DETECTS: button filtering, wrong cap, depletion, survival duplication.
 /// LIMITS: plain stacks, valid non-result slot; custom components not tested here.
-async fn scenario(b: &Backend, name: &str, item: &'static str, count: i32, cap: i32, button: i8, creative: bool) {
+async fn scenario(
+    b: &Backend,
+    name: &str,
+    item: &'static str,
+    count: i32,
+    cap: i32,
+    button: i8,
+    creative: bool,
+) {
     let a = b.join(name).await;
     b.freeze().await;
     let initial = [(36, item, count), (37, "dirt", 3)];
@@ -23,20 +31,49 @@ async fn scenario(b: &Backend, name: &str, item: &'static str, count: i32, cap: 
             Backend::Stock(s) => s.gamemode("creative", name).await,
         }
     }
-    b.set_hotbar_slots(&a, name, &[(0,item,count),(1,"dirt",3)]).await;
+    b.set_hotbar_slots(&a, name, &[(0, item, count), (1, "dirt", 3)])
+        .await;
     b.refresh_inventory(&a).await;
-    assert_eq!(a.st().game_mode, Some(if creative {1} else {0}), "PRECONDITION game mode");
-    assert_inv(&a, &initial, None, "PRECONDITION clone input and empty cursor");
+    assert_eq!(
+        a.st().game_mode,
+        Some(if creative { 1 } else { 0 }),
+        "PRECONDITION game mode"
+    );
+    assert_inv(
+        &a,
+        &initial,
+        None,
+        "PRECONDITION clone input and empty cursor",
+    );
     let m = a.mark();
     let state = a.st().inventory_state;
     let predictions: Vec<_> = (0..46).map(|i| (i, Some(bogus()))).collect();
-    a.send(out::container_click(0,state,36,button,CLONE,&predictions,Some(bogus())));
+    a.send(out::container_click(
+        0,
+        state,
+        36,
+        button,
+        CLONE,
+        &predictions,
+        Some(bogus()),
+    ));
     b.quiet().await;
     b.tick(2).await;
     // Stale local cursor is not evidence of a rejected clone: require the
     // authoritative update produced by deliberately mismatched predictions.
-    assert!(a.events_since(m).iter().any(|e| matches!(e.pkt,Cb::CursorItem{..}|Cb::ContainerContent{window:0,..})), "PRECONDITION authoritative cursor response to clone");
-    assert_inv(&a,&initial,creative.then_some((item,cap)),&format!("clone item={item} button={button} creative={creative}"));
+    assert!(
+        a.events_since(m).iter().any(|e| matches!(
+            e.pkt,
+            Cb::CursorItem { .. } | Cb::ContainerContent { window: 0, .. }
+        )),
+        "PRECONDITION authoritative cursor response to clone"
+    );
+    assert_inv(
+        &a,
+        &initial,
+        creative.then_some((item, cap)),
+        &format!("clone item={item} button={button} creative={creative}"),
+    );
     a.assert_healthy();
 }
 macro_rules! cases {($(($name:ident,$item:literal,$count:literal,$cap:literal,$button:expr,$creative:literal)),* $(,)?)=>{

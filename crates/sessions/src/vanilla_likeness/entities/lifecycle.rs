@@ -105,10 +105,12 @@ async fn mob_spawned_in_midair_falls_under_vanilla_gravity_and_takes_fall_damage
     let healths: Vec<f32> = ev
         .iter()
         .filter_map(|e| match &e.pkt {
-            Cb::EntityData { id: eid, values } if *eid == id => values.iter().find_map(|(k, v)| match (k, v) {
-                (9, MetaValue::Float(h)) => Some(*h),
-                _ => None,
-            }),
+            Cb::EntityData { id: eid, values } if *eid == id => {
+                values.iter().find_map(|(k, v)| match (k, v) {
+                    (9, MetaValue::Float(h)) => Some(*h),
+                    _ => None,
+                })
+            }
             _ => None,
         })
         .collect();
@@ -147,7 +149,15 @@ async fn mob_death_drops_within_vanilla_loot_table_bounds() {
         ("cow", &[("leather", 0, 2), ("beef", 1, 3)]),
         ("pig", &[("porkchop", 1, 3)]),
         ("sheep", &[("white_wool", 1, 1), ("mutton", 1, 2)]),
-        ("zombie", &[("rotten_flesh", 0, 2), ("iron_ingot", 0, 1), ("carrot", 0, 1), ("potato", 0, 1)]),
+        (
+            "zombie",
+            &[
+                ("rotten_flesh", 0, 2),
+                ("iron_ingot", 0, 1),
+                ("carrot", 0, 1),
+                ("potato", 0, 1),
+            ],
+        ),
         ("skeleton", &[("arrow", 0, 2), ("bone", 0, 2)]),
         ("creeper", &[("gunpowder", 0, 2)]),
     ];
@@ -163,11 +173,18 @@ async fn mob_death_drops_within_vanilla_loot_table_bounds() {
             s.tick(13).await;
         }
         // Wait up to 25 ticks for death poof + loot spawn; move away so player doesn't auto-pick-up before observing.
-        a.send_all(vec![out::move_pos([-5.5, 64.0, 0.5], true), out::client_tick_end()]);
+        a.send_all(vec![
+            out::move_pos([-5.5, 64.0, 0.5], true),
+            out::client_tick_end(),
+        ]);
         s.tick(25).await;
         let ev = a.events_since(mark);
-        let died = ev.iter().any(|e| matches!(e.pkt, Cb::EntityEvent { id: eid, event: 3 } if eid == id))
-            || ev.iter().any(|e| matches!(&e.pkt, Cb::RemoveEntities { ids } if ids.contains(&id)));
+        let died = ev
+            .iter()
+            .any(|e| matches!(e.pkt, Cb::EntityEvent { id: eid, event: 3 } if eid == id))
+            || ev
+                .iter()
+                .any(|e| matches!(&e.pkt, Cb::RemoveEntities { ids } if ids.contains(&id)));
         assert!(
             died,
             "{mob} #{id} did not die after 4 hits; loot check cannot pass vacuously:\n{}",
@@ -179,10 +196,12 @@ async fn mob_death_drops_within_vanilla_loot_table_bounds() {
                 && kind == item_kind
             {
                 if let Some((name, n)) = ev.iter().find_map(|d| match &d.pkt {
-                    Cb::EntityData { id: did, values } if *did == eid => values.iter().find_map(|(k, v)| match (k, v) {
-                        (8, MetaValue::Stack(st)) => Some((st.name().to_string(), st.count)),
-                        _ => None,
-                    }),
+                    Cb::EntityData { id: did, values } if *did == eid => {
+                        values.iter().find_map(|(k, v)| match (k, v) {
+                            (8, MetaValue::Stack(st)) => Some((st.name().to_string(), st.count)),
+                            _ => None,
+                        })
+                    }
                     _ => None,
                 }) {
                     *counts.entry(name).or_default() += n;
@@ -198,7 +217,9 @@ async fn mob_death_drops_within_vanilla_loot_table_bounds() {
             let bounds = allowed
                 .iter()
                 .find(|(k, _, _)| *k == effective_key)
-                .unwrap_or_else(|| panic!("{mob} dropped unexpected item {item} x{n}; got {counts:?}"));
+                .unwrap_or_else(|| {
+                    panic!("{mob} dropped unexpected item {item} x{n}; got {counts:?}")
+                });
             assert!(
                 (*n >= bounds.1 && *n <= bounds.2),
                 "{mob} drop {item} count {n} outside vanilla [{}, {}]; got {counts:?}",
@@ -224,7 +245,10 @@ async fn mob_death_drops_within_vanilla_loot_table_bounds() {
                 );
             }
         }
-        a.send_all(vec![out::move_pos([0.5, 64.0, 0.5], true), out::client_tick_end()]);
+        a.send_all(vec![
+            out::move_pos([0.5, 64.0, 0.5], true),
+            out::client_tick_end(),
+        ]);
         s.tick(2).await;
     }
     a.assert_healthy();
@@ -259,6 +283,10 @@ async fn entity_ids_never_collide_across_spawn_and_despawn_cycles() {
             assert!(uuids.insert(uuid), "duplicate entity UUID {uuid:?}");
         }
     }
-    assert!(ids.len() >= 11, "expected >= 11 unique entity IDs, got {}", ids.len());
+    assert!(
+        ids.len() >= 11,
+        "expected >= 11 unique entity IDs, got {}",
+        ids.len()
+    );
     a.assert_healthy();
 }

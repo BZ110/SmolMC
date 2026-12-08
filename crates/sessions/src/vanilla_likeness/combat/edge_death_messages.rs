@@ -152,21 +152,41 @@ fn expected(row: Row, variant: Variant) -> (String, String) {
         return (key, plain);
     }
     match variant {
-        Variant::Plain => (format!("death.attack.{m}"), format!("death.attack.{m}[{v}]")),
-        Variant::ByPlayer => (format!("death.attack.{m}"), format!("death.attack.{m}[{v},{a}]")),
-        Variant::ByNamedItem => (format!("death.attack.{m}.item"), format!("death.attack.{m}.item[{v},{a},chat.square_brackets[Blade]]")),
-        Variant::Credited => (format!("death.attack.{m}.player"), format!("death.attack.{m}.player[{v},{a}]")),
+        Variant::Plain => (
+            format!("death.attack.{m}"),
+            format!("death.attack.{m}[{v}]"),
+        ),
+        Variant::ByPlayer => (
+            format!("death.attack.{m}"),
+            format!("death.attack.{m}[{v},{a}]"),
+        ),
+        Variant::ByNamedItem => (
+            format!("death.attack.{m}.item"),
+            format!("death.attack.{m}.item[{v},{a},chat.square_brackets[Blade]]"),
+        ),
+        Variant::Credited => (
+            format!("death.attack.{m}.player"),
+            format!("death.attack.{m}.player[{v},{a}]"),
+        ),
     }
 }
 
 /// Kills the living defender with `row`'s damage type in `variant` and
 /// compares the victim's CombatKill message and both players' death chat
 /// with vanilla. Returns a description of every mismatch.
-async fn row_outcome(b: &Backend, a: &Client, d: &Client, row: Row, variant: Variant) -> Result<(), String> {
+async fn row_outcome(
+    b: &Backend,
+    a: &Client,
+    d: &Client,
+    row: Row,
+    variant: Variant,
+) -> Result<(), String> {
     let (am, dm) = (a.mark(), d.mark());
     match variant {
         Variant::Plain => damage(b, a, DEFENDER, 1000.0, row.id, None).await,
-        Variant::ByPlayer | Variant::ByNamedItem => damage(b, a, DEFENDER, 1000.0, row.id, Some(ATTACKER)).await,
+        Variant::ByPlayer | Variant::ByNamedItem => {
+            damage(b, a, DEFENDER, 1000.0, row.id, Some(ATTACKER)).await
+        }
         Variant::Credited => {
             damage(b, a, DEFENDER, 1.0, "generic", Some(ATTACKER)).await;
             b.tick_bulk(25).await;
@@ -226,7 +246,13 @@ async fn stock_variant(variant: Variant) {
         }
         assert_health(&d, 20.0, "PRECONDITION respawned victim");
     }
-    assert!(failures.is_empty(), "{} of {} rows differ from the vanilla expectation:\n{}", failures.len(), TABLE.len(), failures.join("\n"));
+    assert!(
+        failures.is_empty(),
+        "{} of {} rows differ from the vanilla expectation:\n{}",
+        failures.len(),
+        TABLE.len(),
+        failures.join("\n")
+    );
     a.assert_healthy();
     d.assert_healthy();
 }

@@ -96,7 +96,8 @@ async fn oak_boat_and_minecart_spawn_with_vanilla_entity_types_and_distinct_ids(
     s.service.enable_control().expect("enable_control");
     let a = s.join("Shipwright").await;
     a.move_to([0.5, 64.0, 0.5], true);
-    s.fixture_block([4, 64, 0], "rail", &[("shape", "east_west")]).await;
+    s.fixture_block([4, 64, 0], "rail", &[("shape", "east_west")])
+        .await;
     s.tick(1).await;
 
     let mark = a.mark();
@@ -104,7 +105,10 @@ async fn oak_boat_and_minecart_spawn_with_vanilla_entity_types_and_distinct_ids(
     let cart_id = s.fixture_mob("minecart", [4.5, 64.0625, 0.5]).await;
     s.tick(2).await;
 
-    assert_ne!(boat_id, cart_id, "boat and minecart must have distinct entity IDs");
+    assert_ne!(
+        boat_id, cart_id,
+        "boat and minecart must have distinct entity IDs"
+    );
     let ev = a.events_since(mark);
     let boat_uuid = ev
         .iter()
@@ -116,7 +120,12 @@ async fn oak_boat_and_minecart_spawn_with_vanilla_entity_types_and_distinct_ids(
             }
             _ => None,
         })
-        .unwrap_or_else(|| panic!("missing AddEntity for oak_boat #{boat_id}:\n{}", fmt_events(&ev)));
+        .unwrap_or_else(|| {
+            panic!(
+                "missing AddEntity for oak_boat #{boat_id}:\n{}",
+                fmt_events(&ev)
+            )
+        });
     let cart_uuid = ev
         .iter()
         .find_map(|e| match e.pkt {
@@ -127,8 +136,16 @@ async fn oak_boat_and_minecart_spawn_with_vanilla_entity_types_and_distinct_ids(
             }
             _ => None,
         })
-        .unwrap_or_else(|| panic!("missing AddEntity for minecart #{cart_id}:\n{}", fmt_events(&ev)));
-    assert_ne!(boat_uuid, cart_uuid, "boat and minecart must have distinct UUIDs");
+        .unwrap_or_else(|| {
+            panic!(
+                "missing AddEntity for minecart #{cart_id}:\n{}",
+                fmt_events(&ev)
+            )
+        });
+    assert_ne!(
+        boat_uuid, cart_uuid,
+        "boat and minecart must have distinct UUIDs"
+    );
 
     {
         let st = a.st();
@@ -167,11 +184,16 @@ async fn interacting_with_oak_boat_mounts_player_and_shift_input_dismounts() {
 
     let dismount_mark = a.mark();
     a.send_all(vec![out::player_input(0x20), out::client_tick_end()]);
-    s.until(&a, 10, "SetPassengers dismounts player from boat on shift", |st| {
-        set_passengers_events(&st.events[dismount_mark..])
-            .iter()
-            .any(|(_, v, ps)| *v == boat_id && ps.is_empty())
-    })
+    s.until(
+        &a,
+        10,
+        "SetPassengers dismounts player from boat on shift",
+        |st| {
+            set_passengers_events(&st.events[dismount_mark..])
+                .iter()
+                .any(|(_, v, ps)| *v == boat_id && ps.is_empty())
+        },
+    )
     .await;
 
     // Clear shift flag cleanly.
@@ -191,7 +213,8 @@ async fn interacting_with_minecart_mounts_player_and_shift_input_dismounts() {
     s.service.enable_control().expect("enable_control");
     let a = s.join("Conductor").await;
     a.move_to([0.5, 64.0, 0.5], true);
-    s.fixture_block([2, 64, 0], "rail", &[("shape", "east_west")]).await;
+    s.fixture_block([2, 64, 0], "rail", &[("shape", "east_west")])
+        .await;
     s.tick(1).await;
 
     let cart_id = s.fixture_mob("minecart", [2.5, 64.0625, 0.5]).await;
@@ -208,11 +231,16 @@ async fn interacting_with_minecart_mounts_player_and_shift_input_dismounts() {
 
     let dismount_mark = a.mark();
     a.send_all(vec![out::player_input(0x20), out::client_tick_end()]);
-    s.until(&a, 10, "SetPassengers dismounts player from minecart on shift", |st| {
-        set_passengers_events(&st.events[dismount_mark..])
-            .iter()
-            .any(|(_, v, ps)| *v == cart_id && ps.is_empty())
-    })
+    s.until(
+        &a,
+        10,
+        "SetPassengers dismounts player from minecart on shift",
+        |st| {
+            set_passengers_events(&st.events[dismount_mark..])
+                .iter()
+                .any(|(_, v, ps)| *v == cart_id && ps.is_empty())
+        },
+    )
     .await;
 
     a.send_all(vec![out::player_input(0), out::client_tick_end()]);
@@ -237,7 +265,8 @@ async fn paddle_boat_and_move_vehicle_packets_accepted_on_water_boat() {
     b.move_to([0.5, 64.0, 3.5], true);
     for x in 2..=8 {
         for z in -1..=1 {
-            s.fixture_block([x, 63, z], "water", &[("level", "0")]).await;
+            s.fixture_block([x, 63, z], "water", &[("level", "0")])
+                .await;
         }
     }
     s.tick(1).await;
@@ -320,7 +349,8 @@ async fn minecart_rider_move_vehicle_is_corrected_to_server_position() {
     a.move_to([0.5, 64.0, 0.5], true);
     b.move_to([0.5, 64.0, 3.5], true);
     for x in 2..=6 {
-        s.fixture_block([x, 64, 0], "rail", &[("shape", "east_west")]).await;
+        s.fixture_block([x, 64, 0], "rail", &[("shape", "east_west")])
+            .await;
     }
     s.tick(1).await;
 
@@ -416,7 +446,8 @@ async fn powered_rail_accelerates_minecart_while_unpowered_rail_brakes_it() {
         )
         .await;
     }
-    s.fixture_block([4, 64, 3], "rail", &[("shape", "east_west")]).await;
+    s.fixture_block([4, 64, 3], "rail", &[("shape", "east_west")])
+        .await;
     for x in 5..=10 {
         s.fixture_block(
             [x, 64, 3],
@@ -531,11 +562,16 @@ async fn zombie_targets_attacks_and_converts_villager_on_hard_difficulty() {
     let _zid = s.fixture_mob("zombie", [4.8, 64.0, 0.5]).await;
 
     let zv_kind = vanilla::entity_type("zombie_villager");
-    s.until(&a, 300, "zombie converts villager into zombie_villager", |st| {
-        st.events[mark..]
-            .iter()
-            .any(|e| matches!(e.pkt, Cb::AddEntity { kind, .. } if kind == zv_kind))
-    })
+    s.until(
+        &a,
+        300,
+        "zombie converts villager into zombie_villager",
+        |st| {
+            st.events[mark..]
+                .iter()
+                .any(|e| matches!(e.pkt, Cb::AddEntity { kind, .. } if kind == zv_kind))
+        },
+    )
     .await;
 
     let ev = a.events_since(mark);
@@ -548,7 +584,8 @@ async fn zombie_targets_attacks_and_converts_villager_on_hard_difficulty() {
         fmt_events(&ev)
     );
     assert!(
-        ev.iter().any(|e| matches!(e.pkt, Cb::LevelEvent { kind: 1026, .. })),
+        ev.iter()
+            .any(|e| matches!(e.pkt, Cb::LevelEvent { kind: 1026, .. })),
         "expected LevelEvent 1026 (SOUND_ZOMBIE_INFECTED) on conversion:\n{}",
         fmt_events(&ev)
     );
@@ -639,11 +676,16 @@ async fn natural_spawner_allows_dark_night_spawns_blocks_glowstone_and_caps_mons
     s.tick(1).await;
 
     let mark = a.mark();
-    s.until(&a, 400, "at least 1 natural hostile spawn in dark night chunks", |st| {
-        st.events[mark..]
-            .iter()
-            .any(|e| matches!(e.pkt, Cb::AddEntity { kind, .. } if is_hostile_kind(kind)))
-    })
+    s.until(
+        &a,
+        400,
+        "at least 1 natural hostile spawn in dark night chunks",
+        |st| {
+            st.events[mark..]
+                .iter()
+                .any(|e| matches!(e.pkt, Cb::AddEntity { kind, .. } if is_hostile_kind(kind)))
+        },
+    )
     .await;
     s.tick(60).await;
 
@@ -663,7 +705,10 @@ async fn natural_spawner_allows_dark_night_spawns_blocks_glowstone_and_caps_mons
             );
         }
     }
-    assert!(monster_spawns >= 1, "expected at least one dark-night hostile spawn");
+    assert!(
+        monster_spawns >= 1,
+        "expected at least one dark-night hostile spawn"
+    );
 
     let live_hostiles = a
         .st()

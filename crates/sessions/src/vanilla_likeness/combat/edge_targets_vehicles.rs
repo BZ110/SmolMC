@@ -60,9 +60,21 @@ async fn fist_hit(b: &Backend, kind: &str) {
     let ev = hit(b, &f.a, v).await;
     assert_eq!(attack_sounds(&ev), s(&[STRONG]));
     let dmg = data_floats(&ev, v, V_DAMAGE);
-    assert_eq!(dmg.get(..3), Some(&[10.0f32, 9.0, 8.0][..]), "{kind} damage data over 3 ticks: {dmg:?}");
-    assert_eq!(data_ints(&ev, v, V_HURT).first(), Some(&10), "{kind} hurt time");
-    assert_eq!(data_ints(&ev, v, V_HURTDIR).first(), Some(&-1), "{kind} hurt dir flipped from 1");
+    assert_eq!(
+        dmg.get(..3),
+        Some(&[10.0f32, 9.0, 8.0][..]),
+        "{kind} damage data over 3 ticks: {dmg:?}"
+    );
+    assert_eq!(
+        data_ints(&ev, v, V_HURT).first(),
+        Some(&10),
+        "{kind} hurt time"
+    );
+    assert_eq!(
+        data_ints(&ev, v, V_HURTDIR).first(),
+        Some(&-1),
+        "{kind} hurt dir flipped from 1"
+    );
     assert!(!removed(&ev, v), "{kind} survives 10 damage");
     assert!(dropped(&ev).is_empty());
     f.a.assert_healthy();
@@ -81,10 +93,18 @@ async fn sword_hit(b: &Backend, kind: &str, sword: &str, destroyed: bool, drop: 
     let ev = hit(b, &f.a, v).await;
     assert_eq!(attack_sounds(&ev), s(&[SWEEP]), "{sword} on {kind}");
     if destroyed {
-        assert!(removed(&ev, v), "{sword} destroys the {kind}:\n{}", quiet(&ev));
+        assert!(
+            removed(&ev, v),
+            "{sword} destroys the {kind}:\n{}",
+            quiet(&ev)
+        );
         assert_eq!(dropped(&ev), vec![format!("{drop} x1")], "{kind} drop");
     } else {
-        assert_eq!(data_floats(&ev, v, V_DAMAGE).first(), Some(&40.0), "{sword} on {kind}: damage data");
+        assert_eq!(
+            data_floats(&ev, v, V_DAMAGE).first(),
+            Some(&40.0),
+            "{sword} on {kind}: damage data"
+        );
         assert!(!removed(&ev, v), "40.0 is not above the break threshold");
         assert!(dropped(&ev).is_empty());
     }
@@ -106,15 +126,36 @@ async fn accumulate(b: &Backend) {
     let (v, _) = summon(b, &f.a, "oak_boat", BOAT, "{}").await;
     let m = f.a.mark();
     unfreeze(b).await;
-    exact(b, vec![S::Send(&f.a, atk(v)), S::Ticks(5), S::Send(&f.a, atk(v)), S::Ticks(3)]).await;
+    exact(
+        b,
+        vec![
+            S::Send(&f.a, atk(v)),
+            S::Ticks(5),
+            S::Send(&f.a, atk(v)),
+            S::Ticks(3),
+        ],
+    )
+    .await;
     b.freeze().await;
     let ev = f.a.events_since(m);
     assert_eq!(attack_sounds(&ev), s(&[STRONG, STRONG]));
     let dmg = data_floats(&ev, v, V_DAMAGE);
-    assert_eq!(dmg.get(..8), Some(&[10.0f32, 9.0, 8.0, 7.0, 6.0, 15.0, 14.0, 13.0][..]), "damage data: {dmg:?}");
+    assert_eq!(
+        dmg.get(..8),
+        Some(&[10.0f32, 9.0, 8.0, 7.0, 6.0, 15.0, 14.0, 13.0][..]),
+        "damage data: {dmg:?}"
+    );
     let hurt = data_ints(&ev, v, V_HURT);
-    assert_eq!(hurt.get(..8), Some(&[10, 9, 8, 7, 6, 10, 9, 8][..]), "hurt time data: {hurt:?}");
-    assert_eq!(data_ints(&ev, v, V_HURTDIR), vec![-1, 1], "hurt dir flips per hit");
+    assert_eq!(
+        hurt.get(..8),
+        Some(&[10, 9, 8, 7, 6, 10, 9, 8][..]),
+        "hurt time data: {hurt:?}"
+    );
+    assert_eq!(
+        data_ints(&ev, v, V_HURTDIR),
+        vec![-1, 1],
+        "hurt dir flips per hit"
+    );
     assert!(!removed(&ev, v));
     f.a.assert_healthy();
 }
@@ -130,8 +171,16 @@ async fn creative_discard(b: &Backend, nbt: &str) {
     let (v, _) = summon(b, &f.a, "oak_boat", BOAT, nbt).await;
     let ev = hit(b, &f.a, v).await;
     assert_eq!(attack_sounds(&ev), s(&[STRONG]));
-    assert!(removed(&ev, v), "creative hit discards the boat ({nbt}):\n{}", quiet(&ev));
-    assert!(dropped(&ev).is_empty(), "no drop for creative: {:?}", dropped(&ev));
+    assert!(
+        removed(&ev, v),
+        "creative hit discards the boat ({nbt}):\n{}",
+        quiet(&ev)
+    );
+    assert!(
+        dropped(&ev).is_empty(),
+        "no drop for creative: {:?}",
+        dropped(&ev)
+    );
     f.a.assert_healthy();
 }
 
@@ -144,7 +193,10 @@ async fn invulnerable_survival(b: &Backend) {
     let (v, _) = summon(b, &f.a, "oak_boat", BOAT, "{Invulnerable:1b}").await;
     let ev = hit(b, &f.a, v).await;
     assert_eq!(attack_sounds(&ev), s(&[NODAMAGE]));
-    assert!(data_floats(&ev, v, V_DAMAGE).is_empty(), "no damage data for an invulnerable boat");
+    assert!(
+        data_floats(&ev, v, V_DAMAGE).is_empty(),
+        "no damage data for an invulnerable boat"
+    );
     assert!(!removed(&ev, v));
     f.a.assert_healthy();
 }
@@ -164,14 +216,25 @@ async fn no_crit_on_boat(b: &Backend) {
         vec![
             S::Send(&f.a, mv(&f.a, [0.5, 65.0, 0.5], YAW_POS_X, false)),
             S::Ticks(1),
-            S::Send(&f.a, vec![out::move_pos_rot([0.5, 64.5, 0.5], YAW_POS_X, 0.0, false), out::attack(v), out::client_tick_end()]),
+            S::Send(
+                &f.a,
+                vec![
+                    out::move_pos_rot([0.5, 64.5, 0.5], YAW_POS_X, 0.0, false),
+                    out::attack(v),
+                    out::client_tick_end(),
+                ],
+            ),
             S::Ticks(2),
         ],
     )
     .await;
     let ev = f.a.events_since(m);
     assert_eq!(attack_sounds(&ev), s(&[STRONG]), "falling hit on a boat");
-    assert_eq!(data_floats(&ev, v, V_DAMAGE).first(), Some(&10.0), "no crit multiplier on a boat");
+    assert_eq!(
+        data_floats(&ev, v, V_DAMAGE).first(),
+        Some(&10.0),
+        "no crit multiplier on a boat"
+    );
     assert_eq!(animations(&ev, v, CRIT_ANIM), 0, "no crit animation");
     f.a.assert_healthy();
 }
@@ -198,7 +261,13 @@ async fn sprint_push(b: &Backend) {
     exact(
         b,
         vec![
-            S::Send(&f.a, vec![out::player_command(ae, out::START_SPRINTING, 0), out::client_tick_end()]),
+            S::Send(
+                &f.a,
+                vec![
+                    out::player_command(ae, out::START_SPRINTING, 0),
+                    out::client_tick_end(),
+                ],
+            ),
             S::Ticks(1),
             S::Send(&f.a, atk(v)),
             S::Ticks(2),
@@ -207,10 +276,22 @@ async fn sprint_push(b: &Backend) {
     .await;
     b.freeze().await;
     let ev = f.a.events_since(m);
-    assert_eq!(attack_sounds(&ev), s(&["entity.player.attack.knockback", STRONG]));
+    assert_eq!(
+        attack_sounds(&ev),
+        s(&["entity.player.attack.knockback", STRONG])
+    );
     let r = yaw_rad(YAW_POS_X);
-    let want = lp_vec3_roundtrip([f64::from(-mth_sin(r) * 0.5f32), 0.1, f64::from(mth_cos(r) * 0.5f32)]);
-    assert_eq!(first_motion(&ev, v), Some(want), "boat push motion:\n{}", quiet(&ev));
+    let want = lp_vec3_roundtrip([
+        f64::from(-mth_sin(r) * 0.5f32),
+        0.1,
+        f64::from(mth_cos(r) * 0.5f32),
+    ]);
+    assert_eq!(
+        first_motion(&ev, v),
+        Some(want),
+        "boat push motion:\n{}",
+        quiet(&ev)
+    );
     f.a.assert_healthy();
 }
 
@@ -239,14 +320,29 @@ async fn sprint_push(b: &Backend) {
 ///   riders treated as on ground (vertical boost to 0.3608) or given the
 ///   vehicle's motion.
 async fn rider_knockback(b: &Backend) {
-    let f = arena(b, p(A_POS, YAW_POS_X, &[]), p([2.5, 64.0, 2.5], YAW_POS_X, &[]), None).await;
+    let f = arena(
+        b,
+        p(A_POS, YAW_POS_X, &[]),
+        p([2.5, 64.0, 2.5], YAW_POS_X, &[]),
+        None,
+    )
+    .await;
     let (v, _) = summon(b, &f.a, "oak_boat", BOAT, "{}").await;
     let dm = f.d.mark();
-    f.d.send_all(vec![out::interact(v, 0, [0.0, 0.2, 0.0], false), out::client_tick_end()]);
+    f.d.send_all(vec![
+        out::interact(v, 0, [0.0, 0.2, 0.0], false),
+        out::client_tick_end(),
+    ]);
     b.quiet().await;
     b.tick_bulk(3).await;
     let did = f.d.entity();
-    assert!(passengers(&f.d.events_since(dm)).iter().any(|(veh, ps)| *veh == v && *ps == vec![did]), "PRECONDITION: D rides the boat:\n{}", tail(&f.d, 15));
+    assert!(
+        passengers(&f.d.events_since(dm))
+            .iter()
+            .any(|(veh, ps)| *veh == v && *ps == vec![did]),
+        "PRECONDITION: D rides the boat:\n{}",
+        tail(&f.d, 15)
+    );
     let m = f.d.mark();
     let am = f.a.mark();
     f.a.send_all(atk(did));
@@ -255,10 +351,26 @@ async fn rider_knockback(b: &Backend) {
     let ev = f.d.events_since(m);
     assert_eq!(attack_sounds(&f.a.events_since(am)), s(&[STRONG]));
     assert_health(&f.d, 19.0, "rider punched");
-    let got = first_motion(&ev, did).unwrap_or_else(|| panic!("no knockback motion for the rider:\n{}", quiet(&ev)));
-    let want = lp_vec3_roundtrip(knockback(resting(), DEFAULT_KNOCKBACK, A_POS[0] - BOAT[0], A_POS[2] - BOAT[2], 0.0, false));
-    assert_eq!(got, want, "rider knockback (a passenger is never on ground after its player tick)");
-    assert!(!passengers(&ev).iter().any(|(veh, ps)| *veh == v && ps.is_empty()), "the rider stays mounted");
+    let got = first_motion(&ev, did)
+        .unwrap_or_else(|| panic!("no knockback motion for the rider:\n{}", quiet(&ev)));
+    let want = lp_vec3_roundtrip(knockback(
+        resting(),
+        DEFAULT_KNOCKBACK,
+        A_POS[0] - BOAT[0],
+        A_POS[2] - BOAT[2],
+        0.0,
+        false,
+    ));
+    assert_eq!(
+        got, want,
+        "rider knockback (a passenger is never on ground after its player tick)"
+    );
+    assert!(
+        !passengers(&ev)
+            .iter()
+            .any(|(veh, ps)| *veh == v && ps.is_empty()),
+        "the rider stays mounted"
+    );
     f.d.assert_healthy();
 }
 
@@ -278,20 +390,39 @@ async fn own_vehicle(b: &Backend, sword: Option<&str>) {
     let f = solo(b, &items).await;
     let (v, _) = summon(b, &f.a, "oak_boat", BOAT, "{}").await;
     let am = f.a.mark();
-    f.a.send_all(vec![out::interact(v, 0, [0.0, 0.2, 0.0], false), out::client_tick_end()]);
+    f.a.send_all(vec![
+        out::interact(v, 0, [0.0, 0.2, 0.0], false),
+        out::client_tick_end(),
+    ]);
     b.quiet().await;
     b.tick_bulk(20).await;
     let aid = f.a.entity();
-    assert!(passengers(&f.a.events_since(am)).iter().any(|(veh, ps)| *veh == v && *ps == vec![aid]), "PRECONDITION: A rides the boat:\n{}", tail(&f.a, 15));
+    assert!(
+        passengers(&f.a.events_since(am))
+            .iter()
+            .any(|(veh, ps)| *veh == v && *ps == vec![aid]),
+        "PRECONDITION: A rides the boat:\n{}",
+        tail(&f.a, 15)
+    );
     let ev = hit(b, &f.a, v).await;
-    let left = passengers(&ev).iter().any(|(veh, ps)| *veh == v && ps.is_empty());
+    let left = passengers(&ev)
+        .iter()
+        .any(|(veh, ps)| *veh == v && ps.is_empty());
     match sword {
         None => {
-            assert_eq!(data_floats(&ev, v, V_DAMAGE).first(), Some(&10.0), "own boat punched");
+            assert_eq!(
+                data_floats(&ev, v, V_DAMAGE).first(),
+                Some(&10.0),
+                "own boat punched"
+            );
             assert!(!removed(&ev, v) && !left, "A keeps riding:\n{}", quiet(&ev));
         }
         Some(w) => {
-            assert!(removed(&ev, v), "{w} destroys the own boat:\n{}", quiet(&ev));
+            assert!(
+                removed(&ev, v),
+                "{w} destroys the own boat:\n{}",
+                quiet(&ev)
+            );
             assert!(left, "A receives SetPassengers(boat, []):\n{}", quiet(&ev));
             assert_eq!(dropped(&ev), vec!["oak_boat x1".to_string()]);
         }
@@ -317,7 +448,14 @@ async fn passenger_crit(b: &Backend, ride: bool) {
     let (v, _) = summon(b, &f.a, "oak_boat", [0.5, 64.0, 3.5], "{}").await;
     let cmd = format!("ride {NA} mount @e[type=minecraft:oak_boat,limit=1]");
     if let (true, Backend::SmolMc(_)) = (ride, b) {
-        op(b, &f.a, &cmd, "started riding", "commands.ride.mount.success[").await;
+        op(
+            b,
+            &f.a,
+            &cmd,
+            "started riding",
+            "commands.ride.mount.success[",
+        )
+        .await;
     }
     let m = f.a.mark();
     let console = match b {
@@ -327,7 +465,15 @@ async fn passenger_crit(b: &Backend, ride: bool) {
     begin_exact(b).await;
     send_exact(b, &f.a, mv(&f.a, [0.5, 65.0, 0.5], YAW_POS_X, false)).await;
     ticks_exact(b, 1).await;
-    send_exact(b, &f.a, vec![out::move_pos_rot([0.5, 64.5, 0.5], YAW_POS_X, 0.0, false), out::client_tick_end()]).await;
+    send_exact(
+        b,
+        &f.a,
+        vec![
+            out::move_pos_rot([0.5, 64.5, 0.5], YAW_POS_X, 0.0, false),
+            out::client_tick_end(),
+        ],
+    )
+    .await;
     if let (true, Backend::Stock(s)) = (ride, b) {
         s.command(&cmd);
     }
@@ -337,22 +483,43 @@ async fn passenger_crit(b: &Backend, ride: bool) {
     settle_exact(b).await;
     end_exact(b).await;
     if let (true, Backend::Stock(s), Some(c)) = (ride, b, console) {
-        s.wait_line(c, |l| l.contains("started riding"), std::time::Duration::from_secs(5), "ride feedback").await;
+        s.wait_line(
+            c,
+            |l| l.contains("started riding"),
+            std::time::Duration::from_secs(5),
+            "ride feedback",
+        )
+        .await;
     }
     let ev = f.a.events_since(m);
     let aid = f.a.entity();
     if ride {
-        assert!(passengers(&ev).iter().any(|(veh, ps)| *veh == v && *ps == vec![aid]), "PRECONDITION: A mounted:\n{}", quiet(&ev));
+        assert!(
+            passengers(&ev)
+                .iter()
+                .any(|(veh, ps)| *veh == v && *ps == vec![aid]),
+            "PRECONDITION: A mounted:\n{}",
+            quiet(&ev)
+        );
     }
     let snd = attack_sounds(&ev);
     if ride {
         assert_health(&f.d, 19.0, "airborne passenger hit");
         assert_eq!(snd, s(&[STRONG]));
-        assert_eq!(animations(&ev, f.d.entity(), CRIT_ANIM), 0, "no crit animation for a passenger");
+        assert_eq!(
+            animations(&ev, f.d.entity(), CRIT_ANIM),
+            0,
+            "no crit animation for a passenger"
+        );
     } else {
         assert_health(&f.d, 18.5, "airborne hit (control)");
         assert_eq!(snd, s(&["entity.player.attack.crit"]));
-        assert_eq!(animations(&ev, f.d.entity(), CRIT_ANIM), 1, "crit animation (control):\n{}", quiet(&ev));
+        assert_eq!(
+            animations(&ev, f.d.entity(), CRIT_ANIM),
+            1,
+            "crit animation (control):\n{}",
+            quiet(&ev)
+        );
     }
     f.a.assert_healthy();
 }
@@ -392,12 +559,32 @@ async fn passenger_crit(b: &Backend, ride: bool) {
 ///   the vehicle's, the vehicle's motion ignored, riders kept on ground
 ///   (sweeping) while riding, or treated as airborne at once.
 async fn sweep_riding_cart(b: &Backend, moving: bool, wait: u64) {
-    let f = arena(b, p(A_POS, YAW_POS_X, &[(HOTBAR0, "diamond_sword", 1)]), p(B_POS, YAW_NEG_X, &[]), None).await;
+    let f = arena(
+        b,
+        p(A_POS, YAW_POS_X, &[(HOTBAR0, "diamond_sword", 1)]),
+        p(B_POS, YAW_NEG_X, &[]),
+        None,
+    )
+    .await;
     let motion = if moving { "0.4d" } else { "0.0d" };
-    let (v, _) = summon(b, &f.a, "minecart", [0.5, 64.5, -1.5], &format!("{{NoGravity:1b,Motion:[{motion},0.0d,0.0d]}}")).await;
+    let (v, _) = summon(
+        b,
+        &f.a,
+        "minecart",
+        [0.5, 64.5, -1.5],
+        &format!("{{NoGravity:1b,Motion:[{motion},0.0d,0.0d]}}"),
+    )
+    .await;
     let cmd = format!("ride {NA} mount @e[type=minecraft:minecart,limit=1]");
     if let Backend::SmolMc(_) = b {
-        op(b, &f.a, &cmd, "started riding", "commands.ride.mount.success[").await;
+        op(
+            b,
+            &f.a,
+            &cmd,
+            "started riding",
+            "commands.ride.mount.success[",
+        )
+        .await;
     }
     let m = f.a.mark();
     let console = match b {
@@ -414,15 +601,35 @@ async fn sweep_riding_cart(b: &Backend, moving: bool, wait: u64) {
     settle_exact(b).await;
     end_exact(b).await;
     if let (Backend::Stock(s), Some(c)) = (b, console) {
-        s.wait_line(c, |l| l.contains("started riding"), std::time::Duration::from_secs(5), "ride feedback").await;
+        s.wait_line(
+            c,
+            |l| l.contains("started riding"),
+            std::time::Duration::from_secs(5),
+            "ride feedback",
+        )
+        .await;
     }
     let ev = f.a.events_since(m);
     let aid = f.a.entity();
-    assert!(passengers(&ev).iter().any(|(veh, ps)| *veh == v && *ps == vec![aid]), "PRECONDITION: A mounted the cart:\n{}", quiet(&ev));
+    assert!(
+        passengers(&ev)
+            .iter()
+            .any(|(veh, ps)| *veh == v && *ps == vec![aid]),
+        "PRECONDITION: A mounted the cart:\n{}",
+        quiet(&ev)
+    );
     assert_health(&f.d, 13.0, "diamond sword from a passenger (no crit)");
     let want = if moving || wait > 1 { STRONG } else { SWEEP };
-    assert_eq!(attack_sounds(&ev), s(&[want]), "cart moving: {moving}, attack {wait} tick(s) after the mount");
-    assert_eq!(animations(&ev, f.d.entity(), CRIT_ANIM), 0, "no crit for a passenger");
+    assert_eq!(
+        attack_sounds(&ev),
+        s(&[want]),
+        "cart moving: {moving}, attack {wait} tick(s) after the mount"
+    );
+    assert_eq!(
+        animations(&ev, f.d.entity(), CRIT_ANIM),
+        0,
+        "no crit for a passenger"
+    );
     f.a.assert_healthy();
 }
 

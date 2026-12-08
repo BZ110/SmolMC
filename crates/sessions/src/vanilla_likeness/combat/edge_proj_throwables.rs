@@ -10,10 +10,19 @@ use crate::vanilla_likeness::harness::backend::Backend;
 
 /// Throws the main-hand item along +x and lets `ticks` (stepped) ticks pass.
 /// Returns the shooter's and target's events.
-async fn throw_at(b: &Backend, a: &Client, d: &Client, seq: i32, ticks: u64) -> (Vec<Event>, Vec<Event>) {
+async fn throw_at(
+    b: &Backend,
+    a: &Client,
+    d: &Client,
+    seq: i32,
+    ticks: u64,
+) -> (Vec<Event>, Vec<Event>) {
     let am = a.mark();
     let dm = d.mark();
-    a.send_all(vec![out::use_item(0, seq, YAW_POS_X, 0.0), out::client_tick_end()]);
+    a.send_all(vec![
+        out::use_item(0, seq, YAW_POS_X, 0.0),
+        out::client_tick_end(),
+    ]);
     b.quiet().await;
     for _ in 0..ticks {
         b.tick(1).await;
@@ -54,12 +63,29 @@ async fn zero_damage_throw(b: &Backend, item: &str, pvp: bool) {
     assert_eq!(thrown.len(), 1, "one {item}:\n{}", quiet(&ae));
     let (id, owner, _) = thrown[0];
     assert_eq!(owner, a.entity(), "{item} owner");
-    assert!(entity_events(&ae, id).contains(&3), "{item} breaks with entity event 3:\n{}", quiet(&ae));
+    assert!(
+        entity_events(&ae, id).contains(&3),
+        "{item} breaks with entity event 3:\n{}",
+        quiet(&ae)
+    );
     assert!(removed(&ae, id), "{item} removed on the player");
     let target = d.entity();
-    assert!(damage_events(&de, target).is_empty() && damage_events(&ae, target).is_empty(), "no DamageEvent for a zero-damage hit:\n{}", quiet(&de));
-    assert!(!de.iter().any(|e| matches!(e.pkt, Cb::HurtAnimation { id, .. } if id == target)), "no HurtAnimation:\n{}", quiet(&de));
-    assert!(motions(&de, target).is_empty(), "no knockback motion:\n{}", quiet(&de));
+    assert!(
+        damage_events(&de, target).is_empty() && damage_events(&ae, target).is_empty(),
+        "no DamageEvent for a zero-damage hit:\n{}",
+        quiet(&de)
+    );
+    assert!(
+        !de.iter()
+            .any(|e| matches!(e.pkt, Cb::HurtAnimation { id, .. } if id == target)),
+        "no HurtAnimation:\n{}",
+        quiet(&de)
+    );
+    assert!(
+        motions(&de, target).is_empty(),
+        "no knockback motion:\n{}",
+        quiet(&de)
+    );
     assert_health(&d, 20.0, "zero damage");
     a.assert_healthy();
     d.assert_healthy();
@@ -100,19 +126,37 @@ async fn pearl_on_player(b: &Backend) {
     assert_eq!(teleports.len(), 1, "one owner teleport:\n{}", quiet(&ae));
     let (pos, relatives) = teleports[0];
     let e = 1e-9;
-    let x = (0.5 + 1.5 * 0.99f32 as f64 * (1.0 - SPREAD), 0.5 + 1.5 * 0.99f32 as f64 * (1.0 + SPREAD));
-    let y = (65.52 + (-1.5 * SPREAD - 0.03) * 0.99f32 as f64, 65.52 + (1.5 * SPREAD - 0.03) * 0.99f32 as f64);
+    let x = (
+        0.5 + 1.5 * 0.99f32 as f64 * (1.0 - SPREAD),
+        0.5 + 1.5 * 0.99f32 as f64 * (1.0 + SPREAD),
+    );
+    let y = (
+        65.52 + (-1.5 * SPREAD - 0.03) * 0.99f32 as f64,
+        65.52 + (1.5 * SPREAD - 0.03) * 0.99f32 as f64,
+    );
     let dz = 1.5 * SPREAD * 0.99f32 as f64;
-    assert!(pos[0] >= x.0 - e && pos[0] <= x.1 + e, "teleport x {pos:?} outside {x:?}");
-    assert!(pos[1] >= y.0 - 1e-6 && pos[1] <= y.1 + 1e-6, "teleport y {pos:?} outside {y:?}");
-    assert!((pos[2] - 0.5).abs() <= dz + e, "teleport z {pos:?} outside 0.5 +- {dz}");
+    assert!(
+        pos[0] >= x.0 - e && pos[0] <= x.1 + e,
+        "teleport x {pos:?} outside {x:?}"
+    );
+    assert!(
+        pos[1] >= y.0 - 1e-6 && pos[1] <= y.1 + 1e-6,
+        "teleport y {pos:?} outside {y:?}"
+    );
+    assert!(
+        (pos[2] - 0.5).abs() <= dz + e,
+        "teleport z {pos:?} outside 0.5 +- {dz}"
+    );
     assert_eq!(relatives, 24, "only rotation is relative");
     assert_health(&a, 15.0, "ender pearl damage 5 to the thrower");
     let pearl = damage_type(&a, "ender_pearl");
     let own = damage_events(&ae, a.entity());
     assert_eq!(own, vec![(pearl, -1, -1, None)], "pearl damage source");
     assert_health(&d, 20.0, "the hit player takes nothing");
-    assert!(damage_events(&de, d.entity()).is_empty(), "no DamageEvent for the hit player");
+    assert!(
+        damage_events(&de, d.entity()).is_empty(),
+        "no DamageEvent for the hit player"
+    );
     a.assert_healthy();
     d.assert_healthy();
 }
@@ -139,14 +183,31 @@ async fn hook_player(b: &Backend) {
     let hooks = added(&ae, "fishing_bobber");
     assert_eq!(hooks.len(), 1, "one hook:\n{}", quiet(&ae));
     let hook = hooks[0].0;
-    assert_eq!(last_meta(&ae, hook, 8), Some(MetaValue::Int(d.entity() + 1)), "hook attached to the target:\n{}", quiet(&ae));
+    assert_eq!(
+        last_meta(&ae, hook, 8),
+        Some(MetaValue::Int(d.entity() + 1)),
+        "hook attached to the target:\n{}",
+        quiet(&ae)
+    );
     let (re, rde) = throw_at(b, &a, &d, 2, 3).await;
-    assert!(entity_events(&re, hook).contains(&31), "reeling a hooked entity sends event 31:\n{}", quiet(&re));
+    assert!(
+        entity_events(&re, hook).contains(&31),
+        "reeling a hooked entity sends event 31:\n{}",
+        quiet(&re)
+    );
     assert!(removed(&re, hook), "hook removed after reeling");
     b.refresh_inventory(&a).await;
-    assert_eq!(slot_damage(&a, HOTBAR0), Some(5), "rod wear for a hooked entity: {}", slot_show(&a, HOTBAR0));
+    assert_eq!(
+        slot_damage(&a, HOTBAR0),
+        Some(5),
+        "rod wear for a hooked entity: {}",
+        slot_show(&a, HOTBAR0)
+    );
     assert_health(&d, 20.0, "hooking does not damage");
-    assert!(damage_events(&de, d.entity()).is_empty() && damage_events(&rde, d.entity()).is_empty(), "no DamageEvent for the hooked player");
+    assert!(
+        damage_events(&de, d.entity()).is_empty() && damage_events(&rde, d.entity()).is_empty(),
+        "no DamageEvent for the hooked player"
+    );
     a.assert_healthy();
     d.assert_healthy();
 }
@@ -170,7 +231,12 @@ async fn wind_charge(b: &Backend) {
     assert_eq!(thrown.len(), 1, "one wind charge:\n{}", quiet(&ae));
     assert_health(&d, 19.0, "wind charge deals exactly 1");
     let ty = damage_type(&d, "wind_charge");
-    assert_eq!(damage_events(&de, d.entity()), vec![(ty, a.entity(), thrown[0].0, None)], "wind charge DamageEvent:\n{}", quiet(&de));
+    assert_eq!(
+        damage_events(&de, d.entity()),
+        vec![(ty, a.entity(), thrown[0].0, None)],
+        "wind charge DamageEvent:\n{}",
+        quiet(&de)
+    );
     assert_health(&a, 20.0, "the burst damages nobody");
     a.assert_healthy();
     d.assert_healthy();

@@ -33,8 +33,8 @@
 //!   `Player.attack`: `fullStrengthAttack = attackStrengthScale > 0.9F`;
 //!   `attackVisualEffects` plays `PLAYER_ATTACK_WEAK` otherwise.
 use super::edge_audit_support::*;
-use super::edge_death_common::{damage, duelists, gamerule, weaken, ATTACKER, DEFENDER};
-use super::edge_death_common::{combat_status, Combat};
+use super::edge_death_common::{ATTACKER, DEFENDER, damage, duelists, gamerule, weaken};
+use super::edge_death_common::{Combat, combat_status};
 use super::edge_defense_support::{dtype, health_after_first, own_absorption};
 use super::edge_mobs_support::dual;
 use super::pvp_layers::{effect, hit};
@@ -78,39 +78,102 @@ fn bed_occupied(c: &Client, p: [i32; 3]) -> Option<bool> {
 ///   Animate/teleport, the bed left occupied, damage cancelled by sleep.
 async fn damage_wakes_sleeper(b: &Backend) {
     let (a, d) = duelists(b, &[], &[(HOTBAR0, "white_bed", 1)]).await;
-    d.send_all(vec![out::move_pos_rot(B_POS, 180.0, 0.0, true), out::client_tick_end()]);
+    d.send_all(vec![
+        out::move_pos_rot(B_POS, 180.0, 0.0, true),
+        out::client_tick_end(),
+    ]);
     b.quiet().await;
     b.tick_bulk(2).await;
-    d.send(out::use_item_on(0, [4, 63, 0], 1, [0.5, 1.0, 0.5], false, 1));
+    d.send(out::use_item_on(
+        0,
+        [4, 63, 0],
+        1,
+        [0.5, 1.0, 0.5],
+        false,
+        1,
+    ));
     b.quiet().await;
     b.tick_bulk(2).await;
     b.until(&a, 10, "PRECONDITION: bed placed", |st| {
-        st.block(BED_HEAD).is_some_and(|s| vanilla::describe_state(s).starts_with("white_bed["))
+        st.block(BED_HEAD)
+            .is_some_and(|s| vanilla::describe_state(s).starts_with("white_bed["))
     })
     .await;
     b.time_set(13_000).await;
-    d.send(out::use_item_on(0, BED_FOOT, 1, [0.5, 0.5625, 0.5], false, 2));
+    d.send(out::use_item_on(
+        0,
+        BED_FOOT,
+        1,
+        [0.5, 0.5625, 0.5],
+        false,
+        2,
+    ));
     b.quiet().await;
     b.tick_bulk(3).await;
     let did = d.entity();
     b.until(&a, 10, "PRECONDITION: defender sleeping", |st| {
-        matches!(st.entities.get(&did).and_then(|e| e.meta.get(&META_POSE)), Some(MetaValue::Pose(POSE_SLEEPING)))
+        matches!(
+            st.entities.get(&did).and_then(|e| e.meta.get(&META_POSE)),
+            Some(MetaValue::Pose(POSE_SLEEPING))
+        )
     })
     .await;
-    assert_eq!(bed_occupied(&a, BED_HEAD), Some(true), "PRECONDITION: occupied bed");
+    assert_eq!(
+        bed_occupied(&a, BED_HEAD),
+        Some(true),
+        "PRECONDITION: occupied bed"
+    );
     let (am, dm) = (a.mark(), d.mark());
     hit(b, &a, &d).await;
     b.tick_bulk(2).await;
     let (aev, dev) = (a.events_since(am), d.events_since(dm));
-    let wake = |ev: &[Event]| ev.iter().position(|e| matches!(e.pkt, Cb::Animate { id, action: 0 } if id == did));
-    let dw = wake(&dev).unwrap_or_else(|| panic!("defender must receive Animate(self, WAKE_UP): {}", quiet(&dev)));
-    assert!(wake(&aev).is_some(), "attacker must receive Animate(defender, WAKE_UP): {}", quiet(&aev));
-    let dmg = dev.iter().position(|e| matches!(e.pkt, Cb::DamageEvent { id, .. } if id == did));
-    assert!(dmg.is_some_and(|i| i > dw), "wake-up precedes the DamageEvent: {}", quiet(&dev));
-    assert!(dev[dw..].iter().any(|e| matches!(e.pkt, Cb::PlayerPosition { .. })), "stand-up teleport after waking: {}", quiet(&dev));
-    assert_eq!(meta_of(&a, did, META_POSE), Some(MetaValue::Pose(POSE_STANDING)), "pose after waking: {}", quiet(&aev));
-    assert_eq!(bed_occupied(&a, BED_HEAD), Some(false), "bed head after waking");
-    assert_eq!(health_after_first(&dev, did, player_attack_type(&d)), Some(19.0), "the punch lands: {}", quiet(&dev));
+    let wake = |ev: &[Event]| {
+        ev.iter()
+            .position(|e| matches!(e.pkt, Cb::Animate { id, action: 0 } if id == did))
+    };
+    let dw = wake(&dev).unwrap_or_else(|| {
+        panic!(
+            "defender must receive Animate(self, WAKE_UP): {}",
+            quiet(&dev)
+        )
+    });
+    assert!(
+        wake(&aev).is_some(),
+        "attacker must receive Animate(defender, WAKE_UP): {}",
+        quiet(&aev)
+    );
+    let dmg = dev
+        .iter()
+        .position(|e| matches!(e.pkt, Cb::DamageEvent { id, .. } if id == did));
+    assert!(
+        dmg.is_some_and(|i| i > dw),
+        "wake-up precedes the DamageEvent: {}",
+        quiet(&dev)
+    );
+    assert!(
+        dev[dw..]
+            .iter()
+            .any(|e| matches!(e.pkt, Cb::PlayerPosition { .. })),
+        "stand-up teleport after waking: {}",
+        quiet(&dev)
+    );
+    assert_eq!(
+        meta_of(&a, did, META_POSE),
+        Some(MetaValue::Pose(POSE_STANDING)),
+        "pose after waking: {}",
+        quiet(&aev)
+    );
+    assert_eq!(
+        bed_occupied(&a, BED_HEAD),
+        Some(false),
+        "bed head after waking"
+    );
+    assert_eq!(
+        health_after_first(&dev, did, player_attack_type(&d)),
+        Some(19.0),
+        "the punch lands: {}",
+        quiet(&dev)
+    );
     a.assert_healthy();
     d.assert_healthy();
 }
@@ -128,24 +191,56 @@ async fn damage_wakes_sleeper(b: &Backend) {
 ///   absorption soaked entirely, a missing DamageEvent for an absorbed hit,
 ///   absorption not spent before health.
 async fn absorbed(b: &Backend, sword: bool) {
-    let items: Vec<(usize, &str, i32)> = if sword { vec![(HOTBAR0, "diamond_sword", 1)] } else { vec![] };
+    let items: Vec<(usize, &str, i32)> = if sword {
+        vec![(HOTBAR0, "diamond_sword", 1)]
+    } else {
+        vec![]
+    };
     let (a, d) = duelists(b, &items, &[]).await;
     effect(b, &d, DEFENDER, "absorption", 0).await;
-    b.until(&d, 5, "PRECONDITION: absorption 4.0 synced", |st| matches!(st.self_meta.get(&17), Some(MetaValue::Float(x)) if *x == 4.0)).await;
+    b.until(
+        &d,
+        5,
+        "PRECONDITION: absorption 4.0 synced",
+        |st| matches!(st.self_meta.get(&17), Some(MetaValue::Float(x)) if *x == 4.0),
+    )
+    .await;
     let dm = d.mark();
     hit(b, &a, &d).await;
     b.tick_bulk(20).await;
     let dev = d.events_since(dm);
-    assert_eq!(damage_events(&dev, d.entity()).len(), 1, "one DamageEvent: {}", quiet(&dev));
-    let enters = combat_status(&dev).into_iter().filter(|(k, _)| *k == Combat::Enter).count();
+    assert_eq!(
+        damage_events(&dev, d.entity()).len(),
+        1,
+        "one DamageEvent: {}",
+        quiet(&dev)
+    );
+    let enters = combat_status(&dev)
+        .into_iter()
+        .filter(|(k, _)| *k == Combat::Enter)
+        .count();
     if sword {
         assert_eq!(own_absorption(&d), Some(0.0), "absorption spent");
         assert_health(&d, 17.0, "7 through 4 absorption");
-        assert_eq!(enters, 1, "a hit that reached health enters combat: {}", quiet(&dev));
+        assert_eq!(
+            enters,
+            1,
+            "a hit that reached health enters combat: {}",
+            quiet(&dev)
+        );
     } else {
-        assert_eq!(own_absorption(&d), Some(3.0), "absorption after a 1.0 punch");
+        assert_eq!(
+            own_absorption(&d),
+            Some(3.0),
+            "absorption after a 1.0 punch"
+        );
         assert_health(&d, 20.0, "fully absorbed punch");
-        assert_eq!(enters, 0, "a fully absorbed hit records no combat damage: {}", quiet(&dev));
+        assert_eq!(
+            enters,
+            0,
+            "a fully absorbed hit records no combat damage: {}",
+            quiet(&dev)
+        );
     }
     a.assert_healthy();
     d.assert_healthy();
@@ -174,13 +269,22 @@ async fn creative_damage(b: &Backend, ty: &str) {
         damage_rejected(b, &a, DEFENDER, 5.0, ty).await;
         b.tick_bulk(3).await;
         let dev = d.events_since(dm);
-        assert!(damage_events(&dev, d.entity()).is_empty(), "no DamageEvent for a creative player: {}", quiet(&dev));
+        assert!(
+            damage_events(&dev, d.entity()).is_empty(),
+            "no DamageEvent for a creative player: {}",
+            quiet(&dev)
+        );
         assert_health(&d, 20.0, "creative player, generic damage");
     } else {
         damage(b, &a, DEFENDER, 5.0, ty, None).await;
         b.tick_bulk(2).await;
         let dev = d.events_since(dm);
-        assert_eq!(health_after_first(&dev, d.entity(), dtype(&d, ty)), Some(15.0), "creative player, {ty}: {}", quiet(&dev));
+        assert_eq!(
+            health_after_first(&dev, d.entity(), dtype(&d, ty)),
+            Some(15.0),
+            "creative player, {ty}: {}",
+            quiet(&dev)
+        );
     }
     a.assert_healthy();
     d.assert_healthy();
@@ -211,8 +315,13 @@ async fn charge_after_respawn(b: &Backend) {
     let (a, d) = duelists(b, &[], &[]).await;
     match b {
         Backend::Stock(s) => {
-            let q = s.run("gamerule respawn_radius", "is currently set to").await;
-            assert!(q.trim_end().ends_with(" 0"), "PRECONDITION stock respawn_radius 0: {q}");
+            let q = s
+                .run("gamerule respawn_radius", "is currently set to")
+                .await;
+            assert!(
+                q.trim_end().ends_with(" 0"),
+                "PRECONDITION stock respawn_radius 0: {q}"
+            );
         }
         Backend::SmolMc(_) => gamerule(b, &d, "respawn_radius", "0").await,
     }
@@ -225,10 +334,26 @@ async fn charge_after_respawn(b: &Backend) {
     send_exact(b, &a, vec![out::client_command(0)]).await;
     ticks_exact(b, 1).await;
     settle_exact(b).await;
-    let respawned = a.events_since(am).iter().any(|e| e.id == vanilla::play_cb::RESPAWN);
-    assert!(respawned, "PRECONDITION: Respawn after PERFORM_RESPAWN: {}", quiet(&a.events_since(am)));
+    let respawned = a
+        .events_since(am)
+        .iter()
+        .any(|e| e.id == vanilla::play_cb::RESPAWN);
+    assert!(
+        respawned,
+        "PRECONDITION: Respawn after PERFORM_RESPAWN: {}",
+        quiet(&a.events_since(am))
+    );
     let dm = d.mark();
-    send_exact(b, &a, vec![out::player_loaded(), out::attack(d.entity()), out::client_tick_end()]).await;
+    send_exact(
+        b,
+        &a,
+        vec![
+            out::player_loaded(),
+            out::attack(d.entity()),
+            out::client_tick_end(),
+        ],
+    )
+    .await;
     ticks_exact(b, 2).await;
     settle_exact(b).await;
     end_exact(b).await;
@@ -236,13 +361,28 @@ async fn charge_after_respawn(b: &Backend) {
         Cb::PlayerPosition { pos, .. } => Some(pos),
         _ => None,
     });
-    assert_eq!(pos, Some(A_POS), "PRECONDITION: respawn at the spawn column");
+    assert_eq!(
+        pos,
+        Some(A_POS),
+        "PRECONDITION: respawn at the spawn column"
+    );
     let dev = d.events_since(dm);
     let names = sound_names(&dev);
-    assert!(names.iter().any(|n| n == "entity.player.attack.weak"), "weak attack sound expected: {names:?}\n{}", quiet(&dev));
-    assert!(!names.iter().any(|n| n == "entity.player.attack.strong"), "no strong attack sound: {names:?}");
+    assert!(
+        names.iter().any(|n| n == "entity.player.attack.weak"),
+        "weak attack sound expected: {names:?}\n{}",
+        quiet(&dev)
+    );
+    assert!(
+        !names.iter().any(|n| n == "entity.player.attack.strong"),
+        "no strong attack sound: {names:?}"
+    );
     let h = health(&d);
-    assert!(h > 19.0 && h < 20.0, "a fresh entity's punch is weak: vanilla health in (19, 20), got {h}\n{}", quiet(&dev));
+    assert!(
+        h > 19.0 && h < 20.0,
+        "a fresh entity's punch is weak: vanilla health in (19, 20), got {h}\n{}",
+        quiet(&dev)
+    );
     d.assert_healthy();
 }
 
@@ -267,14 +407,25 @@ async fn charge_after_reconnect(b: &Backend) {
     let a2 = b.join(ATTACKER).await;
     if let Backend::SmolMc(s) = b {
         place(&a2, A_POS, YAW_POS_X, true);
-        s.fixture_inventory(&a2, &[(HOTBAR0, "diamond_axe", 1)]).await;
+        s.fixture_inventory(&a2, &[(HOTBAR0, "diamond_axe", 1)])
+            .await;
     }
     let did = d.entity();
-    b.until(&a2, 10, "PRECONDITION: defender tracked after reconnect", |st| st.entities.contains_key(&did)).await;
+    b.until(
+        &a2,
+        10,
+        "PRECONDITION: defender tracked after reconnect",
+        |st| st.entities.contains_key(&did),
+    )
+    .await;
     ticks_exact(b, 1).await;
     {
         let st = a2.st();
-        assert_eq!(st.inventory.get(HOTBAR0).map(|s| s.name()), Some("diamond_axe"), "PRECONDITION: axe in hand after reconnect");
+        assert_eq!(
+            st.inventory.get(HOTBAR0).map(|s| s.name()),
+            Some("diamond_axe"),
+            "PRECONDITION: axe in hand after reconnect"
+        );
     }
     let dm = d.mark();
     send_exact(b, &a2, vec![out::attack(did), out::client_tick_end()]).await;
@@ -283,10 +434,21 @@ async fn charge_after_reconnect(b: &Backend) {
     end_exact(b).await;
     let dev = d.events_since(dm);
     let names = sound_names(&dev);
-    assert!(names.iter().any(|n| n == "entity.player.attack.weak"), "weak attack sound expected: {names:?}\n{}", quiet(&dev));
-    assert!(!names.iter().any(|n| n == "entity.player.attack.strong"), "no strong attack sound: {names:?}");
+    assert!(
+        names.iter().any(|n| n == "entity.player.attack.weak"),
+        "weak attack sound expected: {names:?}\n{}",
+        quiet(&dev)
+    );
+    assert!(
+        !names.iter().any(|n| n == "entity.player.attack.strong"),
+        "no strong attack sound: {names:?}"
+    );
     let h = health(&d);
-    assert!(h > 11.0 && h < 20.0, "the first axe hit after reconnect is weak: got {h}\n{}", quiet(&dev));
+    assert!(
+        h > 11.0 && h < 20.0,
+        "the first axe hit after reconnect is weak: got {h}\n{}",
+        quiet(&dev)
+    );
     a2.assert_healthy();
     d.assert_healthy();
 }
@@ -322,25 +484,48 @@ async fn creative_fire_clamp(b: &Backend) {
     begin_exact(b).await;
     let inside = [4.5, 63.0, 0.5];
     d.st().position = Some(inside);
-    send_exact(b, &d, vec![out::move_pos(inside, true), out::client_tick_end()]).await;
+    send_exact(
+        b,
+        &d,
+        vec![out::move_pos(inside, true), out::client_tick_end()],
+    )
+    .await;
     ticks_exact(b, 2).await;
     settle_exact(b).await;
     let seen_y = a.st().entities.get(&did).map(|e| e.pos[1]);
     let outside = [3.5, 64.0, 0.5];
     d.st().position = Some(outside);
-    send_exact(b, &d, vec![out::move_pos(outside, true), out::client_tick_end()]).await;
+    send_exact(
+        b,
+        &d,
+        vec![out::move_pos(outside, true), out::client_tick_end()],
+    )
+    .await;
     ticks_exact(b, 2).await;
     settle_exact(b).await;
     end_exact(b).await;
     b.tick_bulk(10).await;
-    assert_eq!(seen_y, Some(63.0), "PRECONDITION: the creative defender stood in the lava");
+    assert_eq!(
+        seen_y,
+        Some(63.0),
+        "PRECONDITION: the creative defender stood in the lava"
+    );
     let (aev, dev) = (a.events_since(am), d.events_since(dm));
-    assert_eq!(count_hits(&d, &dev, did, "lava"), 0, "creative players take no lava damage: {}", quiet(&dev));
+    assert_eq!(
+        count_hits(&d, &dev, did, "lava"),
+        0,
+        "creative players take no lava damage: {}",
+        quiet(&dev)
+    );
     let burning: Vec<_> = super::edge_effects_support::meta_values(&aev, did, 0)
         .into_iter()
         .filter(|(_, v)| matches!(v, MetaValue::Byte(f) if f & 1 != 0))
         .collect();
-    assert!(burning.is_empty(), "creative defender's on-fire flag must never be set: {burning:?}\n{}", quiet(&aev));
+    assert!(
+        burning.is_empty(),
+        "creative defender's on-fire flag must never be set: {burning:?}\n{}",
+        quiet(&aev)
+    );
     assert_health(&d, 20.0, "creative defender after lava");
     a.assert_healthy();
     d.assert_healthy();
@@ -376,28 +561,52 @@ async fn joining_player_invulnerable_until_load_timeout() {
     let s = Server::start(Spec::survival()).await;
     let a = s.join("A").await;
     s.tick(2).await;
-    let v = s.connect("V", AutoReply { player_loaded: false, ..AutoReply::default() }).await;
+    let v = s
+        .connect(
+            "V",
+            AutoReply {
+                player_loaded: false,
+                ..AutoReply::default()
+            },
+        )
+        .await;
     s.until(&v, 40, "victim joined (login, teleport, chunks)", |st| {
         st.entity != 0 && st.position.is_some() && st.pending_teleport.is_none() && st.batches > 0
     })
     .await;
     let vid = v.entity();
-    s.until(&a, 10, "PRECONDITION: victim tracked", |st| st.entities.contains_key(&vid)).await;
+    s.until(&a, 10, "PRECONDITION: victim tracked", |st| {
+        st.entities.contains_key(&vid)
+    })
+    .await;
     s.fixture_inventory(&a, &[]).await;
     s.tick(6).await;
     let (am, vm) = (a.mark(), v.mark());
     a.send(out::attack(vid));
     s.tick(3).await;
     let (aev, vev) = (a.events_since(am), v.events_since(vm));
-    assert!(damage_events(&vev, vid).is_empty(), "victim not yet loaded must not be damaged: {}", quiet(&vev));
-    assert!(has_sound(&aev, "entity.player.attack.nodamage"), "attacker hears nodamage: {}", quiet(&aev));
+    assert!(
+        damage_events(&vev, vid).is_empty(),
+        "victim not yet loaded must not be damaged: {}",
+        quiet(&vev)
+    );
+    assert!(
+        has_sound(&aev, "entity.player.attack.nodamage"),
+        "attacker hears nodamage: {}",
+        quiet(&aev)
+    );
     assert_health(&v, 20.0, "victim before its load timeout");
     s.tick(70).await;
     let vm = v.mark();
     a.send(out::attack(vid));
     s.tick(3).await;
     let vev = v.events_since(vm);
-    assert_eq!(damage_events(&vev, vid).len(), 1, "after the 60-tick timeout the punch lands: {}", quiet(&vev));
+    assert_eq!(
+        damage_events(&vev, vid).len(),
+        1,
+        "after the 60-tick timeout the punch lands: {}",
+        quiet(&vev)
+    );
     assert_health(&v, 19.0, "victim after its load timeout");
     a.assert_healthy();
     v.assert_healthy();

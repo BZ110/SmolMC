@@ -44,21 +44,69 @@ use crate::vanilla_likeness::harness::backend::Backend;
 /// DETECTS: wolves retaliating for tagged sources, or not at all.
 async fn owner_hurt(b: &Backend, ty: &str, retaliates: bool) {
     let v = arena(b, Diff::Normal, &[]).await;
-    let zombie = summon_cmd(b, &v, &v, "zombie", [4.5, 64.0, 0.5], Some("{NoAI:1b,PersistenceRequired:1b}")).await;
-    let wolf = summon_cmd(b, &v, &v, "wolf", [0.5, 64.0, 2.5], Some(&format!("{{Owner:{},PersistenceRequired:1b}}", uuid_nbt(&v)))).await;
+    let zombie = summon_cmd(
+        b,
+        &v,
+        &v,
+        "zombie",
+        [4.5, 64.0, 0.5],
+        Some("{NoAI:1b,PersistenceRequired:1b}"),
+    )
+    .await;
+    let wolf = summon_cmd(
+        b,
+        &v,
+        &v,
+        "wolf",
+        [0.5, 64.0, 2.5],
+        Some(&format!(
+            "{{Owner:{},PersistenceRequired:1b}}",
+            uuid_nbt(&v)
+        )),
+    )
+    .await;
     b.tick_bulk(5).await;
     let m = v.mark();
-    op_command(b, &v, &format!("damage {VICTIM} 1 minecraft:{ty} by @e[type=minecraft:zombie,limit=1]"), "Applied ", "commands.damage.success[").await;
+    op_command(
+        b,
+        &v,
+        &format!("damage {VICTIM} 1 minecraft:{ty} by @e[type=minecraft:zombie,limit=1]"),
+        "Applied ",
+        "commands.damage.success[",
+    )
+    .await;
     b.tick_bulk(2).await;
-    assert_health(&v, 20.0 - scaled(1.0, Diff::Normal), "PRECONDITION: the owner took the tagged hit");
+    assert_health(
+        &v,
+        20.0 - scaled(1.0, Diff::Normal),
+        "PRECONDITION: the owner took the tagged hit",
+    );
     if retaliates {
-        wait_bulk(b, &v, 100, 5, "wolf bites the zombie", move |st| st.events[m..].iter().any(|e| matches!(e.pkt, Cb::DamageEvent { id, .. } if id == zombie))).await;
+        wait_bulk(b, &v, 100, 5, "wolf bites the zombie", move |st| {
+            st.events[m..]
+                .iter()
+                .any(|e| matches!(e.pkt, Cb::DamageEvent { id, .. } if id == zombie))
+        })
+        .await;
         let ev = v.events_since(m);
-        assert_eq!(typed(&v, &ev, zombie).into_iter().take(1).collect::<Vec<_>>(), vec![("minecraft:mob_attack".to_string(), wolf, wolf)], "wolf retaliation for {ty}:\n{}", quiet(&ev));
+        assert_eq!(
+            typed(&v, &ev, zombie)
+                .into_iter()
+                .take(1)
+                .collect::<Vec<_>>(),
+            vec![("minecraft:mob_attack".to_string(), wolf, wolf)],
+            "wolf retaliation for {ty}:\n{}",
+            quiet(&ev)
+        );
     } else {
         b.tick_bulk(100).await;
         let ev = v.events_since(m);
-        assert_eq!(typed(&v, &ev, zombie), vec![], "no wolf retaliation for {ty}:\n{}", quiet(&ev));
+        assert_eq!(
+            typed(&v, &ev, zombie),
+            vec![],
+            "no wolf retaliation for {ty}:\n{}",
+            quiet(&ev)
+        );
     }
     v.assert_healthy();
 }
@@ -85,7 +133,15 @@ async fn owner_no_aggro(b: &Backend) {
 /// DETECTS: universal anger ignored, or neutral mobs attacking bystanders
 ///   without it.
 async fn universal(b: &Backend, on: bool) {
-    let cs = crowd(b, Diff::Normal, &[("Bystander", [0.5, 64.0, 0.5], YAW_POS_X), ("Aggressor", [8.5, 64.0, 0.5], YAW_NEG_X)]).await;
+    let cs = crowd(
+        b,
+        Diff::Normal,
+        &[
+            ("Bystander", [0.5, 64.0, 0.5], YAW_POS_X),
+            ("Aggressor", [8.5, 64.0, 0.5], YAW_NEG_X),
+        ],
+    )
+    .await;
     let (by, ag) = (&cs[0], &cs[1]);
     if on {
         rule(b, ag, "universal_anger", "true").await;
@@ -93,23 +149,69 @@ async fn universal(b: &Backend, on: bool) {
         // Default false (`GameRules.UNIVERSAL_ANGER`); setting a rule to its
         // current value fails (`GameRuleCommand.setRule`
         // ERROR_GAME_RULE_NOT_SET), so the default is queried instead.
-        op_command(b, ag, "gamerule universal_anger", "currently set to", "commands.gamerule.query[universal_anger,false]").await;
+        op_command(
+            b,
+            ag,
+            "gamerule universal_anger",
+            "currently set to",
+            "commands.gamerule.query[universal_anger,false]",
+        )
+        .await;
     }
-    let wolf = summon_cmd(b, ag, by, "wolf", [2.5, 64.0, 0.5], Some("{PersistenceRequired:1b}")).await;
+    let wolf = summon_cmd(
+        b,
+        ag,
+        by,
+        "wolf",
+        [2.5, 64.0, 0.5],
+        Some("{PersistenceRequired:1b}"),
+    )
+    .await;
     b.tick_bulk(5).await;
     let (bm, am) = (by.mark(), ag.mark());
-    op_command(b, ag, "damage @e[type=minecraft:wolf,limit=1] 1 minecraft:player_attack by Aggressor", "Applied ", "commands.damage.success[").await;
+    op_command(
+        b,
+        ag,
+        "damage @e[type=minecraft:wolf,limit=1] 1 minecraft:player_attack by Aggressor",
+        "Applied ",
+        "commands.damage.success[",
+    )
+    .await;
     let (bid, aid) = (by.entity(), ag.entity());
     if on {
-        wait_bulk(b, by, 300, 5, "the wolf bites the bystander", move |st| st.events[bm..].iter().any(|e| matches!(e.pkt, Cb::DamageEvent { id, .. } if id == bid))).await;
+        wait_bulk(b, by, 300, 5, "the wolf bites the bystander", move |st| {
+            st.events[bm..]
+                .iter()
+                .any(|e| matches!(e.pkt, Cb::DamageEvent { id, .. } if id == bid))
+        })
+        .await;
         b.tick_bulk(2).await;
         let ev = by.events_since(bm);
-        assert_eq!(typed(by, &ev, bid).into_iter().take(1).collect::<Vec<_>>(), vec![("minecraft:mob_attack".to_string(), wolf, wolf)], "universal anger bite:\n{}", quiet(&ev));
-        assert_eq!(health_after_first_hit(&ev, bid), Some(20.0 - scaled(4.0, Diff::Normal)), "wolf bite on NORMAL");
+        assert_eq!(
+            typed(by, &ev, bid).into_iter().take(1).collect::<Vec<_>>(),
+            vec![("minecraft:mob_attack".to_string(), wolf, wolf)],
+            "universal anger bite:\n{}",
+            quiet(&ev)
+        );
+        assert_eq!(
+            health_after_first_hit(&ev, bid),
+            Some(20.0 - scaled(4.0, Diff::Normal)),
+            "wolf bite on NORMAL"
+        );
     } else {
-        wait_bulk(b, ag, 300, 5, "the wolf bites the aggressor", move |st| st.events[am..].iter().any(|e| matches!(e.pkt, Cb::DamageEvent { id, .. } if id == aid))).await;
+        wait_bulk(b, ag, 300, 5, "the wolf bites the aggressor", move |st| {
+            st.events[am..]
+                .iter()
+                .any(|e| matches!(e.pkt, Cb::DamageEvent { id, .. } if id == aid))
+        })
+        .await;
         let ev = by.events_since(bm);
-        assert_eq!(typed(by, &ev, bid), vec![], "without universal anger the bystander is left alone:\n{}", quiet(&ev));
+        assert_eq!(
+            typed(by, &ev, bid),
+            vec![],
+            "without universal anger the bystander is left alone:\n{}",
+            quiet(&ev)
+        );
     }
     by.assert_healthy();
     ag.assert_healthy();

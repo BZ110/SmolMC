@@ -36,18 +36,22 @@
 //! fall between two harness steps; the exact tick offsets are a SmolMC-only
 //! test where the virtual clock drives every tick.
 use super::edge_mobcfg_support::*;
-use super::formulas::lp_vec3_roundtrip;
 use super::edge_mobs_support::*;
+use super::formulas::lp_vec3_roundtrip;
 use super::*;
 use crate::vanilla_likeness::harness::backend::Backend;
 
 /// `/summon` NBT for a zombie holding `item`, optionally enchanted.
 fn armed(item: &str, ench: Option<(&str, i32)>) -> String {
     let comps = match ench {
-        Some((n, l)) => format!(",components:{{\"minecraft:enchantments\":{{\"minecraft:{n}\":{l}}}}}"),
+        Some((n, l)) => {
+            format!(",components:{{\"minecraft:enchantments\":{{\"minecraft:{n}\":{l}}}}}")
+        }
         None => String::new(),
     };
-    format!("{{PersistenceRequired:1b,equipment:{{mainhand:{{id:\"minecraft:{item}\",count:1{comps}}}}}}}")
+    format!(
+        "{{PersistenceRequired:1b,equipment:{{mainhand:{{id:\"minecraft:{item}\",count:1{comps}}}}}}}"
+    )
 }
 
 /// VANILLA: see module doc. An iron sword (8.0) with Fire Aspect L ignites
@@ -71,21 +75,57 @@ async fn fire_aspect_zombie(b: &Backend, level: i32) {
     let v = arena(b, Diff::Easy, &[]).await;
     let me = v.entity();
     let m = v.mark();
-    let z = summon_configured(b, &v, "zombie", MOB_POS, &armed("iron_sword", Some(("fire_aspect", level)))).await;
+    let z = summon_configured(
+        b,
+        &v,
+        "zombie",
+        MOB_POS,
+        &armed("iron_sword", Some(("fire_aspect", level))),
+    )
+    .await;
     let t = first_hit(b, &v, m, 200, "fire aspect zombie hit").await;
     let ev = v.events_since(m);
-    assert_eq!(hits(&ev, me).iter().map(|h| (h.1, h.2, h.3)).collect::<Vec<_>>(), vec![(dmg_type(&v, "mob_attack"), z, z)], "first hit:\n{}", quiet(&ev));
-    assert_eq!(health_sequence(&ev).first().copied(), Some(15.0), "zombie hit with an iron sword on EASY (tick {t}):\n{}", quiet(&ev));
+    assert_eq!(
+        hits(&ev, me)
+            .iter()
+            .map(|h| (h.1, h.2, h.3))
+            .collect::<Vec<_>>(),
+        vec![(dmg_type(&v, "mob_attack"), z, z)],
+        "first hit:\n{}",
+        quiet(&ev)
+    );
+    assert_eq!(
+        health_sequence(&ev).first().copied(),
+        Some(15.0),
+        "zombie hit with an iron sword on EASY (tick {t}):\n{}",
+        quiet(&ev)
+    );
     kill_all(b, "zombie").await;
-    b.until(&v, 4000, "victim's fire extinguished", move |st| fire_window(&st.events[m..], me).1.is_some()).await;
+    b.until(&v, 4000, "victim's fire extinguished", move |st| {
+        fire_window(&st.events[m..], me).1.is_some()
+    })
+    .await;
     b.tick(25).await;
     let ev = v.events_since(m);
     let (on, off) = fire_window(&ev, me);
-    assert!(on.is_some() && off.is_some(), "on-fire bit set then cleared: {:?}", fire_flags(&ev, me));
+    assert!(
+        on.is_some() && off.is_some(),
+        "on-fire bit set then cleared: {:?}",
+        fire_flags(&ev, me)
+    );
     let n = (4 * level - 1) as usize;
-    assert_eq!(hits_of(&v, &ev, me, "on_fire").len(), n, "on_fire DamageEvents for Fire Aspect {level}:\n{}", quiet(&ev));
+    assert_eq!(
+        hits_of(&v, &ev, me, "on_fire").len(),
+        n,
+        "on_fire DamageEvents for Fire Aspect {level}:\n{}",
+        quiet(&ev)
+    );
     let want: Vec<f32> = (0..=n).map(|i| 15.0 - i as f32).collect();
-    assert_eq!(health_sequence(&ev), want, "SetHealth sequence (zombie hit, then one per accepted fire tick)");
+    assert_eq!(
+        health_sequence(&ev),
+        want,
+        "SetHealth sequence (zombie hit, then one per accepted fire tick)"
+    );
     v.assert_healthy();
 }
 
@@ -105,15 +145,35 @@ async fn fire_aspect_1_zombie_fire_ticks_exact() {
     let v = arena(&b, Diff::Easy, &[]).await;
     let me = v.entity();
     let m = v.mark();
-    summon_configured(&b, &v, "zombie", MOB_POS, &armed("iron_sword", Some(("fire_aspect", 1)))).await;
+    summon_configured(
+        &b,
+        &v,
+        "zombie",
+        MOB_POS,
+        &armed("iron_sword", Some(("fire_aspect", 1))),
+    )
+    .await;
     let t = first_hit(&b, &v, m, 200, "fire aspect zombie hit").await;
     kill_all(&b, "zombie").await;
     b.tick(90).await;
     let ev = v.events_since(m);
-    let fire: Vec<u64> = hits_of(&v, &ev, me, "on_fire").iter().map(|x| x - t).collect();
-    assert_eq!(fire, vec![20, 40, 60], "on_fire ticks after the igniting hit:\n{}", quiet(&ev));
+    let fire: Vec<u64> = hits_of(&v, &ev, me, "on_fire")
+        .iter()
+        .map(|x| x - t)
+        .collect();
+    assert_eq!(
+        fire,
+        vec![20, 40, 60],
+        "on_fire ticks after the igniting hit:\n{}",
+        quiet(&ev)
+    );
     let (on, off) = fire_window(&ev, me);
-    assert_eq!((on.map(|x| x - t), off.map(|x| x - t)), (Some(1), Some(80)), "on-fire bit (set, clear) after the hit: {:?}", fire_flags(&ev, me));
+    assert_eq!(
+        (on.map(|x| x - t), off.map(|x| x - t)),
+        (Some(1), Some(80)),
+        "on-fire bit (set, clear) after the hit: {:?}",
+        fire_flags(&ev, me)
+    );
     v.assert_healthy();
 }
 
@@ -142,15 +202,31 @@ async fn knockback_zombie(b: &Backend, level: i32) {
         let z = summon(b, &v, "zombie", MOB_POS, PLAIN).await;
         assert_eq!(mainhand(&v, z), "air", "PRECONDITION: unarmed zombie");
     } else {
-        summon_configured(b, &v, "zombie", MOB_POS, &armed("iron_sword", Some(("knockback", level)))).await;
+        summon_configured(
+            b,
+            &v,
+            "zombie",
+            MOB_POS,
+            &armed("iron_sword", Some(("knockback", level))),
+        )
+        .await;
     }
     let t = first_hit(b, &v, m, 200, "zombie hit").await;
     b.tick(3).await;
     let ev = v.events_since(m);
-    let mo: Vec<_> = motions_at(&ev, me).into_iter().filter(|x| x.0 >= t).collect();
+    let mo: Vec<_> = motions_at(&ev, me)
+        .into_iter()
+        .filter(|x| x.0 >= t)
+        .collect();
     let want = lp_vec3_roundtrip(mob_hit_motion(f64::from(level) * 0.5, 90.0, 0.0));
-    let got = mo.first().map(|x| x.1).unwrap_or_else(|| panic!("no SetEntityMotion after the hit at {t}:\n{}", quiet(&ev)));
-    assert!((0..3).all(|i| (got[i] - want[i]).abs() <= 1e-4), "Knockback {level}: vanilla motion {want:?}, got {got:?} (all after hit: {mo:?})");
+    let got = mo
+        .first()
+        .map(|x| x.1)
+        .unwrap_or_else(|| panic!("no SetEntityMotion after the hit at {t}:\n{}", quiet(&ev)));
+    assert!(
+        (0..3).all(|i| (got[i] - want[i]).abs() <= 1e-4),
+        "Knockback {level}: vanilla motion {want:?}, got {got:?} (all after hit: {mo:?})"
+    );
     v.assert_healthy();
 }
 
@@ -167,15 +243,28 @@ async fn mob_weapon_never_wears(b: &Backend, item: &str, raw: f32) {
     let me = v.entity();
     let m = v.mark();
     let z = summon_configured(b, &v, "zombie", MOB_POS, &armed(item, None)).await;
-    b.until(&v, 240, "two zombie hits", move |st| hits(&st.events[m..], me).len() >= 2).await;
+    b.until(&v, 240, "two zombie hits", move |st| {
+        hits(&st.events[m..], me).len() >= 2
+    })
+    .await;
     b.tick(3).await;
     let ev = v.events_since(m);
     let first = hits(&ev, me)[0].0;
     let ups = mainhand_updates(&ev, z);
-    assert!(!ups.is_empty() && ups.iter().all(|u| u.1 == item && u.2.unwrap_or(0) == 0), "PRECONDITION/EXPECT: undamaged {item} in hand: {ups:?}");
-    assert!(ups.iter().all(|u| u.0 < first), "SetEquipment for the zombie after its first hit (weapon wear?): {ups:?}");
+    assert!(
+        !ups.is_empty() && ups.iter().all(|u| u.1 == item && u.2.unwrap_or(0) == 0),
+        "PRECONDITION/EXPECT: undamaged {item} in hand: {ups:?}"
+    );
+    assert!(
+        ups.iter().all(|u| u.0 < first),
+        "SetEquipment for the zombie after its first hit (weapon wear?): {ups:?}"
+    );
     let d = scaled(raw, Diff::Easy);
-    assert_health(&v, health_after(health_after(20.0, d), d), &format!("two {item} hits on EASY"));
+    assert_health(
+        &v,
+        health_after(health_after(20.0, d), d),
+        &format!("two {item} hits on EASY"),
+    );
     v.assert_healthy();
 }
 
@@ -194,7 +283,14 @@ async fn fire_aspect_blocked_by_shield(b: &Backend) {
     raise_shield(b, &v).await;
     let me = v.entity();
     let m = v.mark();
-    summon_configured(b, &v, "zombie", MOB_POS, &armed("iron_sword", Some(("fire_aspect", 2)))).await;
+    summon_configured(
+        b,
+        &v,
+        "zombie",
+        MOB_POS,
+        &armed("iron_sword", Some(("fire_aspect", 2))),
+    )
+    .await;
     b.until(&v, 200, "zombie attack blocked or landed", move |st| {
         let ev = &st.events[m..];
         !hits(ev, me).is_empty() || !sound_ticks(ev, "item.shield.block").is_empty()
@@ -202,15 +298,32 @@ async fn fire_aspect_blocked_by_shield(b: &Backend) {
     .await;
     b.tick(30).await;
     let ev = v.events_since(m);
-    assert!(hits(&ev, me).is_empty(), "hit went through the shield:\n{}", quiet(&ev));
-    assert!(fire_flags(&ev, me).iter().all(|f| !f.1), "blocked Fire Aspect hit ignited the victim: {:?}", fire_flags(&ev, me));
+    assert!(
+        hits(&ev, me).is_empty(),
+        "hit went through the shield:\n{}",
+        quiet(&ev)
+    );
+    assert!(
+        fire_flags(&ev, me).iter().all(|f| !f.1),
+        "blocked Fire Aspect hit ignited the victim: {:?}",
+        fire_flags(&ev, me)
+    );
     assert_health(&v, 20.0, "blocked Fire Aspect hit");
     // The zombie keeps attacking (every 20 ticks) during the 30-tick watch;
     // every blocked hit wears the shield by the same 6 and plays one block
     // sound (stock: two blocks, damage 12).
     let blocks = sound_ticks(&ev, "item.shield.block").len() as i32;
-    assert!(blocks >= 1, "PRECONDITION: at least one blocked hit:\n{}", quiet(&ev));
-    assert_eq!(slot_damage(&v, OFFHAND), Some(blocks * shield_wear(scaled(8.0, Diff::Easy))), "shield after {blocks} blocked hits: {}", slot_show(&v, OFFHAND));
+    assert!(
+        blocks >= 1,
+        "PRECONDITION: at least one blocked hit:\n{}",
+        quiet(&ev)
+    );
+    assert_eq!(
+        slot_damage(&v, OFFHAND),
+        Some(blocks * shield_wear(scaled(8.0, Diff::Easy))),
+        "shield after {blocks} blocked hits: {}",
+        slot_show(&v, OFFHAND)
+    );
     v.assert_healthy();
 }
 
@@ -242,11 +355,32 @@ async fn axe_mob_disables_shield(b: &Backend, diff: Diff, kind: &str, raw: f32) 
     .await;
     b.tick(2).await;
     let ev = v.events_since(m);
-    let cd: Vec<_> = ev.iter().filter_map(|e| match &e.pkt { Cb::Cooldown { group, ticks } => Some((group.clone(), *ticks)), _ => None }).collect();
-    assert_eq!(cd, vec![("minecraft:shield".to_string(), 100)], "shield cooldown:\n{}", quiet(&ev));
-    assert_eq!(sound_ticks(&ev, "item.shield.break").len(), 1, "shield break sound");
+    let cd: Vec<_> = ev
+        .iter()
+        .filter_map(|e| match &e.pkt {
+            Cb::Cooldown { group, ticks } => Some((group.clone(), *ticks)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        cd,
+        vec![("minecraft:shield".to_string(), 100)],
+        "shield cooldown:\n{}",
+        quiet(&ev)
+    );
+    assert_eq!(
+        sound_ticks(&ev, "item.shield.break").len(),
+        1,
+        "shield break sound"
+    );
     assert_health(&v, 20.0, "axe hit on a raised shield");
-    assert_eq!(slot_damage(&v, OFFHAND), Some(shield_wear(scaled(raw, diff))), "{kind} axe, shield on {}: {}", diff.name(), slot_show(&v, OFFHAND));
+    assert_eq!(
+        slot_damage(&v, OFFHAND),
+        Some(shield_wear(scaled(raw, diff))),
+        "{kind} axe, shield on {}: {}",
+        diff.name(),
+        slot_show(&v, OFFHAND)
+    );
     v.assert_healthy();
 }
 
@@ -271,12 +405,31 @@ async fn vindicator_axe(b: &Backend, diff: Diff) {
     let me = v.entity();
     let m = v.mark();
     let vi = summon_configured(b, &v, "vindicator", MOB_POS, &armed("iron_axe", None)).await;
-    assert_eq!(mainhand(&v, vi), "iron_axe", "PRECONDITION: the vindicator holds the iron axe");
+    assert_eq!(
+        mainhand(&v, vi),
+        "iron_axe",
+        "PRECONDITION: the vindicator holds the iron axe"
+    );
     first_hit(b, &v, m, 200, "vindicator hit").await;
     b.tick(1).await;
     let ev = v.events_since(m);
-    assert_eq!(hits(&ev, me).iter().map(|h| (h.1, h.2, h.3)).take(1).collect::<Vec<_>>(), vec![(dmg_type(&v, "mob_attack"), vi, vi)], "first hit:\n{}", quiet(&ev));
-    assert_eq!(health_sequence(&ev).first().copied(), Some(health_after(20.0, scaled(13.0, diff))), "iron-axe vindicator hit on {}:\n{}", diff.name(), quiet(&ev));
+    assert_eq!(
+        hits(&ev, me)
+            .iter()
+            .map(|h| (h.1, h.2, h.3))
+            .take(1)
+            .collect::<Vec<_>>(),
+        vec![(dmg_type(&v, "mob_attack"), vi, vi)],
+        "first hit:\n{}",
+        quiet(&ev)
+    );
+    assert_eq!(
+        health_sequence(&ev).first().copied(),
+        Some(health_after(20.0, scaled(13.0, diff))),
+        "iron-axe vindicator hit on {}:\n{}",
+        diff.name(),
+        quiet(&ev)
+    );
     v.assert_healthy();
 }
 
@@ -329,19 +482,52 @@ use super::edge_enchant_support as ench;
 /// LIMITS: SmolMC cannot spawn a blaze or wither skeleton (MISSING fixture).
 async fn fire_aspect_on_fire_immune(b: &Backend, kind: &'static str) {
     let ar = ench::arena(b, false, false).await;
-    ench::arm(b, &ar, ench::kit("diamond_sword", &[("fire_aspect", 2)]), &[]).await;
+    ench::arm(
+        b,
+        &ar,
+        ench::kit("diamond_sword", &[("fire_aspect", 2)]),
+        &[],
+    )
+    .await;
     let id = b.summon_mob(&ar.a, kind, B_POS).await;
-    b.until(&ar.a, 10, "PRECONDITION: mob tracked with health", move |st| st.entities.get(&id).is_some_and(|e| matches!(e.meta.get(&9), Some(MetaValue::Float(_))))).await;
-    assert_eq!(tracked_health(&ar.a, id), Some(20.0), "PRECONDITION: fresh {kind}");
+    b.until(
+        &ar.a,
+        10,
+        "PRECONDITION: mob tracked with health",
+        move |st| {
+            st.entities
+                .get(&id)
+                .is_some_and(|e| matches!(e.meta.get(&9), Some(MetaValue::Float(_))))
+        },
+    )
+    .await;
+    assert_eq!(
+        tracked_health(&ar.a, id),
+        Some(20.0),
+        "PRECONDITION: fresh {kind}"
+    );
     let m = ar.a.mark();
     ar.a.send_all(vec![out::attack(id), out::client_tick_end()]);
     b.quiet().await;
     b.tick(40).await;
     let ev = ar.a.events_since(m);
-    assert_eq!(tracked_health(&ar.a, id), Some(13.0), "{kind} health after a Fire Aspect II diamond sword hit");
-    assert!(fire_flags(&ev, id).iter().all(|f| !f.1), "fire-immune {kind} shown burning: {:?}", fire_flags(&ev, id));
+    assert_eq!(
+        tracked_health(&ar.a, id),
+        Some(13.0),
+        "{kind} health after a Fire Aspect II diamond sword hit"
+    );
+    assert!(
+        fire_flags(&ev, id).iter().all(|f| !f.1),
+        "fire-immune {kind} shown burning: {:?}",
+        fire_flags(&ev, id)
+    );
     let types: Vec<i32> = damage_events(&ev, id).iter().map(|e| e.0).collect();
-    assert_eq!(types, vec![player_attack_type(&ar.a)], "{kind}: only the melee DamageEvent (no on_fire):\n{}", quiet(&ev));
+    assert_eq!(
+        types,
+        vec![player_attack_type(&ar.a)],
+        "{kind}: only the melee DamageEvent (no on_fire):\n{}",
+        quiet(&ev)
+    );
     ar.a.assert_healthy();
 }
 

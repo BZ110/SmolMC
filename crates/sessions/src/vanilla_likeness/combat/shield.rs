@@ -80,10 +80,21 @@ async fn shield_block_sound() {
     raise(&f, YAW_NEG_X, 5).await;
     let m = f.a.mark();
     f.a_hits(f.b.entity()).await;
-    let s: Vec<_> = sounds(&f.a.events_since(m)).into_iter().filter(|s| s.name == "item.shield.block").collect();
+    let s: Vec<_> = sounds(&f.a.events_since(m))
+        .into_iter()
+        .filter(|s| s.name == "item.shield.block")
+        .collect();
     assert_eq!(s.len(), 1, "one shield block sound; got {s:?}");
-    assert_eq!((s[0].source, s[0].pos, s[0].volume), (SRC_PLAYERS, sound_pos(B_POS), 1.0), "block sound properties {s:?}");
-    assert!((0.8..1.2).contains(&s[0].pitch), "pitch 0.8 + nextFloat()*0.4: {}", s[0].pitch);
+    assert_eq!(
+        (s[0].source, s[0].pos, s[0].volume),
+        (SRC_PLAYERS, sound_pos(B_POS), 1.0),
+        "block sound properties {s:?}"
+    );
+    assert!(
+        (0.8..1.2).contains(&s[0].pitch),
+        "pitch 0.8 + nextFloat()*0.4: {}",
+        s[0].pitch
+    );
 }
 
 /// VANILLA: a fully blocked hit replaces `broadcastDamageEvent` with the block
@@ -97,8 +108,16 @@ async fn shield_block_has_no_damage_event_or_knockback() {
     let m = f.b.mark();
     f.a_hits(f.b.entity()).await;
     let ev = f.b.events_since(m);
-    assert!(damage_events(&ev, f.b.entity()).is_empty(), "no DamageEvent when blocked:\n{}", quiet(&ev));
-    assert!(motions(&ev, f.b.entity()).is_empty(), "no knockback when fully blocked:\n{}", quiet(&ev));
+    assert!(
+        damage_events(&ev, f.b.entity()).is_empty(),
+        "no DamageEvent when blocked:\n{}",
+        quiet(&ev)
+    );
+    assert!(
+        motions(&ev, f.b.entity()).is_empty(),
+        "no knockback when fully blocked:\n{}",
+        quiet(&ev)
+    );
 }
 
 /// VANILLA: `hurtServer` returns false for a fully blocked hit, so
@@ -112,7 +131,10 @@ async fn shield_block_attacker_hears_nodamage() {
     let m = f.a.mark();
     f.a_hits(f.b.entity()).await;
     let n = sound_names(&f.a.events_since(m));
-    assert!(n.contains(&"entity.player.attack.nodamage".to_string()), "sounds {n:?}");
+    assert!(
+        n.contains(&"entity.player.attack.nodamage".to_string()),
+        "sounds {n:?}"
+    );
 }
 
 /// VANILLA: `ItemDamageFunction(3, 1, 1).apply(7)` = floor(1 + 7) = 8.
@@ -124,7 +146,12 @@ async fn shield_durability_from_blocked_damage() {
     raise(&f, YAW_NEG_X, 5).await;
     f.a_hits(f.b.entity()).await;
     f.s.tick(1).await;
-    assert_eq!(slot_damage(&f.b, OFFHAND), Some(8), "shield after blocking 7 damage: {}", slot_show(&f.b, OFFHAND));
+    assert_eq!(
+        slot_damage(&f.b, OFFHAND),
+        Some(8),
+        "shield after blocking 7 damage: {}",
+        slot_show(&f.b, OFFHAND)
+    );
 }
 
 /// VANILLA: blocked damage 1.0 < threshold 3 → no shield wear.
@@ -136,7 +163,12 @@ async fn shield_no_durability_below_threshold() {
     raise(&f, YAW_NEG_X, 5).await;
     f.a_hits(f.b.entity()).await;
     f.s.tick(1).await;
-    assert_eq!(slot_damage(&f.b, OFFHAND), Some(0), "shield after blocking 1 damage: {}", slot_show(&f.b, OFFHAND));
+    assert_eq!(
+        slot_damage(&f.b, OFFHAND),
+        Some(0),
+        "shield after blocking 1 damage: {}",
+        slot_show(&f.b, OFFHAND)
+    );
 }
 
 /// VANILLA: axe (Weapon disable 5 s) → ClientboundCooldownPacket
@@ -149,8 +181,19 @@ async fn axe_disables_shield_for_100_ticks() {
     raise(&f, YAW_NEG_X, 5).await;
     let m = f.b.mark();
     f.a_hits(f.b.entity()).await;
-    let cd: Vec<_> = f.b.events_since(m).iter().filter_map(|e| match &e.pkt { Cb::Cooldown { group, ticks } => Some((group.clone(), *ticks)), _ => None }).collect();
-    assert_eq!(cd, vec![("minecraft:shield".to_string(), 100)], "shield cooldown after an axe hit");
+    let cd: Vec<_> =
+        f.b.events_since(m)
+            .iter()
+            .filter_map(|e| match &e.pkt {
+                Cb::Cooldown { group, ticks } => Some((group.clone(), *ticks)),
+                _ => None,
+            })
+            .collect();
+    assert_eq!(
+        cd,
+        vec![("minecraft:shield".to_string(), 100)],
+        "shield cooldown after an axe hit"
+    );
 }
 
 /// VANILLA: `BlocksAttacks.disable` plays item.shield.break at the user,
@@ -163,9 +206,15 @@ async fn axe_disable_plays_shield_break_sound() {
     raise(&f, YAW_NEG_X, 5).await;
     let m = f.a.mark();
     f.a_hits(f.b.entity()).await;
-    let s: Vec<_> = sounds(&f.a.events_since(m)).into_iter().filter(|s| s.name == "item.shield.break").collect();
+    let s: Vec<_> = sounds(&f.a.events_since(m))
+        .into_iter()
+        .filter(|s| s.name == "item.shield.break")
+        .collect();
     assert_eq!(s.len(), 1, "one shield break sound; got {s:?}");
-    assert_eq!((s[0].source, s[0].pos, s[0].volume), (SRC_PLAYERS, sound_pos(B_POS), 0.8));
+    assert_eq!(
+        (s[0].source, s[0].pos, s[0].volume),
+        (SRC_PLAYERS, sound_pos(B_POS), 0.8)
+    );
     assert!((0.8..1.2).contains(&s[0].pitch), "pitch {}", s[0].pitch);
 }
 
@@ -190,7 +239,11 @@ async fn sword_does_not_disable_shield() {
     raise(&f, YAW_NEG_X, 5).await;
     let m = f.b.mark();
     f.a_hits(f.b.entity()).await;
-    let n = f.b.events_since(m).iter().filter(|e| matches!(e.pkt, Cb::Cooldown { .. })).count();
+    let n =
+        f.b.events_since(m)
+            .iter()
+            .filter(|e| matches!(e.pkt, Cb::Cooldown { .. }))
+            .count();
     assert_eq!(n, 0, "no cooldown after a sword hit");
 }
 
@@ -206,7 +259,11 @@ async fn hit_after_shield_disabled_deals_damage() {
         Spec::survival(),
         at(A_POS, YAW_POS_X, &[(HOTBAR0, "diamond_axe", 1)]),
         at(B_POS, YAW_NEG_X, &[(OFFHAND, "shield", 1)]),
-        Some(at([4.5, 64.0, 0.5], YAW_NEG_X, &[(HOTBAR0, "diamond_sword", 1)])),
+        Some(at(
+            [4.5, 64.0, 0.5],
+            YAW_NEG_X,
+            &[(HOTBAR0, "diamond_sword", 1)],
+        )),
     )
     .await;
     raise(&f, YAW_NEG_X, 5).await;
@@ -225,6 +282,14 @@ async fn hit_after_shield_disabled_deals_damage() {
 async fn raised_shield_visible_to_observers() {
     let f = shield_duel("diamond_sword").await;
     raise(&f, YAW_NEG_X, 2).await;
-    let meta = f.a.st().entities.get(&f.b.entity()).and_then(|e| e.meta.get(&8).cloned());
-    assert_eq!(meta, Some(MetaValue::Byte(3)), "B's living flags as seen by A");
+    let meta =
+        f.a.st()
+            .entities
+            .get(&f.b.entity())
+            .and_then(|e| e.meta.get(&8).cloned());
+    assert_eq!(
+        meta,
+        Some(MetaValue::Byte(3)),
+        "B's living flags as seen by A"
+    );
 }

@@ -33,7 +33,13 @@ pub struct Food {
 impl Food {
     /// State at the moment the trigger happens (between ticks). `synced` is
     /// what the client was last told: (health, food, saturation).
-    pub fn new(health: f32, food: i32, saturation: f32, exhaustion: f32, synced: (f32, i32, f32)) -> Self {
+    pub fn new(
+        health: f32,
+        food: i32,
+        saturation: f32,
+        exhaustion: f32,
+        synced: (f32, i32, f32),
+    ) -> Self {
         Self {
             health,
             max_health: 20.0,
@@ -109,7 +115,10 @@ impl Food {
     /// changed outside `FoodData.tick`).
     pub fn sync(&mut self) -> Option<(f32, i32, f32)> {
         let sat_zero = self.saturation == 0.0;
-        if self.health != self.last_health || self.food != self.last_food || sat_zero != self.last_sat_zero {
+        if self.health != self.last_health
+            || self.food != self.last_food
+            || sat_zero != self.last_sat_zero
+        {
             self.last_health = self.health;
             self.last_food = self.food;
             self.last_sat_zero = sat_zero;

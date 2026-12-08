@@ -38,17 +38,34 @@ async fn controlled_duel(a_items: &[(usize, &str, i32)], b_items: &[(usize, &str
         s.fixture_vitals(c, 20.0, 17, 0.0, 0.0).await;
     }
     s.tick(CHARGE).await;
-    Fight { s, a: ca, b: cb, c: None }
+    Fight {
+        s,
+        a: ca,
+        b: cb,
+        c: None,
+    }
 }
 
 fn bogus_pred() -> out::Predicted {
-    out::Predicted { item: vanilla::item_id("bedrock"), count: 77 }
+    out::Predicted {
+        item: vanilla::item_id("bedrock"),
+        count: 77,
+    }
 }
 
 async fn inv_click(s: &Server, c: &Client, slot: i16) {
     let state = c.st().inventory_state;
-    let preds: Vec<(i16, Option<out::Predicted>)> = (0..46).map(|i| (i, Some(bogus_pred()))).collect();
-    c.send(out::container_click(0, state, slot, 0, out::PICKUP, &preds, Some(bogus_pred())));
+    let preds: Vec<(i16, Option<out::Predicted>)> =
+        (0..46).map(|i| (i, Some(bogus_pred()))).collect();
+    c.send(out::container_click(
+        0,
+        state,
+        slot,
+        0,
+        out::PICKUP,
+        &preds,
+        Some(bogus_pred()),
+    ));
     s.tick(2).await;
 }
 
@@ -60,8 +77,13 @@ async fn inv_click(s: &Server, c: &Client, slot: i16) {
 /// (`EnchantCommand.java:51`).
 async fn enchant_mainhand(s: &Server, c: &Client, enchantment: &str, level: u8) {
     let name = c.st().name.clone();
-    s.command_feedback(c, &format!("enchant {name} {enchantment} {level}"), "commands.enchant.success.single[", 5)
-        .await;
+    s.command_feedback(
+        c,
+        &format!("enchant {name} {enchantment} {level}"),
+        "commands.enchant.success.single[",
+        5,
+    )
+    .await;
 }
 
 fn damage_type_names(c: &Client, ev: &[Event], victim: i32) -> Vec<(u64, String)> {
@@ -73,9 +95,14 @@ fn damage_type_names(c: &Client, ev: &[Event], victim: i32) -> Vec<(u64, String)
         .unwrap_or_default();
     ev.iter()
         .filter_map(|e| match e.pkt {
-            Cb::DamageEvent { id, source_type, .. } if id == victim => Some((
+            Cb::DamageEvent {
+                id, source_type, ..
+            } if id == victim => Some((
                 e.tick,
-                table.get(source_type as usize).cloned().unwrap_or_else(|| format!("<unknown:{source_type}>")),
+                table
+                    .get(source_type as usize)
+                    .cloned()
+                    .unwrap_or_else(|| format!("<unknown:{source_type}>")),
             )),
             _ => None,
         })
@@ -107,7 +134,11 @@ fn step(c: &Client, pos: [f64; 3], on_ground: bool) {
 ///   pre-existing effects not cleared, missing `EntityEvent(35)`.
 #[tokio::test(start_paused = true)]
 async fn totem_saves_from_lethal_melee_hit_in_mainhand() {
-    let f = controlled_duel(&[(HOTBAR0, "diamond_sword", 1)], &[(HOTBAR0, "totem_of_undying", 1)]).await;
+    let f = controlled_duel(
+        &[(HOTBAR0, "diamond_sword", 1)],
+        &[(HOTBAR0, "totem_of_undying", 1)],
+    )
+    .await;
     f.s.fixture_effect(&f.b, "speed", 0, 600).await;
     f.s.fixture_vitals(&f.b, 4.0, 17, 0.0, 0.0).await;
     f.s.tick(2).await;
@@ -124,7 +155,8 @@ async fn totem_saves_from_lethal_melee_hit_in_mainhand() {
         slot_show(&f.b, HOTBAR0)
     );
     assert!(
-        !evb.iter().any(|e| matches!(e.pkt, Cb::PlayerCombatKill { .. })),
+        !evb.iter()
+            .any(|e| matches!(e.pkt, Cb::PlayerCombatKill { .. })),
         "totem activation must prevent death:\n{}",
         quiet(&evb)
     );
@@ -135,8 +167,16 @@ async fn totem_saves_from_lethal_melee_hit_in_mainhand() {
         quiet(&evb)
     );
     let bid = f.b.entity();
-    assert!(entity_events(&eva, bid).contains(&35), "attacker must see EntityEvent(35):\n{}", quiet(&eva));
-    assert!(entity_events(&evb, bid).contains(&35), "victim must see EntityEvent(35):\n{}", quiet(&evb));
+    assert!(
+        entity_events(&eva, bid).contains(&35),
+        "attacker must see EntityEvent(35):\n{}",
+        quiet(&eva)
+    );
+    assert!(
+        entity_events(&evb, bid).contains(&35),
+        "victim must see EntityEvent(35):\n{}",
+        quiet(&evb)
+    );
 
     let speed_id = vanilla::mob_effect("speed");
     let regen_id = vanilla::mob_effect("regeneration");
@@ -149,20 +189,39 @@ async fn totem_saves_from_lethal_melee_hit_in_mainhand() {
         quiet(&evb)
     );
     let effs = f.b.st().effects.clone();
-    assert!(!effs.contains_key(&speed_id), "speed must not remain active: {effs:?}");
-    let regen = effs.get(&regen_id).copied().expect("Regeneration must be active");
-    let abs = effs.get(&abs_id).copied().expect("Absorption must be active");
-    let fres = effs.get(&fres_id).copied().expect("FireResistance must be active");
+    assert!(
+        !effs.contains_key(&speed_id),
+        "speed must not remain active: {effs:?}"
+    );
+    let regen = effs
+        .get(&regen_id)
+        .copied()
+        .expect("Regeneration must be active");
+    let abs = effs
+        .get(&abs_id)
+        .copied()
+        .expect("Absorption must be active");
+    let fres = effs
+        .get(&fres_id)
+        .copied()
+        .expect("FireResistance must be active");
     assert_eq!(regen.0, 1, "Regeneration must be amp 1 (II): {regen:?}");
     assert_eq!(regen.1, 900, "Regeneration packet must advertise 900 ticks");
     assert_eq!(abs.0, 1, "Absorption must be amp 1 (II): {abs:?}");
     assert_eq!(abs.1, 100, "Absorption packet must advertise 100 ticks");
     assert_eq!(fres.0, 0, "FireResistance must be amp 0 (I): {fres:?}");
-    assert_eq!(fres.1, 800, "Fire Resistance packet must advertise 800 ticks");
+    assert_eq!(
+        fres.1, 800,
+        "Fire Resistance packet must advertise 800 ticks"
+    );
 
     // Player declares absorption after the eight Entity and seven LivingEntity fields.
     let abs_meta = f.b.st().self_meta.get(&15).cloned();
-    assert_eq!(abs_meta, Some(MetaValue::Float(8.0)), "Absorption II must set DATA_PLAYER_ABSORPTION_ID = 8.0");
+    assert_eq!(
+        abs_meta,
+        Some(MetaValue::Float(8.0)),
+        "Absorption II must set DATA_PLAYER_ABSORPTION_ID = 8.0"
+    );
     f.a.assert_healthy();
     f.b.assert_healthy();
 }
@@ -179,7 +238,8 @@ async fn totem_saves_from_fatal_fall_in_offhand() {
     let s = Server::start(Spec::survival()).await;
     s.service.enable_control().expect("enable_control");
     let a = s.join("FallTotem").await;
-    s.fixture_inventory(&a, &[(OFFHAND, "totem_of_undying", 1)]).await;
+    s.fixture_inventory(&a, &[(OFFHAND, "totem_of_undying", 1)])
+        .await;
     s.fixture_vitals(&a, 20.0, 17, 0.0, 0.0).await;
     s.tick(2).await;
 
@@ -203,15 +263,26 @@ async fn totem_saves_from_fatal_fall_in_offhand() {
     s.tick(2).await;
 
     let ev = a.events_since(m);
-    assert!(a.st().inventory[OFFHAND].is_empty(), "offhand totem must be consumed");
     assert!(
-        !ev.iter().any(|e| matches!(e.pkt, Cb::PlayerCombatKill { .. })),
+        a.st().inventory[OFFHAND].is_empty(),
+        "offhand totem must be consumed"
+    );
+    assert!(
+        !ev.iter()
+            .any(|e| matches!(e.pkt, Cb::PlayerCombatKill { .. })),
         "offhand totem must prevent fatal fall death:\n{}",
         quiet(&ev)
     );
-    assert!(entity_events(&ev, a.entity()).contains(&35), "expected EntityEvent(35):\n{}", quiet(&ev));
+    assert!(
+        entity_events(&ev, a.entity()).contains(&35),
+        "expected EntityEvent(35):\n{}",
+        quiet(&ev)
+    );
     let hp = health(&a);
-    assert!(hp == 1.0 || hp == 2.0, "expected saved health 1.0 (or 2.0 after Regen II tick), got {hp}");
+    assert!(
+        hp == 1.0 || hp == 2.0,
+        "expected saved health 1.0 (or 2.0 after Regen II tick), got {hp}"
+    );
     let effs = a.st().effects.clone();
     assert!(effs.contains_key(&vanilla::mob_effect("regeneration")));
     assert!(effs.contains_key(&vanilla::mob_effect("absorption")));
@@ -230,7 +301,11 @@ async fn totem_in_inventory_slot_9_does_not_activate() {
     let f = controlled_duel(&[], &[(9, "totem_of_undying", 1)]).await;
     f.s.fixture_vitals(&f.b, 1.0, 17, 0.0, 0.0).await;
     f.s.tick(1).await;
-    assert_eq!(f.b.st().inventory[9].name(), "totem_of_undying", "totem in storage before the hit");
+    assert_eq!(
+        f.b.st().inventory[9].name(),
+        "totem_of_undying",
+        "totem in storage before the hit"
+    );
 
     let mb = f.b.mark();
     f.a_hits(f.b.entity()).await;
@@ -238,10 +313,14 @@ async fn totem_in_inventory_slot_9_does_not_activate() {
 
     assert_health(&f.b, 0.0, "totem in slot 9 must not save victim");
     assert!(
-        evb.iter().any(|e| matches!(e.pkt, Cb::PlayerCombatKill { .. })),
+        evb.iter()
+            .any(|e| matches!(e.pkt, Cb::PlayerCombatKill { .. })),
         "expected PlayerCombatKill when totem is in slot 9"
     );
-    assert!(entity_events(&evb, f.b.entity()).contains(&3), "expected player death event");
+    assert!(
+        entity_events(&evb, f.b.entity()).contains(&3),
+        "expected player death event"
+    );
     assert!(
         !entity_events(&evb, f.b.entity()).contains(&35),
         "totem in slot 9 must not emit EntityEvent(35):\n{}",
@@ -263,10 +342,15 @@ async fn out_of_world_bypasses_totem_of_undying() {
     let s = Server::start(Spec::void()).await;
     s.service.enable_control().expect("enable_control");
     let a = s.join("VoidTotem").await;
-    s.fixture_inventory(&a, &[(OFFHAND, "totem_of_undying", 1)]).await;
+    s.fixture_inventory(&a, &[(OFFHAND, "totem_of_undying", 1)])
+        .await;
     s.fixture_vitals(&a, 20.0, 17, 0.0, 0.0).await;
     s.tick(2).await;
-    assert_eq!(a.st().inventory[OFFHAND].name(), "totem_of_undying", "offhand totem before the descent");
+    assert_eq!(
+        a.st().inventory[OFFHAND].name(),
+        "totem_of_undying",
+        "offhand totem before the descent"
+    );
 
     step(&a, [4.5, 64.0, 0.5], false);
     s.tick(1).await;
@@ -288,12 +372,20 @@ async fn out_of_world_bypasses_totem_of_undying() {
     let ev = a.events_since(m);
     assert_health(&a, 0.0, "out_of_world must kill despite offhand totem");
     assert!(
-        damage_type_names(&a, &ev, a.entity()).iter().any(|(_, k)| k == "minecraft:out_of_world"),
+        damage_type_names(&a, &ev, a.entity())
+            .iter()
+            .any(|(_, k)| k == "minecraft:out_of_world"),
         "expected minecraft:out_of_world DamageEvent:\n{}",
         quiet(&ev)
     );
-    assert!(ev.iter().any(|e| matches!(e.pkt, Cb::PlayerCombatKill { .. })));
-    assert!(!entity_events(&ev, a.entity()).contains(&35), "totem must NOT activate on out_of_world");
+    assert!(
+        ev.iter()
+            .any(|e| matches!(e.pkt, Cb::PlayerCombatKill { .. }))
+    );
+    assert!(
+        !entity_events(&ev, a.entity()).contains(&35),
+        "totem must NOT activate on out_of_world"
+    );
     a.assert_healthy();
 }
 
@@ -318,7 +410,11 @@ async fn sharpness_v_adds_exact_three_damage() {
     f.s.tick(2).await;
 
     f.a_hits(f.b.entity()).await;
-    assert_health(&f.b, 10.0, "diamond_sword + Sharpness V non-crit (7 + 3 = 10)");
+    assert_health(
+        &f.b,
+        10.0,
+        "diamond_sword + Sharpness V non-crit (7 + 3 = 10)",
+    );
 
     f.s.fixture_vitals(&f.b, 20.0, 17, 0.0, 0.0).await;
     f.s.tick(CHARGE).await;
@@ -327,7 +423,11 @@ async fn sharpness_v_adds_exact_three_damage() {
     place(&f.a, [A_POS[0], A_POS[1] + 0.5, A_POS[2]], YAW_POS_X, false);
     f.s.tick(1).await;
     f.a_hits(f.b.entity()).await;
-    assert_health(&f.b, 6.5, "diamond_sword + Sharpness V crit (7 * 1.5 + 3 = 13.5)");
+    assert_health(
+        &f.b,
+        6.5,
+        "diamond_sword + Sharpness V crit (7 * 1.5 + 3 = 13.5)",
+    );
 
     f.a.assert_healthy();
     f.b.assert_healthy();
@@ -350,9 +450,23 @@ async fn knockback_ii_adds_horizontal_velocity() {
 
     let m = f.b.mark();
     f.a_hits(f.b.entity()).await;
-    let base = knockback([0.0; 3], DEFAULT_KNOCKBACK, A_POS[0] - B_POS[0], A_POS[2] - B_POS[2], 0.0, true);
+    let base = knockback(
+        [0.0; 3],
+        DEFAULT_KNOCKBACK,
+        A_POS[0] - B_POS[0],
+        A_POS[2] - B_POS[2],
+        0.0,
+        true,
+    );
     let r = yaw_rad(YAW_POS_X);
-    let want = lp_vec3_roundtrip(knockback(base, 1.0, f64::from(mth_sin(r)), -f64::from(mth_cos(r)), 0.0, true));
+    let want = lp_vec3_roundtrip(knockback(
+        base,
+        1.0,
+        f64::from(mth_sin(r)),
+        -f64::from(mth_cos(r)),
+        0.0,
+        true,
+    ));
     let got = motions(&f.b.events_since(m), f.b.entity());
     assert_eq!(got, vec![want], "Knockback II SetEntityMotion mismatch");
     f.a.assert_healthy();
@@ -378,10 +492,18 @@ async fn fire_aspect_ii_ignites_target_for_160_ticks() {
 
     let mb = f.b.mark();
     f.a_hits(f.b.entity()).await;
-    assert_eq!(own_flags(&f.b).map(|b| b & 1), Some(1), "B must have FLAG_ONFIRE immediately after hit");
+    assert_eq!(
+        own_flags(&f.b).map(|b| b & 1),
+        Some(1),
+        "B must have FLAG_ONFIRE immediately after hit"
+    );
 
     f.s.tick(85).await;
-    assert_eq!(own_flags(&f.b).map(|b| b & 1), Some(1), "Fire Aspect II (160t) must still burn past tick 85");
+    assert_eq!(
+        own_flags(&f.b).map(|b| b & 1),
+        Some(1),
+        "Fire Aspect II (160t) must still burn past tick 85"
+    );
 
     f.s.tick(80).await;
     let ev = f.b.events_since(mb);
@@ -390,9 +512,21 @@ async fn fire_aspect_ii_ignites_target_for_160_ticks() {
         .filter(|(_, k)| k == "minecraft:on_fire")
         .map(|(t, _)| t)
         .collect();
-    assert_eq!(fire_hits.len(), 7, "expected 7 on_fire ticks over 160t burn: {fire_hits:?}");
-    assert_health(&f.b, 9.0, "wooden_sword (4) + 7 on_fire ticks (7) from Fire Aspect II");
-    assert_eq!(own_flags(&f.b).map(|b| b & 1), Some(0), "FLAG_ONFIRE must clear after 160t burn");
+    assert_eq!(
+        fire_hits.len(),
+        7,
+        "expected 7 on_fire ticks over 160t burn: {fire_hits:?}"
+    );
+    assert_health(
+        &f.b,
+        9.0,
+        "wooden_sword (4) + 7 on_fire ticks (7) from Fire Aspect II",
+    );
+    assert_eq!(
+        own_flags(&f.b).map(|b| b & 1),
+        Some(0),
+        "FLAG_ONFIRE must clear after 160t burn"
+    );
     f.a.assert_healthy();
     f.b.assert_healthy();
 }
@@ -420,7 +554,11 @@ async fn protection_iv_full_set_reduces_damage_by_64_percent() {
     inv_click(&f.s, &f.b, HOTBAR0 as i16).await;
     inv_click(&f.s, &f.b, HEAD as i16).await;
 
-    for (src, dst) in [(HOTBAR0 + 1, CHEST), (HOTBAR0 + 2, LEGS), (HOTBAR0 + 3, FEET)] {
+    for (src, dst) in [
+        (HOTBAR0 + 1, CHEST),
+        (HOTBAR0 + 2, LEGS),
+        (HOTBAR0 + 3, FEET),
+    ] {
         inv_click(&f.s, &f.b, src as i16).await;
         inv_click(&f.s, &f.b, HOTBAR0 as i16).await;
         enchant_mainhand(&f.s, &f.b, "protection", 4).await;
@@ -433,7 +571,11 @@ async fn protection_iv_full_set_reduces_damage_by_64_percent() {
     f.a_hits(f.b.entity()).await;
     let after_arm = after_armor(7.0, 20.0, 8.0);
     let after_prot = after_arm * (1.0f32 - 16.0f32 / 25.0f32);
-    assert_health(&f.b, 20.0 - after_prot, "diamond sword vs full diamond Protection IV (16 EPF)");
+    assert_health(
+        &f.b,
+        20.0 - after_prot,
+        "diamond sword vs full diamond Protection IV (16 EPF)",
+    );
     f.a.assert_healthy();
     f.b.assert_healthy();
 }
@@ -457,7 +599,11 @@ async fn feather_falling_iv_reduces_fall_damage_only() {
 
     // 1. Punch B first: Feather Falling must NOT reduce melee damage.
     f.a_hits(f.b.entity()).await;
-    assert_health(&f.b, 20.0 - after_armor(1.0, 3.0, 2.0), "punch vs diamond_boots Feather Falling IV");
+    assert_health(
+        &f.b,
+        20.0 - after_armor(1.0, 3.0, 2.0),
+        "punch vs diamond_boots Feather Falling IV",
+    );
 
     // 2. Reset B to 20 HP and perform a 13-block fall (10 raw fall dmg -> 5.2).
     f.s.fixture_vitals(&f.b, 20.0, 17, 0.0, 0.0).await;
@@ -516,23 +662,42 @@ async fn fire_protection_iv_reduces_fire_damage_and_burn_time() {
     f.a_hits(f.b.entity()).await;
     let melee_dmg = after_armor(4.0, 8.0, 2.0);
     let hp_after_melee = health(&f.b);
-    assert_eq!(hp_after_melee, 20.0 - melee_dmg, "Fire Protection must not reduce melee hit");
-    assert_eq!(own_flags(&f.b).map(|flags| flags & 1), Some(1), "Fire Aspect ignites the target");
+    assert_eq!(
+        hp_after_melee,
+        20.0 - melee_dmg,
+        "Fire Protection must not reduce melee hit"
+    );
+    assert_eq!(
+        own_flags(&f.b).map(|flags| flags & 1),
+        Some(1),
+        "Fire Aspect ignites the target"
+    );
 
     // 160 * 0.4 = 64 ticks -> burn ends by tick 70 (much shorter than 160t).
     f.s.tick(75).await;
     let ev = f.b.events_since(mb);
-    assert_eq!(own_flags(&f.b).map(|b| b & 1), Some(0), "Fire Protection IV must extinguish 160t fire by tick 75");
+    assert_eq!(
+        own_flags(&f.b).map(|b| b & 1),
+        Some(0),
+        "Fire Protection IV must extinguish 160t fire by tick 75"
+    );
     let fire_hits = damage_type_names(&f.b, &ev, f.b.entity())
         .into_iter()
         .filter(|(_, k)| k == "minecraft:on_fire")
         .count();
     // The fire attempt at 60 remaining ticks falls within the melee hit's
     // cooldown. The next two attempts, at 40 and 20, both deal damage.
-    assert_eq!(fire_hits, 2, "expected two on_fire hits during a 64-tick burn");
+    assert_eq!(
+        fire_hits, 2,
+        "expected two on_fire hits during a 64-tick burn"
+    );
     let per_hit = 1.0f32 * (1.0f32 - 8.0f32 / 25.0f32);
     let want_hp = (0..fire_hits).fold(hp_after_melee, |hp, _| hp - per_hit);
-    assert_health(&f.b, want_hp, "on_fire damage reduced by Fire Protection IV (8 EPF)");
+    assert_health(
+        &f.b,
+        want_hp,
+        "on_fire damage reduced by Fire Protection IV (8 EPF)",
+    );
     f.a.assert_healthy();
     f.b.assert_healthy();
 }
@@ -573,7 +738,10 @@ async fn thorns_iii_recoils_damage_and_wears_armor() {
         }
     }
     let eva = f.a.events_since(ma);
-    let thorns_idx = f.a.st().registry_index("minecraft:damage_type", "minecraft:thorns").expect("thorns damage_type");
+    let thorns_idx =
+        f.a.st()
+            .registry_index("minecraft:damage_type", "minecraft:thorns")
+            .expect("thorns damage_type");
     let thorns_events: Vec<_> = damage_events(&eva, f.a.entity())
         .into_iter()
         .filter(|(ty, cause, ..)| *ty == thorns_idx && *cause == f.b.entity())
@@ -610,7 +778,8 @@ async fn efficiency_v_speeds_up_timed_and_enables_instant_mining() {
     s.service.enable_control().expect("enable_control");
     let a = s.join("EffMiner").await;
     let observer = s.join("MineWatcher").await;
-    s.fixture_inventory(&a, &[(HOTBAR0, "diamond_pickaxe", 1)]).await;
+    s.fixture_inventory(&a, &[(HOTBAR0, "diamond_pickaxe", 1)])
+        .await;
     a.move_to(block_util::STAND, true);
     s.tick(1).await;
     s.grant_operator(&a).await;
@@ -618,7 +787,11 @@ async fn efficiency_v_speeds_up_timed_and_enables_instant_mining() {
     s.tick(1).await;
 
     // Reference check: deepslate hardness 3.0, diamond pickaxe 8.0 + 26.0 = 34.0 -> p = 0.37777778 -> k = 1.
-    let base_p = reference::progress("diamond_pickaxe", reference::facts("deepslate"), Mods::default());
+    let base_p = reference::progress(
+        "diamond_pickaxe",
+        reference::facts("deepslate"),
+        Mods::default(),
+    );
     let eff_p = base_p * (8.0 + 26.0) / 8.0;
     assert_eq!(reference::stop_ticks(eff_p), Some(1));
     let miner_id = a.entity();
@@ -628,13 +801,18 @@ async fn efficiency_v_speeds_up_timed_and_enables_instant_mining() {
     s.fixture_block(early, "deepslate", &[]).await;
     s.tick(1).await;
     let ds = vanilla::default_state("deepslate");
-    assert_eq!(block_util::block_at(&a, early), ds, "fresh deepslate for same-tick STOP");
+    assert_eq!(
+        block_util::block_at(&a, early),
+        ds,
+        "fresh deepslate for same-tick STOP"
+    );
     let mark = observer.mark();
     block_util::start(&a, early, 1);
     s.settle().await;
     assert!(
         block_util::destruction(&observer.events_since(mark), early)
-            .iter().any(|&(_, id, stage)| id == miner_id && stage == (eff_p * 10.0) as i8),
+            .iter()
+            .any(|&(_, id, stage)| id == miner_id && stage == (eff_p * 10.0) as i8),
         "START must report the initial Efficiency V crack stage"
     );
     let mark = observer.mark();
@@ -642,7 +820,8 @@ async fn efficiency_v_speeds_up_timed_and_enables_instant_mining() {
     s.settle().await;
     assert!(
         !block_util::destruction(&observer.events_since(mark), early)
-            .iter().any(|&(_, id, stage)| id == miner_id && stage == -1),
+            .iter()
+            .any(|&(_, id, stage)| id == miner_id && stage == -1),
         "same-tick STOP must leave the crack animation active"
     );
 
@@ -655,27 +834,43 @@ async fn efficiency_v_speeds_up_timed_and_enables_instant_mining() {
     block_util::start(&a, timed, 3);
     s.settle().await;
     s.tick(1).await;
-    assert_eq!(block_util::block_at(&a, timed), ds, "deepslate must be intact before timed STOP");
+    assert_eq!(
+        block_util::block_at(&a, timed),
+        ds,
+        "deepslate must be intact before timed STOP"
+    );
     let mark = observer.mark();
     block_util::stop(&a, timed, 4);
     s.settle().await;
     assert!(
         block_util::destruction(&observer.events_since(mark), timed)
-            .iter().any(|&(_, id, stage)| id == miner_id && stage == -1),
+            .iter()
+            .any(|&(_, id, stage)| id == miner_id && stage == -1),
         "STOP at k=1 must clear the cracks immediately"
     );
     s.tick(1).await; // ServerChunkCache broadcasts block updates during its tick.
-    assert_eq!(block_util::block_at(&a, timed), 0, "deepslate must break at k=1 with Efficiency V");
+    assert_eq!(
+        block_util::block_at(&a, timed),
+        0,
+        "deepslate must break at k=1 with Efficiency V"
+    );
 
     // 3. Netherrack: instant mine on START alone.
     let instant = [x, y, z - 1];
     s.fixture_block(instant, "netherrack", &[]).await;
     s.tick(1).await;
-    assert_eq!(block_util::block_at(&a, instant), vanilla::default_state("netherrack"));
+    assert_eq!(
+        block_util::block_at(&a, instant),
+        vanilla::default_state("netherrack")
+    );
     block_util::start(&a, instant, 5);
     s.settle().await;
     s.tick(1).await;
-    assert_eq!(block_util::block_at(&a, instant), 0, "netherrack must insta-mine on START with Efficiency V");
+    assert_eq!(
+        block_util::block_at(&a, instant),
+        0,
+        "netherrack must insta-mine on START with Efficiency V"
+    );
     a.assert_healthy();
     observer.assert_healthy();
 }
@@ -691,7 +886,8 @@ async fn unbreaking_iii_skips_tool_durability_damage() {
     let s = Server::start(Spec::survival()).await;
     s.service.enable_control().expect("enable_control");
     let a = s.join("Unbreaker").await;
-    s.fixture_inventory(&a, &[(HOTBAR0, "diamond_pickaxe", 1)]).await;
+    s.fixture_inventory(&a, &[(HOTBAR0, "diamond_pickaxe", 1)])
+        .await;
     a.move_to(block_util::STAND, true);
     s.tick(1).await;
     s.grant_operator(&a).await;
@@ -705,7 +901,11 @@ async fn unbreaking_iii_skips_tool_durability_damage() {
         block_util::start(&a, block_util::P, i);
         s.settle().await;
         s.tick(1).await;
-        assert_eq!(block_util::block_at(&a, block_util::P), 0, "netherrack #{i} must break");
+        assert_eq!(
+            block_util::block_at(&a, block_util::P),
+            0,
+            "netherrack #{i} must break"
+        );
     }
 
     let dmg = slot_damage(&a, HOTBAR0).expect("pickaxe in hotbar 0");
@@ -729,7 +929,8 @@ async fn respiration_iii_delays_underwater_air_loss_and_drowning() {
     let s = Server::start(Spec::survival()).await;
     s.service.enable_control().expect("enable_control");
     let a = s.join("Diver").await;
-    s.fixture_inventory(&a, &[(HOTBAR0, "diamond_helmet", 1)]).await;
+    s.fixture_inventory(&a, &[(HOTBAR0, "diamond_helmet", 1)])
+        .await;
     s.grant_operator(&a).await;
     enchant_mainhand(&s, &a, "respiration", 3).await;
     s.tick(1).await;
@@ -746,17 +947,21 @@ async fn respiration_iii_delays_underwater_air_loss_and_drowning() {
 
     let ev = a.events_since(m);
     assert!(
-        !damage_type_names(&a, &ev, a.entity()).iter().any(|(_, k)| k == "minecraft:drown"),
+        !damage_type_names(&a, &ev, a.entity())
+            .iter()
+            .any(|(_, k)| k == "minecraft:drown"),
         "Respiration III must prevent drowning within 325 ticks:\n{}",
         quiet(&ev)
     );
     let last_air = ev
         .iter()
         .filter_map(|e| match &e.pkt {
-            Cb::EntityData { id, values } if *id == a.entity() => values.iter().find_map(|(k, v)| match (k, v) {
-                (1, MetaValue::Int(air)) => Some(*air),
-                _ => None,
-            }),
+            Cb::EntityData { id, values } if *id == a.entity() => {
+                values.iter().find_map(|(k, v)| match (k, v) {
+                    (1, MetaValue::Int(air)) => Some(*air),
+                    _ => None,
+                })
+            }
             _ => None,
         })
         .last()

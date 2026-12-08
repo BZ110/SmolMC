@@ -20,19 +20,28 @@ pub fn item_id(name: &str) -> i32 {
     index_of(ITEMS, name, "item")
 }
 pub fn item_name(id: i32) -> &'static str {
-    ITEMS.get(id as usize).copied().unwrap_or("<invalid item id>")
+    ITEMS
+        .get(id as usize)
+        .copied()
+        .unwrap_or("<invalid item id>")
 }
 pub fn entity_type(name: &str) -> i32 {
     index_of(ENTITY_TYPES, name, "entity_type")
 }
 pub fn entity_type_name(id: i32) -> &'static str {
-    ENTITY_TYPES.get(id as usize).copied().unwrap_or("<invalid entity type>")
+    ENTITY_TYPES
+        .get(id as usize)
+        .copied()
+        .unwrap_or("<invalid entity type>")
 }
 pub fn sound(name: &str) -> i32 {
     index_of(SOUND_EVENTS, name, "sound_event")
 }
 pub fn sound_name(id: i32) -> &'static str {
-    SOUND_EVENTS.get(id as usize).copied().unwrap_or("<invalid sound>")
+    SOUND_EVENTS
+        .get(id as usize)
+        .copied()
+        .unwrap_or("<invalid sound>")
 }
 pub fn particle(name: &str) -> i32 {
     index_of(PARTICLE_TYPES, name, "particle_type")
@@ -92,11 +101,7 @@ pub fn default_state(name: &str) -> i32 {
 /// Inverse of `state`: block name and property assignment for a state ID.
 pub fn describe_state(id: i32) -> String {
     let id = id as u32;
-    let Some((name, first, _, props)) = BLOCK_STATES
-        .iter()
-        .rev()
-        .find(|b| b.1 <= id)
-    else {
+    let Some((name, first, _, props)) = BLOCK_STATES.iter().rev().find(|b| b.1 <= id) else {
         return format!("<invalid state {id}>");
     };
     let mut rem = (id - first) as usize;
@@ -110,7 +115,11 @@ pub fn describe_state(id: i32) -> String {
         return format!("<invalid state {id}>");
     }
     parts.reverse();
-    if parts.is_empty() { format!("{name}") } else { format!("{name}[{}]", parts.join(",")) }
+    if parts.is_empty() {
+        format!("{name}")
+    } else {
+        format!("{name}[{}]", parts.join(","))
+    }
 }
 
 #[cfg(test)]
@@ -125,10 +134,19 @@ mod tests {
         assert_eq!(state("chest", &[("type", "left")]), 5546);
         // blocks.json: oak_door default 7254; north/lower/left/open/powered 7251.
         assert_eq!(default_state("oak_door"), 7254);
-        assert_eq!(state("oak_door", &[("open", "true"), ("powered", "true")]), 7251);
-        assert_eq!(describe_state(5546), "chest[facing=north,type=left,waterlogged=false]");
+        assert_eq!(
+            state("oak_door", &[("open", "true"), ("powered", "true")]),
+            7251
+        );
+        assert_eq!(
+            describe_state(5546),
+            "chest[facing=north,type=left,waterlogged=false]"
+        );
         assert_eq!(item_id("air"), 0);
         assert_eq!(item_name(item_id("diamond_sword")), "diamond_sword");
-        assert_eq!(entity_type("item"), ENTITY_TYPES.iter().position(|e| *e == "item").unwrap() as i32);
+        assert_eq!(
+            entity_type("item"),
+            ENTITY_TYPES.iter().position(|e| *e == "item").unwrap() as i32
+        );
     }
 }

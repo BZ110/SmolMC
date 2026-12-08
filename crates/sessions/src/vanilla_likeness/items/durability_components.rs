@@ -67,10 +67,23 @@ async fn mine_block(s: &Server, c: &Client, block: &str, ticks: u64, seq_base: i
     );
 }
 
-async fn open_station(s: &Server, c: &Client, block: &str, menu_name: &str, expected_len: usize) -> i32 {
+async fn open_station(
+    s: &Server,
+    c: &Client,
+    block: &str,
+    menu_name: &str,
+    expected_len: usize,
+) -> i32 {
     s.fixture_block(TARGET_POS, block, &[]).await;
     s.tick(1).await;
-    c.send(out::use_item_on(0, TARGET_POS, 4, [0.0, 0.5, 0.5], false, 1));
+    c.send(out::use_item_on(
+        0,
+        TARGET_POS,
+        4,
+        [0.0, 0.5, 0.5],
+        false,
+        1,
+    ));
     let want_menu = vanilla::menu(menu_name);
     s.until(c, 10, &format!("open {menu_name}"), |st| {
         st.window.is_some_and(|(_, m)| m == want_menu) && st.window_items.len() == expected_len
@@ -84,8 +97,17 @@ async fn click_open_window(s: &Server, c: &Client, window: i32, slot: i16, butto
         let st = c.st();
         (st.window_state, st.window_items.len())
     };
-    let preds: Vec<(i16, Option<out::Predicted>)> = (0..len as i16).map(|i| (i, Some(bogus()))).collect();
-    c.send(out::container_click(window, state, slot, button, input, &preds, Some(bogus())));
+    let preds: Vec<(i16, Option<out::Predicted>)> =
+        (0..len as i16).map(|i| (i, Some(bogus()))).collect();
+    c.send(out::container_click(
+        window,
+        state,
+        slot,
+        button,
+        input,
+        &preds,
+        Some(bogus()),
+    ));
     s.tick(2).await;
 }
 
@@ -94,7 +116,10 @@ fn rename_item_pkt(name: &str) -> Vec<u8> {
 }
 
 fn button_click_pkt(window: i32, button: i32) -> Vec<u8> {
-    Wr::packet(sb::CONTAINER_BUTTON_CLICK).varint(window).varint(button).finish()
+    Wr::packet(sb::CONTAINER_BUTTON_CLICK)
+        .varint(window)
+        .varint(button)
+        .finish()
 }
 
 /// Kills `n` night-time zombies with Strength II + diamond_sword and walks onto orbs to gain XP.
@@ -118,7 +143,10 @@ async fn farm_zombie_xp(s: &Server, a: &Client, zombies: usize) {
         }
         s.tick(5).await;
     }
-    a.send_all(vec![out::move_pos([2.5, 64.0, 0.5], true), out::client_tick_end()]);
+    a.send_all(vec![
+        out::move_pos([2.5, 64.0, 0.5], true),
+        out::client_tick_end(),
+    ]);
     s.tick(15).await;
     a.send_all(vec![out::move_pos(STAND_POS, true), out::client_tick_end()]);
     s.tick(2).await;
@@ -131,7 +159,10 @@ async fn farm_zombie_xp(s: &Server, a: &Client, zombies: usize) {
             _ => None,
         })
         .unwrap_or(0);
-    assert!(lvl >= 1, "expected XP level >= 1 from {zombies} zombies, got {lvl}");
+    assert!(
+        lvl >= 1,
+        "expected XP level >= 1 from {zombies} zombies, got {lvl}"
+    );
 }
 
 // ============================================================================
@@ -193,7 +224,12 @@ async fn tool_mining_zero_wear_on_instant_zero_hardness_blocks() {
     s.tick(1).await;
 
     let mut seq = 1;
-    for tool in ["diamond_pickaxe", "iron_axe", "wooden_shovel", "diamond_sword"] {
+    for tool in [
+        "diamond_pickaxe",
+        "iron_axe",
+        "wooden_shovel",
+        "diamond_sword",
+    ] {
         for block in ["torch", "oak_sapling"] {
             s.fixture_inventory(&a, &[(36, tool, 1)]).await;
             s.fixture_block(TARGET_POS, block, &[]).await;
@@ -226,7 +262,10 @@ async fn tool_entity_hit_wear_two_vs_sword_wear_one() {
     let s = Server::start(Spec::survival()).await;
     s.service.enable_control().expect("enable_control");
     let a = s.join("Herder").await;
-    a.send_all(vec![out::move_pos_rot(STAND_POS, -90.0, 0.0, true), out::client_tick_end()]);
+    a.send_all(vec![
+        out::move_pos_rot(STAND_POS, -90.0, 0.0, true),
+        out::client_tick_end(),
+    ]);
     s.tick(1).await;
 
     for (tool, expected_wear) in [
@@ -304,8 +343,14 @@ async fn armor_wear_scales_and_breaks_at_max_damage() {
     s.fixture_vitals(&a, 20.0, 17, 0.0, 0.0).await;
     s.fixture_vitals(&b, 20.0, 17, 0.0, 0.0).await;
     for _ in 0..2 {
-        a.send_all(vec![out::move_pos_rot(STAND_POS, -90.0, 0.0, true), out::client_tick_end()]);
-        b.send_all(vec![out::move_pos_rot([2.5, 64.0, 0.5], 90.0, 0.0, true), out::client_tick_end()]);
+        a.send_all(vec![
+            out::move_pos_rot(STAND_POS, -90.0, 0.0, true),
+            out::client_tick_end(),
+        ]);
+        b.send_all(vec![
+            out::move_pos_rot([2.5, 64.0, 0.5], 90.0, 0.0, true),
+            out::client_tick_end(),
+        ]);
         s.tick(1).await;
     }
     s.tick(40).await;
@@ -314,13 +359,22 @@ async fn armor_wear_scales_and_breaks_at_max_damage() {
     for hit in 1..=11 {
         s.fixture_vitals(&b, 20.0, 17, 0.0, 0.0).await;
         // Crit jump: rise 1.0, fall 0.5, attack while falling.
-        a.send_all(vec![out::move_pos_rot([0.5, 65.0, 0.5], -90.0, 0.0, false), out::client_tick_end()]);
+        a.send_all(vec![
+            out::move_pos_rot([0.5, 65.0, 0.5], -90.0, 0.0, false),
+            out::client_tick_end(),
+        ]);
         s.tick(1).await;
-        a.send_all(vec![out::move_pos_rot([0.5, 64.5, 0.5], -90.0, 0.0, false), out::client_tick_end()]);
+        a.send_all(vec![
+            out::move_pos_rot([0.5, 64.5, 0.5], -90.0, 0.0, false),
+            out::client_tick_end(),
+        ]);
         s.tick(1).await;
         a.send(out::attack(b.entity()));
         s.tick(2).await;
-        a.send_all(vec![out::move_pos_rot(STAND_POS, -90.0, 0.0, true), out::client_tick_end()]);
+        a.send_all(vec![
+            out::move_pos_rot(STAND_POS, -90.0, 0.0, true),
+            out::client_tick_end(),
+        ]);
         s.tick(20).await;
 
         if hit < 11 {
@@ -332,11 +386,16 @@ async fn armor_wear_scales_and_breaks_at_max_damage() {
         }
     }
 
-    assert_eq!(slot_damage(&b, 5), None, "leather_helmet must break and empty slot 5 at 55 wear");
+    assert_eq!(
+        slot_damage(&b, 5),
+        None,
+        "leather_helmet must break and empty slot 5 at 55 wear"
+    );
     let ev = b.events_since(mb);
     let bid = b.entity();
     assert!(
-        ev.iter().any(|e| matches!(e.pkt, Cb::EntityEvent { id, event: 49 } if id == bid)),
+        ev.iter()
+            .any(|e| matches!(e.pkt, Cb::EntityEvent { id, event: 49 } if id == bid)),
         "expected EntityEvent(49) HEAD break on B:\n{}",
         brief(&ev)
     );
@@ -365,11 +424,16 @@ async fn tool_breaks_at_max_damage_on_block_break() {
 
     let m = a.mark();
     mine_block(&s, &a, "dirt", 0, 100).await;
-    assert_eq!(slot_damage(&a, 36), None, "golden_shovel must break on 32nd block");
+    assert_eq!(
+        slot_damage(&a, 36),
+        None,
+        "golden_shovel must break on 32nd block"
+    );
     let ev = a.events_since(m);
     let me = a.entity();
     assert!(
-        ev.iter().any(|e| matches!(e.pkt, Cb::EntityEvent { id, event: 47 } if id == me)),
+        ev.iter()
+            .any(|e| matches!(e.pkt, Cb::EntityEvent { id, event: 47 } if id == me)),
         "expected EntityEvent(47) MAINHAND break:\n{}",
         brief(&ev)
     );
@@ -393,7 +457,8 @@ async fn crafting_grid_repair_item_recipe_five_percent_bonus() {
     let s = Server::start(Spec::survival()).await;
     s.service.enable_control().expect("enable_control");
     let a = s.join("Tinker").await;
-    s.fixture_inventory(&a, &[(36, "golden_shovel", 1), (37, "golden_shovel", 1)]).await;
+    s.fixture_inventory(&a, &[(36, "golden_shovel", 1), (37, "golden_shovel", 1)])
+        .await;
     a.move_to(STAND_POS, true);
     s.tick(1).await;
 
@@ -477,8 +542,15 @@ async fn anvil_menu_renames_item_for_one_xp_level() {
     };
     assert_eq!(cost, Some(1), "anvil rename cost must be 1 XP level");
     assert_eq!(res.name(), "diamond_sword");
-    let has_name = res.components.iter().any(|(_, c)| matches!(c, Component::Text(t) if t.plain().contains("Excalibur")));
-    assert!(has_name, "anvil result missing CUSTOM_NAME 'Excalibur': {}", res.show());
+    let has_name = res
+        .components
+        .iter()
+        .any(|(_, c)| matches!(c, Component::Text(t) if t.plain().contains("Excalibur")));
+    assert!(
+        has_name,
+        "anvil result missing CUSTOM_NAME 'Excalibur': {}",
+        res.show()
+    );
 
     let m = a.mark();
     click_open_window(&s, &a, win, 2, 0, PICKUP).await;
@@ -519,9 +591,13 @@ async fn anvil_menu_combines_two_damaged_tools_with_twelve_percent_bonus() {
             _ => None,
         })
         .unwrap_or(0);
-    assert!(start_level >= 2, "precondition: need level >= 2, got {start_level}");
+    assert!(
+        start_level >= 2,
+        "precondition: need level >= 2, got {start_level}"
+    );
 
-    s.fixture_inventory(&a, &[(36, "golden_shovel", 1), (37, "golden_shovel", 1)]).await;
+    s.fixture_inventory(&a, &[(36, "golden_shovel", 1), (37, "golden_shovel", 1)])
+        .await;
     s.tick(1).await;
     for i in 1..=20 {
         mine_block(&s, &a, "dirt", 0, i * 2).await;
@@ -562,7 +638,11 @@ async fn anvil_menu_combines_two_damaged_tools_with_twelve_percent_bonus() {
             _ => None,
         })
         .unwrap_or(start_level);
-    assert_eq!(end_level, start_level - 2, "anvil combine must deduct 2 XP levels");
+    assert_eq!(
+        end_level,
+        start_level - 2,
+        "anvil combine must deduct 2 XP levels"
+    );
     a.assert_healthy();
 }
 
@@ -576,7 +656,8 @@ async fn grindstone_menu_repairs_two_damaged_tools_with_five_percent_bonus() {
     let s = Server::start(Spec::survival()).await;
     s.service.enable_control().expect("enable_control");
     let a = s.join("Grinder").await;
-    s.fixture_inventory(&a, &[(36, "golden_shovel", 1), (37, "golden_shovel", 1)]).await;
+    s.fixture_inventory(&a, &[(36, "golden_shovel", 1), (37, "golden_shovel", 1)])
+        .await;
     a.move_to(STAND_POS, true);
     s.tick(1).await;
 
@@ -607,7 +688,13 @@ async fn grindstone_menu_repairs_two_damaged_tools_with_five_percent_bonus() {
     click_open_window(&s, &a, win, 30, 0, PICKUP).await;
     let st = a.st();
     assert!(st.window_items[0].is_empty() && st.window_items[1].is_empty());
-    assert_eq!((st.window_items[30].name(), st.window_items[30].damage().unwrap_or(0)), ("golden_shovel", 7));
+    assert_eq!(
+        (
+            st.window_items[30].name(),
+            st.window_items[30].damage().unwrap_or(0)
+        ),
+        ("golden_shovel", 7)
+    );
     drop(st);
     a.assert_healthy();
 }
@@ -642,7 +729,10 @@ async fn stonecutter_menu_cuts_stone_to_bricks_and_two_slabs() {
             break;
         }
     }
-    assert!(found_bricks, "stonecutter must offer stone -> 1 stone_bricks");
+    assert!(
+        found_bricks,
+        "stonecutter must offer stone -> 1 stone_bricks"
+    );
     click_open_window(&s, &a, win, 1, 0, PICKUP).await;
     click_open_window(&s, &a, win, 29, 0, PICKUP).await;
 
@@ -662,8 +752,14 @@ async fn stonecutter_menu_cuts_stone_to_bricks_and_two_slabs() {
 
     let st = a.st();
     assert!(st.window_items[0].is_empty(), "all 2 input stone consumed");
-    assert_eq!((st.window_items[29].name(), st.window_items[29].count), ("stone_bricks", 1));
-    assert_eq!((st.window_items[30].name(), st.window_items[30].count), ("stone_slab", 2));
+    assert_eq!(
+        (st.window_items[29].name(), st.window_items[29].count),
+        ("stone_bricks", 1)
+    );
+    assert_eq!(
+        (st.window_items[30].name(), st.window_items[30].count),
+        ("stone_slab", 2)
+    );
     drop(st);
     a.assert_healthy();
 }
@@ -688,7 +784,10 @@ async fn smithing_table_upgrades_diamond_sword_preserving_damage() {
         ],
     )
     .await;
-    a.send_all(vec![out::move_pos_rot(STAND_POS, -90.0, 0.0, true), out::client_tick_end()]);
+    a.send_all(vec![
+        out::move_pos_rot(STAND_POS, -90.0, 0.0, true),
+        out::client_tick_end(),
+    ]);
     s.tick(40).await;
 
     // Wear diamond_sword by 1 via entity hit.
@@ -718,8 +817,18 @@ async fn smithing_table_upgrades_diamond_sword_preserving_damage() {
     click_open_window(&s, &a, win, 3, 0, PICKUP).await;
     click_open_window(&s, &a, win, 31, 0, PICKUP).await;
     let st = a.st();
-    assert!(st.window_items[0].is_empty() && st.window_items[1].is_empty() && st.window_items[2].is_empty());
-    assert_eq!((st.window_items[31].name(), st.window_items[31].damage().unwrap_or(0)), ("netherite_sword", 1));
+    assert!(
+        st.window_items[0].is_empty()
+            && st.window_items[1].is_empty()
+            && st.window_items[2].is_empty()
+    );
+    assert_eq!(
+        (
+            st.window_items[31].name(),
+            st.window_items[31].damage().unwrap_or(0)
+        ),
+        ("netherite_sword", 1)
+    );
     drop(st);
     a.assert_healthy();
 }
@@ -761,30 +870,51 @@ async fn brewing_stand_brews_water_to_awkward_to_swiftness_in_400_ticks() {
 
     // Advance 398 ticks (total 399 since start): still brewing awkward, not yet finished.
     s.tick(397).await;
-    let awkward_id = vanilla::POTIONS.iter().position(|p| *p == "awkward").unwrap() as i32;
-    let swiftness_id = vanilla::POTIONS.iter().position(|p| *p == "swiftness").unwrap() as i32;
+    let awkward_id = vanilla::POTIONS
+        .iter()
+        .position(|p| *p == "awkward")
+        .unwrap() as i32;
+    let swiftness_id = vanilla::POTIONS
+        .iter()
+        .position(|p| *p == "swiftness")
+        .unwrap() as i32;
 
     let early_potion = a.st().window_items[0].clone();
-    let early_is_awkward = early_potion.components.iter().any(|(_, c)| {
-        matches!(c, Component::Potion { potion: Some(p), .. } if *p == awkward_id)
-    });
-    assert!(!early_is_awkward, "brew must not finish before 400 ticks: {}", early_potion.show());
+    let early_is_awkward = early_potion
+        .components
+        .iter()
+        .any(|(_, c)| matches!(c, Component::Potion { potion: Some(p), .. } if *p == awkward_id));
+    assert!(
+        !early_is_awkward,
+        "brew must not finish before 400 ticks: {}",
+        early_potion.show()
+    );
 
     s.tick(5).await;
     let mid_potion = a.st().window_items[0].clone();
-    let is_awkward = mid_potion.components.iter().any(|(_, c)| {
-        matches!(c, Component::Potion { potion: Some(p), .. } if *p == awkward_id)
-    });
-    assert!(is_awkward, "water + nether_wart must brew awkward after 400 ticks: {}", mid_potion.show());
+    let is_awkward = mid_potion
+        .components
+        .iter()
+        .any(|(_, c)| matches!(c, Component::Potion { potion: Some(p), .. } if *p == awkward_id));
+    assert!(
+        is_awkward,
+        "water + nether_wart must brew awkward after 400 ticks: {}",
+        mid_potion.show()
+    );
 
     // Step 2: awkward + sugar -> swiftness (400 ticks).
     click_open_window(&s, &a, win, 34, 0, PICKUP).await;
     click_open_window(&s, &a, win, 3, 0, PICKUP).await;
     s.tick(402).await;
     let final_potion = a.st().window_items[0].clone();
-    let is_swiftness = final_potion.components.iter().any(|(_, c)| {
-        matches!(c, Component::Potion { potion: Some(p), .. } if *p == swiftness_id)
-    });
-    assert!(is_swiftness, "awkward + sugar must brew swiftness after 400 ticks: {}", final_potion.show());
+    let is_swiftness = final_potion
+        .components
+        .iter()
+        .any(|(_, c)| matches!(c, Component::Potion { potion: Some(p), .. } if *p == swiftness_id));
+    assert!(
+        is_swiftness,
+        "awkward + sugar must brew swiftness after 400 ticks: {}",
+        final_potion.show()
+    );
     a.assert_healthy();
 }

@@ -40,7 +40,7 @@
 //! `* 45.0F` = 0.7853981852531433.
 use super::edge_components_support::*;
 use super::edge_defense_support::wear;
-use super::edge_melee_support::{arena, atk, dual_cases, exact, p, S};
+use super::edge_melee_support::{S, arena, atk, dual_cases, exact, p};
 use super::pvp_support::living_flags;
 use super::*;
 use crate::vanilla_likeness::harness::backend::Backend;
@@ -52,10 +52,21 @@ fn blocks(c: &Component) -> bool {
 
 /// Defender holds `item` in the main hand (raised) facing `d_yaw`; the
 /// attacker holds `weapon` and hits once.
-async fn raised_hit(b: &Backend, weapon: &str, item: &str, d_yaw: f32) -> (super::edge_melee_support::Arena, Vec<Event>, Vec<Event>) {
+async fn raised_hit(
+    b: &Backend,
+    weapon: &str,
+    item: &str,
+    d_yaw: f32,
+) -> (super::edge_melee_support::Arena, Vec<Event>, Vec<Event>) {
     let a_items = [(HOTBAR0, weapon, 1)];
     let d_items = [(HOTBAR0, item, 1)];
-    let f = arena(b, p(A_POS, YAW_POS_X, &a_items), p(B_POS, d_yaw, &d_items), None).await;
+    let f = arena(
+        b,
+        p(A_POS, YAW_POS_X, &a_items),
+        p(B_POS, d_yaw, &d_items),
+        None,
+    )
+    .await;
     expect_component(b, &f.d, HOTBAR0, "blocks_attacks", blocks).await;
     raise(b, &f.a, &f.d, HOTBAR0, d_yaw).await;
     let (ae, de) = hit(b, &f.a, &f.d).await;
@@ -74,13 +85,37 @@ async fn raised_hit(b: &Backend, weapon: &str, item: &str, d_yaw: f32) -> (super
 /// DETECTS: blocking only for shields, shield sounds hard-coded.
 async fn default_component_blocks_silently(b: &Backend) {
     let (f, ae, de) = raised_hit(b, "diamond_sword", "stick[blocks_attacks={}]", YAW_NEG_X).await;
-    assert_health(&f.d, 20.0, "fully blocked by a default blocks_attacks stick");
-    assert!(damage_events(&de, f.d.entity()).is_empty(), "no DamageEvent: {}", quiet(&de));
-    assert!(!has_sound(&ae, "item.shield.block"), "no block sound: {:?}", sound_names(&ae));
-    assert!(has_sound(&ae, "entity.player.hurt"), "hurt sound still played (first-hit branch): {:?}", sound_names(&ae));
-    assert!(has_sound(&ae, "entity.player.attack.nodamage"), "rejected attack sound: {:?}", sound_names(&ae));
+    assert_health(
+        &f.d,
+        20.0,
+        "fully blocked by a default blocks_attacks stick",
+    );
+    assert!(
+        damage_events(&de, f.d.entity()).is_empty(),
+        "no DamageEvent: {}",
+        quiet(&de)
+    );
+    assert!(
+        !has_sound(&ae, "item.shield.block"),
+        "no block sound: {:?}",
+        sound_names(&ae)
+    );
+    assert!(
+        has_sound(&ae, "entity.player.hurt"),
+        "hurt sound still played (first-hit branch): {:?}",
+        sound_names(&ae)
+    );
+    assert!(
+        has_sound(&ae, "entity.player.attack.nodamage"),
+        "rejected attack sound: {:?}",
+        sound_names(&ae)
+    );
     b.refresh_inventory(&f.a).await;
-    assert_eq!(slot_damage(&f.a, HOTBAR0), Some(0), "no weapon wear on a rejected hit");
+    assert_eq!(
+        slot_damage(&f.a, HOTBAR0),
+        Some(0),
+        "no weapon wear on a rejected hit"
+    );
     assert_eq!(living_flags(&f.a, f.d.entity()) & 1, 1, "still blocking");
     f.d.assert_healthy();
 }
@@ -95,20 +130,48 @@ async fn default_component_blocks_silently(b: &Backend) {
 ///   delay hard-coded, off-by-one in elapsed use time.
 async fn delay_boundary(b: &Backend, k: u64) {
     let item = "stick[blocks_attacks={block_delay_seconds:0.125f}]";
-    let f = arena(b, p(A_POS, YAW_POS_X, &[(HOTBAR0, "diamond_sword", 1)]), p(B_POS, YAW_NEG_X, &[(HOTBAR0, item, 1)]), None).await;
-    expect_component(b, &f.d, HOTBAR0, "blocks_attacks", |c| matches!(c, Component::BlocksAttacks(x) if x.block_delay_seconds == 0.125)).await;
+    let f = arena(
+        b,
+        p(A_POS, YAW_POS_X, &[(HOTBAR0, "diamond_sword", 1)]),
+        p(B_POS, YAW_NEG_X, &[(HOTBAR0, item, 1)]),
+        None,
+    )
+    .await;
+    expect_component(
+        b,
+        &f.d,
+        HOTBAR0,
+        "blocks_attacks",
+        |c| matches!(c, Component::BlocksAttacks(x) if x.block_delay_seconds == 0.125),
+    )
+    .await;
     let m = f.d.mark();
-    exact(b, vec![
-        S::Send(&f.d, vec![out::use_item(0, 1, YAW_NEG_X, 0.0), out::client_tick_end()]),
-        S::Ticks(k),
-        S::Send(&f.a, atk(f.d.entity())),
-        S::Ticks(2),
-    ])
+    exact(
+        b,
+        vec![
+            S::Send(
+                &f.d,
+                vec![out::use_item(0, 1, YAW_NEG_X, 0.0), out::client_tick_end()],
+            ),
+            S::Ticks(k),
+            S::Send(&f.a, atk(f.d.entity())),
+            S::Ticks(2),
+        ],
+    )
     .await;
     let de = f.d.events_since(m);
     let blocked = k >= 3;
-    assert_health(&f.d, if blocked { 20.0 } else { 13.0 }, &format!("attack {k} ticks after raising (delay 3)"));
-    assert_eq!(damage_events(&de, f.d.entity()).len(), usize::from(!blocked), "DamageEvent only when not blocked: {}", quiet(&de));
+    assert_health(
+        &f.d,
+        if blocked { 20.0 } else { 13.0 },
+        &format!("attack {k} ticks after raising (delay 3)"),
+    );
+    assert_eq!(
+        damage_events(&de, f.d.entity()).len(),
+        usize::from(!blocked),
+        "DamageEvent only when not blocked: {}",
+        quiet(&de)
+    );
     f.d.assert_healthy();
 }
 
@@ -119,10 +182,21 @@ async fn delay_boundary(b: &Backend, k: u64) {
 ///   DamageEvent.
 /// DETECTS: type sets ignored (everything blocked), tags not resolved.
 async fn typed_reduction(b: &Backend, types: &str, blocked: bool) {
-    let item = format!("stick[blocks_attacks={{damage_reductions:[{{type:\"{types}\",base:0,factor:1}}]}}]");
+    let item = format!(
+        "stick[blocks_attacks={{damage_reductions:[{{type:\"{types}\",base:0,factor:1}}]}}]"
+    );
     let (f, _ae, de) = raised_hit(b, "diamond_sword", &item, YAW_NEG_X).await;
-    assert_health(&f.d, if blocked { 20.0 } else { 13.0 }, &format!("reduction typed {types}"));
-    assert_eq!(damage_events(&de, f.d.entity()).len(), usize::from(!blocked), "DamageEvent only when not blocked: {}", quiet(&de));
+    assert_health(
+        &f.d,
+        if blocked { 20.0 } else { 13.0 },
+        &format!("reduction typed {types}"),
+    );
+    assert_eq!(
+        damage_events(&de, f.d.entity()).len(),
+        usize::from(!blocked),
+        "DamageEvent only when not blocked: {}",
+        quiet(&de)
+    );
     f.d.assert_healthy();
 }
 
@@ -141,12 +215,29 @@ async fn reduction_sum(b: &Backend, reductions: &str, taken: f32) {
     let item = format!("stick[blocks_attacks={{damage_reductions:[{reductions}]}}]");
     let (f, ae, de) = raised_hit(b, "diamond_sword", &item, YAW_NEG_X).await;
     assert_health(&f.d, 20.0f32 - taken, &format!("reductions {reductions}"));
-    assert!(damage_events(&de, f.d.entity()).is_empty(), "a blocked hit never broadcasts a DamageEvent: {}", quiet(&de));
+    assert!(
+        damage_events(&de, f.d.entity()).is_empty(),
+        "a blocked hit never broadcasts a DamageEvent: {}",
+        quiet(&de)
+    );
     let full = taken == 0.0;
-    assert!(has_sound(&ae, "entity.player.hurt"), "hurt sound in the first-hit branch, blocked or not: {:?}", sound_names(&ae));
-    assert_eq!(has_sound(&ae, "entity.player.attack.nodamage"), full, "nodamage only for a full block: {:?}", sound_names(&ae));
+    assert!(
+        has_sound(&ae, "entity.player.hurt"),
+        "hurt sound in the first-hit branch, blocked or not: {:?}",
+        sound_names(&ae)
+    );
+    assert_eq!(
+        has_sound(&ae, "entity.player.attack.nodamage"),
+        full,
+        "nodamage only for a full block: {:?}",
+        sound_names(&ae)
+    );
     b.refresh_inventory(&f.a).await;
-    assert_eq!(slot_damage(&f.a, HOTBAR0), Some(if full { 0 } else { 1 }), "weapon wear follows hurtServer's result");
+    assert_eq!(
+        slot_damage(&f.a, HOTBAR0),
+        Some(if full { 0 } else { 1 }),
+        "weapon wear follows hurtServer's result"
+    );
     f.d.assert_healthy();
 }
 
@@ -159,10 +250,21 @@ async fn reduction_sum(b: &Backend, reductions: &str, taken: f32) {
 ///   behind) blocked 20.
 /// DETECTS: the angle hard-coded to 90°, degrees compared to radians.
 async fn angle(b: &Backend, limit: i32, d_yaw: f32, blocked: bool) {
-    let item = format!("stick[blocks_attacks={{damage_reductions:[{{horizontal_blocking_angle:{limit},base:0,factor:1}}]}}]");
+    let item = format!(
+        "stick[blocks_attacks={{damage_reductions:[{{horizontal_blocking_angle:{limit},base:0,factor:1}}]}}]"
+    );
     let (f, _ae, de) = raised_hit(b, "diamond_sword", &item, d_yaw).await;
-    assert_health(&f.d, if blocked { 20.0 } else { 13.0 }, &format!("limit {limit}°, defender yaw {d_yaw}"));
-    assert_eq!(damage_events(&de, f.d.entity()).len(), usize::from(!blocked), "DamageEvent only when not blocked: {}", quiet(&de));
+    assert_health(
+        &f.d,
+        if blocked { 20.0 } else { 13.0 },
+        &format!("limit {limit}°, defender yaw {d_yaw}"),
+    );
+    assert_eq!(
+        damage_events(&de, f.d.entity()).len(),
+        usize::from(!blocked),
+        "DamageEvent only when not blocked: {}",
+        quiet(&de)
+    );
     f.d.assert_healthy();
 }
 
@@ -177,8 +279,16 @@ async fn angle(b: &Backend, limit: i32, d_yaw: f32, blocked: bool) {
 /// DETECTS: position-less sources treated as frontal (blocked by 90°) or
 ///   as unblockable by any angle.
 async fn positionless(b: &Backend, limit: i32) {
-    let item = format!("stick[blocks_attacks={{damage_reductions:[{{horizontal_blocking_angle:{limit},base:0,factor:1}}]}}]");
-    let f = arena(b, p(A_POS, YAW_POS_X, &[]), p(B_POS, YAW_NEG_X, &[(HOTBAR0, item.as_str(), 1)]), None).await;
+    let item = format!(
+        "stick[blocks_attacks={{damage_reductions:[{{horizontal_blocking_angle:{limit},base:0,factor:1}}]}}]"
+    );
+    let f = arena(
+        b,
+        p(A_POS, YAW_POS_X, &[]),
+        p(B_POS, YAW_NEG_X, &[(HOTBAR0, item.as_str(), 1)]),
+        None,
+    )
+    .await;
     expect_component(b, &f.d, HOTBAR0, "blocks_attacks", blocks).await;
     raise(b, &f.a, &f.d, HOTBAR0, YAW_NEG_X).await;
     let m = f.d.mark();
@@ -190,9 +300,22 @@ async fn positionless(b: &Backend, limit: i32) {
     b.tick_bulk(2).await;
     let de = f.d.events_since(m);
     let blocked = limit == 180;
-    assert_health(&f.d, if blocked { 20.0 } else { 16.0 }, &format!("position-less mob_attack vs {limit}°"));
+    assert_health(
+        &f.d,
+        if blocked { 20.0 } else { 16.0 },
+        &format!("position-less mob_attack vs {limit}°"),
+    );
     let names = super::edge_defense_support::dtype_names(&f.d, &de, f.d.entity());
-    assert_eq!(names, if blocked { vec![] } else { vec!["minecraft:mob_attack".to_string()] }, "DamageEvents: {}", quiet(&de));
+    assert_eq!(
+        names,
+        if blocked {
+            vec![]
+        } else {
+            vec!["minecraft:mob_attack".to_string()]
+        },
+        "DamageEvents: {}",
+        quiet(&de)
+    );
     f.d.assert_healthy();
 }
 
@@ -205,12 +328,29 @@ async fn positionless(b: &Backend, limit: i32) {
 ///   (3, 1, 1) kept, wear from the dealt instead of blocked amount.
 async fn item_damage(b: &Backend, weapon: &str, want: i32) {
     let shield = "shield[blocks_attacks={item_damage:{threshold:5,base:2,factor:0.5}}]";
-    let f = arena(b, p(A_POS, YAW_POS_X, &[(HOTBAR0, weapon, 1)]), p(B_POS, YAW_NEG_X, &[(OFFHAND, shield, 1)]), None).await;
-    expect_component(b, &f.d, OFFHAND, "blocks_attacks", |c| matches!(c, Component::BlocksAttacks(x) if x.item_damage == (5.0, 2.0, 0.5))).await;
+    let f = arena(
+        b,
+        p(A_POS, YAW_POS_X, &[(HOTBAR0, weapon, 1)]),
+        p(B_POS, YAW_NEG_X, &[(OFFHAND, shield, 1)]),
+        None,
+    )
+    .await;
+    expect_component(
+        b,
+        &f.d,
+        OFFHAND,
+        "blocks_attacks",
+        |c| matches!(c, Component::BlocksAttacks(x) if x.item_damage == (5.0, 2.0, 0.5)),
+    )
+    .await;
     raise(b, &f.a, &f.d, OFFHAND, YAW_NEG_X).await;
     hit(b, &f.a, &f.d).await;
     assert_health(&f.d, 20.0, "blocked");
-    assert_eq!(wear(b, &f.d, &[OFFHAND]).await, vec![Some(want)], "{weapon} vs item_damage (5, 2, 0.5)");
+    assert_eq!(
+        wear(b, &f.d, &[OFFHAND]).await,
+        vec![Some(want)],
+        "{weapon} vs item_damage (5, 2, 0.5)"
+    );
     f.d.assert_healthy();
 }
 
@@ -220,9 +360,20 @@ async fn item_damage(b: &Backend, weapon: &str, want: i32) {
 ///   DamageEvent while raised in front.
 /// DETECTS: `bypassed_by` ignored on non-shield items.
 async fn bypassed(b: &Backend) {
-    let (f, _ae, de) = raised_hit(b, "diamond_sword", "stick[blocks_attacks={bypassed_by:\"minecraft:player_attack\"}]", YAW_NEG_X).await;
+    let (f, _ae, de) = raised_hit(
+        b,
+        "diamond_sword",
+        "stick[blocks_attacks={bypassed_by:\"minecraft:player_attack\"}]",
+        YAW_NEG_X,
+    )
+    .await;
     assert_health(&f.d, 13.0, "melee bypasses the stick");
-    assert_eq!(damage_events(&de, f.d.entity()).len(), 1, "DamageEvent: {}", quiet(&de));
+    assert_eq!(
+        damage_events(&de, f.d.entity()).len(),
+        1,
+        "DamageEvent: {}",
+        quiet(&de)
+    );
     f.d.assert_healthy();
 }
 
@@ -241,16 +392,36 @@ async fn custom_sounds(b: &Backend) {
     let item = "stick[blocks_attacks={block_sound:\"minecraft:block.anvil.land\",disabled_sound:\"minecraft:entity.generic.explode\"}]";
     let (f, ae, de) = raised_hit(b, "diamond_axe", item, YAW_NEG_X).await;
     assert_health(&f.d, 20.0, "axe blocked by the stick");
-    assert_eq!(cooldowns(&de), vec![("minecraft:stick".to_string(), 100)], "stick group cooldown");
-    for (name, volume) in [("block.anvil.land", 1.0f32), ("entity.generic.explode", 0.8f32)] {
+    assert_eq!(
+        cooldowns(&de),
+        vec![("minecraft:stick".to_string(), 100)],
+        "stick group cooldown"
+    );
+    for (name, volume) in [
+        ("block.anvil.land", 1.0f32),
+        ("entity.generic.explode", 0.8f32),
+    ] {
         let got = named(&ae, name);
         assert_eq!(got.len(), 1, "{name} once: {:?}", sound_names(&ae));
         let s = &got[0];
-        assert!(s.volume == volume && (0.8..1.2).contains(&s.pitch) && s.source == SRC_PLAYERS && s.pos == sound_pos(B_POS), "{name}: {s:?}");
+        assert!(
+            s.volume == volume
+                && (0.8..1.2).contains(&s.pitch)
+                && s.source == SRC_PLAYERS
+                && s.pos == sound_pos(B_POS),
+            "{name}: {s:?}"
+        );
     }
-    assert!(!has_sound(&ae, "item.shield.block") && !has_sound(&ae, "item.shield.break"), "no shield sounds");
+    assert!(
+        !has_sound(&ae, "item.shield.block") && !has_sound(&ae, "item.shield.break"),
+        "no shield sounds"
+    );
     b.tick(1).await;
-    assert_eq!(living_flags(&f.a, f.d.entity()) & 1, 0, "stick lowered by the disable");
+    assert_eq!(
+        living_flags(&f.a, f.d.entity()) & 1,
+        0,
+        "stick lowered by the disable"
+    );
     f.d.assert_healthy();
 }
 

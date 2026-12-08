@@ -123,7 +123,14 @@ heal_amp! {
 async fn instant_damage_ii_equal_to_health_kills_with_magic_message() {
     let (_s, a, t0, ev) = instant_on_lone("instant_damage", 1, 12.0).await;
     assert_eq!(health_steps(&ev, t0), vec![(1, 0.0)], "{}", quiet(&ev));
-    assert_eq!(kill_messages(&ev), vec![(a.entity(), Some("death.attack.magic".to_string()), "death.attack.magic[Target]".to_string())]);
+    assert_eq!(
+        kill_messages(&ev),
+        vec![(
+            a.entity(),
+            Some("death.attack.magic".to_string()),
+            "death.attack.magic[Target]".to_string()
+        )]
+    );
 }
 
 /// VANILLA: 12.5 - 12 = 0.5 > 0 → alive (the other side of the boundary).
@@ -144,7 +151,8 @@ async fn instant_after_melee(effect_amp: u8, j: u64) -> (Fight, Vec<Event>) {
     let mb = f.b.mark();
     f.a_hits(f.b.entity()).await;
     f.s.tick(j - 3).await;
-    f.s.fixture_effect(&f.b, "instant_damage", effect_amp, 1).await;
+    f.s.fixture_effect(&f.b, "instant_damage", effect_amp, 1)
+        .await;
     f.s.tick(3).await;
     let eb = f.b.events_since(mb);
     (f, eb)
@@ -158,8 +166,16 @@ async fn instant_after_melee(effect_amp: u8, j: u64) -> (Fight, Vec<Event>) {
 async fn instant_damage_i_nine_ticks_after_melee_is_rejected() {
     let (f, eb) = instant_after_melee(0, 9).await;
     assert_health(&f.b, 13.0, "Instant Damage I 9 ticks after a 7.0 hit");
-    let types: Vec<String> = damage_types(&f.b, &eb, f.b.entity()).into_iter().map(|x| x.1).collect();
-    assert_eq!(types, vec!["minecraft:player_attack".to_string()], "{}", quiet(&eb));
+    let types: Vec<String> = damage_types(&f.b, &eb, f.b.entity())
+        .into_iter()
+        .map(|x| x.1)
+        .collect();
+    assert_eq!(
+        types,
+        vec!["minecraft:player_attack".to_string()],
+        "{}",
+        quiet(&eb)
+    );
 }
 
 /// VANILLA: at tick 10 the cooldown is exactly 10 (`> 10` is false) → the
@@ -170,8 +186,19 @@ async fn instant_damage_i_nine_ticks_after_melee_is_rejected() {
 async fn instant_damage_i_ten_ticks_after_melee_lands() {
     let (f, eb) = instant_after_melee(0, 10).await;
     assert_health(&f.b, 7.0, "Instant Damage I 10 ticks after a 7.0 hit");
-    let types: Vec<String> = damage_types(&f.b, &eb, f.b.entity()).into_iter().map(|x| x.1).collect();
-    assert_eq!(types, vec!["minecraft:player_attack".to_string(), "minecraft:magic".to_string()], "{}", quiet(&eb));
+    let types: Vec<String> = damage_types(&f.b, &eb, f.b.entity())
+        .into_iter()
+        .map(|x| x.1)
+        .collect();
+    assert_eq!(
+        types,
+        vec![
+            "minecraft:player_attack".to_string(),
+            "minecraft:magic".to_string()
+        ],
+        "{}",
+        quiet(&eb)
+    );
 }
 
 /// VANILLA: inside the window a larger hit deals only the difference:
@@ -183,8 +210,16 @@ async fn instant_damage_i_ten_ticks_after_melee_lands() {
 async fn instant_damage_ii_inside_melee_window_deals_the_difference() {
     let (f, eb) = instant_after_melee(1, 3).await;
     assert_health(&f.b, 8.0, "Instant Damage II 3 ticks after a 7.0 hit");
-    let types: Vec<String> = damage_types(&f.b, &eb, f.b.entity()).into_iter().map(|x| x.1).collect();
-    assert_eq!(types, vec!["minecraft:player_attack".to_string()], "{}", quiet(&eb));
+    let types: Vec<String> = damage_types(&f.b, &eb, f.b.entity())
+        .into_iter()
+        .map(|x| x.1)
+        .collect();
+    assert_eq!(
+        types,
+        vec!["minecraft:player_attack".to_string()],
+        "{}",
+        quiet(&eb)
+    );
 }
 
 /// VANILLA: Health Boost I adds +4 max_health (ADD_VALUE, 20 → 24) without

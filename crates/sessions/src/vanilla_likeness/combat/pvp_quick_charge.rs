@@ -49,7 +49,13 @@ fn charge_ticks(level: i32) -> i32 {
 /// release without the extra use tick, and using the wrong charging sounds.
 /// LIMITS: plain arrow, no Multishot, main-hand crossbow, survival.
 async fn charge(b: &Backend, level: i32, early: bool) {
-    let (a, d) = prepare(b, YAW_NEG_X, &[(HOTBAR0, "crossbow", 1), (OFFHAND, "arrow", 1)], &[]).await;
+    let (a, d) = prepare(
+        b,
+        YAW_NEG_X,
+        &[(HOTBAR0, "crossbow", 1), (OFFHAND, "arrow", 1)],
+        &[],
+    )
+    .await;
     if level > 0 {
         equip_enchantment(b, &a, "quick_charge", level).await;
     }
@@ -57,14 +63,31 @@ async fn charge(b: &Backend, level: i32, early: bool) {
     let held = if early { duration - 1 } else { duration };
     let mark = d.mark();
     begin_exact(b).await;
-    send_exact(b, &a, vec![out::use_item(0, 1, YAW_POS_X, 0.0), out::client_tick_end()]).await;
+    send_exact(
+        b,
+        &a,
+        vec![out::use_item(0, 1, YAW_POS_X, 0.0), out::client_tick_end()],
+    )
+    .await;
     ticks_exact(b, held as u64).await;
     let using = living_flags(&d, a.entity());
-    send_exact(b, &a, vec![out::player_action(out::RELEASE_USE_ITEM, [0; 3], 0, 2), out::client_tick_end()]).await;
+    send_exact(
+        b,
+        &a,
+        vec![
+            out::player_action(out::RELEASE_USE_ITEM, [0; 3], 0, 2),
+            out::client_tick_end(),
+        ],
+    )
+    .await;
     ticks_exact(b, 1).await;
     end_exact(b).await;
     b.tick_bulk(2).await;
-    assert_eq!(using & 3, 1, "PRECONDITION main-hand crossbow still in use before release");
+    assert_eq!(
+        using & 3,
+        1,
+        "PRECONDITION main-hand crossbow still in use before release"
+    );
     assert_eq!(living_flags(&d, a.entity()) & 1, 0, "release ends use");
 
     b.refresh_inventory(&a).await;
@@ -72,27 +95,83 @@ async fn charge(b: &Backend, level: i32, early: bool) {
     {
         let state = a.st();
         let projectiles = charged(&state.inventory[HOTBAR0]);
-        let expected = if loaded { vec![Stack { count: 1, item: vanilla::item_id("arrow"), ..Stack::default() }] } else { vec![] };
-        assert_eq!(projectiles, expected, "charged projectiles after release at {held} of {duration} ticks");
-        assert_eq!(state.inventory[OFFHAND].is_empty(), loaded, "offhand arrow consumed only by a load: {}", state.inventory[OFFHAND].show());
+        let expected = if loaded {
+            vec![Stack {
+                count: 1,
+                item: vanilla::item_id("arrow"),
+                ..Stack::default()
+            }]
+        } else {
+            vec![]
+        };
+        assert_eq!(
+            projectiles, expected,
+            "charged projectiles after release at {held} of {duration} ticks"
+        );
+        assert_eq!(
+            state.inventory[OFFHAND].is_empty(),
+            loaded,
+            "offhand arrow consumed only by a load: {}",
+            state.inventory[OFFHAND].show()
+        );
     }
     expect_slot(&a, HOTBAR0, "crossbow", 0, "loading costs no durability");
 
     let events = d.events_since(mark);
     let heard = sounds(&events);
-    let start = if level == 0 { "item.crossbow.loading_start".to_owned() } else { format!("item.crossbow.quick_charge_{level}") };
+    let start = if level == 0 {
+        "item.crossbow.loading_start".to_owned()
+    } else {
+        format!("item.crossbow.quick_charge_{level}")
+    };
     let starts: Vec<_> = heard.iter().filter(|s| s.name == start).collect();
-    assert_eq!(starts.len(), 1, "one start sound {start}:\n{}", quiet(&events));
-    assert_eq!((starts[0].source, starts[0].volume, starts[0].pitch), (SRC_PLAYERS, 0.5, 1.0), "start sound parameters");
-    let mids = heard.iter().filter(|s| s.name == "item.crossbow.loading_middle").count();
-    assert_eq!(mids, usize::from(level == 0), "middle sound only without Quick Charge:\n{}", quiet(&events));
-    let ends: Vec<_> = heard.iter().filter(|s| s.name == "item.crossbow.loading_end").collect();
-    assert_eq!(ends.len(), usize::from(loaded), "end sound only on load:\n{}", quiet(&events));
+    assert_eq!(
+        starts.len(),
+        1,
+        "one start sound {start}:\n{}",
+        quiet(&events)
+    );
+    assert_eq!(
+        (starts[0].source, starts[0].volume, starts[0].pitch),
+        (SRC_PLAYERS, 0.5, 1.0),
+        "start sound parameters"
+    );
+    let mids = heard
+        .iter()
+        .filter(|s| s.name == "item.crossbow.loading_middle")
+        .count();
+    assert_eq!(
+        mids,
+        usize::from(level == 0),
+        "middle sound only without Quick Charge:\n{}",
+        quiet(&events)
+    );
+    let ends: Vec<_> = heard
+        .iter()
+        .filter(|s| s.name == "item.crossbow.loading_end")
+        .collect();
+    assert_eq!(
+        ends.len(),
+        usize::from(loaded),
+        "end sound only on load:\n{}",
+        quiet(&events)
+    );
     if let Some(end) = ends.first() {
-        assert_eq!((end.source, end.volume), (SRC_PLAYERS, 1.0), "end sound source and volume");
-        assert!((1.0 / 1.5 + 0.2 - 1e-6..1.2).contains(&end.pitch), "end sound pitch {}", end.pitch);
+        assert_eq!(
+            (end.source, end.volume),
+            (SRC_PLAYERS, 1.0),
+            "end sound source and volume"
+        );
+        assert!(
+            (1.0 / 1.5 + 0.2 - 1e-6..1.2).contains(&end.pitch),
+            "end sound pitch {}",
+            end.pitch
+        );
     }
-    assert!(super::pvp_support::added(&events, "arrow").is_empty(), "loading never launches an arrow");
+    assert!(
+        super::pvp_support::added(&events, "arrow").is_empty(),
+        "loading never launches an arrow"
+    );
     a.assert_healthy();
     d.assert_healthy();
 }

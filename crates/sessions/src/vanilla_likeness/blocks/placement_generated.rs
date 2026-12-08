@@ -324,33 +324,108 @@ pub const TRAPDOOR_BLOCKS: &[&str] = &[
 /// Directional `facing` blocks derived from `Blocks.java` and their block classes.
 pub const DIRECTIONAL_BLOCKS: &[DirectionalSpec] = &[
     // DispenserBlock (DispenserBlock.java)
-    DirectionalSpec { name: "dispenser", rule: FacingRule::SixWayOpposite, waterloggable: false, needs_solid_below: false },
+    DirectionalSpec {
+        name: "dispenser",
+        rule: FacingRule::SixWayOpposite,
+        waterloggable: false,
+        needs_solid_below: false,
+    },
     // PistonBaseBlock (piston/PistonBaseBlock.java)
-    DirectionalSpec { name: "sticky_piston", rule: FacingRule::SixWayOpposite, waterloggable: false, needs_solid_below: false },
+    DirectionalSpec {
+        name: "sticky_piston",
+        rule: FacingRule::SixWayOpposite,
+        waterloggable: false,
+        needs_solid_below: false,
+    },
     // PistonBaseBlock (piston/PistonBaseBlock.java)
-    DirectionalSpec { name: "piston", rule: FacingRule::SixWayOpposite, waterloggable: false, needs_solid_below: false },
+    DirectionalSpec {
+        name: "piston",
+        rule: FacingRule::SixWayOpposite,
+        waterloggable: false,
+        needs_solid_below: false,
+    },
     // ChestBlock (ChestBlock.java)
-    DirectionalSpec { name: "chest", rule: FacingRule::HorizontalOpposite, waterloggable: true, needs_solid_below: false },
+    DirectionalSpec {
+        name: "chest",
+        rule: FacingRule::HorizontalOpposite,
+        waterloggable: true,
+        needs_solid_below: false,
+    },
     // FurnaceBlock (AbstractFurnaceBlock.java)
-    DirectionalSpec { name: "furnace", rule: FacingRule::HorizontalOpposite, waterloggable: false, needs_solid_below: false },
+    DirectionalSpec {
+        name: "furnace",
+        rule: FacingRule::HorizontalOpposite,
+        waterloggable: false,
+        needs_solid_below: false,
+    },
     // RepeaterBlock (DiodeBlock.java)
-    DirectionalSpec { name: "repeater", rule: FacingRule::HorizontalOpposite, waterloggable: false, needs_solid_below: true },
+    DirectionalSpec {
+        name: "repeater",
+        rule: FacingRule::HorizontalOpposite,
+        waterloggable: false,
+        needs_solid_below: true,
+    },
     // EnderChestBlock (EnderChestBlock.java)
-    DirectionalSpec { name: "ender_chest", rule: FacingRule::HorizontalOpposite, waterloggable: true, needs_solid_below: false },
+    DirectionalSpec {
+        name: "ender_chest",
+        rule: FacingRule::HorizontalOpposite,
+        waterloggable: true,
+        needs_solid_below: false,
+    },
     // TrappedChestBlock (ChestBlock.java)
-    DirectionalSpec { name: "trapped_chest", rule: FacingRule::HorizontalOpposite, waterloggable: true, needs_solid_below: false },
+    DirectionalSpec {
+        name: "trapped_chest",
+        rule: FacingRule::HorizontalOpposite,
+        waterloggable: true,
+        needs_solid_below: false,
+    },
     // ComparatorBlock (DiodeBlock.java)
-    DirectionalSpec { name: "comparator", rule: FacingRule::HorizontalOpposite, waterloggable: false, needs_solid_below: true },
+    DirectionalSpec {
+        name: "comparator",
+        rule: FacingRule::HorizontalOpposite,
+        waterloggable: false,
+        needs_solid_below: true,
+    },
     // DropperBlock (DispenserBlock.java)
-    DirectionalSpec { name: "dropper", rule: FacingRule::SixWayOpposite, waterloggable: false, needs_solid_below: false },
+    DirectionalSpec {
+        name: "dropper",
+        rule: FacingRule::SixWayOpposite,
+        waterloggable: false,
+        needs_solid_below: false,
+    },
     // ObserverBlock (ObserverBlock.java)
-    DirectionalSpec { name: "observer", rule: FacingRule::SixWaySame, waterloggable: false, needs_solid_below: false },
+    DirectionalSpec {
+        name: "observer",
+        rule: FacingRule::SixWaySame,
+        waterloggable: false,
+        needs_solid_below: false,
+    },
     // BarrelBlock (BarrelBlock.java)
-    DirectionalSpec { name: "barrel", rule: FacingRule::SixWayOpposite, waterloggable: false, needs_solid_below: false },
+    DirectionalSpec {
+        name: "barrel",
+        rule: FacingRule::SixWayOpposite,
+        waterloggable: false,
+        needs_solid_below: false,
+    },
     // SmokerBlock (AbstractFurnaceBlock.java)
-    DirectionalSpec { name: "smoker", rule: FacingRule::HorizontalOpposite, waterloggable: false, needs_solid_below: false },
+    DirectionalSpec {
+        name: "smoker",
+        rule: FacingRule::HorizontalOpposite,
+        waterloggable: false,
+        needs_solid_below: false,
+    },
     // BlastFurnaceBlock (AbstractFurnaceBlock.java)
-    DirectionalSpec { name: "blast_furnace", rule: FacingRule::HorizontalOpposite, waterloggable: false, needs_solid_below: false },
+    DirectionalSpec {
+        name: "blast_furnace",
+        rule: FacingRule::HorizontalOpposite,
+        waterloggable: false,
+        needs_solid_below: false,
+    },
     // StonecutterBlock (StonecutterBlock.java)
-    DirectionalSpec { name: "stonecutter", rule: FacingRule::HorizontalOpposite, waterloggable: false, needs_solid_below: false },
+    DirectionalSpec {
+        name: "stonecutter",
+        rule: FacingRule::HorizontalOpposite,
+        waterloggable: false,
+        needs_solid_below: false,
+    },
 ];

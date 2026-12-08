@@ -26,7 +26,9 @@
 use super::edge_defense_support::*;
 use super::pvp_breaks::damaged;
 use super::pvp_layers::{hit, prepare};
-use super::pvp_support::{begin_exact, end_exact, living_flags, send_exact, settle_exact, ticks_exact};
+use super::pvp_support::{
+    begin_exact, end_exact, living_flags, send_exact, settle_exact, ticks_exact,
+};
 use super::*;
 use crate::vanilla_likeness::harness::backend::Backend;
 
@@ -45,9 +47,17 @@ async fn full_block_wears_no_armor(b: &Backend) {
     raise_shield(b, &a, &d, OFFHAND, YAW_NEG_X).await;
     let (ae, _de) = hit(b, &a, &d).await;
     assert_health(&d, 20.0, "fully blocked sword hit");
-    assert!(has_sound(&ae, "item.shield.block"), "block sound: {}", quiet(&ae));
+    assert!(
+        has_sound(&ae, "item.shield.block"),
+        "block sound: {}",
+        quiet(&ae)
+    );
     let w = wear(b, &d, &[HEAD, CHEST, LEGS, FEET, OFFHAND]).await;
-    assert_eq!(w, vec![Some(0), Some(0), Some(0), Some(0), Some(8)], "armor untouched, shield wears 8");
+    assert_eq!(
+        w,
+        vec![Some(0), Some(0), Some(0), Some(0), Some(8)],
+        "armor untouched, shield wears 8"
+    );
     a.assert_healthy();
     d.assert_healthy();
 }
@@ -88,13 +98,29 @@ async fn blocked_hit_opens_window(b: &Backend) {
     let am = a.mark();
     send_exact(b, &a, vec![out::attack(d.entity()), out::client_tick_end()]).await;
     ticks_exact(b, 1).await;
-    send_exact(b, &d, vec![out::player_action(out::RELEASE_USE_ITEM, [0, 0, 0], 0, 2), out::client_tick_end()]).await;
+    send_exact(
+        b,
+        &d,
+        vec![
+            out::player_action(out::RELEASE_USE_ITEM, [0, 0, 0], 0, 2),
+            out::client_tick_end(),
+        ],
+    )
+    .await;
     ticks_exact(b, 5).await;
     settle_exact(b).await;
     let first = a.events_since(am);
-    assert!(has_sound(&first, "item.shield.block"), "PRECONDITION: first punch blocked: {}", quiet(&first));
+    assert!(
+        has_sound(&first, "item.shield.block"),
+        "PRECONDITION: first punch blocked: {}",
+        quiet(&first)
+    );
     assert_health(&d, 20.0, "PRECONDITION: blocked punch deals nothing");
-    assert_eq!(living_flags(&a, d.entity()) & 1, 0, "PRECONDITION: shield lowered before the second punch");
+    assert_eq!(
+        living_flags(&a, d.entity()) & 1,
+        0,
+        "PRECONDITION: shield lowered before the second punch"
+    );
     let am2 = a.mark();
     let dm2 = d.mark();
     send_exact(b, &a, vec![out::attack(d.entity()), out::client_tick_end()]).await;
@@ -102,9 +128,21 @@ async fn blocked_hit_opens_window(b: &Backend) {
     settle_exact(b).await;
     end_exact(b).await;
     let (ae, de) = (a.events_since(am2), d.events_since(dm2));
-    assert_health(&d, 19.0, "unblocked punch 6 ticks after a fully blocked one: in-window difference 1.0 - 0");
-    assert!(damage_events(&de, d.entity()).is_empty(), "in-window hit (tookFullDamage false) sends no DamageEvent: {}", quiet(&de));
-    assert!(!has_sound(&ae, "entity.player.hurt"), "no hurt sound for an in-window hit: {}", quiet(&ae));
+    assert_health(
+        &d,
+        19.0,
+        "unblocked punch 6 ticks after a fully blocked one: in-window difference 1.0 - 0",
+    );
+    assert!(
+        damage_events(&de, d.entity()).is_empty(),
+        "in-window hit (tookFullDamage false) sends no DamageEvent: {}",
+        quiet(&de)
+    );
+    assert!(
+        !has_sound(&ae, "entity.player.hurt"),
+        "no hurt sound for an in-window hit: {}",
+        quiet(&ae)
+    );
     a.assert_healthy();
     d.assert_healthy();
 }
@@ -140,21 +178,55 @@ async fn stock_fully_blocked_hit_opens_window_with_zero_last_hurt() {
 ///   leaking through when the blocking item breaks, block feedback taken
 ///   from the broken stack.
 async fn shield_breaks_while_blocking(b: &Backend, slot: usize, event: i8) {
-    let (a, d) = prepare(b, YAW_NEG_X, &[(HOTBAR0, "diamond_sword", 1)], &[(slot, "shield", 1)]).await;
+    let (a, d) = prepare(
+        b,
+        YAW_NEG_X,
+        &[(HOTBAR0, "diamond_sword", 1)],
+        &[(slot, "shield", 1)],
+    )
+    .await;
     damaged(b, &d, DEFENDER, slot, "shield", 335).await;
     raise_shield(b, &a, &d, slot, YAW_NEG_X).await;
     let (ae, de) = hit(b, &a, &d).await;
     assert_health(&d, 20.0, "hit blocked by the breaking shield");
-    assert!(!has_sound(&ae, "item.shield.block"), "no block sound once the used stack is empty: {}", quiet(&ae));
+    assert!(
+        !has_sound(&ae, "item.shield.block"),
+        "no block sound once the used stack is empty: {}",
+        quiet(&ae)
+    );
     let ty = player_attack_type(&d);
-    let evs: Vec<i32> = damage_events(&de, d.entity()).into_iter().map(|(t, ..)| t).collect();
-    assert_eq!(evs, vec![ty], "one player_attack DamageEvent at full health: {}", quiet(&de));
-    assert!(has_sound(&ae, "entity.player.hurt"), "attacker hears the hurt sound: {}", quiet(&ae));
+    let evs: Vec<i32> = damage_events(&de, d.entity())
+        .into_iter()
+        .map(|(t, ..)| t)
+        .collect();
+    assert_eq!(
+        evs,
+        vec![ty],
+        "one player_attack DamageEvent at full health: {}",
+        quiet(&de)
+    );
+    assert!(
+        has_sound(&ae, "entity.player.hurt"),
+        "attacker hears the hurt sound: {}",
+        quiet(&ae)
+    );
     b.refresh_inventory(&d).await;
-    assert!(d.st().inventory[slot].is_empty(), "shield in slot {slot} broke: {}", slot_show(&d, slot));
+    assert!(
+        d.st().inventory[slot].is_empty(),
+        "shield in slot {slot} broke: {}",
+        slot_show(&d, slot)
+    );
     for (who, ev) in [("defender", &de), ("attacker", &ae)] {
-        let n = entity_events(ev, d.entity()).iter().filter(|&&e| e == event).count();
-        assert_eq!(n, 1, "{who} receives equipment break event {event}: {}", quiet(ev));
+        let n = entity_events(ev, d.entity())
+            .iter()
+            .filter(|&&e| e == event)
+            .count();
+        assert_eq!(
+            n,
+            1,
+            "{who} receives equipment break event {event}: {}",
+            quiet(ev)
+        );
     }
     a.assert_healthy();
     d.assert_healthy();
@@ -202,23 +274,58 @@ async fn shield_vs_tnt(b: &Backend, yaw: f32, blocked: bool) {
     b.tick_bulk(2).await;
     raise_shield(b, &a, &d, OFFHAND, yaw).await;
     let (am, dm) = (a.mark(), d.mark());
-    a.send_all(vec![out::use_item_on(0, [4, 64, 0], 4, [0.0, 0.5, 0.5], false, 3), out::client_tick_end()]);
+    a.send_all(vec![
+        out::use_item_on(0, [4, 64, 0], 4, [0.0, 0.5, 0.5], false, 3),
+        out::client_tick_end(),
+    ]);
     b.quiet().await;
-    b.until(&d, 100, "TNT explosion packet", |st| st.events[dm..].iter().any(|e| matches!(e.pkt, Cb::Explode { .. }))).await;
+    b.until(&d, 100, "TNT explosion packet", |st| {
+        st.events[dm..]
+            .iter()
+            .any(|e| matches!(e.pkt, Cb::Explode { .. }))
+    })
+    .await;
     b.tick(1).await;
     let de = d.events_since(dm);
     let _ = a.events_since(am);
     let shield_wear = wear(b, &d, &[OFFHAND]).await[0];
     if blocked {
         assert_health(&d, 20.0, "explosion in front of a raised shield");
-        assert!(damage_events(&de, d.entity()).is_empty(), "blocked explosion sends no DamageEvent: {}", quiet(&de));
-        assert!(has_sound(&de, "item.shield.block"), "block sound: {}", quiet(&de));
-        assert!(shield_wear.is_some_and(|w| w > 0), "shield wears from a blocked explosion: {shield_wear:?}");
-        assert_eq!(wear(b, &d, &ARMOR_SLOTS).await, vec![Some(0); 4], "fully blocked explosion wears no armor");
+        assert!(
+            damage_events(&de, d.entity()).is_empty(),
+            "blocked explosion sends no DamageEvent: {}",
+            quiet(&de)
+        );
+        assert!(
+            has_sound(&de, "item.shield.block"),
+            "block sound: {}",
+            quiet(&de)
+        );
+        assert!(
+            shield_wear.is_some_and(|w| w > 0),
+            "shield wears from a blocked explosion: {shield_wear:?}"
+        );
+        assert_eq!(
+            wear(b, &d, &ARMOR_SLOTS).await,
+            vec![Some(0); 4],
+            "fully blocked explosion wears no armor"
+        );
     } else {
-        assert!(health(&d) < 20.0, "explosion behind a raised shield hurts: {}", quiet(&de));
-        assert_eq!(dtype_names(&d, &de, d.entity()), vec!["minecraft:player_explosion".to_string()], "owned TNT damage type: {}", quiet(&de));
-        assert!(!has_sound(&de, "item.shield.block"), "no block sound from behind");
+        assert!(
+            health(&d) < 20.0,
+            "explosion behind a raised shield hurts: {}",
+            quiet(&de)
+        );
+        assert_eq!(
+            dtype_names(&d, &de, d.entity()),
+            vec!["minecraft:player_explosion".to_string()],
+            "owned TNT damage type: {}",
+            quiet(&de)
+        );
+        assert!(
+            !has_sound(&de, "item.shield.block"),
+            "no block sound from behind"
+        );
         assert_eq!(shield_wear, Some(0), "no shield wear from behind");
     }
     d.assert_healthy();
@@ -263,9 +370,22 @@ async fn shield_vs_magma(b: &Backend) {
     step(b, &d, [3.5, 64.0, 0.5], true).await;
     one_tick_in(b, &d, [4.5, 64.0, 0.5], [3.5, 64.0, 0.5], true).await;
     let ev = d.events_since(m);
-    assert_eq!(health_after_first(&ev, d.entity(), hot), Some(19.0), "magma under a raised shield: {}", quiet(&ev));
-    assert!(!has_sound(&ev, "item.shield.block"), "no block sound: {}", quiet(&ev));
-    assert_eq!(wear(b, &d, &[OFFHAND]).await, vec![Some(0)], "shield not worn by position-less damage");
+    assert_eq!(
+        health_after_first(&ev, d.entity(), hot),
+        Some(19.0),
+        "magma under a raised shield: {}",
+        quiet(&ev)
+    );
+    assert!(
+        !has_sound(&ev, "item.shield.block"),
+        "no block sound: {}",
+        quiet(&ev)
+    );
+    assert_eq!(
+        wear(b, &d, &[OFFHAND]).await,
+        vec![Some(0)],
+        "shield not worn by position-less damage"
+    );
     d.assert_healthy();
 }
 #[tokio::test(start_paused = true)]

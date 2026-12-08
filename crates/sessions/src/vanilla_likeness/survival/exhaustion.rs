@@ -22,7 +22,11 @@ const BASE_FOOD: i32 = 17;
 
 /// Runs `action` after fixturing (hp 20, food 17, sat 0, `exh`) and returns
 /// the SetHealth stream in the 30 ticks after the tick returned by `action`.
-async fn bracket(exh: f32, setup_extra: impl AsyncFnOnce(&Server, &Client), action: impl AsyncFnOnce(&Server, &Client) -> u64) -> (Vec<(u64, f32, i32, f32)>, String) {
+async fn bracket(
+    exh: f32,
+    setup_extra: impl AsyncFnOnce(&Server, &Client),
+    action: impl AsyncFnOnce(&Server, &Client) -> u64,
+) -> (Vec<(u64, f32, i32, f32)>, String) {
     let (s, a) = setup().await;
     setup_extra(&s, &a).await;
     s.fixture_vitals(&a, 20.0, BASE_FOOD, 0.0, exh).await;
@@ -40,7 +44,10 @@ fn crossed() -> Vec<(u64, f32, i32, f32)> {
 /// Sanity of the bracket: the vanilla amount crosses 4.0 from `hi` and does
 /// not from `lo` (f32 arithmetic as in FoodData.addExhaustion).
 fn bracket_ok(amount: f32, hi: f32, lo: f32) {
-    assert!(hi + amount > 4.0 && lo + amount <= 4.0, "bracket ({lo}, {hi}) does not straddle 4.0 for {amount}");
+    assert!(
+        hi + amount > 4.0 && lo + amount <= 4.0,
+        "bracket ({lo}, {hi}) does not straddle 4.0 for {amount}"
+    );
 }
 
 /// VANILLA: ServerPlayer.jumpFromGround → causeFoodExhaustion(0.05F) when
@@ -69,7 +76,15 @@ async fn jump_exhaustion_control_below_threshold() {
 #[tokio::test(start_paused = true)]
 async fn sprint_jump_exhaustion_crosses_threshold() {
     bracket_ok(0.2, 3.81, 3.79);
-    let (got, c) = bracket(3.81, async |s, a| { a.send(out::player_command(a.entity(), out::START_SPRINTING, 0)); s.tick(1).await; }, async |s, a| jump(s, a).await).await;
+    let (got, c) = bracket(
+        3.81,
+        async |s, a| {
+            a.send(out::player_command(a.entity(), out::START_SPRINTING, 0));
+            s.tick(1).await;
+        },
+        async |s, a| jump(s, a).await,
+    )
+    .await;
     assert_eq!(got, crossed(), "{c}");
 }
 /// VANILLA: sprint jump costs exactly 0.2 (not more): 3.79 + 0.2 = 3.99.
@@ -77,7 +92,15 @@ async fn sprint_jump_exhaustion_crosses_threshold() {
 /// DETECTS: sprint jump cost above 0.2 (e.g. jump + sprint distance).
 #[tokio::test(start_paused = true)]
 async fn sprint_jump_exhaustion_control_below_threshold() {
-    let (got, c) = bracket(3.79, async |s, a| { a.send(out::player_command(a.entity(), out::START_SPRINTING, 0)); s.tick(1).await; }, async |s, a| jump(s, a).await).await;
+    let (got, c) = bracket(
+        3.79,
+        async |s, a| {
+            a.send(out::player_command(a.entity(), out::START_SPRINTING, 0));
+            s.tick(1).await;
+        },
+        async |s, a| jump(s, a).await,
+    )
+    .await;
     assert_eq!(got, vec![], "{c}");
 }
 
@@ -103,7 +126,15 @@ fn sprint_cost_1m() -> f32 {
 #[tokio::test(start_paused = true)]
 async fn sprint_one_metre_exhaustion_crosses_threshold() {
     bracket_ok(sprint_cost_1m(), 3.91, 3.89);
-    let (got, c) = bracket(3.91, async |s, a| { a.send(out::player_command(a.entity(), out::START_SPRINTING, 0)); s.tick(1).await; }, async |s, a| ground_move(s, a, 1.0).await).await;
+    let (got, c) = bracket(
+        3.91,
+        async |s, a| {
+            a.send(out::player_command(a.entity(), out::START_SPRINTING, 0));
+            s.tick(1).await;
+        },
+        async |s, a| ground_move(s, a, 1.0).await,
+    )
+    .await;
     assert_eq!(got, crossed(), "{c}");
 }
 /// VANILLA: sprinting 1 m costs 0.1 (not more): 3.89 + 0.1 = 3.99.
@@ -111,7 +142,15 @@ async fn sprint_one_metre_exhaustion_crosses_threshold() {
 /// DETECTS: sprint cost per metre above 0.1.
 #[tokio::test(start_paused = true)]
 async fn sprint_one_metre_exhaustion_control_below_threshold() {
-    let (got, c) = bracket(3.89, async |s, a| { a.send(out::player_command(a.entity(), out::START_SPRINTING, 0)); s.tick(1).await; }, async |s, a| ground_move(s, a, 1.0).await).await;
+    let (got, c) = bracket(
+        3.89,
+        async |s, a| {
+            a.send(out::player_command(a.entity(), out::START_SPRINTING, 0));
+            s.tick(1).await;
+        },
+        async |s, a| ground_move(s, a, 1.0).await,
+    )
+    .await;
     assert_eq!(got, vec![], "{c}");
 }
 /// VANILLA: checkMovementStatistics, onGround && !sprinting && !crouching:
@@ -121,13 +160,18 @@ async fn sprint_one_metre_exhaustion_control_below_threshold() {
 /// DETECTS: legacy 0.01/m walking exhaustion.
 #[tokio::test(start_paused = true)]
 async fn walking_costs_no_exhaustion() {
-    let (got, c) = bracket(3.99, async |_, _| {}, async |s, a| {
-        let mut n = 0;
-        for _ in 0..10 {
-            n = ground_move(s, a, 1.0).await;
-        }
-        n
-    }).await;
+    let (got, c) = bracket(
+        3.99,
+        async |_, _| {},
+        async |s, a| {
+            let mut n = 0;
+            for _ in 0..10 {
+                n = ground_move(s, a, 1.0).await;
+            }
+            n
+        },
+    )
+    .await;
     assert_eq!(got, vec![], "{c}");
 }
 /// VANILLA: checkMovementStatistics `isInWater()` (feet in water, eyes out):
@@ -141,14 +185,21 @@ async fn walking_costs_no_exhaustion() {
 async fn in_water_one_metre_exhaustion_crosses_threshold() {
     let cost = 0.01f32 * 100.0f32 * 0.01f32;
     bracket_ok(cost, 3.995, 3.985);
-    let (got, c) = bracket(3.995, async |s, a| {
-        s.fixture_block([0, 64, 0], "water", &[("level", "0")]).await;
-        s.fixture_block([1, 64, 0], "water", &[("level", "0")]).await;
-        s.tick(3).await;
-        let p = a.position();
-        step(s, a, p, true).await;
-        s.tick(3).await;
-    }, async |s, a| ground_move(s, a, 1.0).await).await;
+    let (got, c) = bracket(
+        3.995,
+        async |s, a| {
+            s.fixture_block([0, 64, 0], "water", &[("level", "0")])
+                .await;
+            s.fixture_block([1, 64, 0], "water", &[("level", "0")])
+                .await;
+            s.tick(3).await;
+            let p = a.position();
+            step(s, a, p, true).await;
+            s.tick(3).await;
+        },
+        async |s, a| ground_move(s, a, 1.0).await,
+    )
+    .await;
     assert_eq!(got, crossed(), "{c}");
 }
 /// VANILLA: in-water movement costs 0.01/m: 3.985 + 0.01 = 3.995.
@@ -156,14 +207,21 @@ async fn in_water_one_metre_exhaustion_crosses_threshold() {
 /// DETECTS: water movement cost above 0.01/m (e.g. sprint rate).
 #[tokio::test(start_paused = true)]
 async fn in_water_one_metre_exhaustion_control_below_threshold() {
-    let (got, c) = bracket(3.985, async |s, a| {
-        s.fixture_block([0, 64, 0], "water", &[("level", "0")]).await;
-        s.fixture_block([1, 64, 0], "water", &[("level", "0")]).await;
-        s.tick(3).await;
-        let p = a.position();
-        step(s, a, p, true).await;
-        s.tick(3).await;
-    }, async |s, a| ground_move(s, a, 1.0).await).await;
+    let (got, c) = bracket(
+        3.985,
+        async |s, a| {
+            s.fixture_block([0, 64, 0], "water", &[("level", "0")])
+                .await;
+            s.fixture_block([1, 64, 0], "water", &[("level", "0")])
+                .await;
+            s.tick(3).await;
+            let p = a.position();
+            step(s, a, p, true).await;
+            s.tick(3).await;
+        },
+        async |s, a| ground_move(s, a, 1.0).await,
+    )
+    .await;
     assert_eq!(got, vec![], "{c}");
 }
 
@@ -213,7 +271,12 @@ async fn damage_taken_from_player_attack_adds_exhaustion() {
     let n = s.now();
     s.tick(20).await;
     let ev = a.events_since(m);
-    assert_eq!(observed(&ev, n, 20).first().copied(), Some((1, 19.0, BASE_FOOD - 1, 0.0)), "{}", ctx(&ev));
+    assert_eq!(
+        observed(&ev, n, 20).first().copied(),
+        Some((1, 19.0, BASE_FOOD - 1, 0.0)),
+        "{}",
+        ctx(&ev)
+    );
     a.assert_healthy();
     b.assert_healthy();
 }
@@ -232,11 +295,21 @@ async fn fall_damage_adds_no_exhaustion() {
     s.tick(30).await;
     let ev = a.events_since(m);
     let dmg = fall_damage(fd, 1.0, 3.0) as f32;
-    assert_eq!(observed(&ev, n, 30), vec![(1, 20.0 - dmg, BASE_FOOD, 0.0)], "{}", ctx(&ev));
+    assert_eq!(
+        observed(&ev, n, 30),
+        vec![(1, 20.0 - dmg, BASE_FOOD, 0.0)],
+        "{}",
+        ctx(&ev)
+    );
 }
 
 async fn break_torch(s: &Server, a: &Client) -> u64 {
-    a.send(out::player_action(out::START_DESTROY_BLOCK, [1, 64, 0], 1, 1));
+    a.send(out::player_action(
+        out::START_DESTROY_BLOCK,
+        [1, 64, 0],
+        1,
+        1,
+    ));
     let n = s.now();
     s.tick(1).await;
     n
@@ -290,7 +363,12 @@ async fn hunger_case(amp: u8) {
     }
     s.tick(k + 10).await;
     let ev = a.events_since(m);
-    assert_eq!(observed(&ev, t0, k + 10).first().copied(), Some((k, 20.0, BASE_FOOD - 1, 0.0)), "{}", ctx(&ev));
+    assert_eq!(
+        observed(&ev, t0, k + 10).first().copied(),
+        Some((k, 20.0, BASE_FOOD - 1, 0.0)),
+        "{}",
+        ctx(&ev)
+    );
 }
 #[tokio::test(start_paused = true)]
 async fn hunger_effect_amplifier_0_costs_0_005_per_tick() {
@@ -331,7 +409,14 @@ async fn creative_jump_costs_no_exhaustion() {
 /// DETECTS: a bracket constant that no longer straddles the threshold.
 #[test]
 fn bracket_constants_straddle_threshold_in_model() {
-    for (amount, hi, lo) in [(0.05f32, 3.96f32, 3.94f32), (0.2, 3.81, 3.79), (sprint_cost_1m(), 3.91, 3.89), (0.01, 3.995, 3.985), (0.1, 3.91, 3.89), (0.005, 3.997, 3.993)] {
+    for (amount, hi, lo) in [
+        (0.05f32, 3.96f32, 3.94f32),
+        (0.2, 3.81, 3.79),
+        (sprint_cost_1m(), 3.91, 3.89),
+        (0.01, 3.995, 3.985),
+        (0.1, 3.91, 3.89),
+        (0.005, 3.997, 3.993),
+    ] {
         let mut m = Food::new(20.0, 17, 0.0, hi, (20.0, 17, 0.0));
         m.add_exhaustion(amount);
         assert_eq!(m.run(2), vec![(1, 20.0, 16, 0.0)], "hi {hi} + {amount}");

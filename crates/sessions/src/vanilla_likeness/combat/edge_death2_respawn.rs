@@ -54,8 +54,8 @@
 //!   player.setGameMode(SPECTATOR)` → GameEvent(CHANGE_GAME_MODE 3, 3.0),
 //!   abilities (spectator: invulnerable, flying, may fly = flags 7).
 
-use super::edge_death2_support::*;
 use super::edge_death_common::*;
+use super::edge_death2_support::*;
 use super::pvp_layers::hit;
 use super::*;
 use crate::vanilla_likeness::harness::backend::Backend;
@@ -80,15 +80,36 @@ async fn bed_spawn(b: &Backend) -> (Client, Client) {
     let (a, d) = duelists(b, &[], &[]).await;
     b.time_set(1000).await;
     relocate(b, &d, DEFENDER, BED_STAND, YAW_NEG_X).await;
-    b.set_block(BED_FOOT, "white_bed", &[("facing", "north"), ("part", "foot")]).await;
-    b.set_block(BED_HEAD, "white_bed", &[("facing", "north"), ("part", "head")]).await;
+    b.set_block(
+        BED_FOOT,
+        "white_bed",
+        &[("facing", "north"), ("part", "foot")],
+    )
+    .await;
+    b.set_block(
+        BED_HEAD,
+        "white_bed",
+        &[("facing", "north"), ("part", "head")],
+    )
+    .await;
     b.tick_bulk(2).await;
     let m = d.mark();
-    d.send(out::use_item_on(0, BED_HEAD, 1, [0.5, 0.5625, 0.5], false, 1));
+    d.send(out::use_item_on(
+        0,
+        BED_HEAD,
+        1,
+        [0.5, 0.5625, 0.5],
+        false,
+        1,
+    ));
     b.quiet().await;
     b.tick_bulk(2).await;
     let ev = d.events_since(m);
-    assert!(chat(&ev, false).contains(&"block.minecraft.set_spawn".to_owned()), "PRECONDITION daytime bed use sets the spawn:\n{}", quiet(&ev));
+    assert!(
+        chat(&ev, false).contains(&"block.minecraft.set_spawn".to_owned()),
+        "PRECONDITION daytime bed use sets the spawn:\n{}",
+        quiet(&ev)
+    );
     (a, d)
 }
 
@@ -98,19 +119,42 @@ async fn bed_spawn(b: &Backend) -> (Client, Client) {
 /// SetDefaultSpawnPosition sent by the respawn, and the overworld.
 fn assert_missing_block_fallback(ev: &[Event], login_dim: &str, what: &str) {
     let v = respawn_view(ev);
-    assert_eq!(v.notices.len(), 1, "{what}: one GameEvent(NO_RESPAWN_BLOCK_AVAILABLE):\n{}", quiet(ev));
-    assert!(v.notices[0] < v.respawn.0, "{what}: the notice precedes the Respawn packet:\n{}", quiet(ev));
-    assert_eq!(v.respawn.1.dimension, login_dim, "{what}: fallback dimension");
-    let (_, spawn, _, _) = last_default_spawn(ev).unwrap_or_else(|| panic!("{what}: SetDefaultSpawnPosition:\n{}", quiet(ev)));
+    assert_eq!(
+        v.notices.len(),
+        1,
+        "{what}: one GameEvent(NO_RESPAWN_BLOCK_AVAILABLE):\n{}",
+        quiet(ev)
+    );
+    assert!(
+        v.notices[0] < v.respawn.0,
+        "{what}: the notice precedes the Respawn packet:\n{}",
+        quiet(ev)
+    );
+    assert_eq!(
+        v.respawn.1.dimension, login_dim,
+        "{what}: fallback dimension"
+    );
+    let (_, spawn, _, _) = last_default_spawn(ev)
+        .unwrap_or_else(|| panic!("{what}: SetDefaultSpawnPosition:\n{}", quiet(ev)));
     let (p, _, _) = v.tp;
     assert_eq!(p[1], 64.0, "{what}: flat surface");
-    let (dx, dz) = ((p[0] - 0.5) as i32 - spawn[0], (p[2] - 0.5) as i32 - spawn[2]);
-    assert!(dx.abs() <= 10 && dz.abs() <= 10, "{what}: fallback {p:?} not at the world spawn {spawn:?}");
+    let (dx, dz) = (
+        (p[0] - 0.5) as i32 - spawn[0],
+        (p[2] - 0.5) as i32 - spawn[2],
+    );
+    assert!(
+        dx.abs() <= 10 && dz.abs() <= 10,
+        "{what}: fallback {p:?} not at the world spawn {spawn:?}"
+    );
 }
 
 fn login_dimension(c: &Client) -> String {
     let st = c.st();
-    let e = st.events.iter().find(|e| e.id == vanilla::play_cb::LOGIN).expect("Login packet");
+    let e = st
+        .events
+        .iter()
+        .find(|e| e.id == vanilla::play_cb::LOGIN)
+        .expect("Login packet");
     login_spawn_info(&e.raw).dimension
 }
 
@@ -128,11 +172,25 @@ async fn bed_respawn_stand_up(b: &Backend) {
     die_by_fall(b, &a, &d).await;
     let ev = respawn(b, &d).await;
     let v = respawn_view(&ev);
-    let side = if is_facing_angle((1, 0), YAW_NEG_X) { -1 } else { 1 };
+    let side = if is_facing_angle((1, 0), YAW_NEG_X) {
+        -1
+    } else {
+        1
+    };
     let block = [BED_HEAD[0] + side, 64, BED_HEAD[2]];
     let want = [f64::from(block[0]) + 0.5, 64.0, f64::from(block[2]) + 0.5];
-    assert_eq!(v.notices, Vec::<usize>::new(), "no missing-block notice:\n{}", quiet(&ev));
-    assert_eq!(v.tp, (want, look_at_yaw(want, BED_HEAD), 0.0), "bed stand-up position and rotation:\n{}", quiet(&ev));
+    assert_eq!(
+        v.notices,
+        Vec::<usize>::new(),
+        "no missing-block notice:\n{}",
+        quiet(&ev)
+    );
+    assert_eq!(
+        v.tp,
+        (want, look_at_yaw(want, BED_HEAD), 0.0),
+        "bed stand-up position and rotation:\n{}",
+        quiet(&ev)
+    );
     a.assert_healthy();
     d.assert_healthy();
 }
@@ -166,11 +224,20 @@ async fn missing_bed_clears_spawn(b: &Backend) {
     b.tick_bulk(2).await;
     die_by_fall(b, &a, &d).await;
     let first = respawn(b, &d).await;
-    assert_eq!(respawn_view(&first).notices.len(), 1, "PRECONDITION first respawn notices the missing bed");
+    assert_eq!(
+        respawn_view(&first).notices.len(),
+        1,
+        "PRECONDITION first respawn notices the missing bed"
+    );
     b.tick_bulk(5).await;
     die_by_fall(b, &a, &d).await;
     let ev = respawn(b, &d).await;
-    assert_eq!(respawn_view(&ev).notices, Vec::<usize>::new(), "second respawn: config was cleared:\n{}", quiet(&ev));
+    assert_eq!(
+        respawn_view(&ev).notices,
+        Vec::<usize>::new(),
+        "second respawn: config was cleared:\n{}",
+        quiet(&ev)
+    );
     a.assert_healthy();
     d.assert_healthy();
 }
@@ -210,12 +277,29 @@ async fn obstructed_bed(b: &Backend) {
 /// DETECTS: no y + 0.1, unwrapped yaw, unclamped pitch, centring errors.
 async fn spawnpoint_angle(b: &Backend) {
     let (a, d) = duelists(b, &[], &[]).await;
-    admin(b, &a, "spawnpoint PvpDefender 25 64 5 200 -100", "Set spawn point to", "commands.spawnpoint.success.single[").await;
+    admin(
+        b,
+        &a,
+        "spawnpoint PvpDefender 25 64 5 200 -100",
+        "Set spawn point to",
+        "commands.spawnpoint.success.single[",
+    )
+    .await;
     die_by_fall(b, &a, &d).await;
     let ev = respawn(b, &d).await;
     let v = respawn_view(&ev);
-    assert_eq!(v.notices, Vec::<usize>::new(), "no missing-block notice:\n{}", quiet(&ev));
-    assert_eq!(v.tp, ([25.5, 64.0 + 0.1, 5.5], -160.0, -90.0), "forced spawnpoint position and rotation:\n{}", quiet(&ev));
+    assert_eq!(
+        v.notices,
+        Vec::<usize>::new(),
+        "no missing-block notice:\n{}",
+        quiet(&ev)
+    );
+    assert_eq!(
+        v.tp,
+        ([25.5, 64.0 + 0.1, 5.5], -160.0, -90.0),
+        "forced spawnpoint position and rotation:\n{}",
+        quiet(&ev)
+    );
     a.assert_healthy();
     d.assert_healthy();
 }
@@ -226,7 +310,14 @@ async fn spawnpoint_angle(b: &Backend) {
 /// DETECTS: checking only the feet block, spawning in a wall.
 async fn spawnpoint_head_obstructed(b: &Backend) {
     let (a, d) = duelists(b, &[], &[]).await;
-    admin(b, &a, "spawnpoint PvpDefender 25 64 5", "Set spawn point to", "commands.spawnpoint.success.single[").await;
+    admin(
+        b,
+        &a,
+        "spawnpoint PvpDefender 25 64 5",
+        "Set spawn point to",
+        "commands.spawnpoint.success.single[",
+    )
+    .await;
     b.set_block([25, 65, 5], "stone", &[]).await;
     b.tick_bulk(2).await;
     die_by_fall(b, &a, &d).await;
@@ -252,10 +343,18 @@ async fn anchor_overworld_explodes(b: &Backend) {
     let (a, d) = duelists(b, &[], &[]).await;
     relocate(b, &a, ATTACKER, [0.5, 64.0, 20.5], YAW_POS_Z).await;
     weaken(b, &a, &d, DEFENDER, 1.0).await;
-    b.set_block([4, 64, 0], "respawn_anchor", &[("charges", "1")]).await;
+    b.set_block([4, 64, 0], "respawn_anchor", &[("charges", "1")])
+        .await;
     b.tick_bulk(2).await;
     let (am, dm) = (a.mark(), d.mark());
-    d.send(out::use_item_on(0, [4, 64, 0], 1, [0.5, 1.0, 0.5], false, 1));
+    d.send(out::use_item_on(
+        0,
+        [4, 64, 0],
+        1,
+        [0.5, 1.0, 0.5],
+        false,
+        1,
+    ));
     b.quiet().await;
     b.tick_bulk(2).await;
     let dev = d.events_since(dm);
@@ -266,16 +365,45 @@ async fn anchor_overworld_explodes(b: &Backend) {
             Cb::PlayerCombatKill { message, .. } => Some(message.clone()),
             _ => None,
         })
-        .unwrap_or_else(|| panic!("CombatKill after the overworld anchor use:\n{}", quiet(&dev)));
+        .unwrap_or_else(|| {
+            panic!(
+                "CombatKill after the overworld anchor use:\n{}",
+                quiet(&dev)
+            )
+        });
     assert_eq!(msg.plain(), want, "death message");
-    let link = msg.0.get("with").and_then(|w| nth(w, 1)).expect("link argument");
+    let link = msg
+        .0
+        .get("with")
+        .and_then(|w| nth(w, 1))
+        .expect("link argument");
     let click = link.get("click_event").expect("click_event on the link");
-    assert_eq!((click.get("action").and_then(|v| v.as_str()), click.get("url").and_then(|v| v.as_str())), (Some("open_url"), Some("https://bugs.mojang.com/browse/MCPE-28723")), "click event {link:?}");
+    assert_eq!(
+        (
+            click.get("action").and_then(|v| v.as_str()),
+            click.get("url").and_then(|v| v.as_str())
+        ),
+        (
+            Some("open_url"),
+            Some("https://bugs.mojang.com/browse/MCPE-28723")
+        ),
+        "click event {link:?}"
+    );
     let hover = link.get("hover_event").expect("hover_event on the link");
-    assert_eq!(hover.get("action").and_then(|v| v.as_str()), Some("show_text"), "hover event {link:?}");
-    let value = hover.get("value").map(|v| crate::vanilla_likeness::harness::codec::Text(v.clone()).plain());
+    assert_eq!(
+        hover.get("action").and_then(|v| v.as_str()),
+        Some("show_text"),
+        "hover event {link:?}"
+    );
+    let value = hover
+        .get("value")
+        .map(|v| crate::vanilla_likeness::harness::codec::Text(v.clone()).plain());
     assert_eq!(value.as_deref(), Some("MCPE-28723"), "hover text {link:?}");
-    assert_eq!(death_chat(&a.events_since(am)), vec![want.to_owned()], "A's death chat");
+    assert_eq!(
+        death_chat(&a.events_since(am)),
+        vec![want.to_owned()],
+        "A's death chat"
+    );
     a.assert_healthy();
     d.assert_healthy();
 }
@@ -289,28 +417,72 @@ const NETHER_STAND: [f64; 3] = [1.5, 201.0, 3.5];
 /// Force-loads nether chunk (0, 0), builds an obsidian floor at y 200
 /// (x, z 0..6) and a respawn anchor with `charges` at `ANCHOR`.
 async fn nether_anchor(b: &Backend, a: &Client, charges: i32) {
-    admin(b, a, "execute in minecraft:the_nether run forceload add 0 0", "Marked chunk", "commands.forceload.added.single[").await;
+    admin(
+        b,
+        a,
+        "execute in minecraft:the_nether run forceload add 0 0",
+        "Marked chunk",
+        "commands.forceload.added.single[",
+    )
+    .await;
     b.tick_bulk(20).await;
-    admin(b, a, "execute in minecraft:the_nether run fill 0 200 0 6 200 6 minecraft:obsidian", "Successfully filled", "commands.fill.success[").await;
+    admin(
+        b,
+        a,
+        "execute in minecraft:the_nether run fill 0 200 0 6 200 6 minecraft:obsidian",
+        "Successfully filled",
+        "commands.fill.success[",
+    )
+    .await;
     set_anchor(b, a, charges).await;
 }
 async fn set_anchor(b: &Backend, a: &Client, charges: i32) {
-    let cmd = format!("execute in minecraft:the_nether run setblock {} {} {} minecraft:respawn_anchor[charges={charges}]", ANCHOR[0], ANCHOR[1], ANCHOR[2]);
-    admin(b, a, &cmd, "Changed the block", "commands.setblock.success[").await;
+    let cmd = format!(
+        "execute in minecraft:the_nether run setblock {} {} {} minecraft:respawn_anchor[charges={charges}]",
+        ANCHOR[0], ANCHOR[1], ANCHOR[2]
+    );
+    admin(
+        b,
+        a,
+        &cmd,
+        "Changed the block",
+        "commands.setblock.success[",
+    )
+    .await;
     b.tick_bulk(2).await;
 }
 /// `execute in the_nether if block` the anchor has exactly `charges`
 /// (`commands.execute.conditional.pass`).
 async fn assert_anchor_charges(b: &Backend, a: &Client, charges: i32) {
-    let cmd = format!("execute in minecraft:the_nether if block {} {} {} minecraft:respawn_anchor[charges={charges}]", ANCHOR[0], ANCHOR[1], ANCHOR[2]);
-    admin(b, a, &cmd, "Test passed", "commands.execute.conditional.pass").await;
+    let cmd = format!(
+        "execute in minecraft:the_nether if block {} {} {} minecraft:respawn_anchor[charges={charges}]",
+        ANCHOR[0], ANCHOR[1], ANCHOR[2]
+    );
+    admin(
+        b,
+        a,
+        &cmd,
+        "Test passed",
+        "commands.execute.conditional.pass",
+    )
+    .await;
 }
 /// Teleports D into the nether next to the anchor (facing +x) and uses
 /// the anchor with an empty hand (sets a non-forced spawn).
 async fn enter_nether_and_use_anchor(b: &Backend, a: &Client, d: &Client) {
     let m = d.mark();
-    let cmd = format!("execute in minecraft:the_nether run tp {DEFENDER} {} {} {} -90 0", NETHER_STAND[0], NETHER_STAND[1], NETHER_STAND[2]);
-    admin(b, a, &cmd, "Teleported PvpDefender", "commands.teleport.success.location.single[").await;
+    let cmd = format!(
+        "execute in minecraft:the_nether run tp {DEFENDER} {} {} {} -90 0",
+        NETHER_STAND[0], NETHER_STAND[1], NETHER_STAND[2]
+    );
+    admin(
+        b,
+        a,
+        &cmd,
+        "Teleported PvpDefender",
+        "commands.teleport.success.location.single[",
+    )
+    .await;
     b.until(d, 20, "Respawn into the nether", |st| st.events[m..].iter().any(|e| matches!(&e.pkt, Cb::Respawn { dimension, .. } if dimension == "minecraft:the_nether"))).await;
     settle_chunks(b, d).await;
     let m = d.mark();
@@ -318,7 +490,11 @@ async fn enter_nether_and_use_anchor(b: &Backend, a: &Client, d: &Client) {
     b.quiet().await;
     b.tick_bulk(2).await;
     let ev = d.events_since(m);
-    assert!(chat(&ev, false).contains(&"block.minecraft.set_spawn".to_owned()), "PRECONDITION anchor use sets the spawn:\n{}", quiet(&ev));
+    assert!(
+        chat(&ev, false).contains(&"block.minecraft.set_spawn".to_owned()),
+        "PRECONDITION anchor use sets the spawn:\n{}",
+        quiet(&ev)
+    );
 }
 /// Pacing for the harness client (not a vanilla expectation): the
 /// harness reader allows 8 MiB of inbound work per second
@@ -330,7 +506,9 @@ async fn settle_chunks(b: &Backend, c: &Client) {
     for _ in 0..20 {
         let m = c.mark();
         b.tick_bulk(5).await;
-        if !c.events_since(m).iter().any(|e| matches!(e.pkt, Cb::Chunk { .. }) || e.id == vanilla::play_cb::LEVEL_CHUNK_WITH_LIGHT) {
+        if !c.events_since(m).iter().any(|e| {
+            matches!(e.pkt, Cb::Chunk { .. }) || e.id == vanilla::play_cb::LEVEL_CHUNK_WITH_LIGHT
+        }) {
             break;
         }
     }
@@ -349,18 +527,33 @@ fn slow_chunks(c: &Client) {
     c.send(out::chunk_batch_received(1.0));
 }
 async fn kill_cmd(b: &Backend, a: &Client, d: &Client) {
-    admin(b, a, "kill PvpDefender", "Killed PvpDefender", "commands.kill.success.single[").await;
+    admin(
+        b,
+        a,
+        "kill PvpDefender",
+        "Killed PvpDefender",
+        "commands.kill.success.single[",
+    )
+    .await;
     b.tick_bulk(2).await;
     assert_health(d, 0.0, "PRECONDITION /kill");
     settle_chunks(b, d).await;
 }
 fn deplete_sounds(ev: &[Event], after: usize) -> Vec<([i32; 3], i32, f32, f32)> {
-    sounds(&ev[after..]).into_iter().filter(|s| s.name == "block.respawn_anchor.deplete").map(|s| (s.pos, s.source, s.volume, s.pitch)).collect()
+    sounds(&ev[after..])
+        .into_iter()
+        .filter(|s| s.name == "block.respawn_anchor.deplete")
+        .map(|s| (s.pos, s.source, s.volume, s.pitch))
+        .collect()
 }
 /// Stand-up block of the anchor: first `RESPAWN_OFFSETS` entry (0, 0, -1)
 /// over the obsidian floor → (3.5, 201.0, 2.5).
 fn anchor_stand_up() -> [f64; 3] {
-    [f64::from(ANCHOR[0]) + 0.5, f64::from(ANCHOR[1]), f64::from(ANCHOR[2] - 1) + 0.5]
+    [
+        f64::from(ANCHOR[0]) + 0.5,
+        f64::from(ANCHOR[1]),
+        f64::from(ANCHOR[2] - 1) + 0.5,
+    ]
 }
 
 /// VANILLA: a non-forced anchor spawn with 2 charges: respawn in the
@@ -383,11 +576,32 @@ async fn anchor_respawn_uses_charge(b: &Backend) {
     let ev = respawn(b, &d).await;
     let v = respawn_view(&ev);
     let p = anchor_stand_up();
-    assert_eq!(v.notices, Vec::<usize>::new(), "no missing-block notice:\n{}", quiet(&ev));
-    assert_eq!(v.respawn.1.dimension, "minecraft:the_nether", "respawn dimension");
-    assert_eq!(v.tp, (p, look_at_yaw(p, ANCHOR), 0.0), "anchor stand-up position and rotation");
-    let pos8 = sound_pos([f64::from(ANCHOR[0]), f64::from(ANCHOR[1]), f64::from(ANCHOR[2])]);
-    assert_eq!(deplete_sounds(&ev, v.respawn.0), vec![(pos8, 4, 1.0, 1.0)], "deplete sound after the Respawn:\n{}", quiet(&ev));
+    assert_eq!(
+        v.notices,
+        Vec::<usize>::new(),
+        "no missing-block notice:\n{}",
+        quiet(&ev)
+    );
+    assert_eq!(
+        v.respawn.1.dimension, "minecraft:the_nether",
+        "respawn dimension"
+    );
+    assert_eq!(
+        v.tp,
+        (p, look_at_yaw(p, ANCHOR), 0.0),
+        "anchor stand-up position and rotation"
+    );
+    let pos8 = sound_pos([
+        f64::from(ANCHOR[0]),
+        f64::from(ANCHOR[1]),
+        f64::from(ANCHOR[2]),
+    ]);
+    assert_eq!(
+        deplete_sounds(&ev, v.respawn.0),
+        vec![(pos8, 4, 1.0, 1.0)],
+        "deplete sound after the Respawn:\n{}",
+        quiet(&ev)
+    );
     assert_anchor_charges(b, &a, 1).await;
     a.assert_healthy();
     assert_healthy_except_dimension_chunks(&d);
@@ -404,18 +618,49 @@ async fn anchor_respawn_uses_charge(b: &Backend) {
 async fn forced_spawnpoint_anchor(b: &Backend) {
     let (a, d) = duelists(b, &[], &[]).await;
     nether_anchor(b, &a, 2).await;
-    let cmd = format!("execute in minecraft:the_nether run spawnpoint {DEFENDER} {} {} {}", ANCHOR[0], ANCHOR[1], ANCHOR[2]);
-    admin(b, &a, &cmd, "Set spawn point to", "commands.spawnpoint.success.single[").await;
+    let cmd = format!(
+        "execute in minecraft:the_nether run spawnpoint {DEFENDER} {} {} {}",
+        ANCHOR[0], ANCHOR[1], ANCHOR[2]
+    );
+    admin(
+        b,
+        &a,
+        &cmd,
+        "Set spawn point to",
+        "commands.spawnpoint.success.single[",
+    )
+    .await;
     die_by_fall(b, &a, &d).await;
     slow_chunks(&d);
     let ev = respawn(b, &d).await;
     let v = respawn_view(&ev);
     let p = anchor_stand_up();
-    assert_eq!(v.notices, Vec::<usize>::new(), "no missing-block notice:\n{}", quiet(&ev));
-    assert_eq!(v.respawn.1.dimension, "minecraft:the_nether", "respawn dimension");
-    assert_eq!(v.tp, (p, look_at_yaw(p, ANCHOR), 0.0), "anchor stand-up position and rotation");
-    let pos8 = sound_pos([f64::from(ANCHOR[0]), f64::from(ANCHOR[1]), f64::from(ANCHOR[2])]);
-    assert_eq!(deplete_sounds(&ev, v.respawn.0), vec![(pos8, 4, 1.0, 1.0)], "deplete sound after the Respawn:\n{}", quiet(&ev));
+    assert_eq!(
+        v.notices,
+        Vec::<usize>::new(),
+        "no missing-block notice:\n{}",
+        quiet(&ev)
+    );
+    assert_eq!(
+        v.respawn.1.dimension, "minecraft:the_nether",
+        "respawn dimension"
+    );
+    assert_eq!(
+        v.tp,
+        (p, look_at_yaw(p, ANCHOR), 0.0),
+        "anchor stand-up position and rotation"
+    );
+    let pos8 = sound_pos([
+        f64::from(ANCHOR[0]),
+        f64::from(ANCHOR[1]),
+        f64::from(ANCHOR[2]),
+    ]);
+    assert_eq!(
+        deplete_sounds(&ev, v.respawn.0),
+        vec![(pos8, 4, 1.0, 1.0)],
+        "deplete sound after the Respawn:\n{}",
+        quiet(&ev)
+    );
     assert_anchor_charges(b, &a, 2).await;
     a.assert_healthy();
     assert_healthy_except_dimension_chunks(&d);
@@ -454,7 +699,9 @@ async fn depleted_anchor_not_valid(b: &Backend) {
 ///   folded into the Respawn packet, missing abilities resync.
 async fn hardcore_respawn_spectator(b: &Backend) {
     if !b.is_stock() {
-        panic!("MISSING FUNCTIONALITY: no hardcore server setting (vanilla server.properties `hardcore=true` → MinecraftServer.isHardcore); harness::Spec has none");
+        panic!(
+            "MISSING FUNCTIONALITY: no hardcore server setting (vanilla server.properties `hardcore=true` → MinecraftServer.isHardcore); harness::Spec has none"
+        );
     }
     let (a, d) = duelists(b, &[], &[]).await;
     let hardcore = d.st().events.iter().find_map(|e| match e.pkt {
@@ -467,9 +714,18 @@ async fn hardcore_respawn_spectator(b: &Backend) {
     assert_health(&d, 0.0, "PRECONDITION lethal punch");
     let ev = respawn(b, &d).await;
     let v = respawn_view(&ev);
-    assert_eq!(v.respawn.1.game_type, 0, "Respawn game type (survival copied)");
-    let mode = ev.iter().position(|e| matches!(e.pkt, Cb::GameEvent { event: 3, param } if param == 3.0));
-    assert!(mode.is_some_and(|i| i > v.respawn.0), "GameEvent(CHANGE_GAME_MODE, spectator) after the Respawn:\n{}", quiet(&ev));
+    assert_eq!(
+        v.respawn.1.game_type, 0,
+        "Respawn game type (survival copied)"
+    );
+    let mode = ev
+        .iter()
+        .position(|e| matches!(e.pkt, Cb::GameEvent { event: 3, param } if param == 3.0));
+    assert!(
+        mode.is_some_and(|i| i > v.respawn.0),
+        "GameEvent(CHANGE_GAME_MODE, spectator) after the Respawn:\n{}",
+        quiet(&ev)
+    );
     let flags = ev[mode.unwrap()..].iter().rev().find_map(|e| match e.pkt {
         Cb::PlayerAbilities { flags, .. } => Some(flags),
         _ => None,

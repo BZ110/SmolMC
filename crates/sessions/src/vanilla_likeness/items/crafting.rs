@@ -161,7 +161,12 @@ async fn craft_throw_result_drops_whole_output() {
     assert_inv(&a, &[], None, "after THROW on result");
     let ents = item_entities(&a);
     let got: Vec<(String, i32)> = ents.iter().map(|e| (e.1.clone(), e.2)).collect();
-    assert_eq!(got, vec![("oak_planks".to_string(), 4)], "dropped entities; events:\n{}", brief(&a.events_since(m)));
+    assert_eq!(
+        got,
+        vec![("oak_planks".to_string(), 4)],
+        "dropped entities; events:\n{}",
+        brief(&a.events_since(m))
+    );
     a.assert_healthy();
 }
 
@@ -185,22 +190,39 @@ async fn craft_throw_all_result_crafts_repeatedly() {
         .map(|id| {
             ev.iter()
                 .find_map(|e| match &e.pkt {
-                    Cb::EntityData { id: i, values } if i == id => values.iter().find_map(|(k, v)| match v {
-                        MetaValue::Stack(s) if *k == ITEM_DATA_INDEX && s.name() == "oak_planks" => Some(s.count),
-                        _ => None,
-                    }),
+                    Cb::EntityData { id: i, values } if i == id => {
+                        values.iter().find_map(|(k, v)| match v {
+                            MetaValue::Stack(s)
+                                if *k == ITEM_DATA_INDEX && s.name() == "oak_planks" =>
+                            {
+                                Some(s.count)
+                            }
+                            _ => None,
+                        })
+                    }
                     _ => None,
                 })
                 .unwrap_or(0)
         })
         .collect();
-    assert_eq!(counts, vec![4, 4, 4], "three dropped crafts of 4 planks; events:\n{}", brief(&ev));
+    assert_eq!(
+        counts,
+        vec![4, 4, 4],
+        "three dropped crafts of 4 planks; events:\n{}",
+        brief(&ev)
+    );
     a.assert_healthy();
 }
 
 // ---- closing the inventory --------------------------------------------------
 
-async fn close_case(init: &[Slot3], clicks: &[(i16, i8, i32)], expected: &[Slot3], dropped: &[(&str, i32)], ctx: &str) {
+async fn close_case(
+    init: &[Slot3],
+    clicks: &[(i16, i8, i32)],
+    expected: &[Slot3],
+    dropped: &[(&str, i32)],
+    ctx: &str,
+) {
     let (s, a) = setup(init).await;
     for &(slot, button, input) in clicks {
         click(&s, &a, slot, button, input).await;
@@ -217,17 +239,26 @@ async fn close_case(init: &[Slot3], clicks: &[(i16, i8, i32)], expected: &[Slot3
         .map(|sp| {
             ev.iter()
                 .find_map(|e| match &e.pkt {
-                    Cb::EntityData { id, values } if *id == sp.1 => values.iter().find_map(|(k, v)| match v {
-                        MetaValue::Stack(s) if *k == ITEM_DATA_INDEX => Some((s.name().to_string(), s.count)),
-                        _ => None,
-                    }),
+                    Cb::EntityData { id, values } if *id == sp.1 => {
+                        values.iter().find_map(|(k, v)| match v {
+                            MetaValue::Stack(s) if *k == ITEM_DATA_INDEX => {
+                                Some((s.name().to_string(), s.count))
+                            }
+                            _ => None,
+                        })
+                    }
                     _ => None,
                 })
                 .unwrap_or(("<no DATA_ITEM>".into(), 0))
         })
         .collect();
     let want: Vec<(String, i32)> = dropped.iter().map(|(n, c)| (n.to_string(), *c)).collect();
-    assert_eq!(spawned, want, "{ctx}: items dropped on close; events:\n{}", brief(&ev));
+    assert_eq!(
+        spawned,
+        want,
+        "{ctx}: items dropped on close; events:\n{}",
+        brief(&ev)
+    );
     a.assert_healthy();
 }
 
@@ -238,7 +269,14 @@ async fn close_case(init: &[Slot3], clicks: &[(i16, i8, i32)], expected: &[Slot3
 /// DETECTS: grid items lost or dropped on close.
 #[tokio::test(start_paused = true)]
 async fn close_returns_grid_item_to_first_hotbar_slot() {
-    close_case(&[(20, "dirt", 5)], &[(20, L, PICKUP), (1, L, PICKUP)], &[(36, "dirt", 5)], &[], "close with dirt in grid").await;
+    close_case(
+        &[(20, "dirt", 5)],
+        &[(20, L, PICKUP), (1, L, PICKUP)],
+        &[(36, "dirt", 5)],
+        &[],
+        "close with dirt in grid",
+    )
+    .await;
 }
 /// VANILLA: `getSlotWithRemainingSpace` prefers the selected slot (0 = menu
 /// 36) holding the same item: grid dirt merges into it.
@@ -246,7 +284,14 @@ async fn close_returns_grid_item_to_first_hotbar_slot() {
 /// DETECTS: returning into a new slot instead of merging.
 #[tokio::test(start_paused = true)]
 async fn close_merges_grid_item_into_selected_stack() {
-    close_case(&[(36, "dirt", 10), (20, "dirt", 5)], &[(20, L, PICKUP), (1, L, PICKUP)], &[(36, "dirt", 15)], &[], "close merges into selected").await;
+    close_case(
+        &[(36, "dirt", 10), (20, "dirt", 5)],
+        &[(20, L, PICKUP), (1, L, PICKUP)],
+        &[(36, "dirt", 15)],
+        &[],
+        "close merges into selected",
+    )
+    .await;
 }
 /// VANILLA: after selected and offhand, the first partial same stack in
 /// Inventory order 0..35 is used: main slot 9 (Inventory 9) before an empty
@@ -255,7 +300,14 @@ async fn close_merges_grid_item_into_selected_stack() {
 /// DETECTS: free-slot-first placement.
 #[tokio::test(start_paused = true)]
 async fn close_merges_grid_item_into_existing_main_stack() {
-    close_case(&[(9, "dirt", 6), (20, "dirt", 5)], &[(20, L, PICKUP), (1, L, PICKUP)], &[(9, "dirt", 11)], &[], "close merges into main stack").await;
+    close_case(
+        &[(9, "dirt", 6), (20, "dirt", 5)],
+        &[(20, L, PICKUP), (1, L, PICKUP)],
+        &[(9, "dirt", 11)],
+        &[],
+        "close merges into main stack",
+    )
+    .await;
 }
 /// VANILLA: `AbstractContainerMenu.removed` returns the cursor with
 /// `placeItemBackInInventory` (the player is connected), not `drop`.
@@ -264,7 +316,14 @@ async fn close_merges_grid_item_into_existing_main_stack() {
 /// is removed/disconnected or the inventory is full).
 #[tokio::test(start_paused = true)]
 async fn close_returns_cursor_to_inventory() {
-    close_case(&[(20, "stone", 10)], &[(20, L, PICKUP)], &[(36, "stone", 10)], &[], "close with cursor").await;
+    close_case(
+        &[(20, "stone", 10)],
+        &[(20, L, PICKUP)],
+        &[(36, "stone", 10)],
+        &[],
+        "close with cursor",
+    )
+    .await;
 }
 /// VANILLA: both cursor and grid items are returned: cursor first
 /// (`super.removed`), then the grid slots in order.
@@ -272,7 +331,14 @@ async fn close_returns_cursor_to_inventory() {
 /// DETECTS: one of them lost.
 #[tokio::test(start_paused = true)]
 async fn close_returns_cursor_and_grid_items() {
-    close_case(&[(20, "stone", 10), (21, "dirt", 3)], &[(21, L, PICKUP), (2, L, PICKUP), (20, L, PICKUP)], &[(36, "stone", 10), (37, "dirt", 3)], &[], "close with cursor and grid").await;
+    close_case(
+        &[(20, "stone", 10), (21, "dirt", 3)],
+        &[(21, L, PICKUP), (2, L, PICKUP), (20, L, PICKUP)],
+        &[(36, "stone", 10), (37, "dirt", 3)],
+        &[],
+        "close with cursor and grid",
+    )
+    .await;
 }
 /// VANILLA: with no free Inventory slot (0..35 all full of dirt) the cursor
 /// stack is dropped (`placeItemBackInInventory` → `player.drop`) even though
@@ -281,9 +347,19 @@ async fn close_returns_cursor_and_grid_items() {
 /// DETECTS: items vanishing, stuffing the offhand.
 #[tokio::test(start_paused = true)]
 async fn close_with_full_inventory_drops_cursor() {
-    let full: Vec<Slot3> = (9..45).map(|i| (i, "dirt", 64)).chain(std::iter::once((45, "stone", 10))).collect();
+    let full: Vec<Slot3> = (9..45)
+        .map(|i| (i, "dirt", 64))
+        .chain(std::iter::once((45, "stone", 10)))
+        .collect();
     let after: Vec<Slot3> = (9..45).map(|i| (i, "dirt", 64)).collect();
-    close_case(&full, &[(45, L, PICKUP)], &after, &[("stone", 10)], "close with full inventory").await;
+    close_case(
+        &full,
+        &[(45, L, PICKUP)],
+        &after,
+        &[("stone", 10)],
+        "close with full inventory",
+    )
+    .await;
 }
 /// VANILLA: closing with a log in the grid: the result (planks) is cleared
 /// (`resultSlots.clearContent()`), only the log returns.
@@ -291,7 +367,14 @@ async fn close_with_full_inventory_drops_cursor() {
 /// DETECTS: free crafts from the result on close.
 #[tokio::test(start_paused = true)]
 async fn close_discards_result_and_returns_ingredient() {
-    close_case(&[(20, "oak_log", 1)], &[(20, L, PICKUP), (3, L, PICKUP)], &[(36, "oak_log", 1)], &[], "close with log in grid").await;
+    close_case(
+        &[(20, "oak_log", 1)],
+        &[(20, L, PICKUP), (3, L, PICKUP)],
+        &[(36, "oak_log", 1)],
+        &[],
+        "close with log in grid",
+    )
+    .await;
 }
 
 /// VANILLA: `placeItemBackInInventory(..., shouldSendSetSlotPacket=true)`
@@ -309,7 +392,20 @@ async fn close_sends_set_player_inventory_for_returned_item() {
     a.send(out::container_close(0));
     s.tick(3).await;
     let ev = a.events_since(m);
-    let hits: Vec<_> = ev.iter().filter_map(|e| match &e.pkt { Cb::PlayerInventory { slot, item } => Some((*slot, item.name().to_string(), item.count)), _ => None }).collect();
-    assert_eq!(hits, vec![(0, "dirt".to_string(), 5)], "SetPlayerInventory packets after close; events:\n{}", brief(&ev));
+    let hits: Vec<_> = ev
+        .iter()
+        .filter_map(|e| match &e.pkt {
+            Cb::PlayerInventory { slot, item } => {
+                Some((*slot, item.name().to_string(), item.count))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        hits,
+        vec![(0, "dirt".to_string(), 5)],
+        "SetPlayerInventory packets after close; events:\n{}",
+        brief(&ev)
+    );
     a.assert_healthy();
 }

@@ -233,7 +233,13 @@ async fn swimming_enters_one_block_gap_where_standing_and_crouching_collide() {
     // corrected 2026-12-06). The swimmer's later steps all start from the
     // pool cell; the viewer only needs to keep tracking it.
     step(&s, &a, [bx as f64 + 1.5, by as f64, bz as f64 + 0.5], true).await;
-    step(&s, &viewer, [bx as f64 - 1.5, by as f64, bz as f64 + 0.5], true).await;
+    step(
+        &s,
+        &viewer,
+        [bx as f64 - 1.5, by as f64, bz as f64 + 0.5],
+        true,
+    )
+    .await;
     // 2-deep water pool at [bx+1, by..=by+1, bz], enclosed so water stays put,
     // leading into a 1-block tunnel at [bx+2, by, bz] under stone at [bx+2, by+1, bz].
     for dz in [-1, 1] {
@@ -331,7 +337,9 @@ async fn player_input_bitmask_and_pose_priority_swimming_over_crouching() {
     .await;
 
     // Dry land: all 7 input bits set (FORWARD|BACK|LEFT|RIGHT|JUMP|SHIFT|SPRINT = 0x7f).
-    a.send(out::player_input(0x01 | 0x02 | 0x04 | 0x08 | 0x10 | 0x20 | 0x40));
+    a.send(out::player_input(
+        0x01 | 0x02 | 0x04 | 0x08 | 0x10 | 0x20 | 0x40,
+    ));
     s.settle().await;
     s.tick(2).await;
     assert_eq!(
@@ -362,8 +370,7 @@ async fn player_input_bitmask_and_pose_priority_swimming_over_crouching() {
     }
     for dx in [2, 4] {
         for dy in [0, 1] {
-            s.fixture_block([bx + dx, by + dy, bz], "stone", &[])
-                .await;
+            s.fixture_block([bx + dx, by + dy, bz], "stone", &[]).await;
         }
     }
     s.fixture_block([bx + 3, by, bz], "water", &[("level", "0")])
@@ -927,8 +934,7 @@ async fn underwater_mining_takes_five_times_longer_than_dry_ground() {
     // 2-deep water enclosure at [bx, by..=by+1, bz] with target stone at [bx+2, by+1, bz].
     for dz in [-1, 1] {
         for dy in [0, 1] {
-            s.fixture_block([bx, by + dy, bz + dz], "stone", &[])
-                .await;
+            s.fixture_block([bx, by + dy, bz + dz], "stone", &[]).await;
             s.fixture_block([bx + 1, by + dy, bz + dz], "stone", &[])
                 .await;
         }
@@ -985,7 +991,13 @@ async fn underwater_mining_takes_five_times_longer_than_dry_ground() {
 
     // Replace stone and float (!onGround) underwater: 1/25x speed -> 26 ticks must NOT break.
     s.fixture_block(target, "stone", &[]).await;
-    step(&s, &a, [bx as f64 + 0.5, by as f64 + 0.2, bz as f64 + 0.5], false).await;
+    step(
+        &s,
+        &a,
+        [bx as f64 + 0.5, by as f64 + 0.2, bz as f64 + 0.5],
+        false,
+    )
+    .await;
     s.tick(2).await;
     a.send(out::player_action(out::START_DESTROY_BLOCK, target, 4, 6));
     s.settle().await;
@@ -1031,10 +1043,18 @@ async fn bubble_column_upward_soul_sand_vs_whirlpool_magma_vertical_push() {
     s.fixture_block([down_x, y_floor, bz], "magma_block", &[])
         .await;
     for y_off in 0..=4 {
-        s.fixture_block([up_x, by + y_off, bz], "bubble_column", &[("drag", "false")])
-            .await;
-        s.fixture_block([down_x, by + y_off, bz], "bubble_column", &[("drag", "true")])
-            .await;
+        s.fixture_block(
+            [up_x, by + y_off, bz],
+            "bubble_column",
+            &[("drag", "false")],
+        )
+        .await;
+        s.fixture_block(
+            [down_x, by + y_off, bz],
+            "bubble_column",
+            &[("drag", "true")],
+        )
+        .await;
     }
     s.tick(2).await;
 
@@ -1130,7 +1150,11 @@ async fn cumulative_move_packets_per_tick_and_nan_rotation_disconnect() {
     let mut burst = Vec::new();
     for i in 1..=6 {
         burst.push(out::move_pos(
-            [bx as f64 + 12.5 + (i as f64) * 2.0, by as f64, bz as f64 + 0.5],
+            [
+                bx as f64 + 12.5 + (i as f64) * 2.0,
+                by as f64,
+                bz as f64 + 0.5,
+            ],
             true,
         ));
         burst.push(out::client_tick_end());

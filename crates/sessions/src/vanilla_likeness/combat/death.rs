@@ -51,8 +51,26 @@ async fn lethal_hit_sets_health_zero() {
 async fn combat_kill_packet_message() {
     let f = duel(None, &[]).await;
     let (_, mb) = kill_b(&f).await;
-    let got: Vec<_> = f.b.events_since(mb).iter().filter_map(|e| match &e.pkt { Cb::PlayerCombatKill { id, message } => Some((*id, message.translate_key().map(str::to_owned), message.plain())), _ => None }).collect();
-    assert_eq!(got, vec![(f.b.entity(), Some("death.attack.player".to_string()), "death.attack.player[B,A]".to_string())]);
+    let got: Vec<_> =
+        f.b.events_since(mb)
+            .iter()
+            .filter_map(|e| match &e.pkt {
+                Cb::PlayerCombatKill { id, message } => Some((
+                    *id,
+                    message.translate_key().map(str::to_owned),
+                    message.plain(),
+                )),
+                _ => None,
+            })
+            .collect();
+    assert_eq!(
+        got,
+        vec![(
+            f.b.entity(),
+            Some("death.attack.player".to_string()),
+            "death.attack.player[B,A]".to_string()
+        )]
+    );
 }
 
 /// VANILLA: the death message is broadcast as system chat (overlay false).
@@ -62,7 +80,20 @@ async fn combat_kill_packet_message() {
 async fn death_message_broadcast_to_others() {
     let f = duel(None, &[]).await;
     let (ma, _) = kill_b(&f).await;
-    let got: Vec<_> = f.a.events_since(ma).iter().filter_map(|e| match &e.pkt { Cb::SystemChat { text, overlay } if text.translate_key().is_some_and(|k| k.starts_with("death.")) => Some((text.plain(), *overlay)), _ => None }).collect();
+    let got: Vec<_> =
+        f.a.events_since(ma)
+            .iter()
+            .filter_map(|e| match &e.pkt {
+                Cb::SystemChat { text, overlay }
+                    if text
+                        .translate_key()
+                        .is_some_and(|k| k.starts_with("death.")) =>
+                {
+                    Some((text.plain(), *overlay))
+                }
+                _ => None,
+            })
+            .collect();
     assert_eq!(got, vec![("death.attack.player[B,A]".to_string(), false)]);
 }
 
@@ -73,7 +104,20 @@ async fn death_message_broadcast_to_others() {
 async fn death_message_also_in_victim_chat() {
     let f = duel(None, &[]).await;
     let (_, mb) = kill_b(&f).await;
-    let got: Vec<_> = f.b.events_since(mb).iter().filter_map(|e| match &e.pkt { Cb::SystemChat { text, overlay } if text.translate_key().is_some_and(|k| k.starts_with("death.")) => Some((text.plain(), *overlay)), _ => None }).collect();
+    let got: Vec<_> =
+        f.b.events_since(mb)
+            .iter()
+            .filter_map(|e| match &e.pkt {
+                Cb::SystemChat { text, overlay }
+                    if text
+                        .translate_key()
+                        .is_some_and(|k| k.starts_with("death.")) =>
+                {
+                    Some((text.plain(), *overlay))
+                }
+                _ => None,
+            })
+            .collect();
     assert_eq!(got, vec![("death.attack.player[B,A]".to_string(), false)]);
 }
 
@@ -85,8 +129,24 @@ async fn death_entity_event_three() {
     let f = duel(None, &[]).await;
     let (ma, mb) = kill_b(&f).await;
     let bid = f.b.entity();
-    assert_eq!(entity_events(&f.a.events_since(ma), bid).iter().filter(|e| **e == 3).count(), 1, "at A:\n{}", quiet(&f.a.events_since(ma)));
-    assert_eq!(entity_events(&f.b.events_since(mb), bid).iter().filter(|e| **e == 3).count(), 1, "at B:\n{}", quiet(&f.b.events_since(mb)));
+    assert_eq!(
+        entity_events(&f.a.events_since(ma), bid)
+            .iter()
+            .filter(|e| **e == 3)
+            .count(),
+        1,
+        "at A:\n{}",
+        quiet(&f.a.events_since(ma))
+    );
+    assert_eq!(
+        entity_events(&f.b.events_since(mb), bid)
+            .iter()
+            .filter(|e| **e == 3)
+            .count(),
+        1,
+        "at B:\n{}",
+        quiet(&f.b.events_since(mb))
+    );
 }
 
 /// VANILLA: lethal hit plays entity.player.death (PLAYERS, 1, 1, at B) and
@@ -98,9 +158,20 @@ async fn lethal_hit_plays_death_not_hurt_sound() {
     let f = duel(None, &[]).await;
     let (ma, _) = kill_b(&f).await;
     let s = sounds(&f.a.events_since(ma));
-    let death: Vec<_> = s.iter().filter(|s| s.name == "entity.player.death").map(|s| (s.source, s.pos, s.volume, s.pitch)).collect();
-    assert_eq!(death, vec![(SRC_PLAYERS, sound_pos(B_POS), 1.0, 1.0)], "death sound; all {s:?}");
-    assert!(!s.iter().any(|s| s.name == "entity.player.hurt"), "no hurt sound on a lethal hit: {s:?}");
+    let death: Vec<_> = s
+        .iter()
+        .filter(|s| s.name == "entity.player.death")
+        .map(|s| (s.source, s.pos, s.volume, s.pitch))
+        .collect();
+    assert_eq!(
+        death,
+        vec![(SRC_PLAYERS, sound_pos(B_POS), 1.0, 1.0)],
+        "death sound; all {s:?}"
+    );
+    assert!(
+        !s.iter().any(|s| s.name == "entity.player.hurt"),
+        "no hurt sound on a lethal hit: {s:?}"
+    );
 }
 
 /// VANILLA: the full-damage branch broadcasts the DamageEvent before `die`.
@@ -111,7 +182,10 @@ async fn lethal_hit_still_sends_damage_event() {
     let f = duel(None, &[]).await;
     let (ma, _) = kill_b(&f).await;
     let a = f.a.entity();
-    assert_eq!(damage_events(&f.a.events_since(ma), f.b.entity()), vec![(player_attack_type(&f.a), a, a, None)]);
+    assert_eq!(
+        damage_events(&f.a.events_since(ma), f.b.entity()),
+        vec![(player_attack_type(&f.a), a, a, None)]
+    );
 }
 
 /// VANILLA: KEEP_INVENTORY default false → `Inventory.dropAll` drops each
@@ -124,8 +198,20 @@ async fn death_drops_inventory() {
     kill_b(&f).await;
     f.s.tick(3).await;
     let item = vanilla::entity_type("item");
-    let stacks: Vec<String> = f.a.st().entities.values().filter(|e| e.kind == item).filter_map(|e| match e.meta.get(&8) { Some(MetaValue::Stack(s)) => Some(s.show()), _ => None }).collect();
-    assert!(stacks.contains(&"5xdirt".to_string()), "dropped item entities seen by A: {stacks:?}");
+    let stacks: Vec<String> =
+        f.a.st()
+            .entities
+            .values()
+            .filter(|e| e.kind == item)
+            .filter_map(|e| match e.meta.get(&8) {
+                Some(MetaValue::Stack(s)) => Some(s.show()),
+                _ => None,
+            })
+            .collect();
+    assert!(
+        stacks.contains(&"5xdirt".to_string()),
+        "dropped item entities seen by A: {stacks:?}"
+    );
 }
 
 /// VANILLA: dead player's entity removed 20 ticks after death
@@ -140,10 +226,25 @@ async fn dead_player_removed_after_twenty_ticks() {
     f.s.tick(25).await;
     let bid = f.b.entity();
     let ev = f.a.events_since(ma);
-    let died = ev.iter().find(|e| matches!(e.pkt, Cb::EntityEvent { id, event: 3 } if id == bid)).map(|e| e.tick).expect("death event");
-    let poof = ev.iter().find(|e| matches!(e.pkt, Cb::EntityEvent { id, event: 60 } if id == bid)).map(|e| e.tick);
-    let removed = ev.iter().find(|e| matches!(&e.pkt, Cb::RemoveEntities { ids } if ids.contains(&bid))).map(|e| e.tick);
-    assert_eq!((poof.map(|t| t - died), removed.map(|t| t - died)), (Some(20), Some(20)), "ticks after death:\n{}", quiet(&ev));
+    let died = ev
+        .iter()
+        .find(|e| matches!(e.pkt, Cb::EntityEvent { id, event: 3 } if id == bid))
+        .map(|e| e.tick)
+        .expect("death event");
+    let poof = ev
+        .iter()
+        .find(|e| matches!(e.pkt, Cb::EntityEvent { id, event: 60 } if id == bid))
+        .map(|e| e.tick);
+    let removed = ev
+        .iter()
+        .find(|e| matches!(&e.pkt, Cb::RemoveEntities { ids } if ids.contains(&bid)))
+        .map(|e| e.tick);
+    assert_eq!(
+        (poof.map(|t| t - died), removed.map(|t| t - died)),
+        (Some(20), Some(20)),
+        "ticks after death:\n{}",
+        quiet(&ev)
+    );
 }
 
 /// VANILLA: a dead player's connection is not loaded → `handleAttack` returns.
@@ -172,7 +273,11 @@ async fn attacking_dead_player_plays_nodamage() {
     let m = f.a.mark();
     f.a_hits(f.b.entity()).await;
     let ev = f.a.events_since(m);
-    assert!(has_sound(&ev, "entity.player.attack.nodamage"), "sounds {:?}", sound_names(&ev));
+    assert!(
+        has_sound(&ev, "entity.player.attack.nodamage"),
+        "sounds {:?}",
+        sound_names(&ev)
+    );
     assert!(damage_events(&ev, f.b.entity()).is_empty());
 }
 
@@ -189,7 +294,11 @@ fn respawn_fields(raw: &[u8]) -> (String, i32, Option<(String, [i32; 3])>, i8) {
     r.varint().unwrap();
     r.bool().unwrap();
     r.bool().unwrap();
-    let loc = if r.bool().unwrap() { Some((r.identifier().unwrap(), r.block_pos().unwrap())) } else { None };
+    let loc = if r.bool().unwrap() {
+        Some((r.identifier().unwrap(), r.block_pos().unwrap()))
+    } else {
+        None
+    };
     r.varint().unwrap();
     r.varint().unwrap();
     (dim, gm, loc, r.i8().unwrap())
@@ -212,8 +321,21 @@ async fn respawn_packet_fields() {
     let f = duel(None, &[]).await;
     kill_b(&f).await;
     let m = respawn_b(&f).await;
-    let got: Vec<_> = f.b.events_since(m).iter().filter(|e| e.id == vanilla::play_cb::RESPAWN).map(|e| respawn_fields(&e.raw)).collect();
-    assert_eq!(got, vec![("minecraft:overworld".to_string(), 0, Some(("minecraft:overworld".to_string(), [2, 64, 0])), 0)]);
+    let got: Vec<_> =
+        f.b.events_since(m)
+            .iter()
+            .filter(|e| e.id == vanilla::play_cb::RESPAWN)
+            .map(|e| respawn_fields(&e.raw))
+            .collect();
+    assert_eq!(
+        got,
+        vec![(
+            "minecraft:overworld".to_string(),
+            0,
+            Some(("minecraft:overworld".to_string(), [2, 64, 0])),
+            0
+        )]
+    );
 }
 
 /// VANILLA: the respawned player is a fresh entity: health 20, food 20,
@@ -238,7 +360,14 @@ async fn respawn_inventory_empty() {
     let f = duel(None, &[(HOTBAR0, "dirt", 5), (CHEST, "iron_chestplate", 1)]).await;
     kill_b(&f).await;
     respawn_b(&f).await;
-    let full: Vec<String> = f.b.st().inventory.iter().enumerate().filter(|(_, s)| !s.is_empty()).map(|(i, s)| format!("{i}:{}", s.show())).collect();
+    let full: Vec<String> =
+        f.b.st()
+            .inventory
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| !s.is_empty())
+            .map(|(i, s)| format!("{i}:{}", s.show()))
+            .collect();
     assert!(full.is_empty(), "inventory after respawn: {full:?}");
 }
 
@@ -251,7 +380,11 @@ async fn respawn_ignored_while_alive() {
     let m = f.b.mark();
     f.b.send(out::client_command(0));
     f.s.tick(3).await;
-    let n = f.b.events_since(m).iter().filter(|e| e.id == vanilla::play_cb::RESPAWN).count();
+    let n =
+        f.b.events_since(m)
+            .iter()
+            .filter(|e| e.id == vanilla::play_cb::RESPAWN)
+            .count();
     assert_eq!(n, 0);
 }
 

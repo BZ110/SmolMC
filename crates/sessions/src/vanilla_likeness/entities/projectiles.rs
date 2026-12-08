@@ -237,7 +237,12 @@ async fn ender_pearl_impact_teleports_thrower_and_deals_five_ender_pearl_damage(
 
     let ev = a.events_since(mark);
     let hp = a.st().health.map(|h| h.0);
-    assert_eq!(hp, Some(15.0), "ender pearl impact must deal 5.0 damage:\n{}", fmt_events(&ev));
+    assert_eq!(
+        hp,
+        Some(15.0),
+        "ender pearl impact must deal 5.0 damage:\n{}",
+        fmt_events(&ev)
+    );
     // CORRECTION 2026-12-06 (authorized change to an approved contract, Awaiting validation):
     // require `minecraft:ender_pearl` in the synced `minecraft:damage_type` registry instead
     // of falling back to accepting any damage type via `is_none_or`.
@@ -249,7 +254,11 @@ async fn ender_pearl_impact_teleports_thrower_and_deals_five_ender_pearl_damage(
         e.pkt,
         Cb::DamageEvent { id, source_type, .. } if id == a.entity() && source_type == pearl_dmg_idx
     ));
-    assert!(has_dmg, "expected DamageEvent(ender_pearl) on thrower:\n{}", fmt_events(&ev));
+    assert!(
+        has_dmg,
+        "expected DamageEvent(ender_pearl) on thrower:\n{}",
+        fmt_events(&ev)
+    );
     let has_sfx = ev.iter().any(|e| match &e.pkt {
         Cb::Sound { sound, inline, .. } => {
             inline.as_deref() == Some("minecraft:entity.player.teleport")
@@ -257,7 +266,11 @@ async fn ender_pearl_impact_teleports_thrower_and_deals_five_ender_pearl_damage(
         }
         _ => false,
     });
-    assert!(has_sfx, "expected entity.player.teleport sound:\n{}", fmt_events(&ev));
+    assert!(
+        has_sfx,
+        "expected entity.player.teleport sound:\n{}",
+        fmt_events(&ev)
+    );
     a.assert_healthy();
 }
 
@@ -274,14 +287,18 @@ async fn full_draw_arrow_hits_mob_and_deals_vanilla_damage_range() {
     use crate::vanilla_likeness::harness::packets::MetaValue;
     let s = Server::start(Spec::survival()).await;
     let a = s.join("Bowman").await;
-    s.fixture_inventory(&a, &[(36, "bow", 1), (9, "arrow", 1)]).await;
+    s.fixture_inventory(&a, &[(36, "bow", 1), (9, "arrow", 1)])
+        .await;
     a.move_to([0.5, 64.0, 0.5], true);
     s.tick(1).await;
 
     let cid = s.fixture_mob("cow", [0.5, 64.0, 4.5]).await;
     let mark = a.mark();
     // Aim straight south (yaw=0, pitch=0) at cow 4 blocks away, draw 20 ticks, release.
-    a.send_all(vec![out::move_pos_rot([0.5, 64.0, 0.5], 0.0, 0.0, true), out::client_tick_end()]);
+    a.send_all(vec![
+        out::move_pos_rot([0.5, 64.0, 0.5], 0.0, 0.0, true),
+        out::client_tick_end(),
+    ]);
     s.tick(1).await;
     a.send(out::use_item(0, 1, 0.0, 0.0));
     s.settle().await;
@@ -291,14 +308,24 @@ async fn full_draw_arrow_hits_mob_and_deals_vanilla_damage_range() {
     s.tick(15).await;
 
     let ev = a.events_since(mark);
-    let damaged = ev.iter().any(|e| matches!(e.pkt, Cb::DamageEvent { id, .. } if id == cid))
-        || ev.iter().any(|e| matches!(e.pkt, Cb::EntityEvent { id, event: 3 } if id == cid));
-    assert!(damaged, "arrow failed to hit cow #{cid}:\n{}", fmt_events(&ev));
+    let damaged = ev
+        .iter()
+        .any(|e| matches!(e.pkt, Cb::DamageEvent { id, .. } if id == cid))
+        || ev
+            .iter()
+            .any(|e| matches!(e.pkt, Cb::EntityEvent { id, event: 3 } if id == cid));
+    assert!(
+        damaged,
+        "arrow failed to hit cow #{cid}:\n{}",
+        fmt_events(&ev)
+    );
     let hp_meta = ev.iter().rev().find_map(|e| match &e.pkt {
-        Cb::EntityData { id, values } if *id == cid => values.iter().find_map(|(k, v)| match (k, v) {
-            (9, MetaValue::Float(h)) => Some(*h),
-            _ => None,
-        }),
+        Cb::EntityData { id, values } if *id == cid => {
+            values.iter().find_map(|(k, v)| match (k, v) {
+                (9, MetaValue::Float(h)) => Some(*h),
+                _ => None,
+            })
+        }
         _ => None,
     });
     if let Some(hp) = hp_meta {
@@ -319,7 +346,8 @@ async fn full_draw_arrow_hits_mob_and_deals_vanilla_damage_range() {
 async fn arrow_trajectory_follows_vanilla_gravity_and_drag() {
     let s = Server::start(Spec::survival()).await;
     let a = s.join("Ballistics").await;
-    s.fixture_inventory(&a, &[(36, "bow", 1), (9, "arrow", 1)]).await;
+    s.fixture_inventory(&a, &[(36, "bow", 1), (9, "arrow", 1)])
+        .await;
     a.move_to([0.5, 64.0, 0.5], true);
     s.tick(1).await;
 
@@ -377,8 +405,16 @@ async fn snowball_hit_on_player_triggers_knockback_and_zero_damage() {
     let hit = ev_b
         .iter()
         .any(|e| matches!(e.pkt, Cb::HurtAnimation { id, .. } | Cb::DamageEvent { id, .. } if id == b.entity()));
-    assert!(hit, "snowball failed to trigger hit/hurt on player B:\n{}", fmt_events(&ev_b));
-    assert_eq!(b.st().health.map(|h| h.0), Some(20.0), "snowball must deal 0 HP damage to player");
+    assert!(
+        hit,
+        "snowball failed to trigger hit/hurt on player B:\n{}",
+        fmt_events(&ev_b)
+    );
+    assert_eq!(
+        b.st().health.map(|h| h.0),
+        Some(20.0),
+        "snowball must deal 0 HP damage to player"
+    );
     a.assert_healthy();
     b.assert_healthy();
 }
@@ -400,12 +436,23 @@ async fn fishing_rod_casts_and_retracts_bobber_with_owner_data() {
     s.tick(2).await;
     let ev1 = a.events_since(mark);
     let spawned = launches(&ev1, "fishing_bobber");
-    assert_eq!(spawned.len(), 1, "expected 1 fishing_bobber on cast:\n{}", fmt_events(&ev1));
-    assert_eq!(spawned[0].1, a.entity(), "bobber AddEntity.data must equal owner entity ID");
+    assert_eq!(
+        spawned.len(),
+        1,
+        "expected 1 fishing_bobber on cast:\n{}",
+        fmt_events(&ev1)
+    );
+    assert_eq!(
+        spawned[0].1,
+        a.entity(),
+        "bobber AddEntity.data must equal owner entity ID"
+    );
     let bobber_id = ev1
         .iter()
         .find_map(|e| match e.pkt {
-            Cb::AddEntity { id, kind, .. } if kind == vanilla::entity_type("fishing_bobber") => Some(id),
+            Cb::AddEntity { id, kind, .. } if kind == vanilla::entity_type("fishing_bobber") => {
+                Some(id)
+            }
             _ => None,
         })
         .unwrap();
@@ -436,7 +483,14 @@ async fn fire_charge_on_solid_block_places_fire_and_consumes_item() {
     s.tick(1).await;
 
     let mark = a.mark();
-    a.send(out::use_item_on(0, [2, 63, 0], 1, [0.5, 1.0, 0.5], false, 1));
+    a.send(out::use_item_on(
+        0,
+        [2, 63, 0],
+        1,
+        [0.5, 1.0, 0.5],
+        false,
+        1,
+    ));
     s.settle().await;
     s.tick(2).await;
     let ev = a.events_since(mark);
@@ -448,13 +502,22 @@ async fn fire_charge_on_solid_block_places_fire_and_consumes_item() {
     );
     assert_eq!(count(&a, 36), 1, "one fire_charge consumed");
     let has_sfx = ev.iter().any(|e| match &e.pkt {
-        Cb::Sound { sound, inline, source, .. } => {
+        Cb::Sound {
+            sound,
+            inline,
+            source,
+            ..
+        } => {
             *source == 4
                 && (inline.as_deref() == Some("minecraft:item.firecharge.use")
                     || *sound == vanilla::sound("item.firecharge.use"))
         }
         _ => false,
     });
-    assert!(has_sfx, "expected item.firecharge.use (SoundSource.BLOCKS=4):\n{}", fmt_events(&ev));
+    assert!(
+        has_sfx,
+        "expected item.firecharge.use (SoundSource.BLOCKS=4):\n{}",
+        fmt_events(&ev)
+    );
     a.assert_healthy();
 }

@@ -19,10 +19,19 @@ async fn block_placement_plays_vanilla_block_place_sound_at_block_center() {
     server.fixture_inventory(&placer, &[(36, "stone", 1)]).await;
     let target = [2, 64, 0];
     let mark = watcher.mark();
-    placer.send(out::use_item_on(0, [2, 63, 0], 1, [0.5, 1.0, 0.5], false, 1));
+    placer.send(out::use_item_on(
+        0,
+        [2, 63, 0],
+        1,
+        [0.5, 1.0, 0.5],
+        false,
+        1,
+    ));
     server
         .until(&watcher, 8, "placed stone observed", |state| {
-            state.block(target).is_some_and(|b| b == vanilla::default_state("stone"))
+            state
+                .block(target)
+                .is_some_and(|b| b == vanilla::default_state("stone"))
         })
         .await;
     server.settle().await;
@@ -31,20 +40,43 @@ async fn block_placement_plays_vanilla_block_place_sound_at_block_center() {
     let matching: Vec<_> = events
         .iter()
         .filter_map(|e| match &e.pkt {
-            Cb::Sound { sound, inline, source, pos, volume, pitch, .. }
-                if *sound == place_sound || inline.as_deref() == Some("minecraft:block.stone.place") =>
+            Cb::Sound {
+                sound,
+                inline,
+                source,
+                pos,
+                volume,
+                pitch,
+                ..
+            } if *sound == place_sound
+                || inline.as_deref() == Some("minecraft:block.stone.place") =>
             {
                 Some((*source, *pos, *volume, *pitch))
             }
             _ => None,
         })
         .collect();
-    assert_eq!(matching.len(), 1, "expected one block.stone.place sound:\n{}", fmt_events(&events));
+    assert_eq!(
+        matching.len(),
+        1,
+        "expected one block.stone.place sound:\n{}",
+        fmt_events(&events)
+    );
     let (source, pos, volume, pitch) = matching[0];
     assert_eq!(source, 4, "SoundSource.BLOCKS ordinal must be 4");
-    assert_eq!(pos, [2 * 8 + 4, 64 * 8 + 4, 4], "sound position must be (pos + 0.5) * 8");
-    assert!((volume - 1.0).abs() < 1e-3, "expected volume 1.0, got {volume}");
-    assert!((pitch - 0.8).abs() < 1e-3, "expected pitch 0.8, got {pitch}");
+    assert_eq!(
+        pos,
+        [2 * 8 + 4, 64 * 8 + 4, 4],
+        "sound position must be (pos + 0.5) * 8"
+    );
+    assert!(
+        (volume - 1.0).abs() < 1e-3,
+        "expected volume 1.0, got {volume}"
+    );
+    assert!(
+        (pitch - 0.8).abs() < 1e-3,
+        "expected pitch 0.8, got {pitch}"
+    );
     placer.assert_healthy();
     watcher.assert_healthy();
 }
@@ -62,7 +94,14 @@ async fn chest_open_and_close_play_chest_sounds_and_block_event() {
     let player = server.join("Opener").await;
     let chest_pos = [2, 64, 0];
     server.fixture_inventory(&player, &[(36, "chest", 1)]).await;
-    player.send(out::use_item_on(0, [2, 63, 0], 1, [0.5, 1.0, 0.5], false, 0));
+    player.send(out::use_item_on(
+        0,
+        [2, 63, 0],
+        1,
+        [0.5, 1.0, 0.5],
+        false,
+        0,
+    ));
     server
         .until(&player, 8, "placed chest block", |state| {
             state
@@ -74,7 +113,9 @@ async fn chest_open_and_close_play_chest_sounds_and_block_event() {
     let open_mark = player.mark();
     player.send(out::use_item_on(0, chest_pos, 4, [0.0, 0.5, 0.5], false, 1));
     server
-        .until(&player, 8, "chest screen opened", |state| state.window.is_some())
+        .until(&player, 8, "chest screen opened", |state| {
+            state.window.is_some()
+        })
         .await;
     let window = player.st().window.unwrap().0;
     server.tick(2).await;
@@ -143,7 +184,9 @@ async fn punch_broadcasts_valid_26_3_swing_animation_wire_payload_to_observer() 
     let watcher = server.join("Watcher").await;
     let actor_id = actor.entity();
     server
-        .until(&watcher, 10, "actor paired", |state| state.entities.contains_key(&actor_id))
+        .until(&watcher, 10, "actor paired", |state| {
+            state.entities.contains_key(&actor_id)
+        })
         .await;
 
     let marks = (actor.mark(), watcher.mark());
@@ -156,19 +199,31 @@ async fn punch_broadcasts_valid_26_3_swing_animation_wire_payload_to_observer() 
         .iter()
         .filter(|e| e.id == cb::SWING_ANIMATION)
         .count();
-    assert_eq!(actor_swings, 0, "swing with sendToSwingingEntity=false must not echo to actor");
+    assert_eq!(
+        actor_swings, 0,
+        "swing with sendToSwingingEntity=false must not echo to actor"
+    );
 
     let watcher_events = watcher.events_since(marks.1);
     let swings: Vec<_> = watcher_events
         .iter()
         .filter(|e| e.id == cb::SWING_ANIMATION)
         .collect();
-    assert_eq!(swings.len(), 1, "expected one SwingAnimation packet to watcher:\n{}", fmt_events(&watcher_events));
+    assert_eq!(
+        swings.len(),
+        1,
+        "expected one SwingAnimation packet to watcher:\n{}",
+        fmt_events(&watcher_events)
+    );
     let mut r = Rd::new(&swings[0].raw);
     assert_eq!(r.varint().unwrap(), actor_id);
     assert_eq!(r.varint().unwrap(), 0, "InteractionHand.MAIN_HAND = 0");
     assert_eq!(r.varint().unwrap(), 1, "SwingAnimationType.WHACK = 1");
-    assert_eq!(r.varint().unwrap(), 6, "default SwingAnimation duration = 6");
+    assert_eq!(
+        r.varint().unwrap(),
+        6,
+        "default SwingAnimation duration = 6"
+    );
     r.finish().unwrap();
     actor.assert_healthy();
     watcher.assert_healthy();
@@ -222,42 +277,80 @@ async fn service_ui_packets_decode_cleanly_as_vanilla_26_3() {
     server.tick(2).await;
 
     let events = viewer.events_since(mark);
-    assert!(events.iter().any(|e| matches!(
-        e.pkt,
-        Cb::SetTitlesAnimation { fade_in: 5, stay: 20, fade_out: 5 }
-    )), "missing SetTitlesAnimation:\n{}", fmt_events(&events));
-    assert!(events.iter().any(|e| matches!(
-        &e.pkt,
-        Cb::SetTitleText { text } if text.plain() == "Hello"
-    )), "missing SetTitleText:\n{}", fmt_events(&events));
-    assert!(events.iter().any(|e| matches!(
-        &e.pkt,
-        Cb::SetSubtitleText { text } if text.plain() == "Sub"
-    )), "missing SetSubtitleText:\n{}", fmt_events(&events));
-    assert!(events.iter().any(|e| matches!(
-        &e.pkt,
-        Cb::SetActionBarText { text } if text.plain() == "Bar"
-    )), "missing SetActionBarText:\n{}", fmt_events(&events));
-    assert!(events.iter().any(|e| matches!(
-        &e.pkt,
-        Cb::SetObjective { method: 0, display: Some(d), .. } if d.plain() == "Board"
-    )), "missing SetObjective add:\n{}", fmt_events(&events));
-    assert!(events.iter().any(|e| matches!(
-        &e.pkt,
-        Cb::SetDisplayObjective { slot: 1, .. }
-    )), "missing SetDisplayObjective sidebar(1):\n{}", fmt_events(&events));
-    assert!(events.iter().any(|e| matches!(
-        &e.pkt,
-        Cb::SetScore { owner, score: 42, .. } if owner == "Alpha"
-    )), "missing SetScore Alpha=42:\n{}", fmt_events(&events));
-    assert!(events.iter().any(|e| matches!(
-        &e.pkt,
-        Cb::BossEvent { op: 0, name: Some(n), progress: Some(p), .. }
-            if n.plain() == "Dragon" && (*p - 0.75).abs() < 1e-4
-    )), "missing BossEvent add:\n{}", fmt_events(&events));
-    assert!(events.iter().any(|e| matches!(
-        &e.pkt,
-        Cb::BossEvent { op: 1, .. }
-    )), "missing BossEvent remove:\n{}", fmt_events(&events));
+    assert!(
+        events.iter().any(|e| matches!(
+            e.pkt,
+            Cb::SetTitlesAnimation {
+                fade_in: 5,
+                stay: 20,
+                fade_out: 5
+            }
+        )),
+        "missing SetTitlesAnimation:\n{}",
+        fmt_events(&events)
+    );
+    assert!(
+        events.iter().any(|e| matches!(
+            &e.pkt,
+            Cb::SetTitleText { text } if text.plain() == "Hello"
+        )),
+        "missing SetTitleText:\n{}",
+        fmt_events(&events)
+    );
+    assert!(
+        events.iter().any(|e| matches!(
+            &e.pkt,
+            Cb::SetSubtitleText { text } if text.plain() == "Sub"
+        )),
+        "missing SetSubtitleText:\n{}",
+        fmt_events(&events)
+    );
+    assert!(
+        events.iter().any(|e| matches!(
+            &e.pkt,
+            Cb::SetActionBarText { text } if text.plain() == "Bar"
+        )),
+        "missing SetActionBarText:\n{}",
+        fmt_events(&events)
+    );
+    assert!(
+        events.iter().any(|e| matches!(
+            &e.pkt,
+            Cb::SetObjective { method: 0, display: Some(d), .. } if d.plain() == "Board"
+        )),
+        "missing SetObjective add:\n{}",
+        fmt_events(&events)
+    );
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(&e.pkt, Cb::SetDisplayObjective { slot: 1, .. })),
+        "missing SetDisplayObjective sidebar(1):\n{}",
+        fmt_events(&events)
+    );
+    assert!(
+        events.iter().any(|e| matches!(
+            &e.pkt,
+            Cb::SetScore { owner, score: 42, .. } if owner == "Alpha"
+        )),
+        "missing SetScore Alpha=42:\n{}",
+        fmt_events(&events)
+    );
+    assert!(
+        events.iter().any(|e| matches!(
+            &e.pkt,
+            Cb::BossEvent { op: 0, name: Some(n), progress: Some(p), .. }
+                if n.plain() == "Dragon" && (*p - 0.75).abs() < 1e-4
+        )),
+        "missing BossEvent add:\n{}",
+        fmt_events(&events)
+    );
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(&e.pkt, Cb::BossEvent { op: 1, .. })),
+        "missing BossEvent remove:\n{}",
+        fmt_events(&events)
+    );
     viewer.assert_healthy();
 }

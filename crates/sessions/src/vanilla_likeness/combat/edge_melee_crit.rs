@@ -35,18 +35,35 @@ const UP: [f64; 3] = [0.5, 65.0, 0.5];
 const DOWN: [f64; 3] = [0.5, 64.5, 0.5];
 
 async fn duo(b: &Backend) -> Arena {
-    arena(b, p(A_POS, YAW_POS_X, &[(HOTBAR0, "diamond_sword", 1)]), p(B_POS, YAW_NEG_X, &[]), None).await
+    arena(
+        b,
+        p(A_POS, YAW_POS_X, &[(HOTBAR0, "diamond_sword", 1)]),
+        p(B_POS, YAW_NEG_X, &[]),
+        None,
+    )
+    .await
 }
 fn falling_attack(target: i32) -> Vec<Vec<u8>> {
-    vec![out::move_pos_rot(DOWN, YAW_POS_X, 0.0, false), out::attack(target), out::client_tick_end()]
+    vec![
+        out::move_pos_rot(DOWN, YAW_POS_X, 0.0, false),
+        out::attack(target),
+        out::client_tick_end(),
+    ]
 }
 fn expect(f: &Arena, ev: &[Event], crit: bool, what: &str) {
     assert_health(&f.d, 20.0 - melee_damage(SWORD, 1.0, crit), what);
     let snd = attack_sounds(ev);
     if crit {
-        assert_eq!(snd, vec!["entity.player.attack.crit".to_string()], "{what}: crit sound only");
+        assert_eq!(
+            snd,
+            vec!["entity.player.attack.crit".to_string()],
+            "{what}: crit sound only"
+        );
     } else {
-        assert!(!snd.iter().any(|s| s.ends_with(".crit")), "{what}: no crit sound, got {snd:?}");
+        assert!(
+            !snd.iter().any(|s| s.ends_with(".crit")),
+            "{what}: no crit sound, got {snd:?}"
+        );
     }
     f.a.assert_healthy();
 }
@@ -62,9 +79,26 @@ fn expect(f: &Arena, ev: &[Event], crit: bool, what: &str) {
 async fn airborne_without_fall(b: &Backend) {
     let f = duo(b).await;
     let m = f.a.mark();
-    exact(b, vec![S::Send(&f.a, vec![out::move_pos_rot(A_POS, YAW_POS_X, 0.0, false), out::attack(f.d.entity()), out::client_tick_end()]), S::Ticks(2)]).await;
+    exact(
+        b,
+        vec![
+            S::Send(
+                &f.a,
+                vec![
+                    out::move_pos_rot(A_POS, YAW_POS_X, 0.0, false),
+                    out::attack(f.d.entity()),
+                    out::client_tick_end(),
+                ],
+            ),
+            S::Ticks(2),
+        ],
+    )
+    .await;
     assert_health(&f.d, 13.0, "airborne, zero fall distance");
-    assert_eq!(attack_sounds(&f.a.events_since(m)), vec!["entity.player.attack.strong".to_string()]);
+    assert_eq!(
+        attack_sounds(&f.a.events_since(m)),
+        vec!["entity.player.attack.strong".to_string()]
+    );
     f.a.assert_healthy();
 }
 
@@ -81,9 +115,21 @@ async fn stop_sprint_restores_crit(b: &Backend) {
     exact(
         b,
         vec![
-            S::Send(&f.a, vec![out::player_command(ae, out::START_SPRINTING, 0), out::client_tick_end()]),
+            S::Send(
+                &f.a,
+                vec![
+                    out::player_command(ae, out::START_SPRINTING, 0),
+                    out::client_tick_end(),
+                ],
+            ),
             S::Ticks(1),
-            S::Send(&f.a, vec![out::player_command(ae, out::STOP_SPRINTING, 0), out::client_tick_end()]),
+            S::Send(
+                &f.a,
+                vec![
+                    out::player_command(ae, out::STOP_SPRINTING, 0),
+                    out::client_tick_end(),
+                ],
+            ),
             S::Ticks(1),
             S::Send(&f.a, mv(&f.a, UP, YAW_POS_X, false)),
             S::Ticks(1),
@@ -92,7 +138,12 @@ async fn stop_sprint_restores_crit(b: &Backend) {
         ],
     )
     .await;
-    expect(&f, &f.a.events_since(m), true, "falling hit after STOP_SPRINTING");
+    expect(
+        &f,
+        &f.a.events_since(m),
+        true,
+        "falling hit after STOP_SPRINTING",
+    );
 }
 
 #[derive(Clone, Copy)]
@@ -135,7 +186,12 @@ async fn fall_reset_effect(b: &Backend, effect: Effect, same_gap: bool) {
     steps.push(S::Ticks(2));
     exact(b, steps).await;
     let crit = same_gap || matches!(effect, Effect::None);
-    expect(&f, &f.a.events_since(m), crit, "falling hit with a fall-resetting effect");
+    expect(
+        &f,
+        &f.a.events_since(m),
+        crit,
+        "falling hit with a fall-resetting effect",
+    );
 }
 
 /// VANILLA: `onClimbable()` for every block in `#minecraft:climbable` at the
@@ -148,8 +204,22 @@ async fn climbable(b: &Backend, block: &str, props: &[(&str, &str)]) {
     b.set_block([0, 65, 0], block, props).await;
     b.tick_bulk(1).await;
     let m = f.a.mark();
-    exact(b, vec![S::Send(&f.a, mv(&f.a, UP, YAW_POS_X, false)), S::Ticks(1), S::Send(&f.a, falling_attack(f.d.entity())), S::Ticks(2)]).await;
-    expect(&f, &f.a.events_since(m), false, &format!("falling hit inside {block}"));
+    exact(
+        b,
+        vec![
+            S::Send(&f.a, mv(&f.a, UP, YAW_POS_X, false)),
+            S::Ticks(1),
+            S::Send(&f.a, falling_attack(f.d.entity())),
+            S::Ticks(2),
+        ],
+    )
+    .await;
+    expect(
+        &f,
+        &f.a.events_since(m),
+        false,
+        &format!("falling hit inside {block}"),
+    );
 }
 
 /// VANILLA: positive control for the climbable rows: the same falling hit in
@@ -160,11 +230,26 @@ async fn climbable(b: &Backend, block: &str, props: &[(&str, &str)]) {
 async fn open_air_control(b: &Backend) {
     let f = duo(b).await;
     let m = f.a.mark();
-    exact(b, vec![S::Send(&f.a, mv(&f.a, UP, YAW_POS_X, false)), S::Ticks(1), S::Send(&f.a, falling_attack(f.d.entity())), S::Ticks(2)]).await;
+    exact(
+        b,
+        vec![
+            S::Send(&f.a, mv(&f.a, UP, YAW_POS_X, false)),
+            S::Ticks(1),
+            S::Send(&f.a, falling_attack(f.d.entity())),
+            S::Ticks(2),
+        ],
+    )
+    .await;
     expect(&f, &f.a.events_since(m), true, "falling hit in open air");
 }
 
-const VINE: &[(&str, &str)] = &[("east", "false"), ("north", "false"), ("south", "false"), ("up", "false"), ("west", "true")];
+const VINE: &[(&str, &str)] = &[
+    ("east", "false"),
+    ("north", "false"),
+    ("south", "false"),
+    ("up", "false"),
+    ("west", "true"),
+];
 
 dual_cases! {
     airborne_without_fall_no_crit_no_sweep: airborne_without_fall();

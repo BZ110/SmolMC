@@ -28,7 +28,12 @@ async fn refresh(s: &Server, a: &Client) {
 fn equipment_for(ev: &[Event], entity: i32) -> Vec<Vec<(u8, String, i32)>> {
     ev.iter()
         .filter_map(|e| match &e.pkt {
-            Cb::Equipment { id, slots } if *id == entity => Some(slots.iter().map(|(k, s)| (*k, s.name().to_string(), s.count)).collect()),
+            Cb::Equipment { id, slots } if *id == entity => Some(
+                slots
+                    .iter()
+                    .map(|(k, s)| (*k, s.name().to_string(), s.count))
+                    .collect(),
+            ),
             _ => None,
         })
         .collect()
@@ -39,10 +44,14 @@ fn spawned_items(ev: &[Event]) -> Vec<(String, i32)> {
         .map(|sp| {
             ev.iter()
                 .find_map(|e| match &e.pkt {
-                    Cb::EntityData { id, values } if *id == sp.1 => values.iter().find_map(|(k, v)| match v {
-                        MetaValue::Stack(s) if *k == ITEM_DATA_INDEX => Some((s.name().to_string(), s.count)),
-                        _ => None,
-                    }),
+                    Cb::EntityData { id, values } if *id == sp.1 => {
+                        values.iter().find_map(|(k, v)| match v {
+                            MetaValue::Stack(s) if *k == ITEM_DATA_INDEX => {
+                                Some((s.name().to_string(), s.count))
+                            }
+                            _ => None,
+                        })
+                    }
                     _ => None,
                 })
                 .unwrap_or(("<no DATA_ITEM>".into(), 0))
@@ -63,8 +72,16 @@ async fn drop_item_drops_one_from_selected_slot() {
     a.send(action(act::DROP_ITEM));
     s.tick(3).await;
     refresh(&s, &a).await;
-    assert_inv(&a, &[(36, "stone", 9), (37, "dirt", 5)], None, "after DROP_ITEM");
-    assert_eq!(spawned_items(&a.events_since(m)), vec![("stone".to_string(), 1)]);
+    assert_inv(
+        &a,
+        &[(36, "stone", 9), (37, "dirt", 5)],
+        None,
+        "after DROP_ITEM",
+    );
+    assert_eq!(
+        spawned_items(&a.events_since(m)),
+        vec![("stone".to_string(), 1)]
+    );
     a.assert_healthy();
 }
 /// VANILLA: DROP_ALL_ITEMS drops the whole selected stack as one entity.
@@ -78,7 +95,10 @@ async fn drop_all_items_drops_whole_selected_stack() {
     s.tick(3).await;
     refresh(&s, &a).await;
     assert_inv(&a, &[], None, "after DROP_ALL_ITEMS");
-    assert_eq!(spawned_items(&a.events_since(m)), vec![("stone".to_string(), 10)]);
+    assert_eq!(
+        spawned_items(&a.events_since(m)),
+        vec![("stone".to_string(), 10)]
+    );
     a.assert_healthy();
 }
 /// VANILLA: DROP_ITEM of a 1-item stack (sword) empties the slot.
@@ -92,7 +112,10 @@ async fn drop_item_of_sword_empties_slot() {
     s.tick(3).await;
     refresh(&s, &a).await;
     assert_inv(&a, &[], None, "after dropping the sword");
-    assert_eq!(spawned_items(&a.events_since(m)), vec![("diamond_sword".to_string(), 1)]);
+    assert_eq!(
+        spawned_items(&a.events_since(m)),
+        vec![("diamond_sword".to_string(), 1)]
+    );
     a.assert_healthy();
 }
 /// VANILLA: dropping from an empty selected slot: `removeFromSelected`
@@ -107,8 +130,16 @@ async fn drop_item_from_empty_selected_slot_spawns_nothing() {
     a.send(action(act::DROP_ALL_ITEMS));
     s.tick(3).await;
     refresh(&s, &a).await;
-    assert_inv(&a, &[(37, "stone", 10)], None, "after dropping from an empty slot");
-    assert!(item_spawns(&a.events_since(m)).is_empty(), "no item entity expected");
+    assert_inv(
+        &a,
+        &[(37, "stone", 10)],
+        None,
+        "after dropping from an empty slot",
+    );
+    assert!(
+        item_spawns(&a.events_since(m)).is_empty(),
+        "no item entity expected"
+    );
     a.assert_healthy();
 }
 /// VANILLA: ten DROP_ITEM actions drop ten single items; the slot empties.
@@ -125,7 +156,10 @@ async fn drop_item_ten_times_empties_ten_stack() {
     s.tick(2).await;
     refresh(&s, &a).await;
     assert_inv(&a, &[], None, "after ten drops");
-    assert_eq!(spawned_items(&a.events_since(m)), vec![("stone".to_string(), 1); 10]);
+    assert_eq!(
+        spawned_items(&a.events_since(m)),
+        vec![("stone".to_string(), 1); 10]
+    );
     a.assert_healthy();
 }
 
@@ -144,8 +178,16 @@ async fn select_slot_3_then_drop_uses_slot_39() {
     a.send(action(act::DROP_ITEM));
     s.tick(3).await;
     refresh(&s, &a).await;
-    assert_inv(&a, &[(36, "stone", 10), (39, "dirt", 4)], None, "drop after selecting 3");
-    assert_eq!(spawned_items(&a.events_since(m)), vec![("dirt".to_string(), 1)]);
+    assert_inv(
+        &a,
+        &[(36, "stone", 10), (39, "dirt", 4)],
+        None,
+        "drop after selecting 3",
+    );
+    assert_eq!(
+        spawned_items(&a.events_since(m)),
+        vec![("dirt".to_string(), 1)]
+    );
     a.assert_healthy();
 }
 /// VANILLA: slot 8 is the last valid selection (menu 44).
@@ -159,7 +201,12 @@ async fn select_slot_8_then_drop_uses_slot_44() {
     a.send(action(act::DROP_ITEM));
     s.tick(3).await;
     refresh(&s, &a).await;
-    assert_inv(&a, &[(36, "stone", 10), (44, "dirt", 4)], None, "drop after selecting 8");
+    assert_inv(
+        &a,
+        &[(36, "stone", 10), (44, "dirt", 4)],
+        None,
+        "drop after selecting 8",
+    );
     a.assert_healthy();
 }
 /// VANILLA: SetCarriedItem(9) is out of range → ignored; selection stays 2.
@@ -175,7 +222,12 @@ async fn select_slot_9_is_ignored() {
     a.send(action(act::DROP_ITEM));
     s.tick(3).await;
     refresh(&s, &a).await;
-    assert_inv(&a, &[(38, "dirt", 4), (9, "stone", 10), (36, "stone", 3)], None, "drop after invalid selection 9");
+    assert_inv(
+        &a,
+        &[(38, "dirt", 4), (9, "stone", 10), (36, "stone", 3)],
+        None,
+        "drop after invalid selection 9",
+    );
     a.assert_healthy();
 }
 /// VANILLA: SetCarriedItem(-1) → ignored.
@@ -191,7 +243,12 @@ async fn select_negative_slot_is_ignored() {
     a.send(action(act::DROP_ITEM));
     s.tick(3).await;
     refresh(&s, &a).await;
-    assert_inv(&a, &[(37, "dirt", 4), (36, "stone", 3)], None, "drop after invalid selection -1");
+    assert_inv(
+        &a,
+        &[(37, "dirt", 4), (36, "stone", 3)],
+        None,
+        "drop after invalid selection -1",
+    );
     a.assert_healthy();
 }
 /// VANILLA: `handleSetCarriedItem` sends no packet back (no
@@ -204,7 +261,14 @@ async fn select_slot_is_not_echoed() {
     let m = a.mark();
     a.send(out::set_carried_item(4));
     s.tick(3).await;
-    let echoes: Vec<i32> = a.events_since(m).iter().filter_map(|e| match e.pkt { Cb::HeldSlot { slot } => Some(slot), _ => None }).collect();
+    let echoes: Vec<i32> = a
+        .events_since(m)
+        .iter()
+        .filter_map(|e| match e.pkt {
+            Cb::HeldSlot { slot } => Some(slot),
+            _ => None,
+        })
+        .collect();
     assert!(echoes.is_empty(), "unexpected SetHeldSlot {echoes:?}");
     a.assert_healthy();
 }
@@ -228,21 +292,39 @@ async fn offhand_case(init: &[Slot3], select: Option<i16>, expected: &[Slot3], c
 /// DETECTS: F-key swap missing.
 #[tokio::test(start_paused = true)]
 async fn offhand_swap_moves_main_to_empty_offhand() {
-    offhand_case(&[(36, "stone", 10)], None, &[(45, "stone", 10)], "swap to empty offhand").await;
+    offhand_case(
+        &[(36, "stone", 10)],
+        None,
+        &[(45, "stone", 10)],
+        "swap to empty offhand",
+    )
+    .await;
 }
 /// VANILLA: both hands filled → exchange.
 /// EXPECT: 36 dirt, 45 stone.
 /// DETECTS: one-way swaps, merges.
 #[tokio::test(start_paused = true)]
 async fn offhand_swap_exchanges_both_hands() {
-    offhand_case(&[(36, "stone", 10), (45, "dirt", 3)], None, &[(36, "dirt", 3), (45, "stone", 10)], "swap both hands").await;
+    offhand_case(
+        &[(36, "stone", 10), (45, "dirt", 3)],
+        None,
+        &[(36, "dirt", 3), (45, "stone", 10)],
+        "swap both hands",
+    )
+    .await;
 }
 /// VANILLA: empty main hand, filled offhand → offhand item to main hand.
 /// EXPECT: 36 dirt, 45 empty.
 /// DETECTS: swap refusing an empty main hand.
 #[tokio::test(start_paused = true)]
 async fn offhand_swap_moves_offhand_to_empty_main() {
-    offhand_case(&[(45, "dirt", 3)], None, &[(36, "dirt", 3)], "swap from offhand").await;
+    offhand_case(
+        &[(45, "dirt", 3)],
+        None,
+        &[(36, "dirt", 3)],
+        "swap from offhand",
+    )
+    .await;
 }
 /// VANILLA: the main hand is the selected slot: with slot 4 selected the
 /// swap uses menu 40.
@@ -250,14 +332,26 @@ async fn offhand_swap_moves_offhand_to_empty_main() {
 /// DETECTS: swap always using hotbar slot 0.
 #[tokio::test(start_paused = true)]
 async fn offhand_swap_uses_selected_slot() {
-    offhand_case(&[(36, "iron_ingot", 1), (40, "stone", 10), (45, "dirt", 3)], Some(4), &[(36, "iron_ingot", 1), (40, "dirt", 3), (45, "stone", 10)], "swap with slot 4 selected").await;
+    offhand_case(
+        &[(36, "iron_ingot", 1), (40, "stone", 10), (45, "dirt", 3)],
+        Some(4),
+        &[(36, "iron_ingot", 1), (40, "dirt", 3), (45, "stone", 10)],
+        "swap with slot 4 selected",
+    )
+    .await;
 }
 /// VANILLA: same items are exchanged, not merged.
 /// EXPECT: 36 = 5, 45 = 10.
 /// DETECTS: merging on swap.
 #[tokio::test(start_paused = true)]
 async fn offhand_swap_same_items_exchange() {
-    offhand_case(&[(36, "stone", 10), (45, "stone", 5)], None, &[(36, "stone", 5), (45, "stone", 10)], "swap same items").await;
+    offhand_case(
+        &[(36, "stone", 10), (45, "stone", 5)],
+        None,
+        &[(36, "stone", 5), (45, "stone", 10)],
+        "swap same items",
+    )
+    .await;
 }
 /// VANILLA: swapping twice restores the original layout.
 /// EXPECT: unchanged after two swaps.
@@ -270,7 +364,12 @@ async fn offhand_swap_twice_restores() {
     a.send(action(act::SWAP_ITEM_WITH_OFFHAND));
     s.tick(3).await;
     refresh(&s, &a).await;
-    assert_inv(&a, &[(36, "stone", 10), (45, "diamond_sword", 1)], None, "double swap");
+    assert_inv(
+        &a,
+        &[(36, "stone", 10), (45, "diamond_sword", 1)],
+        None,
+        "double swap",
+    );
     a.assert_healthy();
 }
 
@@ -295,7 +394,10 @@ async fn equipment_selection_change_broadcast_to_tracker() {
     a.send(out::set_carried_item(1));
     s.tick(3).await;
     let eq = equipment_for(&b.events_since(m), a.entity());
-    assert!(eq.iter().any(|v| v.contains(&(0, "stone".into(), 10))), "Bob's SetEquipment for Alice: {eq:?}");
+    assert!(
+        eq.iter().any(|v| v.contains(&(0, "stone".into(), 10))),
+        "Bob's SetEquipment for Alice: {eq:?}"
+    );
     a.assert_healthy();
     b.assert_healthy();
 }
@@ -310,7 +412,10 @@ async fn equipment_selection_change_sends_only_mainhand() {
     a.send(out::set_carried_item(1));
     s.tick(3).await;
     let eq = equipment_for(&b.events_since(m), a.entity());
-    assert!(!eq.is_empty() && eq.iter().all(|v| v.iter().all(|e| e.0 == 0)), "expected MAINHAND-only updates, got {eq:?}");
+    assert!(
+        !eq.is_empty() && eq.iter().all(|v| v.iter().all(|e| e.0 == 0)),
+        "expected MAINHAND-only updates, got {eq:?}"
+    );
     a.assert_healthy();
 }
 /// VANILLA: `sendToTrackingPlayers` excludes the entity itself: Alice does
@@ -349,11 +454,31 @@ async fn equipment_offhand_swap_and_offhand_slot_broadcast() {
         crate::vanilla_likeness::harness::fmt_events(&swap_events)
     );
     let m2 = b.mark();
-    click(&s, &a, 9, 0, crate::vanilla_likeness::harness::packets::out::PICKUP).await;
-    click(&s, &a, 45, 0, crate::vanilla_likeness::harness::packets::out::PICKUP).await;
+    click(
+        &s,
+        &a,
+        9,
+        0,
+        crate::vanilla_likeness::harness::packets::out::PICKUP,
+    )
+    .await;
+    click(
+        &s,
+        &a,
+        45,
+        0,
+        crate::vanilla_likeness::harness::packets::out::PICKUP,
+    )
+    .await;
     s.tick(2).await;
-    let all: Vec<(u8, String, i32)> = equipment_for(&b.events_since(m2), a.entity()).into_iter().flatten().collect();
-    assert!(all.contains(&(1, "cobblestone".into(), 4)), "Bob's SetEquipment OFFHAND entries for Alice: {all:?}");
+    let all: Vec<(u8, String, i32)> = equipment_for(&b.events_since(m2), a.entity())
+        .into_iter()
+        .flatten()
+        .collect();
+    assert!(
+        all.contains(&(1, "cobblestone".into(), 4)),
+        "Bob's SetEquipment OFFHAND entries for Alice: {all:?}"
+    );
     b.assert_healthy();
 }
 /// VANILLA: equipping a helmet by click changes HEAD (ordinal 5).
@@ -365,8 +490,14 @@ async fn equipment_helmet_click_broadcasts_head() {
     let m = b.mark();
     click(&s, &a, 9, 0, QUICK_MOVE).await;
     s.tick(2).await;
-    let all: Vec<(u8, String, i32)> = equipment_for(&b.events_since(m), a.entity()).into_iter().flatten().collect();
-    assert!(all.contains(&(5, "iron_helmet".into(), 1)), "Bob's SetEquipment entries for Alice: {all:?}");
+    let all: Vec<(u8, String, i32)> = equipment_for(&b.events_since(m), a.entity())
+        .into_iter()
+        .flatten()
+        .collect();
+    assert!(
+        all.contains(&(5, "iron_helmet".into(), 1)),
+        "Bob's SetEquipment entries for Alice: {all:?}"
+    );
     b.assert_healthy();
 }
 /// VANILLA: dropping the last held item changes MAINHAND to empty.
@@ -379,8 +510,14 @@ async fn equipment_drop_all_broadcasts_empty_mainhand() {
     let m = b.mark();
     a.send(action(act::DROP_ALL_ITEMS));
     s.tick(3).await;
-    let all: Vec<(u8, String, i32)> = equipment_for(&b.events_since(m), a.entity()).into_iter().flatten().collect();
-    assert!(all.contains(&(0, "air".into(), 0)), "Bob's SetEquipment entries for Alice: {all:?}");
+    let all: Vec<(u8, String, i32)> = equipment_for(&b.events_since(m), a.entity())
+        .into_iter()
+        .flatten()
+        .collect();
+    assert!(
+        all.contains(&(0, "air".into(), 0)),
+        "Bob's SetEquipment entries for Alice: {all:?}"
+    );
     b.assert_healthy();
 }
 /// VANILLA: `LivingEntity.drop` calls `swing(MAIN_HAND, ..., prediction !=
@@ -395,7 +532,10 @@ async fn drop_swings_arm_for_trackers() {
     a.send(action(act::DROP_ITEM));
     s.tick(3).await;
     let swings: Vec<i32> = b.events_since(m).iter().filter_map(swing_entity).collect();
-    assert!(swings.contains(&a.entity()), "SwingAnimation entity IDs seen by Bob: {swings:?}");
+    assert!(
+        swings.contains(&a.entity()),
+        "SwingAnimation entity IDs seen by Bob: {swings:?}"
+    );
     b.assert_healthy();
 }
 /// VANILLA: same call with `sendToSwingingEntity = false` → the dropper
@@ -421,11 +561,21 @@ async fn drop_does_not_swing_for_self() {
     s.tick(3).await;
     refresh(&s, &a).await;
     let slot36 = a.st().inventory[36].clone();
-    assert_eq!((slot36.name(), slot36.count), ("stone", 9), "precondition: one stone dropped from slot 36");
+    assert_eq!(
+        (slot36.name(), slot36.count),
+        ("stone", 9),
+        "precondition: one stone dropped from slot 36"
+    );
     let seen_by_bob: Vec<i32> = b.events_since(mb).iter().filter_map(swing_entity).collect();
-    assert!(seen_by_bob.contains(&a.entity()), "precondition: Bob must see Alice's swing: {seen_by_bob:?}");
+    assert!(
+        seen_by_bob.contains(&a.entity()),
+        "precondition: Bob must see Alice's swing: {seen_by_bob:?}"
+    );
     let swings: Vec<i32> = a.events_since(m).iter().filter_map(swing_entity).collect();
-    assert!(!swings.contains(&a.entity()), "self swing packets: {swings:?}");
+    assert!(
+        !swings.contains(&a.entity()),
+        "self swing packets: {swings:?}"
+    );
     a.assert_healthy();
     b.assert_healthy();
 }
@@ -453,7 +603,11 @@ async fn creative_drop_ignored_in_survival() {
     let m = a.mark();
     a.send(creative_slot(-1, "stone", 64));
     s.tick(3).await;
-    assert!(item_spawns(&a.events_since(m)).is_empty(), "item spawned by survival creative drop:\n{}", brief(&a.events_since(m)));
+    assert!(
+        item_spawns(&a.events_since(m)).is_empty(),
+        "item spawned by survival creative drop:\n{}",
+        brief(&a.events_since(m))
+    );
     a.assert_healthy();
 }
 /// VANILLA: in creative, slot 36 (valid 1..45) is set.
@@ -484,7 +638,10 @@ async fn creative_set_slot_0_rejected() {
     s.tick(3).await;
     refresh(&s, &a).await;
     assert_inv(&a, &[], None, "creative set slot 0");
-    assert!(item_spawns(&a.events_since(m)).is_empty(), "no drop expected");
+    assert!(
+        item_spawns(&a.events_since(m)).is_empty(),
+        "no drop expected"
+    );
     a.assert_healthy();
 }
 /// VANILLA: count above the item max (`validData` false) → rejected.
@@ -506,7 +663,14 @@ async fn creative_set_slot_oversized_stack_rejected() {
 /// DETECTS: survival duplication by middle click.
 #[tokio::test(start_paused = true)]
 async fn clone_does_nothing_in_survival() {
-    run_clicks(&[(36, "stone", 5)], &[(36, 2, CLONE)], &[(36, "stone", 5)], None, "CLONE in survival").await;
+    run_clicks(
+        &[(36, "stone", 5)],
+        &[(36, 2, CLONE)],
+        &[(36, "stone", 5)],
+        None,
+        "CLONE in survival",
+    )
+    .await;
 }
 /// VANILLA: CLONE in creative with an empty cursor: cursor = slot item with
 /// count = max stack size (64), slot unchanged.
@@ -518,7 +682,12 @@ async fn clone_in_creative_gives_full_stack() {
     s.fixture_game_mode(&a, 1).await;
     s.tick(1).await;
     click(&s, &a, 36, 2, CLONE).await;
-    assert_inv(&a, &[(36, "stone", 5)], Some(("stone", 64)), "CLONE in creative");
+    assert_inv(
+        &a,
+        &[(36, "stone", 5)],
+        Some(("stone", 64)),
+        "CLONE in creative",
+    );
     a.assert_healthy();
 }
 /// VANILLA: CLONE in creative needs an empty cursor; with a cursor nothing happens.
@@ -531,6 +700,11 @@ async fn clone_in_creative_with_cursor_does_nothing() {
     s.tick(1).await;
     click(&s, &a, 9, 0, PICKUP).await;
     click(&s, &a, 36, 2, CLONE).await;
-    assert_inv(&a, &[(36, "stone", 5)], Some(("dirt", 3)), "CLONE with cursor");
+    assert_inv(
+        &a,
+        &[(36, "stone", 5)],
+        Some(("dirt", 3)),
+        "CLONE with cursor",
+    );
     a.assert_healthy();
 }

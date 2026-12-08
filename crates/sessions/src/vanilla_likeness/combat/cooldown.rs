@@ -34,7 +34,11 @@ async fn fist_at_exactly_point_nine_is_weak() {
     f.a_hits_b_now();
     f.s.tick(2).await;
     let n = sound_names(&f.a.events_since(m));
-    assert!(n.contains(&"entity.player.attack.weak".to_string()) && !n.contains(&"entity.player.attack.strong".to_string()), "vanilla plays weak (s = 0.9 is not > 0.9); sounds: {n:?}");
+    assert!(
+        n.contains(&"entity.player.attack.weak".to_string())
+            && !n.contains(&"entity.player.attack.strong".to_string()),
+        "vanilla plays weak (s = 0.9 is not > 0.9); sounds: {n:?}"
+    );
 }
 
 /// VANILLA: diamond axe (speed 1.0, delay 20): 17 ticks → s = 0.875 (weak),
@@ -50,8 +54,15 @@ async fn axe_17_ticks_weak_sound() {
     f.a_hits_b_now();
     f.s.tick(2).await;
     let n = sound_names(&f.a.events_since(m));
-    assert!(n.contains(&"entity.player.attack.weak".to_string()), "s = 17.5/20 = 0.875 → weak; sounds: {n:?}");
-    assert_health(&f.b, 20.0 - melee_damage(9.0, strength_scale(17, delay_of(-3.0)), false), "axe after 17 ticks");
+    assert!(
+        n.contains(&"entity.player.attack.weak".to_string()),
+        "s = 17.5/20 = 0.875 → weak; sounds: {n:?}"
+    );
+    assert_health(
+        &f.b,
+        20.0 - melee_damage(9.0, strength_scale(17, delay_of(-3.0)), false),
+        "axe after 17 ticks",
+    );
 }
 #[tokio::test(start_paused = true)]
 async fn axe_18_ticks_strong_sound() {
@@ -62,8 +73,16 @@ async fn axe_18_ticks_strong_sound() {
     f.a_hits_b_now();
     f.s.tick(2).await;
     let n = sound_names(&f.a.events_since(m));
-    assert!(n.contains(&"entity.player.attack.strong".to_string()) && !n.contains(&"entity.player.attack.weak".to_string()), "s = 18.5/20 = 0.925 → strong; sounds: {n:?}");
-    assert_health(&f.b, 20.0 - melee_damage(9.0, strength_scale(18, delay_of(-3.0)), false), "axe after 18 ticks");
+    assert!(
+        n.contains(&"entity.player.attack.strong".to_string())
+            && !n.contains(&"entity.player.attack.weak".to_string()),
+        "s = 18.5/20 = 0.925 → strong; sounds: {n:?}"
+    );
+    assert_health(
+        &f.b,
+        20.0 - melee_damage(9.0, strength_scale(18, delay_of(-3.0)), false),
+        "axe after 18 ticks",
+    );
 }
 
 /// VANILLA: diamond sword delay (float)(20 / 1.5999999046325684) = 12.500001:
@@ -78,7 +97,11 @@ async fn sword_12_ticks_not_quite_full() {
     f.s.tick(12).await;
     f.a_hits_b_now();
     f.s.tick(2).await;
-    assert_health(&f.b, 20.0 - melee_damage(7.0, strength_scale(12, delay_of(-2.4)), false), "sword after 12 ticks");
+    assert_health(
+        &f.b,
+        20.0 - melee_damage(7.0, strength_scale(12, delay_of(-2.4)), false),
+        "sword after 12 ticks",
+    );
 }
 #[tokio::test(start_paused = true)]
 async fn sword_13_ticks_full() {
@@ -101,7 +124,11 @@ async fn punch_resets_charge() {
     f.a.send(out::punch());
     f.s.tick(2).await;
     f.a_hits(f.b.entity()).await;
-    assert_health(&f.b, 20.0 - melee_damage(7.0, strength_scale(2, delay_of(-2.4)), false), "attack 2 ticks after a punch");
+    assert_health(
+        &f.b,
+        20.0 - melee_damage(7.0, strength_scale(2, delay_of(-2.4)), false),
+        "attack 2 ticks after a punch",
+    );
 }
 
 /// VANILLA: `Player.tick`: `++attackStrengthTicker` then, if the main-hand
@@ -115,7 +142,11 @@ async fn punch_resets_charge() {
 async fn switching_item_resets_charge() {
     let f = fight_with(
         Spec::survival(),
-        at(A_POS, YAW_POS_X, &[(HOTBAR0, "dirt", 1), (37, "diamond_sword", 1)]),
+        at(
+            A_POS,
+            YAW_POS_X,
+            &[(HOTBAR0, "dirt", 1), (37, "diamond_sword", 1)],
+        ),
         at(B_POS, YAW_NEG_X, &[]),
         None,
     )
@@ -123,7 +154,11 @@ async fn switching_item_resets_charge() {
     f.a.send(out::set_carried_item(1));
     f.s.tick(3).await;
     f.a_hits(f.b.entity()).await;
-    assert_health(&f.b, 20.0 - melee_damage(7.0, strength_scale(2, delay_of(-2.4)), false), "attack 3 ticks after selecting the sword");
+    assert_health(
+        &f.b,
+        20.0 - melee_damage(7.0, strength_scale(2, delay_of(-2.4)), false),
+        "attack 3 ticks after selecting the sword",
+    );
 }
 
 /// VANILLA: a second equal hit 9 ticks after the first: damageCooldownTime
@@ -139,7 +174,10 @@ async fn equal_hit_inside_window_rejected() {
     f.a_hits(f.b.entity()).await;
     assert_health(&f.b, 19.0, "second punch 9 ticks later");
     let n = sound_names(&f.a.events_since(m));
-    assert!(n.contains(&"entity.player.attack.nodamage".to_string()), "rejected hit plays nodamage; sounds: {n:?}");
+    assert!(
+        n.contains(&"entity.player.attack.nodamage".to_string()),
+        "rejected hit plays nodamage; sounds: {n:?}"
+    );
 }
 
 /// VANILLA: 10 ticks after the first hit damageCooldownTime = 10, not > 10,
@@ -159,7 +197,13 @@ async fn equal_hit_after_window_applies() {
 async fn sandwich(c_weapon: Option<&str>, a_weapon: Option<&str>) -> Fight {
     let aw: Vec<(usize, &str, i32)> = a_weapon.map(|w| vec![(HOTBAR0, w, 1)]).unwrap_or_default();
     let cw: Vec<(usize, &str, i32)> = c_weapon.map(|w| vec![(HOTBAR0, w, 1)]).unwrap_or_default();
-    fight_with(Spec::survival(), at(A_POS, YAW_POS_X, &aw), at(B_POS, YAW_NEG_X, &[]), Some(at([4.5, 64.0, 0.5], YAW_NEG_X, &cw))).await
+    fight_with(
+        Spec::survival(),
+        at(A_POS, YAW_POS_X, &aw),
+        at(B_POS, YAW_NEG_X, &[]),
+        Some(at([4.5, 64.0, 0.5], YAW_NEG_X, &cw)),
+    )
+    .await
 }
 
 /// VANILLA: punch (1.0) then, 5 ticks later, a 7.0 sword hit from another
@@ -189,8 +233,16 @@ async fn difference_hit_has_no_damage_event_or_knockback() {
     f.c().send(out::attack(f.b.entity()));
     f.s.tick(2).await;
     let ev = f.b.events_since(m);
-    assert!(damage_events(&ev, f.b.entity()).is_empty(), "no DamageEvent for a difference hit:\n{}", quiet(&ev));
-    assert!(motions(&ev, f.b.entity()).is_empty(), "no knockback for a difference hit:\n{}", quiet(&ev));
+    assert!(
+        damage_events(&ev, f.b.entity()).is_empty(),
+        "no DamageEvent for a difference hit:\n{}",
+        quiet(&ev)
+    );
+    assert!(
+        motions(&ev, f.b.entity()).is_empty(),
+        "no knockback for a difference hit:\n{}",
+        quiet(&ev)
+    );
 }
 
 /// VANILLA: a difference hit does not restart the window
@@ -221,7 +273,10 @@ async fn lower_hit_inside_window_rejected() {
     let m = f.a.mark();
     f.a_hits(f.b.entity()).await;
     assert_health(&f.b, 13.0, "sword then punch 5 ticks later");
-    assert!(has_sound(&f.a.events_since(m), "entity.player.attack.nodamage"), "nodamage expected");
+    assert!(
+        has_sound(&f.a.events_since(m), "entity.player.attack.nodamage"),
+        "nodamage expected"
+    );
 }
 
 /// VANILLA: two players hit B with diamond swords in the same tick: the

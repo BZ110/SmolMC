@@ -37,7 +37,13 @@ use crate::vanilla_likeness::harness::backend::Backend;
 /// LIMITS: stationary horizontal shooter (known movement zero), unarmored
 ///   survival target outside any damage window.
 async fn draw_shot(b: &Backend, draw: u64) {
-    let (a, d) = prepare(b, YAW_NEG_X, &[(HOTBAR0, "bow", 1), (OFFHAND, "arrow", 1)], &[]).await;
+    let (a, d) = prepare(
+        b,
+        YAW_NEG_X,
+        &[(HOTBAR0, "bow", 1), (OFFHAND, "arrow", 1)],
+        &[],
+    )
+    .await;
     let am = a.mark();
     let dm = d.mark();
     exact_on(b).await;
@@ -50,30 +56,70 @@ async fn draw_shot(b: &Backend, draw: u64) {
     let de = d.events_since(dm);
 
     let shot = added(&ae, "arrow");
-    assert_eq!(shot.len(), 1, "one arrow for a {draw}-tick draw:\n{}", quiet(&ae));
+    assert_eq!(
+        shot.len(),
+        1,
+        "one arrow for a {draw}-tick draw:\n{}",
+        quiet(&ae)
+    );
     let (arrow, owner, _) = shot[0];
     assert_eq!(owner, a.entity(), "arrow owner in AddEntity data");
     let crit = arrow_flags(&ae, arrow) & 1 != 0;
-    assert_eq!(crit, draw >= 20, "critical flag after a {draw}-tick draw (power {})", bow_power(draw));
+    assert_eq!(
+        crit,
+        draw >= 20,
+        "critical flag after a {draw}-tick draw (power {})",
+        bow_power(draw)
+    );
 
     let launch = one_sound(&ae, "entity.arrow.shoot");
     let pow = bow_power(draw);
-    let (lo, hi) = (1.0f32 / 1.6f32 + pow * 0.5f32, 1.0f32 / 1.2f32 + pow * 0.5f32);
-    assert_eq!((launch.source, launch.volume, launch.pos), (SRC_PLAYERS, 1.0, sound_pos(A_POS)), "launch sound fields");
-    assert!(launch.pitch > lo - 1e-6 && launch.pitch <= hi + 1e-6, "launch pitch {} outside ({lo}, {hi}]", launch.pitch);
+    let (lo, hi) = (
+        1.0f32 / 1.6f32 + pow * 0.5f32,
+        1.0f32 / 1.2f32 + pow * 0.5f32,
+    );
+    assert_eq!(
+        (launch.source, launch.volume, launch.pos),
+        (SRC_PLAYERS, 1.0, sound_pos(A_POS)),
+        "launch sound fields"
+    );
+    assert!(
+        launch.pitch > lo - 1e-6 && launch.pitch <= hi + 1e-6,
+        "launch pitch {} outside ({lo}, {hi}]",
+        launch.pitch
+    );
 
     if draw >= 20 {
         let hp = health(&d);
-        assert!((9.0..=14.0).contains(&hp) && hp.fract() == 0.0, "critical full-draw damage 6..=11, health {hp}");
+        assert!(
+            (9.0..=14.0).contains(&hp) && hp.fract() == 0.0,
+            "critical full-draw damage 6..=11, health {hp}"
+        );
     } else {
         let damage = point_blank_damage(draw, ARROW_BASE_DAMAGE);
-        assert_health(&d, 20.0 - damage as f32, &format!("{draw}-tick draw deals {damage}"));
+        assert_health(
+            &d,
+            20.0 - damage as f32,
+            &format!("{draw}-tick draw deals {damage}"),
+        );
     }
     let ty = damage_type(&d, "arrow");
-    assert_eq!(damage_events(&de, d.entity()), vec![(ty, a.entity(), arrow, None)], "arrow DamageEvent:\n{}", quiet(&de));
+    assert_eq!(
+        damage_events(&de, d.entity()),
+        vec![(ty, a.entity(), arrow, None)],
+        "arrow DamageEvent:\n{}",
+        quiet(&de)
+    );
     assert_eq!(own_arrow_count(&d), 1, "one arrow lodged in the target");
-    assert_eq!((hit_markers(&ae), hit_markers(&de)), (1, 0), "hit marker to the shooter only");
-    assert!(removed(&ae, arrow), "non-piercing arrow removed after the hit");
+    assert_eq!(
+        (hit_markers(&ae), hit_markers(&de)),
+        (1, 0),
+        "hit marker to the shooter only"
+    );
+    assert!(
+        removed(&ae, arrow),
+        "non-piercing arrow removed after the hit"
+    );
     assert_health(&a, 20.0, "shooter unharmed");
     a.assert_healthy();
     d.assert_healthy();
@@ -114,9 +160,22 @@ fn point_blank_damage_port() {
     assert_eq!(crossing_tick(bow_speed(3), 2.2), 6);
     assert_eq!(crossing_tick(bow_speed(10), 2.2), 2);
     assert_eq!(crossing_tick(bow_speed(15), 2.2), 1);
-    let table: [(u64, f64, i32); 9] =
-        [(3, 2.0, 1), (10, 2.0, 3), (15, 2.0, 5), (19, 2.0, 6), (15, 3.0, 7), (15, 3.5, 8), (15, 4.0, 9), (15, 4.5, 10), (15, 5.0, 11)];
+    let table: [(u64, f64, i32); 9] = [
+        (3, 2.0, 1),
+        (10, 2.0, 3),
+        (15, 2.0, 5),
+        (19, 2.0, 6),
+        (15, 3.0, 7),
+        (15, 3.5, 8),
+        (15, 4.0, 9),
+        (15, 4.5, 10),
+        (15, 5.0, 11),
+    ];
     for (draw, base, want) in table {
-        assert_eq!(point_blank_damage(draw, base), want, "draw {draw}, base {base}");
+        assert_eq!(
+            point_blank_damage(draw, base),
+            want,
+            "draw {draw}, base {base}"
+        );
     }
 }

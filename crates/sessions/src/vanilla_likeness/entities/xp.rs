@@ -37,7 +37,10 @@ async fn killing_zombie_spawns_experience_orb_worth_five_xp() {
     .await;
 
     // Walk to the death site to collect the orb.
-    a.send_all(vec![out::move_pos([2.5, 64.0, 0.5], true), out::client_tick_end()]);
+    a.send_all(vec![
+        out::move_pos([2.5, 64.0, 0.5], true),
+        out::client_tick_end(),
+    ]);
     s.until(&a, 20, "SetExperience after picking up 5 XP orb", |st| {
         st.events[mark..]
             .iter()
@@ -49,7 +52,11 @@ async fn killing_zombie_spawns_experience_orb_worth_five_xp() {
         .iter()
         .rev()
         .find_map(|e| match e.pkt {
-            Cb::Experience { progress, level, total } => Some((progress, level, total)),
+            Cb::Experience {
+                progress,
+                level,
+                total,
+            } => Some((progress, level, total)),
             _ => None,
         })
         .unwrap();
@@ -92,7 +99,10 @@ async fn killing_two_zombies_crosses_level_one_at_seven_xp() {
         }
         s.tick(25).await;
     }
-    a.send_all(vec![out::move_pos([2.5, 64.0, 0.5], true), out::client_tick_end()]);
+    a.send_all(vec![
+        out::move_pos([2.5, 64.0, 0.5], true),
+        out::client_tick_end(),
+    ]);
     s.until(&a, 25, "SetExperience reaches total >= 10", |st| {
         st.events[mark..]
             .iter()
@@ -104,11 +114,20 @@ async fn killing_two_zombies_crosses_level_one_at_seven_xp() {
         .iter()
         .rev()
         .find_map(|e| match e.pkt {
-            Cb::Experience { progress, level, total } => Some((progress, level, total)),
+            Cb::Experience {
+                progress,
+                level,
+                total,
+            } => Some((progress, level, total)),
             _ => None,
         })
         .unwrap();
-    assert_eq!((xp.1, xp.2), (1, 10), "10 XP must be level 1, total 10; got {xp:?}\n{}", fmt_events(&ev));
+    assert_eq!(
+        (xp.1, xp.2),
+        (1, 10),
+        "10 XP must be level 1, total 10; got {xp:?}\n{}",
+        fmt_events(&ev)
+    );
     assert!(
         (xp.0 - (3.0f32 / 9.0f32)).abs() <= 1e-5,
         "expected progress 3/9 after crossing 7 XP, got {}",
@@ -141,7 +160,10 @@ async fn passive_mob_kill_spawns_one_to_three_xp() {
             .any(|e| matches!(e.pkt, Cb::AddEntity { kind, .. } if kind == orb_kind))
     })
     .await;
-    a.send_all(vec![out::move_pos([2.5, 64.0, 0.5], true), out::client_tick_end()]);
+    a.send_all(vec![
+        out::move_pos([2.5, 64.0, 0.5], true),
+        out::client_tick_end(),
+    ]);
     s.until(&a, 20, "SetExperience after collecting cow orb", |st| {
         st.events[mark..]
             .iter()
@@ -157,6 +179,9 @@ async fn passive_mob_kill_spawns_one_to_three_xp() {
             _ => None,
         })
         .unwrap();
-    assert!((1..=3).contains(&total), "cow XP must be in 1..=3, got {total}");
+    assert!(
+        (1..=3).contains(&total),
+        "cow XP must be in 1..=3, got {total}"
+    );
     a.assert_healthy();
 }

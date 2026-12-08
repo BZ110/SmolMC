@@ -29,7 +29,13 @@ const START_FOOD: i32 = 10;
 /// sets vitals, then sends one UseItem (main hand). Returns (server, client,
 /// n = tick the packet was sent, events from just before the packet to
 /// `n + wait`).
-pub(super) async fn use_item(item: &str, count: i32, food: i32, sat: f32, wait: u64) -> (Server, Client, u64, Vec<Event>) {
+pub(super) async fn use_item(
+    item: &str,
+    count: i32,
+    food: i32,
+    sat: f32,
+    wait: u64,
+) -> (Server, Client, u64, Vec<Event>) {
     let (s, a) = setup().await;
     s.fixture_inventory(&a, &[(36, item, count)]).await;
     s.fixture_vitals(&a, 20.0, food, sat, 0.0).await;
@@ -42,7 +48,12 @@ pub(super) async fn use_item(item: &str, count: i32, food: i32, sat: f32, wait: 
     (s, a, n, ev)
 }
 fn event9_ticks(ev: &[Event], me: i32) -> Vec<u64> {
-    ev.iter().filter_map(|e| match e.pkt { Cb::EntityEvent { id, event: 9 } if id == me => Some(e.tick), _ => None }).collect()
+    ev.iter()
+        .filter_map(|e| match e.pkt {
+            Cb::EntityEvent { id, event: 9 } if id == me => Some(e.tick),
+            _ => None,
+        })
+        .collect()
 }
 
 macro_rules! food_item {
@@ -192,7 +203,12 @@ always_edible! {
 #[tokio::test(start_paused = true)]
 async fn saturation_is_clamped_to_food_level() {
     let (_s, _a, n, ev) = use_item("cooked_beef", 1, 2, 0.0, 40).await;
-    assert_eq!(observed(&ev, n, 40).first().map(|&(_, h, f, s)| (h, f, s)), Some((20.0, 10, 10.0)), "{}", ctx(&ev));
+    assert_eq!(
+        observed(&ev, n, 40).first().map(|&(_, h, f, s)| (h, f, s)),
+        Some((20.0, 10, 10.0)),
+        "{}",
+        ctx(&ev)
+    );
 }
 /// VANILLA: FoodData.add clamps food at 20: food 19 + bread (5) → 20, and
 ///   saturation 3 + 6.0000005 (f32) → 9.0000005 (< 20, unclamped).
@@ -202,7 +218,12 @@ async fn saturation_is_clamped_to_food_level() {
 async fn food_is_clamped_at_twenty() {
     let (_s, _a, n, ev) = use_item("bread", 1, 19, 3.0, 40).await;
     let sat = (saturation(5, 0.6) + 3.0f32).clamp(0.0, 20.0);
-    assert_eq!(observed(&ev, n, 40).first().map(|&(_, h, f, s)| (h, f, s)), Some((20.0, 20, sat)), "{}", ctx(&ev));
+    assert_eq!(
+        observed(&ev, n, 40).first().map(|&(_, h, f, s)| (h, f, s)),
+        Some((20.0, 20, sat)),
+        "{}",
+        ctx(&ev)
+    );
 }
 /// VANILLA: Consumable.onConsume → `stack.consume(1, user)`; the shrunk
 ///   stack stays in the hand and is synced (InventoryMenu broadcastChanges).
@@ -251,7 +272,22 @@ fn effects_added(ev: &[Event], me: i32) -> Vec<(String, i32, i32, u8)> {
     let mut v: Vec<_> = ev
         .iter()
         .filter_map(|e| match e.pkt {
-            Cb::UpdateMobEffect { id, effect, amplifier, duration, flags } if id == me => Some((vanilla::MOB_EFFECTS.get(effect as usize).copied().unwrap_or("?").to_string(), amplifier, duration, flags)),
+            Cb::UpdateMobEffect {
+                id,
+                effect,
+                amplifier,
+                duration,
+                flags,
+            } if id == me => Some((
+                vanilla::MOB_EFFECTS
+                    .get(effect as usize)
+                    .copied()
+                    .unwrap_or("?")
+                    .to_string(),
+                amplifier,
+                duration,
+                flags,
+            )),
             _ => None,
         })
         .collect();
@@ -268,7 +304,15 @@ fn effects_added(ev: &[Event], me: i32) -> Vec<(String, i32, i32, u8)> {
 #[tokio::test(start_paused = true)]
 async fn golden_apple_applies_regeneration_ii_and_absorption() {
     let (_s, a, _n, ev) = use_item("golden_apple", 1, START_FOOD, 0.0, 34).await;
-    assert_eq!(effects_added(&ev, a.entity()), vec![("absorption".into(), 0, 2400, 14), ("regeneration".into(), 1, 100, 14)], "{}", ctx(&ev));
+    assert_eq!(
+        effects_added(&ev, a.entity()),
+        vec![
+            ("absorption".into(), 0, 2400, 14),
+            ("regeneration".into(), 1, 100, 14)
+        ],
+        "{}",
+        ctx(&ev)
+    );
 }
 /// VANILLA: Consumables.ENCHANTED_GOLDEN_APPLE: regeneration 400 amp 1,
 ///   resistance 6000 amp 0, fire_resistance 6000 amp 0, absorption 2400 amp 3.
@@ -279,7 +323,12 @@ async fn enchanted_golden_apple_applies_four_effects() {
     let (_s, a, _n, ev) = use_item("enchanted_golden_apple", 1, START_FOOD, 0.0, 34).await;
     assert_eq!(
         effects_added(&ev, a.entity()),
-        vec![("absorption".into(), 3, 2400, 14), ("fire_resistance".into(), 0, 6000, 14), ("regeneration".into(), 1, 400, 14), ("resistance".into(), 0, 6000, 14)],
+        vec![
+            ("absorption".into(), 3, 2400, 14),
+            ("fire_resistance".into(), 0, 6000, 14),
+            ("regeneration".into(), 1, 400, 14),
+            ("resistance".into(), 0, 6000, 14)
+        ],
         "{}",
         ctx(&ev)
     );
@@ -292,14 +341,30 @@ async fn enchanted_golden_apple_applies_four_effects() {
 #[tokio::test(start_paused = true)]
 async fn golden_apple_absorption_amount_is_4() {
     let (_s, a, _n, ev) = use_item("golden_apple", 1, START_FOOD, 0.0, 36).await;
-    let v: Vec<_> = meta(&ev, a.entity(), META_ABSORPTION).into_iter().map(|(_, v)| v).collect();
-    assert_eq!(v.last(), Some(&MetaValue::Float(4.0)), "absorption entity data values: {v:?}; context:\n{}", ctx(&ev));
+    let v: Vec<_> = meta(&ev, a.entity(), META_ABSORPTION)
+        .into_iter()
+        .map(|(_, v)| v)
+        .collect();
+    assert_eq!(
+        v.last(),
+        Some(&MetaValue::Float(4.0)),
+        "absorption entity data values: {v:?}; context:\n{}",
+        ctx(&ev)
+    );
 }
 #[tokio::test(start_paused = true)]
 async fn enchanted_golden_apple_absorption_amount_is_16() {
     let (_s, a, _n, ev) = use_item("enchanted_golden_apple", 1, START_FOOD, 0.0, 36).await;
-    let v: Vec<_> = meta(&ev, a.entity(), META_ABSORPTION).into_iter().map(|(_, v)| v).collect();
-    assert_eq!(v.last(), Some(&MetaValue::Float(16.0)), "absorption entity data values: {v:?}; context:\n{}", ctx(&ev));
+    let v: Vec<_> = meta(&ev, a.entity(), META_ABSORPTION)
+        .into_iter()
+        .map(|(_, v)| v)
+        .collect();
+    assert_eq!(
+        v.last(),
+        Some(&MetaValue::Float(16.0)),
+        "absorption entity data values: {v:?}; context:\n{}",
+        ctx(&ev)
+    );
 }
 /// VANILLA: Consumables.SPIDER_EYE: poison 100 ticks amp 0 with probability
 ///   1.0 (ApplyStatusEffectsConsumeEffect default).
@@ -307,7 +372,12 @@ async fn enchanted_golden_apple_absorption_amount_is_16() {
 #[tokio::test(start_paused = true)]
 async fn spider_eye_always_poisons() {
     let (_s, a, _n, ev) = use_item("spider_eye", 1, START_FOOD, 0.0, 34).await;
-    assert_eq!(effects_added(&ev, a.entity()), vec![("poison".into(), 0, 100, 14)], "{}", ctx(&ev));
+    assert_eq!(
+        effects_added(&ev, a.entity()),
+        vec![("poison".into(), 0, 100, 14)],
+        "{}",
+        ctx(&ev)
+    );
 }
 /// VANILLA: Consumables.PUFFERFISH: poison 1200 amp 1, hunger 300 amp 2,
 ///   nausea 300 amp 0 (all certain).
@@ -315,7 +385,16 @@ async fn spider_eye_always_poisons() {
 #[tokio::test(start_paused = true)]
 async fn pufferfish_applies_poison_hunger_nausea() {
     let (_s, a, _n, ev) = use_item("pufferfish", 1, START_FOOD, 0.0, 34).await;
-    assert_eq!(effects_added(&ev, a.entity()), vec![("hunger".into(), 2, 300, 14), ("nausea".into(), 0, 300, 14), ("poison".into(), 1, 1200, 14)], "{}", ctx(&ev));
+    assert_eq!(
+        effects_added(&ev, a.entity()),
+        vec![
+            ("hunger".into(), 2, 300, 14),
+            ("nausea".into(), 0, 300, 14),
+            ("poison".into(), 1, 1200, 14)
+        ],
+        "{}",
+        ctx(&ev)
+    );
 }
 /// VANILLA: Consumables.MILK_BUCKET → ClearAllStatusEffectsConsumeEffect →
 ///   LivingEntity.removeAllEffects → ServerPlayer.onEffectsRemoved sends
@@ -335,7 +414,13 @@ async fn milk_clears_effects_on_completion() {
     let ev = a.events_since(m);
     let me = a.entity();
     let speed = vanilla::mob_effect("speed");
-    let rem: Vec<u64> = ev.iter().filter_map(|e| match e.pkt { Cb::RemoveMobEffect { id, effect } if id == me && effect == speed => Some(e.tick), _ => None }).collect();
+    let rem: Vec<u64> = ev
+        .iter()
+        .filter_map(|e| match e.pkt {
+            Cb::RemoveMobEffect { id, effect } if id == me && effect == speed => Some(e.tick),
+            _ => None,
+        })
+        .collect();
     assert_eq!(rem, vec![n + 32], "{}", ctx(&ev));
 }
 /// VANILLA: FoodProperties.onConsume plays GENERIC_EAT (NEUTRAL, volume 1.0,
@@ -351,11 +436,24 @@ async fn eater_hears_only_completion_eat_and_burp() {
     let (_s, _a, n, ev) = use_item("bread", 1, START_FOOD, 0.0, 40).await;
     let snd = sounds(&ev);
     let names: Vec<_> = snd.iter().map(|s| (s.0, s.1.as_str(), s.2)).collect();
-    assert_eq!(names, vec![(n + 32, "entity.generic.eat", NEUTRAL), (n + 32, "entity.player.burp", PLAYERS)], "sounds: {snd:?}");
+    assert_eq!(
+        names,
+        vec![
+            (n + 32, "entity.generic.eat", NEUTRAL),
+            (n + 32, "entity.player.burp", PLAYERS)
+        ],
+        "sounds: {snd:?}"
+    );
     let eat = &snd[0];
-    assert!(eat.3 == 1.0 && (0.6..=1.4).contains(&eat.4), "eat volume/pitch {snd:?}");
+    assert!(
+        eat.3 == 1.0 && (0.6..=1.4).contains(&eat.4),
+        "eat volume/pitch {snd:?}"
+    );
     let burp = &snd[1];
-    assert!(burp.3 == 0.5 && (0.9..1.0).contains(&burp.4), "burp volume/pitch {snd:?}");
+    assert!(
+        burp.3 == 0.5 && (0.9..1.0).contains(&burp.4),
+        "burp volume/pitch {snd:?}"
+    );
 }
 /// VANILLA: Consumable.shouldEmitParticlesAndSounds: used ticks >
 ///   `(int)(32 × 0.21875)` = 7 and `remaining % 4 == 0` → use ticks 9, 13, 17,
@@ -378,10 +476,24 @@ async fn observer_hears_chewing_cadence() {
     s.tick(40).await;
     let ev = b.events_since(m);
     let snd = sounds(&ev);
-    let chew: Vec<u64> = snd.iter().filter(|s| s.1 == "entity.generic.eat" && s.2 == PLAYERS).map(|s| s.0).collect();
-    assert_eq!(chew, [9, 13, 17, 21, 25, 29, 32].map(|k| n + k).to_vec(), "observer sounds: {snd:?}");
-    for s in snd.iter().filter(|s| s.1 == "entity.generic.eat" && s.2 == PLAYERS) {
-        assert!((s.3 == 0.5 || s.3 == 1.0) && (0.8..=1.2).contains(&s.4), "chew volume/pitch {s:?}");
+    let chew: Vec<u64> = snd
+        .iter()
+        .filter(|s| s.1 == "entity.generic.eat" && s.2 == PLAYERS)
+        .map(|s| s.0)
+        .collect();
+    assert_eq!(
+        chew,
+        [9, 13, 17, 21, 25, 29, 32].map(|k| n + k).to_vec(),
+        "observer sounds: {snd:?}"
+    );
+    for s in snd
+        .iter()
+        .filter(|s| s.1 == "entity.generic.eat" && s.2 == PLAYERS)
+    {
+        assert!(
+            (s.3 == 0.5 || s.3 == 1.0) && (0.8..=1.2).contains(&s.4),
+            "chew volume/pitch {s:?}"
+        );
     }
 }
 /// VANILLA: LivingEntity.startUsingItem sets living flag bit 1 (entity data
@@ -402,7 +514,12 @@ async fn using_flag_is_set_then_cleared_for_observers() {
     s.tick(40).await;
     let ev = b.events_since(m);
     let v = meta(&ev, a.entity(), META_LIVING_FLAGS);
-    assert_eq!(v, vec![(n + 1, MetaValue::Byte(1)), (n + 33, MetaValue::Byte(0))], "{}", ctx(&ev));
+    assert_eq!(
+        v,
+        vec![(n + 1, MetaValue::Byte(1)), (n + 33, MetaValue::Byte(0))],
+        "{}",
+        ctx(&ev)
+    );
 }
 /// VANILLA: LivingEntity.updatingUsingItem: if the item in the used hand is
 ///   no longer the same item (`ItemStack.isSameItem`), stopUsingItem() and
@@ -456,5 +573,9 @@ async fn releasing_use_cancels_eating() {
 #[tokio::test(start_paused = true)]
 async fn eating_sends_no_particle_packets() {
     let (_s, _a, _n, ev) = use_item("bread", 1, START_FOOD, 0.0, 40).await;
-    assert!(ev.of(|p| matches!(p, Cb::Particles { .. })).is_empty(), "{}", ctx(&ev));
+    assert!(
+        ev.of(|p| matches!(p, Cb::Particles { .. })).is_empty(),
+        "{}",
+        ctx(&ev)
+    );
 }

@@ -2,8 +2,8 @@
 //! box edge, instant harming, and the lingering cloud's timeline.
 //! Awaiting independent validation.
 
-use super::edge_proj2_support::*;
 use super::edge_proj_support::{damage_type, removed};
+use super::edge_proj2_support::*;
 use super::pvp_layers::prepare;
 use super::pvp_support::{added, effect_updates, equip};
 use super::*;
@@ -24,7 +24,10 @@ const EDGE_OUT: [f64; 3] = [6.53, 64.0, 0.5];
 /// Uses the main-hand potion along +x with pitch 20 (`xRot + yOffset = 0`:
 /// a level throw) and steps `ticks` ticks.
 async fn throw_potion(b: &Backend, a: &Client, ticks: u64) {
-    a.send_all(vec![out::use_item(0, 1, YAW_POS_X, 20.0), out::client_tick_end()]);
+    a.send_all(vec![
+        out::use_item(0, 1, YAW_POS_X, 20.0),
+        out::client_tick_end(),
+    ]);
     b.quiet().await;
     for _ in 0..ticks {
         b.tick(1).await;
@@ -33,7 +36,11 @@ async fn throw_potion(b: &Backend, a: &Client, ticks: u64) {
 
 fn poison_of(events: &[Event], id: i32) -> Vec<(i32, i32)> {
     let poison = vanilla::mob_effect("poison");
-    effect_updates(events, id).into_iter().filter(|(e, _, _)| *e == poison).map(|(_, amp, dur)| (amp, dur)).collect()
+    effect_updates(events, id)
+        .into_iter()
+        .filter(|(e, _, _)| *e == poison)
+        .map(|(_, amp, dur)| (amp, dur))
+        .collect()
 }
 
 /// VANILLA: ThrowablePotionItem.use (`spawnProjectileFromRotation(...,
@@ -61,7 +68,12 @@ async fn splash_poison(b: &Backend) {
     equip(b, &a, "PvpAttacker", &[(HOTBAR0, SPLASH_POISON, 1)]).await;
     let near = extra(b, "PotionNear", NEAR, YAW_NEG_X, &[]).await;
     let edge = extra(b, "PotionEdge", EDGE_IN, YAW_NEG_X, &[]).await;
-    let players = [(&a, A_POS, "thrower"), (&d, B_POS, "target"), (&near, NEAR, "x 4.5"), (&edge, EDGE_IN, "x 6.52")];
+    let players = [
+        (&a, A_POS, "thrower"),
+        (&d, B_POS, "target"),
+        (&near, NEAR, "x 4.5"),
+        (&edge, EDGE_IN, "x 6.52"),
+    ];
     let marks: Vec<usize> = players.iter().map(|(c, _, _)| c.mark()).collect();
     throw_potion(b, &a, 8).await;
     let ae = a.events_since(marks[0]);
@@ -71,7 +83,11 @@ async fn splash_poison(b: &Backend) {
     for ((c, feet, what), m) in players.iter().zip(marks) {
         let (dur, _) = splash_outcome(B_POS, *feet);
         let want = if dur > 0 { vec![(0, dur)] } else { vec![] };
-        assert_eq!(poison_of(&c.events_since(m), c.entity()), want, "splash poison on the {what}");
+        assert_eq!(
+            poison_of(&c.events_since(m), c.entity()),
+            want,
+            "splash poison on the {what}"
+        );
     }
     for (c, _, _) in players {
         c.assert_healthy();
@@ -89,11 +105,23 @@ async fn splash_outside_query(b: &Backend) {
     let (a, d) = prepare(b, YAW_NEG_X, &[], &[]).await;
     equip(b, &a, "PvpAttacker", &[(HOTBAR0, SPLASH_POISON, 1)]).await;
     let far = extra(b, "PotionEdge", EDGE_OUT, YAW_NEG_X, &[]).await;
-    assert_eq!(splash_outcome(B_POS, EDGE_OUT), (0, 0), "test design: outside the query box");
+    assert_eq!(
+        splash_outcome(B_POS, EDGE_OUT),
+        (0, 0),
+        "test design: outside the query box"
+    );
     let (dm, fm) = (d.mark(), far.mark());
     throw_potion(b, &a, 8).await;
-    assert_eq!(poison_of(&d.events_since(dm), d.entity()), vec![(0, 900)], "direct hit at full strength");
-    assert_eq!(poison_of(&far.events_since(fm), far.entity()), vec![], "no poison beyond the query box");
+    assert_eq!(
+        poison_of(&d.events_since(dm), d.entity()),
+        vec![(0, 900)],
+        "direct hit at full strength"
+    );
+    assert_eq!(
+        poison_of(&far.events_since(fm), far.entity()),
+        vec![],
+        "no poison beyond the query box"
+    );
     a.assert_healthy();
     d.assert_healthy();
     far.assert_healthy();
@@ -114,7 +142,11 @@ async fn splash_harming(b: &Backend) {
     let (a, d) = prepare(b, YAW_NEG_X, &[], &[]).await;
     equip(b, &a, "PvpAttacker", &[(HOTBAR0, SPLASH_HARMING, 1)]).await;
     let near = extra(b, "PotionNear", NEAR, YAW_NEG_X, &[]).await;
-    let players = [(&a, A_POS, "thrower"), (&d, B_POS, "target"), (&near, NEAR, "x 4.5")];
+    let players = [
+        (&a, A_POS, "thrower"),
+        (&d, B_POS, "target"),
+        (&near, NEAR, "x 4.5"),
+    ];
     let marks: Vec<usize> = players.iter().map(|(c, _, _)| c.mark()).collect();
     throw_potion(b, &a, 8).await;
     let ae = a.events_since(marks[0]);
@@ -124,8 +156,16 @@ async fn splash_harming(b: &Backend) {
     for ((c, feet, what), m) in players.iter().zip(marks) {
         let (_, harm) = splash_outcome(B_POS, *feet);
         assert!(harm > 0, "test design: {what} is harmed");
-        assert_health(c, 20.0 - harm as f32, &format!("splash harming on the {what}"));
-        assert_eq!(damage_events(&c.events_since(m), c.entity()), vec![(ty, a.entity(), potion[0].0, None)], "indirect magic DamageEvent on the {what}");
+        assert_health(
+            c,
+            20.0 - harm as f32,
+            &format!("splash harming on the {what}"),
+        );
+        assert_eq!(
+            damage_events(&c.events_since(m), c.entity()),
+            vec![(ty, a.entity(), potion[0].0, None)],
+            "indirect magic DamageEvent on the {what}"
+        );
     }
     for (c, _, _) in players {
         c.assert_healthy();
@@ -180,10 +220,18 @@ fn cloud_timeline() -> (Vec<u32>, Vec<u32>, u32, f32) {
                 }
             }
         }
-        let out = (applied[0].clone(), applied[1].clone(), removed_at.expect("cloud discarded"), first_radius.unwrap());
+        let out = (
+            applied[0].clone(),
+            applied[1].clone(),
+            removed_at.expect("cloud discarded"),
+            first_radius.unwrap(),
+        );
         match &result {
             None => result = Some(out),
-            Some(o) => assert_eq!(o, &out, "test design: cloud outcome depends on the iteration order"),
+            Some(o) => assert_eq!(
+                o, &out,
+                "test design: cloud outcome depends on the iteration order"
+            ),
         }
     }
     result.unwrap()
@@ -191,7 +239,11 @@ fn cloud_timeline() -> (Vec<u32>, Vec<u32>, u32, f32) {
 
 /// Server ticks (relative to the potion's hit tick) of events selected by `f`.
 fn rel_ticks(events: &[Event], hit: u64, f: impl Fn(&Cb) -> bool) -> Vec<u64> {
-    events.iter().filter(|e| f(&e.pkt)).map(|e| e.tick - hit).collect()
+    events
+        .iter()
+        .filter(|e| f(&e.pkt))
+        .map(|e| e.tick - hit)
+        .collect()
 }
 
 /// VANILLA: ThrownLingeringPotion.onHitAsPotion (direct hit: cloud at the
@@ -229,22 +281,63 @@ async fn lingering_poison(b: &Backend) {
     let de = d.events_since(dm);
     let potion = added(&ae, "lingering_potion");
     assert_eq!(potion.len(), 1, "one lingering potion:\n{}", quiet(&ae));
-    let hit = ae.iter().find(|e| matches!(&e.pkt, Cb::RemoveEntities { ids } if ids.contains(&potion[0].0))).map(|e| e.tick).expect("the potion breaks");
+    let hit = ae
+        .iter()
+        .find(|e| matches!(&e.pkt, Cb::RemoveEntities { ids } if ids.contains(&potion[0].0)))
+        .map(|e| e.tick)
+        .expect("the potion breaks");
     let clouds = added_at(&ae, "area_effect_cloud");
     assert_eq!(clouds.len(), 1, "one cloud:\n{}", quiet(&ae));
     let (cloud, pos) = clouds[0];
     assert_eq!(pos, B_POS, "cloud at the hit player's position");
     let poison = vanilla::mob_effect("poison");
-    let target_applied = rel_ticks(&de, hit, |p| matches!(p, Cb::UpdateMobEffect { id, effect, amplifier: 0, duration: 225, .. } if *id == d.entity() && *effect == poison));
-    let thrower_applied = rel_ticks(&ae, hit, |p| matches!(p, Cb::UpdateMobEffect { id, effect, amplifier: 0, duration: 225, .. } if *id == a.entity() && *effect == poison));
-    assert_eq!(target_applied, target_ticks.iter().map(|t| u64::from(*t)).collect::<Vec<_>>(), "poison 225 on the target at these ticks after the hit:\n{}", quiet(&de));
-    assert_eq!(thrower_applied, thrower_ticks.iter().map(|t| u64::from(*t)).collect::<Vec<_>>(), "poison 225 on the thrower at these ticks after the hit");
-    assert_eq!(rel_ticks(&ae, hit, |p| matches!(p, Cb::RemoveEntities { ids } if ids.contains(&cloud))), vec![u64::from(gone)], "cloud removed when its radius drops below 0.5");
+    let target_applied = rel_ticks(
+        &de,
+        hit,
+        |p| matches!(p, Cb::UpdateMobEffect { id, effect, amplifier: 0, duration: 225, .. } if *id == d.entity() && *effect == poison),
+    );
+    let thrower_applied = rel_ticks(
+        &ae,
+        hit,
+        |p| matches!(p, Cb::UpdateMobEffect { id, effect, amplifier: 0, duration: 225, .. } if *id == a.entity() && *effect == poison),
+    );
+    assert_eq!(
+        target_applied,
+        target_ticks
+            .iter()
+            .map(|t| u64::from(*t))
+            .collect::<Vec<_>>(),
+        "poison 225 on the target at these ticks after the hit:\n{}",
+        quiet(&de)
+    );
+    assert_eq!(
+        thrower_applied,
+        thrower_ticks
+            .iter()
+            .map(|t| u64::from(*t))
+            .collect::<Vec<_>>(),
+        "poison 225 on the thrower at these ticks after the hit"
+    );
+    assert_eq!(
+        rel_ticks(
+            &ae,
+            hit,
+            |p| matches!(p, Cb::RemoveEntities { ids } if ids.contains(&cloud))
+        ),
+        vec![u64::from(gone)],
+        "cloud removed when its radius drops below 0.5"
+    );
     let radius = ae.iter().find_map(|e| match &e.pkt {
-        Cb::EntityData { id, values } if *id == cloud => values.iter().find(|(i, _)| *i == 8).map(|(_, v)| v.clone()),
+        Cb::EntityData { id, values } if *id == cloud => {
+            values.iter().find(|(i, _)| *i == 8).map(|(_, v)| v.clone())
+        }
         _ => None,
     });
-    assert_eq!(radius, Some(MetaValue::Float(first_radius)), "first radius update after the first two applications");
+    assert_eq!(
+        radius,
+        Some(MetaValue::Float(first_radius)),
+        "first radius update after the first two applications"
+    );
     a.assert_healthy();
     d.assert_healthy();
 }
@@ -270,18 +363,49 @@ async fn lingering_harming(b: &Backend) {
     let de = d.events_since(dm);
     let potion = added(&ae, "lingering_potion");
     assert_eq!(potion.len(), 1, "one lingering potion:\n{}", quiet(&ae));
-    let hit = ae.iter().find(|e| matches!(&e.pkt, Cb::RemoveEntities { ids } if ids.contains(&potion[0].0))).map(|e| e.tick).expect("the potion breaks");
+    let hit = ae
+        .iter()
+        .find(|e| matches!(&e.pkt, Cb::RemoveEntities { ids } if ids.contains(&potion[0].0)))
+        .map(|e| e.tick)
+        .expect("the potion breaks");
     let clouds = added_at(&ae, "area_effect_cloud");
     assert_eq!(clouds.len(), 1, "one cloud:\n{}", quiet(&ae));
     let cloud = clouds[0].0;
     let ty = damage_type(&d, "indirect_magic");
     let dmg = |events: &[Event], victim: i32| -> Vec<u64> {
-        rel_ticks(events, hit, |p| matches!(p, Cb::DamageEvent { id, source_type, cause, direct, .. } if *id == victim && *source_type == ty && *cause == a.entity() && *direct == cloud))
+        rel_ticks(
+            events,
+            hit,
+            |p| matches!(p, Cb::DamageEvent { id, source_type, cause, direct, .. } if *id == victim && *source_type == ty && *cause == a.entity() && *direct == cloud),
+        )
     };
-    assert_eq!(dmg(&de, d.entity()), target_ticks.iter().map(|t| u64::from(*t)).collect::<Vec<_>>(), "cloud harming on the target:\n{}", quiet(&de));
-    assert_eq!(dmg(&ae, a.entity()), thrower_ticks.iter().map(|t| u64::from(*t)).collect::<Vec<_>>(), "cloud harming on the thrower");
-    assert_health(&d, 20.0 - 3.0 * target_ticks.len() as f32, "3 per application on the target");
-    assert_health(&a, 20.0 - 3.0 * thrower_ticks.len() as f32, "3 once on the thrower");
+    assert_eq!(
+        dmg(&de, d.entity()),
+        target_ticks
+            .iter()
+            .map(|t| u64::from(*t))
+            .collect::<Vec<_>>(),
+        "cloud harming on the target:\n{}",
+        quiet(&de)
+    );
+    assert_eq!(
+        dmg(&ae, a.entity()),
+        thrower_ticks
+            .iter()
+            .map(|t| u64::from(*t))
+            .collect::<Vec<_>>(),
+        "cloud harming on the thrower"
+    );
+    assert_health(
+        &d,
+        20.0 - 3.0 * target_ticks.len() as f32,
+        "3 per application on the target",
+    );
+    assert_health(
+        &a,
+        20.0 - 3.0 * thrower_ticks.len() as f32,
+        "3 once on the thrower",
+    );
     a.assert_healthy();
     d.assert_healthy();
 }

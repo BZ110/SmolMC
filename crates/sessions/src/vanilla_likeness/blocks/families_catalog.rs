@@ -28,31 +28,70 @@ async fn check_door(block: &str, can_open_by_hand: bool) {
     let (s, a, y) = setup_flat("hand").await;
     let lo = [2, y, 0];
     let hi = [2, y + 1, 0];
-    s.fixture_block(lo, block, &[("facing", "east"), ("half", "lower"), ("hinge", "left"), ("open", "false")]).await;
-    s.fixture_block(hi, block, &[("facing", "east"), ("half", "upper"), ("hinge", "left"), ("open", "false")]).await;
+    s.fixture_block(
+        lo,
+        block,
+        &[
+            ("facing", "east"),
+            ("half", "lower"),
+            ("hinge", "left"),
+            ("open", "false"),
+        ],
+    )
+    .await;
+    s.fixture_block(
+        hi,
+        block,
+        &[
+            ("facing", "east"),
+            ("half", "upper"),
+            ("hinge", "left"),
+            ("open", "false"),
+        ],
+    )
+    .await;
     s.tick(1).await;
     use_on(&a, lo, WEST, face_center(WEST), 1);
     s.settle().await;
     s.tick(1).await;
-    let want = if can_open_by_hand { "open=true" } else { "open=false" };
-    assert!(describe(block_at(&a, lo)).contains(want), "{block} lower expected {want}, got {}", describe(block_at(&a, lo)));
-    assert!(describe(block_at(&a, hi)).contains(want), "{block} upper expected {want}, got {}", describe(block_at(&a, hi)));
+    let want = if can_open_by_hand {
+        "open=true"
+    } else {
+        "open=false"
+    };
+    assert!(
+        describe(block_at(&a, lo)).contains(want),
+        "{block} lower expected {want}, got {}",
+        describe(block_at(&a, lo))
+    );
+    assert!(
+        describe(block_at(&a, hi)).contains(want),
+        "{block} upper expected {want}, got {}",
+        describe(block_at(&a, hi))
+    );
     a.assert_healthy();
 }
 
 async fn check_fence_gate(block: &str) {
     let (s, a, y) = setup_flat("hand").await;
     let pos = [2, y, 0];
-    s.fixture_block(pos, block, &[("facing", "north"), ("open", "false")]).await;
+    s.fixture_block(pos, block, &[("facing", "north"), ("open", "false")])
+        .await;
     s.tick(1).await;
     use_on(&a, pos, WEST, face_center(WEST), 1);
     s.settle().await;
     s.tick(1).await;
-    assert!(describe(block_at(&a, pos)).contains("open=true"), "{block} must open on interact");
+    assert!(
+        describe(block_at(&a, pos)).contains("open=true"),
+        "{block} must open on interact"
+    );
     use_on(&a, pos, WEST, face_center(WEST), 2);
     s.settle().await;
     s.tick(1).await;
-    assert!(describe(block_at(&a, pos)).contains("open=false"), "{block} must close on second interact");
+    assert!(
+        describe(block_at(&a, pos)).contains("open=false"),
+        "{block} must close on second interact"
+    );
     a.assert_healthy();
 }
 
@@ -60,15 +99,30 @@ async fn check_button(block: &str, pulse_ticks: u64) {
     let (s, a, y) = setup_flat("hand").await;
     let pos = [2, y, 0];
     s.fixture_block([2, y - 1, 0], "stone", &[]).await;
-    s.fixture_block(pos, block, &[("face", "floor"), ("facing", "north"), ("powered", "false")]).await;
+    s.fixture_block(
+        pos,
+        block,
+        &[("face", "floor"), ("facing", "north"), ("powered", "false")],
+    )
+    .await;
     s.tick(1).await;
     use_on(&a, pos, UP, face_center(UP), 1);
     s.settle().await;
-    assert!(describe(block_at(&a, pos)).contains("powered=true"), "{block} pressed");
+    assert!(
+        describe(block_at(&a, pos)).contains("powered=true"),
+        "{block} pressed"
+    );
     s.tick(pulse_ticks - 1).await;
-    assert!(describe(block_at(&a, pos)).contains("powered=true"), "{block} still powered at tick {}", pulse_ticks - 1);
+    assert!(
+        describe(block_at(&a, pos)).contains("powered=true"),
+        "{block} still powered at tick {}",
+        pulse_ticks - 1
+    );
     s.tick(1).await;
-    assert!(describe(block_at(&a, pos)).contains("powered=false"), "{block} released at exact tick {pulse_ticks}");
+    assert!(
+        describe(block_at(&a, pos)).contains("powered=false"),
+        "{block} released at exact tick {pulse_ticks}"
+    );
     a.assert_healthy();
 }
 
@@ -78,15 +132,32 @@ async fn check_pressure_plate(block: &str, reacts_to_items: bool) {
     s.fixture_block([2, y - 1, 0], "stone", &[]).await;
     s.fixture_block(pos, block, &[("powered", "false")]).await;
     s.tick(1).await;
-    a.send_all(vec![out::move_pos_rot([2.5, f64::from(y), 0.5], 0.0, 90.0, true), out::client_tick_end()]);
+    a.send_all(vec![
+        out::move_pos_rot([2.5, f64::from(y), 0.5], 0.0, 90.0, true),
+        out::client_tick_end(),
+    ]);
     s.tick(1).await;
-    assert!(describe(block_at(&a, pos)).contains("powered=true"), "{block} must activate when player stands on it");
+    assert!(
+        describe(block_at(&a, pos)).contains("powered=true"),
+        "{block} must activate when player stands on it"
+    );
     a.send(out::player_action(out::DROP_ITEM, [0, 0, 0], DOWN, 0));
     s.settle().await;
-    a.send_all(vec![out::move_pos([0.5, f64::from(y), 0.5], true), out::client_tick_end()]);
+    a.send_all(vec![
+        out::move_pos([0.5, f64::from(y), 0.5], true),
+        out::client_tick_end(),
+    ]);
     s.tick(25).await;
-    let want = if reacts_to_items { "powered=true" } else { "powered=false" };
-    assert!(describe(block_at(&a, pos)).contains(want), "{block} item sensitivity expected {want}, got {}", describe(block_at(&a, pos)));
+    let want = if reacts_to_items {
+        "powered=true"
+    } else {
+        "powered=false"
+    };
+    assert!(
+        describe(block_at(&a, pos)).contains(want),
+        "{block} item sensitivity expected {want}, got {}",
+        describe(block_at(&a, pos))
+    );
     a.assert_healthy();
 }
 
@@ -97,39 +168,78 @@ async fn check_concrete_powder(powder: &str, concrete: &str) {
     use_on(&a, [2, y - 1, 0], UP, face_center(UP), 1);
     s.settle().await;
     s.tick(2).await;
-    assert_eq!(block_at(&a, [2, y, 0]), vanilla::default_state(concrete), "{powder} placed next to water must solidify to {concrete}");
+    assert_eq!(
+        block_at(&a, [2, y, 0]),
+        vanilla::default_state(concrete),
+        "{powder} placed next to water must solidify to {concrete}"
+    );
     a.assert_healthy();
 }
 
 async fn check_bed(block: &str) {
     let (s, a, y) = setup_flat(block).await;
-    a.send_all(vec![out::move_pos_rot([0.5, f64::from(y), 0.5], -90.0, 0.0, true), out::client_tick_end()]);
+    a.send_all(vec![
+        out::move_pos_rot([0.5, f64::from(y), 0.5], -90.0, 0.0, true),
+        out::client_tick_end(),
+    ]);
     s.tick(1).await;
     use_on(&a, [2, y - 1, 0], UP, face_center(UP), 1);
     s.settle().await;
     s.tick(1).await;
-    assert!(describe(block_at(&a, [2, y, 0])).starts_with(&format!("{block}[")), "{block} foot placed");
-    assert!(describe(block_at(&a, [3, y, 0])).starts_with(&format!("{block}[")), "{block} head placed");
+    assert!(
+        describe(block_at(&a, [2, y, 0])).starts_with(&format!("{block}[")),
+        "{block} foot placed"
+    );
+    assert!(
+        describe(block_at(&a, [3, y, 0])).starts_with(&format!("{block}[")),
+        "{block} head placed"
+    );
     // Break foot -> head must also clear to air.
-    a.send(out::player_action(out::START_DESTROY_BLOCK, [2, y, 0], WEST, 2));
+    a.send(out::player_action(
+        out::START_DESTROY_BLOCK,
+        [2, y, 0],
+        WEST,
+        2,
+    ));
     s.tick(8).await;
-    a.send(out::player_action(out::STOP_DESTROY_BLOCK, [2, y, 0], WEST, 3));
+    a.send(out::player_action(
+        out::STOP_DESTROY_BLOCK,
+        [2, y, 0],
+        WEST,
+        3,
+    ));
     s.settle().await;
     s.tick(2).await;
-    assert_eq!(block_at(&a, [2, y, 0]), vanilla::default_state("air"), "{block} foot broken");
-    assert_eq!(block_at(&a, [3, y, 0]), vanilla::default_state("air"), "{block} head removed with foot");
+    assert_eq!(
+        block_at(&a, [2, y, 0]),
+        vanilla::default_state("air"),
+        "{block} foot broken"
+    );
+    assert_eq!(
+        block_at(&a, [3, y, 0]),
+        vanilla::default_state("air"),
+        "{block} head removed with foot"
+    );
     a.assert_healthy();
 }
 
 async fn check_candle(block: &str) {
     let (s, a, y) = setup_flat("flint_and_steel").await;
     let pos = [2, y, 0];
-    s.fixture_block(pos, block, &[("candles", "1"), ("lit", "false"), ("waterlogged", "false")]).await;
+    s.fixture_block(
+        pos,
+        block,
+        &[("candles", "1"), ("lit", "false"), ("waterlogged", "false")],
+    )
+    .await;
     s.tick(1).await;
     use_on(&a, pos, UP, face_center(UP), 1);
     s.settle().await;
     s.tick(1).await;
-    assert!(describe(block_at(&a, pos)).contains("lit=true"), "{block} lit by flint_and_steel");
+    assert!(
+        describe(block_at(&a, pos)).contains("lit=true"),
+        "{block} lit by flint_and_steel"
+    );
     a.assert_healthy();
 }
 
@@ -137,16 +247,29 @@ async fn check_shulker_box(block: &str) {
     let (s, a, y) = setup_flat("diamond_pickaxe").await;
     let pos = [2, y, 0];
     s.fixture_block(pos, block, &[("facing", "up")]).await;
-    s.fixture_inventory(&a, &[(36, "diamond_pickaxe", 1), (37, "stone", 4)]).await;
+    s.fixture_inventory(&a, &[(36, "diamond_pickaxe", 1), (37, "stone", 4)])
+        .await;
     s.tick(1).await;
     use_on(&a, pos, WEST, face_center(WEST), 1);
     s.settle().await;
     s.tick(1).await;
     let (win, menu) = a.st().window.expect("shulker box menu opened");
-    assert_eq!(menu, vanilla::menu("shulker_box"), "{block} must open shulker_box menu");
+    assert_eq!(
+        menu,
+        vanilla::menu("shulker_box"),
+        "{block} must open shulker_box menu"
+    );
     let st_id = a.st().window_state;
     // Hotbar slot 1 in a 27-slot container is menu slot 27 + 27 + 1 = 55.
-    a.send(out::container_click(win, st_id, 55, 0, out::QUICK_MOVE, &[], None));
+    a.send(out::container_click(
+        win,
+        st_id,
+        55,
+        0,
+        out::QUICK_MOVE,
+        &[],
+        None,
+    ));
     s.tick(1).await;
     a.send(out::container_close(win));
     s.tick(1).await;
@@ -167,7 +290,10 @@ async fn check_shulker_box(block: &str) {
         }),
         _ => false,
     });
-    assert!(kept, "{block} drop must preserve 4x stone in `container` component");
+    assert!(
+        kept,
+        "{block} drop must preserve 4x stone in `container` component"
+    );
     a.assert_healthy();
 }
 
@@ -177,11 +303,18 @@ async fn check_light_emitter(block: &str, emission: u8) {
     let mark = a.mark();
     s.fixture_block(pos, block, &[]).await;
     s.tick(2).await;
-    assert_eq!(block_at(&a, pos), vanilla::default_state(block), "{block} placed");
+    assert_eq!(
+        block_at(&a, pos),
+        vanilla::default_state(block),
+        "{block} placed"
+    );
     // Vanilla sends ClientboundLightUpdatePacket (play_cb::LIGHT_UPDATE) whenever block light changes.
     let ev = a.events_since(mark);
     let has_light_pkt = ev.iter().any(|e| e.id == vanilla::play_cb::LIGHT_UPDATE);
-    assert!(has_light_pkt, "{block} (light={emission}) must emit LightUpdate on placement");
+    assert!(
+        has_light_pkt,
+        "{block} (light={emission}) must emit LightUpdate on placement"
+    );
     a.assert_healthy();
 }
 

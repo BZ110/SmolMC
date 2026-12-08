@@ -36,15 +36,20 @@
 //!   returns before `attack`), `world/item/component/AttackRange.java`
 //!   `defaultFor` (max = ENTITY_INTERACTION_RANGE, margin 0).
 use super::edge_components_support::*;
-use super::edge_melee_support::{arena, atk, dual_cases, exact, first_motion, p, resting, S};
-use super::formulas::{after_armor, knockback, lp_vec3_roundtrip, melee_damage, mth_cos, mth_sin, strength_delay, strength_scale, yaw_rad, DEFAULT_KNOCKBACK};
+use super::edge_melee_support::{S, arena, atk, dual_cases, exact, first_motion, p, resting};
+use super::formulas::{
+    DEFAULT_KNOCKBACK, after_armor, knockback, lp_vec3_roundtrip, melee_damage, mth_cos, mth_sin,
+    strength_delay, strength_scale, yaw_rad,
+};
 use super::*;
 use crate::vanilla_likeness::harness::backend::Backend;
 use crate::vanilla_likeness::harness::packets::Component;
 
 /// One `attribute_modifiers` entry in item-argument SNBT.
 fn modifier(attr: &str, amount: f64, slot: &str) -> String {
-    format!("{{type:\"minecraft:{attr}\",id:\"vl:{attr}\",amount:{amount:?},operation:\"add_value\",slot:\"{slot}\"}}")
+    format!(
+        "{{type:\"minecraft:{attr}\",id:\"vl:{attr}\",amount:{amount:?},operation:\"add_value\",slot:\"{slot}\"}}"
+    )
 }
 fn with_mods(item: &str, mods: &[String]) -> String {
     format!("{item}[attribute_modifiers=[{}]]", mods.join(","))
@@ -61,7 +66,13 @@ fn has_mods(n: usize) -> impl Fn(&Component) -> bool {
 /// DETECTS: slot groups ignored, off-hand modifiers never applied.
 async fn attack_damage_slot(b: &Backend, slot: usize, group: &str, want: f32) {
     let item = with_mods("stick", &[modifier("attack_damage", 5.0, group)]);
-    let f = arena(b, p(A_POS, YAW_POS_X, &[(slot, item.as_str(), 1)]), p(B_POS, YAW_NEG_X, &[]), None).await;
+    let f = arena(
+        b,
+        p(A_POS, YAW_POS_X, &[(slot, item.as_str(), 1)]),
+        p(B_POS, YAW_NEG_X, &[]),
+        None,
+    )
+    .await;
     expect_component(b, &f.a, slot, "attribute_modifiers", has_mods(1)).await;
     hit(b, &f.a, &f.d).await;
     assert_health(&f.d, want, &format!("stick in slot {slot}, group {group}"));
@@ -75,10 +86,20 @@ async fn attack_damage_slot(b: &Backend, slot: usize, group: &str, want: f32) {
 /// DETECTS: armor only from armor items, `any` treated as `armor`.
 async fn held_armor(b: &Backend, group: &str, counts: bool) {
     let item = with_mods("stick", &[modifier("armor", 10.0, group)]);
-    let f = arena(b, p(A_POS, YAW_POS_X, &[(HOTBAR0, "diamond_sword", 1)]), p(B_POS, YAW_NEG_X, &[(HOTBAR0, item.as_str(), 1)]), None).await;
+    let f = arena(
+        b,
+        p(A_POS, YAW_POS_X, &[(HOTBAR0, "diamond_sword", 1)]),
+        p(B_POS, YAW_NEG_X, &[(HOTBAR0, item.as_str(), 1)]),
+        None,
+    )
+    .await;
     expect_component(b, &f.d, HOTBAR0, "attribute_modifiers", has_mods(1)).await;
     hit(b, &f.a, &f.d).await;
-    let want = if counts { 20.0f32 - after_armor(7.0, 10.0, 0.0) } else { 13.0 };
+    let want = if counts {
+        20.0f32 - after_armor(7.0, 10.0, 0.0)
+    } else {
+        13.0
+    };
     assert_health(&f.d, want, &format!("held armor modifier, group {group}"));
     f.d.assert_healthy();
 }
@@ -92,14 +113,28 @@ async fn held_armor(b: &Backend, group: &str, counts: bool) {
 /// DETECTS: knockback resistance from item modifiers ignored, the default
 ///   chestplate armor kept after replacing the component.
 async fn full_knockback_resistance(b: &Backend) {
-    let chest = with_mods("diamond_chestplate", &[modifier("knockback_resistance", 1.0, "chest")]);
-    let f = arena(b, p(A_POS, YAW_POS_X, &[(HOTBAR0, "diamond_sword", 1)]), p(B_POS, YAW_NEG_X, &[(CHEST, chest.as_str(), 1)]), None).await;
+    let chest = with_mods(
+        "diamond_chestplate",
+        &[modifier("knockback_resistance", 1.0, "chest")],
+    );
+    let f = arena(
+        b,
+        p(A_POS, YAW_POS_X, &[(HOTBAR0, "diamond_sword", 1)]),
+        p(B_POS, YAW_NEG_X, &[(CHEST, chest.as_str(), 1)]),
+        None,
+    )
+    .await;
     expect_component(b, &f.d, CHEST, "attribute_modifiers", has_mods(1)).await;
     let m = f.d.mark();
     exact(b, vec![S::Send(&f.a, atk(f.d.entity())), S::Ticks(2)]).await;
     let ev = f.d.events_since(m);
     assert_health(&f.d, 13.0, "no armor left on the chestplate");
-    assert_eq!(first_motion(&ev, f.d.entity()), Some(lp_vec3_roundtrip(resting())), "no knockback: {}", quiet(&ev));
+    assert_eq!(
+        first_motion(&ev, f.d.entity()),
+        Some(lp_vec3_roundtrip(resting())),
+        "no knockback: {}",
+        quiet(&ev)
+    );
     f.d.assert_healthy();
 }
 
@@ -112,16 +147,41 @@ async fn full_knockback_resistance(b: &Backend) {
 /// DETECTS: ATTACK_KNOCKBACK from items ignored or not halved.
 async fn attack_knockback(b: &Backend) {
     let item = with_mods("stick", &[modifier("attack_knockback", 2.0, "mainhand")]);
-    let f = arena(b, p(A_POS, YAW_POS_X, &[(HOTBAR0, item.as_str(), 1)]), p(B_POS, YAW_NEG_X, &[]), None).await;
+    let f = arena(
+        b,
+        p(A_POS, YAW_POS_X, &[(HOTBAR0, item.as_str(), 1)]),
+        p(B_POS, YAW_NEG_X, &[]),
+        None,
+    )
+    .await;
     expect_component(b, &f.a, HOTBAR0, "attribute_modifiers", has_mods(1)).await;
     let m = f.d.mark();
     exact(b, vec![S::Send(&f.a, atk(f.d.entity())), S::Ticks(2)]).await;
     let ev = f.d.events_since(m);
     assert_health(&f.d, 19.0, "stick punch");
-    let base = knockback(resting(), DEFAULT_KNOCKBACK, A_POS[0] - B_POS[0], A_POS[2] - B_POS[2], 0.0, true);
+    let base = knockback(
+        resting(),
+        DEFAULT_KNOCKBACK,
+        A_POS[0] - B_POS[0],
+        A_POS[2] - B_POS[2],
+        0.0,
+        true,
+    );
     let r = yaw_rad(YAW_POS_X);
-    let want = knockback(base, f64::from(2.0f32 / 2.0f32), f64::from(mth_sin(r)), -f64::from(mth_cos(r)), 0.0, true);
-    assert_eq!(first_motion(&ev, f.d.entity()), Some(lp_vec3_roundtrip(want)), "extra knockback 1.0 (wire of {want:?}): {}", quiet(&ev));
+    let want = knockback(
+        base,
+        f64::from(2.0f32 / 2.0f32),
+        f64::from(mth_sin(r)),
+        -f64::from(mth_cos(r)),
+        0.0,
+        true,
+    );
+    assert_eq!(
+        first_motion(&ev, f.d.entity()),
+        Some(lp_vec3_roundtrip(want)),
+        "extra knockback 1.0 (wire of {want:?}): {}",
+        quiet(&ev)
+    );
     f.d.assert_healthy();
 }
 
@@ -132,8 +192,20 @@ async fn attack_knockback(b: &Backend) {
 /// EXPECT: target 13, bystander (2.5, 64, 1.5) 15.5.
 /// DETECTS: SWEEPING_DAMAGE_RATIO only from Sweeping Edge.
 async fn sweeping_ratio(b: &Backend) {
-    let sword = with_mods("diamond_sword", &[modifier("attack_damage", 6.0, "mainhand"), modifier("sweeping_damage_ratio", 0.5, "mainhand")]);
-    let f = arena(b, p(A_POS, YAW_POS_X, &[(HOTBAR0, sword.as_str(), 1)]), p(B_POS, YAW_NEG_X, &[]), Some(p([2.5, 64.0, 1.5], YAW_NEG_X, &[]))).await;
+    let sword = with_mods(
+        "diamond_sword",
+        &[
+            modifier("attack_damage", 6.0, "mainhand"),
+            modifier("sweeping_damage_ratio", 0.5, "mainhand"),
+        ],
+    );
+    let f = arena(
+        b,
+        p(A_POS, YAW_POS_X, &[(HOTBAR0, sword.as_str(), 1)]),
+        p(B_POS, YAW_NEG_X, &[]),
+        Some(p([2.5, 64.0, 1.5], YAW_NEG_X, &[])),
+    )
+    .await;
     expect_component(b, &f.a, HOTBAR0, "attribute_modifiers", has_mods(2)).await;
     let m = f.a.mark();
     f.a.send_all(atk(f.d.entity()));
@@ -141,7 +213,10 @@ async fn sweeping_ratio(b: &Backend) {
     b.tick_bulk(2).await;
     assert_health(&f.d, 13.0, "target");
     assert_health(f.c(), 15.5, "bystander: 1 + 0.5 * 7");
-    assert!(has_sound(&f.a.events_since(m), "entity.player.attack.sweep"), "sweep sound");
+    assert!(
+        has_sound(&f.a.events_since(m), "entity.player.attack.sweep"),
+        "sweep sound"
+    );
     f.a.assert_healthy();
 }
 
@@ -153,13 +228,26 @@ async fn sweeping_ratio(b: &Backend) {
 /// EXPECT: main hand: health 19; off hand: health 20 and no attack sound.
 /// DETECTS: interaction range from items ignored, reach hard-coded.
 async fn reach(b: &Backend, slot: usize, lands: bool) {
-    let item = with_mods("stick", &[modifier("entity_interaction_range", 2.0, "mainhand")]);
+    let item = with_mods(
+        "stick",
+        &[modifier("entity_interaction_range", 2.0, "mainhand")],
+    );
     let far = [7.8, 64.0, 0.5];
-    let f = arena(b, p(A_POS, YAW_POS_X, &[(slot, item.as_str(), 1)]), p(far, YAW_NEG_X, &[]), None).await;
+    let f = arena(
+        b,
+        p(A_POS, YAW_POS_X, &[(slot, item.as_str(), 1)]),
+        p(far, YAW_NEG_X, &[]),
+        None,
+    )
+    .await;
     expect_component(b, &f.a, slot, "attribute_modifiers", has_mods(1)).await;
     let m = f.a.mark();
     hit(b, &f.a, &f.d).await;
-    assert_health(&f.d, if lands { 19.0 } else { 20.0 }, &format!("attack at distance 7 with the stick in slot {slot}"));
+    assert_health(
+        &f.d,
+        if lands { 19.0 } else { 20.0 },
+        &format!("attack at distance 7 with the stick in slot {slot}"),
+    );
     let sounds = super::edge_melee_support::attack_sounds(&f.a.events_since(m));
     assert_eq!(sounds.is_empty(), !lands, "attack sounds: {sounds:?}");
     f.d.assert_healthy();
@@ -174,12 +262,37 @@ async fn reach(b: &Backend, slot: usize, lands: bool) {
 /// DETECTS: ATTACK_SPEED from item modifiers ignored (default 4: full
 ///   charge, health 6).
 async fn attack_speed(b: &Backend) {
-    let item = with_mods("stick", &[modifier("attack_damage", 6.0, "mainhand"), modifier("attack_speed", -3.0, "mainhand")]);
-    let f = arena(b, p(A_POS, YAW_POS_X, &[(HOTBAR0, item.as_str(), 1)]), p(B_POS, YAW_NEG_X, &[]), None).await;
+    let item = with_mods(
+        "stick",
+        &[
+            modifier("attack_damage", 6.0, "mainhand"),
+            modifier("attack_speed", -3.0, "mainhand"),
+        ],
+    );
+    let f = arena(
+        b,
+        p(A_POS, YAW_POS_X, &[(HOTBAR0, item.as_str(), 1)]),
+        p(B_POS, YAW_NEG_X, &[]),
+        None,
+    )
+    .await;
     expect_component(b, &f.a, HOTBAR0, "attribute_modifiers", has_mods(2)).await;
-    exact(b, vec![S::Send(&f.a, atk(f.d.entity())), S::Ticks(10), S::Send(&f.a, atk(f.d.entity())), S::Ticks(2)]).await;
+    exact(
+        b,
+        vec![
+            S::Send(&f.a, atk(f.d.entity())),
+            S::Ticks(10),
+            S::Send(&f.a, atk(f.d.entity())),
+            S::Ticks(2),
+        ],
+    )
+    .await;
     let s = strength_scale(10, strength_delay(4.0 - 3.0));
-    assert_health(&f.d, 13.0f32 - melee_damage(7.0, s, false), &format!("second hit at scale {s}"));
+    assert_health(
+        &f.d,
+        13.0f32 - melee_damage(7.0, s, false),
+        &format!("second hit at scale {s}"),
+    );
     f.d.assert_healthy();
 }
 
@@ -194,18 +307,47 @@ async fn attack_speed(b: &Backend) {
 ///   (k = 7) or `entity.player.attack.nodamage` (k = 8).
 /// DETECTS: minimum charge ignored, tolerance 5 missing.
 async fn minimum_charge(b: &Backend, k: u64) {
-    let f = arena(b, p(A_POS, YAW_POS_X, &[(HOTBAR0, "diamond_sword[minimum_attack_charge=1.0f]", 1)]), p(B_POS, YAW_NEG_X, &[]), None).await;
-    expect_component(b, &f.a, HOTBAR0, "minimum_attack_charge", |c| *c == Component::Float(1.0)).await;
+    let f = arena(
+        b,
+        p(
+            A_POS,
+            YAW_POS_X,
+            &[(HOTBAR0, "diamond_sword[minimum_attack_charge=1.0f]", 1)],
+        ),
+        p(B_POS, YAW_NEG_X, &[]),
+        None,
+    )
+    .await;
+    expect_component(b, &f.a, HOTBAR0, "minimum_attack_charge", |c| {
+        *c == Component::Float(1.0)
+    })
+    .await;
     let delay = strength_delay(super::formulas::attack_speed(-2.4));
-    assert_eq!(((k + 5) as f32 / delay) < 1.0, k == 7, "row choice matches cannotAttackWithItem");
+    assert_eq!(
+        ((k + 5) as f32 / delay) < 1.0,
+        k == 7,
+        "row choice matches cannotAttackWithItem"
+    );
     let m = f.a.mark();
-    exact(b, vec![S::Send(&f.a, atk(f.d.entity())), S::Ticks(k), S::Send(&f.a, atk(f.d.entity())), S::Ticks(2)]).await;
+    exact(
+        b,
+        vec![
+            S::Send(&f.a, atk(f.d.entity())),
+            S::Ticks(k),
+            S::Send(&f.a, atk(f.d.entity())),
+            S::Ticks(2),
+        ],
+    )
+    .await;
     let sounds = super::edge_melee_support::attack_sounds(&f.a.events_since(m));
     let mut want = vec!["entity.player.attack.sweep".to_string()];
     if k == 8 {
         want.push("entity.player.attack.nodamage".into());
     }
-    assert_eq!(sounds, want, "first hit (full-strength sweep), then the attack {k} ticks later");
+    assert_eq!(
+        sounds, want,
+        "first hit (full-strength sweep), then the attack {k} ticks later"
+    );
     assert_health(&f.d, 13.0, "only the first hit lands");
     f.d.assert_healthy();
 }

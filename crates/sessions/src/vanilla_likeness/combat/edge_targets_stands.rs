@@ -49,17 +49,37 @@ fn s(v: &[&str]) -> Vec<String> {
     v.iter().map(|x| x.to_string()).collect()
 }
 fn assert_broken(ev: &[Event], stand: i32, drop: bool, what: &str) {
-    assert!(removed(ev, stand), "{what}: RemoveEntities(stand) expected:\n{}", quiet(ev));
+    assert!(
+        removed(ev, stand),
+        "{what}: RemoveEntities(stand) expected:\n{}",
+        quiet(ev)
+    );
     assert_eq!(sound_count(ev, BREAK), 1, "{what}: exactly one {BREAK}");
     let planks = vanilla::default_state("oak_planks");
-    assert_eq!(particles(ev, "block"), vec![(10, Some(planks))], "{what}: showBreakingParticles = BLOCK(oak_planks) × 10");
-    let want: Vec<String> = if drop { vec!["armor_stand x1".to_string()] } else { vec![] };
+    assert_eq!(
+        particles(ev, "block"),
+        vec![(10, Some(planks))],
+        "{what}: showBreakingParticles = BLOCK(oak_planks) × 10"
+    );
+    let want: Vec<String> = if drop {
+        vec!["armor_stand x1".to_string()]
+    } else {
+        vec![]
+    };
     assert_eq!(dropped(ev), want, "{what}: dropped items");
 }
 fn assert_intact(ev: &[Event], stand: i32, what: &str) {
-    assert!(!removed(ev, stand), "{what}: stand must stay:\n{}", quiet(ev));
+    assert!(
+        !removed(ev, stand),
+        "{what}: stand must stay:\n{}",
+        quiet(ev)
+    );
     assert_eq!(sound_count(ev, BREAK), 0, "{what}: no break sound");
-    assert!(dropped(ev).is_empty(), "{what}: no drops, got {:?}", dropped(ev));
+    assert!(
+        dropped(ev).is_empty(),
+        "{what}: no drops, got {:?}",
+        dropped(ev)
+    );
 }
 
 /// VANILLA: survival fist, first hit: `gameTime - 0 > 5` → EntityEvent 32,
@@ -75,8 +95,15 @@ async fn first_punch(b: &Backend) {
     let ev = hit(b, &f.a, stand).await;
     assert_eq!(entity_events(&ev, stand), vec![32], "wobble event");
     assert_eq!(attack_sounds(&ev), s(&[STRONG]));
-    assert_eq!(sound_count(&ev, "entity.armor_stand.hit"), 0, "the hit sound is client-local");
-    assert!(damage_events(&ev, stand).is_empty(), "no DamageEvent for an armor stand hit");
+    assert_eq!(
+        sound_count(&ev, "entity.armor_stand.hit"),
+        0,
+        "the hit sound is client-local"
+    );
+    assert!(
+        damage_events(&ev, stand).is_empty(),
+        "no DamageEvent for an armor stand hit"
+    );
     assert_intact(&ev, stand, "first punch");
     f.a.assert_healthy();
 }
@@ -95,17 +122,38 @@ async fn second_punch(b: &Backend, gap: u64) {
     let (stand, _) = summon(b, &f.a, "armor_stand", STAND, "{}").await;
     let m = f.a.mark();
     unfreeze(b).await;
-    exact(b, vec![S::Send(&f.a, atk(stand)), S::Ticks(gap), S::Send(&f.a, atk(stand)), S::Ticks(3)]).await;
+    exact(
+        b,
+        vec![
+            S::Send(&f.a, atk(stand)),
+            S::Ticks(gap),
+            S::Send(&f.a, atk(stand)),
+            S::Ticks(3),
+        ],
+    )
+    .await;
     b.freeze().await;
     b.tick_bulk(1).await;
     let ev = f.a.events_since(m);
     let second = if gap >= 5 { STRONG } else { WEAK };
-    assert_eq!(attack_sounds(&ev), s(&[STRONG, second]), "attack sounds (gap {gap})");
+    assert_eq!(
+        attack_sounds(&ev),
+        s(&[STRONG, second]),
+        "attack sounds (gap {gap})"
+    );
     if gap <= 5 {
-        assert_eq!(entity_events(&ev, stand), vec![32], "one wobble before the break (gap {gap})");
+        assert_eq!(
+            entity_events(&ev, stand),
+            vec![32],
+            "one wobble before the break (gap {gap})"
+        );
         assert_broken(&ev, stand, true, &format!("second punch {gap} ticks later"));
     } else {
-        assert_eq!(entity_events(&ev, stand), vec![32, 32], "second wobble (gap {gap})");
+        assert_eq!(
+            entity_events(&ev, stand),
+            vec![32, 32],
+            "second wobble (gap {gap})"
+        );
         assert_intact(&ev, stand, &format!("second punch {gap} ticks later"));
     }
     f.a.assert_healthy();
@@ -126,7 +174,10 @@ async fn creative_break(b: &Backend, nbt: &str) {
     let (stand, _) = summon(b, &f.a, "armor_stand", STAND, nbt).await;
     let ev = hit(b, &f.a, stand).await;
     assert_eq!(attack_sounds(&ev), s(&[STRONG]));
-    assert!(entity_events(&ev, stand).is_empty(), "no wobble in creative");
+    assert!(
+        entity_events(&ev, stand).is_empty(),
+        "no wobble in creative"
+    );
     assert_broken(&ev, stand, false, &format!("creative hit on {nbt}"));
     f.a.assert_healthy();
 }
@@ -165,7 +216,12 @@ async fn sword_wobble_wears(b: &Backend) {
     assert_eq!(entity_events(&ev, stand), vec![32]);
     assert_eq!(attack_sounds(&ev), s(&["entity.player.attack.sweep"]));
     b.refresh_inventory(&f.a).await;
-    assert_eq!(slot_damage(&f.a, HOTBAR0), Some(1), "sword wear: {}", slot_show(&f.a, HOTBAR0));
+    assert_eq!(
+        slot_damage(&f.a, HOTBAR0),
+        Some(1),
+        "sword wear: {}",
+        slot_show(&f.a, HOTBAR0)
+    );
     f.a.assert_healthy();
 }
 
@@ -184,14 +240,26 @@ async fn crit_on_stand(b: &Backend) {
         vec![
             S::Send(&f.a, mv(&f.a, [0.5, 65.0, 0.5], YAW_POS_X, false)),
             S::Ticks(1),
-            S::Send(&f.a, vec![out::move_pos_rot([0.5, 64.5, 0.5], YAW_POS_X, 0.0, false), out::attack(stand), out::client_tick_end()]),
+            S::Send(
+                &f.a,
+                vec![
+                    out::move_pos_rot([0.5, 64.5, 0.5], YAW_POS_X, 0.0, false),
+                    out::attack(stand),
+                    out::client_tick_end(),
+                ],
+            ),
             S::Ticks(2),
         ],
     )
     .await;
     let ev = f.a.events_since(m);
     assert_eq!(attack_sounds(&ev), s(&["entity.player.attack.crit"]));
-    assert_eq!(animations(&ev, stand, CRIT_ANIM), 1, "crit animation on the stand:\n{}", quiet(&ev));
+    assert_eq!(
+        animations(&ev, stand, CRIT_ANIM),
+        1,
+        "crit animation on the stand:\n{}",
+        quiet(&ev)
+    );
     assert_eq!(entity_events(&ev, stand), vec![32]);
     f.a.assert_healthy();
 }
@@ -206,14 +274,23 @@ async fn arrow_breaks(b: &Backend) {
     let f = solo(b, &[(HOTBAR0, "bow", 1), (OFFHAND, "arrow", 1)]).await;
     let (stand, _) = summon(b, &f.a, "armor_stand", STAND, "{}").await;
     let m = f.a.mark();
-    f.a.send_all(vec![out::use_item(0, 1, YAW_POS_X, 0.0), out::client_tick_end()]);
+    f.a.send_all(vec![
+        out::use_item(0, 1, YAW_POS_X, 0.0),
+        out::client_tick_end(),
+    ]);
     b.quiet().await;
     b.tick_bulk(30).await;
-    f.a.send_all(vec![out::player_action(out::RELEASE_USE_ITEM, [0; 3], 0, 2), out::client_tick_end()]);
+    f.a.send_all(vec![
+        out::player_action(out::RELEASE_USE_ITEM, [0; 3], 0, 2),
+        out::client_tick_end(),
+    ]);
     b.quiet().await;
     b.tick_bulk(10).await;
     let ev = f.a.events_since(m);
-    assert!(entity_events(&ev, stand).is_empty(), "an arrow never wobbles a stand");
+    assert!(
+        entity_events(&ev, stand).is_empty(),
+        "an arrow never wobbles a stand"
+    );
     assert_broken(&ev, stand, true, "arrow hit");
     f.a.assert_healthy();
 }
@@ -237,9 +314,21 @@ async fn explosion_breaks_without_item(b: &Backend) {
     summon(b, &f.a, "tnt", [8.5, 64.0, 2.5], "{fuse:0s}").await;
     b.tick_bulk(3).await;
     let ev = f.a.events_since(m);
-    assert!(removed(&ev, stand), "stand removed by the explosion:\n{}", quiet(&ev));
-    assert_eq!(sound_count(&ev, BREAK), 1, "brokenByAnything plays the break sound");
-    assert!(!dropped(&ev).iter().any(|d| d.starts_with("armor_stand")), "no armor_stand item from an explosion: {:?}", dropped(&ev));
+    assert!(
+        removed(&ev, stand),
+        "stand removed by the explosion:\n{}",
+        quiet(&ev)
+    );
+    assert_eq!(
+        sound_count(&ev, BREAK),
+        1,
+        "brokenByAnything plays the break sound"
+    );
+    assert!(
+        !dropped(&ev).iter().any(|d| d.starts_with("armor_stand")),
+        "no armor_stand item from an explosion: {:?}",
+        dropped(&ev)
+    );
     f.a.assert_healthy();
 }
 
@@ -278,12 +367,24 @@ async fn fire_burns(b: &Backend) {
     b.tick_bulk(1).await;
     let (stand, _) = summon(b, &f.a, "armor_stand", STAND, "{}").await;
     let m = f.a.mark();
-    b.until(&f.a, 200, "stand burnt", move |st| st.events[m..].iter().any(|e| matches!(&e.pkt, Cb::RemoveEntities { ids } if ids.contains(&stand)))).await;
+    b.until(&f.a, 200, "stand burnt", move |st| {
+        st.events[m..]
+            .iter()
+            .any(|e| matches!(&e.pkt, Cb::RemoveEntities { ids } if ids.contains(&stand)))
+    })
+    .await;
     b.tick_bulk(2).await;
     let ev = f.a.events_since(m);
-    assert!(entity_events(&ev, stand).is_empty(), "fire never wobbles a stand");
+    assert!(
+        entity_events(&ev, stand).is_empty(),
+        "fire never wobbles a stand"
+    );
     assert_eq!(sound_count(&ev, BREAK), 1, "brokenByAnything break sound");
-    assert!(!dropped(&ev).iter().any(|d| d.starts_with("armor_stand")), "no armor_stand item from fire: {:?}", dropped(&ev));
+    assert!(
+        !dropped(&ev).iter().any(|d| d.starts_with("armor_stand")),
+        "no armor_stand item from fire: {:?}",
+        dropped(&ev)
+    );
     let hp = data_floats(&ev, stand, 9);
     assert!(!hp.is_empty(), "health updates while burning");
     let mut want = vec![20.0f32 - 0.15];
@@ -296,10 +397,16 @@ async fn fire_burns(b: &Backend) {
     }
     let mut at = 0;
     for h in &hp {
-        let i = want[at..].iter().position(|w| w == h).unwrap_or_else(|| panic!("health {h} is not a later value of {want:?} (updates {hp:?})"));
+        let i = want[at..].iter().position(|w| w == h).unwrap_or_else(|| {
+            panic!("health {h} is not a later value of {want:?} (updates {hp:?})")
+        });
         at += i + 1;
     }
-    assert_eq!(hp.last(), want.last(), "last health before the break (updates {hp:?}, per tick {want:?})");
+    assert_eq!(
+        hp.last(),
+        want.last(),
+        "last health before the break (updates {hp:?}, per tick {want:?})"
+    );
     f.a.assert_healthy();
 }
 

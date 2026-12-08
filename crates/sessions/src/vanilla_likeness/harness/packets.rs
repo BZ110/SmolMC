@@ -24,7 +24,11 @@ impl Stack {
         self.count <= 0
     }
     pub fn name(&self) -> &'static str {
-        if self.is_empty() { "air" } else { vanilla::item_name(self.item) }
+        if self.is_empty() {
+            "air"
+        } else {
+            vanilla::item_name(self.item)
+        }
     }
     pub fn damage(&self) -> Option<i32> {
         let id = vanilla::component_id("damage");
@@ -40,7 +44,13 @@ impl Stack {
         } else if self.components.is_empty() && self.removed.is_empty() {
             format!("{}x{}", self.count, self.name())
         } else {
-            format!("{}x{}{:?}-{:?}", self.count, self.name(), self.components, self.removed)
+            format!(
+                "{}x{}{:?}-{:?}",
+                self.count,
+                self.name(),
+                self.components,
+                self.removed
+            )
         }
     }
 }
@@ -60,10 +70,22 @@ pub enum Component {
     Bool(bool),
     Text(Text),
     Nbt(Nbt),
-    Potion { potion: Option<i32>, color: Option<i32>, effects: usize, name: Option<String> },
+    Potion {
+        potion: Option<i32>,
+        color: Option<i32>,
+        effects: usize,
+        name: Option<String>,
+    },
     /// `WrittenBookContent` (filtered variants dropped; `filtered_*` record
     /// whether one was present).
-    WrittenBook { title: String, filtered_title: bool, author: String, generation: i32, pages: Vec<Text>, resolved: bool },
+    WrittenBook {
+        title: String,
+        filtered_title: bool,
+        author: String,
+        generation: i32,
+        pages: Vec<Text>,
+        resolved: bool,
+    },
     /// `WritableBookContent.STREAM_CODEC`: list of `Filterable<String>`.
     WritableBook(Vec<String>),
     /// `ItemEnchantments.STREAM_CODEC`: `(enchantment_registry_id, level)` pairs.
@@ -71,11 +93,17 @@ pub enum Component {
     /// `FireworkExplosion.STREAM_CODEC`.
     FireworkExplosion(FireworkExplosionData),
     /// `Fireworks.STREAM_CODEC`: `(flight_duration, explosions)`.
-    Fireworks { flight_duration: i32, explosions: Vec<FireworkExplosionData> },
+    Fireworks {
+        flight_duration: i32,
+        explosions: Vec<FireworkExplosionData>,
+    },
     /// `BannerPatternLayers.STREAM_CODEC`: `(holder_id_or_inline_asset, dye_color)` pairs.
     BannerPatterns(Vec<(String, i32)>),
     /// `ArmorTrim.STREAM_CODEC`: `(material_id_or_inline, pattern_id_or_inline)`.
-    Trim { material: String, pattern: String },
+    Trim {
+        material: String,
+        pattern: String,
+    },
     /// `ItemContainerContents.STREAM_CODEC`: optional nested `ItemStackTemplate` slots.
     Container(Vec<Option<Stack>>),
     /// `BundleContents.STREAM_CODEC`: nested `ItemStackTemplate` list.
@@ -83,7 +111,10 @@ pub enum Component {
     /// `ChargedProjectiles.STREAM_CODEC`: up to 1024 nested `ItemStackTemplate`s.
     ChargedProjectiles(Vec<Stack>),
     /// `Weapon.STREAM_CODEC`: VarInt item_damage_per_attack, float disable_blocking_for_seconds.
-    Weapon { damage_per_attack: i32, disable_blocking_seconds: f32 },
+    Weapon {
+        damage_per_attack: i32,
+        disable_blocking_seconds: f32,
+    },
     /// `BlocksAttacks.STREAM_CODEC`.
     BlocksAttacks(BlocksAttacksData),
     /// `DamageResistant.STREAM_CODEC`: `HolderSet<DamageType>`.
@@ -127,7 +158,10 @@ pub enum HolderSetRef {
 #[derive(Clone, Debug, PartialEq)]
 pub enum SoundRef {
     Registry(i32),
-    Inline { location: String, fixed_range: Option<f32> },
+    Inline {
+        location: String,
+        fixed_range: Option<f32>,
+    },
 }
 
 /// `BlocksAttacks.DamageReduction.STREAM_CODEC` (`world/item/component/BlocksAttacks.java:116`).
@@ -157,10 +191,16 @@ pub struct BlocksAttacksData {
 #[derive(Clone, Debug, PartialEq)]
 pub enum ConsumeEffectData {
     /// `ApplyStatusEffectsConsumeEffect`: (effect id, amplifier, duration) list, probability.
-    ApplyEffects { effects: Vec<(i32, i32, i32)>, probability: f32 },
+    ApplyEffects {
+        effects: Vec<(i32, i32, i32)>,
+        probability: f32,
+    },
     RemoveEffects(HolderSetRef),
     ClearAllEffects,
-    TeleportRandomly { diameter: f32, directional_particles: bool },
+    TeleportRandomly {
+        diameter: f32,
+        directional_particles: bool,
+    },
     PlaySound(SoundRef),
 }
 
@@ -172,7 +212,10 @@ fn read_holder_set(r: &mut Rd<'_>) -> R<HolderSetRef> {
     if !(0..=65536).contains(&n) {
         return Err(DecodeError(format!("holder set count {n}")));
     }
-    (0..n).map(|_| r.varint()).collect::<R<Vec<_>>>().map(HolderSetRef::Direct)
+    (0..n)
+        .map(|_| r.varint())
+        .collect::<R<Vec<_>>>()
+        .map(HolderSetRef::Direct)
 }
 
 fn read_sound_ref(r: &mut Rd<'_>) -> R<SoundRef> {
@@ -180,7 +223,10 @@ fn read_sound_ref(r: &mut Rd<'_>) -> R<SoundRef> {
     if id == 0 {
         let location = r.identifier()?;
         let fixed_range = r.optional(|r| r.f32())?;
-        Ok(SoundRef::Inline { location, fixed_range })
+        Ok(SoundRef::Inline {
+            location,
+            fixed_range,
+        })
     } else {
         Ok(SoundRef::Registry(id - 1))
     }
@@ -208,12 +254,20 @@ fn read_consume_effect(r: &mut Rd<'_>) -> R<ConsumeEffectData> {
             if !(0..=256).contains(&n) {
                 return Err(DecodeError(format!("apply_effects count {n}")));
             }
-            let effects = (0..n).map(|_| read_effect_instance(r)).collect::<R<Vec<_>>>()?;
-            ConsumeEffectData::ApplyEffects { effects, probability: r.f32()? }
+            let effects = (0..n)
+                .map(|_| read_effect_instance(r))
+                .collect::<R<Vec<_>>>()?;
+            ConsumeEffectData::ApplyEffects {
+                effects,
+                probability: r.f32()?,
+            }
         }
         1 => ConsumeEffectData::RemoveEffects(read_holder_set(r)?),
         2 => ConsumeEffectData::ClearAllEffects,
-        3 => ConsumeEffectData::TeleportRandomly { diameter: r.f32()?, directional_particles: r.bool()? },
+        3 => ConsumeEffectData::TeleportRandomly {
+            diameter: r.f32()?,
+            directional_particles: r.bool()?,
+        },
         4 => ConsumeEffectData::PlaySound(read_sound_ref(r)?),
         other => return Err(DecodeError(format!("unknown consume_effect_type {other}"))),
     })
@@ -239,7 +293,13 @@ fn read_firework_explosion(r: &mut Rd<'_>) -> R<FireworkExplosionData> {
     }
     let has_trail = r.bool()?;
     let has_twinkle = r.bool()?;
-    Ok(FireworkExplosionData { shape, colors, fade_colors, has_trail, has_twinkle })
+    Ok(FireworkExplosionData {
+        shape,
+        colors,
+        fade_colors,
+        has_trail,
+        has_twinkle,
+    })
 }
 
 /// `ItemStackTemplate.STREAM_CODEC` (`world/item/ItemStackTemplate.java:28`):
@@ -252,7 +312,11 @@ fn read_stack_template(r: &mut Rd<'_>, depth: usize) -> R<Stack> {
     let count = r.varint()?;
     let added = r.varint()?;
     let removed = r.varint()?;
-    let mut s = Stack { count, item, ..Default::default() };
+    let mut s = Stack {
+        count,
+        item,
+        ..Default::default()
+    };
     for _ in 0..added {
         let ty = r.varint()?;
         let v = read_component(r, ty, depth + 1)?;
@@ -268,23 +332,31 @@ fn read_component(r: &mut Rd<'_>, ty: i32, depth: usize) -> R<Component> {
     if depth > 8 {
         return Err(DecodeError("nested data component too deep".into()));
     }
-    let name = vanilla::DATA_COMPONENT_TYPES.get(ty as usize).copied().unwrap_or("?");
+    let name = vanilla::DATA_COMPONENT_TYPES
+        .get(ty as usize)
+        .copied()
+        .unwrap_or("?");
     // Codecs from `core/component/DataComponents.java` for the subset a
     // gameplay server plausibly sends. Anything else fails loudly.
     Ok(match name {
-        "max_stack_size" | "max_damage" | "damage" | "repair_cost" | "map_id" | "ominous_bottle_amplifier" => {
-            Component::VarInt(r.varint()?)
-        }
+        "max_stack_size"
+        | "max_damage"
+        | "damage"
+        | "repair_cost"
+        | "map_id"
+        | "ominous_bottle_amplifier" => Component::VarInt(r.varint()?),
         "unbreakable" | "creative_slot_lock" | "glider" => Component::Unit,
         // INTANGIBLE_PROJECTILE only sets persistent(Unit.CODEC). The
         // DataComponentType builder uses fromCodecWithRegistries for the
         // network form, so the unit map is an anonymous NBT compound.
-        "intangible_projectile" => {
-            match r.nbt()? {
-                Nbt::Compound(fields) if fields.is_empty() => Component::Unit,
-                _ => return Err(DecodeError("expected empty NBT map for intangible projectile".into())),
+        "intangible_projectile" => match r.nbt()? {
+            Nbt::Compound(fields) if fields.is_empty() => Component::Unit,
+            _ => {
+                return Err(DecodeError(
+                    "expected empty NBT map for intangible projectile".into(),
+                ));
             }
-        }
+        },
         "enchantment_glint_override" => Component::Bool(r.bool()?),
         "custom_name" | "item_name" => Component::Text(r.text()?),
         // `world/item/component/CustomData.java:23`: ByteBufCodecs.COMPOUND_TAG.
@@ -313,7 +385,12 @@ fn read_component(r: &mut Rd<'_>, ty: i32, depth: usize) -> R<Component> {
                 read_effect_details(r, 0)?;
             }
             let name = r.optional(|r| r.string())?;
-            Component::Potion { potion, color, effects: n as usize, name }
+            Component::Potion {
+                potion,
+                color,
+                effects: n as usize,
+                name,
+            }
         }
         // `world/item/component/WritableBookContent.java:22`:
         // List<Filterable<String>> (max 100).
@@ -348,7 +425,14 @@ fn read_component(r: &mut Rd<'_>, ty: i32, depth: usize) -> R<Component> {
                 r.optional(|r| r.text())?;
             }
             let resolved = r.bool()?;
-            Component::WrittenBook { title, filtered_title, author, generation, pages, resolved }
+            Component::WrittenBook {
+                title,
+                filtered_title,
+                author,
+                generation,
+                pages,
+                resolved,
+            }
         }
         // `world/item/component/FireworkExplosion.java:32`.
         "firework_explosion" => Component::FireworkExplosion(read_firework_explosion(r)?),
@@ -363,7 +447,10 @@ fn read_component(r: &mut Rd<'_>, ty: i32, depth: usize) -> R<Component> {
             for _ in 0..n {
                 explosions.push(read_firework_explosion(r)?);
             }
-            Component::Fireworks { flight_duration, explosions }
+            Component::Fireworks {
+                flight_duration,
+                explosions,
+            }
         }
         // `world/level/block/entity/BannerPatternLayers.java:31,50` + `BannerPattern.java:18,20`.
         "banner_patterns" => {
@@ -442,14 +529,19 @@ fn read_component(r: &mut Rd<'_>, ty: i32, depth: usize) -> R<Component> {
             Component::ChargedProjectiles(items)
         }
         // `world/item/component/Weapon.java:16`.
-        "weapon" => Component::Weapon { damage_per_attack: r.varint()?, disable_blocking_seconds: r.f32()? },
+        "weapon" => Component::Weapon {
+            damage_per_attack: r.varint()?,
+            disable_blocking_seconds: r.f32()?,
+        },
         // `world/item/component/BlocksAttacks.java:35,103,116`.
         "blocks_attacks" => {
             let block_delay_seconds = r.f32()?;
             let disable_cooldown_scale = r.f32()?;
             let n = r.varint()?;
             if !(0..=256).contains(&n) {
-                return Err(DecodeError(format!("blocks_attacks damage_reductions count {n}")));
+                return Err(DecodeError(format!(
+                    "blocks_attacks damage_reductions count {n}"
+                )));
             }
             let mut damage_reductions = Vec::with_capacity(n as usize);
             for _ in 0..n {
@@ -493,9 +585,18 @@ fn read_component(r: &mut Rd<'_>, ty: i32, depth: usize) -> R<Component> {
                 if display == 2 {
                     r.text()?;
                 } else if !(0..=1).contains(&display) {
-                    return Err(DecodeError(format!("attribute_modifiers display type {display}")));
+                    return Err(DecodeError(format!(
+                        "attribute_modifiers display type {display}"
+                    )));
                 }
-                entries.push(AttributeModifierEntry { attribute, id, amount, operation, slot, display });
+                entries.push(AttributeModifierEntry {
+                    attribute,
+                    id,
+                    amount,
+                    operation,
+                    slot,
+                    display,
+                });
             }
             Component::AttributeModifiers(entries)
         }
@@ -507,7 +608,11 @@ fn read_component(r: &mut Rd<'_>, ty: i32, depth: usize) -> R<Component> {
             if !(0..=256).contains(&n) {
                 return Err(DecodeError(format!("death_protection effects count {n}")));
             }
-            Component::DeathProtection((0..n).map(|_| read_consume_effect(r)).collect::<R<Vec<_>>>()?)
+            Component::DeathProtection(
+                (0..n)
+                    .map(|_| read_consume_effect(r))
+                    .collect::<R<Vec<_>>>()?,
+            )
         }
         other => {
             return Err(DecodeError(format!(
@@ -539,7 +644,11 @@ pub fn read_stack(r: &mut Rd<'_>) -> R<Stack> {
     let item = r.varint()?;
     let added = r.varint()?;
     let removed = r.varint()?;
-    let mut s = Stack { count, item, ..Default::default() };
+    let mut s = Stack {
+        count,
+        item,
+        ..Default::default()
+    };
     for _ in 0..added {
         let ty = r.varint()?;
         let v = read_component(r, ty, 0)?;
@@ -561,7 +670,10 @@ pub struct Particle {
 }
 impl Particle {
     pub fn name(&self) -> &'static str {
-        vanilla::PARTICLE_TYPES.get(self.kind as usize).copied().unwrap_or("?")
+        vanilla::PARTICLE_TYPES
+            .get(self.kind as usize)
+            .copied()
+            .unwrap_or("?")
     }
     /// Typed options of a `minecraft:vibration` particle (`None` for any
     /// other particle type).
@@ -602,23 +714,37 @@ pub struct Vibration {
 pub fn read_position_source(r: &mut Rd<'_>) -> R<PositionSource> {
     Ok(match r.varint()? {
         POSITION_SOURCE_BLOCK => PositionSource::Block(r.block_pos()?),
-        POSITION_SOURCE_ENTITY => PositionSource::Entity { id: r.varint()?, y_offset: r.f32()? },
+        POSITION_SOURCE_ENTITY => PositionSource::Entity {
+            id: r.varint()?,
+            y_offset: r.f32()?,
+        },
         other => return Err(DecodeError(format!("unknown position source type {other}"))),
     })
 }
 pub fn read_vibration(r: &mut Rd<'_>) -> R<Vibration> {
-    Ok(Vibration { destination: read_position_source(r)?, arrival_ticks: r.varint()? })
+    Ok(Vibration {
+        destination: read_position_source(r)?,
+        arrival_ticks: r.varint()?,
+    })
 }
 pub fn read_particle(r: &mut Rd<'_>) -> R<Particle> {
     let kind = r.varint()?;
-    let name = vanilla::PARTICLE_TYPES.get(kind as usize).copied().unwrap_or("?");
-    let mut p = Particle { kind, block_state: None, item: None, data: Vec::new() };
+    let name = vanilla::PARTICLE_TYPES
+        .get(kind as usize)
+        .copied()
+        .unwrap_or("?");
+    let mut p = Particle {
+        kind,
+        block_state: None,
+        item: None,
+        data: Vec::new(),
+    };
     match name {
         "block" | "block_marker" | "falling_dust" | "dust_pillar" | "block_crumble" => {
             p.block_state = Some(r.varint()?)
         }
         "item" => p.item = Some(read_stack(r)?),
-        "dust" => p.data = r.take(8)?.to_vec(),                   // INT color, FLOAT scale
+        "dust" => p.data = r.take(8)?.to_vec(), // INT color, FLOAT scale
         "dust_color_transition" => p.data = r.take(12)?.to_vec(), // INT, INT, FLOAT
         "entity_effect" | "tinted_leaves" | "flash" => p.data = r.take(4)?.to_vec(), // INT argb
         "effect" | "instant_effect" => p.data = r.take(8)?.to_vec(), // INT color, FLOAT power
@@ -633,7 +759,9 @@ pub fn read_particle(r: &mut Rd<'_>) -> R<Particle> {
             p.data = start[..start.len() - r.remaining()].to_vec();
         }
         "trail" | "geyser" | "geyser_base" | "geyser_poof" | "geyser_plume" => {
-            return Err(DecodeError(format!("harness has no codec for particle options {name}")));
+            return Err(DecodeError(format!(
+                "harness has no codec for particle options {name}"
+            )));
         }
         _ => {} // SimpleParticleType: unit codec
     }
@@ -665,7 +793,10 @@ pub enum MetaValue {
     Holder(i32),
 }
 fn read_meta(r: &mut Rd<'_>, serializer: i32) -> R<MetaValue> {
-    let name = vanilla::ENTITY_DATA_SERIALIZERS.get(serializer as usize).copied().unwrap_or("?");
+    let name = vanilla::ENTITY_DATA_SERIALIZERS
+        .get(serializer as usize)
+        .copied()
+        .unwrap_or("?");
     Ok(match name {
         "BYTE" => MetaValue::Byte(r.i8()?),
         "INT" => MetaValue::Int(r.varint()?),
@@ -681,7 +812,9 @@ fn read_meta(r: &mut Rd<'_>, serializer: i32) -> R<MetaValue> {
         "PARTICLES" => {
             let count = r.varint()?;
             if count < 0 {
-                return Err(DecodeError(format!("negative metadata particle count {count}")));
+                return Err(DecodeError(format!(
+                    "negative metadata particle count {count}"
+                )));
             }
             MetaValue::Particles((0..count).map(|_| read_particle(r)).collect::<R<_>>()?)
         }
@@ -696,7 +829,9 @@ fn read_meta(r: &mut Rd<'_>, serializer: i32) -> R<MetaValue> {
         "OPTIONAL_UNSIGNED_INT" => MetaValue::OptUnsignedInt(r.varint()?),
         n if n.ends_with("_VARIANT") => MetaValue::Holder(r.varint()?),
         other => {
-            return Err(DecodeError(format!("harness has no codec for entity data {other}")));
+            return Err(DecodeError(format!(
+                "harness has no codec for entity data {other}"
+            )));
         }
     })
 }
@@ -724,82 +859,369 @@ impl std::fmt::Debug for Sections {
             }
             states.sort_unstable();
             states.dedup();
-            let shown: Vec<String> = states.iter().take(6).map(|&v| vanilla::describe_state(v as i32)).collect();
-            parts.push(format!("s{i}:{}{}", shown.join("|"), if states.len() > 6 { format!("|+{}", states.len() - 6) } else { String::new() }));
+            let shown: Vec<String> = states
+                .iter()
+                .take(6)
+                .map(|&v| vanilla::describe_state(v as i32))
+                .collect();
+            parts.push(format!(
+                "s{i}:{}{}",
+                shown.join("|"),
+                if states.len() > 6 {
+                    format!("|+{}", states.len() - 6)
+                } else {
+                    String::new()
+                }
+            ));
         }
-        write!(f, "Sections[{} sections; {}]", self.0.len(), parts.join(" "))
+        write!(
+            f,
+            "Sections[{} sections; {}]",
+            self.0.len(),
+            parts.join(" ")
+        )
     }
 }
 
 /// Decoded clientbound Play packets. Unlisted IDs are kept as `Other`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Cb {
-    Login { entity: i32, hardcore: bool, dimensions: Vec<String>, max_players: i32, view: i32, sim: i32, reduced_debug: bool, death_screen: bool, limited_crafting: bool, dim_type: i32, dimension: String, seed: i64, game_mode: i8, prev_game_mode: i8, debug: bool, flat: bool, death_loc: bool, portal_cooldown: i32, sea_level: i32, enforces_secure_chat: bool },
-    AddEntity { id: i32, uuid: [u8; 16], kind: i32, pos: [f64; 3], vel: [f64; 3], pitch: i8, yaw: i8, head_yaw: i8, data: i32 },
-    Animate { id: i32, action: u8 },
-    BlockChangedAck { sequence: i32 },
-    BlockDestruction { id: i32, pos: [i32; 3], progress: i8 },
-    BlockEvent { pos: [i32; 3], b0: u8, b1: u8, block: i32 },
-    BlockUpdate { pos: [i32; 3], state: i32 },
-    ChunkBatchFinished { size: i32 },
+    Login {
+        entity: i32,
+        hardcore: bool,
+        dimensions: Vec<String>,
+        max_players: i32,
+        view: i32,
+        sim: i32,
+        reduced_debug: bool,
+        death_screen: bool,
+        limited_crafting: bool,
+        dim_type: i32,
+        dimension: String,
+        seed: i64,
+        game_mode: i8,
+        prev_game_mode: i8,
+        debug: bool,
+        flat: bool,
+        death_loc: bool,
+        portal_cooldown: i32,
+        sea_level: i32,
+        enforces_secure_chat: bool,
+    },
+    AddEntity {
+        id: i32,
+        uuid: [u8; 16],
+        kind: i32,
+        pos: [f64; 3],
+        vel: [f64; 3],
+        pitch: i8,
+        yaw: i8,
+        head_yaw: i8,
+        data: i32,
+    },
+    Animate {
+        id: i32,
+        action: u8,
+    },
+    BlockChangedAck {
+        sequence: i32,
+    },
+    BlockDestruction {
+        id: i32,
+        pos: [i32; 3],
+        progress: i8,
+    },
+    BlockEvent {
+        pos: [i32; 3],
+        b0: u8,
+        b1: u8,
+        block: i32,
+    },
+    BlockUpdate {
+        pos: [i32; 3],
+        state: i32,
+    },
+    ChunkBatchFinished {
+        size: i32,
+    },
     ChunkBatchStart,
-    Chunk { x: i32, z: i32, sections: Sections },
-    ContainerClose { window: i32 },
-    ContainerContent { window: i32, state: i32, items: Vec<Stack>, carried: Stack },
-    ContainerData { window: i32, prop: i16, value: i16 },
-    ContainerSlot { window: i32, state: i32, slot: i16, item: Stack },
-    Cooldown { group: String, ticks: i32 },
-    DamageEvent { id: i32, source_type: i32, cause: i32, direct: i32, pos: Option<[f64; 3]> },
-    Disconnect { reason: Text },
-    EntityEvent { id: i32, event: i8 },
-    EntityPositionSync { id: i32, pos: [f64; 3], yaw: f32, pitch: f32, on_ground: bool },
-    Explode { center: [f64; 3], radius: f32, blocks: i32, knockback: Option<[f64; 3]>, particle: Particle },
-    ForgetChunk { x: i32, z: i32 },
-    GameEvent { event: u8, param: f32 },
-    HurtAnimation { id: i32, yaw: f32 },
-    KeepAlive { id: i64 },
-    LevelEvent { kind: i32, pos: [i32; 3], data: i32, global: bool },
-    Particles { particle: Particle, long_distance: bool, always: bool, pos: [f64; 3], dist: [f32; 3], speed: [f32; 3], count: i32, randomization: i32 },
-    MoveEntity { id: i32, delta: Option<[i16; 3]>, rot: Option<(i8, i8)>, on_ground: bool },
-    OpenScreen { window: i32, menu: i32, title: Text },
-    PlayerAbilities { flags: u8, fly_speed: f32, walk_speed: f32 },
-    PlayerCombatKill { id: i32, message: Text },
-    PlayerPosition { teleport: i32, pos: [f64; 3], vel: [f64; 3], yaw: f32, pitch: f32, relatives: i32 },
-    RemoveEntities { ids: Vec<i32> },
-    RemoveMobEffect { id: i32, effect: i32 },
-    Respawn { dim_type: i32, dimension: String, game_mode: i8, prev_game_mode: i8, keep: i8 },
-    RotateHead { id: i32, yaw: i8 },
-    CursorItem { item: Stack },
-    DefaultSpawn { raw: Vec<u8> },
-    EntityData { id: i32, values: Vec<(u8, MetaValue)> },
-    EntityMotion { id: i32, vel: [f64; 3] },
-    Equipment { id: i32, slots: Vec<(u8, Stack)> },
-    Experience { progress: f32, level: i32, total: i32 },
-    Health { health: f32, food: i32, saturation: f32 },
-    HeldSlot { slot: i32 },
-    PlayerInventory { slot: i32, item: Stack },
-    ResetScore { owner: String, objective: Option<String> },
-    SetActionBarText { text: Text },
-    SetDisplayObjective { slot: i32, name: String },
-    SetObjective { name: String, method: i8, display: Option<Text>, render_type: Option<i32> },
-    SetScore { owner: String, objective: String, score: i32 },
-    SetSubtitleText { text: Text },
-    SetTime { game_time: i64, clocks: Vec<(i32, i64, f32, f32)> },
-    SetTitleText { text: Text },
-    SetTitlesAnimation { fade_in: i32, stay: i32, fade_out: i32 },
-    ClearTitles { reset_times: bool },
-    BossEvent { id: [u8; 16], op: i32, name: Option<Text>, progress: Option<f32>, color: Option<i32>, overlay: Option<i32>, flags: Option<u8> },
-    Sound { sound: i32, inline: Option<String>, source: i32, pos: [i32; 3], volume: f32, pitch: f32, seed: i64 },
-    SoundEntity { sound: i32, inline: Option<String>, source: i32, id: i32, volume: f32, pitch: f32, seed: i64 },
-    SystemChat { text: Text, overlay: bool },
-    TakeItem { item: i32, collector: i32, amount: i32 },
-    TeleportEntity { id: i32, pos: [f64; 3], vel: [f64; 3], yaw: f32, pitch: f32, relatives: i32, on_ground: bool },
-    UpdateAttributes { id: i32, values: Vec<AttributeSnapshot> },
-    UpdateMobEffect { id: i32, effect: i32, amplifier: i32, duration: i32, flags: u8 },
-    ChunkCacheCenter { x: i32, z: i32 },
+    Chunk {
+        x: i32,
+        z: i32,
+        sections: Sections,
+    },
+    ContainerClose {
+        window: i32,
+    },
+    ContainerContent {
+        window: i32,
+        state: i32,
+        items: Vec<Stack>,
+        carried: Stack,
+    },
+    ContainerData {
+        window: i32,
+        prop: i16,
+        value: i16,
+    },
+    ContainerSlot {
+        window: i32,
+        state: i32,
+        slot: i16,
+        item: Stack,
+    },
+    Cooldown {
+        group: String,
+        ticks: i32,
+    },
+    DamageEvent {
+        id: i32,
+        source_type: i32,
+        cause: i32,
+        direct: i32,
+        pos: Option<[f64; 3]>,
+    },
+    Disconnect {
+        reason: Text,
+    },
+    EntityEvent {
+        id: i32,
+        event: i8,
+    },
+    EntityPositionSync {
+        id: i32,
+        pos: [f64; 3],
+        yaw: f32,
+        pitch: f32,
+        on_ground: bool,
+    },
+    Explode {
+        center: [f64; 3],
+        radius: f32,
+        blocks: i32,
+        knockback: Option<[f64; 3]>,
+        particle: Particle,
+    },
+    ForgetChunk {
+        x: i32,
+        z: i32,
+    },
+    GameEvent {
+        event: u8,
+        param: f32,
+    },
+    HurtAnimation {
+        id: i32,
+        yaw: f32,
+    },
+    KeepAlive {
+        id: i64,
+    },
+    LevelEvent {
+        kind: i32,
+        pos: [i32; 3],
+        data: i32,
+        global: bool,
+    },
+    Particles {
+        particle: Particle,
+        long_distance: bool,
+        always: bool,
+        pos: [f64; 3],
+        dist: [f32; 3],
+        speed: [f32; 3],
+        count: i32,
+        randomization: i32,
+    },
+    MoveEntity {
+        id: i32,
+        delta: Option<[i16; 3]>,
+        rot: Option<(i8, i8)>,
+        on_ground: bool,
+    },
+    OpenScreen {
+        window: i32,
+        menu: i32,
+        title: Text,
+    },
+    PlayerAbilities {
+        flags: u8,
+        fly_speed: f32,
+        walk_speed: f32,
+    },
+    PlayerCombatKill {
+        id: i32,
+        message: Text,
+    },
+    PlayerPosition {
+        teleport: i32,
+        pos: [f64; 3],
+        vel: [f64; 3],
+        yaw: f32,
+        pitch: f32,
+        relatives: i32,
+    },
+    RemoveEntities {
+        ids: Vec<i32>,
+    },
+    RemoveMobEffect {
+        id: i32,
+        effect: i32,
+    },
+    Respawn {
+        dim_type: i32,
+        dimension: String,
+        game_mode: i8,
+        prev_game_mode: i8,
+        keep: i8,
+    },
+    RotateHead {
+        id: i32,
+        yaw: i8,
+    },
+    CursorItem {
+        item: Stack,
+    },
+    DefaultSpawn {
+        raw: Vec<u8>,
+    },
+    EntityData {
+        id: i32,
+        values: Vec<(u8, MetaValue)>,
+    },
+    EntityMotion {
+        id: i32,
+        vel: [f64; 3],
+    },
+    Equipment {
+        id: i32,
+        slots: Vec<(u8, Stack)>,
+    },
+    Experience {
+        progress: f32,
+        level: i32,
+        total: i32,
+    },
+    Health {
+        health: f32,
+        food: i32,
+        saturation: f32,
+    },
+    HeldSlot {
+        slot: i32,
+    },
+    PlayerInventory {
+        slot: i32,
+        item: Stack,
+    },
+    ResetScore {
+        owner: String,
+        objective: Option<String>,
+    },
+    SetActionBarText {
+        text: Text,
+    },
+    SetDisplayObjective {
+        slot: i32,
+        name: String,
+    },
+    SetObjective {
+        name: String,
+        method: i8,
+        display: Option<Text>,
+        render_type: Option<i32>,
+    },
+    SetScore {
+        owner: String,
+        objective: String,
+        score: i32,
+    },
+    SetSubtitleText {
+        text: Text,
+    },
+    SetTime {
+        game_time: i64,
+        clocks: Vec<(i32, i64, f32, f32)>,
+    },
+    SetTitleText {
+        text: Text,
+    },
+    SetTitlesAnimation {
+        fade_in: i32,
+        stay: i32,
+        fade_out: i32,
+    },
+    ClearTitles {
+        reset_times: bool,
+    },
+    BossEvent {
+        id: [u8; 16],
+        op: i32,
+        name: Option<Text>,
+        progress: Option<f32>,
+        color: Option<i32>,
+        overlay: Option<i32>,
+        flags: Option<u8>,
+    },
+    Sound {
+        sound: i32,
+        inline: Option<String>,
+        source: i32,
+        pos: [i32; 3],
+        volume: f32,
+        pitch: f32,
+        seed: i64,
+    },
+    SoundEntity {
+        sound: i32,
+        inline: Option<String>,
+        source: i32,
+        id: i32,
+        volume: f32,
+        pitch: f32,
+        seed: i64,
+    },
+    SystemChat {
+        text: Text,
+        overlay: bool,
+    },
+    TakeItem {
+        item: i32,
+        collector: i32,
+        amount: i32,
+    },
+    TeleportEntity {
+        id: i32,
+        pos: [f64; 3],
+        vel: [f64; 3],
+        yaw: f32,
+        pitch: f32,
+        relatives: i32,
+        on_ground: bool,
+    },
+    UpdateAttributes {
+        id: i32,
+        values: Vec<AttributeSnapshot>,
+    },
+    UpdateMobEffect {
+        id: i32,
+        effect: i32,
+        amplifier: i32,
+        duration: i32,
+        flags: u8,
+    },
+    ChunkCacheCenter {
+        x: i32,
+        z: i32,
+    },
     /// Expanded to absolute (pos, state) pairs.
-    SectionBlocks { updates: Vec<([i32; 3], i32)> },
-    Other { id: i32, len: usize },
+    SectionBlocks {
+        updates: Vec<([i32; 3], i32)>,
+    },
+    Other {
+        id: i32,
+        len: usize,
+    },
 }
 
 fn read_number_format(r: &mut Rd<'_>) -> R<()> {
@@ -857,11 +1279,20 @@ impl Default for ChunkLayout {
 }
 impl ChunkLayout {
     /// `data/minecraft/dimension_type/overworld.json` (also `overworld_caves.json`).
-    pub const OVERWORLD: Self = Self { min_y: vanilla::OVERWORLD_MIN_Y, height: vanilla::OVERWORLD_HEIGHT };
+    pub const OVERWORLD: Self = Self {
+        min_y: vanilla::OVERWORLD_MIN_Y,
+        height: vanilla::OVERWORLD_HEIGHT,
+    };
     /// `data/minecraft/dimension_type/the_nether.json`: min_y 0, height 256.
-    pub const THE_NETHER: Self = Self { min_y: 0, height: 256 };
+    pub const THE_NETHER: Self = Self {
+        min_y: 0,
+        height: 256,
+    };
     /// `data/minecraft/dimension_type/the_end.json`: min_y 0, height 256.
-    pub const THE_END: Self = Self { min_y: 0, height: 256 };
+    pub const THE_END: Self = Self {
+        min_y: 0,
+        height: 256,
+    };
 
     /// Built-in vanilla 26.3 dimension types (`unz/data/minecraft/dimension_type/*.json`),
     /// which a client that shares the `minecraft:core` pack uses when the
@@ -881,7 +1312,10 @@ impl ChunkLayout {
             Nbt::Int(v) => Some(*v),
             _ => None,
         };
-        Some(Self { min_y: int("min_y")?, height: int("height")? })
+        Some(Self {
+            min_y: int("min_y")?,
+            height: int("height")?,
+        })
     }
     /// `SectionPos.blockToSectionCoord` (`y >> 4`).
     fn section_coord(y: i32) -> i32 {
@@ -890,12 +1324,15 @@ impl ChunkLayout {
     /// `LevelHeightAccessor.getSectionsCount`: `getMaxSectionY - getMinSectionY + 1`
     /// with `getMaxY = minY + height - 1`.
     pub fn sections(self) -> usize {
-        (Self::section_coord(self.min_y + self.height - 1) - Self::section_coord(self.min_y) + 1).max(0) as usize
+        (Self::section_coord(self.min_y + self.height - 1) - Self::section_coord(self.min_y) + 1)
+            .max(0) as usize
     }
     /// `LevelHeightAccessor.getSectionIndex`, or `None` outside the level.
     pub fn section_index(self, y: i32) -> Option<usize> {
         let i = Self::section_coord(y) - Self::section_coord(self.min_y);
-        (0..self.sections() as i32).contains(&i).then_some(i as usize)
+        (0..self.sections() as i32)
+            .contains(&i)
+            .then_some(i as usize)
     }
 }
 
@@ -950,11 +1387,28 @@ pub fn decode_with(id: i32, r: &mut Rd<'_>, layout: ChunkLayout) -> R<Cb> {
             head_yaw: r.i8()?,
             data: r.varint()?,
         },
-        cb::ANIMATE => Cb::Animate { id: r.varint()?, action: r.u8()? },
-        cb::BLOCK_CHANGED_ACK => Cb::BlockChangedAck { sequence: r.varint()? },
-        cb::BLOCK_DESTRUCTION => Cb::BlockDestruction { id: r.varint()?, pos: r.block_pos()?, progress: r.i8()? },
-        cb::BLOCK_EVENT => Cb::BlockEvent { pos: r.block_pos()?, b0: r.u8()?, b1: r.u8()?, block: r.varint()? },
-        cb::BLOCK_UPDATE => Cb::BlockUpdate { pos: r.block_pos()?, state: r.varint()? },
+        cb::ANIMATE => Cb::Animate {
+            id: r.varint()?,
+            action: r.u8()?,
+        },
+        cb::BLOCK_CHANGED_ACK => Cb::BlockChangedAck {
+            sequence: r.varint()?,
+        },
+        cb::BLOCK_DESTRUCTION => Cb::BlockDestruction {
+            id: r.varint()?,
+            pos: r.block_pos()?,
+            progress: r.i8()?,
+        },
+        cb::BLOCK_EVENT => Cb::BlockEvent {
+            pos: r.block_pos()?,
+            b0: r.u8()?,
+            b1: r.u8()?,
+            block: r.varint()?,
+        },
+        cb::BLOCK_UPDATE => Cb::BlockUpdate {
+            pos: r.block_pos()?,
+            state: r.varint()?,
+        },
         cb::CHUNK_BATCH_FINISHED => Cb::ChunkBatchFinished { size: r.varint()? },
         cb::CHUNK_BATCH_START => Cb::ChunkBatchStart,
         cb::LEVEL_CHUNK_WITH_LIGHT => {
@@ -979,22 +1433,46 @@ pub fn decode_with(id: i32, r: &mut Rd<'_>, layout: ChunkLayout) -> R<Cb> {
                 sections.push(d.paletted(false)?);
                 d.paletted(true)?;
             }
-            d.finish().map_err(|e| DecodeError(format!("chunk section buffer: {e}")))?;
+            d.finish()
+                .map_err(|e| DecodeError(format!("chunk section buffer: {e}")))?;
             // Block entities and light data are not modelled; consume.
             r.rest();
-            Cb::Chunk { x, z, sections: Sections(sections) }
+            Cb::Chunk {
+                x,
+                z,
+                sections: Sections(sections),
+            }
         }
-        cb::CONTAINER_CLOSE => Cb::ContainerClose { window: r.varint()? },
+        cb::CONTAINER_CLOSE => Cb::ContainerClose {
+            window: r.varint()?,
+        },
         cb::CONTAINER_SET_CONTENT => {
             let window = r.varint()?;
             let state = r.varint()?;
             let n = r.varint()?;
             let items = (0..n).map(|_| read_stack(r)).collect::<R<_>>()?;
-            Cb::ContainerContent { window, state, items, carried: read_stack(r)? }
+            Cb::ContainerContent {
+                window,
+                state,
+                items,
+                carried: read_stack(r)?,
+            }
         }
-        cb::CONTAINER_SET_DATA => Cb::ContainerData { window: r.varint()?, prop: r.i16()?, value: r.i16()? },
-        cb::CONTAINER_SET_SLOT => Cb::ContainerSlot { window: r.varint()?, state: r.varint()?, slot: r.i16()?, item: read_stack(r)? },
-        cb::COOLDOWN => Cb::Cooldown { group: r.identifier()?, ticks: r.varint()? },
+        cb::CONTAINER_SET_DATA => Cb::ContainerData {
+            window: r.varint()?,
+            prop: r.i16()?,
+            value: r.i16()?,
+        },
+        cb::CONTAINER_SET_SLOT => Cb::ContainerSlot {
+            window: r.varint()?,
+            state: r.varint()?,
+            slot: r.i16()?,
+            item: read_stack(r)?,
+        },
+        cb::COOLDOWN => Cb::Cooldown {
+            group: r.identifier()?,
+            ticks: r.varint()?,
+        },
         cb::DAMAGE_EVENT => Cb::DamageEvent {
             id: r.varint()?,
             source_type: r.varint()?,
@@ -1003,7 +1481,10 @@ pub fn decode_with(id: i32, r: &mut Rd<'_>, layout: ChunkLayout) -> R<Cb> {
             pos: r.optional(|r| r.vec3())?,
         },
         cb::DISCONNECT => Cb::Disconnect { reason: r.text()? },
-        cb::ENTITY_EVENT => Cb::EntityEvent { id: r.i32()?, event: r.i8()? },
+        cb::ENTITY_EVENT => Cb::EntityEvent {
+            id: r.i32()?,
+            event: r.i8()?,
+        },
         cb::ENTITY_POSITION_SYNC => {
             let id = r.varint()?;
             let kind = r.varint()?;
@@ -1020,7 +1501,13 @@ pub fn decode_with(id: i32, r: &mut Rd<'_>, layout: ChunkLayout) -> R<Cb> {
                 }
                 k => return Err(DecodeError(format!("PositionPath type {k}"))),
             };
-            Cb::EntityPositionSync { id, pos, yaw: r.f32()?, pitch: r.f32()?, on_ground: r.bool()? }
+            Cb::EntityPositionSync {
+                id,
+                pos,
+                yaw: r.f32()?,
+                pitch: r.f32()?,
+                on_ground: r.bool()?,
+            }
         }
         cb::EXPLODE => {
             let center = r.vec3()?;
@@ -1029,17 +1516,37 @@ pub fn decode_with(id: i32, r: &mut Rd<'_>, layout: ChunkLayout) -> R<Cb> {
             let knockback = r.optional(|r| r.vec3())?;
             let particle = read_particle(r)?;
             r.rest(); // sound holder, weighted block particles, playSound
-            Cb::Explode { center, radius, blocks, knockback, particle }
+            Cb::Explode {
+                center,
+                radius,
+                blocks,
+                knockback,
+                particle,
+            }
         }
         cb::FORGET_LEVEL_CHUNK => {
             // `writeChunkPos`: long (x low 32, z high 32).
             let v = r.i64()?;
-            Cb::ForgetChunk { x: v as i32, z: (v >> 32) as i32 }
+            Cb::ForgetChunk {
+                x: v as i32,
+                z: (v >> 32) as i32,
+            }
         }
-        cb::GAME_EVENT => Cb::GameEvent { event: r.u8()?, param: r.f32()? },
-        cb::HURT_ANIMATION => Cb::HurtAnimation { id: r.varint()?, yaw: r.f32()? },
+        cb::GAME_EVENT => Cb::GameEvent {
+            event: r.u8()?,
+            param: r.f32()?,
+        },
+        cb::HURT_ANIMATION => Cb::HurtAnimation {
+            id: r.varint()?,
+            yaw: r.f32()?,
+        },
         cb::KEEP_ALIVE => Cb::KeepAlive { id: r.i64()? },
-        cb::LEVEL_EVENT => Cb::LevelEvent { kind: r.i32()?, pos: r.block_pos()?, data: r.i32()?, global: r.bool()? },
+        cb::LEVEL_EVENT => Cb::LevelEvent {
+            kind: r.i32()?,
+            pos: r.block_pos()?,
+            data: r.i32()?,
+            global: r.bool()?,
+        },
         cb::LEVEL_PARTICLES => Cb::Particles {
             particle: read_particle(r)?,
             long_distance: r.bool()?,
@@ -1066,17 +1573,42 @@ pub fn decode_with(id: i32, r: &mut Rd<'_>, layout: ChunkLayout) -> R<Cb> {
                 }
                 Some(sum)
             };
-            let rot = if id == cb::MOVE_ENTITY_POS_ROT { Some((r.i8()?, r.i8()?)) } else { None };
-            Cb::MoveEntity { id: id_, delta, rot, on_ground: props & 1 != 0 }
+            let rot = if id == cb::MOVE_ENTITY_POS_ROT {
+                Some((r.i8()?, r.i8()?))
+            } else {
+                None
+            };
+            Cb::MoveEntity {
+                id: id_,
+                delta,
+                rot,
+                on_ground: props & 1 != 0,
+            }
         }
         cb::MOVE_ENTITY_ROT => {
             let id_ = r.varint()?;
             let on_ground = r.bool()?;
-            Cb::MoveEntity { id: id_, delta: None, rot: Some((r.i8()?, r.i8()?)), on_ground }
+            Cb::MoveEntity {
+                id: id_,
+                delta: None,
+                rot: Some((r.i8()?, r.i8()?)),
+                on_ground,
+            }
         }
-        cb::OPEN_SCREEN => Cb::OpenScreen { window: r.varint()?, menu: r.varint()?, title: r.text()? },
-        cb::PLAYER_ABILITIES => Cb::PlayerAbilities { flags: r.u8()?, fly_speed: r.f32()?, walk_speed: r.f32()? },
-        cb::PLAYER_COMBAT_KILL => Cb::PlayerCombatKill { id: r.varint()?, message: r.text()? },
+        cb::OPEN_SCREEN => Cb::OpenScreen {
+            window: r.varint()?,
+            menu: r.varint()?,
+            title: r.text()?,
+        },
+        cb::PLAYER_ABILITIES => Cb::PlayerAbilities {
+            flags: r.u8()?,
+            fly_speed: r.f32()?,
+            walk_speed: r.f32()?,
+        },
+        cb::PLAYER_COMBAT_KILL => Cb::PlayerCombatKill {
+            id: r.varint()?,
+            message: r.text()?,
+        },
         cb::PLAYER_POSITION => Cb::PlayerPosition {
             teleport: r.varint()?,
             pos: r.vec3()?,
@@ -1087,9 +1619,14 @@ pub fn decode_with(id: i32, r: &mut Rd<'_>, layout: ChunkLayout) -> R<Cb> {
         },
         cb::REMOVE_ENTITIES => {
             let n = r.varint()?;
-            Cb::RemoveEntities { ids: (0..n).map(|_| r.varint()).collect::<R<_>>()? }
+            Cb::RemoveEntities {
+                ids: (0..n).map(|_| r.varint()).collect::<R<_>>()?,
+            }
         }
-        cb::REMOVE_MOB_EFFECT => Cb::RemoveMobEffect { id: r.varint()?, effect: r.varint()? },
+        cb::REMOVE_MOB_EFFECT => Cb::RemoveMobEffect {
+            id: r.varint()?,
+            effect: r.varint()?,
+        },
         cb::RESPAWN => {
             let dim_type = r.varint()?;
             let dimension = r.identifier()?;
@@ -1104,11 +1641,24 @@ pub fn decode_with(id: i32, r: &mut Rd<'_>, layout: ChunkLayout) -> R<Cb> {
             }
             r.varint()?;
             r.varint()?;
-            Cb::Respawn { dim_type, dimension, game_mode, prev_game_mode, keep: r.i8()? }
+            Cb::Respawn {
+                dim_type,
+                dimension,
+                game_mode,
+                prev_game_mode,
+                keep: r.i8()?,
+            }
         }
-        cb::ROTATE_HEAD => Cb::RotateHead { id: r.varint()?, yaw: r.i8()? },
-        cb::SET_CURSOR_ITEM => Cb::CursorItem { item: read_stack(r)? },
-        cb::SET_DEFAULT_SPAWN_POSITION => Cb::DefaultSpawn { raw: r.rest().to_vec() },
+        cb::ROTATE_HEAD => Cb::RotateHead {
+            id: r.varint()?,
+            yaw: r.i8()?,
+        },
+        cb::SET_CURSOR_ITEM => Cb::CursorItem {
+            item: read_stack(r)?,
+        },
+        cb::SET_DEFAULT_SPAWN_POSITION => Cb::DefaultSpawn {
+            raw: r.rest().to_vec(),
+        },
         cb::SET_ENTITY_DATA => {
             let id_ = r.varint()?;
             let mut values = Vec::new();
@@ -1122,7 +1672,10 @@ pub fn decode_with(id: i32, r: &mut Rd<'_>, layout: ChunkLayout) -> R<Cb> {
             }
             Cb::EntityData { id: id_, values }
         }
-        cb::SET_ENTITY_MOTION => Cb::EntityMotion { id: r.varint()?, vel: r.lp_vec3()? },
+        cb::SET_ENTITY_MOTION => Cb::EntityMotion {
+            id: r.varint()?,
+            vel: r.lp_vec3()?,
+        },
         cb::SET_EQUIPMENT => {
             let id_ = r.varint()?;
             let mut slots = Vec::new();
@@ -1135,10 +1688,21 @@ pub fn decode_with(id: i32, r: &mut Rd<'_>, layout: ChunkLayout) -> R<Cb> {
             }
             Cb::Equipment { id: id_, slots }
         }
-        cb::SET_EXPERIENCE => Cb::Experience { progress: r.f32()?, level: r.varint()?, total: r.varint()? },
-        cb::SET_HEALTH => Cb::Health { health: r.f32()?, food: r.varint()?, saturation: r.f32()? },
+        cb::SET_EXPERIENCE => Cb::Experience {
+            progress: r.f32()?,
+            level: r.varint()?,
+            total: r.varint()?,
+        },
+        cb::SET_HEALTH => Cb::Health {
+            health: r.f32()?,
+            food: r.varint()?,
+            saturation: r.f32()?,
+        },
         cb::SET_HELD_SLOT => Cb::HeldSlot { slot: r.varint()? },
-        cb::SET_PLAYER_INVENTORY => Cb::PlayerInventory { slot: r.varint()?, item: read_stack(r)? },
+        cb::SET_PLAYER_INVENTORY => Cb::PlayerInventory {
+            slot: r.varint()?,
+            item: read_stack(r)?,
+        },
         cb::SET_TIME => {
             let game_time = r.i64()?;
             let n = r.varint()?;
@@ -1174,8 +1738,15 @@ pub fn decode_with(id: i32, r: &mut Rd<'_>, layout: ChunkLayout) -> R<Cb> {
                 seed: r.i64()?,
             }
         }
-        cb::SYSTEM_CHAT => Cb::SystemChat { text: r.text()?, overlay: r.bool()? },
-        cb::TAKE_ITEM_ENTITY => Cb::TakeItem { item: r.varint()?, collector: r.varint()?, amount: r.varint()? },
+        cb::SYSTEM_CHAT => Cb::SystemChat {
+            text: r.text()?,
+            overlay: r.bool()?,
+        },
+        cb::TAKE_ITEM_ENTITY => Cb::TakeItem {
+            item: r.varint()?,
+            collector: r.varint()?,
+            amount: r.varint()?,
+        },
         cb::TELEPORT_ENTITY => Cb::TeleportEntity {
             id: r.varint()?,
             pos: r.vec3()?,
@@ -1197,7 +1768,11 @@ pub fn decode_with(id: i32, r: &mut Rd<'_>, layout: ChunkLayout) -> R<Cb> {
                 for _ in 0..m {
                     modifiers.push((r.identifier()?, r.f64()?, r.varint()?));
                 }
-                values.push(AttributeSnapshot { attribute, base, modifiers });
+                values.push(AttributeSnapshot {
+                    attribute,
+                    base,
+                    modifiers,
+                });
             }
             Cb::UpdateAttributes { id: id_, values }
         }
@@ -1212,19 +1787,32 @@ pub fn decode_with(id: i32, r: &mut Rd<'_>, layout: ChunkLayout) -> R<Cb> {
             // SectionPos.asLong: x 22 bits @42, z 22 bits @20, y 20 bits @0;
             // entries VarLong(state << 12 | x << 8 | z << 4 | y).
             let v = r.i64()?;
-            let (sx, sy, sz) = ((v >> 42) as i32, ((v << 44) >> 44) as i32, ((v << 22) >> 42) as i32);
+            let (sx, sy, sz) = (
+                (v >> 42) as i32,
+                ((v << 44) >> 44) as i32,
+                ((v << 22) >> 42) as i32,
+            );
             let n = r.varint()?;
             let mut updates = Vec::new();
             for _ in 0..n {
                 let e = r.varlong()?;
                 let local = (e & 0xfff) as i32;
-                let pos = [sx * 16 + ((local >> 8) & 15), sy * 16 + (local & 15), sz * 16 + ((local >> 4) & 15)];
+                let pos = [
+                    sx * 16 + ((local >> 8) & 15),
+                    sy * 16 + (local & 15),
+                    sz * 16 + ((local >> 4) & 15),
+                ];
                 updates.push((pos, (e >> 12) as i32));
             }
             Cb::SectionBlocks { updates }
         }
-        cb::SET_CHUNK_CACHE_CENTER => Cb::ChunkCacheCenter { x: r.varint()?, z: r.varint()? },
-        cb::CLEAR_TITLES => Cb::ClearTitles { reset_times: r.bool()? },
+        cb::SET_CHUNK_CACHE_CENTER => Cb::ChunkCacheCenter {
+            x: r.varint()?,
+            z: r.varint()?,
+        },
+        cb::CLEAR_TITLES => Cb::ClearTitles {
+            reset_times: r.bool()?,
+        },
         cb::SET_TITLE_TEXT => Cb::SetTitleText { text: r.text()? },
         cb::SET_SUBTITLE_TEXT => Cb::SetSubtitleText { text: r.text()? },
         cb::SET_ACTION_BAR_TEXT => Cb::SetActionBarText { text: r.text()? },
@@ -1244,22 +1832,38 @@ pub fn decode_with(id: i32, r: &mut Rd<'_>, layout: ChunkLayout) -> R<Cb> {
             } else {
                 (None, None)
             };
-            Cb::SetObjective { name, method, display, render_type }
+            Cb::SetObjective {
+                name,
+                method,
+                display,
+                render_type,
+            }
         }
-        cb::SET_DISPLAY_OBJECTIVE => Cb::SetDisplayObjective { slot: r.varint()?, name: r.string()? },
+        cb::SET_DISPLAY_OBJECTIVE => Cb::SetDisplayObjective {
+            slot: r.varint()?,
+            name: r.string()?,
+        },
         cb::SET_SCORE => {
             let owner = r.string()?;
             let objective = r.string()?;
             let score = r.varint()?;
             r.optional(|r| r.text())?;
             read_number_format(r)?;
-            Cb::SetScore { owner, objective, score }
+            Cb::SetScore {
+                owner,
+                objective,
+                score,
+            }
         }
-        cb::RESET_SCORE => Cb::ResetScore { owner: r.string()?, objective: r.optional(|r| r.string())? },
+        cb::RESET_SCORE => Cb::ResetScore {
+            owner: r.string()?,
+            objective: r.optional(|r| r.string())?,
+        },
         cb::BOSS_EVENT => {
             let id = r.uuid()?;
             let op = r.varint()?;
-            let (mut name, mut progress, mut color, mut overlay, mut flags) = (None, None, None, None, None);
+            let (mut name, mut progress, mut color, mut overlay, mut flags) =
+                (None, None, None, None, None);
             match op {
                 0 => {
                     name = Some(r.text()?);
@@ -1278,7 +1882,15 @@ pub fn decode_with(id: i32, r: &mut Rd<'_>, layout: ChunkLayout) -> R<Cb> {
                 5 => flags = Some(r.u8()?),
                 other => return Err(DecodeError(format!("unknown boss event op {other}"))),
             }
-            Cb::BossEvent { id, op, name, progress, color, overlay, flags }
+            Cb::BossEvent {
+                id,
+                op,
+                name,
+                progress,
+                color,
+                overlay,
+                flags,
+            }
         }
         other => {
             let len = r.rest().len();
@@ -1297,7 +1909,12 @@ pub mod out {
     /// `ServerboundAcceptTeleportationPacket`: VarInt id, DOUBLE x/y/z, FLOAT yRot/xRot.
     pub fn accept_teleport(id: i32, pos: [f64; 3], yaw: f32, pitch: f32) -> Vec<u8> {
         let mut w = Wr::packet(sb::ACCEPT_TELEPORTATION);
-        w.varint(id).f64(pos[0]).f64(pos[1]).f64(pos[2]).f32(yaw).f32(pitch);
+        w.varint(id)
+            .f64(pos[0])
+            .f64(pos[1])
+            .f64(pos[2])
+            .f32(yaw)
+            .f32(pitch);
         w.finish()
     }
     pub fn keep_alive(id: i64) -> Vec<u8> {
@@ -1321,12 +1938,20 @@ pub mod out {
     }
     pub fn move_pos_flags(pos: [f64; 3], on_ground: bool, horizontal: bool) -> Vec<u8> {
         let mut w = Wr::packet(sb::MOVE_PLAYER_POS);
-        w.f64(pos[0]).f64(pos[1]).f64(pos[2]).u8(flags(on_ground, horizontal));
+        w.f64(pos[0])
+            .f64(pos[1])
+            .f64(pos[2])
+            .u8(flags(on_ground, horizontal));
         w.finish()
     }
     pub fn move_pos_rot(pos: [f64; 3], yaw: f32, pitch: f32, on_ground: bool) -> Vec<u8> {
         let mut w = Wr::packet(sb::MOVE_PLAYER_POS_ROT);
-        w.f64(pos[0]).f64(pos[1]).f64(pos[2]).f32(yaw).f32(pitch).u8(flags(on_ground, false));
+        w.f64(pos[0])
+            .f64(pos[1])
+            .f64(pos[2])
+            .f32(yaw)
+            .f32(pitch)
+            .u8(flags(on_ground, false));
         w.finish()
     }
     pub fn move_rot(yaw: f32, pitch: f32, on_ground: bool) -> Vec<u8> {
@@ -1335,7 +1960,9 @@ pub mod out {
         w.finish()
     }
     pub fn move_status(on_ground: bool) -> Vec<u8> {
-        Wr::packet(sb::MOVE_PLAYER_STATUS_ONLY).u8(flags(on_ground, false)).finish()
+        Wr::packet(sb::MOVE_PLAYER_STATUS_ONLY)
+            .u8(flags(on_ground, false))
+            .finish()
     }
     /// `network/protocol/game/ServerboundPlayerActionPacket.java` `Action`.
     /// `FriendlyByteBuf.writeEnum` writes the ordinal as a VarInt.
@@ -1356,9 +1983,24 @@ pub mod out {
     /// `ServerboundUseItemOnPacket`: hand VarInt, `BlockHitResult.STREAM_CODEC`
     /// (BlockPos, Direction VarInt, FLOAT cursor x/y/z, BOOL inside, BOOL
     /// worldBorderHit), VarInt sequence.
-    pub fn use_item_on(hand: i32, pos: [i32; 3], face: i32, cursor: [f32; 3], inside: bool, sequence: i32) -> Vec<u8> {
+    pub fn use_item_on(
+        hand: i32,
+        pos: [i32; 3],
+        face: i32,
+        cursor: [f32; 3],
+        inside: bool,
+        sequence: i32,
+    ) -> Vec<u8> {
         let mut w = Wr::packet(sb::USE_ITEM_ON);
-        w.varint(hand).block_pos(pos).varint(face).f32(cursor[0]).f32(cursor[1]).f32(cursor[2]).bool(inside).bool(false).varint(sequence);
+        w.varint(hand)
+            .block_pos(pos)
+            .varint(face)
+            .f32(cursor[0])
+            .f32(cursor[1])
+            .f32(cursor[2])
+            .bool(inside)
+            .bool(false)
+            .varint(sequence);
         w.finish()
     }
     pub fn use_item(hand: i32, sequence: i32, yaw: f32, pitch: f32) -> Vec<u8> {
@@ -1422,13 +2064,29 @@ pub mod out {
                 w.bool(false);
             }
             Some(p) => {
-                w.bool(true).varint(p.item).varint(p.count).varint(0).varint(0);
+                w.bool(true)
+                    .varint(p.item)
+                    .varint(p.count)
+                    .varint(0)
+                    .varint(0);
             }
         }
     }
-    pub fn container_click(window: i32, state: i32, slot: i16, button: i8, input: i32, changed: &[(i16, Option<Predicted>)], carried: Option<Predicted>) -> Vec<u8> {
+    pub fn container_click(
+        window: i32,
+        state: i32,
+        slot: i16,
+        button: i8,
+        input: i32,
+        changed: &[(i16, Option<Predicted>)],
+        carried: Option<Predicted>,
+    ) -> Vec<u8> {
         let mut w = Wr::packet(sb::CONTAINER_CLICK);
-        w.varint(window).varint(state).i16(slot).u8(button as u8).varint(input);
+        w.varint(window)
+            .varint(state)
+            .i16(slot)
+            .u8(button as u8)
+            .varint(input);
         w.varint(changed.len() as i32);
         for (s, p) in changed {
             w.i16(*s);
@@ -1463,7 +2121,9 @@ pub mod out {
     }
     /// `ServerboundPlayerAbilitiesPacket`: byte bitfield (bit 1 = 2 = flying).
     pub fn player_abilities(flying: bool) -> Vec<u8> {
-        Wr::packet(sb::PLAYER_ABILITIES).u8(if flying { 2 } else { 0 }).finish()
+        Wr::packet(sb::PLAYER_ABILITIES)
+            .u8(if flying { 2 } else { 0 })
+            .finish()
     }
     /// `ServerboundSetCreativeModeSlotPacket`: i16 slot, ItemStack.OPTIONAL_UNTRUSTED_STREAM_CODEC.
     pub fn creative_slot(slot: i16, item: Option<(i32, i32)>) -> Vec<u8> {

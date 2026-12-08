@@ -78,7 +78,12 @@ pub(super) fn scaled(damage: f32, diff: Diff) -> f32 {
 
 /// `ExplosionDamageCalculator.getEntityDamageAmount` with `Entity.distanceToSqr(Vec3)`
 /// (`dx*dx + dy*dy + dz*dz` from the entity's feet position).
-pub(super) fn explosion_damage(center: [f64; 3], feet: [f64; 3], radius: f32, exposure: f32) -> f32 {
+pub(super) fn explosion_damage(
+    center: [f64; 3],
+    feet: [f64; 3],
+    radius: f32,
+    exposure: f32,
+) -> f32 {
     let double_radius = radius * 2.0_f32;
     let dx = feet[0] - center[0];
     let dy = feet[1] - center[1];
@@ -97,7 +102,11 @@ pub(super) fn health_after(start: f32, damage: f32) -> f32 {
 
 /// `BlocksAttacks.ItemDamageFunction(3, 1, 1).apply` of `Items.SHIELD`.
 pub(super) fn shield_wear(blocked: f32) -> i32 {
-    if blocked < 3.0 { 0 } else { (1.0_f32 + 1.0_f32 * blocked).floor() as i32 }
+    if blocked < 3.0 {
+        0
+    } else {
+        (1.0_f32 + 1.0_f32 * blocked).floor() as i32
+    }
 }
 
 /// Sets the difficulty on either backend and proves it with a
@@ -112,7 +121,11 @@ pub(super) fn shield_wear(blocked: f32) -> i32 {
 pub(super) async fn set_difficulty(b: &Backend, v: &Client, diff: Diff) {
     if diff == Diff::Easy {
         if b.is_stock() {
-            assert_eq!(v.observed_difficulty(), Some(1), "PRECONDITION: a joining player receives ChangeDifficulty(EASY = 1)");
+            assert_eq!(
+                v.observed_difficulty(),
+                Some(1),
+                "PRECONDITION: a joining player receives ChangeDifficulty(EASY = 1)"
+            );
         }
         return;
     }
@@ -121,7 +134,13 @@ pub(super) async fn set_difficulty(b: &Backend, v: &Client, diff: Diff) {
         Backend::Stock(s) => {
             s.difficulty(diff.name()).await;
             let id = diff.id();
-            b.until(v, 10, "PRECONDITION: ChangeDifficulty after /difficulty", move |st| last_difficulty(&st.events) == Some(id)).await;
+            b.until(
+                v,
+                10,
+                "PRECONDITION: ChangeDifficulty after /difficulty",
+                move |st| last_difficulty(&st.events) == Some(id),
+            )
+            .await;
         }
     }
 }
@@ -134,16 +153,25 @@ pub(super) async fn arena(b: &Backend, diff: Diff, items: &[(usize, &str, i32)])
     b.freeze().await;
     match b {
         Backend::Stock(s) => {
-            s.run("gamerule natural_health_regeneration false", "natural_health_regeneration").await;
-            s.run("gamerule spawn_monsters false", "spawn_monsters").await;
+            s.run(
+                "gamerule natural_health_regeneration false",
+                "natural_health_regeneration",
+            )
+            .await;
+            s.run("gamerule spawn_monsters false", "spawn_monsters")
+                .await;
             s.time_set(18_000).await;
             s.step(1).await;
         }
         Backend::SmolMc(s) => s.fixture_time(18_000, true).await,
     }
     set_difficulty(b, &v, diff).await;
-    b.move_player(&v, VICTIM, A_POS, Some((YAW_POS_X, 0.0))).await;
-    v.send_all(vec![out::move_pos_rot(A_POS, YAW_POS_X, 0.0, true), out::client_tick_end()]);
+    b.move_player(&v, VICTIM, A_POS, Some((YAW_POS_X, 0.0)))
+        .await;
+    v.send_all(vec![
+        out::move_pos_rot(A_POS, YAW_POS_X, 0.0, true),
+        out::client_tick_end(),
+    ]);
     b.quiet().await;
     equip(b, &v, VICTIM, items).await;
     if let Backend::SmolMc(s) = b {
@@ -159,7 +187,13 @@ pub(super) async fn arena(b: &Backend, diff: Diff, items: &[(usize, &str, i32)])
 /// with `stock_nbt` (always at least `PersistenceRequired`, so no
 /// `finalizeSpawn` randomness), on SmolMC through `fixture_mob`. Returns the
 /// entity id as observed by `obs`.
-pub(super) async fn summon(b: &Backend, obs: &Client, kind: &str, pos: [f64; 3], stock_nbt: &str) -> i32 {
+pub(super) async fn summon(
+    b: &Backend,
+    obs: &Client,
+    kind: &str,
+    pos: [f64; 3],
+    stock_nbt: &str,
+) -> i32 {
     match b {
         Backend::SmolMc(s) => {
             let id = s.fixture_mob(kind, pos).await;
@@ -174,7 +208,13 @@ pub(super) async fn summon(b: &Backend, obs: &Client, kind: &str, pos: [f64; 3],
 /// (NoAI, ignition, held equipment). On SmolMC this is a MISSING
 /// FUNCTIONALITY fixture failure; the vanilla assertion after it still runs
 /// on stock.
-pub(super) async fn summon_configured(b: &Backend, obs: &Client, kind: &str, pos: [f64; 3], nbt: &str) -> i32 {
+pub(super) async fn summon_configured(
+    b: &Backend,
+    obs: &Client,
+    kind: &str,
+    pos: [f64; 3],
+    nbt: &str,
+) -> i32 {
     match b {
         Backend::SmolMc(_) => panic!(
             "MISSING FUNCTIONALITY: cannot spawn {kind} with NBT {nbt} (vanilla `/summon minecraft:{kind} ... {nbt}`, \
@@ -234,7 +274,14 @@ pub(super) const MOB_FLAG_AGGRESSIVE: i8 = 4;
 pub(super) fn swings(ev: &[Event]) -> Vec<(i32, u64)> {
     ev.iter()
         .filter(|e| e.id == vanilla::play_cb::SWING_ANIMATION)
-        .map(|e| (crate::vanilla_likeness::harness::codec::Rd::new(&e.raw).varint().expect("SwingAnimation entity id"), e.tick))
+        .map(|e| {
+            (
+                crate::vanilla_likeness::harness::codec::Rd::new(&e.raw)
+                    .varint()
+                    .expect("SwingAnimation entity id"),
+                e.tick,
+            )
+        })
         .collect()
 }
 
@@ -250,7 +297,13 @@ pub(super) fn dmg_type(c: &Client, name: &str) -> i32 {
 pub(super) fn hits(ev: &[Event], victim: i32) -> Vec<(u64, i32, i32, i32)> {
     ev.iter()
         .filter_map(|e| match e.pkt {
-            Cb::DamageEvent { id, source_type, cause, direct, .. } if id == victim => Some((e.tick, source_type, cause, direct)),
+            Cb::DamageEvent {
+                id,
+                source_type,
+                cause,
+                direct,
+                ..
+            } if id == victim => Some((e.tick, source_type, cause, direct)),
             _ => None,
         })
         .collect()
@@ -274,7 +327,12 @@ pub(super) fn sound_ticks(ev: &[Event], name: &str) -> Vec<u64> {
     let inline = format!("minecraft:{name}");
     ev.iter()
         .filter_map(|e| match &e.pkt {
-            Cb::Sound { sound, inline: i, .. } | Cb::SoundEntity { sound, inline: i, .. } if i.as_deref().map_or(*sound == id, |n| n == inline) => Some(e.tick),
+            Cb::Sound {
+                sound, inline: i, ..
+            }
+            | Cb::SoundEntity {
+                sound, inline: i, ..
+            } if i.as_deref().map_or(*sound == id, |n| n == inline) => Some(e.tick),
             _ => None,
         })
         .collect()
@@ -302,13 +360,21 @@ pub(super) fn own_living_flags(c: &Client) -> i8 {
 /// Raises the off-hand shield (`ServerboundUseItemPacket`, hand 1 = OFF_HAND)
 /// facing +x and waits past `BlocksAttacks.blockDelayTicks` (round(0.25·20) = 5).
 pub(super) async fn raise_shield(b: &Backend, v: &Client) {
-    v.send_all(vec![out::use_item(1, 1, YAW_POS_X, 0.0), out::client_tick_end()]);
+    v.send_all(vec![
+        out::use_item(1, 1, YAW_POS_X, 0.0),
+        out::client_tick_end(),
+    ]);
     b.quiet().await;
     b.tick_bulk(8).await;
     // Stock only: SmolMC does not echo the user's own living flags, and the
     // blocking itself is what the tests assert.
     if b.is_stock() {
-        assert_eq!(own_living_flags(v) & 0x03, 0x03, "PRECONDITION: victim is using its off-hand shield (living flags {:#x})", own_living_flags(v));
+        assert_eq!(
+            own_living_flags(v) & 0x03,
+            0x03,
+            "PRECONDITION: victim is using its off-hand shield (living flags {:#x})",
+            own_living_flags(v)
+        );
     }
 }
 
@@ -316,7 +382,11 @@ pub(super) async fn raise_shield(b: &Backend, v: &Client) {
 pub(super) async fn set_mode(b: &Backend, v: &Client, mode: &str, id: u8) {
     match b {
         Backend::Stock(s) => {
-            s.run(&format!("gamemode {mode} {VICTIM}"), &format!("Set {VICTIM}'s game mode to")).await;
+            s.run(
+                &format!("gamemode {mode} {VICTIM}"),
+                &format!("Set {VICTIM}'s game mode to"),
+            )
+            .await;
         }
         Backend::SmolMc(s) => s.fixture_game_mode(v, id).await,
     }
@@ -345,7 +415,15 @@ pub(super) use dual;
 #[test]
 fn edge_mobs_formula_self_check() {
     // Player.hurtServer: 3 → 2.5 / 3 / 4.5; 1 → min(1.5, 1) = 1 on EASY.
-    assert_eq!([scaled(3.0, Diff::Easy), scaled(3.0, Diff::Normal), scaled(3.0, Diff::Hard), scaled(3.0, Diff::Peaceful)], [2.5, 3.0, 4.5, 0.0]);
+    assert_eq!(
+        [
+            scaled(3.0, Diff::Easy),
+            scaled(3.0, Diff::Normal),
+            scaled(3.0, Diff::Hard),
+            scaled(3.0, Diff::Peaceful)
+        ],
+        [2.5, 3.0, 4.5, 0.0]
+    );
     assert_eq!(scaled(1.0, Diff::Easy), 1.0);
     // Creeper radius 3 at distance 4: pow = 1/3 → (1/9 + 1/3)/2·42 + 1 = 10.333333.
     let d = explosion_damage([4.5, 64.0, 0.5], A_POS, 3.0, 1.0);

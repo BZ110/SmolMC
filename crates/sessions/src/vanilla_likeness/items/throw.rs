@@ -24,10 +24,14 @@ fn spawned_stacks(c: &Client, mark: usize) -> Vec<(String, i32)> {
     let mut out = Vec::new();
     for id in ids {
         let meta = ev.iter().find_map(|e| match &e.pkt {
-            Cb::EntityData { id: i, values } if *i == id => values.iter().find_map(|(k, v)| match v {
-                MetaValue::Stack(s) if *k == ITEM_DATA_INDEX => Some((s.name().to_string(), s.count)),
-                _ => None,
-            }),
+            Cb::EntityData { id: i, values } if *i == id => {
+                values.iter().find_map(|(k, v)| match v {
+                    MetaValue::Stack(s) if *k == ITEM_DATA_INDEX => {
+                        Some((s.name().to_string(), s.count))
+                    }
+                    _ => None,
+                })
+            }
             _ => None,
         });
         out.push(meta.unwrap_or(("<no DATA_ITEM>".into(), 0)));
@@ -35,7 +39,14 @@ fn spawned_stacks(c: &Client, mark: usize) -> Vec<(String, i32)> {
     out
 }
 
-async fn throw_case(init: &[Slot3], clicks: &[(i16, i8, i32)], expected: &[Slot3], cursor: Option<(&str, i32)>, spawned: &[(&str, i32)], ctx: &str) {
+async fn throw_case(
+    init: &[Slot3],
+    clicks: &[(i16, i8, i32)],
+    expected: &[Slot3],
+    cursor: Option<(&str, i32)>,
+    spawned: &[(&str, i32)],
+    ctx: &str,
+) {
     let (s, a) = setup(init).await;
     let m = a.mark();
     for &(slot, button, input) in clicks {
@@ -45,7 +56,12 @@ async fn throw_case(init: &[Slot3], clicks: &[(i16, i8, i32)], expected: &[Slot3
     assert_inv(&a, expected, cursor, ctx);
     let got = spawned_stacks(&a, m);
     let want: Vec<(String, i32)> = spawned.iter().map(|(n, c)| (n.to_string(), *c)).collect();
-    assert_eq!(got, want, "{ctx}: dropped item entities (vanilla expects {want:?}); events:\n{}", brief(&a.events_since(m)));
+    assert_eq!(
+        got,
+        want,
+        "{ctx}: dropped item entities (vanilla expects {want:?}); events:\n{}",
+        brief(&a.events_since(m))
+    );
     a.assert_healthy();
 }
 
@@ -158,7 +174,10 @@ async fn throw_spawns_at_eye_height_minus_0_3() {
     let (_, _, pos, _, _) = await_item_spawn(&s, &a, m, 5, "THROW spawns an item").await;
     let want = [p[0], p[1] + f64::from(1.62f32) - f64::from(0.3f32), p[2]];
     for i in 0..3 {
-        assert!((pos[i] - want[i]).abs() <= 1e-6, "spawn position {pos:?}, vanilla {want:?}");
+        assert!(
+            (pos[i] - want[i]).abs() <= 1e-6,
+            "spawn position {pos:?}, vanilla {want:?}"
+        );
     }
     a.assert_healthy();
 }

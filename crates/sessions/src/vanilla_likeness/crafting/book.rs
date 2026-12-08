@@ -27,11 +27,8 @@ struct TempSaveDir(PathBuf);
 impl TempSaveDir {
     fn new(tag: &str) -> Self {
         let n = BOOK_SAVE_SEQ.fetch_add(1, Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "smolmc_vl_book_{tag}_{}_{}",
-            std::process::id(),
-            n
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("smolmc_vl_book_{tag}_{}_{}", std::process::id(), n));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("create temp save dir");
         Self(dir)
@@ -108,7 +105,11 @@ fn decode_slot_display(r: &mut Rd<'_>) -> R<(Option<String>, Option<i32>)> {
                     .copied()
                     .unwrap_or("?");
                 match name {
-                    "max_stack_size" | "max_damage" | "damage" | "repair_cost" | "map_id"
+                    "max_stack_size"
+                    | "max_damage"
+                    | "damage"
+                    | "repair_cost"
+                    | "map_id"
                     | "ominous_bottle_amplifier" => {
                         r.varint()?;
                     }
@@ -242,7 +243,8 @@ fn decode_book_add(raw: &[u8]) -> BookAddPacket {
         });
     }
     let replace = r.bool().expect("replace flag");
-    r.finish().expect("ClientboundRecipeBookAddPacket trailing bytes");
+    r.finish()
+        .expect("ClientboundRecipeBookAddPacket trailing bytes");
     BookAddPacket { entries, replace }
 }
 
@@ -252,7 +254,8 @@ fn decode_book_remove(raw: &[u8]) -> Vec<i32> {
     let ids = (0..n)
         .map(|_| r.varint().expect("RecipeDisplayId"))
         .collect();
-    r.finish().expect("ClientboundRecipeBookRemovePacket trailing bytes");
+    r.finish()
+        .expect("ClientboundRecipeBookRemovePacket trailing bytes");
     ids
 }
 
@@ -309,7 +312,10 @@ async fn join_emits_recipe_book_settings_and_initial_add() {
             _ => None,
         })
         .expect("ClientboundLoginPacket");
-    assert!(!login, "GameRules.LIMITED_CRAFTING must default to false on join");
+    assert!(
+        !login,
+        "GameRules.LIMITED_CRAFTING must default to false on join"
+    );
 
     assert!(
         ev.iter().any(|e| e.id == cb::UPDATE_RECIPES),
@@ -379,20 +385,28 @@ async fn item_pickup_unlocks_recipe_in_recipe_book() {
     dropper.send(out::player_action(out::DROP_ITEM, [0, 0, 0], 0, 1));
     let item_type = vanilla::entity_type("item");
     s.until(&picker, 10, "oak log item entity spawns", |st| {
-        st.events[mark..].iter().any(|event| {
-            matches!(event.pkt, Cb::AddEntity { kind, .. } if kind == item_type)
-        })
+        st.events[mark..]
+            .iter()
+            .any(|event| matches!(event.pkt, Cb::AddEntity { kind, .. } if kind == item_type))
     })
     .await;
-    let dropped_item = picker.events_since(mark).iter().find_map(|event| match event.pkt {
-        Cb::AddEntity { id, kind, .. } if kind == item_type => Some(id),
-        _ => None,
-    }).expect("dropped log entity ID");
+    let dropped_item = picker
+        .events_since(mark)
+        .iter()
+        .find_map(|event| match event.pkt {
+            Cb::AddEntity { id, kind, .. } if kind == item_type => Some(id),
+            _ => None,
+        })
+        .expect("dropped log entity ID");
     dropper.move_to([x + 5.0, y, z], true);
     s.tick(45).await;
 
-    let [drop_x, _, drop_z] = picker.st().entities.get(&dropped_item)
-        .expect("dropped log still present after pickup delay").pos;
+    let [drop_x, _, drop_z] = picker
+        .st()
+        .entities
+        .get(&dropped_item)
+        .expect("dropped log still present after pickup delay")
+        .pos;
     picker.move_to([drop_x, y, drop_z], true);
     s.until(&picker, 20, "picker receives the dropped oak log", |st| {
         st.inventory
@@ -414,7 +428,11 @@ async fn item_pickup_unlocks_recipe_in_recipe_book() {
         planks_entry.flags, 3,
         "newly unlocked recipe must have FLAG_NOTIFICATION(1) | FLAG_HIGHLIGHT(2) = 3"
     );
-    assert_eq!(planks_entry.result_count, Some(4), "oak planks recipe display count");
+    assert_eq!(
+        planks_entry.result_count,
+        Some(4),
+        "oak planks recipe display count"
+    );
     picker.assert_healthy();
     dropper.assert_healthy();
 }
@@ -441,7 +459,12 @@ async fn limited_crafting_blocks_locked_recipe_until_awarded() {
 
     let mark_rule = kit.c.mark();
     kit.s
-        .command_feedback(&kit.c, "gamerule limited_crafting true", "commands.gamerule.set[limited_crafting,true]", 5)
+        .command_feedback(
+            &kit.c,
+            "gamerule limited_crafting true",
+            "commands.gamerule.set[limited_crafting,true]",
+            5,
+        )
         .await;
     kit.s.tick(2).await;
 
@@ -477,10 +500,20 @@ async fn limited_crafting_blocks_locked_recipe_until_awarded() {
     // ingredients cannot unlock it through the inventory_changed criterion.
     for recipe in ["oak_planks", "wooden_pickaxe"] {
         kit.s
-            .command_feedback(&kit.c, &format!("recipe give Crafter minecraft:{recipe}"), "commands.recipe.give.success.single[", 5)
+            .command_feedback(
+                &kit.c,
+                &format!("recipe give Crafter minecraft:{recipe}"),
+                "commands.recipe.give.success.single[",
+                5,
+            )
             .await;
         kit.s
-            .command_feedback(&kit.c, &format!("recipe take Crafter minecraft:{recipe}"), "commands.recipe.take.success.single[", 5)
+            .command_feedback(
+                &kit.c,
+                &format!("recipe take Crafter minecraft:{recipe}"),
+                "commands.recipe.take.success.single[",
+                5,
+            )
             .await;
     }
     kit.s.tick(2).await;
@@ -500,7 +533,12 @@ async fn limited_crafting_blocks_locked_recipe_until_awarded() {
     // Unlock oak_planks via `/recipe give`.
     let mark_give = kit.c.mark();
     kit.s
-        .command_feedback(&kit.c, "recipe give Crafter minecraft:oak_planks", "commands.recipe.give.success.single[", 5)
+        .command_feedback(
+            &kit.c,
+            "recipe give Crafter minecraft:oak_planks",
+            "commands.recipe.give.success.single[",
+            5,
+        )
         .await;
     kit.s.tick(2).await;
     let adds = recipe_book_adds(&kit.c.events_since(mark_give));
@@ -548,7 +586,12 @@ async fn limited_crafting_blocks_locked_recipe_until_awarded() {
     );
 
     kit.s
-        .command_feedback(&kit.c, "recipe give Crafter minecraft:wooden_pickaxe", "commands.recipe.give.success.single[", 5)
+        .command_feedback(
+            &kit.c,
+            "recipe give Crafter minecraft:wooden_pickaxe",
+            "commands.recipe.give.success.single[",
+            5,
+        )
         .await;
     kit.s.tick(2).await;
     kit.move_stack(&tbl, tbl.cell(0), tbl.inv(9)).await;
@@ -581,7 +624,12 @@ async fn limited_crafting_allows_special_recipes_even_without_unlock() {
     let kit = Kit { s, c };
     kit.s.grant_operator(&kit.c).await;
     kit.s
-        .command_feedback(&kit.c, "gamerule limited_crafting true", "commands.gamerule.set[limited_crafting,true]", 5)
+        .command_feedback(
+            &kit.c,
+            "gamerule limited_crafting true",
+            "commands.gamerule.set[limited_crafting,true]",
+            5,
+        )
         .await;
 
     kit.give(&[(36, "golden_shovel", 1), (37, "golden_shovel", 1)])
@@ -594,11 +642,19 @@ async fn limited_crafting_allows_special_recipes_even_without_unlock() {
     for i in 1..=20 {
         kit.s.fixture_block(target, "dirt", &[]).await;
         kit.s.tick(1).await;
-        kit.c
-            .send(out::player_action(out::START_DESTROY_BLOCK, target, 4, i * 2));
+        kit.c.send(out::player_action(
+            out::START_DESTROY_BLOCK,
+            target,
+            4,
+            i * 2,
+        ));
         kit.s.tick(1).await;
-        kit.c
-            .send(out::player_action(out::STOP_DESTROY_BLOCK, target, 4, i * 2 + 1));
+        kit.c.send(out::player_action(
+            out::STOP_DESTROY_BLOCK,
+            target,
+            4,
+            i * 2 + 1,
+        ));
         kit.s.tick(1).await;
     }
     kit.c.send(out::set_carried_item(1));
@@ -655,12 +711,22 @@ async fn recipe_take_revokes_recipe_and_blocks_limited_crafting() {
     let kit = Kit { s, c };
     kit.s.grant_operator(&kit.c).await;
     kit.s
-        .command_feedback(&kit.c, "gamerule limited_crafting true", "commands.gamerule.set[limited_crafting,true]", 5)
+        .command_feedback(
+            &kit.c,
+            "gamerule limited_crafting true",
+            "commands.gamerule.set[limited_crafting,true]",
+            5,
+        )
         .await;
 
     let mark_all = kit.c.mark();
     kit.s
-        .command_feedback(&kit.c, "recipe give Revoked *", "commands.recipe.give.success.single[", 5)
+        .command_feedback(
+            &kit.c,
+            "recipe give Revoked *",
+            "commands.recipe.give.success.single[",
+            5,
+        )
         .await;
     kit.s.tick(2).await;
 
@@ -674,7 +740,12 @@ async fn recipe_take_revokes_recipe_and_blocks_limited_crafting() {
 
     let mark_take = kit.c.mark();
     kit.s
-        .command_feedback(&kit.c, "recipe take Revoked minecraft:oak_planks", "commands.recipe.take.success.single[", 5)
+        .command_feedback(
+            &kit.c,
+            "recipe take Revoked minecraft:oak_planks",
+            "commands.recipe.take.success.single[",
+            5,
+        )
         .await;
     kit.s.tick(2).await;
 
@@ -785,7 +856,12 @@ async fn place_recipe_single_vs_max_and_ghost_recipe_with_server_place_recipe() 
 
     let mark_give = kit.c.mark();
     kit.s
-        .command_feedback(&kit.c, "recipe give Placer minecraft:stick", "commands.recipe.give.success.single[", 5)
+        .command_feedback(
+            &kit.c,
+            "recipe give Placer minecraft:stick",
+            "commands.recipe.give.success.single[",
+            5,
+        )
         .await;
     kit.s.tick(2).await;
 
@@ -825,14 +901,18 @@ async fn place_recipe_single_vs_max_and_ghost_recipe_with_server_place_recipe() 
     );
 
     // Case 2: useMaxItems = true places all 4 planks (2+2).
-    kit.c.send(out::place_recipe(tbl.id, stick_display_id, true));
+    kit.c
+        .send(out::place_recipe(tbl.id, stick_display_id, true));
     kit.s.tick(2).await;
     let (slots2, _) = kit.view(&tbl);
     let grid_total2: i32 = (1..=9)
         .filter(|&i| slots2[i].name() == "oak_planks")
         .map(|i| slots2[i].count)
         .sum();
-    assert_eq!(grid_total2, 4, "useMaxItems=true must place all 4 planks (2+2)");
+    assert_eq!(
+        grid_total2, 4,
+        "useMaxItems=true must place all 4 planks (2+2)"
+    );
     assert!(
         slots2[tbl.inv(9) as usize].is_empty(),
         "all 4 planks moved to grid"
@@ -865,7 +945,8 @@ async fn place_recipe_single_vs_max_and_ghost_recipe_with_server_place_recipe() 
         "ghost recipe containerId must match open window"
     );
     let (ghost_item, _) = decode_recipe_display(&mut r).expect("ghost RecipeDisplay");
-    r.finish().expect("ClientboundPlaceGhostRecipePacket trailing bytes");
+    r.finish()
+        .expect("ClientboundPlaceGhostRecipePacket trailing bytes");
     assert_eq!(ghost_item.as_deref(), Some("stick"));
     assert!(
         kit.slot(&tbl2, tbl2.cell(0)).is_empty(),

@@ -109,7 +109,10 @@ fn generated_damage_types_table_matches_vanilla_51_and_tags() {
 
     let oow = dt::damage_type("out_of_world").expect("out_of_world");
     assert!(oow.bypasses_armor, "out_of_world bypasses_armor");
-    assert!(oow.bypasses_invulnerability, "out_of_world bypasses_invulnerability");
+    assert!(
+        oow.bypasses_invulnerability,
+        "out_of_world bypasses_invulnerability"
+    );
     assert!(oow.bypasses_resistance, "out_of_world bypasses_resistance");
     assert_eq!(oow.exhaustion, 0.0);
 
@@ -123,7 +126,16 @@ fn generated_damage_types_table_matches_vanilla_51_and_tags() {
     assert!(starve.bypasses_effects);
     assert_eq!(starve.exhaustion, 0.0);
 
-    for name in ["fall", "drown", "starve", "magic", "wither", "sonic_boom", "on_fire", "out_of_world"] {
+    for name in [
+        "fall",
+        "drown",
+        "starve",
+        "magic",
+        "wither",
+        "sonic_boom",
+        "on_fire",
+        "out_of_world",
+    ] {
         let spec = dt::damage_type(name).unwrap_or_else(|| panic!("missing {name}"));
         assert!(spec.bypasses_armor, "{name} must have bypasses_armor");
     }
@@ -313,7 +325,8 @@ async fn on_fire_bypasses_armor_while_melee_is_reduced_by_diamond_armor() {
     let a = s.join("Attacker").await;
     let b = s.join("Armored").await;
     s.fixture_block([0, 64, 2], "fire", &[]).await;
-    s.fixture_inventory(&a, &[(HOTBAR0, "diamond_sword", 1)]).await;
+    s.fixture_inventory(&a, &[(HOTBAR0, "diamond_sword", 1)])
+        .await;
     s.fixture_inventory(&b, &full_diamond_armor()).await;
     s.fixture_vitals(&a, 20.0, 17, 0.0, 0.0).await;
     s.fixture_vitals(&b, 20.0, 17, 0.0, 0.0).await;
@@ -333,7 +346,11 @@ async fn on_fire_bypasses_armor_while_melee_is_reduced_by_diamond_armor() {
     s.tick(25).await;
     a.send(out::attack(b.entity()));
     s.tick(2).await;
-    assert_health(&b, 20.0 - after_armor(7.0, 20.0, 8.0), "diamond sword vs full diamond armor");
+    assert_health(
+        &b,
+        20.0 - after_armor(7.0, 20.0, 8.0),
+        "diamond sword vs full diamond armor",
+    );
     a.assert_healthy();
     b.assert_healthy();
 }
@@ -362,12 +379,21 @@ async fn explosion_damage_is_reduced_by_diamond_armor() {
             )
             .await;
         } else {
-            s.fixture_inventory(&a, &[(HOTBAR0, "flint_and_steel", 1)]).await;
+            s.fixture_inventory(&a, &[(HOTBAR0, "flint_and_steel", 1)])
+                .await;
         }
         s.fixture_vitals(&a, 20.0, 17, 0.0, 0.0).await;
-        s.fixture_block([2, 64, 0], "tnt", &[("unstable", "false")]).await;
+        s.fixture_block([2, 64, 0], "tnt", &[("unstable", "false")])
+            .await;
         step(&s, &a, [0.5, 64.0, 0.5], true).await;
-        a.send(out::use_item_on(0, [2, 64, 0], 4, [0.0, 0.5, 0.5], false, 1));
+        a.send(out::use_item_on(
+            0,
+            [2, 64, 0],
+            4,
+            [0.0, 0.5, 0.5],
+            false,
+            1,
+        ));
         s.tick(85).await;
         let hp = health(&a);
         let dmg = [HEAD, CHEST, LEGS, FEET]
@@ -380,7 +406,10 @@ async fn explosion_damage_is_reduced_by_diamond_armor() {
 
     let (unarmored_dmg, _) = blast_damage(false).await;
     let (armored_dmg, armor_wear) = blast_damage(true).await;
-    assert!(unarmored_dmg > 0.0, "precondition: TNT must hurt unarmored player, got {unarmored_dmg}");
+    assert!(
+        unarmored_dmg > 0.0,
+        "precondition: TNT must hurt unarmored player, got {unarmored_dmg}"
+    );
     assert!(
         armored_dmg < unarmored_dmg,
         "diamond armor must reduce TNT explosion damage: unarmored={unarmored_dmg}, armored={armored_dmg}"
@@ -401,12 +430,19 @@ async fn arrow_damage_is_reduced_by_diamond_armor() {
     let s = Server::start(Spec::survival()).await;
     let a = s.join("Archer").await;
     let b = s.join("Target").await;
-    s.fixture_inventory(&a, &[(HOTBAR0, "bow", 1), (9, "arrow", 1)]).await;
+    s.fixture_inventory(&a, &[(HOTBAR0, "bow", 1), (9, "arrow", 1)])
+        .await;
     s.fixture_inventory(&b, &full_diamond_armor()).await;
     s.fixture_vitals(&a, 20.0, 17, 0.0, 0.0).await;
     s.fixture_vitals(&b, 20.0, 17, 0.0, 0.0).await;
-    a.send_all(vec![out::move_pos_rot([0.5, 64.0, 0.5], -90.0, 0.0, true), out::client_tick_end()]);
-    b.send_all(vec![out::move_pos_rot([3.5, 64.0, 0.5], 90.0, 0.0, true), out::client_tick_end()]);
+    a.send_all(vec![
+        out::move_pos_rot([0.5, 64.0, 0.5], -90.0, 0.0, true),
+        out::client_tick_end(),
+    ]);
+    b.send_all(vec![
+        out::move_pos_rot([3.5, 64.0, 0.5], 90.0, 0.0, true),
+        out::client_tick_end(),
+    ]);
     s.tick(2).await;
 
     let m = b.mark();
@@ -454,7 +490,8 @@ async fn void_out_of_world_bypasses_creative_resistance_and_totem() {
     let s = Server::start(Spec::void()).await;
     s.service.enable_control().expect("enable_control");
     let a = s.join("VoidWalker").await;
-    s.fixture_inventory(&a, &[(OFFHAND, "totem_of_undying", 1)]).await;
+    s.fixture_inventory(&a, &[(OFFHAND, "totem_of_undying", 1)])
+        .await;
     s.fixture_game_mode(&a, 1).await; // Creative
     s.fixture_effect(&a, "resistance", 4, 2000).await; // Resistance V
     s.tick(2).await;
@@ -508,7 +545,8 @@ async fn strength_applies_flat_bonus_before_crit_multiplier() {
     s.service.enable_control().expect("enable_control");
     let a = s.join("A").await;
     let b = s.join("B").await;
-    s.fixture_inventory(&a, &[(HOTBAR0, "diamond_sword", 1)]).await;
+    s.fixture_inventory(&a, &[(HOTBAR0, "diamond_sword", 1)])
+        .await;
     s.fixture_vitals(&a, 20.0, 17, 0.0, 0.0).await;
     s.fixture_vitals(&b, 20.0, 17, 0.0, 0.0).await;
     s.fixture_effect(&a, "strength", 0, 600).await;
@@ -533,7 +571,11 @@ async fn strength_applies_flat_bonus_before_crit_multiplier() {
     s.tick(1).await;
     a.send(out::attack(b.entity()));
     s.tick(2).await;
-    assert_health(&b, 5.0, "diamond sword + Strength I crit ((7 + 3) * 1.5 = 15.0)");
+    assert_health(
+        &b,
+        5.0,
+        "diamond sword + Strength I crit ((7 + 3) * 1.5 = 15.0)",
+    );
     a.assert_healthy();
     b.assert_healthy();
 }
@@ -550,7 +592,8 @@ async fn weakness_subtracts_before_crit_and_clamps_fist_to_zero() {
     s.service.enable_control().expect("enable_control");
     let a = s.join("A").await;
     let b = s.join("B").await;
-    s.fixture_inventory(&a, &[(HOTBAR0, "diamond_sword", 1)]).await;
+    s.fixture_inventory(&a, &[(HOTBAR0, "diamond_sword", 1)])
+        .await;
     s.fixture_vitals(&a, 20.0, 17, 0.0, 0.0).await;
     s.fixture_vitals(&b, 20.0, 17, 0.0, 0.0).await;
     s.fixture_effect(&a, "weakness", 0, 600).await;
@@ -568,7 +611,11 @@ async fn weakness_subtracts_before_crit_and_clamps_fist_to_zero() {
     s.tick(1).await;
     a.send(out::attack(b.entity()));
     s.tick(2).await;
-    assert_health(&b, 15.5, "diamond sword + Weakness I crit ((7 - 4) * 1.5 = 4.5)");
+    assert_health(
+        &b,
+        15.5,
+        "diamond sword + Weakness I crit ((7 - 4) * 1.5 = 4.5)",
+    );
 
     // Land, switch to empty slot 1 (fist = 1.0 - 4.0 -> 0.0), reset B, hit -> 0 damage.
     place(&a, A_POS, YAW_POS_X, true);
@@ -591,12 +638,17 @@ async fn weakness_subtracts_before_crit_and_clamps_fist_to_zero() {
 /// DETECTS: integer rounding, Resistance capped below V, missing melee reduction.
 #[tokio::test(start_paused = true)]
 async fn resistance_scales_melee_damage_and_resistance_5_blocks_all() {
-    for (amp, want) in [(0u8, 20.0f32 - 7.0 * 20.0 / 25.0), (1u8, 20.0f32 - 7.0 * 15.0 / 25.0), (4u8, 20.0f32)] {
+    for (amp, want) in [
+        (0u8, 20.0f32 - 7.0 * 20.0 / 25.0),
+        (1u8, 20.0f32 - 7.0 * 15.0 / 25.0),
+        (4u8, 20.0f32),
+    ] {
         let s = Server::start(Spec::survival()).await;
         s.service.enable_control().expect("enable_control");
         let a = s.join("A").await;
         let b = s.join("B").await;
-        s.fixture_inventory(&a, &[(HOTBAR0, "diamond_sword", 1)]).await;
+        s.fixture_inventory(&a, &[(HOTBAR0, "diamond_sword", 1)])
+            .await;
         s.fixture_vitals(&a, 20.0, 17, 0.0, 0.0).await;
         s.fixture_vitals(&b, 20.0, 17, 0.0, 0.0).await;
         s.fixture_effect(&b, "resistance", amp, 600).await;
@@ -639,7 +691,8 @@ async fn poison_ticks_at_vanilla_interval_and_never_kills() {
     let ev = a.events_since(m);
     assert_health(&a, 1.0, "poison clamps strictly at 1.0 health");
     assert!(
-        !ev.iter().any(|e| matches!(e.pkt, Cb::PlayerCombatKill { .. })),
+        !ev.iter()
+            .any(|e| matches!(e.pkt, Cb::PlayerCombatKill { .. })),
         "poison must never kill:\n{}",
         quiet(&ev)
     );
@@ -677,14 +730,18 @@ async fn wither_ticks_at_vanilla_interval_and_kills_to_zero() {
         .collect();
     assert_eq!(hits, vec![1, 21], "wither II hits at k=1 and k=21");
     assert!(
-        ev.iter().any(|e| matches!(e.pkt, Cb::PlayerCombatKill { .. })),
+        ev.iter()
+            .any(|e| matches!(e.pkt, Cb::PlayerCombatKill { .. })),
         "expected PlayerCombatKill on lethal wither:\n{}",
         quiet(&ev)
     );
     a.assert_healthy();
 }
 
-fn state_tracked_health(st: &crate::vanilla_likeness::harness::ClientState, id: i32) -> Option<f32> {
+fn state_tracked_health(
+    st: &crate::vanilla_likeness::harness::ClientState,
+    id: i32,
+) -> Option<f32> {
     match st.entities.get(&id)?.meta.get(&9)? {
         MetaValue::Float(h) => Some(*h),
         _ => None,
@@ -723,7 +780,10 @@ async fn instant_health_and_damage_invert_between_living_and_undead() {
     a.send(creative_splash_potion(37, "harming"));
     s.tick(2).await;
     s.fixture_game_mode(&a, 0).await;
-    a.send_all(vec![out::move_pos_rot([0.5, 64.0, 0.5], 0.0, 60.0, true), out::client_tick_end()]);
+    a.send_all(vec![
+        out::move_pos_rot([0.5, 64.0, 0.5], 0.0, 60.0, true),
+        out::client_tick_end(),
+    ]);
     s.tick(2).await;
 
     // Undead zombie at [0.5, 64.0, 1.5]: splash_potion(healing) hurts it.
@@ -756,7 +816,10 @@ async fn instant_health_and_damage_invert_between_living_and_undead() {
     s.tick(2).await;
     s.fixture_game_mode(&a, 0).await;
     a.send(out::set_carried_item(0));
-    a.send_all(vec![out::move_pos_rot([0.5, 64.0, 0.5], 180.0, 60.0, true), out::client_tick_end()]);
+    a.send_all(vec![
+        out::move_pos_rot([0.5, 64.0, 0.5], 180.0, 60.0, true),
+        out::client_tick_end(),
+    ]);
     s.tick(2).await;
     let skeleton = s.fixture_mob("skeleton", [0.5, 64.0, -1.5]).await;
     s.tick(2).await;
@@ -781,13 +844,18 @@ async fn milk_bucket_clears_all_effects_and_syncs_removals() {
     let s = Server::start(Spec::survival()).await;
     s.service.enable_control().expect("enable_control");
     let a = s.join("Milker").await;
-    s.fixture_inventory(&a, &[(HOTBAR0, "milk_bucket", 1)]).await;
+    s.fixture_inventory(&a, &[(HOTBAR0, "milk_bucket", 1)])
+        .await;
     s.fixture_vitals(&a, 20.0, 17, 0.0, 0.0).await;
     for eff in ["speed", "strength", "poison", "resistance"] {
         s.fixture_effect(&a, eff, 0, 2000).await;
     }
     s.tick(2).await;
-    assert_eq!(a.st().effects.len(), 4, "precondition: all 4 effects active");
+    assert_eq!(
+        a.st().effects.len(),
+        4,
+        "precondition: all 4 effects active"
+    );
 
     let m = a.mark();
     a.send(out::use_item(0, 1, 0.0, 0.0));
@@ -805,9 +873,17 @@ async fn milk_bucket_clears_all_effects_and_syncs_removals() {
                 _ => None,
             })
             .collect();
-        assert_eq!(ticks, vec![n + 32], "expected RemoveMobEffect({eff}) at n+32:\n{}", quiet(&ev));
+        assert_eq!(
+            ticks,
+            vec![n + 32],
+            "expected RemoveMobEffect({eff}) at n+32:\n{}",
+            quiet(&ev)
+        );
     }
-    assert!(a.st().effects.is_empty(), "client effects map must be empty");
+    assert!(
+        a.st().effects.is_empty(),
+        "client effects map must be empty"
+    );
 
     let speed_attr = vanilla::attribute("movement_speed");
     let last_speed = ev
@@ -889,7 +965,10 @@ async fn mixed_source_lava_followed_by_weaker_and_stronger_melee_in_iframes() {
 
     // Weaker hit: stone_pickaxe (3.0 <= 4.0) -> rejected, B stays 16.0, A hears nodamage.
     let (hp_weak, eva_weak, _, _, _) = run_after_lava("stone_pickaxe").await;
-    assert_eq!(hp_weak, 16.0, "3.0 melee inside 4.0 lava iframe must be rejected");
+    assert_eq!(
+        hp_weak, 16.0,
+        "3.0 melee inside 4.0 lava iframe must be rejected"
+    );
     assert!(
         has_sound(&eva_weak, "entity.player.attack.nodamage"),
         "expected nodamage sound on rejected 3.0 hit; sounds={:?}",
@@ -898,7 +977,10 @@ async fn mixed_source_lava_followed_by_weaker_and_stronger_melee_in_iframes() {
 
     // Stronger hit: diamond_sword (7.0 > 4.0) -> difference 7.0 - 4.0 = 3.0 applied -> 13.0, no DamageEvent.
     let (hp_strong, _, evb_strong, _, bid) = run_after_lava("diamond_sword").await;
-    assert_eq!(hp_strong, 13.0, "7.0 sword inside 4.0 lava iframe must deal 3.0 difference (16 -> 13)");
+    assert_eq!(
+        hp_strong, 13.0,
+        "7.0 sword inside 4.0 lava iframe must deal 3.0 difference (16 -> 13)"
+    );
     assert!(
         damage_events(&evb_strong, bid).is_empty(),
         "difference hit (tookFullDamage=false) must emit no DamageEvent:\n{}",

@@ -28,7 +28,12 @@ async fn attacking_self_disconnects() {
     let f = duel(None, &[]).await;
     f.a.send(out::attack(f.a.entity()));
     f.s.tick(3).await;
-    assert_eq!(disconnect_key(&f.a).as_deref(), Some("multiplayer.disconnect.invalid_entity_attacked"), "events:\n{}", tail(&f.a, 10));
+    assert_eq!(
+        disconnect_key(&f.a).as_deref(),
+        Some("multiplayer.disconnect.invalid_entity_attacked"),
+        "events:\n{}",
+        tail(&f.a, 10)
+    );
 }
 
 /// VANILLA: attacking oneself deals no damage (handled before `attack`).
@@ -52,7 +57,11 @@ async fn attacking_unknown_entity_is_ignored() {
     f.a_hits(987_654_321).await;
     f.s.tick(2).await;
     let ev = f.a.events_since(m);
-    assert!(sounds(&ev).is_empty(), "no sounds for an unknown target: {:?}", sound_names(&ev));
+    assert!(
+        sounds(&ev).is_empty(),
+        "no sounds for an unknown target: {:?}",
+        sound_names(&ev)
+    );
     assert_health(&f.b, 20.0, "bystander B");
     f.a.assert_healthy();
 }
@@ -68,15 +77,34 @@ async fn attacking_item_entity_disconnects() {
     f.a.send(out::player_action(out::DROP_ITEM, [0, 0, 0], 0, 0));
     f.s.tick(2).await;
     let item = vanilla::entity_type("item");
-    let id = f.a.events_since(m).iter().find_map(|e| match e.pkt { Cb::AddEntity { id, kind, .. } if kind == item => Some(id), _ => None });
-    let id = id.unwrap_or_else(|| panic!("precondition: dropped item entity not spawned:\n{}", quiet(&f.a.events_since(m))));
+    let id = f.a.events_since(m).iter().find_map(|e| match e.pkt {
+        Cb::AddEntity { id, kind, .. } if kind == item => Some(id),
+        _ => None,
+    });
+    let id = id.unwrap_or_else(|| {
+        panic!(
+            "precondition: dropped item entity not spawned:\n{}",
+            quiet(&f.a.events_since(m))
+        )
+    });
     f.a.send(out::attack(id));
     f.s.tick(3).await;
-    assert_eq!(disconnect_key(&f.a).as_deref(), Some("multiplayer.disconnect.invalid_entity_attacked"), "events:\n{}", tail(&f.a, 10));
+    assert_eq!(
+        disconnect_key(&f.a).as_deref(),
+        Some("multiplayer.disconnect.invalid_entity_attacked"),
+        "events:\n{}",
+        tail(&f.a, 10)
+    );
 }
 
 async fn at_distance(bx: f64, creative: bool) -> Fight {
-    let f = fight_with(Spec::survival(), at(A_POS, YAW_POS_X, &[]), at([bx, 64.0, 0.5], YAW_NEG_X, &[]), None).await;
+    let f = fight_with(
+        Spec::survival(),
+        at(A_POS, YAW_POS_X, &[]),
+        at([bx, 64.0, 0.5], YAW_NEG_X, &[]),
+        None,
+    )
+    .await;
     if creative {
         f.s.fixture_game_mode(&f.a, 1).await;
         f.s.tick(2).await;
@@ -103,8 +131,14 @@ async fn survival_reach_6_1_ignored() {
     let m = f.a.mark();
     f.a_hits(f.b.entity()).await;
     assert_health(&f.b, 20.0, "target 6.1 blocks from the eye");
-    let n: Vec<String> = sound_names(&f.a.events_since(m)).into_iter().filter(|n| n.starts_with("entity.player.attack")).collect();
-    assert!(n.is_empty(), "out-of-range attacks are dropped before Player.attack: {n:?}");
+    let n: Vec<String> = sound_names(&f.a.events_since(m))
+        .into_iter()
+        .filter(|n| n.starts_with("entity.player.attack"))
+        .collect();
+    assert!(
+        n.is_empty(),
+        "out-of-range attacks are dropped before Player.attack: {n:?}"
+    );
 }
 
 /// VANILLA: creative ENTITY_INTERACTION_RANGE 5.0 → limit 8.0: 7.5 hits.
@@ -150,7 +184,12 @@ async fn creative_attacker_no_weapon_wear() {
     f.s.tick(2).await;
     f.a_hits(f.b.entity()).await;
     f.s.tick(1).await;
-    assert_eq!(slot_damage(&f.a, HOTBAR0), Some(0), "sword: {}", slot_show(&f.a, HOTBAR0));
+    assert_eq!(
+        slot_damage(&f.a, HOTBAR0),
+        Some(0),
+        "sword: {}",
+        slot_show(&f.a, HOTBAR0)
+    );
 }
 
 /// VANILLA: creative victim: `abilities.invulnerable` → `Player.hurtServer`
@@ -165,7 +204,11 @@ async fn creative_victim_takes_no_damage() {
     let m = f.a.mark();
     f.a_hits(f.b.entity()).await;
     assert_health(&f.b, 20.0, "creative victim");
-    assert!(has_sound(&f.a.events_since(m), "entity.player.attack.nodamage"), "sounds {:?}", sound_names(&f.a.events_since(m)));
+    assert!(
+        has_sound(&f.a.events_since(m), "entity.player.attack.nodamage"),
+        "sounds {:?}",
+        sound_names(&f.a.events_since(m))
+    );
 }
 
 /// VANILLA: spectators' attack packets are ignored (`!isSpectator()`).
@@ -198,12 +241,25 @@ async fn adventure_attacker_can_hit() {
 /// DETECTS: PvP toggle ignored or attacks silently dropped.
 #[tokio::test(start_paused = true)]
 async fn pvp_disabled_no_damage_nodamage_sound() {
-    let spec = Spec { pvp: false, ..Spec::survival() };
-    let f = fight_with(spec, at(A_POS, YAW_POS_X, &[]), at(B_POS, YAW_NEG_X, &[]), None).await;
+    let spec = Spec {
+        pvp: false,
+        ..Spec::survival()
+    };
+    let f = fight_with(
+        spec,
+        at(A_POS, YAW_POS_X, &[]),
+        at(B_POS, YAW_NEG_X, &[]),
+        None,
+    )
+    .await;
     let m = f.a.mark();
     f.a_hits(f.b.entity()).await;
     assert_health(&f.b, 20.0, "pvp disabled");
-    assert!(has_sound(&f.a.events_since(m), "entity.player.attack.nodamage"), "sounds {:?}", sound_names(&f.a.events_since(m)));
+    assert!(
+        has_sound(&f.a.events_since(m), "entity.player.attack.nodamage"),
+        "sounds {:?}",
+        sound_names(&f.a.events_since(m))
+    );
 }
 
 /// VANILLA: `handleAttack` does not check the attacker's facing; only the
@@ -212,7 +268,13 @@ async fn pvp_disabled_no_damage_nodamage_sound() {
 /// DETECTS: server-side look-direction checks absent from vanilla.
 #[tokio::test(start_paused = true)]
 async fn attack_does_not_require_facing_target() {
-    let f = fight_with(Spec::survival(), at(A_POS, YAW_NEG_X, &[]), at(B_POS, YAW_NEG_X, &[]), None).await;
+    let f = fight_with(
+        Spec::survival(),
+        at(A_POS, YAW_NEG_X, &[]),
+        at(B_POS, YAW_NEG_X, &[]),
+        None,
+    )
+    .await;
     f.a_hits(f.b.entity()).await;
     assert_health(&f.b, 19.0, "attacker facing away");
 }

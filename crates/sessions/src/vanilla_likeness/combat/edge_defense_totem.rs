@@ -40,21 +40,54 @@ use crate::vanilla_likeness::harness::backend::Backend;
 ///   tick; Regeneration not healing on its first tick; absorption synced at
 ///   the wrong entity-data index.
 async fn exact_lethal_pops(b: &Backend) {
-    let (a, d) = prepare(b, YAW_NEG_X, &[(HOTBAR0, "diamond_sword", 1)], &[(OFFHAND, "totem_of_undying", 1)]).await;
+    let (a, d) = prepare(
+        b,
+        YAW_NEG_X,
+        &[(HOTBAR0, "diamond_sword", 1)],
+        &[(OFFHAND, "totem_of_undying", 1)],
+    )
+    .await;
     set_health(b, &d, DEFENDER, 7.0).await;
     let dm = d.mark();
     let (ae, _) = hit(b, &a, &d).await;
     b.tick(2).await;
     let de = d.events_since(dm);
-    assert!(entity_events(&ae, d.entity()).contains(&35), "attacker sees totem event 35: {}", quiet(&ae));
-    assert!(entity_events(&de, d.entity()).contains(&35), "defender sees totem event 35: {}", quiet(&de));
-    assert!(!de.iter().any(|e| matches!(e.pkt, Cb::PlayerCombatKill { .. })), "totem prevents death");
+    assert!(
+        entity_events(&ae, d.entity()).contains(&35),
+        "attacker sees totem event 35: {}",
+        quiet(&ae)
+    );
+    assert!(
+        entity_events(&de, d.entity()).contains(&35),
+        "defender sees totem event 35: {}",
+        quiet(&de)
+    );
+    assert!(
+        !de.iter()
+            .any(|e| matches!(e.pkt, Cb::PlayerCombatKill { .. })),
+        "totem prevents death"
+    );
     let after = health_values(&de);
     b.refresh_inventory(&d).await;
-    assert!(d.st().inventory[OFFHAND].is_empty(), "off-hand totem consumed: {}", slot_show(&d, OFFHAND));
-    assert_eq!(after.first().copied(), Some(2.0), "first SetHealth after the pop (Regeneration II healed before sync): {after:?}");
-    assert!(!after.contains(&1.0) && !after.contains(&0.0), "no SetHealth 1.0 or 0.0 after the pop: {after:?}");
-    assert_eq!(own_absorption(&d), Some(8.0), "Absorption II amount at Player absorption index 17");
+    assert!(
+        d.st().inventory[OFFHAND].is_empty(),
+        "off-hand totem consumed: {}",
+        slot_show(&d, OFFHAND)
+    );
+    assert_eq!(
+        after.first().copied(),
+        Some(2.0),
+        "first SetHealth after the pop (Regeneration II healed before sync): {after:?}"
+    );
+    assert!(
+        !after.contains(&1.0) && !after.contains(&0.0),
+        "no SetHealth 1.0 or 0.0 after the pop: {after:?}"
+    );
+    assert_eq!(
+        own_absorption(&d),
+        Some(8.0),
+        "Absorption II amount at Player absorption index 17"
+    );
     a.assert_healthy();
     d.assert_healthy();
 }
@@ -80,14 +113,28 @@ async fn stock_exactly_lethal_hit_pops_totem_and_first_health_is_two() {
 #[tokio::test(start_paused = true)]
 async fn hit_leaving_one_ulp_does_not_pop_totem() {
     let b = Backend::smolmc(Spec::survival()).await;
-    let (a, d) = prepare(&b, YAW_NEG_X, &[(HOTBAR0, "diamond_sword", 1)], &[(OFFHAND, "totem_of_undying", 1)]).await;
+    let (a, d) = prepare(
+        &b,
+        YAW_NEG_X,
+        &[(HOTBAR0, "diamond_sword", 1)],
+        &[(OFFHAND, "totem_of_undying", 1)],
+    )
+    .await;
     let h = f32::from_bits(7.0f32.to_bits() + 1);
     set_health(&b, &d, DEFENDER, h).await;
     let (_ae, de) = hit(&b, &a, &d).await;
     assert_health(&d, h - 7.0, "one ulp of health survives");
-    assert!(!entity_events(&de, d.entity()).contains(&35), "no totem: {}", quiet(&de));
+    assert!(
+        !entity_events(&de, d.entity()).contains(&35),
+        "no totem: {}",
+        quiet(&de)
+    );
     b.refresh_inventory(&d).await;
-    assert_eq!(d.st().inventory[OFFHAND].name(), "totem_of_undying", "totem kept");
+    assert_eq!(
+        d.st().inventory[OFFHAND].name(),
+        "totem_of_undying",
+        "totem kept"
+    );
     d.assert_healthy();
 }
 
@@ -103,16 +150,32 @@ async fn lethal_after_armor(extra_ulp: bool) {
     items.push((OFFHAND, "totem_of_undying", 1));
     let (a, d) = prepare(&b, YAW_NEG_X, &[(HOTBAR0, "diamond_sword", 1)], &items).await;
     let dmg = after_armor(7.0, 20.0, 8.0);
-    let h = if extra_ulp { f32::from_bits(dmg.to_bits() + 1) } else { dmg };
+    let h = if extra_ulp {
+        f32::from_bits(dmg.to_bits() + 1)
+    } else {
+        dmg
+    };
     set_health(&b, &d, DEFENDER, h).await;
     let (_ae, de) = hit(&b, &a, &d).await;
     b.refresh_inventory(&d).await;
     if extra_ulp {
         assert_health(&d, h - dmg, "one ulp above the armored damage survives");
-        assert!(!entity_events(&de, d.entity()).contains(&35), "no totem: {}", quiet(&de));
-        assert_eq!(d.st().inventory[OFFHAND].name(), "totem_of_undying", "totem kept");
+        assert!(
+            !entity_events(&de, d.entity()).contains(&35),
+            "no totem: {}",
+            quiet(&de)
+        );
+        assert_eq!(
+            d.st().inventory[OFFHAND].name(),
+            "totem_of_undying",
+            "totem kept"
+        );
     } else {
-        assert!(entity_events(&de, d.entity()).contains(&35), "armored damage equal to health pops the totem: {}", quiet(&de));
+        assert!(
+            entity_events(&de, d.entity()).contains(&35),
+            "armored damage equal to health pops the totem: {}",
+            quiet(&de)
+        );
         assert!(d.st().inventory[OFFHAND].is_empty(), "totem consumed");
     }
     d.assert_healthy();
@@ -143,7 +206,9 @@ async fn totem_then_lava(b: &Backend) {
     step(b, &d, [4.5, 64.0, 0.5], false).await;
     step(b, &d, [4.5, 63.0, 0.5], true).await;
     b.until(&d, 10, "totem pops in lava", |st| {
-        st.events[m..].iter().any(|e| matches!(e.pkt, Cb::EntityEvent { id, event: 35 } if id == st.entity))
+        st.events[m..]
+            .iter()
+            .any(|e| matches!(e.pkt, Cb::EntityEvent { id, event: 35 } if id == st.entity))
     })
     .await;
     let m2 = d.mark();
@@ -151,9 +216,16 @@ async fn totem_then_lava(b: &Backend) {
         step(b, &d, [4.5, 63.0, 0.5], true).await;
     }
     let ev = d.events_since(m2);
-    assert!(damage_events(&ev, d.entity()).is_empty(), "no lava/on_fire damage under totem Fire Resistance: {}", quiet(&ev));
+    assert!(
+        damage_events(&ev, d.entity()).is_empty(),
+        "no lava/on_fire damage under totem Fire Resistance: {}",
+        quiet(&ev)
+    );
     let hs = health_values(&ev);
-    assert!(hs.windows(2).all(|w| w[1] >= w[0]), "health never decreases after the pop: {hs:?}");
+    assert!(
+        hs.windows(2).all(|w| w[1] >= w[0]),
+        "health never decreases after the pop: {hs:?}"
+    );
     assert!(health(&d) > 0.0, "alive");
     d.assert_healthy();
 }
@@ -177,15 +249,33 @@ async fn stock_totem_fire_resistance_blocks_further_lava() {
 #[tokio::test(start_paused = true)]
 async fn blocked_lethal_sized_hit_keeps_totem() {
     let b = Backend::smolmc(Spec::survival()).await;
-    let (a, d) = prepare(&b, YAW_NEG_X, &[(HOTBAR0, "diamond_sword", 1)], &[(HOTBAR0, "totem_of_undying", 1), (OFFHAND, "shield", 1)]).await;
+    let (a, d) = prepare(
+        &b,
+        YAW_NEG_X,
+        &[(HOTBAR0, "diamond_sword", 1)],
+        &[(HOTBAR0, "totem_of_undying", 1), (OFFHAND, "shield", 1)],
+    )
+    .await;
     set_health(&b, &d, DEFENDER, 1.0).await;
     raise_shield(&b, &a, &d, OFFHAND, YAW_NEG_X).await;
     let (ae, de) = hit(&b, &a, &d).await;
-    assert!(has_sound(&ae, "item.shield.block"), "PRECONDITION: blocked: {}", quiet(&ae));
+    assert!(
+        has_sound(&ae, "item.shield.block"),
+        "PRECONDITION: blocked: {}",
+        quiet(&ae)
+    );
     assert_health(&d, 1.0, "blocked hit at 1 health");
-    assert!(!entity_events(&de, d.entity()).contains(&35), "no totem: {}", quiet(&de));
+    assert!(
+        !entity_events(&de, d.entity()).contains(&35),
+        "no totem: {}",
+        quiet(&de)
+    );
     b.refresh_inventory(&d).await;
-    assert_eq!(d.st().inventory[HOTBAR0].name(), "totem_of_undying", "totem kept");
+    assert_eq!(
+        d.st().inventory[HOTBAR0].name(),
+        "totem_of_undying",
+        "totem kept"
+    );
     d.assert_healthy();
 }
 
@@ -204,20 +294,39 @@ async fn equal_hit_after_totem_pop_is_rejected_by_window() {
         Spec::survival(),
         at(A_POS, YAW_POS_X, &[(HOTBAR0, "diamond_sword", 1)]),
         at(B_POS, YAW_NEG_X, &[(OFFHAND, "totem_of_undying", 1)]),
-        Some(at([4.5, 64.0, 0.5], YAW_NEG_X, &[(HOTBAR0, "diamond_sword", 1)])),
+        Some(at(
+            [4.5, 64.0, 0.5],
+            YAW_NEG_X,
+            &[(HOTBAR0, "diamond_sword", 1)],
+        )),
     )
     .await;
     f.s.fixture_vitals(&f.b, 5.0, 17, 0.0, 0.0).await;
     let bm = f.b.mark();
     f.a.send(out::attack(f.b.entity()));
     f.s.tick(5).await;
-    assert!(entity_events(&f.b.events_since(bm), f.b.entity()).contains(&35), "PRECONDITION: totem popped");
+    assert!(
+        entity_events(&f.b.events_since(bm), f.b.entity()).contains(&35),
+        "PRECONDITION: totem popped"
+    );
     let cm = f.c().mark();
     f.c().send(out::attack(f.b.entity()));
     f.s.tick(2).await;
     let ev = f.b.events_since(bm);
-    assert_health(&f.b, 2.0, "second equal hit inside the window after the pop");
-    assert_eq!(damage_events(&ev, f.b.entity()).len(), 1, "only the lethal hit sent a DamageEvent: {}", quiet(&ev));
-    assert!(has_sound(&f.c().events_since(cm), "entity.player.attack.nodamage"), "rejected hit plays nodamage for C");
+    assert_health(
+        &f.b,
+        2.0,
+        "second equal hit inside the window after the pop",
+    );
+    assert_eq!(
+        damage_events(&ev, f.b.entity()).len(),
+        1,
+        "only the lethal hit sent a DamageEvent: {}",
+        quiet(&ev)
+    );
+    assert!(
+        has_sound(&f.c().events_since(cm), "entity.player.attack.nodamage"),
+        "rejected hit plays nodamage for C"
+    );
     f.b.assert_healthy();
 }

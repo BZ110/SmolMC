@@ -39,22 +39,47 @@ async fn given(health: f32, effect: &str, amp: u8, ticks: i32) -> (Server, Clien
 fn updates(ev: &[Event], me: i32, effect: i32) -> Vec<(u64, i32, i32, u8)> {
     ev.iter()
         .filter_map(|e| match e.pkt {
-            Cb::UpdateMobEffect { id, effect: f, amplifier, duration, flags } if id == me && f == effect => Some((e.tick, amplifier, duration, flags)),
+            Cb::UpdateMobEffect {
+                id,
+                effect: f,
+                amplifier,
+                duration,
+                flags,
+            } if id == me && f == effect => Some((e.tick, amplifier, duration, flags)),
             _ => None,
         })
         .collect()
 }
 fn removals(ev: &[Event], me: i32, effect: i32) -> Vec<u64> {
-    ev.iter().filter_map(|e| match e.pkt { Cb::RemoveMobEffect { id, effect: f } if id == me && f == effect => Some(e.tick), _ => None }).collect()
+    ev.iter()
+        .filter_map(|e| match e.pkt {
+            Cb::RemoveMobEffect { id, effect: f } if id == me && f == effect => Some(e.tick),
+            _ => None,
+        })
+        .collect()
 }
 /// Health values of SetHealth packets with tick > t0, as (k, health).
 fn health_steps(ev: &[Event], t0: u64) -> Vec<(u64, f32)> {
-    healths(ev).into_iter().filter(|x| x.0 > t0).map(|x| (x.0 - t0, x.1)).collect()
+    healths(ev)
+        .into_iter()
+        .filter(|x| x.0 > t0)
+        .map(|x| (x.0 - t0, x.1))
+        .collect()
 }
 /// Ticks k (1-based, k <= duration) at which an interval effect applies.
 fn interval_ticks(duration: i32, base: i32, amp: u8) -> Vec<u64> {
     let interval = base >> amp;
-    (1..=duration).filter(|&k| { let rem = duration - k + 1; if interval > 0 { rem % interval == 0 } else { true } }).map(|k| k as u64).collect()
+    (1..=duration)
+        .filter(|&k| {
+            let rem = duration - k + 1;
+            if interval > 0 {
+                rem % interval == 0
+            } else {
+                true
+            }
+        })
+        .map(|k| k as u64)
+        .collect()
 }
 
 macro_rules! add_packet {
@@ -127,7 +152,14 @@ async fn large_amplifier_is_preserved() {
     let (s, a, _t0, m) = given(20.0, "speed", 100, 200).await;
     s.tick(1).await;
     let ev = a.events_since(m);
-    assert_eq!(updates(&ev, a.entity(), vanilla::mob_effect("speed")).first().map(|x| x.1), Some(100), "{}", ctx(&ev));
+    assert_eq!(
+        updates(&ev, a.entity(), vanilla::mob_effect("speed"))
+            .first()
+            .map(|x| x.1),
+        Some(100),
+        "{}",
+        ctx(&ev)
+    );
 }
 /// VANILLA: an effect with duration D is removed in the D-th doTick after it
 ///   was added (tickDownDuration reaches 0 → tickServer false → removed).
@@ -139,7 +171,12 @@ async fn effect_expires_after_exact_duration() {
     let (s, a, t0, m) = given(20.0, "speed", 0, 40).await;
     s.tick(45).await;
     let ev = a.events_since(m);
-    assert_eq!(removals(&ev, a.entity(), vanilla::mob_effect("speed")), vec![t0 + 40], "{}", ctx(&ev));
+    assert_eq!(
+        removals(&ev, a.entity(), vanilla::mob_effect("speed")),
+        vec![t0 + 40],
+        "{}",
+        ctx(&ev)
+    );
 }
 /// VANILLA: duration 1 → removed in the first doTick (t0+1).
 /// EXPECT: RemoveMobEffect at t0+1.
@@ -148,7 +185,12 @@ async fn one_tick_effect_expires_next_tick() {
     let (s, a, t0, m) = given(20.0, "speed", 0, 1).await;
     s.tick(5).await;
     let ev = a.events_since(m);
-    assert_eq!(removals(&ev, a.entity(), vanilla::mob_effect("speed")), vec![t0 + 1], "{}", ctx(&ev));
+    assert_eq!(
+        removals(&ev, a.entity(), vanilla::mob_effect("speed")),
+        vec![t0 + 1],
+        "{}",
+        ctx(&ev)
+    );
 }
 /// VANILLA: LivingEntity.tickEffects: `else if (effect.getDuration() % 600 ==
 ///   0) onEffectUpdated(effect, false, null)`, checked after the decrement.
@@ -161,8 +203,16 @@ async fn duration_resynced_at_multiple_of_600() {
     let (s, a, t0, m) = given(20.0, "speed", 0, 601).await;
     s.tick(5).await;
     let ev = a.events_since(m);
-    let u: Vec<_> = updates(&ev, a.entity(), vanilla::mob_effect("speed")).into_iter().map(|x| (x.0, x.2, x.3)).collect();
-    assert_eq!(u.get(1).copied(), Some((t0 + 1, 600, 6)), "updates {u:?}; context:\n{}", ctx(&ev));
+    let u: Vec<_> = updates(&ev, a.entity(), vanilla::mob_effect("speed"))
+        .into_iter()
+        .map(|x| (x.0, x.2, x.3))
+        .collect();
+    assert_eq!(
+        u.get(1).copied(),
+        Some((t0 + 1, 600, 6)),
+        "updates {u:?}; context:\n{}",
+        ctx(&ev)
+    );
 }
 /// VANILLA: D = 1200: resync when remaining hits 600 after the decrement,
 ///   i.e. at t0+600.
@@ -172,7 +222,10 @@ async fn duration_resync_at_600_remaining_of_1200() {
     let (s, a, t0, m) = given(20.0, "speed", 0, 1200).await;
     s.tick(605).await;
     let ev = a.events_since(m);
-    let u: Vec<_> = updates(&ev, a.entity(), vanilla::mob_effect("speed")).into_iter().map(|x| (x.0, x.2, x.3)).collect();
+    let u: Vec<_> = updates(&ev, a.entity(), vanilla::mob_effect("speed"))
+        .into_iter()
+        .map(|x| (x.0, x.2, x.3))
+        .collect();
     assert_eq!(u.get(1).copied(), Some((t0 + 600, 600, 6)), "updates {u:?}");
 }
 
@@ -274,7 +327,12 @@ async fn wither_can_kill() {
     let (s, a, t0, m) = given(1.0, "wither", 0, 40).await;
     s.tick(3).await;
     let ev = a.events_since(m);
-    assert_eq!(health_steps(&ev, t0).first().copied(), Some((1, 0.0)), "{}", ctx(&ev));
+    assert_eq!(
+        health_steps(&ev, t0).first().copied(),
+        Some((1, 0.0)),
+        "{}",
+        ctx(&ev)
+    );
 }
 /// VANILLA: poison amp 5 applies every tick (`25 >> 5` = 0), but each 1.0
 ///   magic hit sets damageCooldownTime = 20 and LivingEntity.hurtServer
@@ -287,7 +345,12 @@ async fn poison_every_tick_is_limited_by_damage_cooldown() {
     let (s, a, t0, m) = given(20.0, "poison", 5, 40).await;
     s.tick(43).await;
     let ev = a.events_since(m);
-    assert_eq!(health_steps(&ev, t0), vec![(1, 19.0), (11, 18.0), (21, 17.0), (31, 16.0)], "{}", ctx(&ev));
+    assert_eq!(
+        health_steps(&ev, t0),
+        vec![(1, 19.0), (11, 18.0), (21, 17.0), (31, 16.0)],
+        "{}",
+        ctx(&ev)
+    );
 }
 
 macro_rules! instant {
@@ -337,7 +400,11 @@ async fn saturation_case(amp: u8, food: i32, sat: f32) {
     s.fixture_effect(&a, "saturation", amp, 1).await;
     s.tick(3).await;
     let ev = a.events_since(m);
-    let got: Vec<_> = healths(&ev).into_iter().filter(|x| x.0 > t0).map(|x| (x.0 - t0, x.2, x.3)).collect();
+    let got: Vec<_> = healths(&ev)
+        .into_iter()
+        .filter(|x| x.0 > t0)
+        .map(|x| (x.0 - t0, x.2, x.3))
+        .collect();
     assert_eq!(got, vec![(1, food, sat)], "{}", ctx(&ev));
 }
 #[tokio::test(start_paused = true)]
@@ -391,7 +458,12 @@ async fn resistance_does_not_reduce_starvation() {
     let n = super::food::jump(&s, &a).await;
     s.tick(85).await;
     let ev = a.events_since(m);
-    assert_eq!(super::food::observed(&ev, n, 85), vec![(1, 20.0, 0, 0.0), (80, 19.0, 0, 0.0)], "{}", ctx(&ev));
+    assert_eq!(
+        super::food::observed(&ev, n, 85),
+        vec![(1, 20.0, 0, 0.0), (80, 19.0, 0, 0.0)],
+        "{}",
+        ctx(&ev)
+    );
 }
 
 macro_rules! absorption_amount {
@@ -421,7 +493,9 @@ fn last_attribute(ev: &[Event], me: i32, attribute: &str) -> Option<AttributeSna
     let want = vanilla::attribute(attribute);
     ev.iter()
         .filter_map(|e| match &e.pkt {
-            Cb::UpdateAttributes { id, values } if *id == me => values.iter().find(|v| v.attribute == want).cloned(),
+            Cb::UpdateAttributes { id, values } if *id == me => {
+                values.iter().find(|v| v.attribute == want).cloned()
+            }
             _ => None,
         })
         .last()
@@ -482,8 +556,17 @@ async fn speed_modifier_removed_on_expiry() {
     let (s, a, _t0, m) = given(20.0, "speed", 1, 20).await;
     s.tick(25).await;
     let ev = a.events_since(m);
-    let want = AttributeSnapshot { attribute: vanilla::attribute("movement_speed"), base: 0.10000000149011612, modifiers: vec![] };
-    assert_eq!(last_attribute(&ev, a.entity(), "movement_speed"), Some(want), "{}", ctx(&ev));
+    let want = AttributeSnapshot {
+        attribute: vanilla::attribute("movement_speed"),
+        base: 0.10000000149011612,
+        modifiers: vec![],
+    };
+    assert_eq!(
+        last_attribute(&ev, a.entity(), "movement_speed"),
+        Some(want),
+        "{}",
+        ctx(&ev)
+    );
 }
 macro_rules! unsynced_attribute {
     ($($(#[$doc:meta])* $name:ident: $effect:literal, attribute = $attr:literal;)*) => {$(
@@ -520,16 +603,36 @@ async fn invisibility_sets_and_clears_shared_flag() {
     let (s, a, t0, m) = given(20.0, "invisibility", 0, 20).await;
     s.tick(25).await;
     let ev = a.events_since(m);
-    let f: Vec<(u64, bool)> = meta(&ev, a.entity(), META_SHARED_FLAGS).into_iter().filter_map(|(t, v)| match v { MetaValue::Byte(b) => Some((t, b & 0x20 != 0)), _ => None }).collect();
-    assert!(f.iter().any(|&(t, inv)| inv && t <= t0 + 2), "invisible flag not set: {f:?}");
-    assert_eq!(f.last().map(|x| x.1), Some(false), "invisible flag not cleared after expiry: {f:?}");
+    let f: Vec<(u64, bool)> = meta(&ev, a.entity(), META_SHARED_FLAGS)
+        .into_iter()
+        .filter_map(|(t, v)| match v {
+            MetaValue::Byte(b) => Some((t, b & 0x20 != 0)),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        f.iter().any(|&(t, inv)| inv && t <= t0 + 2),
+        "invisible flag not set: {f:?}"
+    );
+    assert_eq!(
+        f.last().map(|x| x.1),
+        Some(false),
+        "invisible flag not cleared after expiry: {f:?}"
+    );
 }
 
 // ---- overlap rules (MobEffectInstance.update) ------------------------------
 
 /// Gives speed (amp1, d1) at t0, waits `gap` ticks, gives speed (amp2, d2)
 /// at t1; returns (client, t0, t1, speed UpdateMobEffect list, removal ticks).
-async fn overlap(amp1: u8, d1: i32, gap: u64, amp2: u8, d2: i32, total: u64) -> (u64, u64, Vec<(u64, i32, i32, u8)>, Vec<u64>, String) {
+async fn overlap(
+    amp1: u8,
+    d1: i32,
+    gap: u64,
+    amp2: u8,
+    d2: i32,
+    total: u64,
+) -> (u64, u64, Vec<(u64, i32, i32, u8)>, Vec<u64>, String) {
     let (s, a, t0, m) = given(20.0, "speed", amp1, d1).await;
     s.tick(gap).await;
     let t1 = s.now();
@@ -538,7 +641,13 @@ async fn overlap(amp1: u8, d1: i32, gap: u64, amp2: u8, d2: i32, total: u64) -> 
     let ev = a.events_since(m);
     let me = a.entity();
     let id = vanilla::mob_effect("speed");
-    (t0, t1, updates(&ev, me, id), removals(&ev, me, id), ctx(&ev))
+    (
+        t0,
+        t1,
+        updates(&ev, me, id),
+        removals(&ev, me, id),
+        ctx(&ev),
+    )
 }
 /// VANILLA: update(): higher amplifier with SHORTER duration → the old
 ///   instance becomes the hidden effect, the new one is active (packet amp 1,
@@ -552,7 +661,11 @@ async fn overlap(amp1: u8, d1: i32, gap: u64, amp2: u8, d2: i32, total: u64) -> 
 async fn stronger_shorter_effect_hides_and_restores_weaker() {
     let (t0, t1, u, r, c) = overlap(0, 600, 10, 1, 200, 205).await;
     let _ = t0;
-    assert_eq!(u.get(1..).map(|x| x.to_vec()), Some(vec![(t1, 1, 200, 6), (t1 + 200, 0, 390, 6)]), "updates {u:?}\n{c}");
+    assert_eq!(
+        u.get(1..).map(|x| x.to_vec()),
+        Some(vec![(t1, 1, 200, 6), (t1 + 200, 0, 390, 6)]),
+        "updates {u:?}\n{c}"
+    );
     assert!(r.is_empty(), "removed {r:?}");
 }
 /// VANILLA: update(): lower amplifier with LONGER duration → stored as the
@@ -563,7 +676,11 @@ async fn stronger_shorter_effect_hides_and_restores_weaker() {
 #[tokio::test(start_paused = true)]
 async fn weaker_longer_effect_is_hidden_until_stronger_expires() {
     let (_t0, t1, u, r, c) = overlap(1, 200, 10, 0, 600, 195).await;
-    assert_eq!(u.get(1..).map(|x| x.to_vec()), Some(vec![(t1 + 190, 0, 410, 6)]), "updates {u:?}\n{c}");
+    assert_eq!(
+        u.get(1..).map(|x| x.to_vec()),
+        Some(vec![(t1 + 190, 0, 410, 6)]),
+        "updates {u:?}\n{c}"
+    );
     assert!(r.is_empty(), "removed {r:?}");
 }
 /// VANILLA: same amplifier, longer duration → duration replaced (packet
@@ -572,7 +689,11 @@ async fn weaker_longer_effect_is_hidden_until_stronger_expires() {
 #[tokio::test(start_paused = true)]
 async fn same_amplifier_longer_duration_extends() {
     let (_t0, t1, u, r, c) = overlap(0, 100, 10, 0, 300, 305).await;
-    assert_eq!(u.get(1..).map(|x| x.to_vec()), Some(vec![(t1, 0, 300, 6)]), "updates {u:?}\n{c}");
+    assert_eq!(
+        u.get(1..).map(|x| x.to_vec()),
+        Some(vec![(t1, 0, 300, 6)]),
+        "updates {u:?}\n{c}"
+    );
     assert_eq!(r, vec![t1 + 300]);
 }
 /// VANILLA: same amplifier, shorter duration → no change, no packet; the
@@ -591,7 +712,11 @@ async fn same_amplifier_shorter_duration_is_ignored() {
 #[tokio::test(start_paused = true)]
 async fn stronger_longer_effect_replaces() {
     let (_t0, t1, u, r, c) = overlap(0, 100, 10, 1, 300, 305).await;
-    assert_eq!(u.get(1..).map(|x| x.to_vec()), Some(vec![(t1, 1, 300, 6)]), "updates {u:?}\n{c}");
+    assert_eq!(
+        u.get(1..).map(|x| x.to_vec()),
+        Some(vec![(t1, 1, 300, 6)]),
+        "updates {u:?}\n{c}"
+    );
     assert_eq!(r, vec![t1 + 300]);
 }
 /// VANILLA: lower amplifier and shorter duration → nothing changes.
@@ -613,6 +738,19 @@ async fn upgrade_refreshes_speed_modifier() {
     s.fixture_effect(&a, "speed", 1, 200).await;
     s.tick(2).await;
     let ev = a.events_since(m);
-    let want = AttributeSnapshot { attribute: vanilla::attribute("movement_speed"), base: 0.10000000149011612, modifiers: vec![("minecraft:effect.speed".into(), 0.20000000298023224 * 2.0, 2)] };
-    assert_eq!(last_attribute(&ev, a.entity(), "movement_speed"), Some(want), "{}", ctx(&ev));
+    let want = AttributeSnapshot {
+        attribute: vanilla::attribute("movement_speed"),
+        base: 0.10000000149011612,
+        modifiers: vec![(
+            "minecraft:effect.speed".into(),
+            0.20000000298023224 * 2.0,
+            2,
+        )],
+    };
+    assert_eq!(
+        last_attribute(&ev, a.entity(), "movement_speed"),
+        Some(want),
+        "{}",
+        ctx(&ev)
+    );
 }

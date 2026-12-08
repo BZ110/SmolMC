@@ -25,16 +25,37 @@ pub(super) async fn admin(b: &Backend, op: &Client, cmd: &str, stock_feedback: &
 /// `commands.gamerule.set`). Stock console prints "Game rule <rule> is now set
 /// to <value>".
 pub(super) async fn gamerule(b: &Backend, op: &Client, rule: &str, value: &str) {
-    admin(b, op, &format!("gamerule {rule} {value}"), &format!("is now set to {value}"), &format!("commands.gamerule.set[{rule},{value}]")).await;
+    admin(
+        b,
+        op,
+        &format!("gamerule {rule} {value}"),
+        &format!("is now set to {value}"),
+        &format!("commands.gamerule.set[{rule},{value}]"),
+    )
+    .await;
 }
 
 /// `/damage <target> <amount> minecraft:<ty> [by <by>]`
 /// (`server/commands/DamageCommand.java`: plain → `new DamageSource(type)`,
 /// `by e` → `new DamageSource(type, e)` = causing and direct entity `e`).
 /// Feedback `commands.damage.success` ("Applied %s damage to %s").
-pub(super) async fn damage(b: &Backend, op: &Client, target: &str, amount: f32, ty: &str, by: Option<&str>) {
+pub(super) async fn damage(
+    b: &Backend,
+    op: &Client,
+    target: &str,
+    amount: f32,
+    ty: &str,
+    by: Option<&str>,
+) {
     let by = by.map(|e| format!(" by {e}")).unwrap_or_default();
-    admin(b, op, &format!("damage {target} {amount} minecraft:{ty}{by}"), "Applied ", "commands.damage.success[").await;
+    admin(
+        b,
+        op,
+        &format!("damage {target} {amount} minecraft:{ty}{by}"),
+        "Applied ",
+        "commands.damage.success[",
+    )
+    .await;
 }
 
 /// Brings `c` (named `name`) to `hp` health with no combat-tracker entry and
@@ -73,7 +94,12 @@ pub(super) async fn respawn(b: &Backend, c: &Client) -> Vec<Event> {
     let m = c.mark();
     c.send(out::client_command(0));
     b.quiet().await;
-    b.until(c, 20, "Respawn after PERFORM_RESPAWN", |st| st.events[m..].iter().any(|e| e.id == vanilla::play_cb::RESPAWN)).await;
+    b.until(c, 20, "Respawn after PERFORM_RESPAWN", |st| {
+        st.events[m..]
+            .iter()
+            .any(|e| e.id == vanilla::play_cb::RESPAWN)
+    })
+    .await;
     c.send(out::player_loaded());
     b.quiet().await;
     b.tick_bulk(2).await;
@@ -98,7 +124,13 @@ pub(super) async fn step(b: &Backend, c: &Client, pos: [f64; 3], on_ground: bool
 /// ground. Returns the number of server ticks the whole movement took and
 /// the events since it started. The landing packet is the last one sent
 /// and is handled before the tick that follows it.
-pub(super) async fn fall(b: &Backend, c: &Client, peak: f64, via: Option<[f64; 3]>, land: [f64; 3]) -> (u64, Vec<Event>) {
+pub(super) async fn fall(
+    b: &Backend,
+    c: &Client,
+    peak: f64,
+    via: Option<[f64; 3]>,
+    land: [f64; 3],
+) -> (u64, Vec<Event>) {
     let m = c.mark();
     let p = c.position();
     let mut ticks = 0;
@@ -152,7 +184,9 @@ pub(super) fn fall_ticks_before_landing(y0: f64, peak: f64) -> u64 {
 pub(super) fn kill_messages(ev: &[Event]) -> Vec<(Option<String>, String)> {
     ev.iter()
         .filter_map(|e| match &e.pkt {
-            Cb::PlayerCombatKill { message, .. } => Some((message.translate_key().map(str::to_owned), message.plain())),
+            Cb::PlayerCombatKill { message, .. } => {
+                Some((message.translate_key().map(str::to_owned), message.plain()))
+            }
             _ => None,
         })
         .collect()
@@ -163,7 +197,15 @@ pub(super) fn kill_messages(ev: &[Event]) -> Vec<(Option<String>, String)> {
 pub(super) fn death_chat(ev: &[Event]) -> Vec<String> {
     ev.iter()
         .filter_map(|e| match &e.pkt {
-            Cb::SystemChat { text, overlay: false } if text.translate_key().is_some_and(|k| k.starts_with("death.")) => Some(text.plain()),
+            Cb::SystemChat {
+                text,
+                overlay: false,
+            } if text
+                .translate_key()
+                .is_some_and(|k| k.starts_with("death.")) =>
+            {
+                Some(text.plain())
+            }
             _ => None,
         })
         .collect()
@@ -242,7 +284,11 @@ pub(super) fn read_spawn_info(r: &mut Rd<'_>) -> SpawnInfo {
         },
         debug: r.bool().unwrap(),
         flat: r.bool().unwrap(),
-        death: if r.bool().unwrap() { Some((r.identifier().unwrap(), r.block_pos().unwrap())) } else { None },
+        death: if r.bool().unwrap() {
+            Some((r.identifier().unwrap(), r.block_pos().unwrap()))
+        } else {
+            None
+        },
         portal_cooldown: r.varint().unwrap(),
         sea_level: r.varint().unwrap(),
     }
@@ -287,7 +333,11 @@ pub(super) fn login_spawn_info(raw: &[u8]) -> SpawnInfo {
 /// never synced (no SetHealth; recorded as an open fixture question in
 /// docs/vanilla-likeness/areas/combat.md), which would make every weakened
 /// precondition fail before the behaviour under test.
-pub(super) async fn duelists(b: &Backend, a_items: &[(usize, &str, i32)], d_items: &[(usize, &str, i32)]) -> (Client, Client) {
+pub(super) async fn duelists(
+    b: &Backend,
+    a_items: &[(usize, &str, i32)],
+    d_items: &[(usize, &str, i32)],
+) -> (Client, Client) {
     match b {
         Backend::Stock(_) => super::pvp_layers::prepare(b, YAW_NEG_X, a_items, d_items).await,
         Backend::SmolMc(s) => {
@@ -305,7 +355,10 @@ pub(super) async fn duelists(b: &Backend, a_items: &[(usize, &str, i32)], d_item
             s.fixture_vitals(&d, 20.0, 17, 0.0, 0.0).await;
             s.tick(CHARGE).await;
             let did = d.entity();
-            s.until(&a, 10, "PRECONDITION: defender tracked", |st| st.entities.contains_key(&did)).await;
+            s.until(&a, 10, "PRECONDITION: defender tracked", |st| {
+                st.entities.contains_key(&did)
+            })
+            .await;
             assert_health(&a, 20.0, "PRECONDITION: healthy attacker");
             assert_health(&d, 20.0, "PRECONDITION: healthy defender");
             (a, d)

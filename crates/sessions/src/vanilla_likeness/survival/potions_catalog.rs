@@ -52,18 +52,26 @@ async fn check_drink_potion(potion: &str, expected: &[(&str, i32, i32, bool)]) {
             let hp = a.st().health.map(|h| h.0).unwrap_or(10.0);
             if eff_name == "instant_health" {
                 let want = (10.0 + (4 << amp) as f32).min(20.0);
-                assert!((hp - want).abs() < 1e-3, "{potion}: instant_health want hp={want}, got {hp}");
+                assert!(
+                    (hp - want).abs() < 1e-3,
+                    "{potion}: instant_health want hp={want}, got {hp}"
+                );
             } else if eff_name == "instant_damage" {
                 let want = (10.0 - (6 << amp) as f32).max(0.0);
-                assert!((hp - want).abs() < 1e-3, "{potion}: instant_damage want hp={want}, got {hp}");
+                assert!(
+                    (hp - want).abs() < 1e-3,
+                    "{potion}: instant_damage want hp={want}, got {hp}"
+                );
             }
         } else {
             let eid = vanilla::mob_effect(eff_name);
-            let saw = ev.iter().any(|e| matches!(
-                e.pkt,
-                Cb::UpdateMobEffect { id, effect, amplifier, duration, .. }
-                    if id == a.entity() && effect == eid && amplifier == amp && duration == dur
-            ));
+            let saw = ev.iter().any(|e| {
+                matches!(
+                    e.pkt,
+                    Cb::UpdateMobEffect { id, effect, amplifier, duration, .. }
+                        if id == a.entity() && effect == eid && amplifier == amp && duration == dur
+                )
+            });
             assert!(
                 saw,
                 "{potion}: expected UpdateMobEffect({eff_name}#{eid}, amp={amp}, dur={dur});
@@ -73,9 +81,21 @@ async fn check_drink_potion(potion: &str, expected: &[(&str, i32, i32, bool)]) {
         }
     }
     let stale = a.st().inventory_state.wrapping_add(1);
-    a.send(out::container_click(0, stale, -1, 0, out::PICKUP, &[], None));
+    a.send(out::container_click(
+        0,
+        stale,
+        -1,
+        0,
+        out::PICKUP,
+        &[],
+        None,
+    ));
     s.tick(1).await;
-    assert_eq!(a.st().inventory[36].name(), "glass_bottle", "{potion}: must leave glass_bottle");
+    assert_eq!(
+        a.st().inventory[36].name(),
+        "glass_bottle",
+        "{potion}: must leave glass_bottle"
+    );
     a.assert_healthy();
 }
 

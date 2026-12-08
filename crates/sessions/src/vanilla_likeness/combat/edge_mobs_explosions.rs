@@ -44,20 +44,31 @@ const PLAIN: &str = "{PersistenceRequired:1b}";
 
 /// Summons an AI creeper 2 blocks in front of the victim and waits for its
 /// explosion. Returns (victim, creeper, mark, explosion center).
-async fn creeper_blast(b: &Backend, diff: Diff, items: &[(usize, &str, i32)], shield: bool) -> (Client, i32, usize, [f64; 3]) {
+async fn creeper_blast(
+    b: &Backend,
+    diff: Diff,
+    items: &[(usize, &str, i32)],
+    shield: bool,
+) -> (Client, i32, usize, [f64; 3]) {
     let v = arena(b, diff, items).await;
     if shield {
         raise_shield(b, &v).await;
     }
     let m = v.mark();
     let c = summon(b, &v, "creeper", CREEPER_POS, PLAIN).await;
-    b.until(&v, 200, "creeper explosion", move |st| !explosions(&st.events[m..]).is_empty()).await;
+    b.until(&v, 200, "creeper explosion", move |st| {
+        !explosions(&st.events[m..]).is_empty()
+    })
+    .await;
     b.tick(2).await;
     let ex = explosions(&v.events_since(m));
     assert_eq!(ex.len(), 1, "one explosion");
     let center = ex[0].1;
     // EXPOSURE (module doc) holds for any center at or above the ground.
-    assert!(center[1] >= 64.0, "PRECONDITION: explosion center above the ground (center {center:?})");
+    assert!(
+        center[1] >= 64.0,
+        "PRECONDITION: explosion center above the ground (center {center:?})"
+    );
     (v, c, m, center)
 }
 
@@ -71,9 +82,21 @@ async fn creeper_fuse(b: &Backend) {
     let ev = v.events_since(m);
     let primed = sound_ticks(&ev, "entity.creeper.primed");
     let ex = explosions(&ev);
-    assert!(!primed.is_empty(), "no entity.creeper.primed:\n{}", quiet(&ev));
-    assert_eq!((ex[0].0 - primed[0], ex[0].2), (29, 3.0), "(ticks from primed to explosion, radius):\n{}", quiet(&ev));
-    assert!(!v.st().entities.contains_key(&c), "creeper still tracked after exploding");
+    assert!(
+        !primed.is_empty(),
+        "no entity.creeper.primed:\n{}",
+        quiet(&ev)
+    );
+    assert_eq!(
+        (ex[0].0 - primed[0], ex[0].2),
+        (29, 3.0),
+        "(ticks from primed to explosion, radius):\n{}",
+        quiet(&ev)
+    );
+    assert!(
+        !v.st().entities.contains_key(&c),
+        "creeper still tracked after exploding"
+    );
     v.assert_healthy();
 }
 
@@ -89,12 +112,26 @@ async fn creeper_center_at_feet(b: &Backend) {
     let v = arena(b, Diff::Easy, &[]).await;
     let m = v.mark();
     let c = summon(b, &v, "creeper", CREEPER_POS, PLAIN).await;
-    b.until(&v, 200, "creeper primed", move |st| !sound_ticks(&st.events[m..], "entity.creeper.primed").is_empty()).await;
+    b.until(&v, 200, "creeper primed", move |st| {
+        !sound_ticks(&st.events[m..], "entity.creeper.primed").is_empty()
+    })
+    .await;
     b.tick(20).await;
-    let pos = v.st().entities.get(&c).map(|e| e.pos).expect("creeper tracked while swelling");
-    b.until(&v, 20, "creeper explosion", move |st| !explosions(&st.events[m..]).is_empty()).await;
+    let pos = v
+        .st()
+        .entities
+        .get(&c)
+        .map(|e| e.pos)
+        .expect("creeper tracked while swelling");
+    b.until(&v, 20, "creeper explosion", move |st| {
+        !explosions(&st.events[m..]).is_empty()
+    })
+    .await;
     let center = explosions(&v.events_since(m))[0].1;
-    assert!(center[1] == 64.0 && (center[0] - pos[0]).abs() < 1e-3 && (center[2] - pos[2]).abs() < 1e-3, "explosion center {center:?}, creeper feet {pos:?}");
+    assert!(
+        center[1] == 64.0 && (center[0] - pos[0]).abs() < 1e-3 && (center[2] - pos[2]).abs() < 1e-3,
+        "explosion center {center:?}, creeper feet {pos:?}"
+    );
     v.assert_healthy();
 }
 
@@ -114,9 +151,21 @@ async fn creeper_damage(b: &Backend, diff: Diff) {
     let (v, c, m, center) = creeper_blast(b, diff, &[], false).await;
     let ev = v.events_since(m);
     let raw = explosion_damage(center, A_POS, 3.0, 1.0);
-    assert_health(&v, health_after(20.0, scaled(raw, diff)), &format!("creeper at {center:?} on {} (raw {raw})", diff.name()));
-    let got: Vec<_> = hits(&ev, v.entity()).iter().map(|h| (h.1, h.2, h.3)).collect();
-    assert_eq!(got, vec![(dmg_type(&v, "player_explosion"), c, c)], "creeper blast DamageEvent:\n{}", quiet(&ev));
+    assert_health(
+        &v,
+        health_after(20.0, scaled(raw, diff)),
+        &format!("creeper at {center:?} on {} (raw {raw})", diff.name()),
+    );
+    let got: Vec<_> = hits(&ev, v.entity())
+        .iter()
+        .map(|h| (h.1, h.2, h.3))
+        .collect();
+    assert_eq!(
+        got,
+        vec![(dmg_type(&v, "player_explosion"), c, c)],
+        "creeper blast DamageEvent:\n{}",
+        quiet(&ev)
+    );
     v.assert_healthy();
 }
 
@@ -133,15 +182,44 @@ async fn creeper_damage(b: &Backend, diff: Diff) {
 async fn creeper_fixed_distance(b: &Backend, diff: Diff) {
     let v = arena(b, diff, &[]).await;
     let m = v.mark();
-    let c = summon_configured(b, &v, "creeper", [4.5, 64.0, 0.5], "{NoAI:1b,ignited:1b,PersistenceRequired:1b}").await;
-    b.until(&v, 40, "ignited creeper explosion", move |st| !explosions(&st.events[m..]).is_empty()).await;
+    let c = summon_configured(
+        b,
+        &v,
+        "creeper",
+        [4.5, 64.0, 0.5],
+        "{NoAI:1b,ignited:1b,PersistenceRequired:1b}",
+    )
+    .await;
+    b.until(&v, 40, "ignited creeper explosion", move |st| {
+        !explosions(&st.events[m..]).is_empty()
+    })
+    .await;
     b.tick(2).await;
     let ev = v.events_since(m);
     let ex = explosions(&ev);
-    assert_eq!((ex[0].1, ex[0].2), ([4.5, 64.0, 0.5], 3.0), "explosion center and radius");
-    let got: Vec<_> = hits(&ev, v.entity()).iter().map(|h| (h.1, h.2, h.3)).collect();
-    assert_eq!(got, vec![(dmg_type(&v, "player_explosion"), c, c)], "DamageEvent:\n{}", quiet(&ev));
-    assert_health(&v, health_after(20.0, scaled(explosion_damage([4.5, 64.0, 0.5], A_POS, 3.0, 1.0), diff)), &format!("creeper 4 blocks away on {}", diff.name()));
+    assert_eq!(
+        (ex[0].1, ex[0].2),
+        ([4.5, 64.0, 0.5], 3.0),
+        "explosion center and radius"
+    );
+    let got: Vec<_> = hits(&ev, v.entity())
+        .iter()
+        .map(|h| (h.1, h.2, h.3))
+        .collect();
+    assert_eq!(
+        got,
+        vec![(dmg_type(&v, "player_explosion"), c, c)],
+        "DamageEvent:\n{}",
+        quiet(&ev)
+    );
+    assert_health(
+        &v,
+        health_after(
+            20.0,
+            scaled(explosion_damage([4.5, 64.0, 0.5], A_POS, 3.0, 1.0), diff),
+        ),
+        &format!("creeper 4 blocks away on {}", diff.name()),
+    );
     v.assert_healthy();
 }
 
@@ -155,11 +233,25 @@ async fn creeper_fixed_distance(b: &Backend, diff: Diff) {
 async fn shield_blocks_creeper(b: &Backend) {
     let (v, _, m, center) = creeper_blast(b, Diff::Easy, &[(OFFHAND, "shield", 1)], true).await;
     let ev = v.events_since(m);
-    assert!(hits(&ev, v.entity()).is_empty(), "blast went through the shield:\n{}", quiet(&ev));
-    assert_eq!(sound_ticks(&ev, "item.shield.block").len(), 1, "one block sound:\n{}", quiet(&ev));
+    assert!(
+        hits(&ev, v.entity()).is_empty(),
+        "blast went through the shield:\n{}",
+        quiet(&ev)
+    );
+    assert_eq!(
+        sound_ticks(&ev, "item.shield.block").len(),
+        1,
+        "one block sound:\n{}",
+        quiet(&ev)
+    );
     assert_health(&v, 20.0, "shield-blocked creeper blast");
     let blocked = scaled(explosion_damage(center, A_POS, 3.0, 1.0), Diff::Easy);
-    assert_eq!(slot_damage(&v, OFFHAND), Some(shield_wear(blocked)), "shield after blocking {blocked}: {}", slot_show(&v, OFFHAND));
+    assert_eq!(
+        slot_damage(&v, OFFHAND),
+        Some(shield_wear(blocked)),
+        "shield after blocking {blocked}: {}",
+        slot_show(&v, OFFHAND)
+    );
     v.assert_healthy();
 }
 
@@ -177,23 +269,52 @@ async fn shield_blocks_creeper(b: &Backend) {
 ///   asserted exactly.
 async fn own_tnt(b: &Backend, diff: Diff) {
     let v = arena(b, diff, &[(HOTBAR0, "flint_and_steel", 1)]).await;
-    b.set_block([2, 64, 0], "tnt", &[("unstable", "false")]).await;
+    b.set_block([2, 64, 0], "tnt", &[("unstable", "false")])
+        .await;
     b.tick(1).await;
     let m = v.mark();
-    v.send_all(vec![out::use_item_on(0, [2, 64, 0], 4, [0.0, 0.5, 0.5], false, 1), out::client_tick_end()]);
+    v.send_all(vec![
+        out::use_item_on(0, [2, 64, 0], 4, [0.0, 0.5, 0.5], false, 1),
+        out::client_tick_end(),
+    ]);
     b.quiet().await;
-    b.until(&v, 100, "TNT explosion", move |st| !explosions(&st.events[m..]).is_empty()).await;
+    b.until(&v, 100, "TNT explosion", move |st| {
+        !explosions(&st.events[m..]).is_empty()
+    })
+    .await;
     b.tick(2).await;
     let ev = v.events_since(m);
     let tnt: Vec<i32> = adds(&ev, "tnt").iter().map(|a| a.1).collect();
-    assert_eq!(tnt.len(), 1, "PRECONDITION: one primed TNT:\n{}", quiet(&ev));
-    let got: Vec<_> = hits(&ev, v.entity()).iter().map(|h| (h.1, h.2, h.3)).collect();
+    assert_eq!(
+        tnt.len(),
+        1,
+        "PRECONDITION: one primed TNT:\n{}",
+        quiet(&ev)
+    );
+    let got: Vec<_> = hits(&ev, v.entity())
+        .iter()
+        .map(|h| (h.1, h.2, h.3))
+        .collect();
     if diff == Diff::Peaceful {
-        assert_eq!(got, vec![], "PEACEFUL: no DamageEvent from the player's own TNT");
+        assert_eq!(
+            got,
+            vec![],
+            "PEACEFUL: no DamageEvent from the player's own TNT"
+        );
         assert_health(&v, 20.0, "PEACEFUL own TNT");
     } else {
-        assert_eq!(got, vec![(dmg_type(&v, "player_explosion"), v.entity(), tnt[0])], "own TNT DamageEvent:\n{}", quiet(&ev));
-        assert!(health(&v) < 20.0, "own TNT must hurt on {}: health {}", diff.name(), health(&v));
+        assert_eq!(
+            got,
+            vec![(dmg_type(&v, "player_explosion"), v.entity(), tnt[0])],
+            "own TNT DamageEvent:\n{}",
+            quiet(&ev)
+        );
+        assert!(
+            health(&v) < 20.0,
+            "own TNT must hurt on {}: health {}",
+            diff.name(),
+            health(&v)
+        );
     }
     v.assert_healthy();
 }

@@ -40,7 +40,14 @@ pub(super) async fn jump(s: &Server, c: &Client) -> u64 {
 
 /// Runs: fixture vitals, optional sprint start, one jump; compares the
 /// observed SetHealth stream to the vanilla model for `window` ticks.
-async fn jump_case(health: f32, food: i32, sat: f32, exh: f32, sprint: bool, window: u64) -> (Vec<(u64, f32, i32, f32)>, Vec<(u64, f32, i32, f32)>, String) {
+async fn jump_case(
+    health: f32,
+    food: i32,
+    sat: f32,
+    exh: f32,
+    sprint: bool,
+    window: u64,
+) -> (Vec<(u64, f32, i32, f32)>, Vec<(u64, f32, i32, f32)>, String) {
     let (s, a) = setup().await;
     // Clamp fixture_vitals sync exhaustion to <= 4.0 so setup ticks never drain >4.0 chunks early,
     // then restore exact pre-jump `exh` immediately before the jump.
@@ -171,7 +178,13 @@ jump_threshold!(
 /// Fixture food/saturation/exhaustion at full health, then a real fall from
 /// `height` blocks (step 1.0) back onto the spawn surface; compares the
 /// SetHealth stream to the model for `window` ticks after landing.
-async fn fall_case(food: i32, sat: f32, exh: f32, height: f64, window: u64) -> (Vec<(u64, f32, i32, f32)>, Vec<(u64, f32, i32, f32)>, String) {
+async fn fall_case(
+    food: i32,
+    sat: f32,
+    exh: f32,
+    height: f64,
+    window: u64,
+) -> (Vec<(u64, f32, i32, f32)>, Vec<(u64, f32, i32, f32)>, String) {
     let (s, a) = setup().await;
     s.fixture_vitals(&a, 20.0, food, sat, exh).await;
     s.tick(1).await;
@@ -291,7 +304,16 @@ regen_after_fall!(
 
 /// Drives food from 1 to 0 with a jump (exhaustion 3.96 + 0.05), then
 /// compares SetHealth over `window` ticks.
-async fn starve_case(health: f32, window: u64) -> (Vec<(u64, f32, i32, f32)>, Vec<(u64, f32, i32, f32)>, Vec<u32>, Vec<(u64, String)>, u64) {
+async fn starve_case(
+    health: f32,
+    window: u64,
+) -> (
+    Vec<(u64, f32, i32, f32)>,
+    Vec<(u64, f32, i32, f32)>,
+    Vec<u32>,
+    Vec<(u64, String)>,
+    u64,
+) {
     let (s, a) = setup().await;
     s.fixture_vitals(&a, health, 1, 0.0, 3.96).await;
     s.tick(1).await;
@@ -303,7 +325,13 @@ async fn starve_case(health: f32, window: u64) -> (Vec<(u64, f32, i32, f32)>, Ve
     model.add_exhaustion(0.05);
     let want = model.run(window as u32);
     a.assert_healthy();
-    (observed(&ev, n, window), want, model.starve_hits.clone(), damage_events(&a, &ev, a.entity()), n)
+    (
+        observed(&ev, n, window),
+        want,
+        model.starve_hits.clone(),
+        damage_events(&a, &ev, a.entity()),
+        n,
+    )
 }
 
 /// VANILLA: FoodData.tick food <= 0: every 80 ticks `hurtServer(starve, 1)`
@@ -315,7 +343,10 @@ async fn starve_case(health: f32, window: u64) -> (Vec<(u64, f32, i32, f32)>, Ve
 #[tokio::test(start_paused = true)]
 async fn starvation_on_easy_stops_at_ten_health() {
     let (got, want, _, _, _) = starve_case(20.0, 900).await;
-    assert_eq!(got, want, "starvation SetHealth stream (k = ticks after food hit 0)");
+    assert_eq!(
+        got, want,
+        "starvation SetHealth stream (k = ticks after food hit 0)"
+    );
 }
 /// VANILLA: EASY starvation condition `health > 10.0F`: from 11 HP exactly
 ///   one hit at n+80 (→ 10), none afterwards.
@@ -368,8 +399,16 @@ async fn starvation_sends_no_hurt_animation() {
     jump(&s, &a).await;
     s.tick(100).await;
     let ev = a.events_since(m);
-    assert!(damage_events(&a, &ev, a.entity()).len() == 1, "precondition: one starvation hit; context:\n{}", ctx(&ev));
-    assert!(ev.of(|p| matches!(p, Cb::HurtAnimation { .. })).is_empty(), "vanilla sends no HurtAnimation for starve:\n{}", ctx(&ev));
+    assert!(
+        damage_events(&a, &ev, a.entity()).len() == 1,
+        "precondition: one starvation hit; context:\n{}",
+        ctx(&ev)
+    );
+    assert!(
+        ev.of(|p| matches!(p, Cb::HurtAnimation { .. })).is_empty(),
+        "vanilla sends no HurtAnimation for starve:\n{}",
+        ctx(&ev)
+    );
 }
 
 // ---- sync cadence --------------------------------------------------------
@@ -385,7 +424,10 @@ async fn join_sends_one_set_health_with_vanilla_defaults() {
     let s = start().await;
     let a = s.join("Alice").await;
     s.tick(60).await;
-    let h: Vec<_> = healths(&a.st().events).into_iter().map(|(_, h, f, s)| (h, f, s)).collect();
+    let h: Vec<_> = healths(&a.st().events)
+        .into_iter()
+        .map(|(_, h, f, s)| (h, f, s))
+        .collect();
     assert_eq!(h, vec![(20.0, 20, 5.0)]);
     a.assert_healthy();
 }
@@ -399,7 +441,19 @@ async fn join_sends_one_set_experience_zero() {
     let s = start().await;
     let a = s.join("Alice").await;
     s.tick(60).await;
-    let x: Vec<_> = a.st().events.iter().filter_map(|e| match e.pkt { Cb::Experience { progress, level, total } => Some((progress, level, total)), _ => None }).collect();
+    let x: Vec<_> = a
+        .st()
+        .events
+        .iter()
+        .filter_map(|e| match e.pkt {
+            Cb::Experience {
+                progress,
+                level,
+                total,
+            } => Some((progress, level, total)),
+            _ => None,
+        })
+        .collect();
     assert_eq!(x, vec![(0.0, 0, 0)]);
 }
 /// VANILLA: an idle full-health player (food 20, saturation 5, no movement)
@@ -412,5 +466,9 @@ async fn idle_player_receives_no_set_health() {
     s.tick(8).await;
     let m = a.mark();
     s.tick(200).await;
-    assert!(healths(&a.events_since(m)).is_empty(), "{:?}", healths(&a.events_since(m)));
+    assert!(
+        healths(&a.events_since(m)).is_empty(),
+        "{:?}",
+        healths(&a.events_since(m))
+    );
 }

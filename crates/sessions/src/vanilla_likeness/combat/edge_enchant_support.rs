@@ -56,20 +56,32 @@ pub(super) struct Kit {
     pub damage: i32,
 }
 pub(super) const fn kit(item: &'static str, ench: &'static [(&'static str, i32)]) -> Kit {
-    Kit { item, ench, damage: 0 }
+    Kit {
+        item,
+        ench,
+        damage: 0,
+    }
 }
 
 /// `ItemArgument` text for console `item replace`.
 pub(super) fn kit_spec(k: &Kit) -> String {
     let mut parts = Vec::new();
     if !k.ench.is_empty() {
-        let e: Vec<String> = k.ench.iter().map(|(n, l)| format!("\"minecraft:{n}\":{l}")).collect();
+        let e: Vec<String> = k
+            .ench
+            .iter()
+            .map(|(n, l)| format!("\"minecraft:{n}\":{l}"))
+            .collect();
         parts.push(format!("enchantments={{{}}}", e.join(",")));
     }
     if k.damage > 0 {
         parts.push(format!("damage={}", k.damage));
     }
-    if parts.is_empty() { k.item.to_owned() } else { format!("{}[{}]", k.item, parts.join(",")) }
+    if parts.is_empty() {
+        k.item.to_owned()
+    } else {
+        format!("{}[{}]", k.item, parts.join(","))
+    }
 }
 
 fn slot_name(slot: usize) -> &'static str {
@@ -113,7 +125,11 @@ fn creative_packet(c: &Client, slot: usize, k: &Kit) -> Vec<u8> {
         comps.push((vanilla::component_id("damage"), p.0));
     }
     let mut w = Wr::packet(sb::SET_CREATIVE_MODE_SLOT);
-    w.i16(slot as i16).varint(1).varint(vanilla::item_id(k.item)).varint(comps.len() as i32).varint(0);
+    w.i16(slot as i16)
+        .varint(1)
+        .varint(vanilla::item_id(k.item))
+        .varint(comps.len() as i32)
+        .varint(0);
     for (id, p) in comps {
         w.varint(id).varint(p.len() as i32).raw(&p);
     }
@@ -128,14 +144,28 @@ pub(super) async fn equip(b: &Backend, c: &Client, name: &str, items: &[(usize, 
         Backend::Stock(s) => {
             s.clear(name).await;
             for (slot, k) in items {
-                s.run(&format!("item replace entity {name} {} with minecraft:{} 1", slot_name(*slot), kit_spec(k)), "Replaced ").await;
+                s.run(
+                    &format!(
+                        "item replace entity {name} {} with minecraft:{} 1",
+                        slot_name(*slot),
+                        kit_spec(k)
+                    ),
+                    "Replaced ",
+                )
+                .await;
             }
         }
         Backend::SmolMc(s) => {
-            let plain: Vec<(usize, &str, i32)> =
-                items.iter().filter(|(_, k)| k.ench.is_empty() && k.damage == 0).map(|(sl, k)| (*sl, k.item, 1)).collect();
+            let plain: Vec<(usize, &str, i32)> = items
+                .iter()
+                .filter(|(_, k)| k.ench.is_empty() && k.damage == 0)
+                .map(|(sl, k)| (*sl, k.item, 1))
+                .collect();
             s.fixture_inventory(c, &plain).await;
-            let special: Vec<&(usize, Kit)> = items.iter().filter(|(_, k)| !k.ench.is_empty() || k.damage > 0).collect();
+            let special: Vec<&(usize, Kit)> = items
+                .iter()
+                .filter(|(_, k)| !k.ench.is_empty() || k.damage > 0)
+                .collect();
             if !special.is_empty() {
                 let prev = c.st().game_mode.unwrap_or(0) as u8;
                 s.fixture_game_mode(c, 1).await;
@@ -159,7 +189,8 @@ pub(super) async fn equip(b: &Backend, c: &Client, name: &str, items: &[(usize, 
             (stack.show(), stack)
         };
         let want_ench: Vec<(i32, i32)> = {
-            let mut v: Vec<(i32, i32)> = k.ench.iter().map(|&(n, l)| (ench_index(c, n), l)).collect();
+            let mut v: Vec<(i32, i32)> =
+                k.ench.iter().map(|&(n, l)| (ench_index(c, n), l)).collect();
             v.sort();
             v
         };
@@ -168,7 +199,9 @@ pub(super) async fn equip(b: &Backend, c: &Client, name: &str, items: &[(usize, 
                 .components
                 .iter()
                 .filter_map(|(id, comp)| match comp {
-                    Component::Enchantments(e) if *id == vanilla::component_id("enchantments") => Some(e.clone()),
+                    Component::Enchantments(e) if *id == vanilla::component_id("enchantments") => {
+                        Some(e.clone())
+                    }
                     _ => None,
                 })
                 .flatten()
@@ -177,7 +210,10 @@ pub(super) async fn equip(b: &Backend, c: &Client, name: &str, items: &[(usize, 
             v
         };
         assert!(
-            got.name() == k.item && got.count == 1 && got.damage().unwrap_or(0) == k.damage && got_ench == want_ench,
+            got.name() == k.item
+                && got.count == 1
+                && got.damage().unwrap_or(0) == k.damage
+                && got_ench == want_ench,
             "PRECONDITION: slot {slot} must hold {} (enchantments {:?} as registry ids {want_ench:?}); got {shown}",
             kit_spec(k),
             k.ench
@@ -206,11 +242,23 @@ impl Arena {
 
 pub(super) async fn arena(b: &Backend, defender: bool, bystander: bool) -> Arena {
     let a = b.join(ATK).await;
-    let d = if defender { Some(b.join(DEF).await) } else { None };
-    let c = if bystander { Some(b.join(BYS).await) } else { None };
+    let d = if defender {
+        Some(b.join(DEF).await)
+    } else {
+        None
+    };
+    let c = if bystander {
+        Some(b.join(BYS).await)
+    } else {
+        None
+    };
     b.freeze().await;
     if let Backend::Stock(s) = b {
-        s.run("gamerule natural_health_regeneration false", "natural_health_regeneration").await;
+        s.run(
+            "gamerule natural_health_regeneration false",
+            "natural_health_regeneration",
+        )
+        .await;
         s.run("gamerule spawn_mobs false", "spawn_mobs").await;
     }
     b.time_set(18000).await;
@@ -223,12 +271,21 @@ pub(super) async fn arena(b: &Backend, defender: bool, bystander: bool) -> Arena
     }
     // Same known position twice so the last client movement is zero
     // (`handlePlayerKnownMovement`; sweep condition).
-    a.send_all(vec![out::move_pos_rot(A_POS, YAW_POS_X, 0.0, true), out::client_tick_end()]);
+    a.send_all(vec![
+        out::move_pos_rot(A_POS, YAW_POS_X, 0.0, true),
+        out::client_tick_end(),
+    ]);
     if let Some(d) = &d {
-        d.send_all(vec![out::move_pos_rot(B_POS, YAW_NEG_X, 0.0, true), out::client_tick_end()]);
+        d.send_all(vec![
+            out::move_pos_rot(B_POS, YAW_NEG_X, 0.0, true),
+            out::client_tick_end(),
+        ]);
     }
     if let Some(c) = &c {
-        c.send_all(vec![out::move_pos_rot(NEAR, YAW_NEG_X, 0.0, true), out::client_tick_end()]);
+        c.send_all(vec![
+            out::move_pos_rot(NEAR, YAW_NEG_X, 0.0, true),
+            out::client_tick_end(),
+        ]);
     }
     b.quiet().await;
     b.tick_bulk(2).await;
@@ -247,7 +304,10 @@ pub(super) async fn arena(b: &Backend, defender: bool, bystander: bool) -> Arena
     b.tick_bulk(CHARGE).await;
     for cl in [d.as_ref(), c.as_ref()].into_iter().flatten() {
         let id = cl.entity();
-        b.until(&a, 10, "PRECONDITION: target player tracked by A", |st| st.entities.contains_key(&id)).await;
+        b.until(&a, 10, "PRECONDITION: target player tracked by A", |st| {
+            st.entities.contains_key(&id)
+        })
+        .await;
         assert_health(cl, 20.0, "PRECONDITION: healthy target");
     }
     assert_health(&a, 20.0, "PRECONDITION: healthy attacker");
@@ -271,7 +331,11 @@ pub(super) async fn arm(b: &Backend, ar: &Arena, k: Kit, extra: &[(usize, Kit)])
 pub(super) async fn heal(b: &Backend, c: &Client, name: &str) {
     match b {
         Backend::Stock(s) => {
-            s.run(&format!("effect give {name} minecraft:instant_health 1 5"), "Applied effect").await;
+            s.run(
+                &format!("effect give {name} minecraft:instant_health 1 5"),
+                "Applied effect",
+            )
+            .await;
         }
         Backend::SmolMc(s) => s.fixture_vitals(c, 20.0, 17, 0.0, 0.0).await,
     }
@@ -286,7 +350,13 @@ pub(super) async fn clear_mobs(b: &Backend) {
     if let Backend::Stock(s) = b {
         let m = s.mark();
         s.command("tp @e[type=!minecraft:player] 0 -300 0");
-        s.wait_line(m, |l| l.contains("Teleported") || l.contains("No entity was found"), std::time::Duration::from_secs(20), "clear mobs").await;
+        s.wait_line(
+            m,
+            |l| l.contains("Teleported") || l.contains("No entity was found"),
+            std::time::Duration::from_secs(20),
+            "clear mobs",
+        )
+        .await;
         s.step_bulk(3).await;
     }
 }
@@ -309,13 +379,55 @@ pub(super) struct Mob {
     pub undead: bool,
     pub arthropod: bool,
 }
-pub(super) const ZOMBIE: Mob = Mob { kind: "zombie", health: 20.0, armor: 2.0, undead: true, arthropod: false };
-pub(super) const SKELETON: Mob = Mob { kind: "skeleton", health: 20.0, armor: 0.0, undead: true, arthropod: false };
-pub(super) const CREEPER: Mob = Mob { kind: "creeper", health: 20.0, armor: 0.0, undead: false, arthropod: false };
-pub(super) const COW: Mob = Mob { kind: "cow", health: 10.0, armor: 0.0, undead: false, arthropod: false };
-pub(super) const PIG: Mob = Mob { kind: "pig", health: 10.0, armor: 0.0, undead: false, arthropod: false };
-pub(super) const SHEEP: Mob = Mob { kind: "sheep", health: 8.0, armor: 0.0, undead: false, arthropod: false };
-pub(super) const SPIDER: Mob = Mob { kind: "spider", health: 16.0, armor: 0.0, undead: false, arthropod: true };
+pub(super) const ZOMBIE: Mob = Mob {
+    kind: "zombie",
+    health: 20.0,
+    armor: 2.0,
+    undead: true,
+    arthropod: false,
+};
+pub(super) const SKELETON: Mob = Mob {
+    kind: "skeleton",
+    health: 20.0,
+    armor: 0.0,
+    undead: true,
+    arthropod: false,
+};
+pub(super) const CREEPER: Mob = Mob {
+    kind: "creeper",
+    health: 20.0,
+    armor: 0.0,
+    undead: false,
+    arthropod: false,
+};
+pub(super) const COW: Mob = Mob {
+    kind: "cow",
+    health: 10.0,
+    armor: 0.0,
+    undead: false,
+    arthropod: false,
+};
+pub(super) const PIG: Mob = Mob {
+    kind: "pig",
+    health: 10.0,
+    armor: 0.0,
+    undead: false,
+    arthropod: false,
+};
+pub(super) const SHEEP: Mob = Mob {
+    kind: "sheep",
+    health: 8.0,
+    armor: 0.0,
+    undead: false,
+    arthropod: false,
+};
+pub(super) const SPIDER: Mob = Mob {
+    kind: "spider",
+    health: 16.0,
+    armor: 0.0,
+    undead: false,
+    arthropod: true,
+};
 
 /// Target of a row: the defender player or a fresh mob at `B_POS`.
 #[derive(Clone, Copy, Debug)]
@@ -352,10 +464,17 @@ pub(super) async fn target_id(b: &Backend, ar: &Arena, t: Tgt) -> i32 {
         Tgt::Mob(m) => {
             let id = b.summon_mob(&ar.a, m.kind, B_POS).await;
             b.until(&ar.a, 10, "PRECONDITION: mob tracked with health", |st| {
-                st.entities.get(&id).is_some_and(|e| matches!(e.meta.get(&9), Some(MetaValue::Float(_))))
+                st.entities
+                    .get(&id)
+                    .is_some_and(|e| matches!(e.meta.get(&9), Some(MetaValue::Float(_))))
             })
             .await;
-            assert_eq!(tracked_health(&ar.a, id), Some(m.health), "PRECONDITION: fresh {} at max health", m.kind);
+            assert_eq!(
+                tracked_health(&ar.a, id),
+                Some(m.health),
+                "PRECONDITION: fresh {} at max health",
+                m.kind
+            );
             id
         }
     }
@@ -423,14 +542,20 @@ pub(super) fn melee_ench(attr: f32, add: f32, s: f32, crit: bool) -> f32 {
 
 /// `ClientboundAnimatePacket` actions for `target` (1 crit, 2 magic crit).
 pub(super) fn animations(ev: &[Event], target: i32, action: u8) -> usize {
-    ev.iter().filter(|e| matches!(e.pkt, Cb::Animate { id, action: a } if id == target && a == action)).count()
+    ev.iter()
+        .filter(|e| matches!(e.pkt, Cb::Animate { id, action: a } if id == target && a == action))
+        .count()
 }
 
 /// Shared flag bit 0 (`Entity.FLAG_ONFIRE`) of a tracked entity, or of the
 /// viewer itself when `id` is the viewer's own entity.
 pub(super) fn on_fire(viewer: &Client, id: i32) -> bool {
     let st = viewer.st();
-    let meta = if id == st.entity { st.self_meta.get(&0).cloned() } else { st.entities.get(&id).and_then(|e| e.meta.get(&0).cloned()) };
+    let meta = if id == st.entity {
+        st.self_meta.get(&0).cloned()
+    } else {
+        st.entities.get(&id).and_then(|e| e.meta.get(&0).cloned())
+    };
     matches!(meta, Some(MetaValue::Byte(b)) if b & 1 != 0)
 }
 
@@ -440,7 +565,10 @@ pub(super) fn damage_of_type(viewer: &Client, ev: &[Event], victim: i32, entry: 
         .st()
         .registry_index("minecraft:damage_type", entry)
         .unwrap_or_else(|| panic!("damage_type registry lacks {entry}"));
-    damage_events(ev, victim).iter().filter(|(t, _, _, _)| *t == want).count()
+    damage_events(ev, victim)
+        .iter()
+        .filter(|(t, _, _, _)| *t == want)
+        .count()
 }
 
 /// Runs console `cmd` on stock, or the operator gate plus the real chat

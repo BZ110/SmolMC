@@ -34,12 +34,23 @@ async fn setup_controlled(tool: &str) -> (Server, Client, i32) {
 }
 
 async fn set_rot(s: &Server, a: &Client, yaw: f32, pitch: f32) {
-    a.send_all(vec![out::move_rot(yaw, pitch, true), out::client_tick_end()]);
+    a.send_all(vec![
+        out::move_rot(yaw, pitch, true),
+        out::client_tick_end(),
+    ]);
     s.settle().await;
     s.tick(1).await;
 }
 
-async fn assert_pillar_axis(s: &Server, a: &Client, y: i32, block: &str, face: u8, axis: &str, seq: i32) {
+async fn assert_pillar_axis(
+    s: &Server,
+    a: &Client,
+    y: i32,
+    block: &str,
+    face: u8,
+    axis: &str,
+    seq: i32,
+) {
     let target = [2, y, 0];
     let support = rel(target, opposite_face(face));
     s.fixture_block(target, "air", &[]).await;
@@ -110,7 +121,13 @@ async fn assert_single_pillar_all_axes(block: &str) {
     a.assert_healthy();
 }
 
-async fn clear_placed_block(s: &Server, a: &Client, target: [i32; 3], next_name: &str, seq: &mut i32) {
+async fn clear_placed_block(
+    s: &Server,
+    a: &Client,
+    target: [i32; 3],
+    next_name: &str,
+    seq: &mut i32,
+) {
     // Container/block-entity blocks reject `edit_terrain` (`FeatureDisabled`), so
     // inspect what is CURRENTLY at `target` and mine it with the right tool & ticks.
     let cur = describe(block_at(a, target));
@@ -135,14 +152,25 @@ async fn clear_placed_block(s: &Server, a: &Client, target: [i32; 3], next_name:
             "ender_chest" => ("diamond_pickaxe", 90),
             _ => ("diamond_pickaxe", 25),
         };
-        s.fixture_inventory(a, &[(37, tool, 1), (36, next_name, 64)]).await;
+        s.fixture_inventory(a, &[(37, tool, 1), (36, next_name, 64)])
+            .await;
         a.send(out::set_carried_item(1));
         s.settle().await;
-        a.send(out::player_action(out::START_DESTROY_BLOCK, target, UP as u8, *seq));
+        a.send(out::player_action(
+            out::START_DESTROY_BLOCK,
+            target,
+            UP as u8,
+            *seq,
+        ));
         *seq += 1;
         s.settle().await;
         s.tick(wait_ticks).await;
-        a.send(out::player_action(out::STOP_DESTROY_BLOCK, target, UP as u8, *seq));
+        a.send(out::player_action(
+            out::STOP_DESTROY_BLOCK,
+            target,
+            UP as u8,
+            *seq,
+        ));
         *seq += 1;
         s.settle().await;
         s.tick(1).await;
@@ -292,8 +320,12 @@ async fn all_slab_blocks_combine_bottom_into_double() {
     let target = [2, y, 0];
     for (i, &slab) in SLAB_BLOCKS.iter().enumerate() {
         s.fixture_inventory(&a, &[(36, slab, 64)]).await;
-        s.fixture_block(target, slab, &[("type", "bottom"), ("waterlogged", "false")])
-            .await;
+        s.fixture_block(
+            target,
+            slab,
+            &[("type", "bottom"), ("waterlogged", "false")],
+        )
+        .await;
         use_on(&a, target, UP, face_center(UP), i as i32 + 1);
         s.settle().await;
         s.tick(1).await;
@@ -616,10 +648,7 @@ async fn all_waterloggable_directional_blocks_in_water_source() {
     }
     set_rot(&s, &a, 0.0, 0.0).await;
     let mut seq = 1i32;
-    for spec in DIRECTIONAL_BLOCKS
-        .iter()
-        .filter(|d| d.waterloggable)
-    {
+    for spec in DIRECTIONAL_BLOCKS.iter().filter(|d| d.waterloggable) {
         clear_placed_block(&s, &a, target, spec.name, &mut seq).await;
         s.fixture_inventory(&a, &[(36, spec.name, 64)]).await;
         s.fixture_block(target, "water", &[("level", "0")]).await;
@@ -727,7 +756,10 @@ async fn slab_stone_up_places_bottom_and_down_places_top() {
     s.tick(1).await;
     assert_eq!(
         block_at(&a, target_b),
-        vanilla::state("stone_slab", &[("type", "bottom"), ("waterlogged", "false")])
+        vanilla::state(
+            "stone_slab",
+            &[("type", "bottom"), ("waterlogged", "false")]
+        )
     );
 
     let ceiling = [2, y + 2, 0];
@@ -763,7 +795,10 @@ async fn slab_top_waterlogged_combines_from_down_click_into_dry_double() {
     s.tick(1).await;
     assert_eq!(
         block_at(&a, target),
-        vanilla::state("cobblestone_slab", &[("type", "double"), ("waterlogged", "false")])
+        vanilla::state(
+            "cobblestone_slab",
+            &[("type", "double"), ("waterlogged", "false")]
+        )
     );
     a.assert_healthy();
 }
@@ -777,8 +812,12 @@ async fn slab_top_waterlogged_combines_from_down_click_into_dry_double() {
 async fn slab_mismatched_item_does_not_combine() {
     let (s, a, y) = setup_controlled("stone_slab").await;
     let base = [2, y, 0];
-    s.fixture_block(base, "oak_slab", &[("type", "bottom"), ("waterlogged", "false")])
-        .await;
+    s.fixture_block(
+        base,
+        "oak_slab",
+        &[("type", "bottom"), ("waterlogged", "false")],
+    )
+    .await;
     s.tick(1).await;
     use_on(&a, base, UP, face_center(UP), 1);
     s.settle().await;
@@ -789,7 +828,10 @@ async fn slab_mismatched_item_does_not_combine() {
     );
     assert_eq!(
         block_at(&a, [2, y + 1, 0]),
-        vanilla::state("stone_slab", &[("type", "bottom"), ("waterlogged", "false")])
+        vanilla::state(
+            "stone_slab",
+            &[("type", "bottom"), ("waterlogged", "false")]
+        )
     );
     a.assert_healthy();
 }
@@ -802,15 +844,22 @@ async fn slab_mismatched_item_does_not_combine() {
 async fn slab_bottom_combines_on_side_click_above_half() {
     let (s, a, y) = setup_controlled("quartz_slab").await;
     let target = [2, y, 0];
-    s.fixture_block(target, "quartz_slab", &[("type", "bottom"), ("waterlogged", "false")])
-        .await;
+    s.fixture_block(
+        target,
+        "quartz_slab",
+        &[("type", "bottom"), ("waterlogged", "false")],
+    )
+    .await;
     s.tick(1).await;
     use_on(&a, target, WEST, [0.0, 0.75, 0.5], 1);
     s.settle().await;
     s.tick(1).await;
     assert_eq!(
         block_at(&a, target),
-        vanilla::state("quartz_slab", &[("type", "double"), ("waterlogged", "false")])
+        vanilla::state(
+            "quartz_slab",
+            &[("type", "double"), ("waterlogged", "false")]
+        )
     );
     a.assert_healthy();
 }
@@ -1143,12 +1192,17 @@ async fn trapdoor_oak_right_click_toggles_open_and_plays_sound() {
     assert!(
         sounds(&ev1)
             .iter()
-            .any(|(_, name, src, _, _, _)| *src == SOURCE_BLOCKS && name == "minecraft:block.wooden_trapdoor.open"),
+            .any(|(_, name, src, _, _, _)| *src == SOURCE_BLOCKS
+                && name == "minecraft:block.wooden_trapdoor.open"),
         "observer expected wooden_trapdoor.open:\n{}",
         show(&ev1)
     );
     assert!(
-        sounds_named(&a.events_since(mark1), "minecraft:block.wooden_trapdoor.open").is_empty(),
+        sounds_named(
+            &a.events_since(mark1),
+            "minecraft:block.wooden_trapdoor.open"
+        )
+        .is_empty(),
         "the clicking player is excluded from its own trapdoor sound:\n{}",
         show(&a.events_since(mark1))
     );
@@ -1169,12 +1223,17 @@ async fn trapdoor_oak_right_click_toggles_open_and_plays_sound() {
     assert!(
         sounds(&ev2)
             .iter()
-            .any(|(_, name, src, _, _, _)| *src == SOURCE_BLOCKS && name == "minecraft:block.wooden_trapdoor.close"),
+            .any(|(_, name, src, _, _, _)| *src == SOURCE_BLOCKS
+                && name == "minecraft:block.wooden_trapdoor.close"),
         "observer expected wooden_trapdoor.close:\n{}",
         show(&ev2)
     );
     assert!(
-        sounds_named(&a.events_since(mark2), "minecraft:block.wooden_trapdoor.close").is_empty(),
+        sounds_named(
+            &a.events_since(mark2),
+            "minecraft:block.wooden_trapdoor.close"
+        )
+        .is_empty(),
         "the clicking player is excluded from its own trapdoor sound:\n{}",
         show(&a.events_since(mark2))
     );

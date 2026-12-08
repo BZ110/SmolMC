@@ -30,15 +30,32 @@ use super::formulas::*;
 use super::*;
 use crate::vanilla_likeness::harness::backend::Backend;
 
-const NETHERITE: [(usize, &str, i32); 4] = [(HEAD, "netherite_helmet", 1), (FEET, "netherite_boots", 1), (LEGS, "netherite_leggings", 1), (CHEST, "netherite_chestplate", 1)];
+const NETHERITE: [(usize, &str, i32); 4] = [
+    (HEAD, "netherite_helmet", 1),
+    (FEET, "netherite_boots", 1),
+    (LEGS, "netherite_leggings", 1),
+    (CHEST, "netherite_chestplate", 1),
+];
 
 fn sprint_extra(base: [f64; 3], amount: f64, res: f64) -> [f64; 3] {
     let r = yaw_rad(YAW_POS_X);
-    knockback(base, amount, f64::from(mth_sin(r)), -f64::from(mth_cos(r)), res, true)
+    knockback(
+        base,
+        amount,
+        f64::from(mth_sin(r)),
+        -f64::from(mth_cos(r)),
+        res,
+        true,
+    )
 }
 fn expect_first_motion(f: &Arena, ev: &[Event], want: [f64; 3], what: &str) {
     let q = lp_vec3_roundtrip(want);
-    assert_eq!(first_motion(ev, f.d.entity()), Some(q), "{what}: vanilla motion {want:?} (wire {q:?}); events:\n{}", quiet(ev));
+    assert_eq!(
+        first_motion(ev, f.d.entity()),
+        Some(q),
+        "{what}: vanilla motion {want:?} (wire {q:?}); events:\n{}",
+        quiet(ev)
+    );
 }
 
 /// VANILLA: default knockback on a victim wearing `n` netherite pieces
@@ -49,22 +66,46 @@ fn expect_first_motion(f: &Arena, ev: &[Event], want: [f64; 3], what: &str) {
 /// DETECTS: resistance applied per piece incorrectly (only full sets, rounded
 ///   to 0.1 in double), resistance skipped for the sprint bonus.
 async fn resisted(b: &Backend, pieces: usize, sprint: bool) {
-    let f = arena(b, p(A_POS, YAW_POS_X, &[]), p(B_POS, YAW_NEG_X, &NETHERITE[..pieces]), None).await;
+    let f = arena(
+        b,
+        p(A_POS, YAW_POS_X, &[]),
+        p(B_POS, YAW_NEG_X, &NETHERITE[..pieces]),
+        None,
+    )
+    .await;
     let res = netherite_resistance(pieces);
     let m = f.d.mark();
     let mut steps = vec![];
     if sprint {
-        steps.push(S::Send(&f.a, vec![out::player_command(f.a.entity(), out::START_SPRINTING, 0), out::client_tick_end()]));
+        steps.push(S::Send(
+            &f.a,
+            vec![
+                out::player_command(f.a.entity(), out::START_SPRINTING, 0),
+                out::client_tick_end(),
+            ],
+        ));
         steps.push(S::Ticks(1));
     }
     steps.push(S::Send(&f.a, atk(f.d.entity())));
     steps.push(S::Ticks(2));
     exact(b, steps).await;
-    let mut want = knockback(resting(), DEFAULT_KNOCKBACK, A_POS[0] - B_POS[0], A_POS[2] - B_POS[2], res, true);
+    let mut want = knockback(
+        resting(),
+        DEFAULT_KNOCKBACK,
+        A_POS[0] - B_POS[0],
+        A_POS[2] - B_POS[2],
+        res,
+        true,
+    );
     if sprint {
         want = sprint_extra(want, 0.5, res);
     }
-    expect_first_motion(&f, &f.d.events_since(m), want, &format!("{pieces} netherite pieces, sprint {sprint}"));
+    expect_first_motion(
+        &f,
+        &f.d.events_since(m),
+        want,
+        &format!("{pieces} netherite pieces, sprint {sprint}"),
+    );
     assert_health(&f.d, 20.0 - punch_through(pieces), "fist through netherite");
     f.d.assert_healthy();
 }
@@ -92,9 +133,26 @@ async fn observed_sprint_flag(b: &Backend, full: bool) {
         Some(MetaValue::Byte(v)) => Some(*v & FLAG_SPRINTING),
         _ => None,
     };
-    exact(b, vec![S::Send(&f.a, vec![out::player_command(aid, out::START_SPRINTING, 0), out::client_tick_end()]), S::Ticks(2)]).await;
+    exact(
+        b,
+        vec![
+            S::Send(
+                &f.a,
+                vec![
+                    out::player_command(aid, out::START_SPRINTING, 0),
+                    out::client_tick_end(),
+                ],
+            ),
+            S::Ticks(2),
+        ],
+    )
+    .await;
     b.quiet().await;
-    assert_eq!(flag(&f.d), Some(FLAG_SPRINTING), "PRECONDITION: D sees A sprinting");
+    assert_eq!(
+        flag(&f.d),
+        Some(FLAG_SPRINTING),
+        "PRECONDITION: D sees A sprinting"
+    );
     let mut steps = vec![];
     if !full {
         steps.push(S::Send(&f.a, vec![out::punch(), out::client_tick_end()]));
@@ -104,7 +162,12 @@ async fn observed_sprint_flag(b: &Backend, full: bool) {
     steps.push(S::Ticks(2));
     exact(b, steps).await;
     b.quiet().await;
-    assert_eq!(flag(&f.d), Some(if full { 0 } else { FLAG_SPRINTING }), "A's sprint bit as seen by D after a {} sprint hit", if full { "full" } else { "weak" });
+    assert_eq!(
+        flag(&f.d),
+        Some(if full { 0 } else { FLAG_SPRINTING }),
+        "A's sprint bit as seen by D after a {} sprint hit",
+        if full { "full" } else { "weak" }
+    );
 }
 
 /// VANILLA: A directly above D (same x and z) → `xd = zd = 0` → random
@@ -120,14 +183,26 @@ async fn zero_direction(b: &Backend) {
     let f = arena(b, p(A_POS, YAW_POS_X, &[]), p(B_POS, YAW_NEG_X, &[]), None).await;
     let m = f.d.mark();
     let above = [B_POS[0], 66.0, B_POS[2]];
-    let hit = vec![out::move_pos_rot(above, YAW_POS_X, 90.0, false), out::attack(f.d.entity()), out::client_tick_end()];
+    let hit = vec![
+        out::move_pos_rot(above, YAW_POS_X, 90.0, false),
+        out::attack(f.d.entity()),
+        out::client_tick_end(),
+    ];
     exact(b, vec![S::Send(&f.a, hit), S::Ticks(2)]).await;
     let ev = f.d.events_since(m);
-    let got = first_motion(&ev, f.d.entity()).unwrap_or_else(|| panic!("no SetEntityMotion for D:\n{}", quiet(&ev)));
+    let got = first_motion(&ev, f.d.entity())
+        .unwrap_or_else(|| panic!("no SetEntityMotion for D:\n{}", quiet(&ev)));
     let len = (got[0] * got[0] + got[2] * got[2]).sqrt();
-    assert!((len - DEFAULT_KNOCKBACK).abs() < 1e-4, "horizontal knockback length {len} (motion {got:?}), vanilla 0.4000000059604645");
+    assert!(
+        (len - DEFAULT_KNOCKBACK).abs() < 1e-4,
+        "horizontal knockback length {len} (motion {got:?}), vanilla 0.4000000059604645"
+    );
     let y = (0.4f64).min(resting()[1] / 2.0 + DEFAULT_KNOCKBACK);
-    assert_eq!(got[1], lp_vec3_roundtrip([0.0, y, 0.0])[1], "vertical knockback");
+    assert_eq!(
+        got[1],
+        lp_vec3_roundtrip([0.0, y, 0.0])[1],
+        "vertical knockback"
+    );
     assert_health(&f.d, 19.0, "punch from directly above");
     f.d.assert_healthy();
 }
@@ -152,10 +227,23 @@ async fn extra_knockback(b: &Backend, extra: Extra, sprint: bool) {
         Extra::Attribute => &[],
         Extra::Enchant => &[(HOTBAR0, "diamond_sword", 1)],
     };
-    let f = arena(b, p(A_POS, YAW_POS_X, items), p(B_POS, YAW_NEG_X, &[]), None).await;
+    let f = arena(
+        b,
+        p(A_POS, YAW_POS_X, items),
+        p(B_POS, YAW_NEG_X, &[]),
+        None,
+    )
+    .await;
     match extra {
         Extra::Attribute => {
-            op(b, &f.a, &format!("attribute {NA} minecraft:attack_knockback base set 1"), "The base value for attribute", "commands.attribute.base_value.set.success[").await
+            op(
+                b,
+                &f.a,
+                &format!("attribute {NA} minecraft:attack_knockback base set 1"),
+                "The base value for attribute",
+                "commands.attribute.base_value.set.success[",
+            )
+            .await
         }
         Extra::Enchant => super::pvp_layers::equip_enchantment(b, &f.a, "knockback", 1).await,
     }
@@ -163,15 +251,33 @@ async fn extra_knockback(b: &Backend, extra: Extra, sprint: bool) {
     let m = f.d.mark();
     let mut steps = vec![];
     if sprint {
-        steps.push(S::Send(&f.a, vec![out::player_command(f.a.entity(), out::START_SPRINTING, 0), out::client_tick_end()]));
+        steps.push(S::Send(
+            &f.a,
+            vec![
+                out::player_command(f.a.entity(), out::START_SPRINTING, 0),
+                out::client_tick_end(),
+            ],
+        ));
         steps.push(S::Ticks(1));
     }
     steps.push(S::Send(&f.a, atk(f.d.entity())));
     steps.push(S::Ticks(2));
     exact(b, steps).await;
-    let base = knockback(resting(), DEFAULT_KNOCKBACK, A_POS[0] - B_POS[0], A_POS[2] - B_POS[2], 0.0, true);
+    let base = knockback(
+        resting(),
+        DEFAULT_KNOCKBACK,
+        A_POS[0] - B_POS[0],
+        A_POS[2] - B_POS[2],
+        0.0,
+        true,
+    );
     let amount = f64::from(0.5f32 + if sprint { 0.5f32 } else { 0.0 });
-    expect_first_motion(&f, &f.d.events_since(m), sprint_extra(base, amount, 0.0), &format!("extra knockback {amount}"));
+    expect_first_motion(
+        &f,
+        &f.d.events_since(m),
+        sprint_extra(base, amount, 0.0),
+        &format!("extra knockback {amount}"),
+    );
 }
 
 /// VANILLA: KNOCKBACK_RESISTANCE 1.0 → `power = 0` → no knockback at all, but
@@ -181,11 +287,23 @@ async fn extra_knockback(b: &Backend, extra: Extra, sprint: bool) {
 /// DETECTS: knockback despite full resistance, or no motion packet at all.
 async fn full_resistance(b: &Backend) {
     let f = arena(b, p(A_POS, YAW_POS_X, &[]), p(B_POS, YAW_NEG_X, &[]), None).await;
-    op(b, &f.a, &format!("attribute {ND} minecraft:knockback_resistance base set 1"), "The base value for attribute", "commands.attribute.base_value.set.success[").await;
+    op(
+        b,
+        &f.a,
+        &format!("attribute {ND} minecraft:knockback_resistance base set 1"),
+        "The base value for attribute",
+        "commands.attribute.base_value.set.success[",
+    )
+    .await;
     b.tick_bulk(2).await;
     let m = f.d.mark();
     exact(b, vec![S::Send(&f.a, atk(f.d.entity())), S::Ticks(2)]).await;
-    expect_first_motion(&f, &f.d.events_since(m), resting(), "full knockback resistance");
+    expect_first_motion(
+        &f,
+        &f.d.events_since(m),
+        resting(),
+        "full knockback resistance",
+    );
     assert_health(&f.d, 19.0, "punch");
 }
 

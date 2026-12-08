@@ -110,7 +110,8 @@ async fn support_break_torch_and_wall_torch_drop_torch_item() {
     let support2 = [1, y + 1, 2];
     let wall_torch = [2, y + 1, 2];
     s.fixture_block(support2, "stone", &[]).await;
-    s.fixture_block(wall_torch, "wall_torch", &[("facing", "east")]).await;
+    s.fixture_block(wall_torch, "wall_torch", &[("facing", "east")])
+        .await;
     s.tick(1).await;
 
     let mark1 = a.mark();
@@ -118,14 +119,22 @@ async fn support_break_torch_and_wall_torch_drop_torch_item() {
     assert_eq!(block_at(&a, support1), vanilla::default_state("air"));
     assert_eq!(block_at(&a, torch), vanilla::default_state("air"));
     let d1 = dropped_counts(&a.events_since(mark1));
-    assert_eq!(d1.get("torch").copied().unwrap_or(0), 1, "floor torch drop: {d1:?}");
+    assert_eq!(
+        d1.get("torch").copied().unwrap_or(0),
+        1,
+        "floor torch drop: {d1:?}"
+    );
 
     let mark2 = a.mark();
     mine_full(&s, &a, support2, 5, 10).await;
     assert_eq!(block_at(&a, support2), vanilla::default_state("air"));
     assert_eq!(block_at(&a, wall_torch), vanilla::default_state("air"));
     let d2 = dropped_counts(&a.events_since(mark2));
-    assert_eq!(d2.get("torch").copied().unwrap_or(0), 1, "wall torch drop: {d2:?}");
+    assert_eq!(
+        d2.get("torch").copied().unwrap_or(0),
+        1,
+        "wall torch drop: {d2:?}"
+    );
     a.assert_healthy();
 }
 
@@ -140,10 +149,22 @@ async fn support_break_ladder_rail_redstone_wire_and_carpet_drop_items() {
     let (s, a, y) = setup_controlled("diamond_pickaxe").await;
 
     let cases: &[([i32; 3], [i32; 3], &str, &[(&str, &str)], &str)] = &[
-        ([1, y + 1, -2], [2, y + 1, -2], "ladder", &[("facing", "east")], "ladder"),
+        (
+            [1, y + 1, -2],
+            [2, y + 1, -2],
+            "ladder",
+            &[("facing", "east")],
+            "ladder",
+        ),
         ([2, y, 0], [2, y + 1, 0], "rail", &[], "rail"),
         ([2, y, 2], [2, y + 1, 2], "redstone_wire", &[], "redstone"),
-        ([2, y, 4], [2, y + 1, 4], "white_carpet", &[], "white_carpet"),
+        (
+            [2, y, 4],
+            [2, y + 1, 4],
+            "white_carpet",
+            &[],
+            "white_carpet",
+        ),
     ];
 
     for (idx, &(sup, dep, block, props, want_drop)) in cases.iter().enumerate() {
@@ -157,7 +178,11 @@ async fn support_break_ladder_rail_redstone_wire_and_carpet_drop_items() {
         s.tick(1).await;
         let mark = a.mark();
         mine_full(&s, &a, sup, 5, (idx as i32) * 10 + 1).await;
-        assert_eq!(block_at(&a, sup), vanilla::default_state("air"), "{block} support");
+        assert_eq!(
+            block_at(&a, sup),
+            vanilla::default_state("air"),
+            "{block} support"
+        );
         assert_eq!(
             block_at(&a, dep),
             vanilla::default_state("air"),
@@ -185,7 +210,8 @@ async fn support_break_wheat_and_stacked_sugar_cane_cascade() {
     // Wheat on farmland at [2, y, 0].
     let farm = [2, y, 0];
     let wheat = [2, y + 1, 0];
-    s.fixture_block(farm, "farmland", &[("moisture", "0")]).await;
+    s.fixture_block(farm, "farmland", &[("moisture", "0")])
+        .await;
     s.fixture_block(wheat, "wheat", &[("age", "0")]).await;
     s.tick(1).await;
     mine_full(&s, &a, farm, 2, 1).await;
@@ -199,8 +225,10 @@ async fn support_break_wheat_and_stacked_sugar_cane_cascade() {
     let cane_top = [2, y + 1, 2];
     s.fixture_block(sand, "sand", &[]).await;
     s.fixture_block(water, "water", &[("level", "0")]).await;
-    s.fixture_block(cane_bot, "sugar_cane", &[("age", "0")]).await;
-    s.fixture_block(cane_top, "sugar_cane", &[("age", "0")]).await;
+    s.fixture_block(cane_bot, "sugar_cane", &[("age", "0")])
+        .await;
+    s.fixture_block(cane_top, "sugar_cane", &[("age", "0")])
+        .await;
     s.tick(1).await;
 
     let mark = a.mark();
@@ -324,11 +352,19 @@ async fn cactus_breaks_when_adjacent_solid_block_is_placed() {
 async fn farmland_trampled_to_dirt_when_falling_over_half_block() {
     let (s, a, y) = setup_controlled("hand").await;
     let farm = [2, y - 1, 0];
-    s.fixture_block(farm, "farmland", &[("moisture", "0")]).await;
+    s.fixture_block(farm, "farmland", &[("moisture", "0")])
+        .await;
     s.tick(1).await;
 
     // Farmland top is y - 1 + 15/16 = y - 0.0625. Fall from y + 2.5 -> fallDistance >= 2.5.
-    fall_onto(&s, &a, f64::from(y) + 2.5, [2.5, f64::from(y) - 0.0625, 0.5], 0.5).await;
+    fall_onto(
+        &s,
+        &a,
+        f64::from(y) + 2.5,
+        [2.5, f64::from(y) - 0.0625, 0.5],
+        0.5,
+    )
+    .await;
     s.tick(1).await;
 
     assert_eq!(
@@ -348,10 +384,18 @@ async fn farmland_trampled_to_dirt_when_falling_over_half_block() {
 async fn farmland_not_trampled_on_short_fall_below_half_block() {
     let (s, a, y) = setup_controlled("hand").await;
     let farm = [2, y - 1, 0];
-    s.fixture_block(farm, "farmland", &[("moisture", "0")]).await;
+    s.fixture_block(farm, "farmland", &[("moisture", "0")])
+        .await;
     s.tick(1).await;
 
-    fall_onto(&s, &a, f64::from(y) + 0.3, [2.5, f64::from(y) - 0.0625, 0.5], 0.4).await;
+    fall_onto(
+        &s,
+        &a,
+        f64::from(y) + 0.3,
+        [2.5, f64::from(y) - 0.0625, 0.5],
+        0.4,
+    )
+    .await;
     s.tick(1).await;
 
     assert_eq!(
@@ -387,7 +431,8 @@ async fn farmland_within_4_blocks_of_water_hydrates_to_moisture_7() {
     }
     // Control farmland at dx = 6 (outside +/-4).
     let dry_ctrl = [water[0] + 6, y - 1, water[2]];
-    s.fixture_block(dry_ctrl, "farmland", &[("moisture", "0")]).await;
+    s.fixture_block(dry_ctrl, "farmland", &[("moisture", "0")])
+        .await;
     s.tick(1).await;
 
     let wet = vanilla::state("farmland", &[("moisture", "7")]);
@@ -448,8 +493,16 @@ async fn falling_sand_and_gravel_drop_as_items_when_landing_on_torch() {
     assert_eq!(block_at(&a, torch1), vanilla::default_state("torch"));
     assert_eq!(block_at(&a, torch2), vanilla::default_state("torch"));
     let drops = dropped_counts(&a.events_since(mark));
-    assert_eq!(drops.get("sand").copied().unwrap_or(0), 1, "sand drop: {drops:?}");
-    assert_eq!(drops.get("gravel").copied().unwrap_or(0), 1, "gravel drop: {drops:?}");
+    assert_eq!(
+        drops.get("sand").copied().unwrap_or(0),
+        1,
+        "sand drop: {drops:?}"
+    );
+    assert_eq!(
+        drops.get("gravel").copied().unwrap_or(0),
+        1,
+        "gravel drop: {drops:?}"
+    );
     a.assert_healthy();
 }
 
@@ -484,14 +537,18 @@ async fn flint_and_steel_ignites_fire_on_ground_with_sound_and_wear() {
     s.tick(1).await;
 
     let desc = describe(block_at(&a, fire_pos));
-    assert!(desc.starts_with("fire["), "expected fire at {fire_pos:?}, got {desc}");
+    assert!(
+        desc.starts_with("fire["),
+        "expected fire at {fire_pos:?}, got {desc}"
+    );
     let tool = held(&a);
     assert_eq!((tool.name(), tool.damage()), ("flint_and_steel", Some(1)));
     let oev = o.events_since(omark);
     assert!(
         sounds(&oev)
             .iter()
-            .any(|(_, n, src, _, _, _)| *src == SOURCE_BLOCKS && n == "minecraft:item.flintandsteel.use"),
+            .any(|(_, n, src, _, _, _)| *src == SOURCE_BLOCKS
+                && n == "minecraft:item.flintandsteel.use"),
         "observer expected item.flintandsteel.use:\n{}",
         show(&oev)
     );

@@ -67,7 +67,8 @@ pub(super) fn arrow_speed_bounds(speed: f32, tick: u32) -> (f64, f64) {
     }
     let lo = s * (1.0 - SPREAD) * decay;
     let side = s * SPREAD * decay;
-    let hi = ((s * (1.0 + SPREAD) * decay).powi(2) + (side + gravity).powi(2) + side.powi(2)).sqrt();
+    let hi =
+        ((s * (1.0 + SPREAD) * decay).powi(2) + (side + gravity).powi(2) + side.powi(2)).sqrt();
     (lo, hi)
 }
 
@@ -78,9 +79,15 @@ pub(super) fn crossing_tick(speed: f32, face: f64) -> u32 {
     let (mut min, mut max) = (0.5, 0.5);
     for k in 1..=40u32 {
         let decay = ARROW_INERTIA.powi(k as i32 - 1);
-        let (nmin, nmax) = (min + s * (1.0 - SPREAD) * decay, max + s * (1.0 + SPREAD) * decay);
+        let (nmin, nmax) = (
+            min + s * (1.0 - SPREAD) * decay,
+            max + s * (1.0 + SPREAD) * decay,
+        );
         if nmax >= face {
-            assert!(nmin >= face && max < face, "test design: crossing tick of speed {speed} at x {face} depends on the spread");
+            assert!(
+                nmin >= face && max < face,
+                "test design: crossing tick of speed {speed} at x {face} depends on the spread"
+            );
             return k;
         }
         (min, max) = (nmin, nmax);
@@ -99,7 +106,10 @@ pub(super) fn point_blank_damage(ticks: u64, base: f64) -> i32 {
     // `(double) pow * arrowDamage` with pow the float speed.
     let (lo, hi) = ((lo as f32) as f64 * base, (hi as f32) as f64 * base);
     let (a, b) = (lo.ceil() as i32, hi.ceil() as i32);
-    assert_eq!(a, b, "test design: damage for draw {ticks}, base {base} spans {lo}..{hi}");
+    assert_eq!(
+        a, b,
+        "test design: damage for draw {ticks}, base {base} spans {lo}..{hi}"
+    );
     a
 }
 
@@ -124,20 +134,48 @@ pub(super) async fn exact_off(b: &Backend) {
 /// it for exactly `ticks` player ticks and releases it. Returns the
 /// shooter's living-entity flags as `observer` saw them just before the
 /// release.
-pub(super) async fn draw_release(b: &Backend, shooter: &Client, observer: &Client, ticks: u64, yaw: f32, pitch: f32) -> i8 {
-    send_exact(b, shooter, vec![out::use_item(0, 1, yaw, pitch), out::client_tick_end()]).await;
+pub(super) async fn draw_release(
+    b: &Backend,
+    shooter: &Client,
+    observer: &Client,
+    ticks: u64,
+    yaw: f32,
+    pitch: f32,
+) -> i8 {
+    send_exact(
+        b,
+        shooter,
+        vec![out::use_item(0, 1, yaw, pitch), out::client_tick_end()],
+    )
+    .await;
     ticks_exact(b, ticks).await;
     let flags = super::pvp_support::living_flags(observer, shooter.entity());
-    send_exact(b, shooter, vec![out::player_action(out::RELEASE_USE_ITEM, [0; 3], 0, 2), out::client_tick_end()]).await;
+    send_exact(
+        b,
+        shooter,
+        vec![
+            out::player_action(out::RELEASE_USE_ITEM, [0; 3], 0, 2),
+            out::client_tick_end(),
+        ],
+    )
+    .await;
     flags
 }
 
 /// Joins a third player at `pos` facing `yaw` with exactly `items`, at food
 /// 17 on SmolMC (natural regeneration is off on stock through `prepare`).
-pub(super) async fn bystander(b: &Backend, pos: [f64; 3], yaw: f32, items: &[(usize, &str, i32)]) -> Client {
+pub(super) async fn bystander(
+    b: &Backend,
+    pos: [f64; 3],
+    yaw: f32,
+    items: &[(usize, &str, i32)],
+) -> Client {
     let c = b.join(BYSTANDER).await;
     b.move_player(&c, BYSTANDER, pos, Some((yaw, 0.0))).await;
-    c.send_all(vec![out::move_pos_rot(pos, yaw, 0.0, true), out::client_tick_end()]);
+    c.send_all(vec![
+        out::move_pos_rot(pos, yaw, 0.0, true),
+        out::client_tick_end(),
+    ]);
     b.quiet().await;
     b.tick_bulk(2).await;
     equip(b, &c, BYSTANDER, items).await;
@@ -152,7 +190,10 @@ pub(super) async fn bystander(b: &Backend, pos: [f64; 3], yaw: f32, items: &[(us
 /// Moves `c` to `pos` facing `yaw` with a real client position packet.
 pub(super) async fn relocate(b: &Backend, c: &Client, name: &str, pos: [f64; 3], yaw: f32) {
     b.move_player(c, name, pos, Some((yaw, 0.0))).await;
-    c.send_all(vec![out::move_pos_rot(pos, yaw, 0.0, true), out::client_tick_end()]);
+    c.send_all(vec![
+        out::move_pos_rot(pos, yaw, 0.0, true),
+        out::client_tick_end(),
+    ]);
     b.quiet().await;
     b.tick_bulk(2).await;
 }
@@ -162,7 +203,11 @@ pub(super) fn last_meta(events: &[Event], id: i32, index: u8) -> Option<MetaValu
     events
         .iter()
         .filter_map(|e| match &e.pkt {
-            Cb::EntityData { id: target, values } if *target == id => values.iter().rev().find(|(i, _)| *i == index).map(|(_, v)| v.clone()),
+            Cb::EntityData { id: target, values } if *target == id => values
+                .iter()
+                .rev()
+                .find(|(i, _)| *i == index)
+                .map(|(_, v)| v.clone()),
             _ => None,
         })
         .next_back()
@@ -200,16 +245,24 @@ pub(super) fn own_arrow_count(c: &Client) -> i32 {
 
 /// `ClientboundGameEventPacket.PLAY_ARROW_HIT_SOUND` (6) count.
 pub(super) fn hit_markers(events: &[Event]) -> usize {
-    events.iter().filter(|e| matches!(e.pkt, Cb::GameEvent { event: 6, .. })).count()
+    events
+        .iter()
+        .filter(|e| matches!(e.pkt, Cb::GameEvent { event: 6, .. }))
+        .count()
 }
 
 pub(super) fn removed(events: &[Event], id: i32) -> bool {
-    events.iter().any(|e| matches!(&e.pkt, Cb::RemoveEntities { ids } if ids.contains(&id)))
+    events
+        .iter()
+        .any(|e| matches!(&e.pkt, Cb::RemoveEntities { ids } if ids.contains(&id)))
 }
 
 /// Tick stamp of the first `RemoveEntities` naming `id`.
 pub(super) fn removal_tick(events: &[Event], id: i32) -> Option<u64> {
-    events.iter().find(|e| matches!(&e.pkt, Cb::RemoveEntities { ids } if ids.contains(&id))).map(|e| e.tick)
+    events
+        .iter()
+        .find(|e| matches!(&e.pkt, Cb::RemoveEntities { ids } if ids.contains(&id)))
+        .map(|e| e.tick)
 }
 
 pub(super) fn damage_type(c: &Client, name: &str) -> i32 {
@@ -220,7 +273,10 @@ pub(super) fn damage_type(c: &Client, name: &str) -> i32 {
 
 /// Exactly one `ClientboundSoundPacket` named `name`, returned.
 pub(super) fn one_sound(events: &[Event], name: &str) -> Snd {
-    let all: Vec<Snd> = sounds(events).into_iter().filter(|s| s.name == name).collect();
+    let all: Vec<Snd> = sounds(events)
+        .into_iter()
+        .filter(|s| s.name == name)
+        .collect();
     assert_eq!(all.len(), 1, "exactly one {name} sound: {all:?}");
     all[0].clone()
 }
@@ -231,10 +287,24 @@ pub(super) fn one_sound(events: &[Event], name: &str) -> Snd {
 /// `tick`-th tick, after that tick's inertia and gravity. Tolerance: the
 /// LpVec3 step `2 / 32766` (scale 1).
 pub(super) fn assert_reversed(events: &[Event], arrow: i32, speed: f32, tick: u32) {
-    let first = motions(events, arrow).first().copied().unwrap_or_else(|| panic!("no EntityMotion for the deflected arrow {arrow}:\n{}", quiet(events)));
+    let first = motions(events, arrow).first().copied().unwrap_or_else(|| {
+        panic!(
+            "no EntityMotion for the deflected arrow {arrow}:\n{}",
+            quiet(events)
+        )
+    });
     let s = f64::from(speed) * ARROW_INERTIA.powi(tick as i32 - 1);
     let q = 2.0 / 32766.0;
-    let (x_lo, x_hi) = (-0.1 * s * (1.0 + SPREAD) * ARROW_INERTIA, -0.1 * s * (1.0 - SPREAD) * ARROW_INERTIA);
-    assert!(first[0] >= x_lo - q && first[0] <= x_hi + q, "deflected arrow x motion {first:?} outside [{x_lo}, {x_hi}]");
-    assert!(first[1] < 0.0 && first[2].abs() <= 0.1 * s * SPREAD + q, "deflected arrow motion {first:?}: falling, negligible z");
+    let (x_lo, x_hi) = (
+        -0.1 * s * (1.0 + SPREAD) * ARROW_INERTIA,
+        -0.1 * s * (1.0 - SPREAD) * ARROW_INERTIA,
+    );
+    assert!(
+        first[0] >= x_lo - q && first[0] <= x_hi + q,
+        "deflected arrow x motion {first:?} outside [{x_lo}, {x_hi}]"
+    );
+    assert!(
+        first[1] < 0.0 && first[2].abs() <= 0.1 * s * SPREAD + q,
+        "deflected arrow motion {first:?}: falling, negligible z"
+    );
 }

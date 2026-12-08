@@ -57,16 +57,27 @@ pub(super) type Aabb = ([f64; 3], [f64; 3]);
 
 /// `EntityDimensions.makeBoundingBox` for a standing player at `feet`.
 pub(super) fn player_box(feet: [f64; 3]) -> Aabb {
-    ([feet[0] - HALF_W, feet[1], feet[2] - HALF_W], [feet[0] + HALF_W, feet[1] + HEIGHT, feet[2] + HALF_W])
+    (
+        [feet[0] - HALF_W, feet[1], feet[2] - HALF_W],
+        [feet[0] + HALF_W, feet[1] + HEIGHT, feet[2] + HALF_W],
+    )
 }
 
 pub(super) fn inflate(b: Aabb, x: f64, y: f64, z: f64) -> Aabb {
-    ([b.0[0] - x, b.0[1] - y, b.0[2] - z], [b.1[0] + x, b.1[1] + y, b.1[2] + z])
+    (
+        [b.0[0] - x, b.0[1] - y, b.0[2] - z],
+        [b.1[0] + x, b.1[1] + y, b.1[2] + z],
+    )
 }
 
 /// `AABB.intersects` (strict).
 pub(super) fn intersects(a: Aabb, b: Aabb) -> bool {
-    a.0[0] < b.1[0] && a.1[0] > b.0[0] && a.0[1] < b.1[1] && a.1[1] > b.0[1] && a.0[2] < b.1[2] && a.1[2] > b.0[2]
+    a.0[0] < b.1[0]
+        && a.1[0] > b.0[0]
+        && a.0[1] < b.1[1]
+        && a.1[1] > b.0[1]
+        && a.0[2] < b.1[2]
+        && a.1[2] > b.0[2]
 }
 
 /// `AABB.distanceToSqr(AABB)`.
@@ -95,7 +106,10 @@ pub(super) fn clip_min_x(b: Aabb, from: [f64; 3], to: [f64; 3]) -> Option<[f64; 
     for i in [1, 2] {
         let inside = p[i] > b.0[i] && p[i] < b.1[i];
         let near = (p[i] - b.0[i]).abs() < 1e-6 || (p[i] - b.1[i]).abs() < 1e-6;
-        assert!(!near, "test design: projectile crosses the target face at an edge ({p:?} vs {b:?})");
+        assert!(
+            !near,
+            "test design: projectile crosses the target face at an edge ({p:?} vs {b:?})"
+        );
         if !inside {
             return None;
         }
@@ -120,7 +134,9 @@ pub(super) fn shoot_vec(x_rot: f32, y_rot: f32, y_offset: f32, pow: f32, n: [f64
 /// (the end points are pulled in by 1e-12).
 pub(super) fn spread_grid(a: f64, k: usize) -> Vec<[f64; 3]> {
     let lim = a - 1e-12;
-    let pts: Vec<f64> = (0..k).map(|i| -lim + 2.0 * lim * i as f64 / (k - 1) as f64).collect();
+    let pts: Vec<f64> = (0..k)
+        .map(|i| -lim + 2.0 * lim * i as f64 / (k - 1) as f64)
+        .collect();
     let mut out = Vec::with_capacity(k * k * k);
     for &x in &pts {
         for &y in &pts {
@@ -155,7 +171,12 @@ pub(super) struct TridentRun {
 
 /// Ports one trident throw with spread `n` (per axis, unscaled by power)
 /// and Loyalty `loyalty`, for at most `max_ticks` ticks.
-pub(super) fn trident_run(n: [f64; 3], target: [f64; 3], loyalty: i32, max_ticks: u32) -> TridentRun {
+pub(super) fn trident_run(
+    n: [f64; 3],
+    target: [f64; 3],
+    loyalty: i32,
+    max_ticks: u32,
+) -> TridentRun {
     trident_run_path(n, target, loyalty, max_ticks, &|_| A_POS, None)
 }
 
@@ -167,12 +188,24 @@ pub(super) fn trident_run(n: [f64; 3], target: [f64; 3], loyalty: i32, max_ticks
 /// (`currentOwner.getEyePosition()`) and the pickup area is that tick's
 /// box (`Player.aiStep` runs after the level phase of the same tick).
 /// `trace`, when given, receives the trident's position after every tick.
-pub(super) fn trident_run_path(n: [f64; 3], target: [f64; 3], loyalty: i32, max_ticks: u32, owner_at: &dyn Fn(u32) -> [f64; 3], mut trace: Option<&mut Vec<[f64; 3]>>) -> TridentRun {
+pub(super) fn trident_run_path(
+    n: [f64; 3],
+    target: [f64; 3],
+    loyalty: i32,
+    max_ticks: u32,
+    owner_at: &dyn Fn(u32) -> [f64; 3],
+    mut trace: Option<&mut Vec<[f64; 3]>>,
+) -> TridentRun {
     let owner = A_POS;
     let mut pos = [owner[0], owner[1] + EYE - BELOW_EYE, owner[2]];
     let mut v = shoot_vec(0.0, YAW_POS_X, 0.0, 2.5, n);
     let target_box = player_box(target);
-    let mut run = TridentRun { hit_tick: 0, hit_pos: [0.0; 3], return_sound: None, pickup_tick: None };
+    let mut run = TridentRun {
+        hit_tick: 0,
+        hit_pos: [0.0; 3],
+        return_sound: None,
+        pickup_tick: None,
+    };
     let mut dealt = false;
     for k in 1..=max_ticks {
         let eye = eye_of(owner_at(k));
@@ -184,22 +217,37 @@ pub(super) fn trident_run_path(n: [f64; 3], target: [f64; 3], loyalty: i32, max_
             pos[1] += vec[1] * 0.015 * l;
             let acc = 0.05 * l;
             let nv = normalize(vec);
-            v = [v[0] * 0.95 + nv[0] * acc, v[1] * 0.95 + nv[1] * acc, v[2] * 0.95 + nv[2] * acc];
+            v = [
+                v[0] * 0.95 + nv[0] * acc,
+                v[1] * 0.95 + nv[1] * acc,
+                v[2] * 0.95 + nv[2] * acc,
+            ];
             if run.return_sound.is_none() {
                 run.return_sound = Some(pos);
             }
             // AbstractArrow.tick without physics.
             let movement = v;
-            pos = [pos[0] + movement[0], pos[1] + movement[1], pos[2] + movement[2]];
+            pos = [
+                pos[0] + movement[0],
+                pos[1] + movement[1],
+                pos[2] + movement[2],
+            ];
             v = [v[0] * INERTIA, v[1] * INERTIA, v[2] * INERTIA];
             if let Some(t) = trace.as_deref_mut() {
                 t.push(pos);
             }
-            let tbox = ([pos[0] - 0.25, pos[1], pos[2] - 0.25], [pos[0] + 0.25, pos[1] + 0.5, pos[2] + 0.25]);
+            let tbox = (
+                [pos[0] - 0.25, pos[1], pos[2] - 0.25],
+                [pos[0] + 0.25, pos[1] + 0.5, pos[2] + 0.25],
+            );
             // Decision robustness: no face of the trident box may lie
             // within 1e-6 of the opposite face of the pickup area.
             for i in 0..3 {
-                assert!((tbox.0[i] - pickup_area.1[i]).abs() > 1e-6 && (tbox.1[i] - pickup_area.0[i]).abs() > 1e-6, "test design: trident pickup on an edge (axis {i}) at tick {k}");
+                assert!(
+                    (tbox.0[i] - pickup_area.1[i]).abs() > 1e-6
+                        && (tbox.1[i] - pickup_area.0[i]).abs() > 1e-6,
+                    "test design: trident pickup on an edge (axis {i}) at tick {k}"
+                );
             }
             if intersects(tbox, pickup_area) {
                 run.pickup_tick = Some(k);
@@ -207,8 +255,15 @@ pub(super) fn trident_run_path(n: [f64; 3], target: [f64; 3], loyalty: i32, max_
             }
         } else if !dealt {
             let movement = v;
-            let to = [pos[0] + movement[0], pos[1] + movement[1], pos[2] + movement[2]];
-            assert!(to[1] > 64.5, "test design: trident reaches the ground before the target");
+            let to = [
+                pos[0] + movement[0],
+                pos[1] + movement[1],
+                pos[2] + movement[2],
+            ];
+            assert!(
+                to[1] > 64.5,
+                "test design: trident reaches the ground before the target"
+            );
             let m = margin(k);
             match clip_min_x(inflate(target_box, m, m, m), pos, to) {
                 Some(p) => {
@@ -216,7 +271,11 @@ pub(super) fn trident_run_path(n: [f64; 3], target: [f64; 3], loyalty: i32, max_
                     dealt = true;
                     run.hit_tick = k;
                     run.hit_pos = p;
-                    v = [v[0] * (-0.02 * 0.5), v[1] * (-0.2 * 0.5), v[2] * (-0.02 * 0.5)];
+                    v = [
+                        v[0] * (-0.02 * 0.5),
+                        v[1] * (-0.2 * 0.5),
+                        v[2] * (-0.02 * 0.5),
+                    ];
                 }
                 None => pos = to,
             }
@@ -250,16 +309,33 @@ pub(super) fn trident_bounds(target: [f64; 3], loyalty: i32) -> TridentBounds {
 
 /// `trident_bounds` for an owner following `owner_at` (see
 /// `trident_run_path`).
-pub(super) fn trident_bounds_path(target: [f64; 3], loyalty: i32, owner_at: &dyn Fn(u32) -> [f64; 3]) -> TridentBounds {
+pub(super) fn trident_bounds_path(
+    target: [f64; 3],
+    loyalty: i32,
+    owner_at: &dyn Fn(u32) -> [f64; 3],
+) -> TridentBounds {
     let mut out: Option<TridentBounds> = None;
     for n in spread_grid(SPREAD, 9) {
         let r = trident_run_path(n, target, loyalty, 120, owner_at, None);
         assert!(r.hit_tick > 0, "test design: trident never hits {target:?}");
         let s = r.return_sound.unwrap_or([0.0; 3]);
         match &mut out {
-            None => out = Some(TridentBounds { hit_tick: r.hit_tick, pickup_tick: r.pickup_tick, hit_lo: r.hit_pos, hit_hi: r.hit_pos, sound_lo: s, sound_hi: s }),
+            None => {
+                out = Some(TridentBounds {
+                    hit_tick: r.hit_tick,
+                    pickup_tick: r.pickup_tick,
+                    hit_lo: r.hit_pos,
+                    hit_hi: r.hit_pos,
+                    sound_lo: s,
+                    sound_hi: s,
+                })
+            }
             Some(b) => {
-                assert_eq!((b.hit_tick, b.pickup_tick), (r.hit_tick, r.pickup_tick), "test design: trident timing depends on the spread ({n:?})");
+                assert_eq!(
+                    (b.hit_tick, b.pickup_tick),
+                    (r.hit_tick, r.pickup_tick),
+                    "test design: trident timing depends on the spread ({n:?})"
+                );
                 for i in 0..3 {
                     b.hit_lo[i] = b.hit_lo[i].min(r.hit_pos[i]);
                     b.hit_hi[i] = b.hit_hi[i].max(r.hit_pos[i]);
@@ -291,10 +367,17 @@ pub(super) fn potion_hit(n: [f64; 3], target: [f64; 3]) -> PotionHit {
         v[1] -= 0.05;
         v = [v[0] * INERTIA, v[1] * INERTIA, v[2] * INERTIA];
         let to = [pos[0] + v[0], pos[1] + v[1], pos[2] + v[2]];
-        assert!(to[1] > 64.3, "test design: potion reaches the ground before the target");
+        assert!(
+            to[1] > 64.3,
+            "test design: potion reaches the ground before the target"
+        );
         let m = margin(k);
         if let Some(p) = clip_min_x(inflate(target_box, m, m, m), pos, to) {
-            return PotionHit { tick: k, hit: p, margin: m };
+            return PotionHit {
+                tick: k,
+                hit: p,
+                margin: m,
+            };
         }
         pos = to;
     }
@@ -305,18 +388,30 @@ pub(super) fn potion_hit(n: [f64; 3], target: [f64; 3]) -> PotionHit {
 /// `None` when the player is outside the `inflate(4, 2, 4)` query box or
 /// at `distSqr >= 16`.
 pub(super) fn splash_scale(h: PotionHit, feet: [f64; 3]) -> Option<f64> {
-    let potion = ([h.hit[0] - 0.125, h.hit[1], h.hit[2] - 0.125], [h.hit[0] + 0.125, h.hit[1] + 0.25, h.hit[2] + 0.125]);
+    let potion = (
+        [h.hit[0] - 0.125, h.hit[1], h.hit[2] - 0.125],
+        [h.hit[0] + 0.125, h.hit[1] + 0.25, h.hit[2] + 0.125],
+    );
     let query = inflate(potion, 4.0, 2.0, 4.0);
     let body = player_box(feet);
     // Level.getEntitiesOfClass: AABB.intersects with the entity box.
-    let qa = (query.1[0] - body.0[0]).abs().min((body.1[0] - query.0[0]).abs());
+    let qa = (query.1[0] - body.0[0])
+        .abs()
+        .min((body.1[0] - query.0[0]).abs());
     assert!(qa > 1e-6, "test design: player on the splash query edge");
     if !intersects(query, body) {
         return None;
     }
     let d = box_dist_sq(potion, inflate(body, h.margin, h.margin, h.margin));
-    assert!((d - 16.0).abs() > 1e-6, "test design: player on the splash distance edge");
-    if d < 16.0 { Some(1.0 - d.sqrt() / 4.0) } else { None }
+    assert!(
+        (d - 16.0).abs() > 1e-6,
+        "test design: player on the splash distance edge"
+    );
+    if d < 16.0 {
+        Some(1.0 - d.sqrt() / 4.0)
+    } else {
+        None
+    }
 }
 
 /// Splash outcome for a player at `feet` holding for every spread sample:
@@ -331,17 +426,27 @@ pub(super) fn splash_outcome(target: [f64; 3], feet: [f64; 3]) -> (i32, i32) {
             Some(s) => {
                 // `(int)(scale * dx * durationScale + 0.5)`, durationScale 1.0F.
                 let raw = s * 900.0 * 1.0 + 0.5;
-                assert!((raw - raw.floor()).min(raw.ceil() - raw) > 1e-6, "test design: poison duration on an integer edge");
+                assert!(
+                    (raw - raw.floor()).min(raw.ceil() - raw) > 1e-6,
+                    "test design: poison duration on an integer edge"
+                );
                 let d = raw as i32;
                 let raw_h = s * 6.0 + 0.5;
-                assert!((raw_h - raw_h.floor()).min(raw_h.ceil() - raw_h) > 1e-6, "test design: harming amount on an integer edge");
+                assert!(
+                    (raw_h - raw_h.floor()).min(raw_h.ceil() - raw_h) > 1e-6,
+                    "test design: harming amount on an integer edge"
+                );
                 // `endsWithin(20)` drops short effects.
                 (if d <= 20 { 0 } else { d }, raw_h as i32)
             }
         };
         match out {
             None => out = Some((h.tick, poison, harm)),
-            Some(o) => assert_eq!(o, (h.tick, poison, harm), "test design: splash outcome at {feet:?} depends on the spread ({n:?})"),
+            Some(o) => assert_eq!(
+                o,
+                (h.tick, poison, harm),
+                "test design: splash outcome at {feet:?} depends on the spread ({n:?})"
+            ),
         }
     }
     let o = out.unwrap();
@@ -367,7 +472,12 @@ pub(super) fn punch_motion(level: i32) -> (f64, f64) {
     let rest_y = -0.08 * f64::from(0.98f32);
     let kb = 0.4000000059604645;
     let y1 = (0.4f64).min(rest_y / 2.0 + kb);
-    let horizontal = kb + if level > 0 { f64::from(level as f32) * 0.6 } else { 0.0 };
+    let horizontal = kb
+        + if level > 0 {
+            f64::from(level as f32) * 0.6
+        } else {
+            0.0
+        };
     let y2 = y1 + if level > 0 { 0.1 } else { 0.0 };
     let friction = f64::from(modified_friction(0.6) * modified_friction(0.91));
     let vertical = f64::from(modified_friction(0.98));
@@ -391,7 +501,12 @@ pub(super) fn punch_motion_airborne(level: i32) -> (f64, f64) {
     let vertical = f64::from(modified_friction(0.98));
     let fall = (0.0 - 0.08) * vertical;
     let kb = 0.4000000059604645;
-    let horizontal = kb + if level > 0 { f64::from(level as f32) * 0.6 } else { 0.0 };
+    let horizontal = kb
+        + if level > 0 {
+            f64::from(level as f32) * 0.6
+        } else {
+            0.0
+        };
     let y = fall + if level > 0 { 0.1 } else { 0.0 };
     let friction = f64::from(1.0f32 * modified_friction(0.91));
     (horizontal * friction, (y - 0.08) * vertical)
@@ -404,7 +519,11 @@ pub(super) fn takes(events: &[Event], item: i32) -> Vec<(i32, i32)> {
     events
         .iter()
         .filter_map(|e| match e.pkt {
-            Cb::TakeItem { item: i, collector, amount } if i == item => Some((collector, amount)),
+            Cb::TakeItem {
+                item: i,
+                collector,
+                amount,
+            } if i == item => Some((collector, amount)),
             _ => None,
         })
         .collect()
@@ -424,10 +543,19 @@ pub(super) fn added_at(events: &[Event], kind: &str) -> Vec<(i32, [f64; 3])> {
 
 /// Joins an extra player `name` at `pos` facing `yaw` with exactly `items`
 /// (food 17 on SmolMC; natural regeneration is off on stock).
-pub(super) async fn extra(b: &Backend, name: &str, pos: [f64; 3], yaw: f32, items: &[(usize, &str, i32)]) -> Client {
+pub(super) async fn extra(
+    b: &Backend,
+    name: &str,
+    pos: [f64; 3],
+    yaw: f32,
+    items: &[(usize, &str, i32)],
+) -> Client {
     let c = b.join(name).await;
     b.move_player(&c, name, pos, Some((yaw, 0.0))).await;
-    c.send_all(vec![out::move_pos_rot(pos, yaw, 0.0, true), out::client_tick_end()]);
+    c.send_all(vec![
+        out::move_pos_rot(pos, yaw, 0.0, true),
+        out::client_tick_end(),
+    ]);
     b.quiet().await;
     b.tick_bulk(2).await;
     super::pvp_support::equip(b, &c, name, items).await;
@@ -443,7 +571,11 @@ pub(super) async fn extra(b: &Backend, name: &str, pos: [f64; 3], yaw: f32, item
 pub(super) async fn game_mode(b: &Backend, c: &Client, name: &str, mode: &str, id: u8) {
     match b {
         Backend::Stock(s) => {
-            s.run(&format!("gamemode {mode} {name}"), &format!("Set {name}'s game mode to")).await;
+            s.run(
+                &format!("gamemode {mode} {name}"),
+                &format!("Set {name}'s game mode to"),
+            )
+            .await;
         }
         Backend::SmolMc(s) => s.fixture_game_mode(c, id).await,
     }
@@ -453,7 +585,14 @@ pub(super) async fn game_mode(b: &Backend, c: &Client, name: &str, mode: &str, i
 /// `/weather <kind>` (operator), then `wait` ticks so the rain/thunder
 /// levels ramp (`ServerLevel.advanceWeatherCycle`: 0.01 per tick each).
 pub(super) async fn weather(b: &Backend, operator: &Client, kind: &str, wait: u64) {
-    op_command(b, operator, &format!("weather {kind}"), "weather", &format!("commands.weather.set.{kind}")).await;
+    op_command(
+        b,
+        operator,
+        &format!("weather {kind}"),
+        "weather",
+        &format!("commands.weather.set.{kind}"),
+    )
+    .await;
     b.tick_bulk(wait).await;
 }
 
@@ -486,15 +625,30 @@ mod port_checks {
         assert!((s - 0.53125).abs() < 1e-7, "{s}");
         // Airborne Punch: drag 0.91F only, vertical motion kept.
         let (ah, av) = punch_motion_airborne(0);
-        assert!((ah - 0.4000000059604645 * f64::from(0.91f32)).abs() < 1e-12, "{ah}");
-        assert!((av - (-0.08 * f64::from(0.98f32) - 0.08) * f64::from(0.98f32)).abs() < 1e-12, "{av}");
+        assert!(
+            (ah - 0.4000000059604645 * f64::from(0.91f32)).abs() < 1e-12,
+            "{ah}"
+        );
+        assert!(
+            (av - (-0.08 * f64::from(0.98f32) - 0.08) * f64::from(0.98f32)).abs() < 1e-12,
+            "{av}"
+        );
         // A static owner path reproduces trident_run exactly.
         let n = [0.003, -0.002, 0.001];
-        let (p, q) = (trident_run(n, [6.5, 64.0, 0.5], 2, 120), trident_run_path(n, [6.5, 64.0, 0.5], 2, 120, &|_| A_POS, None));
-        assert_eq!((p.hit_tick, p.pickup_tick, p.hit_pos), (q.hit_tick, q.pickup_tick, q.hit_pos));
+        let (p, q) = (
+            trident_run(n, [6.5, 64.0, 0.5], 2, 120),
+            trident_run_path(n, [6.5, 64.0, 0.5], 2, 120, &|_| A_POS, None),
+        );
+        assert_eq!(
+            (p.hit_tick, p.pickup_tick, p.hit_pos),
+            (q.hit_tick, q.pickup_tick, q.hit_pos)
+        );
         // Punch: friction 0.6F * 0.91F.
         let (hz, _) = punch_motion(0);
-        assert!((hz - 0.4000000059604645 * f64::from(0.6f32 * 0.91f32)).abs() < 1e-7, "{hz}");
+        assert!(
+            (hz - 0.4000000059604645 * f64::from(0.6f32 * 0.91f32)).abs() < 1e-7,
+            "{hz}"
+        );
         // Trident at 6.5 hits on its 3rd tick.
         assert_eq!(trident_run([0.0; 3], [6.5, 64.0, 0.5], 1, 120).hit_tick, 3);
     }

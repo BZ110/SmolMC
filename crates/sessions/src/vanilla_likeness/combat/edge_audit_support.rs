@@ -21,16 +21,24 @@ use crate::vanilla_likeness::harness::backend::Backend;
 pub(super) fn hurt_family(ev: &[Event]) -> Vec<Snd> {
     sounds(ev)
         .into_iter()
-        .filter(|s| s.name.starts_with("entity.player.hurt") || s.name == "entity.player.death" || s.name == "enchant.thorns.hit")
+        .filter(|s| {
+            s.name.starts_with("entity.player.hurt")
+                || s.name == "entity.player.death"
+                || s.name == "enchant.thorns.hit"
+        })
         .collect()
 }
 /// (name, source, position, volume, pitch) of each sound, for exact comparison.
 pub(super) fn sound_rows(v: &[Snd]) -> Vec<(String, i32, [i32; 3], f32, f32)> {
-    v.iter().map(|s| (s.name.clone(), s.source, s.pos, s.volume, s.pitch)).collect()
+    v.iter()
+        .map(|s| (s.name.clone(), s.source, s.pos, s.volume, s.pitch))
+        .collect()
 }
 /// (name, source, volume, pitch) of each sound (position not compared).
 pub(super) fn sound_rows_unplaced(v: &[Snd]) -> Vec<(String, i32, f32, f32)> {
-    v.iter().map(|s| (s.name.clone(), s.source, s.volume, s.pitch)).collect()
+    v.iter()
+        .map(|s| (s.name.clone(), s.source, s.volume, s.pitch))
+        .collect()
 }
 
 /// DamageEvents for `victim` as damage-type names (observer's synced
@@ -41,7 +49,10 @@ pub(super) fn typed_hits(observer: &Client, ev: &[Event], victim: i32) -> Vec<(u
 /// Number of DamageEvents of damage type `name` for `victim` in `ev`.
 pub(super) fn count_hits(observer: &Client, ev: &[Event], victim: i32, name: &str) -> usize {
     let want = format!("minecraft:{name}");
-    typed_hits(observer, ev, victim).into_iter().filter(|(_, t)| *t == want).count()
+    typed_hits(observer, ev, victim)
+        .into_iter()
+        .filter(|(_, t)| *t == want)
+        .count()
 }
 
 /// `/summon minecraft:<kind> x y z [nbt]` through the vanilla command path
@@ -49,11 +60,21 @@ pub(super) fn count_hits(observer: &Client, ev: &[Event], victim: i32, name: &st
 /// plus a real chat command on SmolMC (`MISSING FUNCTIONALITY` until an
 /// operator grant exists). Returns the entity id from the first AddEntity of
 /// that type that `observer` receives.
-pub(super) async fn summon_cmd(b: &Backend, op: &Client, observer: &Client, kind: &str, pos: [f64; 3], nbt: Option<&str>) -> i32 {
+pub(super) async fn summon_cmd(
+    b: &Backend,
+    op: &Client,
+    observer: &Client,
+    kind: &str,
+    pos: [f64; 3],
+    nbt: Option<&str>,
+) -> i32 {
     let want = vanilla::entity_type(kind);
     let mark = observer.mark();
     let nbt = nbt.map(|n| format!(" {n}")).unwrap_or_default();
-    let cmd = format!("summon minecraft:{kind} {} {} {}{nbt}", pos[0], pos[1], pos[2]);
+    let cmd = format!(
+        "summon minecraft:{kind} {} {} {}{nbt}",
+        pos[0], pos[1], pos[2]
+    );
     op_command(b, op, &cmd, "Summoned new ", "commands.summon.success[").await;
     b.tick_bulk(1).await;
     observer
@@ -88,10 +109,18 @@ pub(super) async fn game_mode(b: &Backend, c: &Client, name: &str, mode: &str, i
         Backend::SmolMc(s) => s.fixture_game_mode(c, id).await,
     }
     b.tick_bulk(2).await;
-    assert_eq!(c.st().game_mode, Some(id as i8), "PRECONDITION: game mode {mode} synced");
+    assert_eq!(
+        c.st().game_mode,
+        Some(id as i8),
+        "PRECONDITION: game mode {mode} synced"
+    );
 }
 
 /// Entity data `index` of `id` as last synced to `observer`.
 pub(super) fn meta_of(observer: &Client, id: i32, index: u8) -> Option<MetaValue> {
-    observer.st().entities.get(&id).and_then(|e| e.meta.get(&index).cloned())
+    observer
+        .st()
+        .entities
+        .get(&id)
+        .and_then(|e| e.meta.get(&index).cloned())
 }

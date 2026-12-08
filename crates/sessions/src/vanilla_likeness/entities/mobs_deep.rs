@@ -91,7 +91,8 @@ fn has_damage_type(c: &Client, ev: &[Event], victim: i32, entry: &str) -> bool {
 }
 
 fn has_entity_event(ev: &[Event], target: i32, code: i8) -> bool {
-    ev.iter().any(|e| matches!(e.pkt, Cb::EntityEvent { id, event } if id == target && event == code))
+    ev.iter()
+        .any(|e| matches!(e.pkt, Cb::EntityEvent { id, event } if id == target && event == code))
 }
 
 fn entity_health(c: &Client, id: i32) -> Option<f32> {
@@ -110,30 +111,36 @@ fn entity_flags(c: &Client, id: i32) -> Option<i8> {
 
 fn entity_meta_byte(ev: &[Event], target: i32, idx: u8) -> Option<i8> {
     ev.iter().rev().find_map(|e| match &e.pkt {
-        Cb::EntityData { id, values } if *id == target => values.iter().find_map(|(k, v)| match (k, v) {
-            (k, MetaValue::Byte(b)) if *k == idx => Some(*b),
-            _ => None,
-        }),
+        Cb::EntityData { id, values } if *id == target => {
+            values.iter().find_map(|(k, v)| match (k, v) {
+                (k, MetaValue::Byte(b)) if *k == idx => Some(*b),
+                _ => None,
+            })
+        }
         _ => None,
     })
 }
 
 fn entity_meta_int(ev: &[Event], target: i32, idx: u8) -> Option<i32> {
     ev.iter().rev().find_map(|e| match &e.pkt {
-        Cb::EntityData { id, values } if *id == target => values.iter().find_map(|(k, v)| match (k, v) {
-            (k, MetaValue::Int(n)) if *k == idx => Some(*n),
-            _ => None,
-        }),
+        Cb::EntityData { id, values } if *id == target => {
+            values.iter().find_map(|(k, v)| match (k, v) {
+                (k, MetaValue::Int(n)) if *k == idx => Some(*n),
+                _ => None,
+            })
+        }
         _ => None,
     })
 }
 
 fn entity_meta_bool(ev: &[Event], target: i32, idx: u8) -> Option<bool> {
     ev.iter().rev().find_map(|e| match &e.pkt {
-        Cb::EntityData { id, values } if *id == target => values.iter().find_map(|(k, v)| match (k, v) {
-            (k, MetaValue::Bool(b)) if *k == idx => Some(*b),
-            _ => None,
-        }),
+        Cb::EntityData { id, values } if *id == target => {
+            values.iter().find_map(|(k, v)| match (k, v) {
+                (k, MetaValue::Bool(b)) if *k == idx => Some(*b),
+                _ => None,
+            })
+        }
         _ => None,
     })
 }
@@ -160,8 +167,12 @@ fn creative_slot_named(slot: i16, item: &str, name: &str) -> Vec<u8> {
 async fn summon_nbt(s: &Server, op: &Client, kind: &str, pos: [f64; 3], nbt: &str) -> i32 {
     let want_kind = vanilla::entity_type(kind);
     let mark = op.mark();
-    let cmd = format!("summon minecraft:{kind} {} {} {} {nbt}", pos[0], pos[1], pos[2]);
-    s.command_feedback(op, &cmd, "commands.summon.success[", 5).await;
+    let cmd = format!(
+        "summon minecraft:{kind} {} {} {} {nbt}",
+        pos[0], pos[1], pos[2]
+    );
+    s.command_feedback(op, &cmd, "commands.summon.success[", 5)
+        .await;
     s.tick(2).await;
     op.events_since(mark)
         .iter()
@@ -227,7 +238,10 @@ async fn hostile_zombie_instantly_despawns_beyond_128_blocks() {
 
     let zid = s.fixture_mob("zombie", [0.5, 64.0, 0.5]).await;
     s.tick(2).await;
-    assert!(a.st().entities.contains_key(&zid), "zombie must be tracked near player");
+    assert!(
+        a.st().entities.contains_key(&zid),
+        "zombie must be tracked near player"
+    );
 
     walk_to(&s, &a, [135.5, 64.0, 0.5]).await;
     s.tick(5).await;
@@ -270,7 +284,10 @@ async fn peaceful_difficulty_discards_hostile_zombie_but_keeps_cow() {
         "zombie must be discarded in Peaceful difficulty:\n{}",
         fmt_events(&ev)
     );
-    assert!(a.st().entities.contains_key(&cid), "passive cow must survive Peaceful difficulty");
+    assert!(
+        a.st().entities.contains_key(&cid),
+        "passive cow must survive Peaceful difficulty"
+    );
     a.assert_healthy();
 }
 
@@ -332,8 +349,14 @@ async fn tamed_wolf_and_named_hostile_persist_beyond_128_blocks() {
     walk_to(&s, &a, [0.5, 64.0, 0.5]).await;
     s.tick(10).await;
 
-    assert!(a.st().entities.contains_key(&wid), "tamed wolf must persist beyond 128 blocks");
-    assert!(a.st().entities.contains_key(&zid), "named zombie must persist beyond 128 blocks");
+    assert!(
+        a.st().entities.contains_key(&wid),
+        "tamed wolf must persist beyond 128 blocks"
+    );
+    assert!(
+        a.st().entities.contains_key(&zid),
+        "named zombie must persist beyond 128 blocks"
+    );
     a.assert_healthy();
 }
 
@@ -378,8 +401,14 @@ async fn breeding_two_cows_with_wheat_spawns_baby_xp_and_sets_6000_tick_cooldown
     s.tick(3).await;
 
     let ev = a.events_since(mark);
-    assert!(has_entity_event(&ev, c1, 18), "cow 1 must emit EntityEvent(18) love hearts");
-    assert!(has_entity_event(&ev, c2, 18), "cow 2 must emit EntityEvent(18) love hearts");
+    assert!(
+        has_entity_event(&ev, c1, 18),
+        "cow 1 must emit EntityEvent(18) love hearts"
+    );
+    assert!(
+        has_entity_event(&ev, c2, 18),
+        "cow 2 must emit EntityEvent(18) love hearts"
+    );
     let baby_id = ev
         .iter()
         .find_map(|e| match e.pkt {
@@ -394,7 +423,8 @@ async fn breeding_two_cows_with_wheat_spawns_baby_xp_and_sets_6000_tick_cooldown
         fmt_events(&ev)
     );
     assert!(
-        ev.iter().any(|e| matches!(e.pkt, Cb::AddEntity { kind, .. } if kind == xp_kind)),
+        ev.iter()
+            .any(|e| matches!(e.pkt, Cb::AddEntity { kind, .. } if kind == xp_kind)),
         "breeding must spawn an experience_orb:\n{}",
         fmt_events(&ev)
     );
@@ -410,7 +440,11 @@ async fn breeding_two_cows_with_wheat_spawns_baby_xp_and_sets_6000_tick_cooldown
         "parent cow on 6000-tick cooldown must not re-enter love:\n{}",
         fmt_events(&ev2)
     );
-    assert_eq!(a.st().inventory[36].count, wheat_before, "cooldown parent must not consume wheat");
+    assert_eq!(
+        a.st().inventory[36].count,
+        wheat_before,
+        "cooldown parent must not consume wheat"
+    );
     a.assert_healthy();
 }
 
@@ -447,7 +481,10 @@ async fn breeding_two_pigs_with_carrot_spawns_baby_pig_and_xp() {
     s.tick(3).await;
 
     let ev = a.events_since(mark);
-    assert!(has_entity_event(&ev, p1, 18) && has_entity_event(&ev, p2, 18), "both pigs must emit EntityEvent(18)");
+    assert!(
+        has_entity_event(&ev, p1, 18) && has_entity_event(&ev, p2, 18),
+        "both pigs must emit EntityEvent(18)"
+    );
     let baby_id = ev
         .iter()
         .find_map(|e| match e.pkt {
@@ -455,8 +492,15 @@ async fn breeding_two_pigs_with_carrot_spawns_baby_pig_and_xp() {
             _ => None,
         })
         .expect("baby pig must spawn");
-    assert_eq!(entity_meta_bool(&ev, baby_id, 16), Some(true), "baby pig must set DATA_BABY_ID (16) = true");
-    assert!(ev.iter().any(|e| matches!(e.pkt, Cb::AddEntity { kind, .. } if kind == xp_kind)));
+    assert_eq!(
+        entity_meta_bool(&ev, baby_id, 16),
+        Some(true),
+        "baby pig must set DATA_BABY_ID (16) = true"
+    );
+    assert!(
+        ev.iter()
+            .any(|e| matches!(e.pkt, Cb::AddEntity { kind, .. } if kind == xp_kind))
+    );
     a.assert_healthy();
 }
 
@@ -493,16 +537,28 @@ async fn breeding_two_chickens_with_wheat_seeds_spawns_baby_chicken_and_xp() {
     s.tick(3).await;
 
     let ev = a.events_since(mark);
-    assert!(has_entity_event(&ev, ch1, 18) && has_entity_event(&ev, ch2, 18), "both chickens must emit EntityEvent(18)");
+    assert!(
+        has_entity_event(&ev, ch1, 18) && has_entity_event(&ev, ch2, 18),
+        "both chickens must emit EntityEvent(18)"
+    );
     let baby_id = ev
         .iter()
         .find_map(|e| match e.pkt {
-            Cb::AddEntity { id, kind, .. } if kind == chicken_kind && id != ch1 && id != ch2 => Some(id),
+            Cb::AddEntity { id, kind, .. } if kind == chicken_kind && id != ch1 && id != ch2 => {
+                Some(id)
+            }
             _ => None,
         })
         .expect("baby chicken must spawn");
-    assert_eq!(entity_meta_bool(&ev, baby_id, 16), Some(true), "baby chicken must set DATA_BABY_ID (16) = true");
-    assert!(ev.iter().any(|e| matches!(e.pkt, Cb::AddEntity { kind, .. } if kind == xp_kind)));
+    assert_eq!(
+        entity_meta_bool(&ev, baby_id, 16),
+        Some(true),
+        "baby chicken must set DATA_BABY_ID (16) = true"
+    );
+    assert!(
+        ev.iter()
+            .any(|e| matches!(e.pkt, Cb::AddEntity { kind, .. } if kind == xp_kind))
+    );
     a.assert_healthy();
 }
 
@@ -547,7 +603,11 @@ async fn baby_cow_fed_wheat_consumes_food_without_entering_love() {
     s.tick(3).await;
     let ev = a.events_since(m_feed);
 
-    assert_eq!(a.st().inventory[36].count, before - 1, "feeding baby cow must consume 1 wheat for growth");
+    assert_eq!(
+        a.st().inventory[36].count,
+        before - 1,
+        "feeding baby cow must consume 1 wheat for growth"
+    );
     assert!(
         !has_entity_event(&ev, baby_id, 18),
         "baby cow must not emit EntityEvent(18) love hearts:\n{}",
@@ -583,14 +643,27 @@ async fn dyeing_sheep_with_red_dye_updates_wool_color_metadata_and_consumes_dye(
     s.tick(3).await;
     let ev1 = a.events_since(m1);
 
-    let wool = entity_meta_byte(&ev1, sid, 18).expect("sheep must sync DATA_WOOL_ID (index 18) after dyeing");
-    assert_eq!(wool & 0x0f, 14, "DyeColor.RED id is 14, got wool byte {wool:#04x}");
-    assert_eq!(a.st().inventory[36].count, 3, "dyeing sheep must consume 1 red_dye");
+    let wool = entity_meta_byte(&ev1, sid, 18)
+        .expect("sheep must sync DATA_WOOL_ID (index 18) after dyeing");
+    assert_eq!(
+        wool & 0x0f,
+        14,
+        "DyeColor.RED id is 14, got wool byte {wool:#04x}"
+    );
+    assert_eq!(
+        a.st().inventory[36].count,
+        3,
+        "dyeing sheep must consume 1 red_dye"
+    );
 
     // Re-dyeing already-red sheep must consume 0 dye.
     a.send(out::interact(sid, 0, [0.0, 0.5, 0.0], false));
     s.tick(3).await;
-    assert_eq!(a.st().inventory[36].count, 3, "dyeing sheep with its current color must not consume dye");
+    assert_eq!(
+        a.st().inventory[36].count,
+        3,
+        "dyeing sheep with its current color must not consume dye"
+    );
     a.assert_healthy();
 }
 
@@ -605,7 +678,8 @@ async fn dyeing_sheep_with_red_dye_updates_wool_color_metadata_and_consumes_dye(
 async fn shearing_red_sheep_drops_1_to_3_red_wool_wears_shears_and_refuses_reshear() {
     let s = Server::start(Spec::survival()).await;
     let a = s.join("RedShearer").await;
-    s.fixture_inventory(&a, &[(36, "red_dye", 2), (37, "shears", 1)]).await;
+    s.fixture_inventory(&a, &[(36, "red_dye", 2), (37, "shears", 1)])
+        .await;
     a.move_to([0.5, 64.0, 0.5], true);
     s.tick(1).await;
 
@@ -622,8 +696,13 @@ async fn shearing_red_sheep_drops_1_to_3_red_wool_wears_shears_and_refuses_reshe
     s.tick(3).await;
     let ev1 = a.events_since(m1);
 
-    let wool_byte = entity_meta_byte(&ev1, sid, 18).expect("sheep must sync DATA_WOOL_ID (18) on shear");
-    assert_eq!(wool_byte & 0x1f, 0x10 | 14, "sheared red sheep must have bit 0x10 | 14, got {wool_byte:#04x}");
+    let wool_byte =
+        entity_meta_byte(&ev1, sid, 18).expect("sheep must sync DATA_WOOL_ID (18) on shear");
+    assert_eq!(
+        wool_byte & 0x1f,
+        0x10 | 14,
+        "sheared red sheep must have bit 0x10 | 14, got {wool_byte:#04x}"
+    );
 
     let item_kind = vanilla::entity_type("item");
     let mut red_wool_count = 0;
@@ -632,28 +711,50 @@ async fn shearing_red_sheep_drops_1_to_3_red_wool_wears_shears_and_refuses_reshe
             && kind == item_kind
         {
             if let Some((name, n)) = ev1.iter().find_map(|d| match &d.pkt {
-                Cb::EntityData { id: did, values } if *did == eid => values.iter().find_map(|(k, v)| match (k, v) {
-                    (8, MetaValue::Stack(st)) => Some((st.name().to_string(), st.count)),
-                    _ => None,
-                }),
+                Cb::EntityData { id: did, values } if *did == eid => {
+                    values.iter().find_map(|(k, v)| match (k, v) {
+                        (8, MetaValue::Stack(st)) => Some((st.name().to_string(), st.count)),
+                        _ => None,
+                    })
+                }
                 _ => None,
             }) {
-                assert_eq!(name, "red_wool", "shearing red sheep must drop red_wool, got {name}");
+                assert_eq!(
+                    name, "red_wool",
+                    "shearing red sheep must drop red_wool, got {name}"
+                );
                 red_wool_count += n;
             }
         }
     }
-    assert!((1..=3).contains(&red_wool_count), "expected 1..=3 red_wool, got {red_wool_count}");
-    assert_eq!(a.st().inventory[37].damage(), Some(1), "shears must wear by 1 durability");
+    assert!(
+        (1..=3).contains(&red_wool_count),
+        "expected 1..=3 red_wool, got {red_wool_count}"
+    );
+    assert_eq!(
+        a.st().inventory[37].damage(),
+        Some(1),
+        "shears must wear by 1 durability"
+    );
 
     // Second shear must be refused.
     let m2 = a.mark();
     a.send(out::interact(sid, 0, [0.0, 0.5, 0.0], false));
     s.tick(3).await;
     let ev2 = a.events_since(m2);
-    assert!(!has_sound(&ev2, "entity.sheep.shear"), "already-sheared sheep must not play shear sound");
-    assert!(!ev2.iter().any(|e| matches!(e.pkt, Cb::AddEntity { kind, .. } if kind == item_kind)));
-    assert_eq!(a.st().inventory[37].damage(), Some(1), "refused re-shear must not wear shears");
+    assert!(
+        !has_sound(&ev2, "entity.sheep.shear"),
+        "already-sheared sheep must not play shear sound"
+    );
+    assert!(
+        !ev2.iter()
+            .any(|e| matches!(e.pkt, Cb::AddEntity { kind, .. } if kind == item_kind))
+    );
+    assert_eq!(
+        a.st().inventory[37].damage(),
+        Some(1),
+        "refused re-shear must not wear shears"
+    );
     a.assert_healthy();
 }
 
@@ -681,8 +782,15 @@ async fn feeding_bone_tames_wolf_sets_tamable_flags_owner_and_40_health() {
     s.tick(2).await;
 
     let ev = tame_wolf(&s, &a, wid).await;
-    assert!(has_entity_event(&ev, wid, 7), "taming wolf must emit EntityEvent(7) hearts:\n{}", fmt_events(&ev));
-    assert!(a.st().inventory[36].count < 64, "taming must consume at least 1 bone");
+    assert!(
+        has_entity_event(&ev, wid, 7),
+        "taming wolf must emit EntityEvent(7) hearts:\n{}",
+        fmt_events(&ev)
+    );
+    assert!(
+        a.st().inventory[36].count < 64,
+        "taming must consume at least 1 bone"
+    );
 
     let (flags, owner, hp) = {
         let st = a.st();
@@ -702,7 +810,11 @@ async fn feeding_bone_tames_wolf_sets_tamable_flags_owner_and_40_health() {
         Some(MetaValue::OptUuid(Some(a.uuid()))),
         "tamed wolf must set DATA_OWNERUUID_ID (19) to owner UUID"
     );
-    assert_eq!(hp, Some(MetaValue::Float(40.0)), "tamed wolf health must rise to 40.0");
+    assert_eq!(
+        hp,
+        Some(MetaValue::Float(40.0)),
+        "tamed wolf health must rise to 40.0"
+    );
     a.assert_healthy();
 }
 
@@ -728,7 +840,11 @@ async fn interacting_with_tamed_wolf_toggles_sitting_flag() {
     s.tick(4).await;
     let ev1 = a.events_since(m1);
     let f1 = entity_meta_byte(&ev1, wid, 18).expect("wolf must sync DATA_FLAGS_ID on stand");
-    assert_eq!(f1 & 0x01, 0, "first interact must clear sitting bit 0x01, got {f1:#04x}");
+    assert_eq!(
+        f1 & 0x01,
+        0,
+        "first interact must clear sitting bit 0x01, got {f1:#04x}"
+    );
 
     // Second interact -> sit (bit 0x01 = 1).
     let m2 = a.mark();
@@ -736,7 +852,11 @@ async fn interacting_with_tamed_wolf_toggles_sitting_flag() {
     s.tick(4).await;
     let ev2 = a.events_since(m2);
     let f2 = entity_meta_byte(&ev2, wid, 18).expect("wolf must sync DATA_FLAGS_ID on sit");
-    assert_eq!(f2 & 0x01, 1, "second interact must set sitting bit 0x01, got {f2:#04x}");
+    assert_eq!(
+        f2 & 0x01,
+        1,
+        "second interact must set sitting bit 0x01, got {f2:#04x}"
+    );
     a.assert_healthy();
 }
 
@@ -767,9 +887,9 @@ async fn standing_tamed_wolf_attacks_owners_target() {
     let mark = a.mark();
     a.send(out::attack(target)); // owner punches sheep once (8.0 -> 7.0 HP)
     s.until(&a, 100, "tamed wolf attacks owner's punched sheep", |st| {
-        st.events[mark..]
-            .iter()
-            .any(|e| matches!(e.pkt, Cb::DamageEvent { id, cause, .. } if id == target && cause == wid))
+        st.events[mark..].iter().any(
+            |e| matches!(e.pkt, Cb::DamageEvent { id, cause, .. } if id == target && cause == wid),
+        )
     })
     .await;
     a.assert_healthy();
@@ -800,18 +920,30 @@ async fn carved_pumpkin_on_two_snow_blocks_spawns_snow_golem() {
     let golem_kind = vanilla::entity_type("snow_golem");
     let mark = a.mark();
     // Place carved_pumpkin on top face (UP = 1) of [2, 65, 0] -> [2, 66, 0].
-    a.send(out::use_item_on(0, [2, 65, 0], 1, [0.5, 1.0, 0.5], false, 1));
+    a.send(out::use_item_on(
+        0,
+        [2, 65, 0],
+        1,
+        [0.5, 1.0, 0.5],
+        false,
+        1,
+    ));
     s.tick(4).await;
 
     let ev = a.events_since(mark);
     assert!(
-        ev.iter().any(|e| matches!(e.pkt, Cb::AddEntity { kind, .. } if kind == golem_kind)),
+        ev.iter()
+            .any(|e| matches!(e.pkt, Cb::AddEntity { kind, .. } if kind == golem_kind)),
         "carved_pumpkin on 2 snow_blocks must spawn snow_golem:\n{}",
         fmt_events(&ev)
     );
     let air = vanilla::default_state("air");
     for y in 64..=66 {
-        assert_eq!(a.st().block([2, y, 0]), Some(air), "snow golem block at [2, {y}, 0] must clear to air");
+        assert_eq!(
+            a.st().block([2, y, 0]),
+            Some(air),
+            "snow golem block at [2, {y}, 0] must clear to air"
+        );
     }
     a.assert_healthy();
 }
@@ -839,18 +971,30 @@ async fn carved_pumpkin_on_iron_t_shape_spawns_iron_golem() {
 
     let golem_kind = vanilla::entity_type("iron_golem");
     let mark = a.mark();
-    a.send(out::use_item_on(0, [2, 65, 0], 1, [0.5, 1.0, 0.5], false, 1));
+    a.send(out::use_item_on(
+        0,
+        [2, 65, 0],
+        1,
+        [0.5, 1.0, 0.5],
+        false,
+        1,
+    ));
     s.tick(4).await;
 
     let ev = a.events_since(mark);
     assert!(
-        ev.iter().any(|e| matches!(e.pkt, Cb::AddEntity { kind, .. } if kind == golem_kind)),
+        ev.iter()
+            .any(|e| matches!(e.pkt, Cb::AddEntity { kind, .. } if kind == golem_kind)),
         "carved_pumpkin on T-shaped 4 iron_blocks must spawn iron_golem:\n{}",
         fmt_events(&ev)
     );
     let air = vanilla::default_state("air");
     for p in [[2, 64, 0], [2, 65, 0], [2, 65, -1], [2, 65, 1], [2, 66, 0]] {
-        assert_eq!(a.st().block(p), Some(air), "iron golem pattern block at {p:?} must clear to air");
+        assert_eq!(
+            a.st().block(p),
+            Some(air),
+            "iron golem pattern block at {p:?} must clear to air"
+        );
     }
     a.assert_healthy();
 }
@@ -890,7 +1034,10 @@ async fn slime_size_4_splits_into_2_to_4_size_2_slimes() {
     s.tick(25).await;
 
     let ev = a.events_since(mark);
-    assert!(!a.st().entities.contains_key(&sid), "size-4 slime must be removed after death");
+    assert!(
+        !a.st().entities.contains_key(&sid),
+        "size-4 slime must be removed after death"
+    );
     let children: Vec<i32> = ev
         .iter()
         .filter_map(|e| match e.pkt {
@@ -937,12 +1084,20 @@ async fn slime_size_1_splits_into_zero_slimes() {
     s.tick(25).await;
 
     let ev = a.events_since(mark);
-    assert!(!a.st().entities.contains_key(&sid), "size-1 slime must die in 1 diamond sword hit");
+    assert!(
+        !a.st().entities.contains_key(&sid),
+        "size-1 slime must die in 1 diamond sword hit"
+    );
     let spawned = ev
         .iter()
-        .filter(|e| matches!(e.pkt, Cb::AddEntity { id, kind, .. } if kind == slime_kind && id != sid))
+        .filter(
+            |e| matches!(e.pkt, Cb::AddEntity { id, kind, .. } if kind == slime_kind && id != sid),
+        )
         .count();
-    assert_eq!(spawned, 0, "killing size-1 slime must spawn 0 children, got {spawned}");
+    assert_eq!(
+        spawned, 0,
+        "killing size-1 slime must spawn 0 children, got {spawned}"
+    );
     a.assert_healthy();
 }
 
@@ -971,11 +1126,17 @@ async fn magma_cube_size_4_splits_and_is_fire_immune() {
     s.tick(30).await;
     let ev_lava = a.events_since(m_lava);
     assert!(
-        !ev_lava.iter().any(|e| matches!(e.pkt, Cb::DamageEvent { id, .. } if id == lava_cube)),
+        !ev_lava
+            .iter()
+            .any(|e| matches!(e.pkt, Cb::DamageEvent { id, .. } if id == lava_cube)),
         "fire-immune magma_cube must take no lava damage:\n{}",
         fmt_events(&ev_lava)
     );
-    assert_eq!(entity_health(&a, lava_cube), hp_before, "magma_cube health must not drop in lava");
+    assert_eq!(
+        entity_health(&a, lava_cube),
+        hp_before,
+        "magma_cube health must not drop in lava"
+    );
 
     // Part B: size-4 splitting.
     s.grant_operator(&a).await;
@@ -992,7 +1153,10 @@ async fn magma_cube_size_4_splits_and_is_fire_immune() {
     s.tick(25).await;
 
     let ev_split = a.events_since(m_split);
-    assert!(!a.st().entities.contains_key(&mid), "size-4 magma_cube must die");
+    assert!(
+        !a.st().entities.contains_key(&mid),
+        "size-4 magma_cube must die"
+    );
     let children: Vec<i32> = ev_split
         .iter()
         .filter_map(|e| match e.pkt {
@@ -1006,7 +1170,11 @@ async fn magma_cube_size_4_splits_and_is_fire_immune() {
         children.len()
     );
     for child in children {
-        assert_eq!(entity_meta_int(&ev_split, child, 18), Some(2), "child magma_cube must have ID_SIZE == 2");
+        assert_eq!(
+            entity_meta_int(&ev_split, child, 18),
+            Some(2),
+            "child magma_cube must have ID_SIZE == 2"
+        );
     }
     a.assert_healthy();
 }
@@ -1044,9 +1212,17 @@ async fn husk_inflicts_hunger_on_melee_and_does_not_burn_in_daylight() {
     s.tick(40).await;
 
     let ev = a.events_since(mark);
-    let hunger = a.st().effects.get(&hunger_id).copied().expect("hunger effect active");
+    let hunger = a
+        .st()
+        .effects
+        .get(&hunger_id)
+        .copied()
+        .expect("hunger effect active");
     assert_eq!(hunger.0, 0, "husk Hunger must be amp 0 (Hunger I)");
-    assert_eq!(hunger.1, 140, "husk Hunger on Normal difficulty must advertise 140 ticks");
+    assert_eq!(
+        hunger.1, 140,
+        "husk Hunger on Normal difficulty must advertise 140 ticks"
+    );
     assert_eq!(
         entity_flags(&a, hid).unwrap_or(0) & 0x01,
         0,
@@ -1077,9 +1253,17 @@ async fn stray_arrow_inflicts_slowness_for_600_ticks() {
     })
     .await;
 
-    let slow = a.st().effects.get(&slow_id).copied().expect("slowness active");
+    let slow = a
+        .st()
+        .effects
+        .get(&slow_id)
+        .copied()
+        .expect("slowness active");
     assert_eq!(slow.0, 0, "stray Slowness must be amp 0");
-    assert_eq!(slow.1, 600, "stray Slowness duration must be 600 ticks (Stray.java:62)");
+    assert_eq!(
+        slow.1, 600,
+        "stray Slowness duration must be 600 ticks (Stray.java:62)"
+    );
     a.assert_healthy();
 }
 
@@ -1104,9 +1288,17 @@ async fn bogged_arrow_inflicts_poison_for_100_ticks() {
     })
     .await;
 
-    let poison = a.st().effects.get(&poison_id).copied().expect("poison active");
+    let poison = a
+        .st()
+        .effects
+        .get(&poison_id)
+        .copied()
+        .expect("poison active");
     assert_eq!(poison.0, 0, "bogged Poison must be amp 0");
-    assert_eq!(poison.1, 100, "bogged Poison duration must be 100 ticks (Bogged.java:118)");
+    assert_eq!(
+        poison.1, 100,
+        "bogged Poison duration must be 100 ticks (Bogged.java:118)"
+    );
     a.assert_healthy();
 }
 
@@ -1127,14 +1319,25 @@ async fn wither_skeleton_inflicts_wither_200_ticks_and_is_fire_immune() {
 
     let _wsid = s.fixture_mob("wither_skeleton", [2.0, 64.0, 0.5]).await;
     let wither_id = vanilla::mob_effect("wither");
-    s.until(&a, 80, "wither_skeleton melee hits player with wither", |st| {
-        st.effects.contains_key(&wither_id)
-    })
+    s.until(
+        &a,
+        80,
+        "wither_skeleton melee hits player with wither",
+        |st| st.effects.contains_key(&wither_id),
+    )
     .await;
 
-    let wither = a.st().effects.get(&wither_id).copied().expect("wither active");
+    let wither = a
+        .st()
+        .effects
+        .get(&wither_id)
+        .copied()
+        .expect("wither active");
     assert_eq!(wither.0, 0, "Wither Skeleton Wither must be amp 0");
-    assert_eq!(wither.1, 200, "Wither Skeleton Wither duration must be 200 ticks (WitherSkeleton.java:99)");
+    assert_eq!(
+        wither.1, 200,
+        "Wither Skeleton Wither duration must be 200 ticks (WitherSkeleton.java:99)"
+    );
 
     // Part B: fire immunity in lava.
     s.fixture_game_mode(&a, 1).await;
@@ -1146,11 +1349,17 @@ async fn wither_skeleton_inflicts_wither_200_ticks_and_is_fire_immune() {
     s.tick(30).await;
     let ev_lava = a.events_since(m_lava);
     assert!(
-        !ev_lava.iter().any(|e| matches!(e.pkt, Cb::DamageEvent { id, .. } if id == ws_lava)),
+        !ev_lava
+            .iter()
+            .any(|e| matches!(e.pkt, Cb::DamageEvent { id, .. } if id == ws_lava)),
         "fire-immune wither_skeleton must take no lava damage:\n{}",
         fmt_events(&ev_lava)
     );
-    assert_eq!(entity_health(&a, ws_lava), hp_before, "wither_skeleton health must remain unchanged in lava");
+    assert_eq!(
+        entity_health(&a, ws_lava),
+        hp_before,
+        "wither_skeleton health must remain unchanged in lava"
+    );
     a.assert_healthy();
 }
 
@@ -1188,7 +1397,11 @@ async fn blaze_takes_3_damage_per_snowball_and_is_fire_immune() {
             .is_some_and(|h| h < 20.0)
     })
     .await;
-    assert_eq!(entity_health(&a, bid), Some(17.0), "one snowball must deal exact 3.0 damage to blaze");
+    assert_eq!(
+        entity_health(&a, bid),
+        Some(17.0),
+        "one snowball must deal exact 3.0 damage to blaze"
+    );
 
     // Part B: fire immunity in lava.
     s.fixture_block([-4, 64, 0], "lava", &[]).await;
@@ -1199,7 +1412,9 @@ async fn blaze_takes_3_damage_per_snowball_and_is_fire_immune() {
     s.tick(30).await;
     let ev_lava = a.events_since(m_lava);
     assert!(
-        !ev_lava.iter().any(|e| matches!(e.pkt, Cb::DamageEvent { id, .. } if id == bl_lava)),
+        !ev_lava
+            .iter()
+            .any(|e| matches!(e.pkt, Cb::DamageEvent { id, .. } if id == bl_lava)),
         "fire-immune blaze must take no lava damage:\n{}",
         fmt_events(&ev_lava)
     );
@@ -1285,7 +1500,10 @@ async fn enderman_takes_1_drown_damage_in_water() {
         fmt_events(&ev)
     );
     let hp = entity_health(&a, eid).expect("enderman health synced");
-    assert!(hp <= 39.0, "enderman in water must drop from 40.0 HP by 1.0/hit, got {hp}");
+    assert!(
+        hp <= 39.0,
+        "enderman in water must drop from 40.0 HP by 1.0/hit, got {hp}"
+    );
     a.assert_healthy();
 }
 
@@ -1301,7 +1519,8 @@ async fn enderman_teleports_away_from_arrow_and_takes_no_damage() {
     let s = Server::start(Spec::survival()).await;
     let a = s.join("EnderArcher").await;
     s.fixture_game_mode(&a, 1).await;
-    s.fixture_inventory(&a, &[(36, "bow", 1), (9, "arrow", 8)]).await;
+    s.fixture_inventory(&a, &[(36, "bow", 1), (9, "arrow", 8)])
+        .await;
     a.move_to([0.5, 64.0, 0.5], true);
     s.tick(1).await;
 
@@ -1320,12 +1539,16 @@ async fn enderman_teleports_away_from_arrow_and_takes_no_damage() {
 
     let ev = a.events_since(mark);
     assert!(
-        !ev.iter().any(|e| matches!(e.pkt, Cb::DamageEvent { id, .. } if id == eid)),
+        !ev.iter()
+            .any(|e| matches!(e.pkt, Cb::DamageEvent { id, .. } if id == eid)),
         "arrow must NOT damage enderman:\n{}",
         fmt_events(&ev)
     );
     if let Some(hp) = entity_health(&a, eid) {
-        assert_eq!(hp, 40.0, "enderman health must remain 40.0 after arrow dodge");
+        assert_eq!(
+            hp, 40.0,
+            "enderman health must remain 40.0 after arrow dodge"
+        );
     }
     let moved_away = match a.st().entities.get(&eid) {
         Some(e) => {
@@ -1365,7 +1588,10 @@ async fn spider_is_neutral_in_bright_daylight_and_hostile_in_darkness() {
     let _sp_day = s_day.fixture_mob("spider", [3.5, 64.0, 0.5]).await;
     s_day.tick(80).await;
     let day_hp = a_day.st().health.expect("health").0;
-    assert_eq!(day_hp, 20.0, "spider must stay neutral in bright daylight (light >= 0.5), got hp={day_hp}");
+    assert_eq!(
+        day_hp, 20.0,
+        "spider must stay neutral in bright daylight (light >= 0.5), got hp={day_hp}"
+    );
     a_day.assert_healthy();
 
     // Part B: midnight -> hostile.
@@ -1378,9 +1604,12 @@ async fn spider_is_neutral_in_bright_daylight_and_hostile_in_darkness() {
 
     let _sp_night = s_night.fixture_mob("spider", [3.5, 64.0, 0.5]).await;
     s_night
-        .until(&a_night, 100, "spider attacks survival player in darkness", |st| {
-            st.health.is_some_and(|(h, ..)| h < 20.0)
-        })
+        .until(
+            &a_night,
+            100,
+            "spider attacks survival player in darkness",
+            |st| st.health.is_some_and(|(h, ..)| h < 20.0),
+        )
         .await;
     a_night.assert_healthy();
 }
@@ -1445,7 +1674,9 @@ async fn creeper_normal_radius_3_vs_charged_powered_radius_6() {
     let m1 = a.mark();
     a.send(out::interact(c_norm, 0, [0.0, 0.5, 0.0], false));
     s.until(&a, 40, "normal creeper explodes", |st| {
-        st.events[m1..].iter().any(|e| matches!(e.pkt, Cb::Explode { .. }))
+        st.events[m1..]
+            .iter()
+            .any(|e| matches!(e.pkt, Cb::Explode { .. }))
     })
     .await;
     let r_norm = a
@@ -1473,7 +1704,9 @@ async fn creeper_normal_radius_3_vs_charged_powered_radius_6() {
     let m2 = a.mark();
     a.send(out::interact(c_pow, 0, [0.0, 0.5, 0.0], false));
     s.until(&a, 40, "charged creeper explodes", |st| {
-        st.events[m2..].iter().any(|e| matches!(e.pkt, Cb::Explode { .. }))
+        st.events[m2..]
+            .iter()
+            .any(|e| matches!(e.pkt, Cb::Explode { .. }))
     })
     .await;
     let r_pow = a
@@ -1484,7 +1717,10 @@ async fn creeper_normal_radius_3_vs_charged_powered_radius_6() {
             _ => None,
         })
         .expect("charged creeper Explode radius");
-    assert_eq!(r_pow, 6.0, "charged creeper explosion radius must be 6.0 (3 * 2.0)");
+    assert_eq!(
+        r_pow, 6.0,
+        "charged creeper explosion radius must be 6.0 (3 * 2.0)"
+    );
     a.assert_healthy();
 }
 
@@ -1525,15 +1761,20 @@ async fn zombie_submerged_converts_to_drowned_after_600_plus_300_ticks() {
     let zid = s.fixture_mob("zombie", [3.5, 64.0, 0.5]).await;
 
     // Phase 1: 600 ticks submerged -> DATA_DROWNED_CONVERSION_ID (index 18) becomes true.
-    s.until(&a, 620, "zombie enters drowned conversion (DATA_DROWNED_CONVERSION_ID=true)", |st| {
-        st.entities
-            .get(&zid)
-            .and_then(|e| match e.meta.get(&18) {
-                Some(MetaValue::Bool(b)) => Some(*b),
-                _ => None,
-            })
-            .unwrap_or(false)
-    })
+    s.until(
+        &a,
+        620,
+        "zombie enters drowned conversion (DATA_DROWNED_CONVERSION_ID=true)",
+        |st| {
+            st.entities
+                .get(&zid)
+                .and_then(|e| match e.meta.get(&18) {
+                    Some(MetaValue::Bool(b)) => Some(*b),
+                    _ => None,
+                })
+                .unwrap_or(false)
+        },
+    )
     .await;
 
     // Phase 2: 300 more ticks -> zombie replaced by drowned.

@@ -15,7 +15,15 @@ async fn join_in_clear_weather_sends_no_rain_start_event() {
     let ev = a.events_since(0);
     let weather: Vec<_> = ev
         .iter()
-        .filter(|e| matches!(e.pkt, Cb::GameEvent { event: 1 | 2 | 7 | 8, .. }))
+        .filter(|e| {
+            matches!(
+                e.pkt,
+                Cb::GameEvent {
+                    event: 1 | 2 | 7 | 8,
+                    ..
+                }
+            )
+        })
         .collect();
     assert!(
         weather.is_empty(),
@@ -40,7 +48,8 @@ async fn non_operator_weather_command_is_rejected() {
     s.tick(10).await;
     let ev = a.events_since(mark);
     assert!(
-        !ev.iter().any(|e| matches!(e.pkt, Cb::GameEvent { event: 1 | 7, .. })),
+        !ev.iter()
+            .any(|e| matches!(e.pkt, Cb::GameEvent { event: 1 | 7, .. })),
         "non-op /weather rain triggered weather packets:\n{}",
         fmt_events(&ev)
     );
@@ -76,12 +85,16 @@ async fn weather_cycle_and_command_exist_in_server_protocol() {
     let a = s.join("WeatherCheck").await;
     s.grant_operator(&a).await;
     let mark = a.mark();
-    s.command_feedback(&a, "weather rain", "commands.weather.set.rain", 5).await;
+    s.command_feedback(&a, "weather rain", "commands.weather.set.rain", 5)
+        .await;
     s.tick(5).await;
     let ev = a.events_since(mark);
     assert!(
-        ev.iter().any(|e| matches!(e.pkt, Cb::GameEvent { event: 1, .. }))
-            && ev.iter().any(|e| matches!(e.pkt, Cb::GameEvent { event: 7, .. })),
+        ev.iter()
+            .any(|e| matches!(e.pkt, Cb::GameEvent { event: 1, .. }))
+            && ev
+                .iter()
+                .any(|e| matches!(e.pkt, Cb::GameEvent { event: 7, .. })),
         "vanilla /weather rain starts rain (GameEvent START_RAINING=1 and RAIN_LEVEL_CHANGE=7):\n{}",
         fmt_events(&ev)
     );

@@ -38,13 +38,19 @@ macro_rules! case {
 
 /// Every main slot (9..36) filled with 64 dirt except `skip`, plus `extra`.
 fn main_full_of_dirt(skip: &[usize], extra: &[Slot3]) -> Vec<Slot3> {
-    let mut v: Vec<Slot3> = (9..36).filter(|i| !skip.contains(i)).map(|i| (i, "dirt", 64)).collect();
+    let mut v: Vec<Slot3> = (9..36)
+        .filter(|i| !skip.contains(i))
+        .map(|i| (i, "dirt", 64))
+        .collect();
     v.extend_from_slice(extra);
     v
 }
 /// Every hotbar slot (36..45) filled with 64 dirt except `skip`, plus `extra`.
 fn hotbar_full_of_dirt(skip: &[usize], extra: &[Slot3]) -> Vec<Slot3> {
-    let mut v: Vec<Slot3> = (36..45).filter(|i| !skip.contains(i)).map(|i| (i, "dirt", 64)).collect();
+    let mut v: Vec<Slot3> = (36..45)
+        .filter(|i| !skip.contains(i))
+        .map(|i| (i, "dirt", 64))
+        .collect();
     v.extend_from_slice(extra);
     v
 }

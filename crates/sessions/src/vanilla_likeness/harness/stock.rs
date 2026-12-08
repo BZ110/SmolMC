@@ -56,7 +56,10 @@ const STEP_QUIET: Duration = Duration::from_millis(150);
 /// Repository root, or `VL_REFERENCE_ROOT` (a stand-in tree for dry runs;
 /// `reference_server.py` honours the same variable).
 fn repo_root() -> PathBuf {
-    std::env::var_os("VL_REFERENCE_ROOT").map_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."), PathBuf::from)
+    std::env::var_os("VL_REFERENCE_ROOT").map_or_else(
+        || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."),
+        PathBuf::from,
+    )
 }
 
 /// Why the stock backend cannot run here, if it cannot. Tests that need it
@@ -86,7 +89,10 @@ pub fn unavailable() -> Option<String> {
             })
             .is_some();
     if !has_jdk {
-        return Some("no JDK 25 found (set VL_JAVA, install JDK 25 on macOS, or add .tools/jdk25 tarball)".into());
+        return Some(
+            "no JDK 25 found (set VL_JAVA, install JDK 25 on macOS, or add .tools/jdk25 tarball)"
+                .into(),
+        );
     }
     None
 }
@@ -123,12 +129,19 @@ impl PortLease {
     pub fn acquire(profile: &str) -> Self {
         let root = work_root();
         for _ in 0..512 {
-            let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+            let port = std::net::TcpListener::bind("127.0.0.1:0")
+                .unwrap()
+                .local_addr()
+                .unwrap()
+                .port();
             if let Some(lease) = Self::try_reserve(&root, profile, port) {
                 return lease;
             }
         }
-        panic!("ENV: no free stock-server port with a fresh work directory under {}", root.display());
+        panic!(
+            "ENV: no free stock-server port with a fresh work directory under {}",
+            root.display()
+        );
     }
 
     /// Reserves `port` under `root` if no other lease holds it, the
@@ -137,7 +150,8 @@ impl PortLease {
     /// may be taken by anyone once the probe listener is closed).
     pub fn try_reserve(root: &std::path::Path, profile: &str, port: u16) -> Option<Self> {
         let locks = root.join(".port-locks");
-        std::fs::create_dir_all(&locks).unwrap_or_else(|e| panic!("ENV: create {}: {e}", locks.display()));
+        std::fs::create_dir_all(&locks)
+            .unwrap_or_else(|e| panic!("ENV: create {}: {e}", locks.display()));
         let path = locks.join(format!("{port}.lock"));
         let file = std::fs::OpenOptions::new()
             .create(true)
@@ -186,7 +200,10 @@ impl Stock {
                 Err(why) => failures.push(format!("port {port}: {why}")),
             }
         }
-        panic!("ENV: reference server did not start in {START_ATTEMPTS} attempts:\n{}", failures.join("\n"));
+        panic!(
+            "ENV: reference server did not start in {START_ATTEMPTS} attempts:\n{}",
+            failures.join("\n")
+        );
     }
 
     /// One start on `lease.port`. `Err` (the server is already stopped)
@@ -194,7 +211,10 @@ impl Stock {
     async fn launch(profile: &str, lease: PortLease) -> Result<Self, String> {
         let port = lease.port;
         let mut child = Command::new("python3")
-            .arg(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../scripts/vanilla_likeness/reference_server.py"))
+            .arg(
+                PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../scripts/vanilla_likeness/reference_server.py"),
+            )
             .args(["serve", "--port", &port.to_string(), "--profile", profile])
             .current_dir(repo_root())
             .stdin(Stdio::piped())
@@ -231,7 +251,9 @@ impl Stock {
                 let lines = stock.lines.lock().unwrap();
                 (
                     lines.iter().any(|l| l.contains("reference server ready")),
-                    lines.iter().any(|l| l.contains("**** FAILED TO BIND TO PORT!")),
+                    lines
+                        .iter()
+                        .any(|l| l.contains("**** FAILED TO BIND TO PORT!")),
                 )
             };
             if ready {
@@ -249,12 +271,17 @@ impl Stock {
                     return Ok(stock);
                 }
                 let tail = lines[lines.len().saturating_sub(15)..].join("\n");
-                return Err(format!("launcher exited ({status}) before ready; last lines:\n{tail}"));
+                return Err(format!(
+                    "launcher exited ({status}) before ready; last lines:\n{tail}"
+                ));
             }
             if std::time::Instant::now() > end {
                 let lines = stock.lines.lock().unwrap();
                 let tail = &lines[lines.len().saturating_sub(15)..];
-                panic!("ENV: reference server: no console line for server start within {START_LIMIT:?}; last lines:\n{}", tail.join("\n"));
+                panic!(
+                    "ENV: reference server: no console line for server start within {START_LIMIT:?}; last lines:\n{}",
+                    tail.join("\n")
+                );
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
@@ -269,11 +296,19 @@ impl Stock {
     pub fn command(&self, cmd: &str) {
         let mut guard = self.stdin.lock().unwrap();
         let stdin = guard.as_mut().expect("reference console already closed");
-        writeln!(stdin, "{cmd}").and_then(|()| stdin.flush()).expect("write to reference console");
+        writeln!(stdin, "{cmd}")
+            .and_then(|()| stdin.flush())
+            .expect("write to reference console");
     }
 
     /// Waits for a console line after `from` matching `pred`.
-    pub async fn wait_line(&self, from: usize, pred: impl Fn(&str) -> bool, limit: Duration, what: &str) -> String {
+    pub async fn wait_line(
+        &self,
+        from: usize,
+        pred: impl Fn(&str) -> bool,
+        limit: Duration,
+        what: &str,
+    ) -> String {
         let end = std::time::Instant::now() + limit;
         loop {
             {
@@ -285,7 +320,10 @@ impl Stock {
             if std::time::Instant::now() > end {
                 let lines = self.lines.lock().unwrap();
                 let tail = &lines[lines.len().saturating_sub(15)..];
-                panic!("ENV: reference server: no console line for {what} within {limit:?}; last lines:\n{}", tail.join("\n"));
+                panic!(
+                    "ENV: reference server: no console line for {what} within {limit:?}; last lines:\n{}",
+                    tail.join("\n")
+                );
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
@@ -296,7 +334,8 @@ impl Stock {
     pub async fn run(&self, cmd: &str, expect: &str) -> String {
         let m = self.mark();
         self.command(cmd);
-        self.wait_line(m, |l| l.contains(expect), CONSOLE_LIMIT, cmd).await
+        self.wait_line(m, |l| l.contains(expect), CONSOLE_LIMIT, cmd)
+            .await
     }
 
     pub async fn game_time(&self) -> u64 {
@@ -322,7 +361,10 @@ impl Stock {
             self.run("tick step 1", "Stepping 1 tick(s)").await;
             let end = std::time::Instant::now() + CONSOLE_LIMIT;
             while self.game_time().await < target {
-                assert!(std::time::Instant::now() < end, "ENV: tick step 1 did not reach game time {target}");
+                assert!(
+                    std::time::Instant::now() < end,
+                    "ENV: tick step 1 did not reach game time {target}"
+                );
             }
             self.quiet().await;
         }
@@ -337,12 +379,16 @@ impl Stock {
         }
         let target = self.shared.fixed_tick.load(Relaxed) + n;
         self.shared.fixed_tick.store(target, Relaxed);
-        self.run(&format!("tick step {n}"), &format!("Stepping {n} tick(s)")).await;
+        self.run(&format!("tick step {n}"), &format!("Stepping {n} tick(s)"))
+            .await;
         // `tick step N` runs at 20 TPS (50 ms/tick), so scale the deadline with `n`.
         let limit = CONSOLE_LIMIT + Duration::from_millis(n * 75);
         let end = std::time::Instant::now() + limit;
         while self.game_time().await < target {
-            assert!(std::time::Instant::now() < end, "ENV: tick step {n} did not reach game time {target} within {limit:?}");
+            assert!(
+                std::time::Instant::now() < end,
+                "ENV: tick step {n} did not reach game time {target} within {limit:?}"
+            );
         }
         self.quiet().await;
     }
@@ -369,11 +415,20 @@ impl Stock {
     /// another process's server that answered on the same port.
     pub async fn join(&self, name: &str) -> Client {
         let mark = self.mark();
-        let (client, local) = Client::connect_stock(self.address, name, AutoReply::default(), Arc::clone(&self.shared)).await;
+        let (client, local) = Client::connect_stock(
+            self.address,
+            name,
+            AutoReply::default(),
+            Arc::clone(&self.shared),
+        )
+        .await;
         let needle = join_log_needle(name, local);
         let end = std::time::Instant::now() + CONSOLE_LIMIT;
         loop {
-            if self.lines.lock().unwrap()[mark..].iter().any(|l| l.contains(&needle)) {
+            if self.lines.lock().unwrap()[mark..]
+                .iter()
+                .any(|l| l.contains(&needle))
+            {
                 break;
             }
             assert!(
@@ -389,7 +444,11 @@ impl Stock {
 
     /// `op <name>` (`commands.op.success`).
     pub async fn op(&self, name: &str) {
-        self.run(&format!("op {name}"), &format!("Made {name} a server operator")).await;
+        self.run(
+            &format!("op {name}"),
+            &format!("Made {name} a server operator"),
+        )
+        .await;
     }
 
     /// Console `setblock x y z <spec>`. Accepts either `Changed the block at`
@@ -411,7 +470,10 @@ impl Stock {
     /// Console `fill x1 y1 z1 x2 y2 z2 <spec>`.
     pub async fn fill(&self, a: [i32; 3], b: [i32; 3], spec: &str) {
         let m = self.mark();
-        let cmd = format!("fill {} {} {} {} {} {} {spec}", a[0], a[1], a[2], b[0], b[1], b[2]);
+        let cmd = format!(
+            "fill {} {} {} {} {} {} {spec}",
+            a[0], a[1], a[2], b[0], b[1], b[2]
+        );
         self.command(&cmd);
         self.wait_line(
             m,
@@ -424,7 +486,11 @@ impl Stock {
 
     /// Console `give <player> <item> <count>`.
     pub async fn give(&self, player: &str, item: &str, count: i32) {
-        self.run(&format!("give {player} {item} {count}"), &format!("Gave {count} ")).await;
+        self.run(
+            &format!("give {player} {item} {count}"),
+            &format!("Gave {count} "),
+        )
+        .await;
     }
 
     /// Console `clear <player>`.
@@ -444,7 +510,10 @@ impl Stock {
     /// Console `tp <target> x y z [yaw pitch]`.
     pub async fn tp(&self, target: &str, pos: [f64; 3], rot: Option<(f32, f32)>) {
         let cmd = match rot {
-            Some((yaw, pitch)) => format!("tp {target} {} {} {} {} {}", pos[0], pos[1], pos[2], yaw, pitch),
+            Some((yaw, pitch)) => format!(
+                "tp {target} {} {} {} {} {}",
+                pos[0], pos[1], pos[2], yaw, pitch
+            ),
             None => format!("tp {target} {} {} {}", pos[0], pos[1], pos[2]),
         };
         self.run(&cmd, &format!("Teleported {target} to ")).await;
@@ -452,7 +521,11 @@ impl Stock {
 
     /// Console `gamemode <mode> <player>`.
     pub async fn gamemode(&self, mode: &str, player: &str) {
-        self.run(&format!("gamemode {mode} {player}"), &format!("Set {player}'s game mode to ")).await;
+        self.run(
+            &format!("gamemode {mode} {player}"),
+            &format!("Set {player}'s game mode to "),
+        )
+        .await;
     }
 
     /// Console `summon <entity> x y z [nbt]`.
@@ -466,7 +539,11 @@ impl Stock {
 
     /// Console `difficulty <level>`.
     pub async fn difficulty(&self, level: &str) {
-        self.run(&format!("difficulty {level}"), "The difficulty has been set to ").await;
+        self.run(
+            &format!("difficulty {level}"),
+            "The difficulty has been set to ",
+        )
+        .await;
     }
 
     /// Console `time set <ticks>`. Vanilla 26.3 prints `Set minecraft:overworld to <n> tick(s)`.
@@ -489,7 +566,11 @@ impl Stock {
 /// name and `Connection.getLoggableAddress(true)`, i.e. the remote
 /// `InetSocketAddress.toString()` "/127.0.0.1:<client port>".
 pub fn join_log_needle(name: &str, client: std::net::SocketAddr) -> String {
-    format!("{name}[/{}:{}] logged in with entity id ", client.ip(), client.port())
+    format!(
+        "{name}[/{}:{}] logged in with entity id ",
+        client.ip(),
+        client.port()
+    )
 }
 
 impl Drop for Stock {
@@ -524,13 +605,22 @@ impl Client {
         let mut conn = Connection::new(stream, ByteBudget::new(4 << 20));
         conn.inbound.receive_server_packets().unwrap();
         conn.inbound.set_work_limit(8 << 20).unwrap();
-        conn.outbound.send(&stock_handshake(address.port())).await.unwrap();
+        conn.outbound
+            .send(&stock_handshake(address.port()))
+            .await
+            .unwrap();
         let mut hello = Wr::packet(vanilla::login_sb::HELLO);
         hello.string(name).raw(&[0; 16]);
         conn.outbound.send(&hello.0).await.unwrap();
-        let state = Arc::new(Mutex::new(ClientState { name: name.into(), auto, ..Default::default() }));
+        let state = Arc::new(Mutex::new(ClientState {
+            name: name.into(),
+            auto,
+            ..Default::default()
+        }));
         loop {
-            let p = real_deadline(PHASE_LIMIT, "login packet", conn.inbound.read_packet()).await.expect("login packet");
+            let p = real_deadline(PHASE_LIMIT, "login packet", conn.inbound.read_packet())
+                .await
+                .expect("login packet");
             let mut r = Rd::new(&p);
             match r.varint().unwrap() {
                 vanilla::login_cb::LOGIN_COMPRESSION => {
@@ -543,16 +633,30 @@ impl Client {
                     lock_now(&state, "ClientState (pump)").uuid = r.uuid().unwrap();
                     break;
                 }
-                vanilla::login_cb::HELLO => panic!("ENV: stock server requested encryption; it must run with online-mode=false"),
-                vanilla::login_cb::LOGIN_DISCONNECT => panic!("ENV: stock server refused login: {:?}", r.string()),
+                vanilla::login_cb::HELLO => panic!(
+                    "ENV: stock server requested encryption; it must run with online-mode=false"
+                ),
+                vanilla::login_cb::LOGIN_DISCONNECT => {
+                    panic!("ENV: stock server refused login: {:?}", r.string())
+                }
                 other => panic!("unexpected login packet {other:#04x} from stock server"),
             }
         }
-        conn.outbound.send(&Wr::packet(vanilla::login_sb::LOGIN_ACKNOWLEDGED).0).await.unwrap();
+        conn.outbound
+            .send(&Wr::packet(vanilla::login_sb::LOGIN_ACKNOWLEDGED).0)
+            .await
+            .unwrap();
         configure_client(&mut conn, &state).await;
         let (tx, rx) = mpsc::unbounded_channel();
         let task = tokio::spawn(pump(conn, ack, rx, Arc::clone(&state), shared));
-        (Self { state, tx, task: Some(task) }, local)
+        (
+            Self {
+                state,
+                tx,
+                task: Some(task),
+            },
+            local,
+        )
     }
 }
 
@@ -560,7 +664,10 @@ impl Client {
 /// 2 (LOGIN).
 pub fn stock_handshake(port: u16) -> Vec<u8> {
     let mut w = Wr::packet(vanilla::handshake_sb::INTENTION);
-    w.varint(PROTOCOL_VERSION).string("127.0.0.1").raw(&port.to_be_bytes()).varint(2);
+    w.varint(PROTOCOL_VERSION)
+        .string("127.0.0.1")
+        .raw(&port.to_be_bytes())
+        .varint(2);
     w.0
 }
 
@@ -587,26 +694,54 @@ mod tests {
     fn port_lease_excludes_leased_stale_and_bound_ports() {
         let root = std::env::temp_dir().join(format!("vl-port-lease-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let free = || std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let free = || {
+            std::net::TcpListener::bind("127.0.0.1:0")
+                .unwrap()
+                .local_addr()
+                .unwrap()
+                .port()
+        };
 
         let port = free();
-        let lease = PortLease::try_reserve(&root, "smolmc-flat", port).expect("free port is reserved");
+        let lease =
+            PortLease::try_reserve(&root, "smolmc-flat", port).expect("free port is reserved");
         assert_eq!(lease.port, port);
-        assert!(PortLease::try_reserve(&root, "smolmc-flat", port).is_none(), "leased port reserved twice");
-        assert!(PortLease::try_reserve(&root, "vanilla-flat", port).is_none(), "lease is per port, not per profile");
-        let other = std::fs::OpenOptions::new().write(true).open(root.join(format!(".port-locks/{port}.lock"))).unwrap();
-        assert!(matches!(other.try_lock(), Err(std::fs::TryLockError::WouldBlock)), "lock file not exclusively locked");
+        assert!(
+            PortLease::try_reserve(&root, "smolmc-flat", port).is_none(),
+            "leased port reserved twice"
+        );
+        assert!(
+            PortLease::try_reserve(&root, "vanilla-flat", port).is_none(),
+            "lease is per port, not per profile"
+        );
+        let other = std::fs::OpenOptions::new()
+            .write(true)
+            .open(root.join(format!(".port-locks/{port}.lock")))
+            .unwrap();
+        assert!(
+            matches!(other.try_lock(), Err(std::fs::TryLockError::WouldBlock)),
+            "lock file not exclusively locked"
+        );
         drop(other);
         drop(lease);
-        assert!(PortLease::try_reserve(&root, "smolmc-flat", port).is_some(), "lease not released on drop");
+        assert!(
+            PortLease::try_reserve(&root, "smolmc-flat", port).is_some(),
+            "lease not released on drop"
+        );
 
         let stale = free();
         std::fs::create_dir_all(root.join(format!("smolmc-flat-{stale}"))).unwrap();
-        assert!(PortLease::try_reserve(&root, "smolmc-flat", stale).is_none(), "stale work directory reused");
+        assert!(
+            PortLease::try_reserve(&root, "smolmc-flat", stale).is_none(),
+            "stale work directory reused"
+        );
 
         let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let bound = held.local_addr().unwrap().port();
-        assert!(PortLease::try_reserve(&root, "smolmc-flat", bound).is_none(), "bound port reserved");
+        assert!(
+            PortLease::try_reserve(&root, "smolmc-flat", bound).is_none(),
+            "bound port reserved"
+        );
         drop(held);
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -617,9 +752,18 @@ mod tests {
     #[test]
     fn join_log_needle_matches_vanilla_login_line() {
         let line = "[21:26:37] [Server thread/INFO]: PvpDefender[/127.0.0.1:54847] logged in with entity id 2 at (0.5, 64.0, 0.5)";
-        assert!(line.contains(&join_log_needle("PvpDefender", ([127, 0, 0, 1], 54847).into())));
-        assert!(!line.contains(&join_log_needle("PvpDefender", ([127, 0, 0, 1], 54848).into())));
-        assert!(!line.contains(&join_log_needle("PvpAttacker", ([127, 0, 0, 1], 54847).into())));
+        assert!(line.contains(&join_log_needle(
+            "PvpDefender",
+            ([127, 0, 0, 1], 54847).into()
+        )));
+        assert!(!line.contains(&join_log_needle(
+            "PvpDefender",
+            ([127, 0, 0, 1], 54848).into()
+        )));
+        assert!(!line.contains(&join_log_needle(
+            "PvpAttacker",
+            ([127, 0, 0, 1], 54847).into()
+        )));
     }
 
     #[test]
@@ -641,7 +785,10 @@ mod tests {
             let (socket, _) = listener.accept().await.unwrap();
             let mut c = Connection::new(socket, ByteBudget::new(1 << 20));
             let read = |p: smolmc_network::transport::Packet| p.to_vec();
-            assert_eq!(read(c.inbound.read_packet().await.unwrap()), stock_handshake(address.port()));
+            assert_eq!(
+                read(c.inbound.read_packet().await.unwrap()),
+                stock_handshake(address.port())
+            );
             let hello = read(c.inbound.read_packet().await.unwrap());
             let mut r = Rd::new(&hello);
             assert_eq!(r.varint().unwrap(), vanilla::login_sb::HELLO);
@@ -655,17 +802,35 @@ mod tests {
             let mut w = Wr::packet(vanilla::login_cb::LOGIN_FINISHED);
             w.raw(&[7; 16]).string("Alex").varint(0);
             c.outbound.send(&w.0).await.unwrap();
-            assert_eq!(read(c.inbound.read_packet().await.unwrap()), Wr::packet(vanilla::login_sb::LOGIN_ACKNOWLEDGED).0);
+            assert_eq!(
+                read(c.inbound.read_packet().await.unwrap()),
+                Wr::packet(vanilla::login_sb::LOGIN_ACKNOWLEDGED).0
+            );
             let info = read(c.inbound.read_packet().await.unwrap());
-            assert_eq!(Rd::new(&info).varint().unwrap(), vanilla::configuration_sb::CLIENT_INFORMATION);
+            assert_eq!(
+                Rd::new(&info).varint().unwrap(),
+                vanilla::configuration_sb::CLIENT_INFORMATION
+            );
             let mut w = Wr::packet(vanilla::configuration_cb::SELECT_KNOWN_PACKS);
-            w.varint(1).string("minecraft").string("core").string("26.3");
+            w.varint(1)
+                .string("minecraft")
+                .string("core")
+                .string("26.3");
             c.outbound.send(&w.0).await.unwrap();
             let packs = read(c.inbound.read_packet().await.unwrap());
-            assert_eq!(Rd::new(&packs).varint().unwrap(), vanilla::configuration_sb::SELECT_KNOWN_PACKS);
-            c.outbound.send(&Wr::packet(vanilla::configuration_cb::FINISH_CONFIGURATION).0).await.unwrap();
+            assert_eq!(
+                Rd::new(&packs).varint().unwrap(),
+                vanilla::configuration_sb::SELECT_KNOWN_PACKS
+            );
+            c.outbound
+                .send(&Wr::packet(vanilla::configuration_cb::FINISH_CONFIGURATION).0)
+                .await
+                .unwrap();
             let fin = read(c.inbound.read_packet().await.unwrap());
-            assert_eq!(fin, Wr::packet(vanilla::configuration_sb::FINISH_CONFIGURATION).0);
+            assert_eq!(
+                fin,
+                Wr::packet(vanilla::configuration_sb::FINISH_CONFIGURATION).0
+            );
             let mut w = Wr::packet(vanilla::play_cb::KEEP_ALIVE);
             w.i64(0x5eed);
             c.outbound.send(&w.0).await.unwrap();
@@ -677,15 +842,20 @@ mod tests {
             player_entities: Mutex::new(Vec::new()),
             fixed_tick: AtomicU64::new(41),
         });
-        let (client, local) = Client::connect_stock(address, "Alex", AutoReply::default(), shared).await;
+        let (client, local) =
+            Client::connect_stock(address, "Alex", AutoReply::default(), shared).await;
         assert_eq!(local.ip(), std::net::IpAddr::from([127, 0, 0, 1]));
         assert_ne!(local.port(), address.port());
-        let reply = real_deadline(PHASE_LIMIT, "keep-alive reply", peer).await.unwrap();
+        let reply = real_deadline(PHASE_LIMIT, "keep-alive reply", peer)
+            .await
+            .unwrap();
         assert_eq!(reply, out::keep_alive(0x5eed));
         assert_eq!(client.uuid(), [7; 16]);
         let events = client.events_since(0);
         assert!(
-            events.iter().any(|e| e.tick == 41 && matches!(e.pkt, Cb::KeepAlive { id: 0x5eed })),
+            events
+                .iter()
+                .any(|e| e.tick == 41 && matches!(e.pkt, Cb::KeepAlive { id: 0x5eed })),
             "keep-alive stamped with the stepped game time: {:?}",
             events.iter().map(|e| (e.tick, e.id)).collect::<Vec<_>>()
         );
@@ -717,29 +887,60 @@ mod tests {
         stock.tp("VlHarness", [2.5, 64.0, 0.5], None).await;
         stock.step_bulk(20).await;
         let m = c.mark();
-        stock.run("damage VlHarness 2 minecraft:generic", "Applied 2").await;
+        stock
+            .run("damage VlHarness 2 minecraft:generic", "Applied 2")
+            .await;
         stock.step(10).await;
         let vibrations: Vec<_> = c
             .events_since(m)
             .iter()
             .filter_map(|e| match &e.pkt {
-                Cb::Particles { particle, .. } if particle.name() == "vibration" => Some(particle.vibration()),
+                Cb::Particles { particle, .. } if particle.name() == "vibration" => {
+                    Some(particle.vibration())
+                }
                 _ => None,
             })
             .collect();
-        assert!(!vibrations.is_empty(), "no vibration particle after /damage next to a sculk sensor");
+        assert!(
+            !vibrations.is_empty(),
+            "no vibration particle after /damage next to a sculk sensor"
+        );
         for v in &vibrations {
             let v = v.expect("vibration options decode");
-            assert_eq!(v.destination, packets::PositionSource::Block(sensor), "{v:?}");
+            assert_eq!(
+                v.destination,
+                packets::PositionSource::Block(sensor),
+                "{v:?}"
+            );
             assert!(v.arrival_ticks >= 0, "{v:?}");
         }
 
         // Nether chunks.
-        stock.run("execute in minecraft:the_nether run forceload add 0 0", "to be force loaded").await;
-        stock.run("execute in minecraft:the_nether run fill -2 63 -2 2 63 2 minecraft:obsidian", "Successfully filled").await;
-        stock.run("execute in minecraft:the_nether run fill -2 64 -2 2 67 2 minecraft:air", "illed").await;
+        stock
+            .run(
+                "execute in minecraft:the_nether run forceload add 0 0",
+                "to be force loaded",
+            )
+            .await;
+        stock
+            .run(
+                "execute in minecraft:the_nether run fill -2 63 -2 2 63 2 minecraft:obsidian",
+                "Successfully filled",
+            )
+            .await;
+        stock
+            .run(
+                "execute in minecraft:the_nether run fill -2 64 -2 2 67 2 minecraft:air",
+                "illed",
+            )
+            .await;
         let m = c.mark();
-        stock.run("execute in minecraft:the_nether run tp VlHarness 0.5 64 0.5", "Teleported VlHarness").await;
+        stock
+            .run(
+                "execute in minecraft:the_nether run tp VlHarness 0.5 64 0.5",
+                "Teleported VlHarness",
+            )
+            .await;
         let mut seen = false;
         for _ in 0..200 {
             stock.step_bulk(5).await;
@@ -752,11 +953,21 @@ mod tests {
             }
         }
         let st = c.st();
-        assert!(seen, "nether chunk (0, 0) never arrived; decode errors: {:?}", st.decode_errors);
+        assert!(
+            seen,
+            "nether chunk (0, 0) never arrived; decode errors: {:?}",
+            st.decode_errors
+        );
         assert_eq!(st.dimension.as_deref(), Some("minecraft:the_nether"));
         assert_eq!(st.layout, ChunkLayout::THE_NETHER);
-        assert!(st.chunks.values().all(|sec| sec.len() == 16), "every nether chunk has 16 sections");
-        assert_eq!(st.block([0, 63, 0]), Some(vanilla::default_state("obsidian")));
+        assert!(
+            st.chunks.values().all(|sec| sec.len() == 16),
+            "every nether chunk has 16 sections"
+        );
+        assert_eq!(
+            st.block([0, 63, 0]),
+            Some(vanilla::default_state("obsidian"))
+        );
         assert_eq!(st.block([0, 64, 0]), Some(0));
         drop(st);
         c.assert_healthy();
