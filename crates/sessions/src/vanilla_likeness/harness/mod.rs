@@ -919,10 +919,9 @@ impl Server {
     /// GATE: the grant counts only after the client sees EntityEvent 28 for
     ///   its own entity and a later Commands packet, so the fixture's effect
     ///   is verified independently of how the implementation stores it.
-    /// MISSING: the implementation has no operator list, `ops.json`,
-    ///   permission level or console source. Until it does, this panics with
-    ///   `MISSING FUNCTIONALITY`. Wire the implementation's grant into
-    ///   `operator_grant_path` and leave the callers unchanged.
+    /// IMPLEMENTATION: `Service::grant_operator(name, 4)` (the SmolMC
+    ///   operator list; `ops.json` when configured). It panics with
+    ///   `MISSING FUNCTIONALITY` only if the implementation rejects the grant.
     pub async fn grant_operator(&self, client: &Client) {
         let (name, entity) = {
             let st = client.st();
@@ -943,13 +942,12 @@ impl Server {
         )
         .await;
     }
-    /// The implementation's operator grant. None exists yet.
-    fn operator_grant_path(&self, _name: &str) -> Result<(), &'static str> {
-        Err(
-            "the implementation exposes no operator list, ops.json, permission \
-             level or console command source; Service::invoke_command only \
-             dispatches bridge-registered callbacks",
-        )
+    /// The implementation's operator grant: `Service::grant_operator` at
+    /// OWNERS (4), the dedicated default `op-permission-level`.
+    fn operator_grant_path(&self, name: &str) -> Result<(), &'static str> {
+        self.service
+            .grant_operator(name, 4)
+            .map_err(|_| "Service::grant_operator rejected the player (not online)")
     }
 
     /// Runs `command` (no leading slash) from vanilla's server console.
@@ -963,8 +961,8 @@ impl Server {
     ///   "Server". `DedicatedServer.handleConsoleInputs` runs queued input
     ///   during the server tick. Console feedback is not sent to players, so
     ///   callers must verify the command's effect through a packet.
-    /// MISSING: no console source exists. Until one does, this panics with
-    ///   `MISSING FUNCTIONALITY`; wire it into `console_path`.
+    /// IMPLEMENTATION: `Service::run_console` (OWNER source "Server" at the
+    ///   world spawn lower corner, rotation zero).
     pub async fn console(&self, command: &str) {
         if let Err(why) = self.console_path(command) {
             panic!(
@@ -999,10 +997,12 @@ impl Server {
         );
     }
 
-    /// The implementation's console source. None exists yet.
-    fn console_path(&self, _command: &str) -> Result<(), &'static str> {
-        Err("the implementation exposes no console command source; \
-             Service::invoke_command only dispatches bridge-registered callbacks")
+    /// The implementation's console source: `Service::run_console`.
+    fn console_path(&self, command: &str) -> Result<(), &'static str> {
+        self.service
+            .run_console(command)
+            .map(|_| ())
+            .map_err(|_| "Service::run_console rejected the command")
     }
 
     /// Sends `/command` from `client` as a real `ServerboundChatCommandPacket`

@@ -429,6 +429,8 @@ pub struct Service {
     crafting: bool,
     gameplay_epoch: Instant,
     world_clock: SharedWorldClock,
+    /// Operators, command feedback rules and command-owned state.
+    commands: commands::Core,
 }
 
 impl Service {
@@ -510,6 +512,10 @@ impl Service {
             crafting: false,
             gameplay_epoch: Instant::now(),
             world_clock: Arc::new(Mutex::new((6000, false, false))),
+            commands: {
+                commands::Core::warm();
+                commands::Core::default()
+            },
         })
     }
     pub fn biome_names() -> io::Result<std::collections::HashMap<String, i32>> {
@@ -856,6 +862,119 @@ impl Service {
     }
     pub fn invoke_command(&self, command: &str) -> Result<(), control::ControlError> {
         self.worlds.invoke_command(None, command)
+    }
+    /// Loads (and from then on maintains) a vanilla-format `ops.json`.
+    /// Without it the operator list lives in memory only.
+    pub fn load_operators(&self, path: std::path::PathBuf) -> io::Result<()> {
+        self.commands.ops.load(path)
+    }
+    /// `op-permission-level`: the level `/op` grants (1..=4, default 4).
+    pub fn set_operator_level(&self, level: u8) {
+        self.commands
+            .ops
+            .default_level
+            .store(level.clamp(1, 4), Relaxed);
+    }
+    /// Makes the player `name` (online, or already in the operator list) an
+    /// operator at `level` (`PlayerList.op`). An online player receives the
+    /// permission-level EntityEvent and its Commands tree right away.
+    pub fn grant_operator(&self, name: &str, level: u8) -> Result<(), control::ControlError> {
+        let (uuid, name) = self
+            .commands
+            .ops
+            .profile_by_name(name)
+            .ok_or(control::ControlError::World(WorldError::UnknownPlayer))?;
+        self.commands.ops.op(uuid, &name, Some(level.min(4)));
+        Ok(())
+    }
+    /// Removes `name` from the operator list (`PlayerList.deop`). Returns
+    /// false when the player was not an operator.
+    pub fn revoke_operator(&self, name: &str) -> Result<bool, control::ControlError> {
+        let (uuid, _) = self
+            .commands
+            .ops
+            .profile_by_name(name)
+            .ok_or(control::ControlError::World(WorldError::UnknownPlayer))?;
+        Ok(self.commands.ops.deop(uuid))
+    }
+    /// Runs `command` (no leading slash) as the server console
+    /// (`MinecraftServer.createCommandSourceStack`: OWNER, "Server", world
+    /// spawn lower corner, rotation zero). Console feedback is written to
+    /// stderr and returned; operators get the usual admin broadcasts.
+    pub fn run_console(
+        self: &Arc<Self>,
+        command: &str,
+    ) -> Result<Vec<String>, control::ControlError> {
+        let command = command.strip_prefix('/').unwrap_or(command);
+        if command.len() > 32_500 || command.chars().any(|c| c.is_control()) {
+            return Err(control::ControlError::InvalidRequest);
+        }
+        let world = self.default_world()?;
+        let source = commands::source::Source::console(self.spawn, world);
+        let mut out = commands::source::Output::default();
+        let mut deferred = Vec::new();
+        if commands::execute(self, &source, command, &mut out, &mut deferred)
+            == commands::Outcome::Unknown
+            && self.worlds.invoke_command(None, command).is_err()
+        {
+            commands::report_unknown(&mut out, &source, command);
+        }
+        for line in &out.log {
+            eprintln!("console: {line}");
+        }
+        if !deferred.is_empty()
+            && let Ok(rt) = tokio::runtime::Handle::try_current()
+        {
+            let svc = Arc::clone(self);
+            let input = command.to_owned();
+            rt.spawn(async move {
+                let mut out = commands::source::Output::default();
+                svc.complete_commands(&source, input, deferred, &mut out)
+                    .await;
+                for line in &out.log {
+                    eprintln!("console: {line}");
+                }
+            });
+        }
+        Ok(out.log)
+    }
+    /// Finishes command continuations that wait for a world task reply.
+    async fn complete_commands(
+        &self,
+        source: &commands::source::Source,
+        input: String,
+        deferred: Vec<commands::Deferred>,
+        out: &mut commands::source::Output,
+    ) {
+        for d in deferred {
+            let empty = commands::dispatch::Level::default();
+            let mut more = Vec::new();
+            let mut ctx = commands::Ctx {
+                svc: self,
+                src: source,
+                input: &input,
+                level: &empty,
+                out,
+                deferred: &mut more,
+            };
+            match d {
+                commands::Deferred::Clock { rx, op } => {
+                    let Ok(Ok(state)) = tokio::time::timeout(Duration::from_secs(2), rx).await
+                    else {
+                        ctx.failure(smolmc_protocol_777::text::Component::key("command.failed"));
+                        continue;
+                    };
+                    if let Err(e) = commands::finish_clock(&mut ctx, state, op) {
+                        ctx.failure(*e.message);
+                    }
+                }
+                commands::Deferred::WorldInfo { rx, world } => {
+                    if let Ok(Ok(info)) = tokio::time::timeout(Duration::from_secs(2), rx).await {
+                        commands::finish_world_info(&mut ctx, world, info);
+                    }
+                }
+            }
+        }
     }
     async fn hub(&self) -> &replication::Hub {
         self.replication
@@ -1470,17 +1589,40 @@ impl Service {
                 world: membership.handle,
             });
         }
-        if let Some(commands) = membership.commands.as_mut() {
-            commands.borrow_and_update();
-            let mut names = self.worlds.command_names(membership.handle, profile.uuid);
-            if self.crafting {
-                append_builtin_commands(&mut names);
+        // `PlayerList.sendPlayerPermissionLevel`: EntityEvent(24 + level),
+        // then the level's vanilla Commands tree (pre-encoded; bridge
+        // commands are spliced in only when registered).
+        let source_name: Arc<str> = Arc::from(profile.name.as_str());
+        let mut op_session = self.commands.ops.join(profile.uuid, &profile.name, entity);
+        let mut permission = *op_session.level.borrow_and_update();
+        let (mut level_open, mut notices_open) = (true, true);
+        op_session.cell.world.store(membership.handle.id.0, Relaxed);
+        op_session.cell.set_pos(config.spawn);
+        op_session.cell.mode.store(
+            game.as_ref()
+                .map_or_else(
+                    || self.world_mode(membership.handle),
+                    |g| g.lock().unwrap().mode,
+                )
+                .clamp(0, 3) as u8,
+            Relaxed,
+        );
+        let mut bridge_names = match membership.commands.as_mut() {
+            Some(commands) => {
+                commands.borrow_and_update();
+                self.worlds.command_names(membership.handle, profile.uuid)
             }
-            deadline(5, connection.outbound.send(&play::commands(&names))).await?;
-        } else if self.crafting {
-            let mut names = Vec::new();
-            append_builtin_commands(&mut names);
-            deadline(5, connection.outbound.send(&play::commands(&names))).await?;
+            None => Vec::new(),
+        };
+        deadline(5, async {
+            let event = commands::permission_event(entity, permission);
+            connection.outbound.send(&event).await?;
+            let tree = commands::tree_packet(permission, &bridge_names);
+            connection.outbound.send(&tree).await
+        })
+        .await?;
+        for packet in self.commands.bossbars.on_join(profile.uuid) {
+            deadline(5, connection.outbound.send(&packet)).await?;
         }
         let mut terrain = membership.terrain.borrow_and_update().clone();
         if self.imported.is_some() {
@@ -1654,10 +1796,12 @@ impl Service {
                     membership
                         .move_to(target)
                         .map_err(|_| invalid("switch target expired"))?;
+                    op_session.cell.world.store(membership.handle.id.0, Relaxed);
                     if let Some(commands) = membership.commands.as_mut() {
                         commands.borrow_and_update();
-                        let names = self.worlds.command_names(membership.handle, profile.uuid);
-                        deadline(5, connection.outbound.send(&play::commands(&names))).await?;
+                        bridge_names = self.worlds.command_names(membership.handle, profile.uuid);
+                        let tree = commands::tree_packet(permission, &bridge_names);
+                        deadline(5, connection.outbound.send(&tree)).await?;
                     }
                 }
                 if let Some(base) = &self.imported {
@@ -2199,8 +2343,9 @@ impl Service {
                         },
                         gameplay::Delivery::Died=>{player.dead=true;player.corpse_visible=true;corpse_due=Some(Instant::now()+Duration::from_secs(1));replica_lease.update(player.replica())?;},
                         gameplay::Delivery::Respawn=>respawning=true,
-                        gameplay::Delivery::Teleport(target_pos)=>{
+                        gameplay::Delivery::Teleport(target_pos)|gameplay::Delivery::CommandTeleport(target_pos)=>{ let keep_rotation = matches!(event, gameplay::Delivery::CommandTeleport(_));
                             player.position = target_pos;
+                            op_session.cell.set_pos(target_pos);
                             if let Some(chunk) = ChunkPos::from_position(target_pos[0], target_pos[2]) {
                                 player.view.set_center(chunk);
                             }
@@ -2211,10 +2356,12 @@ impl Service {
                             if let Some(game) = &game {
                                 game.lock().unwrap().reset_motion_at(target_pos);
                             }
-                            deadline(5, connection.outbound.send(&play::position(teleport_id, player.position, player.rotation))).await?;
+                            let packet = if keep_rotation { play::position_keep_rotation(teleport_id, player.position) } else { play::position(teleport_id, player.position, player.rotation) };
+                            deadline(5, connection.outbound.send(&packet)).await?;
                             replica_lease.update(player.replica())?;
                         },
                         gameplay::Delivery::GameMode(mode)=>{
+                            op_session.cell.mode.store(mode, Relaxed);
                             player.flying &= mode == 1;
                             if let Some(g) = &game {
                                 let mut g = g.lock().unwrap();
@@ -2244,11 +2391,31 @@ impl Service {
                 },
                 changed=command_change(&mut membership.commands)=>{
                     changed?;
-                    let mut names = self.worlds.command_names(membership.handle, profile.uuid);
-                    if self.crafting {
-                        append_builtin_commands(&mut names);
+                    bridge_names = self.worlds.command_names(membership.handle, profile.uuid);
+                    let tree = commands::tree_packet(permission, &bridge_names);
+                    deadline(5,connection.outbound.send(&tree)).await?;continue;
+                },
+                changed=op_session.level.changed(), if level_open=>{
+                    if changed.is_err() {
+                        level_open = false;
+                        continue;
                     }
-                    deadline(5,connection.outbound.send(&play::commands(&names))).await?;continue;
+                    permission = *op_session.level.borrow_and_update();
+                    deadline(5, async {
+                        let event = commands::permission_event(entity, permission);
+                        connection.outbound.send(&event).await?;
+                        let tree = commands::tree_packet(permission, &bridge_names);
+                        connection.outbound.send(&tree).await
+                    })
+                    .await?;
+                    continue;
+                },
+                notice=op_session.chat.recv(), if notices_open=>{
+                    match notice {
+                        Some(packet) => deadline(5,connection.outbound.send(&packet)).await?,
+                        None => notices_open = false,
+                    }
+                    continue;
                 },
                 changed=command_change(&mut furnace_changes)=>{changed?;continue;},
                 changed=version_change(&mut chest_changes)=>{changed?;continue;},
@@ -2333,47 +2500,36 @@ impl Service {
             match event {
                 play::Event::Loaded => player.loaded = true,
                 play::Event::Command(command) => {
-                    player.admit_chat(now)?;
-                    let reply = if self.crafting {
-                        match commands::parse_builtin(&command, player.position) {
-                            commands::ParseResult::NotBuiltin => None,
-                            commands::ParseResult::Error(msg) => Some(msg),
-                            commands::ParseResult::Action(action, msg) => {
-                                let out = self
-                                    .run_builtin_command(
-                                        action,
-                                        msg,
-                                        entity,
-                                        membership.handle,
-                                        &replica_lease,
-                                    )
-                                    .await
-                                    .unwrap_or_else(|e| e);
-                                Some(out)
-                            }
-                        }
-                    } else {
-                        None
-                    };
-                    if let Some(text) = reply {
-                        if !text.is_empty() {
-                            deadline(
-                                5,
-                                connection
-                                    .outbound
-                                    .send(&presence::system(&text).map_err(malformed)?),
-                            )
-                            .await?;
-                        }
-                    } else if self.worlds.invoke_command(Some(entity), &command).is_err() {
-                        deadline(
-                            5,
-                            connection.outbound.send(
-                                &presence::system("[System] Command unavailable.")
-                                    .map_err(malformed)?,
-                            ),
-                        )
-                        .await?;
+                    let source = commands::source::Source::player(
+                        entity,
+                        profile.uuid,
+                        Arc::clone(&source_name),
+                        permission,
+                        player.position,
+                        player.rotation,
+                        membership.handle,
+                    );
+                    let mut out = commands::source::Output::default();
+                    let mut deferred = Vec::new();
+                    let outcome =
+                        commands::execute(self, &source, &command, &mut out, &mut deferred);
+                    if outcome == commands::Outcome::Unknown
+                        && self.worlds.invoke_command(Some(entity), &command).is_err()
+                    {
+                        commands::report_unknown(&mut out, &source, &command);
+                    }
+                    if !deferred.is_empty() {
+                        self.complete_commands(&source, command, deferred, &mut out)
+                            .await;
+                    }
+                    for line in &out.log {
+                        eprintln!("command source={} {line}", profile.name);
+                    }
+                    deadline(5, send_packets(&mut connection.outbound, &out.to_source)).await?;
+                    if !player.admit_command(now) && !self.commands.ops.is_op(profile.uuid) {
+                        let packet = play::disconnect(play::Disconnect::Spam);
+                        deadline(5, connection.outbound.send(&packet)).await?;
+                        return Err(invalid("command spam"));
                     }
                 }
                 play::Event::Teleport {
@@ -2492,7 +2648,10 @@ impl Service {
                             || (0..3)
                                 .any(|i| (movement.position.unwrap()[i] - wanted[i]).abs() > 0.001);
                     }
-                    if player.movement(movement, now)? {
+                    let moved = player.movement(movement, now)?;
+                    op_session.cell.set_pos(player.position);
+                    op_session.cell.set_rot(player.rotation);
+                    if moved {
                         self.metrics.chunk_boundaries.fetch_add(1, Relaxed);
                         if context.trace {
                             eprintln!(
@@ -2653,191 +2812,33 @@ impl Service {
     }
 }
 
-fn append_builtin_commands(names: &mut Vec<String>) {
-    for &cmd in commands::BUILTIN_COMMANDS {
-        if !names.iter().any(|n| n == cmd) {
-            names.push(cmd.to_owned());
+/// Sends `packets` in order, batching within the transport's batch bounds
+/// and sending oversized packets on their own.
+async fn send_packets(
+    outbound: &mut smolmc_network::transport::TcpOutbound,
+    packets: &[Vec<u8>],
+) -> io::Result<()> {
+    use smolmc_network::transport::{BATCH_BYTES, BATCH_PACKETS};
+    let (mut start, mut bytes) = (0, 0);
+    for (i, p) in packets.iter().enumerate() {
+        if p.len() > BATCH_BYTES {
+            if start < i {
+                outbound.send_batch(&packets[start..i]).await?;
+            }
+            outbound.send(p).await?;
+            (start, bytes) = (i + 1, 0);
+            continue;
         }
-    }
-    names.sort_unstable();
-}
-
-impl Service {
-    async fn run_builtin_command(
-        &self,
-        action: commands::BuiltinAction,
-        msg: String,
-        entity: i32,
-        world: WorldHandle,
-        lease: &replication::Lease,
-    ) -> Result<String, String> {
-        use commands::BuiltinAction as A;
-        use replication::{PlayerOp, WorldOp};
-        match action {
-            A::SetTime { ticks, add, paused } => {
-                lease
-                    .control_world_self(WorldOp::SetTimeFull {
-                        clock_id: self.registries.clock_id,
-                        ticks,
-                        add,
-                        paused,
-                    })
-                    .map_err(|_| "[System] Time command failed.".to_owned())?;
-            }
-            A::GameMode(m) => {
-                lease
-                    .control_player_self(PlayerOp::SetGameMode(m))
-                    .map_err(|_| "[System] Gamemode failed.".to_owned())?;
-            }
-            A::Give { item, potion_kind } => {
-                lease
-                    .control_player_self(PlayerOp::GiveItem { item, potion_kind })
-                    .map_err(|_| "[System] Give failed.".to_owned())?;
-            }
-            A::TeleportPos(pos) => {
-                lease
-                    .control_player_self(PlayerOp::TeleportPos(pos))
-                    .map_err(|_| "[System] Teleport failed.".to_owned())?;
-            }
-            A::TeleportPlayer(name) => {
-                let Some((target_id, target_world)) = self.worlds.find_player_by_name(&name) else {
-                    return Err(format!("[System] Unknown player: {name}"));
-                };
-                if target_world != world.id {
-                    return Err("[System] Player is in a different world.".to_owned());
-                }
-                lease
-                    .control_player_self(PlayerOp::TeleportToPlayer(target_id))
-                    .map_err(|_| "[System] Teleport failed.".to_owned())?;
-            }
-            A::Kill => {
-                lease
-                    .control_player_self(PlayerOp::Kill)
-                    .map_err(|_| "[System] Kill failed.".to_owned())?;
-            }
-            A::ClearInventory => {
-                lease
-                    .control_player_self(PlayerOp::ClearInventory)
-                    .map_err(|_| "[System] Clear failed.".to_owned())?;
-            }
-            A::EffectGive {
-                kind,
-                seconds,
-                amplifier,
-            } => {
-                lease
-                    .control_player_self(PlayerOp::GiveEffect {
-                        kind,
-                        amplifier,
-                        duration_ticks: seconds * 20,
-                    })
-                    .map_err(|_| "[System] Effect failed.".to_owned())?;
-            }
-            A::EffectClear => {
-                lease
-                    .control_player_self(PlayerOp::ClearEffects)
-                    .map_err(|_| "[System] Effect clear failed.".to_owned())?;
-            }
-            A::Summon { kind, pos } => {
-                lease
-                    .control_player_self(PlayerOp::SummonHere { kind, pos })
-                    .map_err(|_| "[System] Summon failed.".to_owned())?;
-            }
-            A::WorldInfo => {
-                let (tx, rx) = tokio::sync::oneshot::channel();
-                lease
-                    .control_world_self(WorldOp::WorldInfo { reply: tx })
-                    .map_err(|_| "[System] World info failed.".to_owned())?;
-                if let Ok((players, mobs, ticks)) = rx.await {
-                    return Ok(format!(
-                        "[System] World #{} (gen {}): {players} players, {mobs} mobs, time={ticks}",
-                        world.id.0, world.generation
-                    ));
-                }
-            }
-            A::WorldList => {
-                let list = self.worlds.list();
-                let desc: Vec<String> = list
-                    .iter()
-                    .map(|w| format!("#{}:g{}", w.id.0, w.generation))
-                    .collect();
-                return Ok(format!("[System] Worlds: {}", desc.join(", ")));
-            }
-            A::WorldReset => {
-                let _ = self.worlds.reset(world);
-            }
-            A::Title { title, subtitle } => {
-                lease
-                    .control_world_self(WorldOp::BroadcastTitle {
-                        title,
-                        subtitle,
-                        fade_in: 10,
-                        stay: 70,
-                        fade_out: 20,
-                    })
-                    .map_err(|_| "[System] Title failed.".to_owned())?;
-            }
-            A::ActionBar(text) => {
-                lease
-                    .control_world_self(WorldOp::BroadcastActionBar(text))
-                    .map_err(|_| "[System] Actionbar failed.".to_owned())?;
-            }
-            A::TitleClear => {
-                lease
-                    .control_world_self(WorldOp::BroadcastTitle {
-                        title: String::new(),
-                        subtitle: String::new(),
-                        fade_in: 0,
-                        stay: 0,
-                        fade_out: 0,
-                    })
-                    .map_err(|_| "[System] Title clear failed.".to_owned())?;
-            }
-            A::ScoreboardSet { title, lines } => {
-                lease
-                    .control_world_self(WorldOp::SetScoreboard { title, lines })
-                    .map_err(|_| "[System] Scoreboard failed.".to_owned())?;
-            }
-            A::ScoreboardClear => {
-                lease
-                    .control_world_self(WorldOp::SetScoreboard {
-                        title: String::new(),
-                        lines: Vec::new(),
-                    })
-                    .map_err(|_| "[System] Scoreboard clear failed.".to_owned())?;
-            }
-            A::BossBarSet {
-                key,
-                progress,
-                title,
-            } => {
-                lease
-                    .control_world_self(WorldOp::SetBossBar {
-                        key,
-                        title,
-                        progress,
-                        color: 0,
-                        overlay: 0,
-                        remove: false,
-                    })
-                    .map_err(|_| "[System] Bossbar failed.".to_owned())?;
-            }
-            A::BossBarRemove { key } => {
-                lease
-                    .control_world_self(WorldOp::SetBossBar {
-                        key,
-                        title: String::new(),
-                        progress: 0.0,
-                        color: 0,
-                        overlay: 0,
-                        remove: true,
-                    })
-                    .map_err(|_| "[System] Bossbar remove failed.".to_owned())?;
-            }
+        if i - start == BATCH_PACKETS || bytes + p.len() > BATCH_BYTES {
+            outbound.send_batch(&packets[start..i]).await?;
+            (start, bytes) = (i, 0);
         }
-        let _ = entity;
-        Ok(msg)
+        bytes += p.len();
     }
+    if start < packets.len() {
+        outbound.send_batch(&packets[start..]).await?;
+    }
+    Ok(())
 }
 
 fn material_state(material: Material) -> i32 {
@@ -3076,7 +3077,10 @@ mod tests {
         client.inbound.set_work_limit(8 * 1024 * 1024).unwrap();
         client.enable_encryption(&key).unwrap();
         client.enable_compression(256).unwrap();
-        for _ in 0..8 {
+        // The fixed join sequence: permission EntityEvent and the level-0
+        // Commands tree (`PlayerList.sendPlayerPermissionLevel`), then the
+        // eight spawn/position/info packets.
+        for _ in 0..10 {
             let packet = client.inbound.read_packet().await.unwrap();
             if packet[0] == 0x49 {
                 let mut ack = vec![0, 1];

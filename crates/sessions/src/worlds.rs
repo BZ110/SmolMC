@@ -745,12 +745,10 @@ impl Worlds {
         let handle = c.manager.handle(p.world)?;
         Ok((handle, p.world))
     }
-    pub(crate) fn find_player_by_name(&self, name: &str) -> Option<(i32, WorldId)> {
+    /// Gameplay state of a connected player (command handlers).
+    pub(crate) fn player_game(&self, entity: i32) -> Option<crate::gameplay::Shared> {
         let c = self.catalog.lock().unwrap();
-        c.players.iter().find_map(|(&id, p)| {
-            let (profile, _) = p.control.as_ref()?;
-            (profile.name.eq_ignore_ascii_case(name)).then_some((id, p.world))
-        })
+        c.players.get(&entity).and_then(|p| p.game.clone())
     }
     /// Test-only, read-only: true while any world has a lighting job in
     /// flight (`light_pending`), or while the catalog is locked (reported as

@@ -158,6 +158,8 @@ struct Stats {
 #[derive(Default, Clone, Debug)]
 struct Observation {
     self_entity: i32,
+    /// Last permission level from EntityEvent 24..=28.
+    permission: Option<u8>,
     commands: Vec<String>,
     command_trees: usize,
     entities: HashMap<i32, [u8; 16]>,
@@ -369,33 +371,79 @@ async fn pump(
         let id = r.varint().map_err(malformed)?;
         match id {
             0x10 => {
-                // Independent bounded command-tree decoder in the private client.
+                // Independent bounded decoder for the vanilla 26.3
+                // ClientboundCommandsPacket (flags, children, redirect,
+                // name, argument type id + properties, suggestions); it
+                // records the root literal names.
                 let n = r.varint().unwrap();
-                assert!((1..=129).contains(&n));
-                let mut names = Vec::new();
+                assert!((1..=4096).contains(&n));
+                let mut kinds = Vec::with_capacity(n as usize);
+                let mut labels = Vec::with_capacity(n as usize);
+                let mut child_lists = Vec::with_capacity(n as usize);
                 for _ in 0..n {
                     let flags = r.byte().unwrap();
+                    assert_eq!(flags & !0x3f, 0, "unknown command node flags");
                     let children = r.varint().unwrap();
-                    assert!((0..=64).contains(&children));
+                    assert!((0..=n).contains(&children));
+                    let mut list = Vec::new();
                     for _ in 0..children {
                         let child = r.varint().unwrap();
                         assert!((0..n).contains(&child));
+                        list.push(child as usize);
                     }
-                    match flags {
+                    if flags & 8 != 0 {
+                        let redirect = r.varint().unwrap();
+                        assert!((0..n).contains(&redirect));
+                    }
+                    let mut label = String::new();
+                    match flags & 3 {
                         0 => {}
-                        5 => {
-                            names.push(r.string(32).unwrap().to_owned());
+                        1 => label = r.string(256).unwrap().to_owned(),
+                        2 => {
+                            label = r.string(256).unwrap().to_owned();
+                            // command_argument_type ids with properties
+                            // (ArgumentTypeInfos registration order).
+                            match r.varint().unwrap() {
+                                id @ 1..=4 => {
+                                    // float, double, integer, long bounds.
+                                    let width = [4, 8, 4, 8][id as usize - 1];
+                                    let bounds = r.byte().unwrap();
+                                    assert_eq!(bounds & !3, 0);
+                                    let present =
+                                        usize::from(bounds & 1) + usize::from(bounds >> 1);
+                                    r.take(width * present).unwrap();
+                                }
+                                5 => assert!((0..=2).contains(&r.varint().unwrap())),
+                                6 | 31 => {
+                                    r.byte().unwrap();
+                                }
+                                43 => {
+                                    r.take(4).unwrap();
+                                }
+                                44..=48 => {
+                                    r.string(256).unwrap();
+                                }
+                                0..=61 => {}
+                                other => panic!("unknown argument type {other}"),
+                            }
+                            if flags & 16 != 0 {
+                                r.string(256).unwrap();
+                            }
                         }
-                        6 => {
-                            assert_eq!(r.string(32).unwrap(), "args");
-                            assert_eq!(r.varint().unwrap(), 5);
-                            assert_eq!(r.varint().unwrap(), 2);
-                        }
-                        _ => panic!("invalid command flags"),
+                        _ => panic!("invalid command node type"),
                     }
+                    kinds.push(flags & 3);
+                    labels.push(label);
+                    child_lists.push(list);
                 }
-                assert_eq!(r.varint().unwrap(), 0);
+                let root = r.varint().unwrap();
+                assert!((0..n).contains(&root) && kinds[root as usize] == 0);
                 r.finish().unwrap();
+                let names: Vec<String> = child_lists[root as usize]
+                    .iter()
+                    .filter(|&&c| kinds[c] == 1)
+                    .map(|&c| labels[c].clone())
+                    .collect();
                 if names.iter().any(|name| name == "arena") && !command_sent {
                     command_sent = true;
                     let mut command = login::Encoder::new(7);
@@ -421,7 +469,10 @@ async fn pump(
                 });
                 r.take(24).unwrap();
                 let rotation = r.take(8).unwrap();
-                assert_eq!(r.take(4).unwrap(), [0; 4]);
+                // Absolute, or `/teleport` keeping rotation (relative
+                // Y_ROT|X_ROT with zero deltas, acknowledged as-is here).
+                let flags = r.take(4).unwrap();
+                assert!(flags == [0; 4] || flags == [0, 0, 0, 24]);
                 r.finish().unwrap();
                 let mut ack = vec![0];
                 wire::encode_varint(teleport_id, &mut ack);
@@ -770,6 +821,15 @@ async fn pump(
                 assert!(info.remove(&uuid));
                 r.finish().unwrap();
             }
+            0x7c if r.remaining().first() == Some(&10) => {
+                // Vanilla command feedback: a translatable compound (or the
+                // red `sendFailure` wrapper around one). Records the key.
+                r.byte().unwrap();
+                let key = probe_translate_key(&mut r);
+                assert!(!r.boolean().unwrap());
+                r.finish().unwrap();
+                observation.lock().unwrap().system_messages.push(key);
+            }
             0x7c => {
                 assert_eq!(r.byte().unwrap(), 8);
                 let len = u16::from_be_bytes(r.take(2).unwrap().try_into().unwrap());
@@ -971,6 +1031,14 @@ async fn pump(
             0x22 => {
                 let entity = i32::from_be_bytes(r.take(4).unwrap().try_into().unwrap());
                 let status = r.byte().unwrap();
+                if (24..=28).contains(&status) {
+                    // PlayerList.sendPlayerPermissionLevel for our player
+                    // (sent before the probe learns its own entity id).
+                    let _ = entity;
+                    r.finish().unwrap();
+                    observation.lock().unwrap().permission = Some(status - 24);
+                    continue;
+                }
                 if status == 10 {
                     assert_eq!(
                         observation.lock().unwrap().sim_entities.get(&entity),
@@ -1922,7 +1990,7 @@ async fn java_arena_command_checks_online_identity_and_world() {
     let denials = |o: &Observation| {
         o.system_messages
             .iter()
-            .filter(|m| m.contains("Command unavailable."))
+            .filter(|m| *m == "command.unknown.command")
             .count()
     };
     let slash = |text| {
@@ -6640,6 +6708,74 @@ fn item_use(hand: i32, sequence: i32) -> Vec<u8> {
     p.finish()
 }
 
+/// Reads one compound payload (after its tag id) and returns its
+/// `translate`, or the first nested one (`sendFailure` wrapper's sibling).
+fn probe_translate_key(r: &mut Reader<'_>) -> String {
+    fn skip(r: &mut Reader<'_>, ty: u8, keys: &mut [Option<String>; 2], depth: u8) {
+        match ty {
+            1 => drop(r.take(1).unwrap()),
+            2 => drop(r.take(2).unwrap()),
+            3 | 5 => drop(r.take(4).unwrap()),
+            4 | 6 => drop(r.take(8).unwrap()),
+            7 | 11 | 12 => {
+                let n = i32::from_be_bytes(r.take(4).unwrap().try_into().unwrap()) as usize;
+                let width = match ty {
+                    7 => 1,
+                    11 => 4,
+                    _ => 8,
+                };
+                r.take(n * width).unwrap();
+            }
+            8 => {
+                let len = u16::from_be_bytes(r.take(2).unwrap().try_into().unwrap());
+                r.take(len as usize).unwrap();
+            }
+            9 => {
+                let et = r.take(1).unwrap()[0];
+                let n = i32::from_be_bytes(r.take(4).unwrap().try_into().unwrap());
+                for _ in 0..n {
+                    skip(r, et, keys, depth + 1);
+                }
+            }
+            10 => loop {
+                let t = r.take(1).unwrap()[0];
+                if t == 0 {
+                    break;
+                }
+                let len = u16::from_be_bytes(r.take(2).unwrap().try_into().unwrap());
+                let name = r.take(len as usize).unwrap().to_vec();
+                if t == 8 && name == b"translate" {
+                    let len = u16::from_be_bytes(r.take(2).unwrap().try_into().unwrap());
+                    let value = String::from_utf8(r.take(len as usize).unwrap().to_vec()).unwrap();
+                    let slot = &mut keys[usize::from(depth > 0)];
+                    if slot.is_none() {
+                        *slot = Some(value);
+                    }
+                } else {
+                    skip(r, t, keys, depth + 1);
+                }
+            },
+            _ => panic!("unexpected NBT tag {ty}"),
+        }
+    }
+    let mut keys = [None, None];
+    skip(r, 10, &mut keys, 0);
+    let [root, nested] = keys;
+    root.or(nested).unwrap_or_default()
+}
+
+/// Gamemaster commands require operator status (vanilla permission
+/// levels): grants every online probe player OWNERS (4) through
+/// `Service::grant_operator` and waits for the EntityEvent 28 echo.
+async fn op_all(service: &Service, clients: &[&Client]) {
+    for t in service.commands.ops.online() {
+        service.grant_operator(&t.name, 4).unwrap();
+    }
+    for c in clients {
+        c.wait(|o| o.permission == Some(4)).await;
+    }
+}
+
 fn send_command(cmd: &str) -> Vec<u8> {
     let mut p = login::Encoder::new(0x07);
     p.string(cmd);
@@ -6843,6 +6979,7 @@ async fn building_blocks_interactive_fences_ladders_lanterns_and_bed_night_skip(
                 .is_some_and(|s| Material::from_state(*s).is_some_and(Material::is_white_bed))
     })
     .await;
+    op_all(&server.service, &[&a]).await;
     a.send(send_command("time set night")).await;
     a.wait(|o| o.day_time == Some(13000)).await;
     let swings_before = a.observe().swings;
@@ -7832,6 +7969,7 @@ async fn mobs_spawn_ai_combat_and_zero_idle() {
 
     // Keep world at night so zombies/skeletons would not immediately despawn/burn unexpectedly,
     // and test Cow Spawn Egg at [9, 64, 8] -> right next to player.
+    op_all(&server.service, &[&a]).await;
     a.send(send_command("time set night")).await;
     a.wait(|o| o.day_time == Some(13000)).await;
 
@@ -7940,6 +8078,7 @@ async fn skeleton_draws_its_bow_shoots_past_its_own_hitbox_and_burns_in_daylight
     let server = Server::serve_service(service.clone(), 1, false).await;
     let player = Client::stationary(server.address).await;
     player.wait(|o| o.health == Some(20.0)).await;
+    op_all(&server.service, &[&player]).await;
     player.send(send_command("time set night")).await;
     player.wait(|o| o.day_time == Some(13000)).await;
     let egg = Item::named("minecraft:skeleton_spawn_egg", 1).unwrap();
@@ -7983,8 +8122,12 @@ async fn skeleton_draws_its_bow_shoots_past_its_own_hitbox_and_burns_in_daylight
         .await;
     assert_eq!(player.observe().entity_health.get(&id), Some(&20.0));
 
+    // `time set noon` moves forward to the next noon
+    // (`ClockTimeMarker.resolveTimeToMoveTo`), i.e. 30000 from 13000.
     player.send(send_command("time set noon")).await;
-    player.wait(|o| o.day_time == Some(6000)).await;
+    player
+        .wait(|o| o.day_time.is_some_and(|t| t % 24000 == 6000))
+        .await;
     tokio::time::timeout(Duration::from_secs(12), async {
         loop {
             if player
@@ -8030,6 +8173,12 @@ async fn server_ui_slash_commands_and_bridge_1_5() {
     let server = Server::serve_service(service.clone(), 1, false).await;
 
     let a = Client::stationary(server.address).await;
+    // A plain player gets the vanilla level-0 tree; `/op` level 4 resends
+    // EntityEvent 28 and the OWNERS tree (`PlayerList.op`).
+    a.wait(|o| o.permission == Some(0) && o.commands.iter().any(|c| c == "help"))
+        .await;
+    assert!(!a.observe().commands.iter().any(|c| c == "time"));
+    op_all(&server.service, &[&a]).await;
     a.wait(|o| o.commands.iter().any(|c| c == "time") && o.commands.iter().any(|c| c == "bossbar"))
         .await;
 
@@ -8073,7 +8222,7 @@ async fn server_ui_slash_commands_and_bridge_1_5() {
 
     // 3. /give diamond 3 -> inventory stack updated
     tokio::time::sleep(Duration::from_millis(1100)).await;
-    a.send(send_command("give diamond 3")).await;
+    a.send(send_command("give @s diamond 3")).await;
     let diamond_id = Item::named("minecraft:diamond", 1).unwrap().id();
     a.wait(|o| {
         o.stacks
@@ -8089,7 +8238,7 @@ async fn server_ui_slash_commands_and_bridge_1_5() {
 
     // 5. /effect give speed 10 1 -> update_mob_effect
     tokio::time::sleep(Duration::from_millis(1100)).await;
-    a.send(send_command("effect give speed 10 1")).await;
+    a.send(send_command("effect give @s speed 10 1")).await;
     a.wait(|o| o.mob_effects.get(&0).is_some_and(|&(amp, _)| amp == 1))
         .await;
 
@@ -8101,9 +8250,11 @@ async fn server_ui_slash_commands_and_bridge_1_5() {
 
     // 7. /title, /title actionbar, /world info
     tokio::time::sleep(Duration::from_millis(1100)).await;
-    a.send(send_command("title Hello | Sub")).await;
+    a.send(send_command("title @s title \"Hello\"")).await;
     tokio::time::sleep(Duration::from_millis(1100)).await;
-    a.send(send_command("title actionbar Alert!")).await;
+    a.send(send_command("title @s subtitle \"Sub\"")).await;
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    a.send(send_command("title @s actionbar \"Alert!\"")).await;
     tokio::time::sleep(Duration::from_millis(1100)).await;
     a.send(send_command("world info")).await;
     a.wait(|o| {
@@ -8116,10 +8267,17 @@ async fn server_ui_slash_commands_and_bridge_1_5() {
 
     // 8. /scoreboard & /bossbar
     tokio::time::sleep(Duration::from_millis(1100)).await;
-    a.send(send_command("scoreboard set Arena | Kills=100"))
-        .await;
-    tokio::time::sleep(Duration::from_millis(1100)).await;
-    a.send(send_command("bossbar set bar1 0.75 Dragon")).await;
+    for cmd in [
+        "scoreboard objectives add Arena dummy",
+        "scoreboard objectives setdisplay sidebar Arena",
+        "scoreboard players set Kills Arena 100",
+        "bossbar add bar1 \"Dragon\"",
+        "bossbar set bar1 value 75",
+        "bossbar set bar1 players @a",
+    ] {
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+        a.send(send_command(cmd)).await;
+    }
     a.wait(|o| {
         o.scoreboard_title.as_deref() == Some("Arena")
             && o.scoreboard_scores.contains(&("Kills".to_owned(), 100))
@@ -8127,8 +8285,13 @@ async fn server_ui_slash_commands_and_bridge_1_5() {
     })
     .await;
 
-    // 9. Mid-game joiner receives scoreboard and bossbar automatically.
+    // 9. A mid-game joiner receives the sidebar automatically; a vanilla
+    // custom boss bar shows only to its player set, so `players @a` adds it.
     let b = Client::stationary(server.address).await;
+    b.wait(|o| o.scoreboard_title.as_deref() == Some("Arena"))
+        .await;
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    a.send(send_command("bossbar set bar1 players @a")).await;
     b.wait(|o| {
         o.scoreboard_title.as_deref() == Some("Arena")
             && o.scoreboard_scores.contains(&("Kills".to_owned(), 100))
@@ -8299,11 +8462,12 @@ async fn v7_persistence_bed_respawn_and_builtin_world_generators() {
         })
         .await;
 
+        op_all(&server.service, &[&a]).await;
         a.send(send_command("time set midnight")).await;
         a.wait(|o| o.day_time.is_some_and(|t| (t % 24000) >= 18000))
             .await;
 
-        a.send(send_command("effect give speed 60 0")).await;
+        a.send(send_command("effect give @s speed 60 0")).await;
         a.wait(|o| o.mob_effects.contains_key(&0)).await;
 
         // Drop 7 blocks (71 -> 64) for 4.0 fall damage (health = 16.0 < 20.0).
@@ -8337,6 +8501,7 @@ async fn v7_persistence_bed_respawn_and_builtin_world_generators() {
         .await;
 
         // Kill and respawn -> should land at the saved white bed [-1.5, 64.5625, 3.5].
+        op_all(&server.service, &[&a]).await;
         a.send(send_command("kill")).await;
         a.wait(|o| o.deaths >= 1).await;
         a.send(vec![0x0c, 0]).await;

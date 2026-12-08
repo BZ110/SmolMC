@@ -611,7 +611,7 @@ pub fn block_break_effect(pos: [i32; 3], state: i32) -> Vec<u8> {
     out.boolean(false);
     out.finish()
 }
-fn entity_event(id: i32, event: u8) -> Vec<u8> {
+pub fn entity_event(id: i32, event: u8) -> Vec<u8> {
     let mut out = Encoder::new(0x22);
     out.raw(&id.to_be_bytes());
     out.byte(event);

@@ -155,14 +155,6 @@ pub enum WorldOp {
         overlay: i32,
         remove: bool,
     },
-    BroadcastTitle {
-        title: String,
-        subtitle: String,
-        fade_in: i32,
-        stay: i32,
-        fade_out: i32,
-    },
-    BroadcastActionBar(String),
     SetTimeFull {
         clock_id: i32,
         ticks: Option<i64>,
@@ -177,6 +169,16 @@ pub enum WorldOp {
     WorldInfo {
         reply: oneshot::Sender<(usize, usize, i64)>,
     },
+    /// Current clock of the world (`/time`), read on the world's task.
+    QueryClock { reply: oneshot::Sender<ClockState> },
+}
+
+/// A world's clock as `/time` sees it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ClockState {
+    pub day_time: i64,
+    pub paused: bool,
+    pub game_time: i64,
 }
 
 pub enum PlayerOp {
@@ -203,9 +205,11 @@ pub enum PlayerOp {
         potion_kind: u8,
     },
     ClearInventory,
-    SummonHere {
-        kind: mobs::MobKind,
-        pos: Option<[f64; 3]>,
+    /// `/clear` with an item filter: removes up to `max` matching items
+    /// (all when `max` is negative) from the inventory and cursor.
+    ClearMatching {
+        id: i32,
+        max: i32,
     },
 }
 pub struct Hub {
@@ -302,23 +306,6 @@ impl Lease {
                 entity: self.entity,
                 instance: self.instance,
                 token: self.token,
-            })
-            .map_err(|_| io::Error::new(io::ErrorKind::WouldBlock, "gameplay ingress full/closed"))
-    }
-    pub fn control_world_self(&self, op: WorldOp) -> io::Result<()> {
-        self.sender
-            .try_send(Command::ControlWorld {
-                instance: self.instance,
-                op,
-            })
-            .map_err(|_| io::Error::new(io::ErrorKind::WouldBlock, "gameplay ingress full/closed"))
-    }
-    pub fn control_player_self(&self, op: PlayerOp) -> io::Result<()> {
-        self.sender
-            .try_send(Command::ControlPlayer {
-                entity: self.entity,
-                instance: self.instance,
-                op,
             })
             .map_err(|_| io::Error::new(io::ErrorKind::WouldBlock, "gameplay ingress full/closed"))
     }

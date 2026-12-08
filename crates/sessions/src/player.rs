@@ -155,6 +155,11 @@ pub struct Player {
     nonce: i64,
     chat_credit: f64,
     chat_at: Instant,
+    /// `ServerGamePacketListenerImpl.commandSpamThrottler`
+    /// (`TickThrottler(20, 20 * command-spam-threshold-seconds)`, default
+    /// 10 s): +20 per command, -1 per tick.
+    command_spam: f64,
+    command_at: Instant,
 }
 impl Player {
     pub fn new(now: Instant) -> Self {
@@ -183,6 +188,8 @@ impl Player {
             nonce: 0,
             chat_credit: 3.0,
             chat_at: now,
+            command_spam: 0.0,
+            command_at: now,
         }
     }
     pub fn switch_world(&mut self, now: Instant, id: i32) {
@@ -229,6 +236,15 @@ impl Player {
         }
         self.chat_credit -= 1.0;
         Ok(())
+    }
+    /// `detectCommandRateSpam` after a command: false when the throttler
+    /// is at or above its threshold (the caller disconnects non-operators
+    /// with `disconnect.spam`).
+    pub fn admit_command(&mut self, now: Instant) -> bool {
+        let ticks = now.saturating_duration_since(self.command_at).as_millis() / 50;
+        self.command_at += Duration::from_millis((ticks * 50) as u64);
+        self.command_spam = (self.command_spam - ticks as f64).max(0.0) + 20.0;
+        self.command_spam < 200.0
     }
     pub fn check_deadlines(&self, now: Instant) -> io::Result<()> {
         if self

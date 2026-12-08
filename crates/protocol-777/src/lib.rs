@@ -13,6 +13,7 @@ pub mod play;
 pub mod presence;
 pub mod pvp;
 pub mod recipes;
+pub mod text;
 pub mod ui;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

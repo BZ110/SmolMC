@@ -106,6 +106,9 @@ async fn run() -> io::Result<()> {
     let mut bridge_dir = None;
     let mut bridge_access = smolmc_bridge::Access::Observe;
     let mut world_profile = smolmc_sessions::WorldProfile::default();
+    let mut ops_file = None;
+    let mut op_level = None;
+    let mut console = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -320,6 +323,25 @@ async fn run() -> io::Result<()> {
                 };
             }
             "--trace-connections" => config.trace_connections = true,
+            "--ops-file" => {
+                ops_file = Some(std::path::PathBuf::from(args.next().ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::InvalidInput, "--ops-file needs a path")
+                })?));
+            }
+            "--op-permission-level" => {
+                op_level = Some(
+                    args.next()
+                        .and_then(|v| v.parse::<u8>().ok())
+                        .filter(|v| (1..=4).contains(v))
+                        .ok_or_else(|| {
+                            io::Error::new(
+                                io::ErrorKind::InvalidInput,
+                                "--op-permission-level needs 1..4",
+                            )
+                        })?,
+                );
+            }
+            "--console" => console = true,
             "--max-connections" | "--connection-rate" | "--per-ip-rate" => {
                 let value: usize = args
                     .next()
@@ -355,7 +377,7 @@ async fn run() -> io::Result<()> {
             }
             "--help" | "-h" => {
                 println!(
-                    "smolmc [--inventory-policy arena-kit|items-keep|items-clear] [--max-items-per-world N] [--max-items-shared N] [--pvp on|off] [--arena-spawn X,Y,Z] [--import-world PATH --import-bounds MIN_X,MIN_Y,MIN_Z,MAX_X,MAX_Y,MAX_Z] [--import-remove-unsupported] [--generate flat|void|islands] [--world-save DIRECTORY] [--autosave-secs N] [--storage-chest X,Y,Z] [--furnace X,Y,Z] [--crafting] [--bridge-dir NEW_PATH] [--bridge-access observe|control] [--bind IP:PORT] [--instances N] [--world-profile build|editable|read-only] [--trace-connections] [--max-connections N] [--connection-rate N] [--per-ip-rate N]\nMinecraft 26.3 protocol 777, online login, isolated arenas, optional PvP, bounded imported or generated terrain and build interactions. Optional Java control bridge.\nJoins route round-robin across N isolated arenas (default 1). Imports are strict unless unsupported-state removal is explicitly enabled. Item drops/durability/armor require explicit items-keep or items-clear inventory policy.\n--generate builds a bounded built-in world (flat, void, or islands) without an external world folder. --world-save requires one editable imported or generated instance; restore at startup and send SIGUSR1 or pass --autosave-secs N for checkpoints (SMOLWS01–SMOLWS07). With --storage-chest, --furnace or --crafting + items policy, checkpoints include independent directional chests, furnaces (with burning block light), player inventories, survival health/food/effects/bed respawn and world daylight clock. --crafting enables survival crafting, smelting, farming, fluids, mobs, status effects and slash commands in build-profile worlds.\nDefaults: loopback 127.0.0.1:25565, 512 connections, 256 accepts/s, 32 accepts/IP/s. Ctrl-C or SIGTERM stops all connections."
+                    "smolmc [--inventory-policy arena-kit|items-keep|items-clear] [--max-items-per-world N] [--max-items-shared N] [--pvp on|off] [--arena-spawn X,Y,Z] [--import-world PATH --import-bounds MIN_X,MIN_Y,MIN_Z,MAX_X,MAX_Y,MAX_Z] [--import-remove-unsupported] [--generate flat|void|islands] [--world-save DIRECTORY] [--autosave-secs N] [--storage-chest X,Y,Z] [--furnace X,Y,Z] [--crafting] [--bridge-dir NEW_PATH] [--bridge-access observe|control] [--bind IP:PORT] [--instances N] [--world-profile build|editable|read-only] [--trace-connections] [--max-connections N] [--connection-rate N] [--per-ip-rate N] [--ops-file PATH] [--op-permission-level 1-4] [--console]\nMinecraft 26.3 protocol 777, online login, isolated arenas, optional PvP, bounded imported or generated terrain and build interactions. Optional Java control bridge.\nJoins route round-robin across N isolated arenas (default 1). Imports are strict unless unsupported-state removal is explicitly enabled. Item drops/durability/armor require explicit items-keep or items-clear inventory policy.\n--generate builds a bounded built-in world (flat, void, or islands) without an external world folder. --world-save requires one editable imported or generated instance; restore at startup and send SIGUSR1 or pass --autosave-secs N for checkpoints (SMOLWS01–SMOLWS07). With --storage-chest, --furnace or --crafting + items policy, checkpoints include independent directional chests, furnaces (with burning block light), player inventories, survival health/food/effects/bed respawn and world daylight clock. --crafting enables survival crafting, smelting, farming, fluids, mobs, status effects and slash commands in build-profile worlds.\nVanilla 26.3 commands are permission-gated: --ops-file loads and maintains a vanilla ops.json (otherwise operators live in memory), --op-permission-level sets the level /op grants (default 4), --console runs stdin lines as server-console commands (e.g. `op NAME`).\nDefaults: loopback 127.0.0.1:25565, 512 connections, 256 accepts/s, 32 accepts/IP/s. Ctrl-C or SIGTERM stops all connections."
                 );
                 return Ok(());
             }
@@ -481,7 +503,31 @@ async fn run() -> io::Result<()> {
         ));
     }
     service.configure_pvp(pvp)?;
+    if let Some(level) = op_level {
+        service.set_operator_level(level);
+    }
+    if let Some(path) = ops_file {
+        service.load_operators(path)?;
+    }
     let service = Arc::new(service);
+    if console {
+        // One opt-in, server-wide reader thread (stdin is blocking); each
+        // line runs on the command core like `DedicatedServer.handleConsoleInputs`.
+        let console = Arc::clone(&service);
+        let runtime = tokio::runtime::Handle::current();
+        std::thread::Builder::new()
+            .name("smolmc-console".into())
+            .spawn(move || {
+                let _guard = runtime.enter();
+                for line in std::io::BufRead::lines(std::io::stdin().lock()) {
+                    let Ok(line) = line else { break };
+                    let line = line.trim();
+                    if !line.is_empty() && console.run_console(line).is_err() {
+                        eprintln!("console: command rejected");
+                    }
+                }
+            })?;
+    }
     service.start_active_furnace_lighting();
     let listener = TcpListener::bind(bind).await?;
     let bridge = bridge_dir

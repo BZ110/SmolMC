@@ -1259,6 +1259,9 @@ pub enum Delivery {
     SprintStopped,
     Respawn,
     Teleport([f64; 3]),
+    /// `/teleport` to a location: rotation unchanged (relative Y_ROT and
+    /// X_ROT flags, `TeleportCommand.performTeleport` without rotation).
+    CommandTeleport([f64; 3]),
     GameMode(u8),
 }
 impl Delivery {

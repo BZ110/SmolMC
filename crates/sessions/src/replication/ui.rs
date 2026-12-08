@@ -227,14 +227,6 @@ impl InstanceDir {
                 overlay,
                 remove,
             } => self.ui_set_bossbar(key, title, progress, color, overlay, remove),
-            WorldOp::BroadcastTitle {
-                title,
-                subtitle,
-                fade_in,
-                stay,
-                fade_out,
-            } => self.ui_send_title(None, &title, &subtitle, fade_in, stay, fade_out),
-            WorldOp::BroadcastActionBar(text) => self.ui_send_actionbar(None, &text),
             WorldOp::SetTimeFull {
                 clock_id,
                 ticks,
@@ -264,6 +256,14 @@ impl InstanceDir {
                 if let Some(tx) = reply {
                     let _ = tx.send(spawned);
                 }
+            }
+            WorldOp::QueryClock { reply } => {
+                let now = Instant::now();
+                let _ = reply.send(super::ClockState {
+                    day_time: self.current_day_time(now),
+                    paused: self.time_paused,
+                    game_time: self.current_game_time(now),
+                });
             }
             WorldOp::WorldInfo { reply } => {
                 let now = Instant::now();
@@ -299,12 +299,12 @@ impl InstanceDir {
                 self.critical(entity, gameplay::Delivery::GameMode(mode));
             }
             PlayerOp::TeleportPos(pos) => {
-                self.critical(entity, gameplay::Delivery::Teleport(pos));
+                self.critical(entity, gameplay::Delivery::CommandTeleport(pos));
             }
             PlayerOp::TeleportToPlayer(target) => {
                 if let Some(m) = self.members.get(&target) {
                     let pos = m.pending.lock().unwrap().latest.state.position;
-                    self.critical(entity, gameplay::Delivery::Teleport(pos));
+                    self.critical(entity, gameplay::Delivery::CommandTeleport(pos));
                 }
             }
             PlayerOp::Kill => {
@@ -335,6 +335,27 @@ impl InstanceDir {
                     self.inventory_sync(entity);
                 }
             }
+            PlayerOp::ClearMatching { id, max } => {
+                if let Some(g) = self.members.get(&entity).and_then(|m| m.game.clone()) {
+                    {
+                        let mut game = g.lock().unwrap();
+                        let mut left = if max < 0 { i32::MAX } else { max };
+                        let inv = &mut game.inventory;
+                        for slot in inv.slots.iter_mut().chain(std::iter::once(&mut inv.cursor)) {
+                            if left == 0 {
+                                break;
+                            }
+                            if *slot != pvp::Item::Empty && slot.id() == id {
+                                let take = i32::from(slot.count()).min(left);
+                                left -= take;
+                                *slot = slot.with_count(slot.count() - take as u8);
+                            }
+                        }
+                        inv.changed();
+                    }
+                    self.inventory_sync(entity);
+                }
+            }
             PlayerOp::ClearInventory => {
                 if let Some(g) = self.members.get(&entity).and_then(|m| m.game.clone()) {
                     {
@@ -347,19 +368,6 @@ impl InstanceDir {
                     }
                     self.inventory_sync(entity);
                 }
-            }
-            PlayerOp::SummonHere { kind, pos } => {
-                let spawn_pos = pos.unwrap_or_else(|| {
-                    let p = self.members[&entity]
-                        .pending
-                        .lock()
-                        .unwrap()
-                        .latest
-                        .state
-                        .position;
-                    [p[0] + 1.5, p[1], p[2]]
-                });
-                self.sim_spawn_mob(kind, spawn_pos, Instant::now());
             }
         }
     }

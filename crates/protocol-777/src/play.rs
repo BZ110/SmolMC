@@ -267,6 +267,14 @@ pub fn position(id: i32, pos: [f64; 3], rotation: [f32; 2]) -> Vec<u8> {
     out.raw(&0i32.to_be_bytes());
     out.finish() // no relative flags
 }
+/// `ClientboundPlayerPositionPacket` with relative Y_ROT|X_ROT (bits 3, 4)
+/// and zero rotation deltas: the client keeps its rotation.
+pub fn position_keep_rotation(id: i32, pos: [f64; 3]) -> Vec<u8> {
+    let mut out = position(id, pos, [0.0, 0.0]);
+    let n = out.len();
+    out[n - 4..].copy_from_slice(&24i32.to_be_bytes());
+    out
+}
 pub fn default_spawn(pos: [i32; 3]) -> Vec<u8> {
     let mut out = Encoder::new(0x63);
     out.string("smolmc:bootstrap");
@@ -297,6 +305,7 @@ pub enum Disconnect {
     KeepAlive,
     Movement,
     Chat,
+    Spam,
 }
 
 pub fn disconnect(reason: Disconnect) -> Vec<u8> {
@@ -304,6 +313,7 @@ pub fn disconnect(reason: Disconnect) -> Vec<u8> {
         Disconnect::KeepAlive => "disconnect.timeout",
         Disconnect::Movement => "multiplayer.disconnect.invalid_player_movement",
         Disconnect::Chat => "multiplayer.disconnect.illegal_characters",
+        Disconnect::Spam => "disconnect.spam",
     };
     let mut out = Encoder::with_capacity(0x20, key.len() + 16);
     // Anonymous TAG_Compound with one TAG_String named "translate".
