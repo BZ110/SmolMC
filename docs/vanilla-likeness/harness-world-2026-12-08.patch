@@ -1,0 +1,1520 @@
+diff -ruN a/crates/sessions/src/vanilla_likeness/harness/backend.rs b/crates/sessions/src/vanilla_likeness/harness/backend.rs
+--- a/crates/sessions/src/vanilla_likeness/harness/backend.rs	2026-12-08 06:26:26
++++ b/crates/sessions/src/vanilla_likeness/harness/backend.rs	2026-12-08 06:26:26
+@@ -11,8 +11,8 @@
+ //! SmolMC parity gap or discrepancy.
+ 
+ use super::packets::{Cb, out};
+-use super::stock::Stock;
+-use super::{Client, Server, Spec};
++use super::stock::{Stock, StockOptions};
++use super::{AutoReply, Client, Server, Spec};
+ use crate::vanilla_likeness::vanilla;
+ 
+ pub enum Backend {
+@@ -36,6 +36,12 @@
+         Self::Stock(Stock::start(profile).await)
+     }
+ 
++    /// [`Self::stock`] with [`StockOptions`] (operator levels, server
++    /// properties, management server; see `stock.rs`).
++    pub async fn stock_with(profile: &str, options: StockOptions) -> Self {
++        Self::Stock(Stock::start_with(profile, options).await)
++    }
++
+     pub fn is_stock(&self) -> bool {
+         matches!(self, Self::Stock(_))
+     }
+@@ -45,6 +51,15 @@
+         match self {
+             Self::SmolMc(s) => s.join(name).await,
+             Self::Stock(s) => s.join(name).await,
++        }
++    }
++
++    /// Joins with explicit automatic replies (e.g. `player_loaded: false`):
++    /// [`Server::join_with`] / [`Stock::join_with`].
++    pub async fn join_with(&self, name: &str, auto: AutoReply) -> Client {
++        match self {
++            Self::SmolMc(s) => s.join_with(name, auto).await,
++            Self::Stock(s) => s.join_with(name, auto).await,
+         }
+     }
+ 
+diff -ruN a/crates/sessions/src/vanilla_likeness/harness/stock.rs b/crates/sessions/src/vanilla_likeness/harness/stock.rs
+--- a/crates/sessions/src/vanilla_likeness/harness/stock.rs	2026-12-08 06:26:26
++++ b/crates/sessions/src/vanilla_likeness/harness/stock.rs	2026-12-08 06:26:26
+@@ -36,6 +36,29 @@
+ //!   must log the join with the client's own local socket address
+ //!   (`PlayerList.placeNewPlayer`: "{name}[{address}] logged in with entity
+ //!   id ..."; `Connection.getLoggableAddress`, `log-ips` defaults to true).
++//!
++//! Optional per-start configuration ([`StockOptions`], [`Stock::start_with`];
++//! [`Stock::start`] is `start_with(profile, StockOptions::default())` and
++//! runs exactly as before):
++//! - Operator levels: `ops.json` entries with a `level` written before start
++//!   ([`StockOptions::op`]) and/or `op-permission-level`
++//!   ([`StockOptions::op_permission_level`]), which console `op`
++//!   ([`Stock::op`]) then grants.
++//! - Any other `server.properties` key ([`StockOptions::property`], e.g.
++//!   [`StockOptions::view_distance`]).
++//! - The JSON-RPC management server ([`StockOptions::management_server`],
++//!   [`Stock::rpc`]), the only vanilla path to `PlayerList.setViewDistance` /
++//!   `setSimulationDistance` on a running server
++//!   ([`Stock::set_view_distance`], [`Stock::set_simulation_distance`]).
++//!
++//! Same-world restart ([`Stock::restart`], [`Stock::restart_with`]): `stop`
++//! (which saves the world), then a new server process on the SAME work
++//! directory. This is the one explicit exception to "fresh world per
++//! server": the directory belongs to this `Stock`, whose original
++//! [`PortLease`] stays held until the `Stock` is dropped, so no other
++//! harness process can lease that port or start on that directory in the
++//! meantime. If the port cannot be bound again, a second lease is taken with
++//! [`PortLease::try_reserve_reusing`] for the same directory.
+ 
+ use super::*;
+ use std::io::{BufRead, BufReader, Write as _};
+@@ -149,6 +172,56 @@
+     /// be bound on 127.0.0.1 (checked under the lock, since a probe port
+     /// may be taken by anyone once the probe listener is closed).
+     pub fn try_reserve(root: &std::path::Path, profile: &str, port: u16) -> Option<Self> {
++        let file = Self::lock(root, port)?;
++        if root.join(format!("{profile}-{port}")).exists() {
++            return None;
++        }
++        std::net::TcpListener::bind(("127.0.0.1", port)).ok()?;
++        Some(Self { port, _lock: file })
++    }
++
++    /// Reserves `port` (free, not leased by another holder) for an explicit
++    /// restart on `work`, an existing work directory owned by the caller's
++    /// own [`Stock`]. Unlike [`PortLease::try_reserve`] this does not require
++    /// a fresh `<profile>-<port>` directory; that is the only difference.
++    /// Panics if `work` does not exist (nothing to reuse).
++    pub fn try_reserve_reusing(
++        root: &std::path::Path,
++        port: u16,
++        work: &std::path::Path,
++    ) -> Option<Self> {
++        assert!(
++            work.is_dir(),
++            "ENV: restart work directory {} does not exist",
++            work.display()
++        );
++        let file = Self::lock(root, port)?;
++        std::net::TcpListener::bind(("127.0.0.1", port)).ok()?;
++        Some(Self { port, _lock: file })
++    }
++
++    /// [`PortLease::try_reserve_reusing`] on any free port.
++    pub fn acquire_reusing(work: &std::path::Path) -> Self {
++        let root = work_root();
++        for _ in 0..512 {
++            let port = std::net::TcpListener::bind("127.0.0.1:0")
++                .unwrap()
++                .local_addr()
++                .unwrap()
++                .port();
++            if let Some(lease) = Self::try_reserve_reusing(&root, port, work) {
++                return lease;
++            }
++        }
++        panic!(
++            "ENV: no free stock-server port to restart {} on",
++            work.display()
++        );
++    }
++
++    /// The exclusive lock on `<root>/.port-locks/<port>.lock`, if no other
++    /// holder has it.
++    fn lock(root: &std::path::Path, port: u16) -> Option<std::fs::File> {
+         let locks = root.join(".port-locks");
+         std::fs::create_dir_all(&locks)
+             .unwrap_or_else(|e| panic!("ENV: create {}: {e}", locks.display()));
+@@ -160,26 +233,122 @@
+             .open(&path)
+             .unwrap_or_else(|e| panic!("ENV: open {}: {e}", path.display()));
+         match file.try_lock() {
+-            Ok(()) => {}
+-            Err(std::fs::TryLockError::WouldBlock) => return None,
++            Ok(()) => Some(file),
++            Err(std::fs::TryLockError::WouldBlock) => None,
+             Err(std::fs::TryLockError::Error(e)) => panic!("ENV: lock {}: {e}", path.display()),
+         }
+-        if root.join(format!("{profile}-{port}")).exists() {
+-            return None;
++    }
++}
++
++/// Optional configuration of one stock server start. `Default` is the plain
++/// profile, exactly what [`Stock::start`] runs. Builder style:
++/// `StockOptions::default().op("Mod", 1).view_distance(6)`.
++#[derive(Clone, Debug, Default)]
++pub struct StockOptions {
++    /// Extra `server.properties` entries, applied after the profile's own
++    /// overrides (a key given twice: the last one wins). Keys are vanilla's
++    /// (`server/dedicated/DedicatedServerProperties.java`).
++    pub properties: Vec<(String, String)>,
++    /// `ops.json` entries `(name, level)` written before start.
++    /// `ServerOpListEntry(JsonObject)` reads `level` with
++    /// `PermissionLevel.byId` (0 ALL .. 4 OWNERS); on join
++    /// `PlayerList.sendPlayerPermissionLevel` sends EntityEvent `24 + level`.
++    pub ops: Vec<(String, u8)>,
++    /// Enables the JSON-RPC management server (needed by [`Stock::rpc`]).
++    pub management: bool,
++}
++
++impl StockOptions {
++    /// Adds a `server.properties` entry.
++    pub fn property(mut self, key: &str, value: &str) -> Self {
++        assert!(
++            !key.is_empty() && !key.contains(['=', '\n', '\r']) && !value.contains(['\n', '\r']),
++            "server.properties entry must be a one-line key=value: {key:?}={value:?}"
++        );
++        self.properties.push((key.into(), value.into()));
++        self
++    }
++
++    /// Writes `{"uuid": <offline uuid>, "name": name, "level": level,
++    /// "bypassesPlayerLimit": false}` to `ops.json` before start, so `name`
++    /// joins as an operator at `level` (0..=4). The uuid is the offline-mode
++    /// one (`UUIDUtil.createOfflinePlayerUUID`), which the stock server gives
++    /// the harness client (`online-mode=false`).
++    pub fn op(mut self, name: &str, level: u8) -> Self {
++        assert!(level <= 4, "permission level {level} is not 0..=4");
++        assert!(
++            !name.is_empty() && !name.contains([':', ' ', '\n', '\r']),
++            "operator name {name:?}"
++        );
++        self.ops.push((name.into(), level));
++        self
++    }
++
++    /// `op-permission-level` (default 4, `DedicatedServerProperties.java:146`):
++    /// the level a console `op <name>` ([`Stock::op`]) grants
++    /// (`PlayerList.op` with `MinecraftServer.operatorUserPermissions()`).
++    pub fn op_permission_level(self, level: u8) -> Self {
++        assert!(
++            (1..=4).contains(&level),
++            "op-permission-level {level} is not 1..=4"
++        );
++        self.property("op-permission-level", &level.to_string())
++    }
++
++    /// `view-distance` (default 10), advertised in the Play Login packet.
++    pub fn view_distance(self, chunks: u8) -> Self {
++        self.property("view-distance", &chunks.to_string())
++    }
++
++    /// `simulation-distance` (default 10), advertised in the Play Login packet.
++    pub fn simulation_distance(self, chunks: u8) -> Self {
++        self.property("simulation-distance", &chunks.to_string())
++    }
++
++    /// Enables the JSON-RPC management server (plain WebSocket on an
++    /// ephemeral 127.0.0.1 port, fresh secret; see `reference_server.py`).
++    pub fn management_server(mut self) -> Self {
++        self.management = true;
++        self
++    }
++
++    /// `reference_server.py` arguments. `--op` entries only when `with_ops`
++    /// (a plain restart keeps the world's own `ops.json`).
++    pub fn script_args(&self, with_ops: bool) -> Vec<String> {
++        let mut args = Vec::new();
++        for (k, v) in &self.properties {
++            args.push("--prop".into());
++            args.push(format!("{k}={v}"));
+         }
+-        std::net::TcpListener::bind(("127.0.0.1", port)).ok()?;
+-        Some(Self { port, _lock: file })
++        if with_ops {
++            for (name, level) in &self.ops {
++                args.push("--op".into());
++                args.push(format!("{name}:{level}"));
++            }
++        }
++        if self.management {
++            args.push("--management".into());
++        }
++        args
+     }
+ }
+ 
+ pub struct Stock {
+     child: Child,
+     stdin: Mutex<Option<ChildStdin>>,
++    /// Console log of every process this `Stock` ran (a restart appends), so
++    /// [`Stock::mark`] values stay valid across [`Stock::restart`].
+     lines: Arc<Mutex<Vec<String>>>,
+     pub address: std::net::SocketAddr,
+     shared: Arc<Shared>,
+-    /// Dropped after [`Drop::drop`] has stopped the server.
+-    _lease: PortLease,
++    profile: String,
++    options: StockOptions,
++    /// `target/vl-reference/<profile>-<first port>`, reused by restarts.
++    work: PathBuf,
++    rpc_seq: AtomicU64,
++    /// The first lease owns `work`; a restart that had to change port adds
++    /// its own. All are dropped after [`Drop::drop`] has stopped the server.
++    _leases: Vec<PortLease>,
+ }
+ 
+ impl Stock {
+@@ -188,15 +357,40 @@
+     /// fresh world. Panics with the reason from [`unavailable`] if the
+     /// reference files are missing.
+     pub async fn start(profile: &str) -> Self {
++        Self::start_with(profile, StockOptions::default()).await
++    }
++
++    /// [`Stock::start`] with extra [`StockOptions`] (operator levels, server
++    /// properties, management server).
++    pub async fn start_with(profile: &str, options: StockOptions) -> Self {
+         if let Some(why) = unavailable() {
+             panic!("ENV: stock reference server unavailable: {why}");
+         }
++        let lines = Arc::new(Mutex::new(Vec::new()));
+         let mut failures = Vec::new();
+         for _ in 0..START_ATTEMPTS {
+             let lease = PortLease::acquire(profile);
+             let port = lease.port;
+-            match Self::launch(profile, lease).await {
+-                Ok(stock) => return stock,
++            match launch(profile, port, None, &options.script_args(true), &lines).await {
++                Ok((child, stdin)) => {
++                    return Self {
++                        child,
++                        stdin: Mutex::new(Some(stdin)),
++                        lines,
++                        address: ([127, 0, 0, 1], port).into(),
++                        shared: Arc::new(Shared {
++                            activity: AtomicU64::new(0),
++                            t0: Mutex::new(Some(Instant::now())),
++                            player_entities: Mutex::new(Vec::new()),
++                            fixed_tick: AtomicU64::new(0),
++                        }),
++                        profile: profile.into(),
++                        options,
++                        work: work_root().join(format!("{profile}-{port}")),
++                        rpc_seq: AtomicU64::new(0),
++                        _leases: vec![lease],
++                    };
++                }
+                 Err(why) => failures.push(format!("port {port}: {why}")),
+             }
+         }
+@@ -206,87 +400,148 @@
+         );
+     }
+ 
+-    /// One start on `lease.port`. `Err` (the server is already stopped)
+-    /// when it exits or reports a bind failure before it is ready.
+-    async fn launch(profile: &str, lease: PortLease) -> Result<Self, String> {
+-        let port = lease.port;
+-        let mut child = Command::new("python3")
+-            .arg(
+-                PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+-                    .join("../../scripts/vanilla_likeness/reference_server.py"),
+-            )
+-            .args(["serve", "--port", &port.to_string(), "--profile", profile])
+-            .current_dir(repo_root())
+-            .stdin(Stdio::piped())
+-            .stdout(Stdio::piped())
+-            .stderr(Stdio::inherit())
+-            .spawn()
+-            .expect("spawn reference_server.py");
+-        let stdin = child.stdin.take().unwrap();
+-        let stdout = child.stdout.take().unwrap();
+-        let lines = Arc::new(Mutex::new(Vec::new()));
+-        let sink = Arc::clone(&lines);
+-        std::thread::spawn(move || {
+-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+-                sink.lock().unwrap().push(line);
++    /// The server's work directory (`server.properties`, `ops.json`, the
++    /// world in `world/`). The same before and after [`Stock::restart`].
++    pub fn work_dir(&self) -> &std::path::Path {
++        &self.work
++    }
++
++    /// Stops the server (`stop`: `MinecraftServer.stopServer` saves players,
++    /// levels and level data) and starts it again on the same work
++    /// directory, with the same profile and options. The new process skips
++    /// `reference_server.py`'s first-start set-up (`setworldspawn`,
++    /// `gamerule respawn_radius`), which the world already holds, and keeps
++    /// the world's own `ops.json` (so runtime `op`/`deop` persist).
++    ///
++    /// Every client connected before is disconnected (drop them; their
++    /// `assert_healthy` would report the closed connection). The tick state
++    /// is not carried over: call [`Stock::freeze`] again. Console marks stay
++    /// valid (the log is appended to). [`Stock::address`] may change if the
++    /// old port cannot be bound again.
++    pub async fn restart(&mut self) {
++        let options = self.options.clone();
++        self.relaunch(options, false).await;
++    }
++
++    /// [`Stock::restart`] with new options, e.g. changed `server.properties`
++    /// (`view-distance` etc.). Ops in `options.ops` are written to
++    /// `ops.json` (replacing it) only if non-empty.
++    pub async fn restart_with(&mut self, options: StockOptions) {
++        let write_ops = !options.ops.is_empty();
++        self.relaunch(options, write_ops).await;
++    }
++
++    async fn relaunch(&mut self, options: StockOptions, write_ops: bool) {
++        let mark = self.mark();
++        let stdin = self.stdin.lock().unwrap().take();
++        if !stop_child(&mut self.child, stdin, Duration::from_secs(90)) {
++            let lines = self.lines.lock().unwrap();
++            panic!(
++                "ENV: stock server did not stop (and save) within 90 s before a restart; last lines:\n{}",
++                lines[mark.min(lines.len())..].join("\n")
++            );
++        }
++        let args = options.script_args(write_ops);
++        let mut failures = Vec::new();
++        let mut port = self.address.port();
++        for attempt in 0..START_ATTEMPTS {
++            if attempt > 0 {
++                let lease = PortLease::acquire_reusing(&self.work);
++                port = lease.port;
++                self._leases.push(lease);
+             }
+-        });
+-        let shared = Arc::new(Shared {
+-            activity: AtomicU64::new(0),
+-            t0: Mutex::new(Some(Instant::now())),
+-            player_entities: Mutex::new(Vec::new()),
+-            fixed_tick: AtomicU64::new(0),
+-        });
+-        let mut stock = Self {
+-            child,
+-            stdin: Mutex::new(Some(stdin)),
+-            lines,
+-            address: ([127, 0, 0, 1], port).into(),
+-            shared,
+-            _lease: lease,
+-        };
+-        let end = std::time::Instant::now() + START_LIMIT;
+-        loop {
+-            let (ready, bind_failed) = {
+-                let lines = stock.lines.lock().unwrap();
+-                (
+-                    lines.iter().any(|l| l.contains("reference server ready")),
+-                    lines
+-                        .iter()
+-                        .any(|l| l.contains("**** FAILED TO BIND TO PORT!")),
+-                )
+-            };
+-            if ready {
+-                return Ok(stock);
+-            }
+-            if bind_failed {
+-                return Err("**** FAILED TO BIND TO PORT!".into());
+-            }
+-            if let Ok(Some(status)) = stock.child.try_wait() {
+-                // Let the reader thread drain the last lines.
+-                tokio::time::sleep(Duration::from_millis(200)).await;
+-                let lines = stock.lines.lock().unwrap();
+-                if lines.iter().any(|l| l.contains("reference server ready")) {
+-                    drop(lines);
+-                    return Ok(stock);
++            match launch(&self.profile, port, Some(&self.work), &args, &self.lines).await {
++                Ok((child, stdin)) => {
++                    self.child = child;
++                    *self.stdin.lock().unwrap() = Some(stdin);
++                    self.address = ([127, 0, 0, 1], port).into();
++                    self.options = options;
++                    return;
+                 }
+-                let tail = lines[lines.len().saturating_sub(15)..].join("\n");
+-                return Err(format!(
+-                    "launcher exited ({status}) before ready; last lines:\n{tail}"
+-                ));
++                Err(why) => failures.push(format!("port {port}: {why}")),
+             }
+-            if std::time::Instant::now() > end {
+-                let lines = stock.lines.lock().unwrap();
+-                let tail = &lines[lines.len().saturating_sub(15)..];
+-                panic!(
+-                    "ENV: reference server: no console line for server start within {START_LIMIT:?}; last lines:\n{}",
+-                    tail.join("\n")
+-                );
+-            }
+-            tokio::time::sleep(Duration::from_millis(20)).await;
+         }
++        panic!(
++            "ENV: reference server did not restart on {} in {START_ATTEMPTS} attempts:\n{}",
++            self.work.display(),
++            failures.join("\n")
++        );
+     }
+ 
++    /// Sends one JSON-RPC 2.0 request to the management server (needs
++    /// [`StockOptions::management_server`]) and returns its `result`, or the
++    /// `error` object. `method` without namespace is `minecraft:`
++    /// (`Connection.dispatchIncomingRequest`: `Identifier.tryParse`); `params`
++    /// is a one-element array or a by-name object
++    /// (`IncomingRpcMethod.Method.apply`). Methods are listed in
++    /// `server/jsonrpc/IncomingRpcMethods.java`; most run on the server
++    /// thread (`runOnMainThread`), which keeps processing tasks while
++    /// `tick freeze` is on.
++    pub async fn rpc(
++        &self,
++        method: &str,
++        params: serde_json::Value,
++    ) -> Result<serde_json::Value, serde_json::Value> {
++        assert!(
++            self.options.management,
++            "Stock::rpc needs StockOptions::management_server()"
++        );
++        assert!(!method.contains([' ', '\n']), "rpc method {method:?}");
++        let tag = self.rpc_seq.fetch_add(1, Relaxed) + 1;
++        let prefix = format!("[rpc] {tag} ");
++        let m = self.mark();
++        self.command(&format!("!rpc {tag} {method} {params}"));
++        let line = self
++            .wait_line(m, |l| l.starts_with(&prefix), CONSOLE_LIMIT, method)
++            .await;
++        let response: serde_json::Value = serde_json::from_str(&line[prefix.len()..])
++            .unwrap_or_else(|e| panic!("ENV: unparsable rpc reply `{line}`: {e}"));
++        match response.get("result") {
++            Some(result) => Ok(result.clone()),
++            None => Err(response.get("error").cloned().unwrap_or(response)),
++        }
++    }
++
++    /// `serversettings/view_distance/set` (`DedicatedServer.setViewDistance`
++    /// → `PlayerList.setViewDistance`: `ClientboundSetChunkCacheRadiusPacket`
++    /// to every player, then `ChunkMap.setServerViewDistance`, clamped to
++    /// 2..=32, re-tracks chunks). Waits for the reply (the method returns
++    /// the new distance) and for client traffic to go quiet.
++    pub async fn set_view_distance(&self, chunks: i32) {
++        let reply = self
++            .rpc(
++                "serversettings/view_distance/set",
++                serde_json::json!([chunks]),
++            )
++            .await
++            .unwrap_or_else(|e| panic!("ENV: serversettings/view_distance/set failed: {e}"));
++        assert_eq!(
++            reply,
++            serde_json::json!(chunks),
++            "serversettings/view_distance/set reply"
++        );
++        self.quiet().await;
++    }
++
++    /// `serversettings/simulation_distance/set`
++    /// (`PlayerList.setSimulationDistance`:
++    /// `ClientboundSetSimulationDistancePacket` to every player). Waits as
++    /// [`Stock::set_view_distance`] does.
++    pub async fn set_simulation_distance(&self, chunks: i32) {
++        let reply = self
++            .rpc(
++                "serversettings/simulation_distance/set",
++                serde_json::json!([chunks]),
++            )
++            .await
++            .unwrap_or_else(|e| panic!("ENV: serversettings/simulation_distance/set failed: {e}"));
++        assert_eq!(
++            reply,
++            serde_json::json!(chunks),
++            "serversettings/simulation_distance/set reply"
++        );
++        self.quiet().await;
++    }
+     /// Index into the console log; use with [`Stock::wait_line`].
+     pub fn mark(&self) -> usize {
+         self.lines.lock().unwrap().len()
+@@ -414,14 +669,22 @@
+     /// (`PlayerList.placeNewPlayer`), so a test can never run against
+     /// another process's server that answered on the same port.
+     pub async fn join(&self, name: &str) -> Client {
++        self.join_with(name, AutoReply::default()).await
++    }
++
++    /// [`Stock::join`] with explicit automatic replies. With
++    /// `AutoReply { player_loaded: false, .. }` the client never sends
++    /// `ServerboundPlayerLoadedPacket`, so the server's
++    /// `ServerGamePacketListenerImpl.hasClientLoaded()` stays false until the
++    /// test sends `out::player_loaded()` itself, or until the 60-tick
++    /// `CLIENT_LOADED_TIMEOUT_TIME` expires. That timer counts PLAYER ticks
++    /// (`ServerPlayer.tick` → `tickClientLoadTimeout`), and players keep
++    /// ticking in real time under `tick freeze`, so on stock the unloaded
++    /// window is about 3 s of wall-clock time after the join.
++    pub async fn join_with(&self, name: &str, auto: AutoReply) -> Client {
+         let mark = self.mark();
+-        let (client, local) = Client::connect_stock(
+-            self.address,
+-            name,
+-            AutoReply::default(),
+-            Arc::clone(&self.shared),
+-        )
+-        .await;
++        let (client, local) =
++            Client::connect_stock(self.address, name, auto, Arc::clone(&self.shared)).await;
+         let needle = join_log_needle(name, local);
+         let end = std::time::Instant::now() + CONSOLE_LIMIT;
+         loop {
+@@ -575,21 +838,116 @@
+ 
+ impl Drop for Stock {
+     fn drop(&mut self) {
+-        // `stop`, then close the console so the launcher script ends too.
+-        if let Some(mut stdin) = self.stdin.lock().ok().and_then(|mut g| g.take()) {
+-            let _ = writeln!(stdin, "stop").and_then(|()| stdin.flush());
++        let stdin = self.stdin.lock().ok().and_then(|mut g| g.take());
++        stop_child(&mut self.child, stdin, Duration::from_secs(60));
++    }
++}
++/// Starts `reference_server.py serve` on `port` and waits until it is ready.
++/// `restart_work`: start again on that existing work directory
++/// (`--work DIR --restart`); `None`: the default fresh
++/// `<profile>-<port>` directory. Console lines are appended to `lines`.
++/// `Err` (the process is already stopped) when it exits or reports a bind
++/// failure before it is ready.
++async fn launch(
++    profile: &str,
++    port: u16,
++    restart_work: Option<&std::path::Path>,
++    extra: &[String],
++    lines: &Arc<Mutex<Vec<String>>>,
++) -> Result<(Child, ChildStdin), String> {
++    let from = lines.lock().unwrap().len();
++    let mut command = Command::new("python3");
++    command
++        .arg(
++            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
++                .join("../../scripts/vanilla_likeness/reference_server.py"),
++        )
++        .args(["serve", "--port", &port.to_string(), "--profile", profile]);
++    if let Some(work) = restart_work {
++        command.arg("--work").arg(work).arg("--restart");
++    }
++    let mut child = command
++        .args(extra)
++        .current_dir(repo_root())
++        .stdin(Stdio::piped())
++        .stdout(Stdio::piped())
++        .stderr(Stdio::inherit())
++        .spawn()
++        .expect("spawn reference_server.py");
++    let stdin = child.stdin.take().unwrap();
++    let stdout = child.stdout.take().unwrap();
++    let sink = Arc::clone(lines);
++    std::thread::spawn(move || {
++        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
++            sink.lock().unwrap().push(line);
+         }
+-        let end = std::time::Instant::now() + Duration::from_secs(60);
+-        while std::time::Instant::now() < end {
+-            if let Ok(Some(_)) = self.child.try_wait() {
+-                return;
++    });
++    let mut stdin = Some(stdin);
++    let end = std::time::Instant::now() + START_LIMIT;
++    loop {
++        let (ready, bind_failed) = {
++            let lines = lines.lock().unwrap();
++            let new = &lines[from.min(lines.len())..];
++            (
++                new.iter().any(|l| l.contains("reference server ready")),
++                new.iter()
++                    .any(|l| l.contains("**** FAILED TO BIND TO PORT!")),
++            )
++        };
++        if ready {
++            return Ok((child, stdin.take().unwrap()));
++        }
++        if bind_failed {
++            stop_child(&mut child, stdin.take(), Duration::from_secs(60));
++            return Err("**** FAILED TO BIND TO PORT!".into());
++        }
++        if let Ok(Some(status)) = child.try_wait() {
++            // Let the reader thread drain the last lines.
++            tokio::time::sleep(Duration::from_millis(200)).await;
++            let lines = lines.lock().unwrap();
++            let new = &lines[from.min(lines.len())..];
++            if new.iter().any(|l| l.contains("reference server ready")) {
++                drop(lines);
++                return Ok((child, stdin.take().unwrap()));
+             }
+-            std::thread::sleep(Duration::from_millis(100));
++            let tail = new[new.len().saturating_sub(15)..].join("\n");
++            return Err(format!(
++                "launcher exited ({status}) before ready; last lines:\n{tail}"
++            ));
+         }
+-        let _ = self.child.kill();
++        if std::time::Instant::now() > end {
++            stop_child(&mut child, stdin.take(), Duration::from_secs(60));
++            let lines = lines.lock().unwrap();
++            let new = &lines[from.min(lines.len())..];
++            let tail = &new[new.len().saturating_sub(15)..];
++            panic!(
++                "ENV: reference server: no console line for server start within {START_LIMIT:?}; last lines:\n{}",
++                tail.join("\n")
++            );
++        }
++        tokio::time::sleep(Duration::from_millis(20)).await;
+     }
+ }
+ 
++/// `stop`, then closes the console so the launcher script ends too, and
++/// waits up to `limit` for the process to exit; kills it after that.
++/// Returns whether it exited by itself.
++fn stop_child(child: &mut Child, stdin: Option<ChildStdin>, limit: Duration) -> bool {
++    if let Some(mut stdin) = stdin {
++        let _ = writeln!(stdin, "stop").and_then(|()| stdin.flush());
++    }
++    let end = std::time::Instant::now() + limit;
++    while std::time::Instant::now() < end {
++        if let Ok(Some(_)) = child.try_wait() {
++            return true;
++        }
++        std::thread::sleep(Duration::from_millis(100));
++    }
++    let _ = child.kill();
++    let _ = child.wait();
++    false
++}
++
+ impl Client {
+     /// Connects to a stock server: real handshake and offline login, then
+     /// the shared configuration phase and packet pump. Also returns the
+@@ -744,6 +1102,183 @@
+         );
+         drop(held);
+         let _ = std::fs::remove_dir_all(&root);
++    }
++
++    /// `PortLease::try_reserve_reusing` is the explicit restart exception to
++    /// the fresh-world rule: it reserves a new port for an EXISTING work
++    /// directory (which `try_reserve` refuses), while the lock still
++    /// excludes ports leased by another holder and bound ports, and it
++    /// refuses a directory that does not exist.
++    #[test]
++    fn port_lease_reuses_only_an_existing_own_work_dir() {
++        let root = std::env::temp_dir().join(format!("vl-port-reuse-{}", std::process::id()));
++        let _ = std::fs::remove_dir_all(&root);
++        let free = || {
++            std::net::TcpListener::bind("127.0.0.1:0")
++                .unwrap()
++                .local_addr()
++                .unwrap()
++                .port()
++        };
++        let port = free();
++        let first = PortLease::try_reserve(&root, "smolmc-flat", port).expect("fresh port");
++        let work = root.join(format!("smolmc-flat-{port}"));
++        std::fs::create_dir_all(work.join("world")).unwrap();
++        assert!(
++            PortLease::try_reserve(&root, "smolmc-flat", port).is_none(),
++            "a fresh start must not reuse a leased port"
++        );
++        assert!(
++            PortLease::try_reserve_reusing(&root, port, &work).is_none(),
++            "reuse must still respect the lock on the original port"
++        );
++        let other = free();
++        let reuse = PortLease::try_reserve_reusing(&root, other, &work)
++            .expect("explicit reuse of the existing work directory on a new port");
++        assert_eq!(reuse.port, other);
++        assert!(
++            PortLease::try_reserve_reusing(&root, other, &work).is_none(),
++            "reuse lease is exclusive"
++        );
++        let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
++        let bound = held.local_addr().unwrap().port();
++        assert!(
++            PortLease::try_reserve_reusing(&root, bound, &work).is_none(),
++            "bound port reserved for reuse"
++        );
++        drop(held);
++        let missing = root.join("never-created");
++        let refused = std::panic::catch_unwind(|| {
++            PortLease::try_reserve_reusing(&root, free(), &missing).is_some()
++        });
++        assert!(refused.is_err(), "reuse of a missing directory accepted");
++        drop((first, reuse));
++        let _ = std::fs::remove_dir_all(&root);
++    }
++
++    /// `StockOptions` renders `reference_server.py` arguments in order; ops
++    /// only when asked (a plain restart keeps the world's `ops.json`); the
++    /// default renders nothing, so `Stock::start` runs unchanged.
++    #[test]
++    fn stock_options_render_reference_server_arguments() {
++        assert!(StockOptions::default().script_args(true).is_empty());
++        let o = StockOptions::default()
++            .op("VlMod", 1)
++            .op_permission_level(2)
++            .view_distance(6)
++            .simulation_distance(5)
++            .property("motd", "a b=c")
++            .op("VlOwner", 4)
++            .management_server();
++        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
++        assert_eq!(
++            o.script_args(true),
++            s(&[
++                "--prop",
++                "op-permission-level=2",
++                "--prop",
++                "view-distance=6",
++                "--prop",
++                "simulation-distance=5",
++                "--prop",
++                "motd=a b=c",
++                "--op",
++                "VlMod:1",
++                "--op",
++                "VlOwner:4",
++                "--management",
++            ])
++        );
++        assert!(!o.script_args(false).iter().any(|a| a == "--op"));
++        for bad in [
++            std::panic::catch_unwind(|| StockOptions::default().op("X", 5)).is_err(),
++            std::panic::catch_unwind(|| StockOptions::default().op("a:b", 1)).is_err(),
++            std::panic::catch_unwind(|| StockOptions::default().op_permission_level(0)).is_err(),
++            std::panic::catch_unwind(|| StockOptions::default().property("a=b", "c")).is_err(),
++            std::panic::catch_unwind(|| StockOptions::default().property("k", "x\ny=z")).is_err(),
++        ] {
++            assert!(bad, "invalid option accepted");
++        }
++    }
++
++    /// Plays a scripted offline login + configuration against
++    /// `connect_stock` with `auto`, then sends `ChunkBatchFinished` and a
++    /// keep-alive, and returns every Play packet the client sent up to and
++    /// including the keep-alive reply.
++    async fn scripted_play_replies(auto: AutoReply) -> Vec<Vec<u8>> {
++        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
++        let address = listener.local_addr().unwrap();
++        let peer = tokio::spawn(async move {
++            let (socket, _) = listener.accept().await.unwrap();
++            let mut c = Connection::new(socket, ByteBudget::new(1 << 20));
++            let read = |p: smolmc_network::transport::Packet| p.to_vec();
++            read(c.inbound.read_packet().await.unwrap()); // handshake
++            read(c.inbound.read_packet().await.unwrap()); // hello
++            let mut w = Wr::packet(vanilla::login_cb::LOGIN_FINISHED);
++            w.raw(&[9; 16]).string("Pat").varint(0);
++            c.outbound.send(&w.0).await.unwrap();
++            read(c.inbound.read_packet().await.unwrap()); // login acknowledged
++            read(c.inbound.read_packet().await.unwrap()); // client information
++            c.outbound
++                .send(&Wr::packet(vanilla::configuration_cb::FINISH_CONFIGURATION).0)
++                .await
++                .unwrap();
++            read(c.inbound.read_packet().await.unwrap()); // finish configuration
++            let mut w = Wr::packet(vanilla::play_cb::CHUNK_BATCH_FINISHED);
++            w.varint(1);
++            c.outbound.send(&w.0).await.unwrap();
++            let mut w = Wr::packet(vanilla::play_cb::KEEP_ALIVE);
++            w.i64(77);
++            c.outbound.send(&w.0).await.unwrap();
++            let mut sent = Vec::new();
++            loop {
++                let p = read(c.inbound.read_packet().await.unwrap());
++                let done = p == out::keep_alive(77);
++                sent.push(p);
++                if done {
++                    return sent;
++                }
++            }
++        });
++        let shared = Arc::new(Shared {
++            activity: AtomicU64::new(0),
++            t0: Mutex::new(Some(Instant::now())),
++            player_entities: Mutex::new(Vec::new()),
++            fixed_tick: AtomicU64::new(0),
++        });
++        let (_client, _) = Client::connect_stock(address, "Pat", auto, shared).await;
++        real_deadline(PHASE_LIMIT, "scripted play replies", peer)
++            .await
++            .unwrap()
++    }
++
++    /// `connect_stock` (used by `Stock::join_with`) honours
++    /// `AutoReply::player_loaded`: with `false` the first chunk batch is
++    /// acknowledged (`ServerboundChunkBatchReceivedPacket`) but no
++    /// `ServerboundPlayerLoadedPacket` is sent; with the default both are,
++    /// in that order.
++    #[tokio::test]
++    async fn stock_client_withholds_player_loaded_when_asked() {
++        let withheld = scripted_play_replies(AutoReply {
++            player_loaded: false,
++            ..AutoReply::default()
++        })
++        .await;
++        assert_eq!(
++            withheld,
++            vec![out::chunk_batch_received(64.0), out::keep_alive(77)],
++            "player_loaded=false"
++        );
++        let default = scripted_play_replies(AutoReply::default()).await;
++        assert_eq!(
++            default,
++            vec![
++                out::chunk_batch_received(64.0),
++                out::player_loaded(),
++                out::keep_alive(77)
++            ],
++            "default AutoReply"
++        );
+     }
+ 
+     /// `PlayerList.placeNewPlayer` logs `{name}[{address}] logged in with
+diff -ruN a/crates/sessions/src/vanilla_likeness/harness_selftest.rs b/crates/sessions/src/vanilla_likeness/harness_selftest.rs
+--- a/crates/sessions/src/vanilla_likeness/harness_selftest.rs	2026-12-08 06:26:26
++++ b/crates/sessions/src/vanilla_likeness/harness_selftest.rs	2026-12-08 06:26:26
+@@ -1365,3 +1365,331 @@
+     );
+     assert!(decode(vanilla::play_cb::LEVEL_PARTICLES, &mut Rd::new(&wire)).is_err());
+ }
++
++/// Stock witnesses for the shared-harness capabilities World slices asked for
++/// (operator levels, same-world restart, join without PlayerLoaded,
++/// view/simulation distance changes). Each one demonstrates its capability
++/// against unmodified vanilla 26.3; expectations come from `unz/`.
++mod stock_capabilities {
++    use crate::vanilla_likeness::harness::packets::{Cb, out};
++    use crate::vanilla_likeness::harness::stock::{Stock, StockOptions};
++    use crate::vanilla_likeness::harness::{AutoReply, Client, Event, fmt_events};
++    use crate::vanilla_likeness::vanilla;
++    use std::time::Duration;
++
++    const CONSOLE: Duration = Duration::from_secs(20);
++
++    /// Own `ClientboundEntityEventPacket` permission events (24..=28,
++    /// `world/entity/EntityEvent.java` PERMISSION_LEVEL_ALL..OWNERS), each
++    /// with whether a Commands packet follows it.
++    fn permission_events(events: &[Event], entity: i32) -> Vec<(i8, bool)> {
++        events
++            .iter()
++            .enumerate()
++            .filter_map(|(i, e)| match e.pkt {
++                Cb::EntityEvent { id, event } if id == entity && (24..=28).contains(&event) => {
++                    Some((
++                        event,
++                        events[i + 1..]
++                            .iter()
++                            .any(|f| f.id == vanilla::play_cb::COMMANDS),
++                    ))
++                }
++                _ => None,
++            })
++            .collect()
++    }
++
++    /// Runs a console command and returns the first line after it that
++    /// contains one of `outcomes` (so a wrong outcome fails with what
++    /// arrived instead of a timeout).
++    async fn console_outcome(stock: &Stock, cmd: &str, outcomes: &[&str]) -> String {
++        let m = stock.mark();
++        stock.command(cmd);
++        stock
++            .wait_line(m, |l| outcomes.iter().any(|o| l.contains(o)), CONSOLE, cmd)
++            .await
++    }
++
++    async fn until_stock(stock: &Stock, c: &Client, what: &str, pred: impl Fn(&Client) -> bool) {
++        for _ in 0..60 {
++            if pred(c) {
++                return;
++            }
++            stock.step_bulk(5).await;
++        }
++        panic!(
++            "stock: `{what}` not reached within 300 ticks; last events:\n{}",
++            fmt_events(
++                &c.st()
++                    .events
++                    .iter()
++                    .rev()
++                    .take(25)
++                    .cloned()
++                    .collect::<Vec<_>>()
++            )
++        );
++    }
++
++    /// VANILLA: server/players/ServerOpListEntry.java (JsonObject constructor):
++    ///   `level` → `PermissionLevel.byId` → `LevelBasedPermissionSet.forLevel`;
++    ///   ops are keyed by uuid (`ServerOpList.getKeyForUser`), offline uuid =
++    ///   `UUIDUtil.createOfflinePlayerUUID`. `PlayerList.placeNewPlayer` →
++    ///   `sendPlayerPermissionLevel` (616-645) sends EntityEvent 24 + level
++    ///   (ALL 24, MODERATORS 25, GAMEMASTERS 26, ADMINS 27, OWNERS 28), then
++    ///   `Commands.sendCommands`. `PlayerList.op(nameAndId)` (591-602) uses
++    ///   `operatorUserPermissions()` = `op-permission-level`
++    ///   (`DedicatedServerProperties.java:146`, `deserializePermission`).
++    /// EXPECT: ops.json players join with EntityEvent 24..28 for levels 0..4,
++    ///   each followed by Commands; a non-op joins with 24; console `op`
++    ///   with `op-permission-level=2` sends 26 then Commands.
++    /// DETECTS: ops.json level ignored, wrong offline uuid (player not
++    ///   recognised as op), op-permission-level not applied.
++    #[tokio::test]
++    #[ignore = "requires stock vanilla 26.3"]
++    async fn stock_ops_json_levels_and_op_permission_level() {
++        let names = ["VlLevel0", "VlLevel1", "VlLevel2", "VlLevel3", "VlLevel4"];
++        let mut options = StockOptions::default().op_permission_level(2);
++        for (level, name) in names.iter().enumerate() {
++            options = options.op(name, level as u8);
++        }
++        let stock = Stock::start_with("smolmc-flat", options).await;
++        stock.freeze().await;
++        for (level, name) in names.iter().enumerate() {
++            let c = stock.join(name).await;
++            let got = permission_events(&c.events_since(0), c.entity());
++            assert_eq!(
++                got.first(),
++                Some(&(24 + level as i8, true)),
++                "{name}: ops.json level {level} must arrive as EntityEvent {} followed by Commands; got {got:?}",
++                24 + level
++            );
++            c.assert_healthy();
++        }
++        let plain = stock.join("VlNotOp").await;
++        let got = permission_events(&plain.events_since(0), plain.entity());
++        assert_eq!(got.first(), Some(&(24, true)), "non-op join: {got:?}");
++        let m = plain.mark();
++        stock.op("VlNotOp").await;
++        stock.quiet().await;
++        let got = permission_events(&plain.events_since(m), plain.entity());
++        assert_eq!(
++            got,
++            vec![(26, true)],
++            "console op with op-permission-level=2 must send EntityEvent 26 then Commands"
++        );
++        plain.assert_healthy();
++    }
++
++    /// VANILLA: MinecraftServer.stopServer (674-700) saves players, levels
++    ///   and level data on `stop`; Main loads the existing world on the next
++    ///   start (`LevelStorageAccess.hasWorldData`). `setworldspawn` stores
++    ///   the respawn data in level data; `gamerule respawn_radius 0` is a
++    ///   level game rule; `PlayerSpawnFinder.findSpawn` with radius 0 has a
++    ///   single candidate, `Vec3.atBottomCenterOf` of the spawn. View
++    ///   distance comes from `view-distance` in the new server.properties
++    ///   (Play Login `chunkRadius`).
++    /// EXPECT: after `Stock::restart_with` on the same directory: game time
++    ///   not earlier than before the stop, the gold block placed before the
++    ///   stop, a NEW player spawning at exactly (5.5, 64, 5.5) (world spawn
++    ///   set to 5 64 5 and radius 0 both persisted, and the restart did not
++    ///   re-run the first-start `setworldspawn 0 64 0`), Login view 7.
++    /// DETECTS: restart on a fresh world, set-up commands re-applied on
++    ///   restart, world not saved before relaunch, new properties ignored.
++    #[tokio::test]
++    #[ignore = "requires stock vanilla 26.3"]
++    async fn stock_restart_reuses_the_same_world() {
++        let mut stock = Stock::start("smolmc-flat").await;
++        stock.freeze().await;
++        let first = stock.join("VlRestartA").await;
++        stock.step_bulk(5).await;
++        stock.setblock([3, 64, 3], "minecraft:gold_block").await;
++        stock
++            .run(
++                "setworldspawn 5 64 5",
++                "Set the world spawn point to 5, 64, 5",
++            )
++            .await;
++        let before = stock.game_time().await;
++        let work = stock.work_dir().to_path_buf();
++        drop(first);
++        stock
++            .restart_with(StockOptions::default().view_distance(7))
++            .await;
++        assert_eq!(
++            stock.work_dir(),
++            work.as_path(),
++            "restart changed the work dir"
++        );
++        let after = stock.freeze().await;
++        assert!(
++            after >= before,
++            "game time went back across the restart: {before} -> {after}"
++        );
++        let c = stock.join("VlRestartB").await;
++        until_stock(&stock, &c, "spawn position and chunk (0, 0)", |c| {
++            let st = c.st();
++            st.position.is_some() && st.block([3, 64, 3]).is_some()
++        })
++        .await;
++        let st = c.st();
++        assert_eq!(
++            st.block([3, 64, 3]),
++            Some(vanilla::default_state("gold_block")),
++            "block placed before the restart"
++        );
++        assert_eq!(
++            st.position,
++            Some([5.5, 64.0, 5.5]),
++            "new player spawn after the restart"
++        );
++        let view = st.events.iter().find_map(|e| match e.pkt {
++            Cb::Login { view, .. } => Some(view),
++            _ => None,
++        });
++        assert_eq!(view, Some(7), "view-distance from the restart's properties");
++        drop(st);
++        c.assert_healthy();
++    }
++
++    /// VANILLA: server/network/ServerGamePacketListenerImpl.java
++    ///   `hasClientLoaded` (2544) is false until `handleAcceptPlayerLoad`
++    ///   (578) or until `clientLoadedTimeoutTimer` (60,
++    ///   `CLIENT_LOADED_TIMEOUT_TIME`) has counted down in `ServerPlayer.tick`;
++    ///   `ServerPlayer.isInvulnerableTo` (1465) is true while it is false, so
++    ///   `DamageCommand` fails with `commands.damage.invulnerable` ("Target
++    ///   is invulnerable to the given damage type").
++    /// EXPECT: a player joined with `player_loaded: false` cannot be damaged;
++    ///   after it sends `ServerboundPlayerLoadedPacket` it can ("Applied 1");
++    ///   a default join can be damaged at once.
++    /// LIMITS: players tick in real time under `tick freeze`, so the first
++    ///   check must complete well within 60 player ticks (3 s); a slower
++    ///   host fails it as ENV.
++    /// DETECTS: `Stock::join_with` sending PlayerLoaded anyway.
++    #[tokio::test]
++    #[ignore = "requires stock vanilla 26.3"]
++    async fn stock_join_without_player_loaded_is_not_yet_loaded() {
++        let stock = Stock::start("smolmc-flat").await;
++        stock.freeze().await;
++        let outcomes = [
++            "Target is invulnerable to the given damage type",
++            "Applied ",
++        ];
++        let started = std::time::Instant::now();
++        let c = stock
++            .join_with(
++                "VlUnloaded",
++                AutoReply {
++                    player_loaded: false,
++                    ..AutoReply::default()
++                },
++            )
++            .await;
++        let line =
++            console_outcome(&stock, "damage VlUnloaded 1 minecraft:generic", &outcomes).await;
++        let elapsed = started.elapsed();
++        assert!(
++            elapsed < Duration::from_millis(2500),
++            "ENV: unloaded check took {elapsed:?} (CLIENT_LOADED_TIMEOUT_TIME is 60 player ticks = 3 s)"
++        );
++        assert!(
++            line.contains(outcomes[0]),
++            "player without PlayerLoaded was damaged: {line}"
++        );
++        c.send(out::player_loaded());
++        stock.quiet().await;
++        stock.step(1).await;
++        let line =
++            console_outcome(&stock, "damage VlUnloaded 1 minecraft:generic", &outcomes).await;
++        assert!(line.contains("Applied 1"), "after PlayerLoaded: {line}");
++
++        let loaded = stock.join("VlLoaded").await;
++        let line = console_outcome(&stock, "damage VlLoaded 1 minecraft:generic", &outcomes).await;
++        assert!(line.contains("Applied 1"), "default join: {line}");
++        c.assert_healthy();
++        loaded.assert_healthy();
++    }
++
++    /// VANILLA: `view-distance` / `simulation-distance` properties
++    ///   (`DedicatedServerProperties.java:153-154`) are advertised in the
++    ///   Play Login packet. JSON-RPC `serversettings/view_distance/set` and
++    ///   `serversettings/simulation_distance/set`
++    ///   (`server/jsonrpc/IncomingRpcMethods.java:103,105`) →
++    ///   `DedicatedServer.setViewDistance/setSimulationDistance` →
++    ///   `PlayerList.setViewDistance` (888-899: broadcast
++    ///   `ClientboundSetChunkCacheRadiusPacket(viewDistance)`, varint, then
++    ///   `ChunkMap.setServerViewDistance` re-tracks every player, dropping
++    ///   chunks outside the new view with `ClientboundForgetLevelChunkPacket`)
++    ///   and `PlayerList.setSimulationDistance` (901-912:
++    ///   `ClientboundSetSimulationDistancePacket`, varint).
++    /// EXPECT: Login view 6 / simulation 5; after set view 3: exactly one
++    ///   SetChunkCacheRadius(3) and ForgetChunk(5, 0) but no ForgetChunk(0, 0);
++    ///   after set simulation 2: exactly one SetSimulationDistance(2).
++    /// DETECTS: properties or RPC not reaching the server, management
++    ///   transport broken.
++    #[tokio::test]
++    #[ignore = "requires stock vanilla 26.3"]
++    async fn stock_view_and_simulation_distance_properties_and_rpc() {
++        let stock = Stock::start_with(
++            "smolmc-flat",
++            StockOptions::default()
++                .view_distance(6)
++                .simulation_distance(5)
++                .management_server(),
++        )
++        .await;
++        stock.freeze().await;
++        let c = stock.join("VlView").await;
++        let login = c.st().events.iter().find_map(|e| match e.pkt {
++            Cb::Login { view, sim, .. } => Some((view, sim)),
++            _ => None,
++        });
++        assert_eq!(login, Some((6, 5)), "Login (view, simulation)");
++        until_stock(&stock, &c, "chunk (5, 0) within view 6", |c| {
++            c.st().chunks.contains_key(&(5, 0))
++        })
++        .await;
++
++        let m = c.mark();
++        stock.set_view_distance(3).await;
++        let ev = c.events_since(m);
++        let radius: Vec<_> = ev
++            .iter()
++            .filter(|e| e.id == vanilla::play_cb::SET_CHUNK_CACHE_RADIUS)
++            .map(|e| e.raw.clone())
++            .collect();
++        assert_eq!(
++            radius,
++            vec![vec![3u8]],
++            "SetChunkCacheRadius:\n{}",
++            fmt_events(&ev)
++        );
++        let forgot = |x: i32, z: i32| {
++            ev.iter()
++                .any(|e| matches!(e.pkt, Cb::ForgetChunk { x: fx, z: fz } if (fx, fz) == (x, z)))
++        };
++        assert!(
++            forgot(5, 0),
++            "chunk (5, 0) not forgotten after view 3:\n{}",
++            fmt_events(&ev)
++        );
++        assert!(!forgot(0, 0), "own chunk forgotten:\n{}", fmt_events(&ev));
++
++        let m = c.mark();
++        stock.set_simulation_distance(2).await;
++        let ev = c.events_since(m);
++        let sim: Vec<_> = ev
++            .iter()
++            .filter(|e| e.id == vanilla::play_cb::SET_SIMULATION_DISTANCE)
++            .map(|e| e.raw.clone())
++            .collect();
++        assert_eq!(
++            sim,
++            vec![vec![2u8]],
++            "SetSimulationDistance:\n{}",
++            fmt_events(&ev)
++        );
++        c.assert_healthy();
++    }
++}
+diff -ruN a/scripts/vanilla_likeness/reference_server.py b/scripts/vanilla_likeness/reference_server.py
+--- a/scripts/vanilla_likeness/reference_server.py	2026-12-08 06:26:26
++++ b/scripts/vanilla_likeness/reference_server.py	2026-12-08 06:26:26
+@@ -28,12 +28,51 @@
+ cell. `tick freeze` / `tick step N` (TickCommand, level ADMINS; the console is
+ OWNER) let a client step the server deterministically.
+ 
++Per-start options (harness::stock::StockOptions; none changes a default run):
++  --prop KEY=VALUE   extra server.properties entry, applied after the profile's
++                     (e.g. op-permission-level=2, view-distance=6; keys from
++                     DedicatedServerProperties).
++  --op NAME:LEVEL    ops.json entry written before start, level 0-4
++                     (ServerOpListEntry(JsonObject): uuid, name, level,
++                     bypassesPlayerLimit). The uuid is the offline-mode one
++                     (UUIDUtil.createOfflinePlayerUUID: UUID.nameUUIDFromBytes
++                     of "OfflinePlayer:" + name), since the server keys ops by
++                     uuid (ServerOpList.getKeyForUser).
++  --management       enable the JSON-RPC management server (JsonRpc.create):
++                     management-server-enabled=true, host 127.0.0.1, port 0
++                     (ephemeral; read back from ManagementServer's "Json-RPC
++                     Management connection listening on" line), plain
++                     WebSocket (management-server-tls-enabled=false) and a
++                     fresh 40-character secret (SecurityConfig.isValid).
++                     In `serve` mode a stdin line
++                       !rpc <tag> <method> <json params>
++                     is NOT sent to the console: it performs one JSON-RPC
++                     request over a WebSocket on "/" with
++                     "Authorization: Bearer <secret>" (AuthenticationHandler)
++                     and prints `[rpc] <tag> <json response>` on stdout.
++  --work DIR         work directory (default target/vl-reference/<profile>-<port>).
++  --restart          start again on an existing work directory: keeps the world,
++                     ops.json and the rest (only server.properties, eula.txt and
++                     ops.json when --op is given are rewritten) and skips the
++                     setworldspawn / gamerule set-up, which the world already
++                     holds from its first start.
++
+ Usage:
+   reference_server.py smoke [--port 25599] [--profile smolmc-flat]
+-  reference_server.py serve [--port 25599] [--profile smolmc-flat]   # console on stdin
++  reference_server.py serve [--port 25599] [--profile smolmc-flat] [options]   # console on stdin
+ """
+-import argparse, glob, json, os, queue, subprocess, sys, tarfile, threading, time
++import argparse, base64, glob, hashlib, json, os, queue, re, secrets, socket, string, struct, subprocess, sys, tarfile, threading, time, uuid
+ 
++# One lock for every stdout line (server output pump and this script's own
++# lines), so `[rpc]` replies never interleave with `[ref]` lines.
++OUT_LOCK = threading.Lock()
++
++
++def out(line):
++    with OUT_LOCK:
++        sys.stdout.write(line if line.endswith("\n") else line + "\n")
++        sys.stdout.flush()
++
+ # VL_REFERENCE_ROOT overrides the repository root (used to dry-run this
+ # script and harness::stock against a stand-in server).
+ ROOT = os.environ.get("VL_REFERENCE_ROOT") or os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+@@ -100,7 +139,25 @@
+     return ":".join(cp)
+ 
+ 
+-def prepare(work, port, profile):
++def offline_uuid(name):
++    """UUIDUtil.createOfflinePlayerUUID: Java UUID.nameUUIDFromBytes (MD5,
++    version 3, IETF variant) of "OfflinePlayer:" + name."""
++    return str(uuid.UUID(bytes=hashlib.md5(("OfflinePlayer:" + name).encode("utf-8")).digest(), version=3))
++
++
++def write_ops(work, ops):
++    entries = []
++    for spec in ops:
++        name, _, level = spec.rpartition(":")
++        level = int(level)
++        if not name or not 0 <= level <= 4:
++            sys.exit(f"--op {spec!r}: expected NAME:LEVEL with LEVEL 0-4 (PermissionLevel ids)")
++        entries.append({"uuid": offline_uuid(name), "name": name, "level": level, "bypassesPlayerLimit": False})
++    with open(os.path.join(work, "ops.json"), "w") as f:
++        json.dump(entries, f, indent=2)
++
++
++def prepare(work, port, profile, extra=(), ops=(), management=None):
+     os.makedirs(work, exist_ok=True)
+     open(os.path.join(work, "eula.txt"), "w").write("eula=true\n")
+     props = {
+@@ -119,19 +176,39 @@
+         props["hardcore"] = "true"
+     if profile.startswith("smolmc-flat"):
+         props["generator-settings"] = json.dumps(SMOLMC_FLAT, separators=(",", ":"))
++    if management:
++        props.update({
++            "management-server-enabled": "true",
++            "management-server-host": "127.0.0.1",
++            "management-server-port": "0",
++            "management-server-secret": management,
++            "management-server-tls-enabled": "false",
++        })
++    for kv in extra:
++        key, sep, value = kv.partition("=")
++        if not sep or not key or "\n" in kv:
++            sys.exit(f"--prop {kv!r}: expected KEY=VALUE on one line")
++        props[key] = value
++    if ops:
++        write_ops(work, ops)
+     with open(os.path.join(work, "server.properties"), "w") as f:
+         for k, v in props.items():
+             f.write(f"{k}={v}\n")
+ 
+ 
+ class Reference:
+-    def __init__(self, port=25599, profile="smolmc-flat", work=None):
+-        self.port, self.profile = port, profile
++    def __init__(self, port=25599, profile="smolmc-flat", work=None, extra=(), ops=(), management=False, restart=False):
++        self.port, self.profile, self.restart = port, profile, restart
+         work_root = os.path.join(ROOT, "target", "vl-reference")
+         self.work = work or os.path.join(work_root, f"{profile}-{port}")
++        if restart and not os.path.isdir(os.path.join(self.work, "world")):
++            sys.exit(f"--restart: no world in {self.work}")
+         self.java = ensure_jdk(work_root)
+         self.cp = classpath(os.path.join(ROOT, f".tools/mc-{VERSION}"))
+-        prepare(self.work, port, profile)
++        alphabet = string.ascii_letters + string.digits
++        self.secret = "".join(secrets.choice(alphabet) for _ in range(40)) if management else None
++        self.rpc_port = None
++        prepare(self.work, port, profile, extra, ops, self.secret)
+         self.lines = queue.Queue()
+         self.proc = None
+ 
+@@ -143,19 +220,36 @@
+         )
+         threading.Thread(target=self._pump, daemon=True).start()
+         self.wait_for("Done (", timeout)
+-        if self.profile.startswith("smolmc-flat"):
+-            self.command("setworldspawn 0 64 0")
+-        self.command("gamerule respawn_radius 0")
++        if self.secret and self.rpc_port is None:
++            raise RuntimeError("management server enabled but its listening line was not seen")
++        if not self.restart:
++            if self.profile.startswith("smolmc-flat"):
++                self.command("setworldspawn 0 64 0")
++            self.command("gamerule respawn_radius 0")
+         time.sleep(1)
+         if self.proc.poll() is not None:
+             raise RuntimeError("reference server exited during configuration")
+ 
+     def _pump(self):
+         for line in self.proc.stdout:
+-            sys.stdout.write("[ref] " + line)
+-            sys.stdout.flush()
++            # ManagementServer.start: "Json-RPC Management connection listening on {host}:{port}".
++            m = re.search(r"Json-RPC Management connection listening on [^\s:]+:(\d+)", line)
++            if m:
++                self.rpc_port = int(m.group(1))
++            out("[ref] " + line)
+             self.lines.put(line)
+ 
++    def rpc(self, tag, method, params_json, timeout=20):
++        """One JSON-RPC 2.0 request; prints `[rpc] <tag> <response object>`."""
++        try:
++            if not self.secret or self.rpc_port is None:
++                raise RuntimeError("management server not enabled (start with --management)")
++            request = {"jsonrpc": "2.0", "id": 1, "method": method, "params": json.loads(params_json)}
++            response = ws_request(self.rpc_port, self.secret, request, timeout)
++        except Exception as e:  # reported to the harness as a JSON-RPC style error
++            response = {"error": {"code": None, "message": f"harness: {type(e).__name__}: {e}"}}
++        out(f"[rpc] {tag} " + json.dumps(response, separators=(",", ":")))
++
+     def wait_for(self, needle, timeout=60):
+         end = time.time() + timeout
+         while time.time() < end:
+@@ -184,6 +278,109 @@
+                 self.proc.kill()
+ 
+ 
++WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"  # RFC 6455 section 1.3
++
++
++def ws_frame(opcode, payload):
++    """A masked client frame (RFC 6455 5.2; clients must mask)."""
++    head = bytes([0x80 | opcode])
++    n = len(payload)
++    if n < 126:
++        head += bytes([0x80 | n])
++    elif n < 1 << 16:
++        head += bytes([0x80 | 126]) + struct.pack(">H", n)
++    else:
++        head += bytes([0x80 | 127]) + struct.pack(">Q", n)
++    mask = os.urandom(4)
++    return head + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
++
++
++def ws_read_exact(sock, buf, n):
++    while len(buf) < n:
++        chunk = sock.recv(65536)
++        if not chunk:
++            raise ConnectionError("management connection closed")
++        buf += chunk
++    return buf[:n], buf[n:]
++
++
++def ws_read_message(sock, buf):
++    """Next complete data message (opcode, payload), answering pings."""
++    data, opcode = b"", None
++    while True:
++        h, buf = ws_read_exact(sock, buf, 2)
++        fin, op, masked, n = h[0] & 0x80, h[0] & 0x0F, h[1] & 0x80, h[1] & 0x7F
++        if n == 126:
++            ext, buf = ws_read_exact(sock, buf, 2)
++            n = struct.unpack(">H", ext)[0]
++        elif n == 127:
++            ext, buf = ws_read_exact(sock, buf, 8)
++            n = struct.unpack(">Q", ext)[0]
++        mask = b""
++        if masked:
++            mask, buf = ws_read_exact(sock, buf, 4)
++        payload, buf = ws_read_exact(sock, buf, n)
++        if masked:
++            payload = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
++        if op == 0x9:
++            sock.sendall(ws_frame(0xA, payload))
++            continue
++        if op == 0xA:
++            continue
++        if op == 0x8:
++            raise ConnectionError("management server closed the WebSocket")
++        if op != 0x0:
++            opcode = op
++        data += payload
++        if fin:
++            return opcode, data, buf
++
++
++def ws_request(port, secret, request, timeout):
++    """Opens the management WebSocket ("/", WebSocketServerProtocolHandler),
++    sends `request` as one text frame and returns the response object with the
++    same id; notifications (no id) in between are skipped."""
++    deadline = time.time() + timeout
++    with socket.create_connection(("127.0.0.1", port), timeout=timeout) as sock:
++        key = base64.b64encode(os.urandom(16)).decode()
++        sock.sendall((
++            "GET / HTTP/1.1\r\n"
++            f"Host: 127.0.0.1:{port}\r\n"
++            "Upgrade: websocket\r\n"
++            "Connection: Upgrade\r\n"
++            f"Sec-WebSocket-Key: {key}\r\n"
++            "Sec-WebSocket-Version: 13\r\n"
++            f"Authorization: Bearer {secret}\r\n"
++            "\r\n").encode())
++        buf = b""
++        while b"\r\n\r\n" not in buf:
++            chunk = sock.recv(65536)
++            if not chunk:
++                raise ConnectionError(f"management handshake closed: {buf!r}")
++            buf += chunk
++        head, buf = buf.split(b"\r\n\r\n", 1)
++        lines = head.decode("latin-1").split("\r\n")
++        if " 101 " not in lines[0] + " ":
++            raise ConnectionError(f"management handshake refused: {head.decode('latin-1')!r} {buf[:200]!r}")
++        headers = {l.split(":", 1)[0].strip().lower(): l.split(":", 1)[1].strip() for l in lines[1:] if ":" in l}
++        accept = base64.b64encode(hashlib.sha1((key + WS_GUID).encode()).digest()).decode()
++        if headers.get("sec-websocket-accept") != accept:
++            raise ConnectionError(f"bad Sec-WebSocket-Accept: {headers}")
++        sock.sendall(ws_frame(0x1, json.dumps(request).encode()))
++        while True:
++            sock.settimeout(max(0.05, deadline - time.time()))
++            opcode, data, buf = ws_read_message(sock, buf)
++            if opcode != 0x1:
++                continue
++            message = json.loads(data)
++            if isinstance(message, dict) and message.get("id") == request["id"]:
++                try:
++                    sock.sendall(ws_frame(0x8, b""))
++                except OSError:
++                    pass
++                return message
++
++
+ def main():
+     # Line-buffered so a parent process (harness::stock) sees each console
+     # line as soon as the server prints it.
+@@ -192,8 +389,13 @@
+     ap.add_argument("mode", choices=["smoke", "serve"])
+     ap.add_argument("--port", type=int, default=25599)
+     ap.add_argument("--profile", default="smolmc-flat", choices=["smolmc-flat", "vanilla-flat", "smolmc-flat-hardcore"])
++    ap.add_argument("--work", help="work directory (default target/vl-reference/<profile>-<port>)")
++    ap.add_argument("--restart", action="store_true", help="start again on an existing work directory")
++    ap.add_argument("--prop", action="append", default=[], metavar="KEY=VALUE", help="extra server.properties entry")
++    ap.add_argument("--op", action="append", default=[], metavar="NAME:LEVEL", help="ops.json entry written before start")
++    ap.add_argument("--management", action="store_true", help="enable the JSON-RPC management server (`!rpc` stdin lines)")
+     a = ap.parse_args()
+-    ref = Reference(a.port, a.profile)
++    ref = Reference(a.port, a.profile, a.work, a.prop, a.op, a.management, a.restart)
+     ref.start()
+     if a.mode == "smoke":
+         for cmd in ["tick query", "tick freeze", "tick step 5", "tick unfreeze"]:
+@@ -205,11 +407,18 @@
+             sys.exit("reference server died during the smoke commands")
+         print("reference smoke test passed")
+         return
+-    print(f"reference server ready on 127.0.0.1:{a.port}; console commands on stdin, `stop` to end")
++    out(f"reference server ready on 127.0.0.1:{a.port}; console commands on stdin, `stop` to end")
+     try:
+         for line in sys.stdin:
+             if line.strip() == "stop":
+                 break
++            if line.startswith("!rpc "):
++                parts = line.rstrip("\n").split(" ", 3)
++                if len(parts) == 4:
++                    ref.rpc(parts[1], parts[2], parts[3])
++                else:
++                    out(f"[rpc] {parts[1] if len(parts) > 1 else '?'} " + json.dumps({"error": {"code": None, "message": "harness: expected `!rpc <tag> <method> <json params>`"}}))
++                continue
+             ref.command(line.rstrip("\n"))
+     finally:
+         ref.stop()

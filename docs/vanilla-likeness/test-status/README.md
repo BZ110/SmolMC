@@ -19,9 +19,9 @@ Percentages use the number of executed tests in the row. Ignored cases, includin
 | Items | 1,387 | 596 (43.0%) | 231 (16.7%) | 560 (40.4%) | 49 |
 | Protocol | 97 | 19 (19.6%) | 71 (73.2%) | 7 (7.2%) | 30 |
 | Survival | 369 | 106 (28.7%) | 152 (41.2%) | 111 (30.1%) | 0 |
-| World | 423 | 70 (16.5%) | 78 (18.4%) | 275 (65.0%) | 3 |
-| Harness & core | 37 | 37 (100.0%) | 0 (0.0%) | 0 (0.0%) | 2 |
-| **Total** | **11,690** | **2,761 (23.6%)** | **2,778 (23.8%)** | **6,151 (52.6%)** | **1,096** |
+| World | 1,056 | 117 (11.1%) | 280 (26.5%) | 659 (62.4%) | 594 |
+| Harness & core | 42 | 42 (100.0%) | 0 (0.0%) | 0 (0.0%) | 6 |
+| **Total** | **12,328** | **2,813 (22.8%)** | **2,980 (24.2%)** | **6,535 (53.0%)** | **1,691** |
 
 ## Run history
 
@@ -38,6 +38,7 @@ Bars are numbered in run order. Dates use America/Toronto.
 | 5 | 2026-12-07 | README status run | 10,323 | 2,612 (25.3%) | 2,440 (23.6%) | 5,271 (51.1%) | 211 | [TSV](runs/readme-status.tsv) |
 | 6 | 2026-12-07 | Combat edge-case wave 1 | 11,202 | 2,735 (24.4%) | 2,749 (24.5%) | 5,718 (51.0%) | 629 | [TSV](runs/combat-edge-wave1.tsv) |
 | 7 | 2026-12-08 | Combat edge-case coverage complete | 11,690 | 2,761 (23.6%) | 2,778 (23.8%) | 6,151 (52.6%) | 1,096 | [TSV](runs/combat-edge-complete.tsv) |
+| 8 | 2026-12-08 | World edge-case coverage complete | 12,328 | 2,813 (22.8%) | 2,980 (24.2%) | 6,535 (53.0%) | 1,691 | [TSV](runs/world-edge-complete.tsv) |
 
 TSVs use test IDs without the shared `vanilla_likeness::` prefix. Older runs with aggregate evidence have no named results here. Source log names and checksums are in [history.json](history.json). See the [suite handoff](../HANDOFF.md) for the original validation records.
 

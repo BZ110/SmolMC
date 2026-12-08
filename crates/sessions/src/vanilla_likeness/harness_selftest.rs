@@ -1365,3 +1365,331 @@ fn harness_reads_vibration_particle_options() {
     );
     assert!(decode(vanilla::play_cb::LEVEL_PARTICLES, &mut Rd::new(&wire)).is_err());
 }
+
+/// Stock witnesses for the shared-harness capabilities World slices asked for
+/// (operator levels, same-world restart, join without PlayerLoaded,
+/// view/simulation distance changes). Each one demonstrates its capability
+/// against unmodified vanilla 26.3; expectations come from `unz/`.
+mod stock_capabilities {
+    use crate::vanilla_likeness::harness::packets::{Cb, out};
+    use crate::vanilla_likeness::harness::stock::{Stock, StockOptions};
+    use crate::vanilla_likeness::harness::{AutoReply, Client, Event, fmt_events};
+    use crate::vanilla_likeness::vanilla;
+    use std::time::Duration;
+
+    const CONSOLE: Duration = Duration::from_secs(20);
+
+    /// Own `ClientboundEntityEventPacket` permission events (24..=28,
+    /// `world/entity/EntityEvent.java` PERMISSION_LEVEL_ALL..OWNERS), each
+    /// with whether a Commands packet follows it.
+    fn permission_events(events: &[Event], entity: i32) -> Vec<(i8, bool)> {
+        events
+            .iter()
+            .enumerate()
+            .filter_map(|(i, e)| match e.pkt {
+                Cb::EntityEvent { id, event } if id == entity && (24..=28).contains(&event) => {
+                    Some((
+                        event,
+                        events[i + 1..]
+                            .iter()
+                            .any(|f| f.id == vanilla::play_cb::COMMANDS),
+                    ))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Runs a console command and returns the first line after it that
+    /// contains one of `outcomes` (so a wrong outcome fails with what
+    /// arrived instead of a timeout).
+    async fn console_outcome(stock: &Stock, cmd: &str, outcomes: &[&str]) -> String {
+        let m = stock.mark();
+        stock.command(cmd);
+        stock
+            .wait_line(m, |l| outcomes.iter().any(|o| l.contains(o)), CONSOLE, cmd)
+            .await
+    }
+
+    async fn until_stock(stock: &Stock, c: &Client, what: &str, pred: impl Fn(&Client) -> bool) {
+        for _ in 0..60 {
+            if pred(c) {
+                return;
+            }
+            stock.step_bulk(5).await;
+        }
+        panic!(
+            "stock: `{what}` not reached within 300 ticks; last events:\n{}",
+            fmt_events(
+                &c.st()
+                    .events
+                    .iter()
+                    .rev()
+                    .take(25)
+                    .cloned()
+                    .collect::<Vec<_>>()
+            )
+        );
+    }
+
+    /// VANILLA: server/players/ServerOpListEntry.java (JsonObject constructor):
+    ///   `level` → `PermissionLevel.byId` → `LevelBasedPermissionSet.forLevel`;
+    ///   ops are keyed by uuid (`ServerOpList.getKeyForUser`), offline uuid =
+    ///   `UUIDUtil.createOfflinePlayerUUID`. `PlayerList.placeNewPlayer` →
+    ///   `sendPlayerPermissionLevel` (616-645) sends EntityEvent 24 + level
+    ///   (ALL 24, MODERATORS 25, GAMEMASTERS 26, ADMINS 27, OWNERS 28), then
+    ///   `Commands.sendCommands`. `PlayerList.op(nameAndId)` (591-602) uses
+    ///   `operatorUserPermissions()` = `op-permission-level`
+    ///   (`DedicatedServerProperties.java:146`, `deserializePermission`).
+    /// EXPECT: ops.json players join with EntityEvent 24..28 for levels 0..4,
+    ///   each followed by Commands; a non-op joins with 24; console `op`
+    ///   with `op-permission-level=2` sends 26 then Commands.
+    /// DETECTS: ops.json level ignored, wrong offline uuid (player not
+    ///   recognised as op), op-permission-level not applied.
+    #[tokio::test]
+    #[ignore = "requires stock vanilla 26.3"]
+    async fn stock_ops_json_levels_and_op_permission_level() {
+        let names = ["VlLevel0", "VlLevel1", "VlLevel2", "VlLevel3", "VlLevel4"];
+        let mut options = StockOptions::default().op_permission_level(2);
+        for (level, name) in names.iter().enumerate() {
+            options = options.op(name, level as u8);
+        }
+        let stock = Stock::start_with("smolmc-flat", options).await;
+        stock.freeze().await;
+        for (level, name) in names.iter().enumerate() {
+            let c = stock.join(name).await;
+            let got = permission_events(&c.events_since(0), c.entity());
+            assert_eq!(
+                got.first(),
+                Some(&(24 + level as i8, true)),
+                "{name}: ops.json level {level} must arrive as EntityEvent {} followed by Commands; got {got:?}",
+                24 + level
+            );
+            c.assert_healthy();
+        }
+        let plain = stock.join("VlNotOp").await;
+        let got = permission_events(&plain.events_since(0), plain.entity());
+        assert_eq!(got.first(), Some(&(24, true)), "non-op join: {got:?}");
+        let m = plain.mark();
+        stock.op("VlNotOp").await;
+        stock.quiet().await;
+        let got = permission_events(&plain.events_since(m), plain.entity());
+        assert_eq!(
+            got,
+            vec![(26, true)],
+            "console op with op-permission-level=2 must send EntityEvent 26 then Commands"
+        );
+        plain.assert_healthy();
+    }
+
+    /// VANILLA: MinecraftServer.stopServer (674-700) saves players, levels
+    ///   and level data on `stop`; Main loads the existing world on the next
+    ///   start (`LevelStorageAccess.hasWorldData`). `setworldspawn` stores
+    ///   the respawn data in level data; `gamerule respawn_radius 0` is a
+    ///   level game rule; `PlayerSpawnFinder.findSpawn` with radius 0 has a
+    ///   single candidate, `Vec3.atBottomCenterOf` of the spawn. View
+    ///   distance comes from `view-distance` in the new server.properties
+    ///   (Play Login `chunkRadius`).
+    /// EXPECT: after `Stock::restart_with` on the same directory: game time
+    ///   not earlier than before the stop, the gold block placed before the
+    ///   stop, a NEW player spawning at exactly (5.5, 64, 5.5) (world spawn
+    ///   set to 5 64 5 and radius 0 both persisted, and the restart did not
+    ///   re-run the first-start `setworldspawn 0 64 0`), Login view 7.
+    /// DETECTS: restart on a fresh world, set-up commands re-applied on
+    ///   restart, world not saved before relaunch, new properties ignored.
+    #[tokio::test]
+    #[ignore = "requires stock vanilla 26.3"]
+    async fn stock_restart_reuses_the_same_world() {
+        let mut stock = Stock::start("smolmc-flat").await;
+        stock.freeze().await;
+        let first = stock.join("VlRestartA").await;
+        stock.step_bulk(5).await;
+        stock.setblock([3, 64, 3], "minecraft:gold_block").await;
+        stock
+            .run(
+                "setworldspawn 5 64 5",
+                "Set the world spawn point to 5, 64, 5",
+            )
+            .await;
+        let before = stock.game_time().await;
+        let work = stock.work_dir().to_path_buf();
+        drop(first);
+        stock
+            .restart_with(StockOptions::default().view_distance(7))
+            .await;
+        assert_eq!(
+            stock.work_dir(),
+            work.as_path(),
+            "restart changed the work dir"
+        );
+        let after = stock.freeze().await;
+        assert!(
+            after >= before,
+            "game time went back across the restart: {before} -> {after}"
+        );
+        let c = stock.join("VlRestartB").await;
+        until_stock(&stock, &c, "spawn position and chunk (0, 0)", |c| {
+            let st = c.st();
+            st.position.is_some() && st.block([3, 64, 3]).is_some()
+        })
+        .await;
+        let st = c.st();
+        assert_eq!(
+            st.block([3, 64, 3]),
+            Some(vanilla::default_state("gold_block")),
+            "block placed before the restart"
+        );
+        assert_eq!(
+            st.position,
+            Some([5.5, 64.0, 5.5]),
+            "new player spawn after the restart"
+        );
+        let view = st.events.iter().find_map(|e| match e.pkt {
+            Cb::Login { view, .. } => Some(view),
+            _ => None,
+        });
+        assert_eq!(view, Some(7), "view-distance from the restart's properties");
+        drop(st);
+        c.assert_healthy();
+    }
+
+    /// VANILLA: server/network/ServerGamePacketListenerImpl.java
+    ///   `hasClientLoaded` (2544) is false until `handleAcceptPlayerLoad`
+    ///   (578) or until `clientLoadedTimeoutTimer` (60,
+    ///   `CLIENT_LOADED_TIMEOUT_TIME`) has counted down in `ServerPlayer.tick`;
+    ///   `ServerPlayer.isInvulnerableTo` (1465) is true while it is false, so
+    ///   `DamageCommand` fails with `commands.damage.invulnerable` ("Target
+    ///   is invulnerable to the given damage type").
+    /// EXPECT: a player joined with `player_loaded: false` cannot be damaged;
+    ///   after it sends `ServerboundPlayerLoadedPacket` it can ("Applied 1");
+    ///   a default join can be damaged at once.
+    /// LIMITS: players tick in real time under `tick freeze`, so the first
+    ///   check must complete well within 60 player ticks (3 s); a slower
+    ///   host fails it as ENV.
+    /// DETECTS: `Stock::join_with` sending PlayerLoaded anyway.
+    #[tokio::test]
+    #[ignore = "requires stock vanilla 26.3"]
+    async fn stock_join_without_player_loaded_is_not_yet_loaded() {
+        let stock = Stock::start("smolmc-flat").await;
+        stock.freeze().await;
+        let outcomes = [
+            "Target is invulnerable to the given damage type",
+            "Applied ",
+        ];
+        let started = std::time::Instant::now();
+        let c = stock
+            .join_with(
+                "VlUnloaded",
+                AutoReply {
+                    player_loaded: false,
+                    ..AutoReply::default()
+                },
+            )
+            .await;
+        let line =
+            console_outcome(&stock, "damage VlUnloaded 1 minecraft:generic", &outcomes).await;
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed < Duration::from_millis(2500),
+            "ENV: unloaded check took {elapsed:?} (CLIENT_LOADED_TIMEOUT_TIME is 60 player ticks = 3 s)"
+        );
+        assert!(
+            line.contains(outcomes[0]),
+            "player without PlayerLoaded was damaged: {line}"
+        );
+        c.send(out::player_loaded());
+        stock.quiet().await;
+        stock.step(1).await;
+        let line =
+            console_outcome(&stock, "damage VlUnloaded 1 minecraft:generic", &outcomes).await;
+        assert!(line.contains("Applied 1"), "after PlayerLoaded: {line}");
+
+        let loaded = stock.join("VlLoaded").await;
+        let line = console_outcome(&stock, "damage VlLoaded 1 minecraft:generic", &outcomes).await;
+        assert!(line.contains("Applied 1"), "default join: {line}");
+        c.assert_healthy();
+        loaded.assert_healthy();
+    }
+
+    /// VANILLA: `view-distance` / `simulation-distance` properties
+    ///   (`DedicatedServerProperties.java:153-154`) are advertised in the
+    ///   Play Login packet. JSON-RPC `serversettings/view_distance/set` and
+    ///   `serversettings/simulation_distance/set`
+    ///   (`server/jsonrpc/IncomingRpcMethods.java:103,105`) →
+    ///   `DedicatedServer.setViewDistance/setSimulationDistance` →
+    ///   `PlayerList.setViewDistance` (888-899: broadcast
+    ///   `ClientboundSetChunkCacheRadiusPacket(viewDistance)`, varint, then
+    ///   `ChunkMap.setServerViewDistance` re-tracks every player, dropping
+    ///   chunks outside the new view with `ClientboundForgetLevelChunkPacket`)
+    ///   and `PlayerList.setSimulationDistance` (901-912:
+    ///   `ClientboundSetSimulationDistancePacket`, varint).
+    /// EXPECT: Login view 6 / simulation 5; after set view 3: exactly one
+    ///   SetChunkCacheRadius(3) and ForgetChunk(5, 0) but no ForgetChunk(0, 0);
+    ///   after set simulation 2: exactly one SetSimulationDistance(2).
+    /// DETECTS: properties or RPC not reaching the server, management
+    ///   transport broken.
+    #[tokio::test]
+    #[ignore = "requires stock vanilla 26.3"]
+    async fn stock_view_and_simulation_distance_properties_and_rpc() {
+        let stock = Stock::start_with(
+            "smolmc-flat",
+            StockOptions::default()
+                .view_distance(6)
+                .simulation_distance(5)
+                .management_server(),
+        )
+        .await;
+        stock.freeze().await;
+        let c = stock.join("VlView").await;
+        let login = c.st().events.iter().find_map(|e| match e.pkt {
+            Cb::Login { view, sim, .. } => Some((view, sim)),
+            _ => None,
+        });
+        assert_eq!(login, Some((6, 5)), "Login (view, simulation)");
+        until_stock(&stock, &c, "chunk (5, 0) within view 6", |c| {
+            c.st().chunks.contains_key(&(5, 0))
+        })
+        .await;
+
+        let m = c.mark();
+        stock.set_view_distance(3).await;
+        let ev = c.events_since(m);
+        let radius: Vec<_> = ev
+            .iter()
+            .filter(|e| e.id == vanilla::play_cb::SET_CHUNK_CACHE_RADIUS)
+            .map(|e| e.raw.clone())
+            .collect();
+        assert_eq!(
+            radius,
+            vec![vec![3u8]],
+            "SetChunkCacheRadius:\n{}",
+            fmt_events(&ev)
+        );
+        let forgot = |x: i32, z: i32| {
+            ev.iter()
+                .any(|e| matches!(e.pkt, Cb::ForgetChunk { x: fx, z: fz } if (fx, fz) == (x, z)))
+        };
+        assert!(
+            forgot(5, 0),
+            "chunk (5, 0) not forgotten after view 3:\n{}",
+            fmt_events(&ev)
+        );
+        assert!(!forgot(0, 0), "own chunk forgotten:\n{}", fmt_events(&ev));
+
+        let m = c.mark();
+        stock.set_simulation_distance(2).await;
+        let ev = c.events_since(m);
+        let sim: Vec<_> = ev
+            .iter()
+            .filter(|e| e.id == vanilla::play_cb::SET_SIMULATION_DISTANCE)
+            .map(|e| e.raw.clone())
+            .collect();
+        assert_eq!(
+            sim,
+            vec![vec![2u8]],
+            "SetSimulationDistance:\n{}",
+            fmt_events(&ev)
+        );
+        c.assert_healthy();
+    }
+}

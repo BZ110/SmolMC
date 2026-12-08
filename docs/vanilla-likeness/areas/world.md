@@ -59,3 +59,114 @@ The subsequent 24-case rerun had six passes and 18 failures. A one-chunk
 crossing from x=0.5 to x=-0.25 reported the negative center and retained
 the origin chunk. A torch placed through UseItemOn reproduced the missing
 block light in the late joiner's chunk.
+
+## Edge-case expansion, 2026-12-08 (World complete)
+
+The World category now has the same edge-case coverage as Combat. Seven
+slices, a systematic completeness audit and a residual pass authored tests
+from `unz/`. Each scenario has a stock vanilla 26.3 witness running the same
+code. The completion record is the audit matrix in
+[world-edge_waudit](world-edge_waudit.md). Its rows cover every serverbound
+handler, every clientbound World packet with its emission sites, PlayerList,
+ChunkMap and entity tracking, ServerLevel tick phases, all 102 command classes
+and their 548 translation keys, all 59 game rules, world border, dimensions,
+saved player data, scoreboard, teams, bossbars, titles and experience. Each
+row is covered by a named test, or marked not coverable because vanilla gives
+no useful RNG bound, nothing is visible on the wire, or it depends on the
+environment (for example Mojang session keys). No row is left waiting on a
+harness capability. Status of every new case: **Awaiting independent
+validation**. The authoring rules are in
+[WORLD_EDGE_BRIEF.md](../WORLD_EDGE_BRIEF.md).
+
+| Slice | Document | SmolMC pass / fail | Stock witnesses |
+| --- | --- | --- | --- |
+| Session lifecycle and chat: keep-alive, latency, chat validation and spam, `/msg` family, player list, suggestions, pick item, load gating | [world-edge_session](world-edge_session.md) | 3 / 42 | 38, all pass |
+| Movement and teleports: speed limits, moved wrongly, float kick, teleport acks and resend, vehicles, pose | [world-edge_move](world-edge_move.md) | 11 / 83 | 91, all pass |
+| Chunks, light, tracking: view sets, batches, chunk and light encoding, block updates, tracking ranges and move packets | [world-edge_chunks](world-edge_chunks.md) | 7 / 45 | 51, all pass |
+| Time, weather, sleep, border: 26.3 clocks and timelines, `/time`, `/weather` ramps, sleeping rules, every `/worldborder` subcommand | [world-edge_env](world-edge_env.md) | 1 / 51 | 51, all pass |
+| Commands and permissions: exact command trees, parse errors, selectors, world, teleport, admin, block, execute and suggestion commands | [world-edge_cmds](world-edge_cmds.md) | 1 / 43 | 43, all pass |
+| Persistence, worldgen, dimensions: rejoin and restart data, presets, portals, travel, the End | [world-edge_dims](world-edge_dims.md) | 4 / 53 | 47, all pass |
+| Social surface: player list actions, game modes, teams, scoreboard, bossbars, titles, XP | [world-edge_social](world-edge_social.md) | 1 / 74 | 73, all pass |
+| Completeness audit and matrix: data and functions, remaining command keys, gateways, palettes, handlers, game rules, advancements, debug packets | [world-edge_waudit](world-edge_waudit.md) | 9 / 137 | 138, all pass |
+| Residual pass: permission levels 1–3, same-world restart, load gating, live view distance, feature packs, resource packs, spawn protection, `place`, raids, debug subscriptions | [world-edge_wres](world-edge_wres.md) | 10 / 58 | 59, all pass |
+| **Total** | | **47 / 586** | **591** |
+
+Integrated run on main (`target/vl-status/world-final.log`, 8 threads,
+113.65 s): **1,650 World registrations: 117 pass, 939 fail, 594 ignored.**
+The pre-expansion baseline (`world-baseline.log`) had 426 registrations
+(70 pass, 353 fail, 3 ignored). No pre-existing World test changed result.
+Witnesses that tripped `INFRA:`/ENV guards under multi-agent load passed on
+a rerun alone; the slice documents list them. No expectation was weakened.
+
+### Harness capabilities added for World
+
+- `harness-world-2026-12-08.patch` adds `StockOptions`:
+  - operator levels 0–4 through `ops.json`, and `op-permission-level`;
+  - any `server.properties` key;
+  - view and simulation distance, live through vanilla's JSON-RPC
+    management server;
+  - same-world `restart`;
+  - `join_with` without PlayerLoaded.
+- `world-edge_wres-harness.patch` adds `AutoReply::resource_pack` (answers
+  configuration-phase pack pushes) and `StockOptions::client_inbound_limit`
+  for packets above the 256 KiB client frame limit.
+- The defaults are unchanged. Self-tests and stock demonstration witnesses
+  cover each capability.
+
+### Most common first failures in the new cases
+
+PRM-01, the missing operator grant and console, dominates. Many tests now
+also need `ops.json` levels or `server.properties` keys that SmolMC lacks.
+Notable behavioural defects:
+- **Chat and commands:** player chat is relayed as SystemChat; parse errors
+  collapse to "Command unavailable."; the non-op command tree leaks 12
+  literals and has none of the 10 vanilla non-op commands.
+- **Movement:** there is no "moved too quickly" check; rejected moves snap to
+  the collision point; no float kick; no teleport resend.
+- **Load gating:** the gate is one tick short, and UseItem and UseItemOn are
+  handled before PlayerLoaded.
+- **Chunks and tracking:**
+  - Late joiners get base terrain followed by block edits.
+  - The view set is 5x5 instead of 7x7.
+  - Chunk batches stall after an ack.
+  - LightUpdate is sent for interior chunks.
+  - The 32-block tracking edge is not enforced.
+  - Every movement goes out as a position sync.
+- **Persistence:** position, game mode, fire and game time are not kept
+  across a rejoin or restart.
+- **Time and sleep:** the join time sync lists only the overworld clock, at
+  rate 0. Beds skip straight to morning with literal chat text.
+- **Player list:** it lacks latency and hat actions.
+
+The full tables are in each slice document (`WLD-edge_<slice>-NN`).
+
+### Existing tests the slices believe are wrong (not edited)
+
+Each item is recorded with source and stock evidence in its slice document,
+for independent review:
+- `commands_matrix::scoreboard_players_set_add_remove_and_reset`: vanilla
+  sends ResetScore with no objective.
+- `commands_matrix` `tag @s list` with no tags: vanilla gives
+  `commands.tag.list.multiple.empty`.
+- `lighting_deep::{breaking_placed_torch_clears_block_light_to_zero,
+  placing_opaque_block_on_lit_path_updates_light_dynamically}`: vanilla sends
+  no LightUpdate for an interior chunk.
+- `session::movement_corrects_one_float_above_speed_boundary`: the limit
+  includes the resting-motion term.
+- `clocks[0]` readers in `commands_matrix`, `commands_deep`,
+  `gamerules_modes`, `multiplayer_races` and `survival/beds.rs`: a full sync
+  carries two clocks in hash-map order.
+- `edge_dims_level::difficulty_persists_across_restart`:
+  `DedicatedServer.forceDifficulty` resets it to the property (EASY). Only
+  the lock persists.
+- `movement::` hovering-kick: fragile on stock, not witnessed.
+
+### Scope notes
+
+- The harness uses `enforce-secure-profile=false` (unsigned chat). Vanilla's
+  dedicated default is `true`. Signed chat needs Mojang keys and is
+  environment-dependent.
+- Hand-offs outside World with no tests anywhere: signs, books, beacons,
+  trades, maps, technical blocks (structure, jigsaw, test blocks), the
+  crafter slot-state packet, `lava_source_conversion`. They belong to Blocks,
+  Items and Entities.

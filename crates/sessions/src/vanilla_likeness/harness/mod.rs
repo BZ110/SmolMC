@@ -47,7 +47,7 @@ use codec::{DecodeError, Rd, Wr};
 use packets::{Cb, ChunkLayout, Stack, out};
 use smolmc_network::{
     Config as NetConfig, Metrics as NetMetrics, serve_with,
-    transport::{ByteBudget, CONTROL_LIMIT, Connection},
+    transport::{ByteBudget, CONTROL_LIMIT, Connection, TcpInbound, TcpOutbound},
 };
 use smolmc_protocol_777::login;
 use std::{
@@ -207,6 +207,13 @@ pub struct AutoReply {
     pub teleport: bool,
     pub chunk_batch: bool,
     pub player_loaded: bool,
+    /// Answer to a configuration-phase `ClientboundResourcePackPushPacket`:
+    /// `Some(action)` sends `ServerboundResourcePackPacket(id, action)`
+    /// (`Action` ordinal: SUCCESSFULLY_LOADED 0, DECLINED 1, ...); `None`
+    /// (default) ignores it, as before. A server with `resource-pack` set
+    /// waits for a terminal answer (`ServerConfigurationPacketListenerImpl
+    /// .handleResourcePackResponse`), so such a join needs `Some`.
+    pub resource_pack: Option<i32>,
 }
 impl Default for AutoReply {
     fn default() -> Self {
@@ -215,6 +222,7 @@ impl Default for AutoReply {
             teleport: true,
             chunk_batch: true,
             player_loaded: true,
+            resource_pack: None,
         }
     }
 }
@@ -287,6 +295,8 @@ pub struct ClientState {
     pub self_meta: HashMap<u8, packets::MetaValue>,
     pub auto: AutoReply,
     pub loaded_sent: bool,
+    /// Raw configuration-phase ResourcePackPush packets (id included).
+    pub resource_pack_pushes: Vec<Vec<u8>>,
     pub batches: usize,
     /// Current level key (`CommonPlayerSpawnInfo.dimension`) from the last
     /// Login / Respawn.
@@ -1194,6 +1204,7 @@ impl Client {
             .send(&Wr::packet(vanilla::login_sb::LOGIN_ACKNOWLEDGED).0)
             .await
             .unwrap();
+        let mut conn = ClientConn::from(conn);
         configure_client(&mut conn, &state).await;
         let (tx, rx) = mpsc::unbounded_channel();
         let task = tokio::spawn(pump(
@@ -1335,11 +1346,64 @@ async fn client_socket(address: std::net::SocketAddr) -> (TcpStream, AckPolicy) 
     }
 }
 
+/// The harness client's side of a connection: the network crate's inbound
+/// half (default, every existing caller), or the stock-only
+/// [`stock::WideInbound`] opted into with
+/// `StockOptions::client_inbound_limit` for packets above the network
+/// crate's 256 KiB client frame limit (`transport::OUTPUT_LIMIT`).
+pub(crate) struct ClientConn {
+    pub inbound: ClientInbound,
+    pub outbound: TcpOutbound,
+}
+pub(crate) enum ClientInbound {
+    Net(TcpInbound),
+    Wide(stock::WideInbound),
+}
+/// A received packet from either inbound kind.
+pub(crate) enum InPacket {
+    Net(smolmc_network::transport::Packet),
+    Wide(Vec<u8>),
+}
+impl std::ops::Deref for InPacket {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        match self {
+            Self::Net(p) => p,
+            Self::Wide(v) => v,
+        }
+    }
+}
+impl ClientInbound {
+    pub(crate) async fn read_packet(&mut self) -> io::Result<InPacket> {
+        match self {
+            Self::Net(i) => i.read_packet().await.map(InPacket::Net),
+            Self::Wide(i) => i.read_packet().await.map(InPacket::Wide),
+        }
+    }
+}
+impl ClientConn {
+    pub(crate) fn enable_compression(&mut self, threshold: usize) -> io::Result<()> {
+        match &mut self.inbound {
+            ClientInbound::Net(i) => i.enable_compression(threshold)?,
+            ClientInbound::Wide(i) => i.enable_compression(threshold),
+        }
+        self.outbound.enable_compression(threshold)
+    }
+}
+impl From<Connection> for ClientConn {
+    fn from(c: Connection) -> Self {
+        Self {
+            inbound: ClientInbound::Net(c.inbound),
+            outbound: c.outbound,
+        }
+    }
+}
+
 /// Configuration phase as a vanilla client runs it: ClientInformation first,
 /// then answer known packs, record registry data, echo keep-alives, and
 /// acknowledge FinishConfiguration. Shared by the SmolMC and stock-server
 /// backends.
-async fn configure_client(conn: &mut Connection, state: &Arc<Mutex<ClientState>>) {
+async fn configure_client(conn: &mut ClientConn, state: &Arc<Mutex<ClientState>>) {
     // Configuration: client information first (vanilla client order).
     let mut info = Wr::packet(vanilla::configuration_sb::CLIENT_INFORMATION);
     // language, viewDistance, chatVisibility FULL(0), colors, skin parts
@@ -1392,6 +1456,18 @@ async fn configure_client(conn: &mut Connection, state: &Arc<Mutex<ClientState>>
                 r.finish().expect("registry data trailing bytes");
                 lock_now(&state, "ClientState (pump)").record_registry(reg, entries);
             }
+            vanilla::configuration_cb::RESOURCE_PACK_PUSH => {
+                let action = {
+                    let mut st = lock_now(state, "ClientState (configuration)");
+                    st.resource_pack_pushes.push(p.to_vec());
+                    st.auto.resource_pack
+                };
+                if let Some(action) = action {
+                    let mut w = Wr::packet(vanilla::configuration_sb::RESOURCE_PACK);
+                    w.raw(&r.uuid().unwrap()).varint(action);
+                    conn.outbound.send(&w.0).await.unwrap();
+                }
+            }
             vanilla::configuration_cb::KEEP_ALIVE => {
                 let id = r.i64().unwrap();
                 let mut w = Wr::packet(vanilla::configuration_sb::KEEP_ALIVE);
@@ -1414,7 +1490,7 @@ async fn configure_client(conn: &mut Connection, state: &Arc<Mutex<ClientState>>
 }
 
 async fn pump(
-    mut conn: Connection,
+    mut conn: ClientConn,
     ack: AckPolicy,
     mut rx: mpsc::UnboundedReceiver<Vec<Vec<u8>>>,
     state: Arc<Mutex<ClientState>>,

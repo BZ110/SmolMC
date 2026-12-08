@@ -1,0 +1,433 @@
+diff -ru a/crates/sessions/src/vanilla_likeness/harness/mod.rs b/crates/sessions/src/vanilla_likeness/harness/mod.rs
+--- a/crates/sessions/src/vanilla_likeness/harness/mod.rs	2026-12-08 08:08:09
++++ b/crates/sessions/src/vanilla_likeness/harness/mod.rs	2026-12-08 08:08:09
+@@ -47,7 +47,7 @@
+ use packets::{Cb, ChunkLayout, Stack, out};
+ use smolmc_network::{
+     Config as NetConfig, Metrics as NetMetrics, serve_with,
+-    transport::{ByteBudget, CONTROL_LIMIT, Connection},
++    transport::{ByteBudget, CONTROL_LIMIT, Connection, TcpInbound, TcpOutbound},
+ };
+ use smolmc_protocol_777::login;
+ use std::{
+@@ -207,6 +207,13 @@
+     pub teleport: bool,
+     pub chunk_batch: bool,
+     pub player_loaded: bool,
++    /// Answer to a configuration-phase `ClientboundResourcePackPushPacket`:
++    /// `Some(action)` sends `ServerboundResourcePackPacket(id, action)`
++    /// (`Action` ordinal: SUCCESSFULLY_LOADED 0, DECLINED 1, ...); `None`
++    /// (default) ignores it, as before. A server with `resource-pack` set
++    /// waits for a terminal answer (`ServerConfigurationPacketListenerImpl
++    /// .handleResourcePackResponse`), so such a join needs `Some`.
++    pub resource_pack: Option<i32>,
+ }
+ impl Default for AutoReply {
+     fn default() -> Self {
+@@ -215,6 +222,7 @@
+             teleport: true,
+             chunk_batch: true,
+             player_loaded: true,
++            resource_pack: None,
+         }
+     }
+ }
+@@ -287,6 +295,8 @@
+     pub self_meta: HashMap<u8, packets::MetaValue>,
+     pub auto: AutoReply,
+     pub loaded_sent: bool,
++    /// Raw configuration-phase ResourcePackPush packets (id included).
++    pub resource_pack_pushes: Vec<Vec<u8>>,
+     pub batches: usize,
+     /// Current level key (`CommonPlayerSpawnInfo.dimension`) from the last
+     /// Login / Respawn.
+@@ -1194,6 +1204,7 @@
+             .send(&Wr::packet(vanilla::login_sb::LOGIN_ACKNOWLEDGED).0)
+             .await
+             .unwrap();
++        let mut conn = ClientConn::from(conn);
+         configure_client(&mut conn, &state).await;
+         let (tx, rx) = mpsc::unbounded_channel();
+         let task = tokio::spawn(pump(
+@@ -1335,11 +1346,64 @@
+     }
+ }
+ 
++/// The harness client's side of a connection: the network crate's inbound
++/// half (default, every existing caller), or the stock-only
++/// [`stock::WideInbound`] opted into with
++/// `StockOptions::client_inbound_limit` for packets above the network
++/// crate's 256 KiB client frame limit (`transport::OUTPUT_LIMIT`).
++pub(crate) struct ClientConn {
++    pub inbound: ClientInbound,
++    pub outbound: TcpOutbound,
++}
++pub(crate) enum ClientInbound {
++    Net(TcpInbound),
++    Wide(stock::WideInbound),
++}
++/// A received packet from either inbound kind.
++pub(crate) enum InPacket {
++    Net(smolmc_network::transport::Packet),
++    Wide(Vec<u8>),
++}
++impl std::ops::Deref for InPacket {
++    type Target = [u8];
++    fn deref(&self) -> &[u8] {
++        match self {
++            Self::Net(p) => p,
++            Self::Wide(v) => v,
++        }
++    }
++}
++impl ClientInbound {
++    pub(crate) async fn read_packet(&mut self) -> io::Result<InPacket> {
++        match self {
++            Self::Net(i) => i.read_packet().await.map(InPacket::Net),
++            Self::Wide(i) => i.read_packet().await.map(InPacket::Wide),
++        }
++    }
++}
++impl ClientConn {
++    pub(crate) fn enable_compression(&mut self, threshold: usize) -> io::Result<()> {
++        match &mut self.inbound {
++            ClientInbound::Net(i) => i.enable_compression(threshold)?,
++            ClientInbound::Wide(i) => i.enable_compression(threshold),
++        }
++        self.outbound.enable_compression(threshold)
++    }
++}
++impl From<Connection> for ClientConn {
++    fn from(c: Connection) -> Self {
++        Self {
++            inbound: ClientInbound::Net(c.inbound),
++            outbound: c.outbound,
++        }
++    }
++}
++
+ /// Configuration phase as a vanilla client runs it: ClientInformation first,
+ /// then answer known packs, record registry data, echo keep-alives, and
+ /// acknowledge FinishConfiguration. Shared by the SmolMC and stock-server
+ /// backends.
+-async fn configure_client(conn: &mut Connection, state: &Arc<Mutex<ClientState>>) {
++async fn configure_client(conn: &mut ClientConn, state: &Arc<Mutex<ClientState>>) {
+     // Configuration: client information first (vanilla client order).
+     let mut info = Wr::packet(vanilla::configuration_sb::CLIENT_INFORMATION);
+     // language, viewDistance, chatVisibility FULL(0), colors, skin parts
+@@ -1392,6 +1456,18 @@
+                 r.finish().expect("registry data trailing bytes");
+                 lock_now(&state, "ClientState (pump)").record_registry(reg, entries);
+             }
++            vanilla::configuration_cb::RESOURCE_PACK_PUSH => {
++                let action = {
++                    let mut st = lock_now(state, "ClientState (configuration)");
++                    st.resource_pack_pushes.push(p.to_vec());
++                    st.auto.resource_pack
++                };
++                if let Some(action) = action {
++                    let mut w = Wr::packet(vanilla::configuration_sb::RESOURCE_PACK);
++                    w.raw(&r.uuid().unwrap()).varint(action);
++                    conn.outbound.send(&w.0).await.unwrap();
++                }
++            }
+             vanilla::configuration_cb::KEEP_ALIVE => {
+                 let id = r.i64().unwrap();
+                 let mut w = Wr::packet(vanilla::configuration_sb::KEEP_ALIVE);
+@@ -1414,7 +1490,7 @@
+ }
+ 
+ async fn pump(
+-    mut conn: Connection,
++    mut conn: ClientConn,
+     ack: AckPolicy,
+     mut rx: mpsc::UnboundedReceiver<Vec<Vec<u8>>>,
+     state: Arc<Mutex<ClientState>>,
+diff -ru a/crates/sessions/src/vanilla_likeness/harness/stock.rs b/crates/sessions/src/vanilla_likeness/harness/stock.rs
+--- a/crates/sessions/src/vanilla_likeness/harness/stock.rs	2026-12-08 08:08:09
++++ b/crates/sessions/src/vanilla_likeness/harness/stock.rs	2026-12-08 08:08:09
+@@ -256,6 +256,10 @@
+     pub ops: Vec<(String, u8)>,
+     /// Enables the JSON-RPC management server (needed by [`Stock::rpc`]).
+     pub management: bool,
++    /// Opt-in: largest decompressed clientbound packet the harness clients
++    /// of this server accept ([`StockOptions::client_inbound_limit`]).
++    /// `None` (default): the network crate's client receiver, unchanged.
++    pub client_inbound_limit: Option<usize>,
+ }
+ 
+ impl StockOptions {
+@@ -312,6 +316,32 @@
+         self
+     }
+ 
++    /// Opt-in for scenarios whose server legitimately sends one packet
++    /// above the network crate's 256 KiB client frame limit
++    /// (`smolmc_network::transport::OUTPUT_LIMIT`, which the default
++    /// receiver rejects with "compressed packet exceeds budget"), e.g. the
++    /// ~1745-entry (~395 KB) `ClientboundRecipeBookAddPacket` of `/recipe
++    /// give @s *` or of the rewards of `advancement grant @s everything`,
++    /// or more than the receiver's 8 MiB/s per-connection work budget
++    /// ("connection inbound work budget exceeded": a rejoin inside the
++    /// Nether sends the whole Nether view at once). Clients joined to this
++    /// server ([`Stock::join_with`])
++    /// then read Play, login and configuration packets with
++    /// [`WideInbound`]: vanilla framing (`Varint21FrameDecoder`, at most
++    /// 3-byte lengths) and `CompressionDecoder` checks, decompressed size
++    /// at most `bytes` (`1..=8388608`, vanilla's
++    /// `CompressionDecoder.MAXIMUM_UNCOMPRESSED_LENGTH`), and no work
++    /// budget (the peer is the trusted local reference server). No effect
++    /// on the server, on `script_args` or on SmolMC.
++    pub fn client_inbound_limit(mut self, bytes: usize) -> Self {
++        assert!(
++            (1..=WideInbound::VANILLA_MAX_UNCOMPRESSED).contains(&bytes),
++            "client_inbound_limit {bytes} is not 1..=8388608"
++        );
++        self.client_inbound_limit = Some(bytes);
++        self
++    }
++
+     /// `reference_server.py` arguments. `--op` entries only when `with_ops`
+     /// (a plain restart keeps the world's own `ops.json`).
+     pub fn script_args(&self, with_ops: bool) -> Vec<String> {
+@@ -684,7 +714,14 @@
+     pub async fn join_with(&self, name: &str, auto: AutoReply) -> Client {
+         let mark = self.mark();
+         let (client, local) =
+-            Client::connect_stock(self.address, name, auto, Arc::clone(&self.shared)).await;
++            Client::connect_stock(
++                self.address,
++                name,
++                auto,
++                Arc::clone(&self.shared),
++                self.options.client_inbound_limit,
++            )
++            .await;
+         let needle = join_log_needle(name, local);
+         let end = std::time::Instant::now() + CONSOLE_LIMIT;
+         loop {
+@@ -948,6 +985,91 @@
+     false
+ }
+ 
++/// Opt-in client receiver for stock servers
++/// ([`StockOptions::client_inbound_limit`]). Plain TCP (stock runs offline,
++/// no encryption). Frames: VarInt length of at most 3 bytes, as
++/// `network/Varint21FrameDecoder.java` reads them. With compression on
++/// (`network/CompressionDecoder.java` `decode`): VarInt data length, 0 =
++/// uncompressed rest; otherwise the declared size must be at least the
++/// threshold and at most the limit (vanilla: `MAXIMUM_UNCOMPRESSED_LENGTH`
++/// 8388608), and the zlib stream must inflate to exactly that size.
++pub(crate) struct WideInbound {
++    io: tokio::io::BufReader<tokio::net::tcp::OwnedReadHalf>,
++    limit: usize,
++    threshold: Option<usize>,
++}
++
++impl WideInbound {
++    /// `CompressionDecoder.MAXIMUM_UNCOMPRESSED_LENGTH`.
++    pub const VANILLA_MAX_UNCOMPRESSED: usize = 8_388_608;
++
++    fn new(read: tokio::net::tcp::OwnedReadHalf, limit: usize) -> Self {
++        Self {
++            io: tokio::io::BufReader::new(read),
++            limit,
++            threshold: None,
++        }
++    }
++
++    pub(crate) fn enable_compression(&mut self, threshold: usize) {
++        self.threshold = Some(threshold);
++    }
++
++    pub(crate) async fn read_packet(&mut self) -> std::io::Result<Vec<u8>> {
++        Self::decode_next(&mut self.io, self.limit, self.threshold).await
++    }
++
++    /// One packet from `io` (frame, then optional decompression).
++    async fn decode_next<R: tokio::io::AsyncRead + Unpin>(
++        io: &mut R,
++        limit: usize,
++        threshold: Option<usize>,
++    ) -> std::io::Result<Vec<u8>> {
++        use tokio::io::AsyncReadExt;
++        let bad = |m: &str| std::io::Error::new(std::io::ErrorKind::InvalidData, m.to_string());
++        let mut length = 0usize;
++        for i in 0..3 {
++            let b = io.read_u8().await?;
++            length |= usize::from(b & 0x7f) << (7 * i);
++            if b & 0x80 == 0 {
++                break;
++            }
++            if i == 2 {
++                return Err(bad("frame length exceeds 21 bits"));
++            }
++        }
++        let mut body = vec![0; length];
++        io.read_exact(&mut body).await?;
++        let Some(threshold) = threshold else {
++            return Ok(body);
++        };
++        let mut r = Rd::new(&body);
++        let declared = r.varint().map_err(|_| bad("bad data length"))?;
++        let used = body.len() - r.remaining();
++        if declared == 0 {
++            body.drain(..used);
++            return Ok(body);
++        }
++        let declared = usize::try_from(declared).map_err(|_| bad("negative data length"))?;
++        if declared < threshold {
++            return Err(bad("badly compressed packet: below threshold"));
++        }
++        if declared > limit {
++            return Err(bad("compressed packet above client_inbound_limit"));
++        }
++        let mut out = vec![0; declared + 1];
++        let mut z = flate2::Decompress::new(true);
++        let status = z
++            .decompress(&body[used..], &mut out, flate2::FlushDecompress::Finish)
++            .map_err(|_| bad("invalid zlib stream"))?;
++        if status != flate2::Status::StreamEnd || z.total_out() as usize != declared {
++            return Err(bad("zlib length mismatch"));
++        }
++        out.truncate(declared);
++        Ok(out)
++    }
++}
++
+ impl Client {
+     /// Connects to a stock server: real handshake and offline login, then
+     /// the shared configuration phase and packet pump. Also returns the
+@@ -957,12 +1079,28 @@
+         name: &str,
+         auto: AutoReply,
+         shared: Arc<Shared>,
++        wide: Option<usize>,
+     ) -> (Self, std::net::SocketAddr) {
+         let (stream, ack) = client_socket(address).await;
+         let local = stream.local_addr().expect("harness client local address");
+-        let mut conn = Connection::new(stream, ByteBudget::new(4 << 20));
+-        conn.inbound.receive_server_packets().unwrap();
+-        conn.inbound.set_work_limit(8 << 20).unwrap();
++        let mut conn = match wide {
++            None => {
++                let mut conn = Connection::new(stream, ByteBudget::new(4 << 20));
++                conn.inbound.receive_server_packets().unwrap();
++                conn.inbound.set_work_limit(8 << 20).unwrap();
++                ClientConn::from(conn)
++            }
++            Some(limit) => {
++                let (read, write) = stream.into_split();
++                ClientConn {
++                    inbound: ClientInbound::Wide(WideInbound::new(read, limit)),
++                    outbound: smolmc_network::transport::Outbound::new(
++                        write,
++                        ByteBudget::new(4 << 20),
++                    ),
++                }
++            }
++        };
+         conn.outbound
+             .send(&stock_handshake(address.port()))
+             .await
+@@ -1201,6 +1339,82 @@
+         }
+     }
+ 
++    /// `client_inbound_limit` is opt-in: the default options carry `None`
++    /// (every existing caller keeps the network crate's receiver) and the
++    /// option renders no `reference_server.py` argument; out-of-range
++    /// limits are refused.
++    #[test]
++    fn client_inbound_limit_is_opt_in() {
++        assert_eq!(StockOptions::default().client_inbound_limit, None);
++        let o = StockOptions::default().client_inbound_limit(4 << 20);
++        assert_eq!(o.client_inbound_limit, Some(4 << 20));
++        assert!(o.script_args(true).is_empty());
++        assert!(std::panic::catch_unwind(|| StockOptions::default().client_inbound_limit(0)).is_err());
++        assert!(
++            std::panic::catch_unwind(|| StockOptions::default().client_inbound_limit(8_388_609))
++                .is_err()
++        );
++    }
++
++    /// One compressed frame (`CompressionEncoder` layout: VarInt frame
++    /// length, VarInt data length, zlib body).
++    fn compressed_frame(payload: &[u8]) -> Vec<u8> {
++        use std::io::Write as _;
++        let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
++        z.write_all(payload).unwrap();
++        let zipped = z.finish().unwrap();
++        let mut inner = Wr(Vec::new());
++        inner.varint(payload.len() as i32).raw(&zipped);
++        let mut frame = Wr(Vec::new());
++        frame.varint(inner.0.len() as i32).raw(&inner.0);
++        frame.0
++    }
++
++    /// A 300 000-byte packet (above `OUTPUT_LIMIT` 262144): the default
++    /// receiver (`receive_server_packets`) rejects it with "compressed
++    /// packet exceeds budget" (what closed the client on `/recipe give
++    /// @s *`); [`WideInbound`] decodes it byte-exactly, passes uncompressed
++    /// frames through, and still rejects a declared size above its limit
++    /// or below the threshold.
++    #[tokio::test]
++    async fn wide_inbound_accepts_what_the_default_receiver_rejects() {
++        use tokio::io::AsyncWriteExt;
++        let payload: Vec<u8> = (0..300_000u32).map(|i| (i % 251) as u8).collect();
++        let frame = compressed_frame(&payload);
++
++        let (mut tx, rx) = tokio::io::duplex(1 << 20);
++        let mut net = smolmc_network::transport::Inbound::new(rx, ByteBudget::new(4 << 20));
++        net.receive_server_packets().unwrap();
++        net.set_work_limit(8 << 20).unwrap();
++        net.enable_compression(256).unwrap();
++        tx.write_all(&frame).await.unwrap();
++        let e = net.read_packet().await.err().expect("default receiver must reject");
++        assert_eq!(e.to_string(), "compressed packet exceeds budget");
++
++        let mut src: &[u8] = &frame;
++        let got = WideInbound::decode_next(&mut src, 4 << 20, Some(256)).await.unwrap();
++        assert_eq!(got, payload);
++
++        let mut plain = Wr(Vec::new());
++        plain.varint(4).varint(0).raw(&[1, 2, 3]);
++        let mut src: &[u8] = &plain.0;
++        assert_eq!(
++            WideInbound::decode_next(&mut src, 4 << 20, Some(256)).await.unwrap(),
++            vec![1, 2, 3]
++        );
++        let mut src: &[u8] = &plain.0;
++        assert_eq!(
++            WideInbound::decode_next(&mut src, 4 << 20, None).await.unwrap(),
++            vec![0, 1, 2, 3]
++        );
++
++        let mut src: &[u8] = &frame;
++        assert!(WideInbound::decode_next(&mut src, 299_999, Some(256)).await.is_err());
++        let small = compressed_frame(&[7; 100]);
++        let mut src: &[u8] = &small;
++        assert!(WideInbound::decode_next(&mut src, 4 << 20, Some(256)).await.is_err());
++    }
++
+     /// Plays a scripted offline login + configuration against
+     /// `connect_stock` with `auto`, then sends `ChunkBatchFinished` and a
+     /// keep-alive, and returns every Play packet the client sent up to and
+@@ -1246,7 +1460,7 @@
+             player_entities: Mutex::new(Vec::new()),
+             fixed_tick: AtomicU64::new(0),
+         });
+-        let (_client, _) = Client::connect_stock(address, "Pat", auto, shared).await;
++        let (_client, _) = Client::connect_stock(address, "Pat", auto, shared, None).await;
+         real_deadline(PHASE_LIMIT, "scripted play replies", peer)
+             .await
+             .unwrap()
+@@ -1378,7 +1592,7 @@
+             fixed_tick: AtomicU64::new(41),
+         });
+         let (client, local) =
+-            Client::connect_stock(address, "Alex", AutoReply::default(), shared).await;
++            Client::connect_stock(address, "Alex", AutoReply::default(), shared, None).await;
+         assert_eq!(local.ip(), std::net::IpAddr::from([127, 0, 0, 1]));
+         assert_ne!(local.port(), address.port());
+         let reply = real_deadline(PHASE_LIMIT, "keep-alive reply", peer)

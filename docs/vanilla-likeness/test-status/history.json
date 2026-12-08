@@ -147,5 +147,29 @@
       }
     },
     "results": "runs/combat-edge-complete.tsv"
+  },
+  {
+    "id": "world-edge-complete",
+    "date": "2026-12-08",
+    "label": "World edge-case coverage complete",
+    "passed": 2813,
+    "failed": 2980,
+    "missing": 6535,
+    "ignored": 1691,
+    "evidence": {
+      "log": {
+        "path": "target/vl-status/run.log",
+        "sha256": "98a30cb2b2fe7ba6acad7cc0f4229e32ffa3167f38581a6d7aeb451ad28b7975"
+      },
+      "failure_index": {
+        "path": "target/vl-status/failures.tsv",
+        "sha256": "06f34ce701023ca0c268a830f0da64864df4eee04d9a33b09f05bfc881fd90b1"
+      },
+      "registrations": {
+        "path": "target/vl-status/tests.txt",
+        "sha256": "8da8599051972cf322c48fddcd306b5aad146c5bf96b065e3f592a617844f546"
+      }
+    },
+    "results": "runs/world-edge-complete.tsv"
   }
 ]

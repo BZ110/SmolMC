@@ -11,8 +11,8 @@
 //! SmolMC parity gap or discrepancy.
 
 use super::packets::{Cb, out};
-use super::stock::Stock;
-use super::{Client, Server, Spec};
+use super::stock::{Stock, StockOptions};
+use super::{AutoReply, Client, Server, Spec};
 use crate::vanilla_likeness::vanilla;
 
 pub enum Backend {
@@ -36,6 +36,12 @@ impl Backend {
         Self::Stock(Stock::start(profile).await)
     }
 
+    /// [`Self::stock`] with [`StockOptions`] (operator levels, server
+    /// properties, management server; see `stock.rs`).
+    pub async fn stock_with(profile: &str, options: StockOptions) -> Self {
+        Self::Stock(Stock::start_with(profile, options).await)
+    }
+
     pub fn is_stock(&self) -> bool {
         matches!(self, Self::Stock(_))
     }
@@ -45,6 +51,15 @@ impl Backend {
         match self {
             Self::SmolMc(s) => s.join(name).await,
             Self::Stock(s) => s.join(name).await,
+        }
+    }
+
+    /// Joins with explicit automatic replies (e.g. `player_loaded: false`):
+    /// [`Server::join_with`] / [`Stock::join_with`].
+    pub async fn join_with(&self, name: &str, auto: AutoReply) -> Client {
+        match self {
+            Self::SmolMc(s) => s.join_with(name, auto).await,
+            Self::Stock(s) => s.join_with(name, auto).await,
         }
     }
 

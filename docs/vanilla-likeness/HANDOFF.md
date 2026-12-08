@@ -1,9 +1,30 @@
 # vanilla-likeness HANDOFF (resume here)
 
-Last updated 2026-12-08 UTC. Start with the combat edge-case COMPLETE
+Last updated 2026-12-08 UTC. Start with the World edge-case COMPLETE
 checkpoint below. Earlier sections record provenance.
 
-## Combat edge-case coverage COMPLETE, 2026-12-08 (latest)
+## World edge-case coverage COMPLETE, 2026-12-08 (latest)
+
+The World category got the combat treatment: 7 slices, a completeness audit
+and a residual pass, under [WORLD_EDGE_BRIEF.md](WORLD_EDGE_BRIEF.md). The
+completion record is [areas/world-edge_waudit.md](areas/world-edge_waudit.md).
+No row is coverable-but-unauthored or waiting on a harness capability. The
+summary, harness additions, defects and suspected-wrong existing tests are in
+[areas/world.md](areas/world.md#edge-case-expansion-2026-12-08-world-complete).
+
+- Integrated World run (`target/vl-status/world-final.log`, 8 threads):
+  1,650 registrations, 117 pass, 939 fail, 594 ignored. The new cases are
+  633 SmolMC tests (47 pass) and 591 stock witnesses, all passing on vanilla
+  26.3. Some passed only on a rerun alone after multi-agent load; the slice
+  docs record which.
+- Harness: `harness-world-2026-12-08.patch` (StockOptions: ops levels,
+  properties, distances and the RPC management server, same-world restart,
+  join without PlayerLoaded) and `areas/world-edge_wres-harness.patch`
+  (resource-pack replies, wide inbound frames). Both are applied.
+- Next categories by the same method: Protocol, Items, Survival, Blocks,
+  Entities, Crafting. See OUTSTANDING.md.
+
+## Combat edge-case coverage COMPLETE, 2026-12-08
 
 Goal (user): completely cover combat vanilla-likeness edge cases from `unz/`.
 Done in three waves (14 slices, brief: [COMBAT_EDGE_BRIEF.md](COMBAT_EDGE_BRIEF.md)).
