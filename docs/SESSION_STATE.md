@@ -1,6 +1,6 @@
 # Session state (live)
 
-**Last updated:** 2026-12-09 05:30 EST (America/Toronto), after the w1 merge (`da5b8b3`, `c47cbc7`) on top of w2, c1, `5b05fb5` and `8649c81`; local, not pushed
+**Last updated:** 2026-12-09 09:15 EST (America/Toronto), after the c2 merge (`bd33b6e`, `0ad48a4`, `0911a25`, `b50d820`, `7e94823`) on top of w1, w2, c1, `5b05fb5` and `8649c81`; local, not pushed
 
 ## Current goal
 
@@ -37,12 +37,16 @@ in isolated copies, whose patches the main session merges one at a time.
 | `8649c81` | concurrent agent, committed by Claude | Mob melee allowed in worlds with PvP disabled (player targets stay gated); new m1d probe `pvp_off_allows_zombie_melee_but_blocks_player_melee`. Found uncommitted in the working tree at 03:48; approved for commit | World 595, Combat 1,206 (identical pass lists) |
 | `4ef498b`, `014a474`, `0cf1adc`, `8da0735`, `926e14b` | Claude | Wave 2 w2 MERGED (pre-resolved patches `scratchpad/w2resolved/s1..s5.patch`, all applied cleanly with `--3way` on `a6f6b93`): vanilla beds and sleeping (replaces the accepted M4B instant bed skip, maintainer-approved in `4ef498b`); independent End clock, `/time rate` and `of`; level data in the `level.smol` sidecar, which claims save format `SMOLGR02` (`world.smol` stays `SMOLWS08`; `SMOLWS09` is still unclaimed); `/random`, `/stopwatch`, `/version`, `/transfer`, `/playsound`, `/stopsound`, `/stop`, bossbar and `/clear` fixes; Nether portal frames | World 595 → 646 (+51), Combat 1,206 → 1,207 (+1), 0 lost |
 | `da5b8b3`, `c47cbc7` | Claude | Wave 2 w1 MERGED (both patches applied cleanly with `--3way` on `4801712`): vanilla movement validation and `allow-flight` (USER-APPROVED replacement of the accepted M3/M4B movement rules: speed overrun corrected instead of disconnect, blocked move reverts to start, mismatched teleport ack handled as movement (approved on 2026-12-09, recorded in `da5b8b3`), recorded as OUTSTANDING D7); `view-distance`, `simulation-distance`, `entity-broadcast-range-percentage` and vanilla tracking ranges, with the library/harness distance kept at 2 by USER DECISION (OUTSTANDING D8) | World 646 → 688 (+42), Combat 1,207, 0 lost |
+| `bd33b6e`, `0ad48a4`, `0911a25`, `b50d820`, `7e94823` | Claude | Wave 2 c2 MERGED (`c2-1`..`c2-5` with `--3way` on `3ee7ca4`): vanilla shield blocking and damage order, lenient carried-item slots; status effect lifecycle and `--join-attack-charge` (default 0, vanilla); combat tracker and death messages through one path with c1; combat feedback details; combat effects of enchantments. Conflicts resolved keeping both sides: resistance arithmetic (c2's float order without u8 overflow), help text (`--gamemode` and `--join-attack-charge`), the w2 sleeping-victim wake in both damage paths, and `8649c81`'s mob melee with PvP off plus c2's no-damage sound for player targets. Approved loss (recorded in `7e94823`): the 5 `weapons_catalog::*_spear::full_charge_melee_damage` tests, which contradict vanilla's ignored attack packet for a `PIERCING_WEAPON` | World 688 → 693 (+5), Combat 1,207 → 1,785 (+583, 5 approved losses) |
 
 Push state (verified 20:18): `origin/main` = `c9561fe`, so `d99f024` and
 `fbb5158` ARE pushed. GitHub CI passed for `fbb5158`. CI for `c9561fe` was
 in progress at 20:18. Check with `gh run list --workflow ci.yml --limit 5`.
 
 ## In flight
+- 2026-12-09: Proceeding autonomously: Decision: started Entities E2E authoring early, in parallel with the c2 merge (test-only, isolated copies, staged at scratchpad/entities/staging, merged into main only AFTER the production push so the run/push step is unaffected). Brief: scratchpad/entities/ENTITIES_EDGE_BRIEF.md. Wave 1 slices running: edge_drops (items/XP orbs), edge_spawn (summon/spawners/despawn), edge_phys (physics/hazards), edge_sync (wire format). Queued wave 2: edge_ai (mob behaviour), edge_ride (vehicles/riding/leash), edge_breed (breeding/taming/villagers).
+
+- 2026-12-09: c2 MERGED (maintainer-approved merge, recorded in `7e94823`; see the Done table and Numbers log; logs and pass lists in scratchpad/merge-c2/logs). Next: perf patch integration in the agreed order, then the user plan (full run, README + push, Entities E2E).
 
 Five production command-family subagents, each in an isolated copy
 `/tmp/vl-work/prod-<family>`, base `719b1ed`. Each delivers
@@ -109,7 +113,10 @@ Combat 1,206, 0 lost). w2 MERGED (`4ef498b`..`926e14b`; World 646, Combat
 1,207, 0 lost). w1 MERGED (`da5b8b3`, `c47cbc7`; World 688, Combat 1,207,
 0 lost). Save-format claims so far: w2 `SMOLGR02` (`level.smol` sidecar);
 w1 none; `SMOLWS09` unclaimed. `/tmp/vl-work/wave-w2` and `wave-w1` deleted.
-Next: c2.
+c2 MERGED (09:15: `bd33b6e`, `0ad48a4`, `0911a25`, `b50d820`, `7e94823`;
+World 693, Combat 1,785; only the 5 user-approved spear losses); c2 claims no
+save format. `/tmp/vl-work/wave-c2` deleted. All four wave-2 lanes are merged.
+Next: perf patches.
 
 ## Side job: performance initiative (started 2026-12-08 ~22:00)
 
@@ -156,7 +163,12 @@ with World and Combat zero-regression gates.
 
 Known flaky tests: `combat::edge_melee_sweep::diagonal_move_0_18_no_sweep`,
 `combat::edge_mobs_skeleton::shield_blocks_skeleton_arrow` (failed once under
-load after w2, passed 5 of 5 reruns).
+load after w2, passed 5 of 5 reruns),
+`world::gamerules_modes::gamerule_mob_drops_false_suppresses_cow_loot`,
+`blocks::fluids::water_spread_is_not_delayed_by_concurrent_lighting`, and the
+workspace test `m1d_probe::server_ui_slash_commands_and_bridge_1_5` (c2 merge,
+stage 3: failed once under load with a w1 `floating too long` kick, then passed
+3 of 3 alone and in the full rerun).
 
 ## Next steps (ordered)
 
@@ -336,3 +348,5 @@ this checkout), **agent** (a subagent's isolated copy), or **README**
 | 2026-12-09 | `8649c81` | Workspace CI step + World / Combat shards | 271 / 595 / 1,206 | 271 / 1,053 / 2,668 | main. fmt, clippy `-D warnings` clean. Workspace: 271 passed, 0 failed, 13 ignored (incl. new `m1d_probe::pvp_off_allows_zombie_melee_but_blocks_player_melee`). Shards `--test-threads=4`, `target/vl-check`, World with the three weather skips: pass lists identical test by test to gate B (World) and gate A (Combat): 0 lost, 0 new. The helper fix `5b05fb5` gained no Combat passes: the 165 tests that equip a component item through `pvp_support::equip` fail because SmolMC answers `/item replace entity PvpDefender ...` with `argument.entity.notfound.entity` (167 occurrences both before and after the fix); the feedback key was never the blocker. Production defect for a later lane |
 | 2026-12-09 | `926e14b` (w2 merged, on `a6f6b93`) | Workspace CI step + World / Combat shards | 274 / 646 / 1,207 | 274 / 1,053 / 2,668 | main. fmt, clippy `-D warnings` clean. Workspace: 274 passed, 0 failed, 13 ignored. Shards `--test-threads=4`, `target/vl-check`, World with the three weather skips, test by test against the `8649c81` gate: World +51, 0 lost (`edge_env_sleep` 16, `edge_dims_portal` 6, `edge_waudit_cmd_server` 6, `edge_waudit_env_sleep` 5, `edge_dims_level` 3, `edge_env_time` 3, 2 each `edge_social_bossbar`, `edge_waudit_cmd_feedback`, `edge_wres_misc_sleep`, `edge_wres_rst_weather`, `multiplayer_races`, 1 each `edge_cmds_parse`, `edge_wres_rst_level`); Combat +1 (`edge_audit_states::damage_wakes_sleeping_player`). Shard run printed 1,206: `combat::edge_mobs_skeleton::shield_blocks_skeleton_arrow` failed once under load (`arrow blocked or landed` not reached in 400 ticks) and passed 5 of 5 reruns (3 alone with `--exact --test-threads=1`, 2 in its module at 4 threads), so it is counted as passing and is a new known flaky test |
 | 2026-12-09 | `c47cbc7` (w1 merged, on `4801712`) | Workspace CI step + World / Combat shards | 279 / 688 / 1,207 | 279 / 1,053 / 2,668 | main. fmt, clippy `-D warnings` clean. Workspace: 279 passed, 0 failed, 13 ignored. Shards `--test-threads=4`, `target/vl-check`, World with the three weather skips, test by test against the post-w2 lists: World +42, 0 lost (`edge_move_speed` 12, `edge_move_wrongly` 9, `edge_move_teleport` 6, 3 each `edge_chunks_batch`, `edge_chunks_view`, 2 each `edge_chunks_track`, `edge_move_float`, `movement`, `movement_deep`, 1 `commands_deep`; same count as w1 measured on its base, 589 → 631); Combat identical (1,207, 0 lost, 0 new) |
+| 2026-12-09 | `0ad48a4` (c2 stage 2) | Workspace CI step + World / Combat shards | 281 / 692 / 1,456 | 281 / 1,053 / 2,668 | main (c2 merge). Shards `--test-threads=4`, `target/vl-check`, World with the three weather skips. Against w1 (`merge-w2/logs/w1-*.pass`): World +4, Combat +249, 0 lost. Stage 1 gate (`bd33b6e`): 279 passed, 0 failed |
+| 2026-12-09 | `7e94823` (c2 stage 5, final) | Workspace CI step + World / Combat shards | 284 / 693 / 1,785 | 284 / 1,053 / 2,668 | main (c2 merge). fmt and clippy `-D warnings` clean at every stage; workspace 279 / 281 / 283 / 283 / 284 passed, 0 failed, 13 ignored at stages 1-5 (stage 3's first run failed `m1d_probe::server_ui_slash_commands_and_bridge_1_5` once under load, a w1 float kick; 3 of 3 alone and the full rerun passed). Against w1: World +5 (`edge_move_command::fall_flying_with_levitation_does_not_start`, `edge_move_float::slow_falling_does_not_exempt_from_float_kick`, `edge_move_wrongly::weaving_cobweb_shortfall_above_limit_reverted`, `edge_waudit_cmd_entities::effect_multiple_and_failure_keys`, `protocol_edge::attacking_self_entity_id_disconnects_with_invalid_entity`), 0 lost; Combat +583, lost only the 5 user-approved `weapons_catalog::{wooden,stone,copper,iron,golden}_spear::full_charge_melee_damage` (the diamond and netherite rows passed at stage 2 and fail again after stage 3, the same contradiction). `/item replace entity <name>` still answers `argument.entity.notfound.entity` (167 occurrences): `commands/combat.rs::item` reads `ctx.entities("targets")`, but vanilla 26.3 names that argument `target` (`ItemCommands.TARGET_PROVIDERS = ArgProvider.buildList("target", ...)`, `EntityItemAccessor.PROVIDER`), so the lookup finds no argument. Not fixed (production defect for a later lane) |
