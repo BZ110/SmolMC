@@ -1418,7 +1418,9 @@ async fn pump(
                         assert!(shift < 64);
                     }
                     r.take(8).unwrap();
-                    latest = Some(ticks);
+                    // The overworld clock comes first; a full sync also
+                    // lists the (independent) End clock.
+                    latest = latest.or(Some(ticks));
                 }
                 r.finish().unwrap();
                 if let Some(ticks) = latest {

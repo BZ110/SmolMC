@@ -807,6 +807,23 @@ impl Directory {
                     index.time_paused = paused;
                     index.shared_clock = Some(clock);
                 }
+                if let Some(live) = index.env.as_ref().and_then(|e| e.clocks()) {
+                    let now = Instant::now();
+                    let (game_time, ow, end) = live.at(now, index.time_frozen);
+                    index.game_time = game_time;
+                    index.day_time = ow.0;
+                    index.time_partial = ow.1;
+                    index.time_rate = ow.2;
+                    index.time_paused = ow.3;
+                    index.time_anchor = now;
+                    index.end_clock = end.map(|e| ClockCell {
+                        total: e.0,
+                        partial: e.1,
+                        anchor: now,
+                        rate: e.2,
+                        paused: e.3,
+                    });
+                }
                 v.insert(index)
             }
         }
@@ -1164,6 +1181,7 @@ impl InstanceDir {
                 // creates levels at 0; see docs/SERVER_PROPERTIES.md).
                 self.rebase_overworld_clock(now);
                 self.time_rate = 1.0;
+                self.publish_clocks(now);
             }
             if self.day_time != 6000 || self.time_rate != 0.0 || self.end_clock.is_some() {
                 // `sendLevelInfo`: `createFullSyncPacket` (both clocks).

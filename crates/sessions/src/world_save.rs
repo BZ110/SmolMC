@@ -206,7 +206,15 @@ impl WorldSave {
             in_flight: Arc::default(),
             _lock: lock,
         };
-        level_rules::restore(&store.directory, &crate::gamerules::of(handle.id))?;
+        if let Some(level) =
+            level_rules::restore(&store.directory, &crate::gamerules::of(handle.id))?
+        {
+            service
+                .commands
+                .env
+                .world(handle.id)
+                .restore_level(&level, tokio::time::Instant::now());
+        }
         let (mut edits, items) = store.read()?;
         let restored_edits = edits.len();
         let had_item_section = items.is_some();
@@ -368,7 +376,14 @@ impl WorldSave {
                 )
             };
         let edits = snapshot.edit_count();
-        let level = level_rules::encode(&crate::gamerules::of(world.id));
+        let rules = crate::gamerules::of(world.id);
+        let frozen = !rules.bool(crate::gamerules::Rule::AdvanceTime);
+        let saved = service
+            .commands
+            .env
+            .world(world.id)
+            .level_save(tokio::time::Instant::now(), frozen);
+        let level = level_rules::encode(&rules, Some(&saved));
         let store = Arc::clone(self);
         let bytes = tokio::task::spawn_blocking(move || {
             let _in_flight = in_flight;

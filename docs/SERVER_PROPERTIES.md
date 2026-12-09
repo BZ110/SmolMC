@@ -163,3 +163,17 @@ survival world's clock starts running from 6000 on its first join. The
 save format selection (`world_save`) treats a clock far from 6000 as
 custom, so changing the start would change which checkpoint format new
 saves use; that needs a maintainer decision.
+
+## Level data in checkpoints (`level.smol`, `SMOLGR02`)
+
+A checkpoint (`--world-save`) writes the world's level data next to
+`world.smol` in the `level.smol` sidecar, as vanilla keeps it in
+`level.dat` and the saved-data files: changed game rules and the
+difficulty lock (as `SMOLGR01` did), plus the weather timers and flags
+(`WeatherData`), the world border settings with the remaining lerp
+(`WorldBorder.Settings`), the game time and both world clocks
+(`ServerClockManager`). `SMOLGR02` replaced `SMOLGR01`; a `SMOLGR01`
+sidecar still loads (rules only), and a checkpoint taken by a build
+without level data falls back to the old behaviour. The world save
+format itself (`SMOLWS08`) is unchanged. Rolling back to an older build
+means deleting `level.smol` (game rules then return to their defaults).

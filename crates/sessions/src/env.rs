@@ -538,6 +538,58 @@ impl Border {
     }
 }
 
+/// A world clock as saved: `(totalTicks, partialTick, rate, paused)`.
+pub type ClockSave = (i64, f64, f32, bool);
+
+/// The clocks a world's replication task last published
+/// (`ServerClockManager` state plus the level's game time).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LiveClocks {
+    pub game_time: i64,
+    /// Instant at which `game_time` and both cells were current.
+    pub anchor: Instant,
+    pub overworld: crate::replication::ClockCell,
+    pub end: Option<crate::replication::ClockCell>,
+}
+
+impl LiveClocks {
+    /// `(game time, overworld, End)` at `now`; `frozen` is `!advance_time`.
+    pub fn at(&self, now: Instant, frozen: bool) -> (i64, ClockSave, Option<ClockSave>) {
+        let ticks =
+            (now.saturating_duration_since(self.anchor).as_nanos() / TICK.as_nanos()) as i64;
+        let cell = |c: &crate::replication::ClockCell| {
+            let (t, p) = c.at(now, frozen);
+            (t, p, c.rate, c.paused)
+        };
+        (
+            self.game_time.saturating_add(ticks),
+            cell(&self.overworld),
+            self.end.as_ref().map(cell),
+        )
+    }
+}
+
+/// Level data a checkpoint keeps (`PrimaryLevelData`, `WeatherData`,
+/// `WorldBorder.Settings`, `ServerClockManager`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LevelSave {
+    pub clear_time: i32,
+    pub rain_time: i32,
+    pub thunder_time: i32,
+    pub raining: bool,
+    pub thundering: bool,
+    pub center: [f64; 2],
+    pub size: f64,
+    pub lerp_target: f64,
+    pub lerp_time: i64,
+    pub damage_per_block: f64,
+    pub safe_zone: f64,
+    pub warning_time: i32,
+    pub warning_blocks: i32,
+    /// `(game time, overworld, End)`; `None` while no clock ever ran.
+    pub clocks: Option<(i64, ClockSave, Option<ClockSave>)>,
+}
+
 /// Lock-free copy of the border for the movement and hazard paths.
 #[derive(Default)]
 pub struct BorderBox {
@@ -918,6 +970,9 @@ impl EnvState {
 /// The environment of one world.
 pub struct WorldEnv {
     state: Mutex<EnvState>,
+    /// Clocks published by the world's task on every clock change (read
+    /// by joins and checkpoints, never per tick).
+    clocks: Mutex<Option<LiveClocks>>,
     pub border_box: BorderBox,
     /// `Level.isRaining`, for the entity paths.
     pub raining: AtomicBool,
@@ -933,6 +988,7 @@ impl WorldEnv {
         border_box.publish(&state.border);
         Self {
             state: Mutex::new(state),
+            clocks: Mutex::new(None),
             border_box,
             raining: AtomicBool::new(false),
             tick,
@@ -977,6 +1033,77 @@ impl WorldEnv {
     pub fn weather_levels(&self) -> (f32, f32) {
         let s = self.state.lock().unwrap();
         (s.weather.rain_level(), s.weather.thunder_level())
+    }
+    pub(crate) fn publish_clocks(&self, clocks: LiveClocks) {
+        *self.clocks.lock().unwrap() = Some(clocks);
+    }
+    pub(crate) fn clocks(&self) -> Option<LiveClocks> {
+        *self.clocks.lock().unwrap()
+    }
+    /// The level data a checkpoint stores, as of `now`.
+    pub fn level_save(&self, now: Instant, frozen: bool) -> LevelSave {
+        let clocks = self.clocks().map(|c| c.at(now, frozen));
+        let s = self.state.lock().unwrap();
+        let w = &s.weather;
+        let b = &s.border;
+        LevelSave {
+            clear_time: w.clear_time,
+            rain_time: w.rain_time,
+            thunder_time: w.thunder_time,
+            raining: w.raining,
+            thundering: w.thundering,
+            center: [b.center_x, b.center_z],
+            size: b.size(),
+            lerp_target: b.lerp_target(),
+            lerp_time: b.lerp_time(),
+            damage_per_block: b.damage_per_block,
+            safe_zone: b.safe_zone,
+            warning_time: b.warning_time,
+            warning_blocks: b.warning_blocks,
+            clocks,
+        }
+    }
+    /// Restores a checkpoint's level data (`ServerLevel` constructor:
+    /// settled weather levels, `WorldBorder.applySettings`).
+    pub fn restore_level(&self, save: &LevelSave, now: Instant) {
+        let mut s = self.state.lock().unwrap();
+        s.weather = Weather::restored(
+            save.clear_time,
+            save.rain_time,
+            save.thunder_time,
+            save.raining,
+            save.thundering,
+        );
+        let b = &mut s.border;
+        b.center_x = save.center[0];
+        b.center_z = save.center[1];
+        b.damage_per_block = save.damage_per_block;
+        b.safe_zone = save.safe_zone;
+        b.warning_time = save.warning_time;
+        b.warning_blocks = save.warning_blocks;
+        if save.lerp_time > 0 {
+            b.lerp(save.size, save.lerp_target, save.lerp_time);
+        } else {
+            b.set_size(save.size);
+        }
+        self.border_box.publish(&s.border);
+        self.raining.store(s.weather.is_raining(), Relaxed);
+        drop(s);
+        if let Some((game_time, ow, end)) = save.clocks {
+            let cell = |c: ClockSave| crate::replication::ClockCell {
+                total: c.0,
+                partial: c.1,
+                anchor: now,
+                rate: c.2,
+                paused: c.3,
+            };
+            self.publish_clocks(LiveClocks {
+                game_time,
+                anchor: now,
+                overworld: cell(ow),
+                end: end.map(cell),
+            });
+        }
     }
     /// Nobody is left in the world: stop advancing.
     pub fn suspend(&self) {
@@ -1136,6 +1263,16 @@ impl crate::Service {
         } else {
             0.0
         };
+        if let Some(live) = self.commands.env.world(world.id).clocks() {
+            let net = |c: ClockSave| if c.3 || !advancing { 0.0 } else { c.2 };
+            let (game_time, ow, end) = live.at(Instant::now(), !advancing);
+            let mut clocks = vec![(self.registries.clock_id, ow.0, net(ow))];
+            if let Some(id) = world_clock_id("minecraft:the_end") {
+                let e = end.unwrap_or(ow);
+                clocks.push((id, e.0, net(e)));
+            }
+            return clock_full_sync(game_time, &clocks);
+        }
         let mut clocks = vec![(self.registries.clock_id, day, rate)];
         if let Some(end) = world_clock_id("minecraft:the_end") {
             clocks.push((end, day, rate));

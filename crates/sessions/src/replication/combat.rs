@@ -847,6 +847,24 @@ impl InstanceDir {
         self.end_clock.as_mut().unwrap()
     }
 
+    /// Publishes the clocks to the world's environment (joins, saves).
+    pub(super) fn publish_clocks(&self, now: Instant) {
+        if let Some(env) = &self.env {
+            let mut overworld = self.overworld_clock();
+            overworld.rebase(now, self.time_frozen);
+            let end = self.end_clock.map(|mut c| {
+                c.rebase(now, self.time_frozen);
+                c
+            });
+            env.publish_clocks(crate::env::LiveClocks {
+                game_time: self.current_game_time(now),
+                anchor: now,
+                overworld,
+                end,
+            });
+        }
+    }
+
     /// `(total, partial, network rate)` of the End clock.
     pub(super) fn end_clock_state(&self, now: Instant) -> (i64, f64, f32) {
         let c = self.end_clock.unwrap_or_else(|| self.overworld_clock());
@@ -953,6 +971,7 @@ impl InstanceDir {
             self.time_rate
         };
         self.broadcast_world_time(self.game_time, clock_id, self.day_time, rate, now);
+        self.publish_clocks(now);
     }
 
     pub(super) fn has_active_hazards(&self) -> bool {

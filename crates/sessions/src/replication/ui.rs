@@ -256,6 +256,7 @@ impl InstanceDir {
                         c.total = (c.total + delta).max(0);
                     }
                     self.broadcast_end_clock(now);
+                    self.publish_clocks(now);
                     return;
                 }
                 self.split_end_clock(now);
@@ -283,6 +284,7 @@ impl InstanceDir {
                     self.clock_id = clock_id;
                     self.sync_shared_clock(self.day_time, true);
                     self.broadcast_clock_packet(pkt, now);
+                    self.publish_clocks(now);
                     return;
                 }
                 let next = if let Some(t) = ticks {
@@ -350,6 +352,7 @@ impl InstanceDir {
                 self.sync_shared_clock(self.day_time, false);
                 let pkt = self.clock_full_sync(now);
                 self.broadcast_clock_packet(pkt, now);
+                self.publish_clocks(now);
             }
             WorldOp::QueryClock { clock, reply } => {
                 let now = Instant::now();
