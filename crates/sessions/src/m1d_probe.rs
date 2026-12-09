@@ -704,6 +704,36 @@ async fn pump(
                 r.finish().unwrap();
                 stats.positions += 1;
             }
+            // `ClientboundMoveEntityPacket` Pos / PosRot (linear or stepped
+            // delta) and Rot.
+            0x36 | 0x37 | 0x39 => {
+                let entity = r.varint().unwrap();
+                assert!(
+                    entities.contains_key(&entity)
+                        || observation
+                            .lock()
+                            .unwrap()
+                            .sim_entities
+                            .contains_key(&entity)
+                );
+                if id == 0x39 {
+                    r.take(3).unwrap();
+                } else {
+                    let steps = r.varint().unwrap() as u32 >> 1;
+                    if steps == 0 {
+                        r.take(6).unwrap();
+                    }
+                    for _ in 0..steps {
+                        r.varint().unwrap();
+                        r.take(6).unwrap();
+                    }
+                    if id == 0x37 {
+                        r.take(2).unwrap();
+                    }
+                }
+                r.finish().unwrap();
+                stats.positions += 1;
+            }
             0x55 => {
                 let ent = r.varint().unwrap();
                 assert!(

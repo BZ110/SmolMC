@@ -1342,15 +1342,25 @@ fn remove_index(index: &mut HashMap<ChunkPos, HashSet<i32>>, pos: ChunkPos, id: 
 }
 
 struct Sent {
-    state: EntitySnapshot,
     version: u64,
+    /// Last seen (crouching, sprinting): pose metadata is sent on change.
+    pose: (bool, bool),
+    /// Vanilla `ServerEntity` movement state as this viewer has it: the delta
+    /// base moves only with a position packet this viewer was sent. SmolMC
+    /// viewers coalesce snapshots (a slow viewer skips versions), so the base
+    /// is per viewer; one that sees every version gets vanilla's packets.
+    tracker: presence::MoveTracker,
 }
+/// Small packet buffers kept for reuse once flushed, so movement packets are
+/// encoded without allocating.
+const POOLED_BUFFERS: usize = smolmc_network::transport::BATCH_PACKETS;
 #[derive(Default)]
 pub struct View {
     sent: HashMap<i32, Sent>,
     removals: Vec<i32>,
     last_roster: Option<Arc<Vec<Arc<Peer>>>>,
     packets: Vec<Vec<u8>>,
+    pool: Vec<Vec<u8>>,
     packet_bytes: usize,
     #[cfg(test)]
     ages: Vec<Instant>,
@@ -1367,7 +1377,12 @@ impl View {
     ) -> io::Result<()> {
         if !self.packets.is_empty() {
             output.send_batch(&self.packets).await?;
-            self.packets.clear();
+            for mut buffer in self.packets.drain(..) {
+                if self.pool.len() < POOLED_BUFFERS && buffer.capacity() <= 64 {
+                    buffer.clear();
+                    self.pool.push(buffer);
+                }
+            }
             self.packet_bytes = 0;
         }
         #[cfg(test)]
@@ -1375,6 +1390,12 @@ impl View {
             crate::perf::AGE.record(at.elapsed().as_micros() as u64);
         }
         Ok(())
+    }
+    /// A cleared buffer for one small packet, reused from earlier flushes.
+    fn buffer(&mut self) -> Vec<u8> {
+        self.pool
+            .pop()
+            .unwrap_or_else(|| Vec::with_capacity(presence::MAX_MOVE_PACKET))
     }
     async fn packet(
         &mut self,
@@ -1445,22 +1466,28 @@ impl View {
                 if sent.version == r.version {
                     continue;
                 }
-                let old = sent.state;
-                if old.position != r.state.position
-                    || old.rotation != r.state.rotation
-                    || old.on_ground != r.state.on_ground
-                {
-                    self.packet(output, presence::position(id, r.state)).await?;
+                let old_pose = sent.pose;
+                // `ServerEntity.sendChanges` for one update: the movement
+                // packet, then `RotateHead` (a player's head yaw is its yaw).
+                // No `tickCount % 60` resync: SmolMC has no idle entity tick.
+                let mut tracker = sent.tracker;
+                let mut buffer = self.buffer();
+                if tracker.update(id, r.state, false, &mut buffer) != presence::Move::None {
                     #[cfg(test)]
                     {
                         positions += 1;
+                        crate::perf::POSITION_BYTES.fetch_add(buffer.len() as u64, Relaxed);
                     }
+                    self.packet(output, buffer).await?;
+                    buffer = self.buffer();
                 }
-                if old.rotation[0] != r.state.rotation[0] {
-                    self.packet(output, presence::head(id, r.state.rotation[0]))
-                        .await?;
+                if tracker.head(id, r.state.rotation[0], &mut buffer) {
+                    self.packet(output, buffer).await?;
+                } else {
+                    self.pool.push(buffer);
                 }
-                if old.crouching != r.state.crouching || old.sprinting != r.state.sprinting {
+                let pose = (r.state.crouching, r.state.sprinting);
+                if old_pose != pose {
                     let flags = peer
                         .game
                         .as_ref()
@@ -1484,8 +1511,9 @@ impl View {
                     }
                 }
                 let sent = self.sent.get_mut(&id).unwrap();
-                sent.state = r.state;
+                sent.pose = pose;
                 sent.version = r.version;
+                sent.tracker = tracker;
             } else {
                 self.flush_packets(output).await?;
                 output
@@ -1513,8 +1541,9 @@ impl View {
                 self.sent.insert(
                     id,
                     Sent {
-                        state: r.state,
                         version: r.version,
+                        pose: (r.state.crouching, r.state.sprinting),
+                        tracker: presence::MoveTracker::new(r.state, r.state.rotation[0]),
                     },
                 );
             }

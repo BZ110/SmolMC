@@ -200,6 +200,14 @@ struct MotionSync {
     velocity: [f64; 3],
     next: Instant,
     impact: bool,
+    /// Vanilla `ServerEntity` movement state, shared by every viewer: all of
+    /// them get the same packets (or are dropped as slow viewers), and a new
+    /// viewer is spawned at `tracker.base()`.
+    tracker: presence::MoveTracker,
+    /// Mob ticks since spawn (`ServerEntity.tickCount`).
+    ticks: u32,
+    /// `ticks` at the previous update opportunity.
+    synced_at: u32,
 }
 
 #[derive(Default)]
@@ -281,11 +289,17 @@ impl Mob {
             sprinting: false,
         };
         let sync = &mut self.motion_sync;
+        sync.ticks = sync.ticks.wrapping_add(1);
         if now < sync.next && !sync.impact && sync.pose.on_ground == pose.on_ground {
             return Vec::new();
         }
         sync.next = now + Duration::from_millis(150);
         sync.impact = false;
+        // `tickCount % FORCED_POS_UPDATE_PERIOD == 0` on an update tick: a
+        // multiple of 60 passed since the previous opportunity.
+        let period = presence::FORCED_POS_UPDATE_PERIOD;
+        let force_position = sync.ticks / period != sync.synced_at / period;
+        sync.synced_at = sync.ticks;
         let mut packets = Vec::new();
         let velocity_delta = (0..3)
             .map(|i| (sync.velocity[i] - self.velocity[i]).powi(2))
@@ -294,13 +308,17 @@ impl Mob {
             packets.push(pvp::velocity(id, self.velocity));
             sync.velocity = self.velocity;
         }
-        if sync.pose.rotation[0] != pose.rotation[0] {
-            packets.push(ui::rotate_head(id, self.yaw));
+        // `ServerEntity.sendChanges`: motion, the movement packet, then the
+        // head rotation (a mob's head yaw follows its body yaw here).
+        let mut buffer = Vec::with_capacity(presence::MAX_MOVE_PACKET);
+        if sync.tracker.update(id, pose, force_position, &mut buffer) != presence::Move::None {
+            packets.push(buffer);
+            buffer = Vec::with_capacity(presence::MAX_MOVE_PACKET);
         }
-        if sync.pose != pose {
-            packets.push(presence::position(id, pose));
-            sync.pose = pose;
+        if sync.tracker.head(id, self.yaw, &mut buffer) {
+            packets.push(buffer);
         }
+        sync.pose = pose;
         packets
     }
 
@@ -313,7 +331,9 @@ impl Mob {
             pvp::spawn_entity(
                 id,
                 self.kind.entity_type(),
-                self.position,
+                // `ClientboundAddEntityPacket(entity, serverEntity)`: the
+                // tracker's position base, so later deltas line up.
+                self.motion_sync.tracker.base(),
                 self.velocity,
                 angle_u8(self.pitch),
                 angle_u8(self.yaw),
@@ -420,6 +440,18 @@ impl InstanceDir {
                 velocity: [0.0; 3],
                 next: now + Duration::from_millis(150),
                 impact: false,
+                tracker: presence::MoveTracker::new(
+                    EntitySnapshot {
+                        position,
+                        rotation: [0.0; 2],
+                        on_ground: false,
+                        crouching: false,
+                        sprinting: false,
+                    },
+                    0.0,
+                ),
+                ticks: 0,
+                synced_at: 0,
             },
             death_at: None,
             path: VecDeque::new(),
@@ -1019,8 +1051,10 @@ impl InstanceDir {
                 [water, lava],
             );
 
-            let spawn = mob.spawn_packets(id);
+            // Spawn after the update: a new viewer starts at the delta base
+            // the other viewers' packets just moved to.
             let mut update = mob.movement_packets(id, now);
+            let spawn = mob.spawn_packets(id);
             update.append(&mut acting);
             // A client entering range during the brief death animation has no live mob to spawn.
             if mob.death_at.is_some() {
@@ -1363,7 +1397,12 @@ async fn grounded_hit_uses_ground_drag_and_sends_the_first_displacement_promptly
     assert!((mob.position[0] - 8.9).abs() < 1e-7);
     assert!((mob.velocity[0] - 0.2184).abs() < 1e-7);
     let packets = mob.movement_packets(id, now + Duration::from_millis(50));
-    assert!(packets.iter().any(|packet| packet.first() == Some(&0x23)));
+    // A movement packet: `MoveEntity` Pos/PosRot delta or `EntityPositionSync`.
+    assert!(
+        packets
+            .iter()
+            .any(|packet| matches!(packet.first(), Some(&(0x23 | 0x36 | 0x37))))
+    );
     assert!(
         mob.movement_packets(id, now + Duration::from_millis(100))
             .is_empty()
