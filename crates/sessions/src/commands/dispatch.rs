@@ -49,6 +49,12 @@ pub struct ParseResults {
     pub errors: Vec<(u16, CommandError)>,
 }
 
+/// Nested nodes one parse may descend through (one per parsed node and
+/// redirect). Real commands stay far below it (a 30-stage `execute` chain
+/// is about 100); without it a crafted 32767-character command overflows
+/// an 8 MiB stack (measured: about 7,000 levels in release builds).
+pub const MAX_PARSE_DEPTH: usize = 512;
+
 /// Who parses: permission level and whether entity selectors are allowed
 /// (`Permissions.COMMANDS_ENTITY_SELECTORS`: GAMEMASTERS and above).
 #[derive(Clone, Copy, Debug)]
@@ -63,7 +69,7 @@ impl Parser {
 
     /// `CommandDispatcher.parse(command, source)`.
     pub fn parse(self, input: &str) -> ParseResults {
-        self.parse_nodes(graph(), ROOT, input, 0, Level::new(ROOT, 0))
+        self.parse_nodes(graph(), ROOT, input, 0, Level::new(ROOT, 0), 0)
     }
 
     fn parse_nodes(
@@ -73,7 +79,22 @@ impl Parser {
         input: &str,
         cursor: usize,
         ctx: Level,
+        depth: usize,
     ) -> ParseResults {
+        // Brigadier recurses once per parsed node; a 32767-character
+        // `execute align x align x ...` would overflow the thread's stack
+        // and abort the whole process (every world). Stop at a depth no
+        // real command reaches and report the rest as unparsed input.
+        if depth >= MAX_PARSE_DEPTH {
+            return ParseResults {
+                context: ctx,
+                cursor,
+                errors: vec![(
+                    node,
+                    CommandError::new("command.unknown.argument").at(cursor),
+                )],
+            };
+        }
         let n = g.node(node);
         // `CommandNode.getRelevantNodes`: an exact literal match hides the
         // arguments; otherwise only the arguments are tried.
@@ -147,8 +168,14 @@ impl Parser {
             if r.can_read_n(need) {
                 r.skip();
                 if let Some(target) = c.redirect {
-                    let sub =
-                        self.parse_nodes(g, target, input, r.cursor, Level::new(target, r.cursor));
+                    let sub = self.parse_nodes(
+                        g,
+                        target,
+                        input,
+                        r.cursor,
+                        Level::new(target, r.cursor),
+                        depth + 1,
+                    );
                     level.child = Some(Box::new(sub.context));
                     potentials.push(ParseResults {
                         context: level,
@@ -156,7 +183,7 @@ impl Parser {
                         errors: sub.errors,
                     });
                 } else {
-                    potentials.push(self.parse_nodes(g, child, input, r.cursor, level));
+                    potentials.push(self.parse_nodes(g, child, input, r.cursor, level, depth + 1));
                 }
             } else {
                 potentials.push(ParseResults {
@@ -334,5 +361,32 @@ mod tests {
         let ctx = ctx.unwrap();
         let lits: Vec<_> = ctx.extra.iter().map(|c| c.plain()).collect();
         assert_eq!(lits, ["...", "ime set 1 ", "extra", "command.context.here"]);
+    }
+
+    /// A maximal-length (32767-character) command packet nests far past
+    /// [`MAX_PARSE_DEPTH`]; the parse must fail cleanly instead of
+    /// overflowing the stack (an abort of the whole server). 8 MiB is the
+    /// main-thread stack the server's single-threaded runtime polls on.
+    #[test]
+    fn deeply_redirected_commands_fail_without_overflowing_the_stack() {
+        std::thread::Builder::new()
+            .stack_size(8 << 20)
+            .spawn(|| {
+                for input in [
+                    format!("execute {}run help", "align x ".repeat(4000)),
+                    format!("{}help", "execute run ".repeat(2730)),
+                ] {
+                    assert!(input.len() <= 32767);
+                    let (key, at) = err(4, &input).expect("too deep to execute");
+                    assert_eq!(key, "command.unknown.argument");
+                    assert!(at < input.len());
+                }
+                // Real chains stay well inside the bound.
+                let chain = format!("execute {}run help", "align x ".repeat(100));
+                assert_eq!(err(4, &chain), None);
+            })
+            .unwrap()
+            .join()
+            .unwrap();
     }
 }
