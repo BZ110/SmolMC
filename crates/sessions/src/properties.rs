@@ -122,6 +122,9 @@ pub const HONOURED: &[&str] = &[
     "enable-status",
     "max-world-size",
     "allow-flight",
+    "view-distance",
+    "simulation-distance",
+    "entity-broadcast-range-percentage",
 ];
 
 /// Legacy keys `DedicatedServerProperties` reads once and removes
@@ -722,6 +725,12 @@ pub struct Settings {
     /// `allow-flight`: exempts every player from the floating kick
     /// (`clientIsFloating` requires `!server.allowFlight()`).
     pub allow_flight: bool,
+    /// `view-distance` (`PlayerList.setViewDistance`): advertised raw in
+    /// Login; chunk tracking clamps it to 2..=32 and to each client's
+    /// requested distance.
+    pub view_distance: i32,
+    /// `simulation-distance`: advertised in Login.
+    pub simulation_distance: i32,
 }
 
 impl Default for Settings {
@@ -732,9 +741,17 @@ impl Default for Settings {
             enable_status: true,
             compression_threshold: 256,
             allow_flight: false,
+            view_distance: LIBRARY_VIEW_DISTANCE,
+            simulation_distance: LIBRARY_VIEW_DISTANCE,
         }
     }
 }
+
+/// The library (embedded and test harness) default view and simulation
+/// distance. Only the server binary reads `server.properties`, whose
+/// default is vanilla's 10; the library keeps SmolMC's accepted M1-M4B
+/// arena radius.
+pub const LIBRARY_VIEW_DISTANCE: i32 = 2;
 
 /// `DedicatedServer.isUnderSpawnProtection` state, shared by the command
 /// core (operators, `/setworldspawn`) and the world tasks. The common case

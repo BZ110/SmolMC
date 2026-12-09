@@ -234,13 +234,15 @@ pub fn empty_named_tags(registries: &[(String, Vec<String>)]) -> Vec<u8> {
     out.finish()
 }
 
-pub fn client_information(bytes: &[u8], id: i32) -> Result<(), ProtocolError> {
+/// Validates `ServerboundClientInformationPacket` and returns its signed
+/// view-distance byte (`ServerPlayer.requestedViewDistance`).
+pub fn client_information(bytes: &[u8], id: i32) -> Result<i8, ProtocolError> {
     let mut reader = Reader::new(bytes);
     if reader.varint()? != id {
         return Err(ProtocolError::UnexpectedPacket);
     }
     reader.string(16)?;
-    reader.byte()?; // signed view-distance byte, a preference rather than authority
+    let view = reader.byte()? as i8;
     if !(0..=2).contains(&reader.varint()?) {
         return Err(ProtocolError::UnexpectedPacket);
     }
@@ -254,7 +256,8 @@ pub fn client_information(bytes: &[u8], id: i32) -> Result<(), ProtocolError> {
     if !(0..=2).contains(&reader.varint()?) {
         return Err(ProtocolError::UnexpectedPacket);
     }
-    reader.finish()
+    reader.finish()?;
+    Ok(view)
 }
 
 pub fn custom_payload(bytes: &[u8], id: i32) -> Result<(), ProtocolError> {
@@ -308,6 +311,10 @@ pub struct LoginRules {
     pub reduced_debug_info: bool,
     pub show_death_screen: bool,
     pub limited_crafting: bool,
+    /// `PlayerList.getViewDistance` / `getSimulationDistance` (the raw
+    /// configured values).
+    pub view_distance: i32,
+    pub simulation_distance: i32,
 }
 
 impl Default for LoginRules {
@@ -316,6 +323,8 @@ impl Default for LoginRules {
             reduced_debug_info: false,
             show_death_screen: true,
             limited_crafting: false,
+            view_distance: 2,
+            simulation_distance: 2,
         }
     }
 }
@@ -337,8 +346,8 @@ pub fn play_login_with_rules(
     out.varint(1);
     out.string("smolmc:bootstrap");
     out.varint(max_players);
-    out.varint(2);
-    out.varint(2);
+    out.varint(rules.view_distance);
+    out.varint(rules.simulation_distance);
     out.boolean(rules.reduced_debug_info);
     out.boolean(rules.show_death_screen);
     out.boolean(rules.limited_crafting);

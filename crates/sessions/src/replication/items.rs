@@ -378,8 +378,8 @@ impl InstanceDir {
             let member = &self.members[&viewer];
             let pose = member.pending.lock().unwrap().latest;
             let had = member.item_visible.contains(&id);
-            let visible =
-                pose.ready && pose.view.contains(pos) && (had || member.item_visible.len() < 256);
+            let visible = pose.tracks_entity(item.position, super::ITEM_TRACKING_CHUNKS)
+                && (had || member.item_visible.len() < 256);
             let packets = if visible {
                 if !had {
                     vec![
@@ -461,7 +461,7 @@ impl InstanceDir {
             let item = &self.drops.entities[&id];
             let had = self.members[&viewer].item_visible.contains(&id);
             let visible = pose.ready
-                && pose.view.contains(cell(item.position))
+                && pose.tracks_entity(item.position, super::ITEM_TRACKING_CHUNKS)
                 && (had || self.members[&viewer].item_visible.len() < 256);
             if visible == had {
                 continue;

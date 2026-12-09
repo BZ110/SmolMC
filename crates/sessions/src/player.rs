@@ -136,6 +136,7 @@ pub struct PendingTeleport {
 
 pub struct Player {
     pub view: ChunkView,
+    view_distance: i32,
     pub dead: bool,
     pub corpse_visible: bool,
     pub position: [f64; 3],
@@ -162,6 +163,7 @@ impl Player {
     pub fn new(now: Instant) -> Self {
         Self {
             view: ChunkView::default(),
+            view_distance: smolmc_world::MIN_VIEW_DISTANCE,
             dead: false,
             corpse_visible: false,
             position: SPAWN,
@@ -186,10 +188,15 @@ impl Player {
             command_at: now,
         }
     }
+    /// The effective view distance (`getPlayerViewDistance`).
+    pub fn set_view_distance(&mut self, distance: i32) {
+        self.view_distance = distance;
+        self.view.set_distance(distance);
+    }
     pub fn switch_world(&mut self, now: Instant, id: i32) {
         self.dead = false;
         self.corpse_visible = false;
-        self.view = ChunkView::default();
+        self.view = ChunkView::new(self.view_distance);
         self.position = SPAWN;
         self.rotation = [0.; 2];
         self.crouching = false;

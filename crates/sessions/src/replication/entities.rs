@@ -240,7 +240,7 @@ impl InstanceDir {
                 continue;
             };
             let pose = member.pending.lock().unwrap().latest;
-            let visible = pose.ready && pose.view.contains(cell_pos);
+            let visible = pose.tracks_entity(pos, super::MOB_TRACKING_CHUNKS);
             let had = viewers.contains(&viewer);
             if visible && !had {
                 viewers.insert(viewer);

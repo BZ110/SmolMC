@@ -65,6 +65,33 @@ pub struct Replica {
     #[cfg(test)]
     pub at: Instant,
 }
+/// `EntityType.clientTrackingRange` in chunks (`EntityTypes`): players 32,
+/// animals and other mobs 10 (monsters are 8 in vanilla), items 6.
+pub(crate) const PLAYER_TRACKING_CHUNKS: i32 = 32;
+pub(crate) const MOB_TRACKING_CHUNKS: i32 = 10;
+pub(crate) const ITEM_TRACKING_CHUNKS: i32 = 6;
+/// `entity-broadcast-range-percentage` (`DedicatedServer
+/// .getScaledTrackingDistance`: `percentage * range / 100`), 10..=1000.
+pub(crate) static TRACKING_PERCENT: std::sync::atomic::AtomicI32 =
+    std::sync::atomic::AtomicI32::new(100);
+impl Replica {
+    /// `ChunkMap.TrackedEntity.updatePlayer`: the entity's chunk is sent
+    /// to this viewer and its horizontal distance is within
+    /// `min(range * 16, viewDistance * 16)`.
+    pub(crate) fn tracks_entity(&self, at: [f64; 3], range_chunks: i32) -> bool {
+        let Some(chunk) = ChunkPos::from_position(at[0], at[2]) else {
+            return false;
+        };
+        if !self.ready || !self.view.tracks(chunk) {
+            return false;
+        }
+        let scaled = TRACKING_PERCENT.load(Relaxed) * (range_chunks * 16) / 100;
+        let range = f64::from(scaled.min(self.view.distance() * 16));
+        let dx = self.state.position[0] - at[0];
+        let dz = self.state.position[2] - at[2];
+        dx * dx + dz * dz <= range * range
+    }
+}
 pub struct Peer {
     pub entity: i32,
     pub uuid: [u8; 16],
@@ -1279,7 +1306,10 @@ impl InstanceDir {
             self.item_view(id);
             self.reconcile(id);
         }
-        if changed_chunk {
+        let moved = old.state.position != next.state.position;
+        if changed_chunk || moved {
+            // Tracking ranges are distances, so any move re-checks the
+            // players that hold this chunk, in both directions.
             let mut candidates = HashSet::new();
             for pos in [old_pos, new_pos].into_iter().flatten() {
                 if let Some(ids) = self.subscribers.get(&pos) {
@@ -1287,8 +1317,12 @@ impl InstanceDir {
                 }
             }
             candidates.extend(self.members[&id].viewers.iter().copied());
-            for viewer in candidates {
-                self.reconcile_pair(viewer, id);
+            candidates.extend(self.members[&id].visible.iter().copied());
+            for other in candidates {
+                self.reconcile_pair(other, id);
+                if !changed_view {
+                    self.reconcile_pair(id, other);
+                }
             }
         }
         for viewer in &self.members[&id].viewers {
@@ -1327,10 +1361,7 @@ impl InstanceDir {
         let view = *member.state.borrow();
         let desired = self.members.get(&target).is_some_and(|m| {
             let target = *m.state.borrow();
-            view.ready
-                && target.ready
-                && ChunkPos::from_position(target.state.position[0], target.state.position[2])
-                    .is_some_and(|p| view.view.contains(p))
+            target.ready && view.tracks_entity(target.state.position, PLAYER_TRACKING_CHUNKS)
         });
         if member.visible.contains(&target) == desired {
             return;
@@ -1379,9 +1410,19 @@ impl InstanceDir {
         let r = *member.state.borrow();
         let mut desired = HashSet::new();
         if r.ready {
-            for pos in r.view.positions() {
+            for pos in r.view.positions().filter(|&p| r.view.tracks(p)) {
                 if let Some(occupants) = self.occupants.get(&pos) {
-                    desired.extend(occupants.iter().filter(|&&peer| peer != id).copied());
+                    desired.extend(occupants.iter().copied().filter(|&peer| {
+                        peer != id
+                            && self.members.get(&peer).is_some_and(|m| {
+                                let target = *m.state.borrow();
+                                target.ready
+                                    && r.tracks_entity(
+                                        target.state.position,
+                                        PLAYER_TRACKING_CHUNKS,
+                                    )
+                            })
+                    }));
                 }
             }
         }

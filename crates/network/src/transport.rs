@@ -519,6 +519,10 @@ pub type TcpOutbound = Outbound<tokio::net::tcp::OwnedWriteHalf>;
 pub struct Connection {
     pub inbound: TcpInbound,
     pub outbound: TcpOutbound,
+    /// The view distance from the client's last configuration-phase
+    /// `ClientInformation` (`ServerPlayer.requestedViewDistance`, 2 until
+    /// one arrives).
+    pub requested_view_distance: i8,
 }
 impl Connection {
     pub fn new(socket: tokio::net::TcpStream, budget: ByteBudget) -> Self {
@@ -526,6 +530,7 @@ impl Connection {
         Self {
             inbound: Inbound::new(read, budget.clone()),
             outbound: Outbound::new(write, budget),
+            requested_view_distance: 2,
         }
     }
     pub fn enable_encryption(&mut self, key: &[u8; 16]) -> io::Result<()> {

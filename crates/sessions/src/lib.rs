@@ -719,6 +719,16 @@ impl Service {
             1
         }
     }
+    /// `ChunkMap.getPlayerViewDistance`: `clamp(requested, 2,
+    /// serverViewDistance)`, the server value clamped to 2..=32 first
+    /// (`setServerViewDistance`).
+    fn player_view_distance(&self, requested: i32) -> i32 {
+        let server = self.settings.view_distance.clamp(
+            smolmc_world::MIN_VIEW_DISTANCE,
+            smolmc_world::MAX_VIEW_DISTANCE,
+        );
+        requested.clamp(smolmc_world::MIN_VIEW_DISTANCE, server)
+    }
     /// Service tick index at `now` (the shared 50 ms tick phase of
     /// `gameplay::State::tick`).
     fn tick_index(&self, now: Instant) -> u64 {
@@ -968,6 +978,8 @@ impl Service {
             enable_status: props.enable_status,
             compression_threshold: props.network_compression_threshold,
             allow_flight: props.allow_flight,
+            view_distance: props.view_distance,
+            simulation_distance: props.simulation_distance,
         };
         self.commands
             .ops
@@ -980,6 +992,7 @@ impl Service {
             props.player_idle_timeout,
         );
         env::set_absolute_max_size(props.max_world_size);
+        replication::TRACKING_PERCENT.store(props.entity_broadcast_range_percentage, Relaxed);
         let worlds = self.worlds.routes();
         // `forceDifficulty`: every level takes the file's difficulty.
         for &world in &worlds {
@@ -1562,6 +1575,8 @@ impl Service {
                     reduced_debug_info: rules.bool(gamerules::Rule::ReducedDebugInfo),
                     show_death_screen: !rules.bool(gamerules::Rule::ImmediateRespawn),
                     limited_crafting: rules.bool(gamerules::Rule::LimitedCrafting),
+                    view_distance: self.settings.view_distance,
+                    simulation_distance: self.settings.simulation_distance,
                 },
             )),
         )
@@ -1719,7 +1734,10 @@ impl Service {
             let packet = connection.inbound.read_packet().await?;
             let mut reader = Reader::new(&packet);
             match reader.varint().map_err(malformed)? {
-                0 => login::client_information(&packet, 0).map_err(malformed)?,
+                0 => {
+                    connection.requested_view_distance =
+                        login::client_information(&packet, 0).map_err(malformed)?;
+                }
                 2 => login::custom_payload(&packet, 2).map_err(malformed)?,
                 7 => {
                     if !login::known_pack_response(&packet).map_err(malformed)? {
@@ -1751,7 +1769,10 @@ impl Service {
             let packet = connection.inbound.read_packet().await?;
             let mut reader = Reader::new(&packet);
             match reader.varint().map_err(malformed)? {
-                0 => login::client_information(&packet, 0).map_err(malformed)?,
+                0 => {
+                    connection.requested_view_distance =
+                        login::client_information(&packet, 0).map_err(malformed)?;
+                }
                 2 => login::custom_payload(&packet, 2).map_err(malformed)?,
                 3 => {
                     login::empty_packet(&packet, 3).map_err(malformed)?;
@@ -1791,6 +1812,11 @@ impl Service {
         let mut respawning = false;
         let mut corpse_due: Option<Instant> = None;
         let mut player = player::Player::new(Instant::now());
+        // `ChunkMap.getPlayerViewDistance`: the client's request clamped to
+        // 2..=server view distance.
+        player.set_view_distance(
+            self.player_view_distance(i32::from(connection.requested_view_distance)),
+        );
         player.spawn_at(config.spawn);
         let mut membership = self
             .worlds
@@ -2979,6 +3005,9 @@ impl Service {
                 Some(0x0e) => {
                     let options = social::decode_options(&packet)
                         .ok_or_else(|| invalid("malformed client information"))?;
+                    // `ChunkMap.tick` → `updateChunkTracking` with the new
+                    // requested distance; no SetChunkCacheRadius is sent.
+                    player.set_view_distance(self.player_view_distance(i32::from(options.view)));
                     if link.apply_options(options) {
                         // `handleClientInformation`: UPDATE_HAT to everyone.
                         let entry = social::Entry {
@@ -3957,7 +3986,7 @@ mod tests {
                     }
                     0x0b => {
                         assert!(in_batch);
-                        let limit = if expected == 25 && count == batch_count as usize {
+                        let limit = if expected == 49 && count == batch_count as usize {
                             9
                         } else {
                             4
@@ -3991,14 +4020,15 @@ mod tests {
             }
             assert_eq!(unloaded, unloads);
         }
-        receive_view(&mut client, 25, 0).await;
+        // View distance 2: the vanilla 7x7 tracking square.
+        receive_view(&mut client, 49, 0).await;
         let mut movement = vec![0x1e];
         for value in [17f64, 65.0, 8.0] {
             movement.extend_from_slice(&value.to_be_bytes());
         }
         movement.push(0);
         client.outbound.send(&movement).await.unwrap();
-        receive_view(&mut client, 5, 5).await;
+        receive_view(&mut client, 7, 7).await;
         tokio::time::sleep(Duration::from_millis(500)).await;
         // Three packets in one tick: vanilla's speed allowance grows with
         // the packet count (17 -> -0.1 is 17.1 blocks, under sqrt(300)).
@@ -4006,8 +4036,8 @@ mod tests {
             movement[1..9].copy_from_slice(&x.to_be_bytes());
             client.outbound.send(&movement).await.unwrap();
         }
-        // From center 1 to center -1, ten columns depart/enter; no full resend.
-        receive_view(&mut client, 10, 10).await;
+        // From center 1 to center -1, fourteen columns depart/enter; no full resend.
+        receive_view(&mut client, 14, 14).await;
         // An unchanged view must idle without chunk retransmission; the next
         // outbound packet is a real keepalive, and the response restores health.
         let keepalive = deadline(16, client.inbound.read_packet()).await.unwrap();
@@ -4031,8 +4061,8 @@ mod tests {
         drop(client);
         service.shutdown().await.unwrap();
         let snapshot = service.metrics.snapshot();
-        assert_eq!(snapshot.chunks_sent, 40);
-        assert_eq!(snapshot.chunks_unloaded, 15);
+        assert_eq!(snapshot.chunks_sent, 70);
+        assert_eq!(snapshot.chunks_unloaded, 21);
         // 8 -> 17 (chunk 1), 12 (chunk 0), -0.1 (chunk -1).
         assert_eq!(snapshot.chunk_boundaries, 3);
         assert_eq!(snapshot.teleports_acked, 1);

@@ -530,7 +530,7 @@ async fn pump(
                 let mut ack = vec![0x0b];
                 ack.extend_from_slice(&4f32.to_be_bytes());
                 connection.outbound.send(&ack).await?;
-                if stats.chunks >= 25
+                if stats.chunks >= 49
                     && let Some(ready) = ready.take()
                 {
                     let _ = ready.send(());
@@ -1917,8 +1917,8 @@ async fn m2a_wire_isolation_edits_switch_reset_destroy_and_cleanup() {
     server.service.switch_player(1, world_b).unwrap();
     a.wait(|o| {
         o.teleports == 2
-            && o.unloads == 25
-            && o.chunks == 50
+            && o.unloads == 49
+            && o.chunks == 98
             && o.entities.keys().copied().collect::<HashSet<_>>() == HashSet::from([2, 4])
     })
     .await;

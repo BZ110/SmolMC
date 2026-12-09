@@ -61,7 +61,7 @@ the row says so and gives the reason.
 | `enable-status` | `true` | **Honoured.** With `false`, status pings get no answer. |
 | `enforce-secure-profile` | `true` | Kept. SmolMC never validates chat profile keys, so it behaves as `false`. |
 | `enforce-whitelist` | `false` | **Honoured.** With the whitelist on, `/whitelist on`, `/whitelist reload` and `/whitelist remove` disconnect online players who are not on it (`multiplayer.disconnect.not_whitelisted`), as `kickUnlistedPlayers` does. |
-| `entity-broadcast-range-percentage` | `100` | Kept. SmolMC's tracking ranges are fixed. Values clamp to 10..1000. Vanilla fails to start on a non-number; SmolMC uses 100. |
+| `entity-broadcast-range-percentage` | `100` | **Honoured.** It scales every entity tracking range (`getScaledTrackingDistance`: `percentage * range / 100`). Ranges (`EntityType.clientTrackingRange`, in blocks): players 512, mobs 160 (vanilla monsters use 128), dropped items 96, each capped at the viewer's view distance times 16 and limited to chunks the viewer holds. Values clamp to 10..1000. Vanilla fails to start on a non-number; SmolMC uses 100. |
 | `force-gamemode` | `false` | Kept. Returning players keep their saved game mode. |
 | `function-permission-level` | `2` | Kept. |
 | `gamemode` | `survival` | **Honoured.** This is the default game mode of every world (`worldData.setGameType`). Names or ids are accepted. An unknown name or id means survival. `/defaultgamemode` saves the new value. A missing key means `survival`, as in vanilla, for every world profile, and is written back as `gamemode=survival`. PvP arenas (M3/M4B), read-only imports and the plain build world, which used to default to adventure or creative here, now need `gamemode=adventure` (or `creative`) in the file or `--gamemode adventure` on the command line. Library services that never read a file (`Service::new` and the other constructors, the workspace tests and the vanilla-likeness harness) keep their per-profile mode. |
@@ -105,14 +105,14 @@ the row says so and gives the reason.
 | `resource-pack-sha1` | empty | Kept. |
 | `server-ip` | empty | **Honoured.** It is the bind address (an IP address or a host name). **SmolMC default:** if empty, SmolMC binds loopback `127.0.0.1`, not every interface, under SmolMC's loopback-first security policy. Set `server-ip=0.0.0.0` to listen everywhere. `--bind` overrides it. |
 | `server-port` | `25565` | **Honoured.** It is the bind port (0..65535). `--bind` overrides it. |
-| `simulation-distance` | `10` | Kept. SmolMC's view and simulation radius is fixed at 2 chunks (`VIEW_RADIUS`). |
+| `simulation-distance` | `10` | **Honoured** for the Login packet (`getSimulationDistance`). SmolMC worlds are small and zero-idle, so it does not yet limit which chunks simulate. |
 | `spawn-protection` | `16` | **Honoured.** It is the radius around the world spawn in which non-operators cannot place, use or start breaking blocks (`DedicatedServer.isUnderSpawnProtection`). Distance is the larger of the x and z distances to the spawn. Protection is off while the operator list is empty or when the radius is 0 or less. Every operator is exempt, whatever its level. A refused action sends a red `build.spawn_protection` overlay and the vanilla block resends and acknowledgement. The spawn is the configured arena spawn, or the position from `/setworldspawn`. |
 | `status-heartbeat-interval` | `0` | Kept (no management server). |
 | `sync-chunk-writes` | `true` | Kept. |
 | `text-filtering-config` | empty | Kept. |
 | `text-filtering-version` | `0` | Kept. |
 | `use-native-transport` | `true` | Kept. |
-| `view-distance` | `10` | Kept. See `simulation-distance`. |
+| `view-distance` | `10` | **Honoured.** It is advertised raw in Login. Each player's chunk view uses `clamp(client request, 2, clamp(view-distance, 2, 32))` (`ChunkMap.getPlayerViewDistance`); the client's request comes from `ClientInformation` (2 until one arrives) and is re-applied on every later `ClientInformation` without a `SetChunkCacheRadius`. The tracked chunks are vanilla's cylinder with its one-chunk buffer (`ChunkTrackingView.isWithinDistance`, 7x7 at distance 2, 329 chunks at 8), sent nearest first, forgotten x-major. Entities are tracked in sent chunks within the player's view distance on both axes (vanilla caps the tracking range at `viewDistance * 16`). Per-player cost: a fixed 600-byte view (toroidal sent-chunk bitset), no allocation per chunk. |
 | `white-list` | `true` | **Honoured.** It is the initial whitelist state. Operators bypass it. `/whitelist on\|off` saves it. **SmolMC default:** `false`. SmolMC does not yet store `whitelist.json`, so the whitelist starts empty on every start, and a default of `true` would admit only operators. |
 
 Keys that older versions had but 26.3 does not read are kept and reported
@@ -131,7 +131,10 @@ those through `/gamerule`.
 
 `Service::new` and the other constructors do not read a file. They start
 with `max-players` 20 and `motd` "A Minecraft Server", spawn protection
-off, the whitelist off, and compression at 256. Only the server binary
+off, the whitelist off, compression at 256, `allow-flight` false, and view
+and simulation distance 2 (`properties::LIBRARY_VIEW_DISTANCE`, SmolMC's
+accepted M1-M4B arena radius; the server binary's `server.properties`
+default is vanilla's 10). Only the server binary
 applies `server.properties`, through `Service::configure_properties`. The
 vanilla-likeness harness uses these library defaults. They match the stock
 reference profile in `scripts/vanilla_likeness/reference_server.py`

@@ -231,7 +231,7 @@ pub fn decode(bytes: &[u8]) -> Result<Event, ProtocolError> {
             return Ok(Event::Ignored);
         }
         0x0e => {
-            login::client_information(bytes, id)?;
+            let _ = login::client_information(bytes, id)?;
             return Ok(Event::Ignored);
         }
         0x16 => {
