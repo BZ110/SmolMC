@@ -239,7 +239,7 @@ pub(super) async fn equip(b: &Backend, c: &Client, name: &str, items: &[(usize, 
                             "item replace entity {name} {} with minecraft:{spec} {count}",
                             slot_name(slot)
                         ),
-                        "commands.item.entity.set.success.single[",
+                        "commands.item.entity.replace.success.single",
                         10,
                     )
                     .await;

@@ -534,7 +534,7 @@ pub(super) async fn equip_chest(b: &Backend, c: &Client, name: &str, spec: &str)
                 s.command_feedback(
                     c,
                     &format!("item replace entity {name} armor.chest with minecraft:{spec} 1"),
-                    "commands.item.entity.set.success.single[",
+                    "commands.item.entity.replace.success.single",
                     10,
                 )
                 .await;
