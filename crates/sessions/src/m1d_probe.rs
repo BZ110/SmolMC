@@ -8148,6 +8148,89 @@ async fn mobs_spawn_ai_combat_and_zero_idle() {
 }
 
 #[tokio::test]
+async fn pvp_off_allows_zombie_melee_but_blocks_player_melee() {
+    use crate::gameplay::{InventoryPolicy, ItemConfig};
+    use wire::pvp::{self, Item};
+
+    let mut service = Service::with_terrain_instances(
+        1,
+        WorldProfile::builder(),
+        terrain_fixture(),
+        [8.5, 64., 8.5],
+    )
+    .unwrap();
+    service
+        .configure_pvp(gameplay::Config {
+            enabled: false,
+            spawn: [8.5, 64., 8.5],
+        })
+        .unwrap();
+    service
+        .configure_items(ItemConfig {
+            policy: InventoryPolicy::ItemsClear,
+            ..Default::default()
+        })
+        .unwrap();
+    service.configure_crafting(true).unwrap();
+    let service = Arc::new(service);
+    let server = Server::serve_service(service.clone(), 1, false).await;
+    let attacker = Client::stationary(server.address).await;
+    attacker.wait(|o| o.health == Some(20.0)).await;
+    op_all(&service, &[&attacker]).await;
+    attacker.send(send_command("time set night")).await;
+    attacker.wait(|o| o.day_time == Some(13000)).await;
+
+    let egg = Item::named("minecraft:zombie_spawn_egg", 1).unwrap();
+    grant_items(&service, &attacker, &[(36, Item::DiamondSword), (37, egg)]);
+    sync_slot(&attacker, 1).await;
+    attacker.wait(|o| o.stacks[37] == egg).await;
+    attacker.send(item_place_face([9, 63, 8], 1, 1)).await;
+    attacker
+        .wait(|o| {
+            o.sim_entities
+                .values()
+                .any(|&kind| kind == pvp::ENTITY_ZOMBIE)
+        })
+        .await;
+    let zombie = attacker
+        .observe()
+        .sim_entities
+        .into_iter()
+        .find_map(|(id, kind)| (kind == pvp::ENTITY_ZOMBIE).then_some(id))
+        .unwrap();
+    let attack = |target| {
+        let mut packet = login::Encoder::new(1);
+        packet.varint(target);
+        packet.finish()
+    };
+    sync_slot(&attacker, 0).await;
+    for _ in 0..3 {
+        tokio::time::sleep(Duration::from_millis(650)).await;
+        let health = attacker.observe().entity_health[&zombie];
+        attacker.sequence(vec![attack(zombie), vec![0x2e]]).await;
+        attacker.wait(|o| o.entity_health[&zombie] < health).await;
+    }
+    attacker
+        .wait(|o| o.death_animations.contains(&zombie))
+        .await;
+
+    let target = Client::stationary(server.address).await;
+    target.wait(|o| o.health == Some(20.0)).await;
+    let target_id = target.observe().self_entity;
+    attacker.wait(|o| o.entities.contains_key(&target_id)).await;
+    let swings = target.observe().swings;
+    let attacks = service.metrics.snapshot().combat_attacks;
+    attacker.sequence(vec![attack(target_id), vec![0x2e]]).await;
+    target.wait(|o| o.swings > swings).await;
+    assert_eq!(service.metrics.snapshot().combat_attacks, attacks);
+    assert_eq!(target.observe().health, Some(20.0));
+
+    assert!(!target.stop().await.server_closed);
+    assert!(!attacker.stop().await.server_closed);
+    assert_eq!(server.stop().await.1.protocol_errors, 0);
+}
+
+#[tokio::test]
 async fn skeleton_draws_its_bow_shoots_past_its_own_hitbox_and_burns_in_daylight() {
     use crate::gameplay::{InventoryPolicy, ItemConfig};
     use wire::pvp::{self, Item};

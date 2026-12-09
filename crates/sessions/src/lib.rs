@@ -1750,11 +1750,7 @@ impl Service {
             state.rules = gamerules::of(instance);
             Arc::new(Mutex::new(state))
         });
-        let damage_type = if config.enabled {
-            self.player_damage_type()
-        } else {
-            0
-        };
+        let damage_type = self.player_damage_type();
         let mut respawning = false;
         let mut corpse_due: Option<Instant> = None;
         let mut player = player::Player::new(Instant::now());

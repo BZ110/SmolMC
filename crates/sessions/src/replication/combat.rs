@@ -3458,27 +3458,27 @@ impl InstanceDir {
                 self.broadcast_critical(id, vec![pvp::swing(id, 0)], false);
             }
             pvp::Action::Attack(target) => {
-                // `ServerGamePacketListenerImpl.handleInteract`: a spectator's
-                // attack only selects a camera target, it never hits.
-                if !game.combat_enabled || game.mode == 3 {
+                // `ServerGamePacketListenerImpl.handleAttack` ignores spectators.
+                if game.mode == 3 {
+                    return;
+                }
+                let mob = self.mobs.entities.get(&target);
+                // The arena PvP switch gates player targets. Mobs can still be
+                // attacked in build worlds with PvP disabled.
+                if mob.is_none() && !game.combat_enabled {
                     return;
                 }
                 self.metrics.combat_attacks.fetch_add(1, Relaxed);
                 if id == target {
                     return;
                 }
-                // `ServerGamePacketListenerImpl.handleInteract`: targets whose
+                // `ServerGamePacketListenerImpl.handleAttack`: targets whose
                 // block position lies outside the border are ignored.
-                let target_pos =
-                    self.mobs
-                        .entities
+                let target_pos = mob.map(|m| m.position).or_else(|| {
+                    self.members
                         .get(&target)
-                        .map(|m| m.position)
-                        .or_else(|| {
-                            self.members
-                                .get(&target)
-                                .map(|m| m.pending.lock().unwrap().latest.state.position)
-                        });
+                        .map(|m| m.pending.lock().unwrap().latest.state.position)
+                });
                 if let (Some(p), Some(border)) = (
                     target_pos,
                     self.env.as_ref().and_then(|e| e.border_box.view()),
@@ -3486,7 +3486,7 @@ impl InstanceDir {
                 {
                     return;
                 }
-                if let Some(mob) = self.mobs.entities.get(&target) {
+                if let Some(mob) = mob {
                     let reach = if game.mode == 1 { 8.0 } else { 6.0 };
                     if !mob.viewers.contains(&id)
                         || !mob.can_be_hit(source.state, game.terrain.as_ref(), reach)
