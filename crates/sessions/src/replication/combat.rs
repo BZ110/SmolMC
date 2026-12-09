@@ -209,8 +209,10 @@ impl InstanceDir {
             Some(u) if u.hand == 1 => 45,
             _ => 36 + game.inventory.selected as usize,
         };
-        if game.item_config.policy != gameplay::InventoryPolicy::ArenaKit {
-            let wear = hit.damage.ceil().max(1.) as u16 + 1;
+        // `Items.SHIELD` item damage function (threshold 3, base 1,
+        // factor 1): no wear below 3, else `floor(1 + damage)`.
+        if game.item_config.policy != gameplay::InventoryPolicy::ArenaKit && hit.damage >= 3. {
+            let wear = (1. + hit.damage).floor().min(u16::MAX as f32) as u16;
             game.inventory.slots[shield_slot].wear(wear);
             game.inventory.changed();
         }
@@ -232,13 +234,18 @@ impl InstanceDir {
         if !broadcast.is_empty() {
             self.broadcast_critical(hit.target, broadcast, false);
         }
+        // `BlocksAttacks.disable` plays the disable sound inside
+        // `applyItemBlocking`; `onBlocked` plays the block sound after.
+        if hit.attacker_is_axe {
+            self.sound(
+                hit.target,
+                "minecraft:item.shield.break",
+                hit.target_pose.position,
+            );
+        }
         self.sound(
             hit.target,
-            if hit.attacker_is_axe {
-                "minecraft:item.shield.break"
-            } else {
-                "minecraft:item.shield.block"
-            },
+            "minecraft:item.shield.block",
             hit.target_pose.position,
         );
         true
@@ -1369,7 +1376,9 @@ impl InstanceDir {
                 now,
             )
         {
-            return true;
+            // `hurtServer` returns `!blocked || damage > 0`: a fully blocked
+            // hit is a miss for `Player.attack` (no-damage sound, no wear).
+            return false;
         }
         let old_health = game.health;
         let old_inventory = game.inventory.revision;
@@ -1450,6 +1459,13 @@ impl InstanceDir {
             game.velocity = velocity;
         }
         let health_pkt = game.health_packet();
+        // `Player.DATA_PLAYER_ABSORPTION_ID` follows `setAbsorptionAmount`
+        // in `actuallyHurt`.
+        let absorption_pkt = ((game.effects.absorption - game.last_synced_absorption).abs() > 1e-4)
+            .then(|| {
+                game.last_synced_absorption = game.effects.absorption;
+                pvp::player_absorption(target, game.effects.absorption)
+            });
         let inventory_update = inventory_changed.then(|| {
             let mut own = Vec::new();
             if let Some(window) = closed_menu {
@@ -1481,6 +1497,7 @@ impl InstanceDir {
             self.stop_sleeping(target, true);
         }
         let mut packets = vec![pvp::metadata(target, health)];
+        packets.extend(absorption_pkt);
         if let Some((equipment, own)) = inventory_update {
             // A sweep can wear every nearby target. Piggyback equipment on its
             // existing hurt delivery instead of adding one fanout event per hit.
@@ -3133,6 +3150,18 @@ impl InstanceDir {
                 if let Some((sfx, pos)) = consumed_sound {
                     self.sound(id, sfx, pos);
                 }
+                self.sync_block_deadline(id);
+                continue;
+            }
+            // `ServerItemCooldowns.onCooldownEnded`: a zero-tick cooldown
+            // packet tells the owner the shield group is usable again.
+            if game.shield_cooldown_until.is_some_and(|t| t <= now) {
+                game.shield_cooldown_until = None;
+                drop(game);
+                self.critical(
+                    id,
+                    gameplay::Delivery::packets(None, vec![pvp::cooldown("minecraft:shield", 0)]),
+                );
                 self.sync_block_deadline(id);
                 continue;
             }

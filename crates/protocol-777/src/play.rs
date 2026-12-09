@@ -175,14 +175,8 @@ pub fn decode(bytes: &[u8]) -> Result<Event, ProtocolError> {
             Event::Input(flags)
         }
         0x36 => {
-            let slot = i16::from_be_bytes(
-                r.take(2)?
-                    .try_into()
-                    .map_err(|_| ProtocolError::Truncated)?,
-            );
-            if !(0..9).contains(&slot) {
-                return Err(ProtocolError::UnexpectedPacket);
-            }
+            // `handleSetCarriedItem` logs and ignores a slot outside 0..9.
+            r.take(2)?;
             Event::Ignored
         }
         0x13 => {

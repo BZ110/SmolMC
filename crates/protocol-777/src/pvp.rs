@@ -100,8 +100,10 @@ pub fn decode(bytes: &[u8]) -> Result<Option<Action>, E> {
         0x2e => Action::Punch,
         0x36 => {
             let v = i16::from_be_bytes(r.take(2)?.try_into().unwrap());
+            // `handleSetCarriedItem` logs and ignores a slot outside 0..9.
             if !(0..9).contains(&v) {
-                return Err(E::UnexpectedPacket);
+                r.finish()?;
+                return Ok(None);
             }
             Action::Select(v as u8)
         }
@@ -881,9 +883,14 @@ mod tests {
             trailing.push(0);
             assert!(decode(&trailing).is_err());
         }
+        // Out-of-range carried-item slots are ignored, not rejected.
+        for packet in [[0x36, 0, 9], [0x36, 0xff, 0xff], [0x36, 0x7f, 0xff]] {
+            assert_eq!(decode(&packet).unwrap(), None);
+            assert!(decode(&packet[..2]).is_err());
+            assert!(decode(&[packet[0], packet[1], packet[2], 0]).is_err());
+        }
         for packet in [
-            &[0x36, 0, 9][..],
-            &[1, 255, 255, 255, 255, 15],
+            &[1, 255, 255, 255, 255, 15][..],
             &[0x43, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0],
             &[0x12, 0, 0, 0, 36, 0, 0, 129, 1],
         ] {

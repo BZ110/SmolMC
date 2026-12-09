@@ -228,6 +228,9 @@ pub struct State {
     pub(crate) kill_credit: Option<Box<crate::damage::KillCredit>>,
     origin: Instant,
     last_attack: u64,
+    /// Tick of the entity's creation (join or respawn): the attack strength
+    /// ticker's start until the first attack.
+    charge_origin: u64,
     last_hurt: u64,
     last_damage: f32,
     pub velocity: [f64; 3],
@@ -365,6 +368,7 @@ impl State {
             kill_credit: None,
             origin: now,
             last_attack: 0,
+            charge_origin: 0,
             last_hurt: 0,
             last_damage: 0.,
             velocity: [0.; 3],
@@ -490,6 +494,7 @@ impl State {
     pub(crate) fn align_clock(&mut self, epoch: Instant) {
         self.origin = epoch;
         self.motion_tick = self.tick(Instant::now());
+        self.charge_origin = self.motion_tick;
     }
     pub fn tick(&self, now: Instant) -> u64 {
         (now.saturating_duration_since(self.origin).as_nanos() / 50_000_000) as u64
@@ -508,8 +513,12 @@ impl State {
         let speed = 4.0 + self.inventory.main().speed_modifier().map_or(0., f64::from);
         let delay = (20.0 / speed) as f32;
         let ticks = self.tick(now);
+        // `Player.attackStrengthTicker` counts from the entity's creation
+        // (join or respawn) until the first attack or main-hand change.
+        // SmolMC keeps its accepted M3 floor of 20 ticks for a player that
+        // has not attacked yet, so a hit right after joining stays full.
         let elapsed = if self.last_attack == 0 {
-            20
+            ticks.saturating_sub(self.charge_origin).max(20)
         } else {
             ticks.saturating_sub(self.last_attack - 1)
         };
@@ -603,7 +612,7 @@ impl State {
         let applied = if spec.bypass_effects || spec.bypass_resistance {
             applied
         } else {
-            applied * self.effects.resistance_multiplier()
+            self.effects.after_resistance(applied)
         };
         let absorbed = applied.min(self.effects.absorption);
         self.effects.absorption = (self.effects.absorption - absorbed).max(0.);
@@ -693,10 +702,15 @@ impl State {
     }
     pub fn next_survival_deadline(&self) -> Option<Instant> {
         let eat = self.active_use.and_then(|u| u.finish_at);
-        [eat, self.regen_at, self.effects.next_due()]
-            .into_iter()
-            .flatten()
-            .min()
+        [
+            eat,
+            self.regen_at,
+            self.effects.next_due(),
+            self.shield_cooldown_until,
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
     pub fn reset(&mut self, now: Instant, spawn: [f64; 3]) {
         self.close_menu();
@@ -752,6 +766,7 @@ impl State {
         self.trace = trace;
         self.origin = epoch;
         self.motion_tick = self.tick(now);
+        self.charge_origin = self.motion_tick;
     }
 
     pub(crate) fn open_chest_with(

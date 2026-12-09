@@ -228,11 +228,14 @@ impl ActiveEffects {
         bonus
     }
 
-    pub fn resistance_multiplier(&self) -> f32 {
+    /// `LivingEntity.getDamageAfterMagicAbsorb` Resistance step, in
+    /// vanilla's float order: `max(damage * (25 - 5 * (amp + 1)) / 25, 0)`.
+    pub fn after_resistance(&self, damage: f32) -> f32 {
         if let Some(amp) = self.amplifier(EffectKind::Resistance) {
-            (1.0 - 0.2 * (f32::from(amp) + 1.0)).max(0.0)
+            let absorb = 25 - (i32::from(amp) + 1) * 5;
+            (damage * absorb as f32 / 25.0).max(0.0)
         } else {
-            1.0
+            damage
         }
     }
 

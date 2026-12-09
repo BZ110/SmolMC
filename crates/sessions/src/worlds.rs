@@ -26,6 +26,10 @@ struct Player {
     world: WorldId,
     target: watch::Sender<WorldHandle>,
     control: Option<(Arc<Profile>, mpsc::Sender<String>)>,
+    /// The joined profile's UUID, kept whether or not the control plane is
+    /// enabled, so the in-process player API (`validate_player`) works
+    /// without the bridge.
+    uuid: Option<[u8; 16]>,
     game: Option<crate::gameplay::Shared>,
 }
 struct CommandRegistration {
@@ -417,6 +421,7 @@ impl Worlds {
         let (target, receiver) = watch::channel(handle);
         let terrain = subscribe(&mut c, handle.id, game.as_ref().map(|_| entity));
         let mut messages = None;
+        let uuid = profile.as_ref().map(|p| p.uuid);
         let control = profile
             .filter(|_| self.events.get().is_some())
             .map(|profile| {
@@ -433,6 +438,7 @@ impl Worlds {
                 world: handle.id,
                 target,
                 control,
+                uuid,
                 game,
             },
         );
@@ -744,8 +750,7 @@ impl Worlds {
     ) -> Result<(WorldHandle, WorldId), ControlError> {
         let c = self.catalog.lock().unwrap();
         let p = c.players.get(&entity).ok_or(WorldError::UnknownPlayer)?;
-        let (profile, _) = p.control.as_ref().ok_or(ControlError::Disabled)?;
-        if profile.uuid != uuid {
+        if p.uuid.ok_or(ControlError::Disabled)? != uuid {
             return Err(WorldError::StaleHandle.into());
         }
         let handle = c.manager.handle(p.world)?;
