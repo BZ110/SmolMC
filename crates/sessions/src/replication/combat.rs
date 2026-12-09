@@ -12,6 +12,8 @@ struct DamageContext {
     damage_type: i32,
     kind: gameplay::AttackKind,
     secondary: bool,
+    /// `getKnockback` (Knockback enchantment) of a primary hit.
+    knockback: f32,
 }
 
 fn delivery_bytes(event: &gameplay::Delivery) -> usize {
@@ -268,6 +270,16 @@ impl InstanceDir {
                 0.8 + fraction * 0.4,
             )],
         );
+    }
+    /// `Entity.igniteForTicks` (Fire Aspect): the burn runs in the hazard
+    /// tick.
+    fn ignite_player(&self, target: i32, ticks: i32) {
+        if let Some(shared) = self.members.get(&target).and_then(|m| m.game.clone()) {
+            let mut game = shared.lock().unwrap();
+            if !game.dead && game.fire_ticks < ticks {
+                game.fire_ticks = ticks;
+            }
+        }
     }
     fn sound(&self, id: i32, name: &str, position: [f64; 3]) {
         let mut bytes = [0u8; 8];
@@ -1776,10 +1788,15 @@ impl InstanceDir {
         }
         let extra = if context.secondary {
             0.4000000059604645
-        } else if context.kind == gameplay::AttackKind::Knockback {
-            0.5
         } else {
-            0.
+            f64::from(
+                context.knockback
+                    + if context.kind == gameplay::AttackKind::Knockback {
+                        0.5
+                    } else {
+                        0.
+                    },
+            )
         };
         if extra > 0. {
             velocity = gameplay::directed_knockback(
@@ -1920,6 +1937,7 @@ impl InstanceDir {
         }
         true
     }
+    #[allow(clippy::too_many_arguments)]
     fn sweep(
         &mut self,
         id: i32,
@@ -1928,7 +1946,16 @@ impl InstanceDir {
         target: EntitySnapshot,
         scale: f32,
         damage_type: i32,
+        base: f32,
+        weapon: pvp::Item,
     ) {
+        // `doSweepAttack`: `1 + sweeping_damage_ratio * baseDamage`, then the
+        // weapon's damage enchantments, times the attack strength.
+        let sweep_damage = 1. + crate::enchant::sweeping_ratio(weapon) * base;
+        let damage =
+            crate::enchant::modify_damage(weapon, crate::enchant::Victim::default(), sweep_damage)
+                * scale;
+        let fire = crate::enchant::fire_aspect_ticks(weapon);
         // Index padding covers the existing bounded latest-position coalescing
         // window. Exact fresh AABBs/range below still govern damage, never cells.
         let x0 = ((target.position[0] - 1.6) / 16.).floor() as i32 - 2;
@@ -1964,20 +1991,23 @@ impl InstanceDir {
             {
                 continue;
             }
-            // No enchantments/armor/teams exist in this arena profile: vanilla's
-            // unenchanted sweeping ratio is zero, hence damage = 1 * charge.
-            self.damage_target(
+            let hurt = self.damage_target(
                 id,
                 candidate,
-                scale,
+                damage,
                 DamageContext {
                     source,
                     target: other.state,
                     damage_type,
                     kind: gameplay::AttackKind::Sweep,
                     secondary: true,
+                    knockback: 0.,
                 },
             );
+            // `EnchantmentHelper.doPostAttackEffects` for each swept entity.
+            if hurt && fire > 0 {
+                self.ignite_player(candidate, fire);
+            }
         }
         self.sound(id, gameplay::AttackKind::Sweep.sound(), source.position);
         let axes = gameplay::yaw_axes(source.rotation[0]);
@@ -4071,6 +4101,10 @@ impl InstanceDir {
                     {
                         return;
                     }
+                    let victim = crate::enchant::Victim {
+                        undead: mob.kind.undead(),
+                        arthropod: false,
+                    };
                     let mut kind = game.classify(source.state, now);
                     if kind == gameplay::AttackKind::Critical
                         && game.terrain.as_ref().is_some_and(|terrain| {
@@ -4081,20 +4115,42 @@ impl InstanceDir {
                     {
                         kind = gameplay::AttackKind::Strong;
                     }
+                    let weapon = game.inventory.main();
+                    let attr = game.attack_attribute();
+                    let scale = game.attack_strength(now);
+                    // `Player.attack`: `magicBoost` from the damage
+                    // enchantments, scaled by the attack strength only.
+                    let magic =
+                        scale * (crate::enchant::modify_damage(weapon, victim, attr) - attr);
+                    let knockback = crate::enchant::knockback(weapon);
+                    let fire = crate::enchant::fire_aspect_ticks(weapon);
                     let damage = game.attack_damage(now)
                         * if kind == gameplay::AttackKind::Critical {
                             1.5
                         } else {
                             1.0
-                        };
+                        }
+                        + magic;
                     drop(game);
                     // The arm swing comes from the client's own swing packet.
                     if damage <= 0. {
                         return;
                     }
-                    if self.mob_melee(target, id, source.state, damage, damage_type, kind) {
+                    let extra = knockback
+                        + if kind == gameplay::AttackKind::Knockback {
+                            0.5
+                        } else {
+                            0.
+                        };
+                    if self.mob_melee(target, id, source.state, damage, damage_type, kind, extra) {
+                        if magic > 0. {
+                            self.broadcast_critical(id, vec![pvp::magic_critical(target)], true);
+                        }
+                        if fire > 0 {
+                            self.ignite_mob(target, fire, now);
+                        }
                         let mut game = shared.lock().unwrap();
-                        if kind == gameplay::AttackKind::Knockback {
+                        if extra > 0. {
                             game.velocity[0] *= 0.6;
                             game.velocity[2] *= 0.6;
                         }
@@ -4120,7 +4176,7 @@ impl InstanceDir {
                             self.critical(id, gameplay::Delivery::packets(None, vec![pkt]));
                         }
                         self.sound(id, kind.sound(), source.state.position);
-                        if kind == gameplay::AttackKind::Knockback {
+                        if extra > 0. {
                             self.critical(id, gameplay::Delivery::SprintStopped);
                         }
                     }
@@ -4161,12 +4217,25 @@ impl InstanceDir {
                 }
                 let kind = game.classify(source.state, now);
                 let scale = game.attack_strength(now);
-                let damage = game.attack_damage(now)
-                    * if kind == gameplay::AttackKind::Critical {
+                let weapon = game.inventory.main();
+                let attr = game.attack_attribute();
+                // `Player.attack`: `magicBoost` from the damage enchantments,
+                // scaled by the attack strength only.
+                let magic = scale
+                    * (crate::enchant::modify_damage(
+                        weapon,
+                        crate::enchant::Victim::default(),
+                        attr,
+                    ) - attr);
+                let knockback = crate::enchant::knockback(weapon);
+                let fire = crate::enchant::fire_aspect_ticks(weapon);
+                let base = game.attack_damage(now);
+                let damage =
+                    base * if kind == gameplay::AttackKind::Critical {
                         1.5
                     } else {
                         1.
-                    };
+                    } + magic;
                 drop(game);
                 // The arm swing comes from the client's own swing packet
                 // (`handleAnimate`), not from the attack.
@@ -4188,6 +4257,7 @@ impl InstanceDir {
                         damage_type,
                         kind,
                         secondary: false,
+                        knockback,
                     },
                 );
                 if !hit {
@@ -4220,7 +4290,9 @@ impl InstanceDir {
                     }
                     self.inventory_sync(id);
                 }
-                if kind == gameplay::AttackKind::Knockback {
+                // `causeExtraKnockback`: any extra knockback slows the
+                // attacker and stops its sprint.
+                if kind == gameplay::AttackKind::Knockback || knockback > 0. {
                     let mut game = shared.lock().unwrap();
                     game.refresh_terrain();
                     game.advance_motion(now);
@@ -4228,6 +4300,8 @@ impl InstanceDir {
                     game.velocity[2] *= 0.6;
                     drop(game);
                     self.critical(id, gameplay::Delivery::SprintStopped);
+                }
+                if kind == gameplay::AttackKind::Knockback {
                     self.sound(
                         id,
                         gameplay::AttackKind::Strong.sound(),
@@ -4241,12 +4315,22 @@ impl InstanceDir {
                         target_pose.state,
                         scale,
                         damage_type,
+                        base,
+                        weapon,
                     );
                 } else {
                     self.sound(id, kind.sound(), source.state.position);
                     if kind == gameplay::AttackKind::Critical {
                         self.broadcast_critical(target, vec![pvp::critical(target)], true);
                     }
+                }
+                // `ServerPlayer.magicCrit`: to the attacker and its trackers.
+                if magic > 0. {
+                    self.broadcast_critical(id, vec![pvp::magic_critical(target)], true);
+                }
+                // Fire Aspect (`post_attack` `ignite`).
+                if fire > 0 {
+                    self.ignite_player(target, fire);
                 }
             }
             pvp::Action::Select(_)
@@ -4740,6 +4824,7 @@ impl InstanceDir {
                     damage_type: spear_type,
                     kind: gameplay::AttackKind::Strong,
                     secondary: false,
+                    knockback: 0.,
                 },
             );
         }
@@ -4751,6 +4836,7 @@ impl InstanceDir {
                 damage,
                 spear_type,
                 gameplay::AttackKind::Strong,
+                0.,
             );
         }
         if hit_any {

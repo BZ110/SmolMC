@@ -65,10 +65,128 @@ pub fn full_name(id: u8, level: i32) -> Component {
     name
 }
 
+// Combat effects (`data/minecraft/enchantment/*.json` `effects`), read
+// from the stacks' `minecraft:enchantments` per hit; nothing is cached.
+pub const BANE_OF_ARTHROPODS: u8 = 1;
+pub const BLAST_PROTECTION: u8 = 3;
+pub const FEATHER_FALLING: u8 = 9;
+pub const FIRE_ASPECT: u8 = 10;
+pub const FIRE_PROTECTION: u8 = 11;
+pub const KNOCKBACK: u8 = 17;
+pub const PROJECTILE_PROTECTION: u8 = 27;
+pub const PROTECTION: u8 = 28;
+pub const SHARPNESS: u8 = 33;
+pub const SMITE: u8 = 35;
+pub const SWEEPING_EDGE: u8 = 37;
+
+/// `LevelBasedValue.Linear`: `base + per_level_above_first * (level - 1)`.
+fn linear(base: f32, per: f32, level: u8) -> f32 {
+    base + per * f32::from(level.saturating_sub(1))
+}
+
+/// What a victim is for `entity_properties` requirements.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Victim {
+    /// `#minecraft:sensitive_to_smite` (`#undead`).
+    pub undead: bool,
+    /// `#minecraft:sensitive_to_bane_of_arthropods` (`#arthropod`).
+    pub arthropod: bool,
+}
+
+/// `EnchantmentHelper.modifyDamage` (`minecraft:damage`, `add`) on `damage`
+/// in the stack's enchantment order.
+pub fn modify_damage(item: Item, victim: Victim, damage: f32) -> f32 {
+    let mut value = damage;
+    for &(id, level) in item.enchantments() {
+        value += match id {
+            SHARPNESS => linear(1.0, 0.5, level),
+            SMITE if victim.undead => linear(2.5, 2.5, level),
+            BANE_OF_ARTHROPODS if victim.arthropod => linear(2.5, 2.5, level),
+            _ => continue,
+        };
+    }
+    value
+}
+
+/// `LivingEntity.getKnockback`: `(attack_knockback + modifyKnockback) / 2`
+/// with a player's `attack_knockback` of 0.
+pub fn knockback(item: Item) -> f32 {
+    let level = item.enchantment_level(KNOCKBACK);
+    if level == 0 {
+        return 0.;
+    }
+    linear(1.0, 1.0, level) / 2.
+}
+
+/// Fire Aspect `post_attack` `ignite`: `linear(4, 4)` seconds, in ticks.
+pub fn fire_aspect_ticks(item: Item) -> i32 {
+    match item.enchantment_level(FIRE_ASPECT) {
+        0 => 0,
+        level => (linear(4.0, 4.0, level) * 20.) as i32,
+    }
+}
+
+/// `minecraft:sweeping_damage_ratio` from Sweeping Edge
+/// (`fraction(linear(1, 1), linear(2, 1))`, `add_value` on base 0).
+pub fn sweeping_ratio(item: Item) -> f32 {
+    match item.enchantment_level(SWEEPING_EDGE) {
+        0 => 0.,
+        level => linear(1.0, 1.0, level) / linear(2.0, 1.0, level),
+    }
+}
+
+/// `EnchantmentHelper.getDamageProtection` over the armor slots for a hit of
+/// damage type `type_id` (`damage_protection`, `add`).
+pub fn damage_protection(armor: &[Item], type_id: i32) -> f32 {
+    use crate::damage as dmg;
+    let Some(t) = dmg::info(type_id) else {
+        return 0.;
+    };
+    if t.is(dmg::TAG_BYPASSES_INVULNERABILITY) {
+        return 0.;
+    }
+    let mut value = 0.;
+    for item in armor {
+        for &(id, level) in item.enchantments() {
+            value += match id {
+                PROTECTION => linear(1.0, 1.0, level),
+                FIRE_PROTECTION if t.is(dmg::TAG_IS_FIRE) => linear(2.0, 2.0, level),
+                BLAST_PROTECTION if t.is(dmg::TAG_IS_EXPLOSION) => linear(2.0, 2.0, level),
+                PROJECTILE_PROTECTION if t.is(dmg::TAG_IS_PROJECTILE) => linear(2.0, 2.0, level),
+                FEATHER_FALLING if t.is(dmg::TAG_IS_FALL) => linear(3.0, 3.0, level),
+                _ => continue,
+            };
+        }
+    }
+    value
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use smolmc_protocol_777::components::{ENCHANTMENTS as NAMES, enchantment_id};
+
+    #[test]
+    fn combat_effect_ids() {
+        for (id, name) in [
+            (BANE_OF_ARTHROPODS, "bane_of_arthropods"),
+            (BLAST_PROTECTION, "blast_protection"),
+            (FEATHER_FALLING, "feather_falling"),
+            (FIRE_ASPECT, "fire_aspect"),
+            (FIRE_PROTECTION, "fire_protection"),
+            (KNOCKBACK, "knockback"),
+            (PROJECTILE_PROTECTION, "projectile_protection"),
+            (PROTECTION, "protection"),
+            (SHARPNESS, "sharpness"),
+            (SMITE, "smite"),
+            (SWEEPING_EDGE, "sweeping_edge"),
+        ] {
+            assert_eq!(enchantment_id(name), Some(id), "{name}");
+        }
+        assert_eq!(linear(1.0, 0.5, 5), 3.0);
+        assert_eq!(linear(2.5, 2.5, 3), 7.5);
+        assert_eq!(linear(1.0, 1.0, 3) / linear(2.0, 1.0, 3), 0.75);
+    }
 
     #[test]
     fn table_matches_registry_and_tags() {

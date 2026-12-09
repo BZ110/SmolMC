@@ -600,14 +600,15 @@ impl State {
         };
         (elapsed, delay)
     }
+    /// `Attributes.ATTACK_DAMAGE` before the attack-strength scale.
+    pub fn attack_attribute(&self) -> f32 {
+        (self.inventory.main().info().map_or(1., |i| i.attack) + self.effects.melee_bonus()).max(0.)
+    }
     pub fn attack_damage(&mut self, now: Instant) -> f32 {
         let ticks = self.tick(now);
         let scale = self.attack_strength(now);
         self.last_attack = ticks + 1;
-        let base = (self.inventory.main().info().map_or(1., |i| i.attack)
-            + self.effects.melee_bonus())
-        .max(0.);
-        base * (0.2 + scale * scale * 0.8)
+        self.attack_attribute() * (0.2 + scale * scale * 0.8)
     }
     pub fn reset_motion_at(&mut self, pos: [f64; 3]) {
         self.fall_distance = 0.;
@@ -784,6 +785,29 @@ impl State {
             applied
         } else {
             self.effects.after_resistance(applied)
+        };
+        // `getDamageAfterMagicAbsorb`: enchantment protection
+        // (`CombatRules.getDamageAfterMagicAbsorb`) unless the type bypasses
+        // effects or enchantments.
+        let applied = match crate::damage::info(source.damage_type) {
+            Some(t)
+                if applied > 0.
+                    && !spec.bypass_effects
+                    && !t.is(crate::damage::TAG_BYPASSES_EFFECTS)
+                    && !t.is(crate::damage::TAG_BYPASSES_ENCHANTMENTS)
+                    && self.item_config.policy != InventoryPolicy::ArenaKit =>
+            {
+                let epf = crate::enchant::damage_protection(
+                    &self.inventory.slots[5..9],
+                    source.damage_type,
+                );
+                if epf > 0. {
+                    applied * (1. - epf.clamp(0., 20.) / 25.)
+                } else {
+                    applied
+                }
+            }
+            _ => applied,
         };
         let absorbed = applied.min(self.effects.absorption);
         self.effects.absorption = (self.effects.absorption - absorbed).max(0.);

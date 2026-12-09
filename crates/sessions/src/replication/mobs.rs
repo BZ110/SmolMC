@@ -113,6 +113,19 @@ impl MobKind {
         matches!(self, Self::Zombie | Self::Skeleton)
     }
 
+    /// `#minecraft:undead` (`#sensitive_to_smite`).
+    pub const fn undead(self) -> bool {
+        matches!(self, Self::Zombie | Self::Skeleton)
+    }
+
+    /// `Attributes.ARMOR` (`Zombie.createAttributes`: 2).
+    pub const fn armor(self) -> f32 {
+        match self {
+            Self::Zombie => 2.0,
+            _ => 0.0,
+        }
+    }
+
     pub const fn sound_prefix(self) -> &'static str {
         match self {
             Self::Cow => "cow",
@@ -601,7 +614,7 @@ impl InstanceDir {
         impulse: [f64; 3],
         now: Instant,
     ) -> bool {
-        self.hurt_mob(id, damage, now, |mob, fresh| {
+        self.hurt_mob(id, damage, false, now, |mob, fresh| {
             let velocity = if fresh {
                 std::array::from_fn(|i| mob.velocity[i] + impulse[i])
             } else {
@@ -611,6 +624,7 @@ impl InstanceDir {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn mob_melee(
         &mut self,
         id: i32,
@@ -619,8 +633,9 @@ impl InstanceDir {
         damage: f32,
         damage_type: i32,
         kind: gameplay::AttackKind,
+        extra_knockback: f32,
     ) -> bool {
-        self.hurt_mob(id, damage, Instant::now(), |mob, fresh| {
+        self.hurt_mob(id, damage, true, Instant::now(), |mob, fresh| {
             let mut velocity = mob.velocity;
             if fresh {
                 velocity = gameplay::directed_knockback(
@@ -633,12 +648,13 @@ impl InstanceDir {
                     f64::from(0.4_f32),
                 );
             }
-            if kind == gameplay::AttackKind::Knockback {
+            // `causeExtraKnockback`: Knockback enchantment and sprint.
+            if extra_knockback > 0. {
                 velocity = gameplay::directed_knockback(
                     velocity,
                     gameplay::yaw_axes(source.rotation[0]),
                     mob.on_ground,
-                    0.5,
+                    f64::from(extra_knockback),
                 );
             }
             let mut effects = Vec::new();
@@ -652,10 +668,25 @@ impl InstanceDir {
         })
     }
 
+    /// `Entity.igniteForTicks` from Fire Aspect.
+    pub(super) fn ignite_mob(&mut self, id: i32, ticks: i32, now: Instant) {
+        if let Some(mob) = self.mobs.entities.get_mut(&id)
+            && mob.death_at.is_none()
+            && mob.fire_ticks < ticks
+        {
+            if mob.fire_ticks == 0 {
+                mob.next_fire_damage = now + Duration::from_secs(1);
+            }
+            mob.fire_ticks = ticks;
+        }
+    }
+
+    /// `armor`: the hit goes through `getDamageAfterArmorAbsorb` (melee).
     fn hurt_mob(
         &mut self,
         id: i32,
         damage: f32,
+        armor: bool,
         now: Instant,
         impact: impl FnOnce(&Mob, bool) -> ([f64; 3], Vec<Vec<u8>>),
     ) -> bool {
@@ -670,6 +701,11 @@ impl InstanceDir {
             damage
         } else {
             damage - mob.last_damage
+        };
+        let actual_damage = if armor && mob.kind.armor() > 0. {
+            crate::inventory::after_armor(actual_damage, mob.kind.armor(), 0.)
+        } else {
+            actual_damage
         };
         let (velocity, mut packets) = impact(mob, fresh);
         if fresh {
@@ -812,7 +848,17 @@ impl InstanceDir {
             }
             if let Some(damage) = fire_damage.filter(|&damage| mob.accepts_damage(damage, now)) {
                 self.mobs.entities.insert(id, mob);
-                self.mob_hurt(id, damage, [0.0; 3], now);
+                // `hurtServer` → `broadcastDamageEvent` (`on_fire` / `lava`).
+                let damage_type =
+                    crate::damage::id(if in_lava { "lava" } else { "on_fire" }).unwrap_or(0);
+                self.hurt_mob(id, damage, false, now, |mob, fresh| {
+                    let event = if fresh {
+                        vec![pvp::damage(id, 0, damage_type)]
+                    } else {
+                        Vec::new()
+                    };
+                    (mob.velocity, event)
+                });
                 mob = self.mobs.entities.remove(&id).unwrap();
             }
 
@@ -1400,7 +1446,7 @@ async fn grounded_hit_uses_ground_drag_and_sends_the_first_displacement_promptly
         crouching: false,
         sprinting: false,
     };
-    assert!(index.mob_melee(id, 1, source, 2.0, 0, gameplay::AttackKind::Strong));
+    assert!(index.mob_melee(id, 1, source, 2.0, 0, gameplay::AttackKind::Strong, 0.));
     let mob = index.mobs.entities.get_mut(&id).unwrap();
     assert!(mob.motion_sync.impact);
     assert!((mob.velocity[1] - 0.3608).abs() < 1e-7);

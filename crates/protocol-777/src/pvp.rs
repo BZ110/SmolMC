@@ -801,6 +801,13 @@ pub fn critical(id: i32) -> Vec<u8> {
     o.byte(1);
     o.finish()
 }
+/// `ClientboundAnimatePacket` `MAGIC_CRITICAL_HIT` (2).
+pub fn magic_critical(id: i32) -> Vec<u8> {
+    let mut o = Encoder::new(0x02);
+    o.varint(id);
+    o.byte(2);
+    o.finish()
+}
 
 /// Inline named sound holder avoids copying the static sound registry. The
 /// vanilla holder codec uses tag 0 for an inline sound event.
