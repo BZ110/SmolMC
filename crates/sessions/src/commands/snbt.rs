@@ -159,15 +159,30 @@ pub fn parse_compound(r: &mut Reader<'_>) -> Result<Tag> {
     Ok(tag)
 }
 
+/// `Tag.MAX_DEPTH` / `NbtAccounter`'s stack depth: no deeper tag can be
+/// stored or sent. The parser recurses once per nested compound or list,
+/// so without this bound a 32767-character `[[[...]]]` argument
+/// overflows an 8 MiB stack and aborts the process (measured at about
+/// 16,000 levels in release builds).
+pub const MAX_DEPTH: usize = 512;
+
 /// `TagParser.parseAsArgument` (any tag).
 pub fn parse_value(r: &mut Reader<'_>) -> Result<Tag> {
+    value_at(r, 0)
+}
+
+/// [`parse_value`] inside `depth` enclosing compounds and lists.
+fn value_at(r: &mut Reader<'_>, depth: usize) -> Result<Tag> {
     r.skip_whitespace();
     if !r.can_read() {
         return Err(CommandError::new("snbt.parser.expected_unquoted_string").at(r.cursor));
     }
+    if depth >= MAX_DEPTH && matches!(r.peek(), b'{' | b'[') {
+        return Err(CommandError::new("arguments.nbtpath.too_deep").at(r.cursor));
+    }
     match r.peek() {
-        b'{' => parse_compound_body(r),
-        b'[' => parse_list(r),
+        b'{' => parse_compound_body(r, depth + 1),
+        b'[' => parse_list(r, depth + 1),
         b'"' | b'\'' => {
             let q = r.peek();
             r.skip();
@@ -182,7 +197,7 @@ fn expect(r: &mut Reader<'_>, c: u8) -> Result<()> {
     r.expect(c)
 }
 
-fn parse_compound_body(r: &mut Reader<'_>) -> Result<Tag> {
+fn parse_compound_body(r: &mut Reader<'_>, depth: usize) -> Result<Tag> {
     r.expect(b'{')?;
     let mut kv: Vec<(String, Tag)> = Vec::new();
     loop {
@@ -203,7 +218,7 @@ fn parse_compound_body(r: &mut Reader<'_>) -> Result<Tag> {
             return Err(CommandError::new("snbt.parser.empty_key").at(key_at));
         }
         expect(r, b':')?;
-        let value = parse_value(r)?;
+        let value = value_at(r, depth)?;
         if let Some(slot) = kv.iter_mut().find(|(k, _)| *k == key) {
             slot.1 = value;
         } else {
@@ -219,7 +234,7 @@ fn parse_compound_body(r: &mut Reader<'_>) -> Result<Tag> {
     }
 }
 
-fn parse_list(r: &mut Reader<'_>) -> Result<Tag> {
+fn parse_list(r: &mut Reader<'_>, depth: usize) -> Result<Tag> {
     r.expect(b'[')?;
     let array = match (r.peek_at(0), r.peek_at(1)) {
         (Some(t @ (b'B' | b'I' | b'L')), Some(b';')) => {
@@ -236,7 +251,7 @@ fn parse_list(r: &mut Reader<'_>) -> Result<Tag> {
             break;
         }
         let at = r.cursor;
-        let v = parse_value(r)?;
+        let v = value_at(r, depth)?;
         if array.is_some() && !is_number(&v) {
             return Err(CommandError::new("snbt.parser.invalid_array_element_type").at(at));
         }
@@ -457,5 +472,27 @@ mod tests {
         let b = p("{text:\"x\",color:red}").encode();
         assert_eq!(&b[..9], &[10, 8, 0, 5, b'c', b'o', b'l', b'o', b'r']);
         assert!(parse_compound(&mut Reader::new("[1]")).is_err());
+    }
+
+    /// `Tag.MAX_DEPTH`: 512 nested compounds and lists parse, deeper input
+    /// fails cleanly instead of overflowing the stack (measured: a
+    /// 32767-character `[[[...]]]` aborted the process on an 8 MiB stack).
+    #[test]
+    fn nesting_is_bounded_by_the_nbt_depth_limit() {
+        std::thread::Builder::new()
+            .stack_size(8 << 20)
+            .spawn(|| {
+                let nested = |n: usize| format!("{}1{}", "[".repeat(n), "]".repeat(n));
+                assert!(parse_value(&mut Reader::new(&nested(MAX_DEPTH))).is_ok());
+                for n in [MAX_DEPTH + 1, 16_383] {
+                    let e = parse_value(&mut Reader::new(&nested(n))).unwrap_err();
+                    assert_eq!(e.cursor, Some(MAX_DEPTH));
+                }
+                let compounds = format!("{}1{}", "{a:".repeat(8_000), "}".repeat(8_000));
+                assert!(parse_value(&mut Reader::new(&compounds)).is_err());
+            })
+            .unwrap()
+            .join()
+            .unwrap();
     }
 }

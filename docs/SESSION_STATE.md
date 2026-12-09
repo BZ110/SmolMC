@@ -1,6 +1,6 @@
 # Session state (live)
 
-**Last updated:** 2026-12-08 22:10 EST (America/Toronto), after `a69b0f4` and `4439b60` (local, not pushed)
+**Last updated:** 2026-12-09 00:20 EST (America/Toronto), after the agent 6 crash-fix merges (`329ae19` and the SNBT commit; local, not pushed)
 
 ## Current goal
 
@@ -53,6 +53,26 @@ Already merged (patch files stay untracked in `docs/vanilla-likeness/`):
 `prod-command-core`, `prod-items-blocks`, `prod-gamerules`, `prod-mining`.
 Do not re-apply them.
 
+## Wave 2: World + Combat (started 2026-12-09 ~00:30 UTC)
+
+The user authorized it ("Start wave on both World and Combat at the same
+time. Make SmolMC highly configurable, make sure you follow milestone
+procedures"). The brief is
+`$SCRATCHPAD/wave/WAVE_BRIEF.md`. Four
+agents work in copies `/tmp/vl-work/wave-{w1,w2,c1,c2}` (each a git archive of
+`e237634`):
+- w1: movement, net, chunks, view/simulation distance
+- w2: dimensions, environment, world commands
+- c1: /damage, /item, /enchant, components, /summon NBT
+- c2: combat mechanics
+
+Patches and reports go to `scratchpad/wave/`. Every behaviour gets a config
+surface with the vanilla default. Each stage carries the AGENTS.md milestone
+items (acceptance, evidence, resource profile, compatibility, rollback).
+Merge the patches one at a time with `--3way`, with zero regressions in the
+World and Combat shards. Watch for two agents both claiming save format
+`SMOLWS09`. Base numbers (run 12): World 589, Combat 885.
+
 ## Side job: performance initiative (started 2026-12-08 ~22:00)
 
 The user asked for seven performance agents (world/terrain, networking,
@@ -63,7 +83,7 @@ agent's copy is `/tmp/vl-work/perf-<N>`, a `git archive` of `e862496` with its
 own git repo. Deliverables (`agent<N>-report.md`, `agent<N>-*.patch`, and
 agent 7's `agent7-verification.md`) go to that perf folder, NOT into the repo.
 Merge a perf patch only after agent 7 accepts it with numbers, one at a time,
-with `--3way`, and with the World/Combat shards showing zero regressions. Agent 6 finished (2026-12-08 late): 6 fix patches plus 1 probe patch. Two of them, `agent6-parse-depth` and `agent6-snbt-depth`, fix whole-process stack-overflow aborts from 32 KB command or SNBT input. They are correctness and security fixes: merge them first, even without a perf verdict. Agent 6's report lists ten unfixed issues, N1 to N10, for scheduling. Agents 1, 3 and 4 have also finished; their reports are in the perf folder. Overlap: agent 1's `lighting-concurrency` and agent 3's `incremental-skylight` both change lighting. Merge agent 3 first, since it makes skylight about 100x cheaper, then re-measure whether agent 1's concurrency patch still pays for its cost to login threads. Merge agent 4's `chunk-scratch` and `destroy-forget` before `fanout-buffers` (optional; it costs memory). If
+with `--3way`, and with the World/Combat shards showing zero regressions. Agent 6 finished (2026-12-08 late): 6 fix patches plus 1 probe patch. Two of them, `agent6-parse-depth` and `agent6-snbt-depth`, fix whole-process stack-overflow aborts from 32 KB command or SNBT input. They are correctness and security fixes, merged without a perf verdict: both MERGED (2026-12-09) as `329ae19` (parse depth: the command parser stops at 512 nested nodes with `command.unknown.argument`) and the SNBT commit after it (nesting beyond 512 is rejected with `arguments.nbtpath.too_deep`). Both applied cleanly with `--3way`, with no conflicts. Agent 6's report lists ten unfixed issues, N1 to N10, for scheduling. Agents 1, 3 and 4 have also finished; their reports are in the perf folder. Overlap: agent 1's `lighting-concurrency` and agent 3's `incremental-skylight` both change lighting. Merge agent 3 first, since it makes skylight about 100x cheaper, then re-measure whether agent 1's concurrency patch still pays for its cost to login threads. Merge agent 4's `chunk-scratch` and `destroy-forget` before `fanout-buffers` (optional; it costs memory). USER DECISION (2026-12-08): "If you can make it pass tests, then yes" covers (a) vanilla relative-move packets and (b) a missing `gamemode` key meaning survival. An agent is doing both in `/tmp/vl-work/vanilla-move` (base `e237634`); patches go to `scratchpad/vanilla-move/`. Each is delivered only with zero test-by-test regressions. If
 the scratchpad is wiped, the copies under /tmp/vl-work/perf-* still hold the
 work as git commits.
 
@@ -158,6 +178,20 @@ after the `--`.
 
 ## Known pitfalls
 
+- **Memory (2026-12-09):** about 7 parallel agents exhausted the 64 GB Mac's
+  application memory (swap at 14 of 15 GB). Every agent's cargo and test
+  command must go through
+  `$SCRATCHPAD/buildgate.sh <cmd>`,
+  which allows 3 heavy jobs at once with `CARGO_BUILD_JOBS=4`. Use at most 4
+  test threads. Keep benchmark processes under about 4 GB RSS.
+
+- **Disk space (2026-12-08):** the user's disk filled up: 415 GB of
+  `/tmp/vl-work` copies, each with a 6-19 GB `target/`, plus 52 GB in the
+  repo's `target/`. Cleanup freed about 224 GB. Rules now: delete an agent's
+  copy (or at least its `target/`) as soon as its patch is merged; brief
+  agents to remove their scratch copies and verify dirs when done; check
+  `df -h /System/Volumes/Data` before launching agents that build.
+
 - **2026-12-08 20:16 incident (resolved).** The exec agent set
   `core.worktree = /private/tmp/vl-work/prod-exec` in the MAIN repo's
   `.git/config`. That redirected every git command in the main checkout and
@@ -224,3 +258,4 @@ this checkout), **agent** (a subagent's isolated copy), or **README**
 | 2026-12-08 | one time sync (on `e862496`) | World / Combat shards | 586 / 885 | 1,053 / 2,668 | main. Removed the duplicate every-20-ticks full-clock `SetTime` (`tick_world_time`); the periodic sync is now only vanilla's empty-clock-map packet (`env_tick`), which also records the running day time for saves. Pass lists identical to the env merge (0 new, 0 lost) |
 | 2026-12-08 | server.properties (on `a69b0f4`) | World / Combat shards | 589 / 885 | 1,053 / 2,668 | main. World +3 (`edge_session_playerlist::{server_data_default_motd_without_icon_and_max_players_twenty,list_and_list_uuids_exact_format}`, `edge_cmds_world::list_uuids_nonop_formats_name_and_uuid`), Combat +0, 0 lost. `edge_wres_perm_spawn` still stops at the harness `smolmc_options` gate (see docs/SERVER_PROPERTIES.md and world-edge_wres.md WLD-edge_wres-02). First World attempt was killed by SIGTERM during build+run (external), rerun clean. Workspace CI step: 259 passed, 0 failed, 13 ignored |
 | 2026-12-08 | `4439b60` | Full suite (run 12, production-families) | 4,786 | 12,325 | README. `--test-threads=8`, three 180,000-tick weather tests skipped (registrations 14,013 with their stock witnesses). Test-by-test against run 11 (`game-rules-mining.tsv`): 268 new passes, 0 tests that passed before fail now, so no flake reruns were needed. Categories: World 589, Combat 885, Protocol 26, Survival 105; Blocks, Crafting, Entities and Items unchanged |
+| 2026-12-09 | agent 6 crash fixes (`329ae19` + SNBT commit, on `e237634`) | Workspace CI step + targeted VL modules | 261 / 131 | 261 / 194 | main. fmt and clippy `-D warnings` clean. Workspace: 261 passed, 0 failed, 13 ignored (259 plus the new `dispatch::tests::deeply_redirected_commands_fail_without_overflowing_the_stack` and `snbt::tests::nesting_is_bounded_by_the_nbt_depth_limit`). VL modules `world::{commands,edge_cmds,edge_waudit_cmd,edge_waudit_fn,score_arithmetic}` and `combat::pvp_teams` (prefix filters): 49+30+12+5+28+7 = 131 passed, identical test by test to run 12's pass list (0 lost, 0 new) |
