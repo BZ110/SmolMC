@@ -446,6 +446,49 @@ impl Material {
             _ => false,
         }
     }
+    /// Any `AbstractBedBlock` state with the vanilla bed properties:
+    /// `(facing, occupied, head)`, facing as a horizontal unit offset
+    /// `[dx, dz]` (`HorizontalDirectionalBlock.FACING`).
+    pub fn bed(self) -> Option<([i32; 2], bool, bool)> {
+        if !self.block().name.ends_with("_bed") {
+            return None;
+        }
+        let facing = match self.property("facing")? {
+            "north" => [0, -1],
+            "south" => [0, 1],
+            "west" => [-1, 0],
+            "east" => [1, 0],
+            _ => return None,
+        };
+        let occupied = self.property("occupied")? == "true";
+        let head = self.property("part")? == "head";
+        Some((facing, occupied, head))
+    }
+    /// The same bed state with `occupied` set (`BedBlock.OCCUPIED`).
+    pub fn bed_with_occupied(self, occupied: bool) -> Self {
+        let Some((_, was, _)) = self.bed() else {
+            return self;
+        };
+        if was == occupied {
+            return self;
+        }
+        let row = self.block();
+        let facing = self.property("facing");
+        let part = self.property("part");
+        (row.first..STATE_COUNT as u16)
+            .map(Self)
+            .take_while(|m| m.block().name == row.name)
+            .find(|m| {
+                m.property("facing") == facing
+                    && m.property("part") == part
+                    && m.property("occupied") == Some(if occupied { "true" } else { "false" })
+            })
+            .unwrap_or(self)
+    }
+    /// `BlockState.isSuffocating` for the common case: a full opaque cube.
+    pub fn suffocating(self) -> bool {
+        self.solid() && self.opacity() == 15
+    }
     pub fn is_white_bed(self) -> bool {
         matches!(
             self.0,

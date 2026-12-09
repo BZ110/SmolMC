@@ -727,6 +727,32 @@ pub fn attributes_with_speed(id: i32, main: Item, move_speed: f64) -> Vec<u8> {
     o.varint(0);
     o.finish()
 }
+/// `ClientboundAnimatePacket(entity, WAKE_UP = 0)`.
+pub fn wake_up(id: i32) -> Vec<u8> {
+    let mut o = Encoder::new(0x02);
+    o.varint(id);
+    o.byte(0);
+    o.finish()
+}
+/// `ClientboundSetEntityDataPacket` for `LivingEntity.startSleeping` /
+/// `stopSleeping`: `DATA_POSE` (index 6, POSE serializer 20; SLEEPING = 2,
+/// STANDING = 0) and `SLEEPING_POS_ID` (index 14, OPTIONAL_BLOCK_POS
+/// serializer 11).
+pub fn sleeping_data(id: i32, bed: Option<[i32; 3]>) -> Vec<u8> {
+    let mut o = Encoder::with_capacity(0x65, 24);
+    o.varint(id);
+    o.byte(6);
+    o.varint(20);
+    o.varint(if bed.is_some() { 2 } else { 0 });
+    o.byte(14);
+    o.varint(11);
+    o.boolean(bed.is_some());
+    if let Some(pos) = bed {
+        o.raw(&crate::play::pack_block_pos(pos).to_be_bytes());
+    }
+    o.byte(255);
+    o.finish()
+}
 pub fn critical(id: i32) -> Vec<u8> {
     let mut o = Encoder::new(0x02);
     o.varint(id);

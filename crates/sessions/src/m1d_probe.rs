@@ -214,6 +214,8 @@ struct Observation {
     sounds: HashMap<String, usize>,
     sweeps: usize,
     crits: usize,
+    wake_ups: usize,
+    sleeping_poses: Vec<i32>,
     chunks: usize,
     unloads: usize,
     teleports: usize,
@@ -864,6 +866,22 @@ async fn pump(
                             .sim_entities
                             .contains_key(&entity)
                 );
+                if first == 6 {
+                    // `LivingEntity.startSleeping` / `stopSleeping`: pose
+                    // SLEEPING (2) or STANDING (0) plus `SLEEPING_POS_ID`.
+                    assert_eq!(r.varint().unwrap(), 20);
+                    let pose = r.varint().unwrap();
+                    assert!(pose == 0 || pose == 2);
+                    assert_eq!(r.byte().unwrap(), 14);
+                    assert_eq!(r.varint().unwrap(), 11);
+                    if r.boolean().unwrap() {
+                        r.take(8).unwrap();
+                    }
+                    assert_eq!(r.byte().unwrap(), 255);
+                    r.finish().unwrap();
+                    observation.lock().unwrap().sleeping_poses.push(pose);
+                    continue;
+                }
                 assert_eq!(first, 0);
                 assert_eq!(r.varint().unwrap(), 0);
                 let flags = r.byte().unwrap();
@@ -909,7 +927,8 @@ async fn pump(
                 // red `sendFailure` wrapper around one). Records the key.
                 r.byte().unwrap();
                 let key = probe_translate_key(&mut r);
-                assert!(!r.boolean().unwrap());
+                // Overlays (`sendOverlayMessage`) are recorded the same way.
+                let _overlay = r.boolean().unwrap();
                 r.finish().unwrap();
                 observation.lock().unwrap().system_messages.push(key);
             }
@@ -1230,8 +1249,12 @@ async fn pump(
                             .sim_entities
                             .contains_key(&entity)
                 );
-                assert_eq!(r.byte().unwrap(), 1);
-                observation.lock().unwrap().crits += 1;
+                match r.byte().unwrap() {
+                    1 => observation.lock().unwrap().crits += 1,
+                    // `ClientboundAnimatePacket.WAKE_UP`.
+                    0 => observation.lock().unwrap().wake_ups += 1,
+                    other => panic!("unexpected animate action {other}"),
+                }
                 r.finish().unwrap();
             }
             0x86 => {
@@ -7081,14 +7104,30 @@ async fn building_blocks_interactive_fences_ladders_lanterns_and_bed_night_skip(
     a.wait(|o| o.day_time == Some(13000)).await;
     let swings_before = a.observe().swings;
     a.send(item_place_face(bed_head, 1, next_seq())).await;
+    // Vanilla sleep (`ServerPlayer.startSleepInBed`): the spawn message,
+    // the swing and pose SLEEPING; 101 ticks later the lone sleeper skips
+    // the night to the next multiple of 24000 and wakes up.
     a.wait(|o| {
-        o.day_time == Some(1000)
-            && o.swings > swings_before
+        o.swings > swings_before
+            && o.sleeping_poses.contains(&2)
             && o.system_messages
                 .iter()
-                .any(|m| m.contains("Respawn point set"))
+                .any(|m| m.contains("block.minecraft.set_spawn"))
     })
     .await;
+    timeout(Duration::from_secs(10), async {
+        while !a
+            .observe()
+            .day_time
+            .is_some_and(|t| t > 13000 && t % 24000 == 0)
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("night skipped after 101 ticks");
+    a.wait(|o| o.wake_ups > 0 && o.sleeping_poses.last() == Some(&0))
+        .await;
 
     assert!(!a.stop().await.server_closed);
     let (_, n) = server.stop().await;
@@ -8638,7 +8677,7 @@ async fn v7_persistence_bed_respawn_and_builtin_world_generators() {
         a.wait(|o| {
             o.system_messages
                 .iter()
-                .any(|m| m == "[System] Respawn point set.")
+                .any(|m| m == "block.minecraft.set_spawn")
         })
         .await;
 

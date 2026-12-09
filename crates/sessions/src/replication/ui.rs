@@ -344,7 +344,10 @@ impl InstanceDir {
                 // delivery order: it drops an unchanged mode and sends the
                 // whole packet sequence, including the list broadcast.
                 self.critical(entity, gameplay::Delivery::GameMode(mode));
+                // `changeGameModeForPlayer` -> `updateSleepingPlayerList`.
+                self.update_sleeping_list(Some((entity, i32::from(mode))));
             }
+            PlayerOp::StopSleeping => self.leave_bed(entity),
             PlayerOp::TeleportPos(pos) => {
                 self.critical(entity, gameplay::Delivery::CommandTeleport(pos));
             }

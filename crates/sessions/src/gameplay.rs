@@ -204,6 +204,8 @@ pub struct State {
     pub(crate) active_use: Option<ActiveUse>,
     pub(crate) shield_cooldown_until: Option<Instant>,
     pub(crate) respawn_pos: Option<[f64; 3]>,
+    /// `LivingEntity.getSleepingPos` while in a bed (`replication/sleep.rs`).
+    pub(crate) sleeping_pos: Option<[i32; 3]>,
     /// Player-state family: experience, previous game mode, forced spawn
     /// point (`commands/player.rs`).
     pub player: crate::commands::player::PlayerState,
@@ -346,6 +348,7 @@ impl State {
             active_use: None,
             shield_cooldown_until: None,
             respawn_pos: None,
+            sleeping_pos: None,
             player: crate::commands::player::PlayerState::new(now),
             air_supply: 300,
             last_synced_air: 300,

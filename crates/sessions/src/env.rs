@@ -971,6 +971,13 @@ impl WorldEnv {
             s.last = Some(now);
         }
     }
+    /// `(Level.getRainLevel(1.0F), getThunderLevel(1.0F))` as of the last
+    /// processed tick (levels only move during ramps, which are processed
+    /// tick by tick).
+    pub fn weather_levels(&self) -> (f32, f32) {
+        let s = self.state.lock().unwrap();
+        (s.weather.rain_level(), s.weather.thunder_level())
+    }
     /// Nobody is left in the world: stop advancing.
     pub fn suspend(&self) {
         self.state.lock().unwrap().last = None;

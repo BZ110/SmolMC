@@ -3381,6 +3381,10 @@ impl Service {
                     if claimed != entity {
                         return Err(invalid("client referenced another entity"));
                     }
+                    if action == 0 {
+                        // STOP_SLEEPING: the world task checks `isSleeping`.
+                        replica_lease.player_op(replication::PlayerOp::StopSleeping)?;
+                    }
                     if action == 1 || action == 2 {
                         player.sprinting = action == 1;
                         if let Some(game) = &game {

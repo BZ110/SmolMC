@@ -34,6 +34,7 @@ mod environment;
 mod fluids;
 pub(crate) mod items;
 pub(super) mod mobs;
+mod sleep;
 mod social;
 pub(crate) mod ui;
 
@@ -285,6 +286,8 @@ pub enum PlayerOp {
         at: Option<[f64; 3]>,
         reply: oneshot::Sender<bool>,
     },
+    /// `ServerboundPlayerCommandPacket` STOP_SLEEPING.
+    StopSleeping,
 }
 /// [`PlayerOp::SetSlots`] slot for `weapon.mainhand`.
 pub const MAIN_HAND: u8 = u8::MAX;
@@ -383,6 +386,16 @@ impl Lease {
                 io::Error::new(io::ErrorKind::WouldBlock, "replication ingress full/closed")
             })?;
         Ok(())
+    }
+    /// Runs `op` for this member on its world's task.
+    pub fn player_op(&self, op: PlayerOp) -> io::Result<()> {
+        self.sender
+            .try_send(Command::ControlPlayer {
+                entity: self.entity,
+                instance: self.instance,
+                op,
+            })
+            .map_err(|_| io::Error::new(io::ErrorKind::WouldBlock, "gameplay ingress full/closed"))
     }
     pub fn survival_damage(&self, damage: f32, damage_type: i32) -> io::Result<()> {
         self.sender
@@ -557,6 +570,12 @@ struct InstanceDir {
     /// `spawn-protection` (shared with the command core).
     protection: Option<Arc<crate::properties::SpawnProtection>>,
     env_due: Option<Instant>,
+    /// Sleeping members (`replication/sleep.rs`).
+    sleepers: HashMap<i32, sleep::Sleeper>,
+    sleep_status: sleep::SleepStatus,
+    sleep_due: Option<Instant>,
+    /// Bed `occupied` changes waiting for the terrain pipeline.
+    bed_edits: Vec<([i32; 3], bool)>,
     sync_next: Instant,
     item_packets: HashMap<i32, Vec<Vec<u8>>>,
     item_dirty: HashSet<i32>,
@@ -647,6 +666,7 @@ impl Directory {
                                 index.item_next=now+std::time::Duration::from_millis(50);
                             }
                             index.env_tick(now);
+                            index.sleep_tick(now);
                             index.flush_critical_batch();
                             index.flush_items(world);
                         }
@@ -696,7 +716,11 @@ impl Directory {
             let fluid = i.fluids.next_due();
             let block = i.block_deadlines.first().map(|e| e.0);
             let env = i.env_next_due();
-            [items, fluid, block, env].into_iter().flatten().min()
+            let sleep = i.sleep_next_due();
+            [items, fluid, block, env, sleep]
+                .into_iter()
+                .flatten()
+                .min()
         });
         let old = self.item_scheduled.get(&world).copied();
         if old == desired {
@@ -978,6 +1002,10 @@ impl InstanceDir {
             env: None,
             protection: None,
             env_due: None,
+            sleepers: HashMap::new(),
+            sleep_status: Default::default(),
+            sleep_due: None,
+            bed_edits: Vec::new(),
             sync_next: Instant::now() + std::time::Duration::from_secs(1),
             item_packets: HashMap::new(),
             item_dirty: HashSet::new(),
@@ -1323,6 +1351,7 @@ impl InstanceDir {
             return;
         }
         let listed = member.presence.is_some().then_some(member.profile.uuid);
+        self.sleep_leave(id);
         self.announce_quit(id, kind);
         let member = &self.members[&id];
         let old = *member.state.borrow();
@@ -1574,10 +1603,10 @@ impl View {
                 output
                     .send(&presence::spawn(id, &peer.uuid, r.state))
                     .await?;
-                let flags = peer
-                    .game
-                    .as_ref()
-                    .map_or(0, |g| g.lock().unwrap().shared_flags());
+                let (flags, sleeping) = peer.game.as_ref().map_or((0, None), |g| {
+                    let g = g.lock().unwrap();
+                    (g.shared_flags(), g.sleeping_pos)
+                });
                 output
                     .send(&presence::pose_with_flags(
                         id,
@@ -1585,6 +1614,9 @@ impl View {
                         (flags & !10) | presence::pose_flags(r.state),
                     ))
                     .await?;
+                if sleeping.is_some() {
+                    output.send(&pvp::sleeping_data(id, sleeping)).await?;
+                }
                 if let Some(game) = &peer.game {
                     let (equipment, health) = {
                         let g = game.lock().unwrap();

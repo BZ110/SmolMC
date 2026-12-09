@@ -255,6 +255,10 @@ impl InstanceDir {
         attributed: Option<Attributed>,
     ) {
         let target = info.target;
+        // `LivingEntity.hurtServer`: a sleeping victim wakes first.
+        if self.sleepers.contains_key(&target) {
+            self.stop_sleeping(target, true);
+        }
         let (health, dead, health_pkt, inv_update, abs_pkt, cleared, scores, death_message) = {
             let mut game = shared.lock().unwrap();
             // `CombatTracker.getDeathMessage` for an attributed killing blow.
@@ -1373,6 +1377,10 @@ impl InstanceDir {
                 velocity
             );
         }
+        // `LivingEntity.hurtServer`: a sleeping victim wakes first.
+        if self.sleepers.contains_key(&target) {
+            self.stop_sleeping(target, true);
+        }
         let mut packets = vec![pvp::metadata(target, health)];
         if let Some((equipment, own)) = inventory_update {
             // A sweep can wear every nearby target. Piggyback equipment on its
@@ -1765,6 +1773,38 @@ impl InstanceDir {
             let mut ignite_tnt: Option<[i32; 3]> = None;
             let mut wear_slot: Option<(usize, u16)> = None;
             let mut held_slot_used = 36 + game.inventory.selected as usize;
+            // `AbstractBedBlock.useWithoutItem` (any mode that may use
+            // blocks; spectators were refused above).
+            if let pvp::Action::Place { hand, .. } = action
+                && !bypass_use
+                && clicked_mat.bed().is_some()
+            {
+                let mut packets = Vec::new();
+                if fresh
+                    && distance < 30.25
+                    && geometry.base.bounds.contains(clicked)
+                    && let Some(out) = self.bed_use(
+                        id,
+                        clicked,
+                        &geometry,
+                        game,
+                        source.state.position,
+                        Instant::now(),
+                    )
+                {
+                    packets.extend(out);
+                    // `InteractionResult.SUCCESS_SERVER`: the swing reaches
+                    // the player and its trackers.
+                    packets.push(pvp::swing(id, hand));
+                    self.broadcast_critical(id, vec![pvp::swing(id, hand)], false);
+                }
+                packets.push(play::block_correction(
+                    clicked,
+                    game.rendered_block(clicked, clicked_mat),
+                ));
+                packets.push(play::block_ack(sequence));
+                return Some(packets);
+            }
             if let pvp::Action::Place { hand, face, .. } = action
                 && !bypass_use
                 && (game.mode == 0 || game.mode == 1)
@@ -1859,35 +1899,6 @@ impl InstanceDir {
                         },
                         clicked,
                     ));
-                } else if game.mode == 0 && clicked_mat.is_white_bed() {
-                    let mut packets = vec![
-                        play::block_correction(clicked, clicked_mat.state()),
-                        play::block_ack(sequence),
-                    ];
-                    if fresh && distance < 30.25 && geometry.base.bounds.contains(clicked) {
-                        game.respawn_pos = Some([
-                            clicked[0] as f64 + 0.5,
-                            clicked[1] as f64 + 0.5625,
-                            clicked[2] as f64 + 0.5,
-                        ]);
-                        packets.push(pvp::swing(id, hand));
-                        packets.extend(smolmc_protocol_777::presence::system(
-                            "[System] Respawn point set.",
-                        ));
-                        // `ServerLevel.tick`: waking moves the clock only while
-                        // `advance_time` holds.
-                        if self.rules.bool(crate::gamerules::Rule::AdvanceTime)
-                            && (12541..23459)
-                                .contains(&(self.current_day_time(Instant::now()) % 24000))
-                        {
-                            self.set_world_time(game.clock_id, 1000);
-                            packets.extend(smolmc_protocol_777::presence::system(
-                                "[System] Skipped to morning.",
-                            ));
-                        }
-                        self.broadcast_critical(id, vec![pvp::swing(id, hand)], false);
-                    }
-                    return Some(packets);
                 } else if held.id() == pvp::Item::BoneMeal.id()
                     && clicked_mat.wheat_age().is_some_and(|age| age < 7)
                 {
