@@ -438,8 +438,9 @@ pub struct ServerProperties {
     pub motd: String,
     pub max_players: i32,
     pub difficulty: u8,
-    /// `gamemode`; `None` when the file has no `gamemode` key (SmolMC then
-    /// keeps and writes its own effective default, see the docs).
+    /// `gamemode`; `None` when the file has no `gamemode` key, which
+    /// `Service::configure_properties` applies and writes as vanilla's
+    /// `survival`.
     pub gamemode: Option<u8>,
     /// `difficulty` was present in the file.
     pub difficulty_present: bool,
@@ -553,7 +554,8 @@ impl ServerProperties {
         // Normalise: every typed key holds its serialized value; untyped
         // vanilla keys get their default when absent; unknown keys stay.
         for (key, default) in VANILLA_KEYS {
-            // `gamemode` stays absent: SmolMC writes its effective default.
+            // `gamemode` stays absent here; `Service::configure_properties`
+            // writes vanilla's `survival` for it.
             if *key != "gamemode" && raw.get(key).is_none() {
                 raw.set(key, *default);
             }

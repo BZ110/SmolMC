@@ -921,9 +921,8 @@ impl Service {
     }
     /// Applies `server.properties` before the service is shared
     /// (`DedicatedServer.initServer`), then saves the file back
-    /// (`DedicatedServerSettings.forceSave`). Keys SmolMC has its own
-    /// effective value for and the file lacks (`gamemode`, see
-    /// `docs/SERVER_PROPERTIES.md`) are written with that value.
+    /// (`DedicatedServerSettings.forceSave`). A missing `gamemode` is
+    /// vanilla's `survival` and is written back as such.
     pub fn configure_properties(
         &mut self,
         mut props: properties::ServerProperties,
@@ -951,29 +950,33 @@ impl Service {
         for &world in &worlds {
             gamerules::of(world).set_difficulty(props.difficulty);
         }
-        // `worldData.setGameType(gamemode)`; without the key SmolMC keeps
-        // (and writes) its own effective default for the world profile.
-        if let Some(&first) = worlds.first()
-            && let Ok(handle) = self.worlds.handle(first)
-        {
-            let effective = self.world_mode(handle) as u8;
-            match props.gamemode {
-                Some(mode) if mode != effective => {
-                    for &world in &worlds {
-                        gamerules::of(world).set_default_mode(mode);
-                    }
-                }
-                Some(_) => {}
-                None => props.raw.set(
-                    "gamemode",
-                    properties::GAME_MODES[usize::from(effective.min(3))],
-                ),
-            }
+        // `worldData.setGameType(gamemode)`: a missing key is vanilla's
+        // default `survival` for every world profile, PvP arenas included;
+        // an arena sets `gamemode=adventure` (or `--gamemode`) explicitly.
+        let mode = props.gamemode.unwrap_or(0);
+        if props.gamemode.is_none() {
+            props
+                .raw
+                .set("gamemode", properties::GAME_MODES[usize::from(mode)]);
         }
+        self.set_default_game_mode(mode);
         if let Some(path) = path {
             let file = properties::PropertiesFile::new(path, props.raw);
             file.save();
             self.properties_file = Some(file);
+        }
+    }
+    /// Every world's default game mode (`worldData.setGameType`), unless
+    /// it already is: `gamemode` from `server.properties` or `--gamemode`.
+    pub fn set_default_game_mode(&self, mode: u8) {
+        let worlds = self.worlds.routes();
+        if let Some(&first) = worlds.first()
+            && let Ok(handle) = self.worlds.handle(first)
+            && i32::from(mode) != self.world_mode(handle)
+        {
+            for &world in &worlds {
+                gamerules::of(world).set_default_mode(mode);
+            }
         }
     }
     /// `op-permission-level`: the level `/op` grants (1..=4, default 4).
@@ -3548,6 +3551,31 @@ mod tests {
     /// `server.properties` on a service: Login/status/`/list` cap, the
     /// `server_full` refusal with the `bypassesPlayerLimit` exemption, the
     /// saved-back file and spawn protection.
+    #[test]
+    fn missing_gamemode_key_means_survival_and_explicit_modes_stay() {
+        let world_mode = |service: &Service| {
+            let world = service.worlds.routes()[0];
+            service.world_mode(service.worlds.handle(world).unwrap())
+        };
+        // The plain build world defaults to creative without a file; a
+        // `server.properties` without `gamemode` is vanilla's survival.
+        let mut service = Service::new().unwrap();
+        assert_eq!(world_mode(&service), 1);
+        let props = properties::ServerProperties::from_raw(properties::Properties::default());
+        service.configure_properties(props, None);
+        assert_eq!(world_mode(&service), 0);
+        // An explicit mode (an arena's `gamemode=adventure`) is applied.
+        let mut service = Service::new().unwrap();
+        let props = properties::ServerProperties::from_raw(properties::Properties::parse(
+            "gamemode=adventure\n",
+        ));
+        service.configure_properties(props, None);
+        assert_eq!(world_mode(&service), 2);
+        // `--gamemode` after the file.
+        service.set_default_game_mode(1);
+        assert_eq!(world_mode(&service), 1);
+    }
+
     #[test]
     fn server_properties_apply_and_player_limit() {
         let dir = std::env::temp_dir().join(format!(

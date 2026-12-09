@@ -31,8 +31,9 @@ vanilla does. Source: `unz/net/minecraft/server/dedicated/`
   difficulty button), `/defaultgamemode`, `/whitelist on|off` and
   `/setidletimeout`.
 - Command-line options override the file and are never written to it:
-  `--bind IP:PORT` overrides `server-ip` and `server-port`, and
-  `--op-permission-level` overrides `op-permission-level`.
+  `--bind IP:PORT` overrides `server-ip` and `server-port`,
+  `--op-permission-level` overrides `op-permission-level`, and
+  `--gamemode survival|creative|adventure|spectator` overrides `gamemode`.
 - At startup SmolMC logs one line with `not_honoured=` and every key it
   keeps but does not use yet. With `online-mode=false` it logs a warning.
 
@@ -63,7 +64,7 @@ the row says so and gives the reason.
 | `entity-broadcast-range-percentage` | `100` | Kept. SmolMC's tracking ranges are fixed. Values clamp to 10..1000. Vanilla fails to start on a non-number; SmolMC uses 100. |
 | `force-gamemode` | `false` | Kept. Returning players keep their saved game mode. |
 | `function-permission-level` | `2` | Kept. |
-| `gamemode` | `survival` | **Honoured.** This is the default game mode of every world (`worldData.setGameType`). Names or ids are accepted. An unknown name or id means survival. `/defaultgamemode` saves the new value. **SmolMC default:** if the key is missing, SmolMC writes its current default for the world profile instead of `survival`: adventure for PvP arenas and read-only imports, creative for the plain build world, survival for editable imports. This keeps the accepted M3/M4B modes until an operator changes them. |
+| `gamemode` | `survival` | **Honoured.** This is the default game mode of every world (`worldData.setGameType`). Names or ids are accepted. An unknown name or id means survival. `/defaultgamemode` saves the new value. A missing key means `survival`, as in vanilla, for every world profile, and is written back as `gamemode=survival`. PvP arenas (M3/M4B), read-only imports and the plain build world, which used to default to adventure or creative here, now need `gamemode=adventure` (or `creative`) in the file or `--gamemode adventure` on the command line. Library services that never read a file (`Service::new` and the other constructors, the workspace tests and the vanilla-likeness harness) keep their per-profile mode. |
 | `generate-structures` | `true` | Kept (no structure generation). |
 | `generator-settings` | `{}` | Kept. Use `--generate flat\|void\|islands` or `--import-world`. |
 | `hardcore` | `false` | Kept. SmolMC has no hardcore mode yet. |
