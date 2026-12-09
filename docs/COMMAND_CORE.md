@@ -231,3 +231,10 @@ a `Deferred` variant and its completion in `Service::complete_commands`.
   exclusive sets, level 0) with the data in `enchant_catalog.rs`. The
   `incompatible` and `itemless` arguments are the hover name component and
   the player name instead of vanilla's English `getString()` text.
+- `/summon` creates the six SmolMC mobs (NBT ignored) and, through the
+  world's entity simulation (`replication/entities.rs`,
+  `WorldOp::Summon`, feedback after the world replies), `tnt` (`fuse`,
+  `Motion`), `lightning_bolt` (life and flashes, 5 `lightning_bolt` damage
+  to players in its strike box; no fire blocks, rods or conversions),
+  `snowball`, `egg`, `ender_pearl` and `arrow` (`Motion`). Every other
+  entity type fails with `commands.summon.failed`.

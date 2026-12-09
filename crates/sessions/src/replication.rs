@@ -178,6 +178,12 @@ pub enum WorldOp {
     WorldInfo {
         reply: oneshot::Sender<(usize, usize, i64)>,
     },
+    /// `/summon` of a world-simulated entity (`replication::entities`).
+    Summon {
+        what: Summoned,
+        pos: [f64; 3],
+        reply: oneshot::Sender<bool>,
+    },
     /// Current clock of the world (`/time`), read on the world's task.
     QueryClock { reply: oneshot::Sender<ClockState> },
     /// The `advance_time` game rule changed (`onGameRuleChanged`).
@@ -192,6 +198,32 @@ pub enum WorldOp {
     /// The world's environment (`crate::env`) changed outside its task:
     /// recompute when it next needs a tick.
     EnvWake,
+}
+
+/// A non-mob entity `/summon` can create, with the NBT SmolMC honours.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Summoned {
+    /// `PrimedTnt`: `fuse` (default 80) and `Motion`.
+    Tnt {
+        fuse: i32,
+        motion: [f64; 3],
+    },
+    /// `LightningBolt`.
+    Lightning,
+    /// `snowball`, `egg`, `ender_pearl` with `Motion`.
+    Snowball {
+        motion: [f64; 3],
+    },
+    Egg {
+        motion: [f64; 3],
+    },
+    EnderPearl {
+        motion: [f64; 3],
+    },
+    /// `arrow` with `Motion` (base damage 2).
+    Arrow {
+        motion: [f64; 3],
+    },
 }
 
 /// A world's clock as `/time` sees it.

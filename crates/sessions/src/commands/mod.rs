@@ -42,7 +42,7 @@ use args::{Coords, Value};
 pub use combat::finish_damage;
 use dispatch::{Level, parse_error_messages};
 pub(crate) use handlers::stack_display;
-pub use handlers::{ClockOp, finish_clock, finish_world_info};
+pub use handlers::{ClockOp, finish_clock, finish_summon, finish_world_info};
 use ops::{Operators, Target};
 pub use reader::CommandError;
 use smolmc_protocol_777::text::{Arg, Component};
@@ -107,6 +107,11 @@ pub enum Deferred {
     /// A `/setblock`, `/fill` or `/clone` terrain transaction; its
     /// feedback is sent once the edit is committed.
     Blocks(Box<blocks::Job>),
+    /// `/summon` of a world-simulated entity: whether it was created.
+    Summon {
+        rx: tokio::sync::oneshot::Receiver<bool>,
+        name: Component,
+    },
     /// `/damage`: the world's `hurtServer` result.
     Damage {
         rx: tokio::sync::oneshot::Receiver<bool>,

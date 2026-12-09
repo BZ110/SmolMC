@@ -19,6 +19,9 @@ static NEXT_SIM: AtomicI32 = AtomicI32::new(1_500_000_000);
 const MAX_ARROWS: usize = 64;
 const MAX_FALLING: usize = 64;
 const MAX_TNT: usize = 32;
+const MAX_LIGHTNING: usize = 16;
+/// `EntityType.LIGHTNING_BOLT` registry id.
+const ENTITY_LIGHTNING_BOLT: i32 = 78;
 const MAX_THROWABLES: usize = 64;
 const MAX_BOBBERS: usize = 32;
 const MAX_GRAVITY_QUEUE: usize = 256;
@@ -54,6 +57,7 @@ pub(super) struct SimEntities {
     pub tnts: HashMap<i32, PrimedTnt>,
     pub throwables: HashMap<i32, Throwable>,
     pub bobbers: HashMap<i32, FishingBobber>,
+    pub lightning: HashMap<i32, Lightning>,
     pub pending_gravity: VecDeque<[i32; 3]>,
     pub detaching: HashSet<[i32; 3]>,
 }
@@ -136,6 +140,22 @@ pub(super) struct PrimedTnt {
     viewers: HashSet<i32>,
 }
 
+/// `LightningBolt`: `life` 2, then 1..=3 `flashes` that re-arm `life`.
+pub(super) struct Lightning {
+    position: [f64; 3],
+    life: i32,
+    flashes: i32,
+    viewers: HashSet<i32>,
+}
+
+fn random_below(n: u32) -> u32 {
+    let mut bytes = [0u8; 4];
+    if openssl::rand::rand_bytes(&mut bytes).is_err() {
+        return 0;
+    }
+    u32::from_be_bytes(bytes) % n.max(1)
+}
+
 pub(super) struct WorldCtx {
     pub(super) terrain: TerrainSnapshot,
     pub(super) blocks: gameplay::BlockOwner,
@@ -151,6 +171,7 @@ impl SimEntities {
             && self.tnts.is_empty()
             && self.throwables.is_empty()
             && self.bobbers.is_empty()
+            && self.lightning.is_empty()
             && self.pending_gravity.is_empty()
             && self.detaching.is_empty()
     }
@@ -351,17 +372,27 @@ impl InstanceDir {
         chain: bool,
         _now: Instant,
     ) -> bool {
-        if self.sim.tnts.len() >= MAX_TNT {
-            return false;
-        }
-        let Some(id) = alloc_sim_id() else {
-            return false;
-        };
         let position = [pos[0] as f64 + 0.5, pos[1] as f64, pos[2] as f64 + 0.5];
         let velocity = if chain {
             [0.02, 0.2, -0.02]
         } else {
             [0.02, 0.2, 0.0]
+        };
+        self.sim_summon_tnt(position, velocity, fuse)
+    }
+
+    /// `/summon tnt`: a `PrimedTnt` at `position` with `Motion` and `fuse`.
+    pub(super) fn sim_summon_tnt(
+        &mut self,
+        position: [f64; 3],
+        velocity: [f64; 3],
+        fuse: i32,
+    ) -> bool {
+        if self.sim.tnts.len() >= MAX_TNT {
+            return false;
+        }
+        let Some(id) = alloc_sim_id() else {
+            return false;
         };
         let spawn = vec![
             pvp::spawn_entity(id, pvp::ENTITY_TNT, position, velocity, 0, 0, 0),
@@ -393,6 +424,96 @@ impl InstanceDir {
         self.sim_tick_throwables(&ctx, now);
         self.sim_tick_bobbers(&ctx, now);
         self.sim_tick_tnts(&ctx, now);
+        self.sim_tick_lightning(now);
+    }
+
+    /// `/summon lightning_bolt`.
+    pub(super) fn sim_summon_lightning(&mut self, position: [f64; 3]) -> bool {
+        if self.sim.lightning.len() >= MAX_LIGHTNING {
+            return false;
+        }
+        let Some(id) = alloc_sim_id() else {
+            return false;
+        };
+        let spawn = vec![pvp::spawn_entity(
+            id,
+            ENTITY_LIGHTNING_BOLT,
+            position,
+            [0.; 3],
+            0,
+            0,
+            0,
+        )];
+        let mut viewers = HashSet::new();
+        self.sim_sync_viewers(id, position, &mut viewers, &spawn, &[]);
+        self.sim.lightning.insert(
+            id,
+            Lightning {
+                position,
+                life: 2,
+                flashes: random_below(3) as i32 + 1,
+                viewers,
+            },
+        );
+        true
+    }
+
+    /// `LightningBolt.tick`: while `life >= 0` every player whose box meets
+    /// `AABB(x-3, y-3, z-3, x+3, y+9, z+3)` takes `thunderHit` (5
+    /// `lightning_bolt` damage). LIMITS: no fire blocks, lightning rods,
+    /// copper or mob conversions; `thunderHit`'s fire ticks are not
+    /// modelled.
+    fn sim_tick_lightning(&mut self, now: Instant) {
+        if self.sim.lightning.is_empty() {
+            return;
+        }
+        let ids: Vec<i32> = self.sim.lightning.keys().copied().collect();
+        let Some(kind) = crate::damage::id("lightning_bolt") else {
+            return;
+        };
+        for id in ids {
+            let Some(mut bolt) = self.sim.lightning.remove(&id) else {
+                continue;
+            };
+            bolt.life -= 1;
+            if bolt.life < 0 {
+                if bolt.flashes == 0 {
+                    self.sim_despawn(id, bolt.viewers);
+                    continue;
+                } else if bolt.life < -(random_below(10) as i32) {
+                    bolt.flashes -= 1;
+                    bolt.life = 1;
+                }
+            }
+            if bolt.life >= 0 {
+                let p = bolt.position;
+                let struck: Vec<i32> = self
+                    .members
+                    .iter()
+                    .filter(|(_, m)| {
+                        let s = m.pending.lock().unwrap().latest.state;
+                        let height = if s.crouching { 1.5 } else { 1.8 };
+                        let q = s.position;
+                        q[0] - 0.3 < p[0] + 3.
+                            && q[0] + 0.3 > p[0] - 3.
+                            && q[1] < p[1] + 9.
+                            && q[1] + height > p[1] - 3.
+                            && q[2] - 0.3 < p[2] + 3.
+                            && q[2] + 0.3 > p[2] - 3.
+                    })
+                    .map(|(&id, _)| id)
+                    .collect();
+                for target in struck {
+                    let cause = crate::damage::Cause {
+                        type_id: kind,
+                        causing: None,
+                        direct: None,
+                    };
+                    self.apply_command_damage(target, 5.0, cause, None, now);
+                }
+            }
+            self.sim.lightning.insert(id, bolt);
+        }
     }
 
     pub(super) fn sim_spawn_throwable(

@@ -251,6 +251,38 @@ impl InstanceDir {
                 };
                 self.set_world_time(clock_id, next);
             }
+            WorldOp::Summon { what, pos, reply } => {
+                let now = Instant::now();
+                let ok = match what {
+                    super::Summoned::Tnt { fuse, motion } => self.sim_summon_tnt(pos, motion, fuse),
+                    super::Summoned::Lightning => self.sim_summon_lightning(pos),
+                    super::Summoned::Snowball { motion } => self.sim_spawn_throwable(
+                        0,
+                        super::entities::ThrowableKind::Snowball,
+                        pos,
+                        motion,
+                        now,
+                    ),
+                    super::Summoned::Egg { motion } => self.sim_spawn_throwable(
+                        0,
+                        super::entities::ThrowableKind::Egg,
+                        pos,
+                        motion,
+                        now,
+                    ),
+                    super::Summoned::EnderPearl { motion } => self.sim_spawn_throwable(
+                        0,
+                        super::entities::ThrowableKind::EnderPearl,
+                        pos,
+                        motion,
+                        now,
+                    ),
+                    super::Summoned::Arrow { motion } => {
+                        self.sim_spawn_arrow(0, pos, motion, 2.0, false, now)
+                    }
+                };
+                let _ = reply.send(ok);
+            }
             WorldOp::SpawnMob { kind, pos, reply } => {
                 let spawned = self.sim_spawn_mob(kind, pos, Instant::now()).unwrap_or(0);
                 if let Some(tx) = reply {

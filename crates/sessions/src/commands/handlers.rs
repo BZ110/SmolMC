@@ -823,12 +823,89 @@ pub fn effect(ctx: &mut Ctx<'_>) -> R {
     Ok(count)
 }
 
+/// `Motion` of a summon tag (`Entity.load`: three doubles).
+fn motion(nbt: Option<&Value>) -> [f64; 3] {
+    let Some(Value::Nbt(tag)) = nbt else {
+        return [0.; 3];
+    };
+    match tag.get("Motion") {
+        Some(super::snbt::Tag::List(v)) if v.len() == 3 => {
+            let mut out = [0.; 3];
+            for (o, t) in out.iter_mut().zip(v) {
+                *o = match t {
+                    super::snbt::Tag::Double(d) => *d,
+                    super::snbt::Tag::Float(f) => f64::from(*f),
+                    _ => 0.,
+                };
+            }
+            if out.iter().all(|v| v.is_finite() && v.abs() <= 10.) {
+                out
+            } else {
+                [0.; 3]
+            }
+        }
+        _ => [0.; 3],
+    }
+}
+
+/// The world-simulated entities `/summon` creates, with their NBT.
+fn summoned(path: &str, nbt: Option<&Value>) -> Option<crate::replication::Summoned> {
+    use crate::replication::Summoned;
+    let motion = motion(nbt);
+    Some(match path {
+        "tnt" => {
+            // `PrimedTnt.readAdditionalSaveData`: `fuse` (short), default 80.
+            let fuse = match nbt {
+                Some(Value::Nbt(tag)) => match tag.get("fuse") {
+                    Some(super::snbt::Tag::Short(v)) => i32::from(*v),
+                    Some(super::snbt::Tag::Int(v)) => *v,
+                    Some(super::snbt::Tag::Byte(v)) => i32::from(*v),
+                    _ => 80,
+                },
+                _ => 80,
+            };
+            Summoned::Tnt { fuse, motion }
+        }
+        "lightning_bolt" => Summoned::Lightning,
+        "snowball" => Summoned::Snowball { motion },
+        "egg" => Summoned::Egg { motion },
+        "ender_pearl" => Summoned::EnderPearl { motion },
+        "arrow" => Summoned::Arrow { motion },
+        _ => return None,
+    })
+}
+
+/// `SummonCommand` after the world created (or refused) the entity.
+pub fn finish_summon(ctx: &mut Ctx<'_>, created: bool, name: Component) {
+    if created {
+        ctx.success(tr("commands.summon.success", vec![name.into()]), true);
+    } else {
+        ctx.failure(Component::key("commands.summon.failed"));
+    }
+}
+
 pub fn summon(ctx: &mut Ctx<'_>) -> R {
     let id = ctx.str("entity").unwrap_or("").to_owned();
     let path = id.strip_prefix("minecraft:").unwrap_or(&id).to_owned();
     let pos = ctx.position("pos").unwrap_or(ctx.src.pos);
     if pos[0].abs() >= 3.0e7 || pos[2].abs() >= 3.0e7 || pos[1].abs() >= 2.0e7 {
         return Err(CommandError::new("commands.summon.invalidPosition"));
+    }
+    if let Some(what) = summoned(&path, ctx.arg("nbt")) {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        world_op(
+            ctx,
+            WorldOp::Summon {
+                what,
+                pos,
+                reply: tx,
+            },
+        )?;
+        ctx.deferred.push(Deferred::Summon {
+            rx,
+            name: Component::translatable(format!("entity.minecraft.{path}"), Vec::new()),
+        });
+        return Ok(1);
     }
     let Some(kind) = crate::replication::mobs::MobKind::from_name(&path) else {
         return Err(CommandError::new("commands.summon.failed"));

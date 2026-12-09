@@ -1095,6 +1095,14 @@ impl Service {
                     }
                 }
                 commands::Deferred::Blocks(job) => job.finish(&mut ctx).await,
+                commands::Deferred::Summon { rx, name } => {
+                    match tokio::time::timeout(Duration::from_secs(2), rx).await {
+                        Ok(Ok(created)) => commands::finish_summon(&mut ctx, created, name),
+                        _ => {
+                            ctx.failure(smolmc_protocol_777::text::Component::key("command.failed"))
+                        }
+                    }
+                }
                 commands::Deferred::Damage { rx, amount, target } => {
                     match tokio::time::timeout(Duration::from_secs(2), rx).await {
                         Ok(Ok(hurt)) => commands::finish_damage(&mut ctx, hurt, amount, target),
