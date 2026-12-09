@@ -969,7 +969,9 @@ impl InstanceDir {
         let mut game = shared.lock().unwrap();
         game.refresh_terrain();
         game.advance_motion(now);
-        if !game.item_active {
+        // `Player.isInvulnerableTo`: creative and spectator abilities are
+        // invulnerable to every damage type that does not bypass it.
+        if !game.item_active || matches!(game.mode, 1 | 3) {
             return false;
         }
         // `ServerPlayer.hurtServer`: `canHarmPlayer` (same team without
@@ -1329,6 +1331,22 @@ impl InstanceDir {
                 [1, 0, 0],
             ][face as usize];
             target = std::array::from_fn(|i| clicked[i].saturating_add(offset[i]));
+        }
+        if game.mode == 3
+            && let Some(geometry) = game.terrain.clone()
+        {
+            // Spectators cannot break or use blocks
+            // (`Player.blockActionRestricted`, `ServerPlayerGameMode.useItemOn`):
+            // the clicked and adjacent blocks are resent and the sequence acked.
+            let mut packets: Vec<_> = [clicked, target]
+                .into_iter()
+                .map(|pos| {
+                    play::block_correction(pos, game.rendered_block(pos, geometry.block(pos)))
+                })
+                .collect();
+            packets.dedup();
+            packets.push(play::block_ack(sequence));
+            return Some(packets);
         }
         if let Some(owner) = game.blocks.clone()
             && let Some(mut geometry) = game.terrain.clone()
@@ -3047,6 +3065,13 @@ impl InstanceDir {
                 drop(game);
                 self.critical(id, gameplay::Delivery::packets(None, vec![packet]));
             }
+            pvp::Action::Click { .. } if game.mode == 3 && game.menu.is_none() => {
+                // `handleContainerClick`: a spectator's click only resends the
+                // menu (`containerMenu.sendAllDataToRemote`).
+                let packet = game.inventory_packet();
+                drop(game);
+                self.critical(id, gameplay::Delivery::packets(None, vec![packet]));
+            }
             pvp::Action::MenuClick {
                 window,
                 state,
@@ -3154,7 +3179,9 @@ impl InstanceDir {
                 self.broadcast_critical(id, vec![pvp::swing(id, 0)], false);
             }
             pvp::Action::Attack(target) => {
-                if !game.combat_enabled {
+                // `ServerGamePacketListenerImpl.handleInteract`: a spectator's
+                // attack only selects a camera target, it never hits.
+                if !game.combat_enabled || game.mode == 3 {
                     return;
                 }
                 self.metrics.combat_attacks.fetch_add(1, Relaxed);

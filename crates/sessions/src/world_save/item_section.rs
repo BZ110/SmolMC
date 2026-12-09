@@ -16,7 +16,14 @@ const INVENTORY_BYTES: usize = 16 + 1 + 47 * STACK_BYTES;
 const GRID_BYTES: usize = 9 * STACK_BYTES;
 const CHEST_BYTES: usize = 12 + CHEST_SLOTS * STACK_BYTES;
 const FURNACE_RECORD_BYTES: usize = 12 + 3 * STACK_BYTES + 6;
-const SURVIVAL_PLAYER_MAX_BYTES: usize = 4 + 4 + 4 + 1 + 24 + 1 + crate::effects::MAX_EFFECTS * 9;
+const SURVIVAL_PLAYER_MAX_BYTES: usize = 4
+    + 4
+    + 4
+    + 1
+    + 24
+    + 1
+    + crate::effects::MAX_EFFECTS * 9
+    + crate::commands::player::PlayerSave::BYTES;
 pub(super) const MAX_ACCOUNTS: usize = 1024;
 pub(super) const MAX_BYTES: usize = 1
     + 12
@@ -63,7 +70,9 @@ impl Items {
     }
 
     pub fn format(&self, crafting: bool) -> Format {
-        if self.has_v7_state() {
+        if self.player_survival.values().any(|s| s.has_v8_state()) {
+            Format::V8
+        } else if self.has_v7_state() {
             Format::V7
         } else if self.chests.len() > 1
             || self
@@ -277,7 +286,7 @@ impl Items {
                 }
                 write_furnaces(out, &self.furnaces);
             }
-            Format::V6 | Format::V7 => {
+            Format::V6 | Format::V7 | Format::V8 => {
                 out.push(
                     u8::from(self.chest_anchor.is_some())
                         | (u8::from(crafting) << 1)
@@ -314,7 +323,7 @@ impl Items {
                 }
             }
         }
-        if format == Format::V7 {
+        if matches!(format, Format::V7 | Format::V8) {
             out.extend(self.day_time.to_be_bytes());
             out.extend(self.time_rate.to_be_bytes());
             for uuid in self.players.keys() {
@@ -337,6 +346,9 @@ impl Items {
                     out.extend(id.to_be_bytes());
                     out.push(amp);
                     out.extend(ticks.to_be_bytes());
+                }
+                if format == Format::V8 {
+                    state.player.encode(out);
                 }
             }
         }
@@ -400,7 +412,7 @@ impl Items {
                 let chests = chest.map(|c| vec![c]).unwrap_or_default();
                 (chest_anchor, chests, furnace_origin, furnaces)
             }
-            Format::V6 | Format::V7 => {
+            Format::V6 | Format::V7 | Format::V8 => {
                 let [flags] = take_bytes::<1>(&mut bytes)?;
                 if flags & !7 != 0 {
                     return Err(invalid("invalid world save item flags"));
@@ -442,8 +454,8 @@ impl Items {
             .checked_mul(record_bytes)
             .ok_or_else(|| invalid("invalid world save item account count"))?;
         if count > MAX_ACCOUNTS
-            || (format != Format::V7 && bytes.len() != needed)
-            || (format == Format::V7 && bytes.len() < needed)
+            || (!matches!(format, Format::V7 | Format::V8) && bytes.len() != needed)
+            || (matches!(format, Format::V7 | Format::V8) && bytes.len() < needed)
         {
             return Err(invalid("invalid world save item account count"));
         }
@@ -487,7 +499,7 @@ impl Items {
         let mut day_time = 6000i64;
         let mut time_rate = 1.0f32;
         let mut player_survival = BTreeMap::new();
-        if format == Format::V7 {
+        if matches!(format, Format::V7 | Format::V8) {
             day_time = i64::from_be_bytes(take_bytes(&mut trailer)?);
             time_rate = f32::from_be_bytes(take_bytes(&mut trailer)?);
             if day_time < 0 || !time_rate.is_finite() || !(0.0..=100.0).contains(&time_rate) {
@@ -518,12 +530,19 @@ impl Items {
                     let ticks = i32::from_be_bytes(take_bytes(&mut trailer)?);
                     effects.push((id, amp, ticks));
                 }
+                let player = if format == Format::V8 {
+                    crate::commands::player::PlayerSave::decode(&take_bytes(&mut trailer)?)
+                        .ok_or_else(|| invalid("invalid world save player state"))?
+                } else {
+                    crate::commands::player::PlayerSave::default()
+                };
                 let state = SavedPlayerState {
                     health,
                     food,
                     saturation,
                     respawn_pos,
                     effects,
+                    player,
                 };
                 if !state.valid() {
                     return Err(invalid("invalid world save survival state"));
@@ -542,7 +561,7 @@ impl Items {
             players,
             day_time,
             time_rate,
-            clock_custom: format == Format::V7,
+            clock_custom: matches!(format, Format::V7 | Format::V8),
             player_survival,
         })
     }

@@ -24,6 +24,7 @@ pub(crate) mod gamerule;
 mod handlers;
 pub mod ops;
 mod packs;
+pub mod player;
 pub mod reader;
 pub mod registries;
 mod score_cmds;
@@ -55,6 +56,8 @@ pub struct Core {
     pub exec: exec::State,
     /// Bans, whitelist, autosave and idle-timeout state.
     pub admin: admin::Admin,
+    /// Player-state family: world spawn (`commands/player.rs`).
+    pub player: player::Family,
 }
 
 impl Default for Core {
@@ -67,6 +70,7 @@ impl Default for Core {
             bossbars: handlers::BossBars::default(),
             exec: exec::State::default(),
             admin: admin::Admin::default(),
+            player: player::Family::default(),
         }
     }
 }
@@ -334,6 +338,7 @@ static HANDLERS: &[(&str, Handler)] = &[
     ("difficulty", gamerule::difficulty),
     ("effect", handlers::effect),
     ("execute", exec::conditional),
+    ("experience", player::experience),
     ("fill", blocks::fill),
     ("function", packs::function),
     ("gamemode", handlers::gamemode),
@@ -356,6 +361,8 @@ static HANDLERS: &[(&str, Handler)] = &[
     ("scoreboard", score_cmds::scoreboard),
     ("setblock", blocks::setblock),
     ("setidletimeout", admin::setidletimeout),
+    ("setworldspawn", player::setworldspawn),
+    ("spawnpoint", player::spawnpoint),
     ("summon", handlers::summon),
     ("tag", score_cmds::tag),
     ("team", score_cmds::team),

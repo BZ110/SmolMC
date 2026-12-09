@@ -115,28 +115,14 @@ impl InstanceDir {
         self.to_listed(&packet, None);
     }
 
-    /// A packet every listed member receives (chat, list updates). Counts
-    /// against the directory's shared fanout budget like chat always has.
-    pub(super) fn broadcast(&self, packet: Arc<[u8]>) {
-        self.to_listed(&packet, None);
+    /// A packet every listed member receives (chat, list updates), except
+    /// `except` when it delivers its own copy. Counts against the
+    /// directory's shared fanout budget like chat always has.
+    pub(super) fn broadcast(&self, packet: Arc<[u8]>, except: Option<i32>) {
+        self.to_listed(&packet, except);
         if packet.first() == Some(&social::PLAYER_CHAT) {
             self.metrics.chat_messages.fetch_add(1, Relaxed);
         }
-    }
-
-    /// `UPDATE_GAME_MODE` for `id` to every other listed member; the
-    /// member's own connection sends its copy with the mode change.
-    pub(super) fn announce_mode(&self, id: i32, mode: u8) {
-        let Some(member) = self.members.get(&id) else {
-            return;
-        };
-        if member.presence.is_none() {
-            return;
-        }
-        let mut e = Self::entry(member);
-        e.mode = i32::from(mode);
-        let packet: Arc<[u8]> = social::info_update(action::UPDATE_GAME_MODE, &[e]).into();
-        self.to_listed(&packet, Some(id));
     }
 
     /// `PlayerList.tick`: `UPDATE_LATENCY` for every listed member.

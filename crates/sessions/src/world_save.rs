@@ -20,6 +20,8 @@ const FURNACE_MAGIC: &[u8; 8] = b"SMOLWS04";
 const MULTI_FURNACE_MAGIC: &[u8; 8] = b"SMOLWS05";
 const MULTI_CHEST_MAGIC: &[u8; 8] = b"SMOLWS06";
 const SURVIVAL_MAGIC: &[u8; 8] = b"SMOLWS07";
+/// V7 plus per-player game modes, experience, flight and forced spawn.
+const PLAYER_STATE_MAGIC: &[u8; 8] = b"SMOLWS08";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Format {
@@ -30,6 +32,7 @@ pub(super) enum Format {
     V5,
     V6,
     V7,
+    V8,
 }
 
 impl Format {
@@ -42,6 +45,7 @@ impl Format {
             Self::V5 => MULTI_FURNACE_MAGIC,
             Self::V6 => MULTI_CHEST_MAGIC,
             Self::V7 => SURVIVAL_MAGIC,
+            Self::V8 => PLAYER_STATE_MAGIC,
         }
     }
 
@@ -54,6 +58,7 @@ impl Format {
             b"SMOLWS05" => Some(Self::V5),
             b"SMOLWS06" => Some(Self::V6),
             b"SMOLWS07" => Some(Self::V7),
+            b"SMOLWS08" => Some(Self::V8),
             _ => None,
         }
     }

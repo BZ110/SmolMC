@@ -239,6 +239,7 @@ impl RegistrySet {
         let mut arrow_damage_id = None;
         let mut explosion_damage_id = None;
         let mut starve_damage_id = None;
+        let mut generic_kill_id = None;
         let mut drown_damage_id = None;
         let mut in_fire_id = None;
         let mut on_fire_id = None;
@@ -291,6 +292,7 @@ impl RegistrySet {
                 arrow_damage_id = find_id("minecraft:arrow");
                 explosion_damage_id = find_id("minecraft:explosion");
                 starve_damage_id = find_id("minecraft:starve");
+                generic_kill_id = find_id("minecraft:generic_kill");
                 drown_damage_id = find_id("minecraft:drown");
                 in_fire_id = find_id("minecraft:in_fire");
                 on_fire_id = find_id("minecraft:on_fire");
@@ -392,6 +394,7 @@ impl RegistrySet {
             wither: wither_damage_id.unwrap_or(player_damage_id),
             mob_attack: mob_attack_id.unwrap_or(player_damage_id),
             thrown: thrown_damage_id.unwrap_or(player_damage_id),
+            generic_kill: generic_kill_id.unwrap_or(player_damage_id),
         };
         Ok(Self {
             packets,
@@ -1173,7 +1176,7 @@ impl Service {
         uuid: [u8; 16],
         mode: u8,
     ) -> Result<(), control::ControlError> {
-        if mode > 2 {
+        if mode > 3 {
             return Err(control::ControlError::InvalidRequest);
         }
         let (_, world_id) = self.worlds.validate_player(entity, uuid)?;
@@ -1216,6 +1219,23 @@ impl Service {
         self.items
             .set(config)
             .map_err(|_| invalid("items already configured"))
+    }
+    /// The saved player-state record of a returning player whose account
+    /// will be restored on join (`inventory::AccountLease::attach`).
+    fn saved_player(&self, uuid: [u8; 16]) -> Option<commands::player::PlayerSave> {
+        let arena = self.gameplay.get().is_some_and(|c| c.enabled) || self.imported.is_some();
+        let items = self
+            .items
+            .get()
+            .is_some_and(|c| c.policy != gameplay::InventoryPolicy::ArenaKit);
+        if !(arena && items) {
+            return None;
+        }
+        self.item_accounts
+            .lock()
+            .unwrap()
+            .get(&uuid)
+            .map(|e| e.survival.player)
     }
     fn gameplay_config(&self) -> gameplay::Config {
         self.gameplay.get().copied().unwrap_or(gameplay::Config {
@@ -1353,13 +1373,19 @@ impl Service {
             .handle(instance)
             .map_err(|_| invalid("unknown world"))?;
         let rules = gamerules::of(instance);
+        // `createCommonSpawnInfo`: a returning player's saved game modes
+        // (`ServerPlayer.readAdditionalSaveData`), else the world's mode.
+        let saved = self.saved_player(profile.uuid);
         deadline(
             5,
             connection.outbound.send(&login::play_login_with_rules(
                 entity,
                 self.registries.dimension_id,
                 MAX_PLAYERS as i32,
-                self.world_mode(handle),
+                saved
+                    .and_then(|p| p.mode)
+                    .map_or_else(|| self.world_mode(handle), i32::from),
+                saved.and_then(|p| p.previous).map(i32::from),
                 login::LoginRules {
                     reduced_debug_info: rules.bool(gamerules::Rule::ReducedDebugInfo),
                     show_death_screen: !rules.bool(gamerules::Rule::ImmediateRespawn),
@@ -1571,7 +1597,7 @@ impl Service {
             state.trace = context.trace;
             state.combat_enabled = config.enabled;
             state.mode = mode;
-            state.survival = self.crafting && mode == 0;
+            state.survival = self.crafting && matches!(mode, 0 | 2);
             state.clock_id = self.registries.clock_id;
             state.damage_types = self.registries.damage_types;
             state.rules = gamerules::of(instance);
@@ -1642,15 +1668,16 @@ impl Service {
         let (mut level_open, mut notices_open) = (true, true);
         op_session.cell.world.store(membership.handle.id.0, Relaxed);
         op_session.cell.set_pos(config.spawn);
-        op_session.cell.mode.store(
-            game.as_ref()
-                .map_or_else(
-                    || self.world_mode(membership.handle),
-                    |g| g.lock().unwrap().mode,
-                )
-                .clamp(0, 3) as u8,
-            Relaxed,
-        );
+        // `ServerPlayerGameMode` current and previous game mode
+        // (`commands/player.rs`).
+        let mut game_mode = game
+            .as_ref()
+            .map_or_else(
+                || self.world_mode(membership.handle),
+                |g| g.lock().unwrap().mode,
+            )
+            .clamp(0, 3) as u8;
+        op_session.cell.mode.store(game_mode, Relaxed);
         let mut bridge_names = match membership.commands.as_mut() {
             Some(commands) => {
                 commands.borrow_and_update();
@@ -1717,11 +1744,24 @@ impl Service {
         } else {
             None
         };
+        if let Some(game) = &game {
+            // The account restore may have brought back saved game modes
+            // and flight (`ServerPlayer.readAdditionalSaveData`).
+            let mut g = game.lock().unwrap();
+            game_mode = g.mode.clamp(0, 3) as u8;
+            g.survival = self.crafting && matches!(game_mode, 0 | 2);
+            player.flying = g.player.flying && matches!(game_mode, 1 | 3);
+            op_session.cell.mode.store(game_mode, Relaxed);
+        }
         let mut teleport_id = 1i32;
         for packet in [
             play::default_spawn(config.spawn.map(|v| v as i32)),
             if arena {
-                wire::pvp::abilities()
+                wire::ui::player_abilities(
+                    commands::player::ability_flags(game_mode, player.flying),
+                    0.05,
+                    0.1,
+                )
             } else {
                 play::abilities(false)
             },
@@ -1774,6 +1814,10 @@ impl Service {
             deadline(5, connection.outbound.send(&packet)).await?;
             deadline(5, connection.outbound.send(&attributes)).await?;
             deadline(5, connection.outbound.send(&health_pkt)).await?;
+            let xp_pkt = game.lock().unwrap().player.xp.take_packet();
+            if let Some(p) = xp_pkt {
+                deadline(5, connection.outbound.send(&p)).await?;
+            }
             for epkt in &effect_pkts {
                 deadline(5, connection.outbound.send(epkt)).await?;
             }
@@ -1905,6 +1949,7 @@ impl Service {
                     .checked_add(1)
                     .ok_or_else(|| invalid("teleport IDs exhausted"))?;
                 let mut spawn_point = config.spawn;
+                let mut spawn_rotation = [0.0f32; 2];
                 let mut bed_missing = false;
                 terrain = membership.terrain.borrow_and_update().clone();
                 geometry =
@@ -1930,15 +1975,39 @@ impl Service {
                 }
                 if respawning {
                     self.metrics.combat_respawns.fetch_add(1, Relaxed);
+                    // `createCommonSpawnInfo`: the previous game mode survives
+                    // `restoreFrom`.
+                    let previous = game
+                        .as_ref()
+                        .and_then(|g| g.lock().unwrap().player.previous_mode)
+                        .map(i32::from);
                     deadline(
                         5,
-                        connection
-                            .outbound
-                            .send(&wire::pvp::respawn(self.registries.dimension_id, next_mode)),
+                        connection.outbound.send(&wire::pvp::respawn_with_previous(
+                            self.registries.dimension_id,
+                            next_mode,
+                            previous,
+                        )),
                     )
                     .await?;
                     if let Some(game) = &game {
                         let mut g = game.lock().unwrap();
+                        if g.respawn_pos.is_none()
+                            && let Some(forced) = g.player.spawn
+                        {
+                            // `findRespawnAndUseSpawnBlock`, forced: free bottom and
+                            // top blocks give the stored position and angle.
+                            let free = geometry.as_ref().is_none_or(|t| {
+                                !t.block(forced.pos).solid()
+                                    && !t
+                                        .block([forced.pos[0], forced.pos[1] + 1, forced.pos[2]])
+                                        .solid()
+                            });
+                            if free {
+                                spawn_point = forced.forced_position();
+                                spawn_rotation = [forced.yaw, forced.pitch];
+                            }
+                        }
                         if let Some(bed) = g.respawn_pos {
                             if geometry.as_ref().is_none_or(|t| {
                                 let bp = [
@@ -1969,12 +2038,18 @@ impl Service {
                         }
                     }
                 }
-                deadline(5, connection.outbound.send(&play::game_mode(next_mode))).await?;
+                // A respawn carries the game mode in the Respawn packet only
+                // (`PlayerList.respawn` sends no CHANGE_GAME_MODE event).
+                if !respawning {
+                    deadline(5, connection.outbound.send(&play::game_mode(next_mode))).await?;
+                }
+                game_mode = next_mode.clamp(0, 3) as u8;
+                op_session.cell.mode.store(game_mode, Relaxed);
                 if arena {
                     deadline(
                         5,
                         connection.outbound.send(&wire::ui::player_abilities(
-                            if next_mode == 1 { 0x0d } else { 0 },
+                            commands::player::ability_flags(game_mode, game_mode == 3),
                             0.05,
                             0.1,
                         )),
@@ -1984,14 +2059,18 @@ impl Service {
                 if let Some(game) = &game {
                     let mut g = game.lock().unwrap();
                     g.mode = next_mode;
-                    g.survival = self.crafting && next_mode == 0;
+                    g.survival = self.crafting && matches!(next_mode, 0 | 2);
                 }
                 corpse_due = None;
                 player.switch_world(now, teleport_id);
                 if arena {
-                    player.flying = false;
+                    player.flying = game_mode == 3;
+                    if let Some(g) = &game {
+                        g.lock().unwrap().player.flying = player.flying;
+                    }
                 }
                 player.spawn_at(spawn_point);
+                player.rotation = spawn_rotation;
                 if let Some(game) = &game {
                     game.lock().unwrap().reposition(now, spawn_point);
                 }
@@ -2057,23 +2136,27 @@ impl Service {
                     connection.outbound.send(&play::start_loading()).await?;
                     connection
                         .outbound
-                        .send(&play::position(teleport_id, spawn_point, [0.; 2]))
+                        .send(&play::position(teleport_id, spawn_point, spawn_rotation))
                         .await
                 })
                 .await?;
                 sent_center = player.view.center();
                 if let Some(game) = &game {
-                    let (contents, health_pkt, attributes) = {
-                        let g = game.lock().unwrap();
+                    let (contents, health_pkt, attributes, xp_pkt) = {
+                        let mut g = game.lock().unwrap();
                         (
                             g.inventory_packet(),
                             g.health_packet(),
                             g.inventory.attributes(entity),
+                            g.player.xp.take_packet(),
                         )
                     };
                     deadline(5, connection.outbound.send(&contents)).await?;
                     deadline(5, connection.outbound.send(&attributes)).await?;
                     deadline(5, connection.outbound.send(&health_pkt)).await?;
+                    if let Some(p) = xp_pkt {
+                        deadline(5, connection.outbound.send(&p)).await?;
+                    }
                 }
                 if bed_missing
                     && let Ok(msg) =
@@ -2480,24 +2563,36 @@ impl Service {
                             replica_lease.update(player.replica())?;
                         },
                         gameplay::Delivery::GameMode(mode)=>{
+                            // `ServerPlayer.setGameMode`: an unchanged mode sends nothing
+                            // (`changeGameModeForPlayer` returns false).
+                            if mode == game_mode {
+                                continue;
+                            }
+                            let previous = game_mode;
+                            game_mode = mode;
                             op_session.cell.mode.store(mode, Relaxed);
-                            player.flying &= mode == 1;
+                            let position = player.position;
+                            player.flying = commands::player::flying_after_change(mode, player.flying, || {
+                                geometry.as_ref().is_some_and(|t| commands::player::in_range_of_ground(t, position))
+                            });
                             if let Some(g) = &game {
                                 let mut g = g.lock().unwrap();
                                 g.mode = i32::from(mode);
-                                g.survival = self.crafting && mode == 0;
+                                g.player.previous_mode = Some(previous);
+                                g.player.flying = player.flying;
+                                // Adventure keeps survival mechanics (`GameType.isSurvival`).
+                                g.survival = self.crafting && matches!(mode, 0 | 2);
                                 g.schedule_regen(Instant::now());
                             }
-                            // `ServerPlayer.setGameMode`: abilities, the list's
-                            // UPDATE_GAME_MODE (this player's copy), GameEvent 3,
-                            // abilities again.
-                            let abilities = wire::ui::player_abilities(if mode == 1 { 0x0d | (u8::from(player.flying) << 1) } else { 0x00 }, 0.05, 0.1);
-                            let pkts = [
-                                abilities.clone(),
-                                social::info_update(social::action::UPDATE_GAME_MODE, &[social::Entry { profile: &profile, mode: i32::from(mode), latency: 0, hat: true }]),
-                                wire::ui::game_event(3, f32::from(mode)),
-                                abilities,
-                            ];
+                            // `ServerPlayer.setGameMode`: abilities
+                            // (`changeGameModeForPlayer`), UPDATE_GAME_MODE to
+                            // every listed player (this player's copy here, the
+                            // others' through the instance's player list),
+                            // CHANGE_GAME_MODE to the player only, abilities again.
+                            let abilities = wire::ui::player_abilities(commands::player::ability_flags(mode, player.flying), 0.05, 0.1);
+                            let info = social::info_update(social::action::UPDATE_GAME_MODE, &[social::Entry { profile: &profile, mode: i32::from(mode), latency: 0, hat: true }]);
+                            replica_lease.broadcast_others(info.clone())?;
+                            let pkts = [abilities.clone(), info, play::game_mode(i32::from(mode)), abilities];
                             deadline(5, connection.outbound.send_batch(&pkts)).await?;
                         },
                         gameplay::Delivery::SprintStopped=>{
@@ -2678,15 +2773,20 @@ impl Service {
                     continue;
                 }
                 Some(0x05) => {
-                    // `handleChangeGameMode`: gamemasters run
-                    // `GameModeCommand.setGameMode` as themselves.
-                    let mut r = Reader::new(&packet[1..]);
-                    let mode = r.varint().ok().filter(|m| (0..=3).contains(m));
-                    if let Some(mode) = mode
-                        && permission >= 2
-                    {
-                        let name =
-                            ["survival", "creative", "adventure", "spectator"][mode as usize];
+                    // `handleChangeGameMode` (F3+F4): only a gamemaster
+                    // switches, through `GameModeCommand.setGameMode` with
+                    // its own source; anyone else is only logged. Unknown
+                    // ids decode as survival (`GameType.STREAM_CODEC`).
+                    let command =
+                        match commands::player::change_game_mode_request(&packet, permission) {
+                            Ok(command) => command,
+                            Err(_) => {
+                                let packet = social::decode_failure("change_game_mode");
+                                deadline(5, connection.outbound.send(&packet)).await?;
+                                return Err(social::closed("change game mode decode failure"));
+                            }
+                        };
+                    if let Some(command) = command {
                         let source = commands::source::Source::player(
                             entity,
                             profile.uuid,
@@ -2698,13 +2798,7 @@ impl Service {
                         );
                         let mut out = commands::source::Output::default();
                         let mut deferred = Vec::new();
-                        commands::execute(
-                            self,
-                            &source,
-                            &format!("gamemode {name}"),
-                            &mut out,
-                            &mut deferred,
-                        );
+                        commands::execute(self, &source, &command, &mut out, &mut deferred);
                         out.to_source.retain(|p| link.accepts(p));
                         deadline(5, send_packets(&mut connection.outbound, &out.to_source)).await?;
                     }
@@ -3072,7 +3166,11 @@ impl Service {
                     publish_dirty = true;
                 }
                 play::Event::Flying(flying) => {
-                    if arena && !game.as_ref().is_some_and(|g| g.lock().unwrap().mode == 1) {
+                    if arena
+                        && !game
+                            .as_ref()
+                            .is_some_and(|g| matches!(g.lock().unwrap().mode, 1 | 3))
+                    {
                         if flying {
                             deadline(
                                 5,
@@ -3089,6 +3187,9 @@ impl Service {
                         self.metrics.flight_changes.fetch_add(1, Relaxed);
                     }
                     player.flying = flying;
+                    if let Some(g) = &game {
+                        g.lock().unwrap().player.flying = flying;
+                    }
                 }
                 play::Event::PlayerCommand {
                     entity: claimed,

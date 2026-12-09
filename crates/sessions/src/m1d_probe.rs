@@ -1123,8 +1123,9 @@ async fn pump(
                 r.varint().unwrap();
                 r.string(64).unwrap();
                 r.take(8).unwrap();
-                assert!((0..=2).contains(&r.varint().unwrap()));
-                assert_eq!(r.varint().unwrap(), 0);
+                assert!((0..=3).contains(&r.varint().unwrap()));
+                // Optional previous game mode (0 absent, else id + 1).
+                assert!((0..=4).contains(&r.varint().unwrap()));
                 for _ in 0..3 {
                     assert!(!r.boolean().unwrap());
                 }
@@ -1497,7 +1498,8 @@ async fn pump(
                 r.boolean().unwrap();
                 r.finish().unwrap();
             }
-            0x63 | 0x60 | 0x0c => {}
+            // SetExperience (`ServerPlayer.doTick` after join and respawn).
+            0x63 | 0x60 | 0x0c | 0x69 => {}
             other => panic!("unexpected probe packet {other:x}"),
         }
         if matches!(id, 0x01 | 0x4e) {

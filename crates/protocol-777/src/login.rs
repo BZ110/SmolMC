@@ -296,6 +296,7 @@ pub fn play_login_with_mode(
         dimension_type,
         max_players,
         mode,
+        None,
         LoginRules::default(),
     )
 }
@@ -319,11 +320,15 @@ impl Default for LoginRules {
     }
 }
 
+/// `ClientboundLoginPacket` with the previous game mode
+/// (`GameType.OPTIONAL_STREAM_CODEC`: 0 absent, otherwise id + 1) and the
+/// game-rule flags.
 pub fn play_login_with_rules(
     entity_id: i32,
     dimension_type: i32,
     max_players: i32,
     mode: i32,
+    previous: Option<i32>,
     rules: LoginRules,
 ) -> Vec<u8> {
     let mut out = Encoder::new(0x32);
@@ -341,7 +346,7 @@ pub fn play_login_with_rules(
     out.string("smolmc:bootstrap");
     out.raw(&0i64.to_be_bytes());
     out.varint(mode);
-    out.varint(0); // OptionalInt.empty previous game type (not legacy byte -1)
+    out.varint(previous.map_or(0, |m| m + 1)); // optional previous game type
     out.boolean(false);
     out.boolean(false);
     out.boolean(false);

@@ -1,6 +1,6 @@
 # Session state (live)
 
-**Last updated:** 2026-12-08 21:05 EST (America/Toronto)
+**Last updated:** 2026-12-08 21:40 EST (America/Toronto)
 
 ## Current goal
 
@@ -42,9 +42,9 @@ Five production command-family subagents, each in an isolated copy
 | --- | --- | --- |
 | scores | scoreboard, teams, tags, trigger | MERGED as `790fc34` |
 | env | weather, worldborder, tick, seed, forceload | READY, merge after player. World shard runs from then on need `--skip natural_rain_starts_by_game_time_180000 --skip natural_rain_lasts_12001_to_24001_ticks --skip edge_waudit_env_weather_clear_default_duration` (600 s watchdog) |
-| player | xp, gamemode incl. spectator, spawnpoint, setworldspawn, kill | READY, merging next (after chat) |
+| player | xp, gamemode incl. spectator, spawnpoint, setworldspawn, kill | MERGED (commit "feat: vanilla experience, game modes and spawn points", after `e47a87e`). Save format `SMOLWS08` (unclaimed before). Game-mode overlap resolved to ONE path: the connection's `Delivery::GameMode` handler (`lib.rs`) drops an unchanged mode, sends abilities, its own UPDATE_GAME_MODE, GameEvent 3, abilities, and queues UPDATE_GAME_MODE for the other listed instance members via `Lease::broadcast_others`; `replication/ui.rs` only forwards the op (chat's racy `g.mode` guard and `announce_mode` removed; player's `ops.send_to` loop and `info_game_mode` removed). F3+F4 (0x05) uses chat's pre-decode branch with player's `change_game_mode_request` decoding (unknown id = survival, malformed = decode-failure disconnect). `play_login_with_rules` gained the previous-mode argument |
 | exec | setblock, fill, clone, execute, data, function, datapack | MERGED as `d557265` (score access ported to `scoreboard::Board`; limits read from game rules) |
-| chat | PlayerChat relay, /msg family, join/leave messages, PlayerInfo actions, kick/ban/whitelist/save, suggestions, pick item | MERGED (commit "feat: vanilla chat, messaging and admin commands", after `44f0834`). Conflicts in `commands/mod.rs` (kept `Board`/exec `Core` + `admin`, merged handler table), `commands/ops.rs` (kept `team` + `address`), `lib.rs` (`Board::join` replaces `ops.join`; join packet count 10). `/teammsg` now uses `scoreboard::Board` teams |
+| chat | PlayerChat relay, /msg family, join/leave messages, PlayerInfo actions, kick/ban/whitelist/save, suggestions, pick item | MERGED as `e47a87e`. Conflicts in `commands/mod.rs` (kept `Board`/exec `Core` + `admin`, merged handler table), `commands/ops.rs` (kept `team` + `address`), `lib.rs` (`Board::join` replaces `ops.join`; join packet count 10). `/teammsg` now uses `scoreboard::Board` teams |
 
 Already merged (patch files stay untracked in `docs/vanilla-likeness/`):
 `prod-command-core`, `prod-items-blocks`, `prod-gamerules`, `prod-mining`.
@@ -202,3 +202,4 @@ this checkout), **agent** (a subagent's isolated copy), or **README**
 | 2026-12-08 | `2c567bf` | World shard | 411 | 1,056 | main (HEAD before exec merge, baseline copy) |
 | 2026-12-08 | `d557265` | World shard | 430 | 1,056 | main. Exec merge: +19, 0 regressions. Targeted: score_arithmetic 28/28, gamerules_catalog 115/116 (known-wrong `gamerule_roundtrip_send_command_feedback`), combat::pvp_teams 7/7. Workspace CI step: 235 passed, 0 failed, 11 ignored |
 | 2026-12-08 | chat merge (on `44f0834`) | World / Combat shards | 478 / 874 | 1,056 / 2,668 | main. Baseline at `44f0834`: World 430, Combat 874. Chat: World +48 (incl. `edge_session_msg::teammsg_requires_team_and_reaches_only_members`), Combat +0, 0 regressions. Workspace CI step: 242 passed, 0 failed, 12 ignored |
+| 2026-12-08 | player merge (on `e47a87e`) | World / Combat shards | 535 / 883 | 1,056 / 2,668 | main. Player: World +57, Combat +9, 0 regressions. Still failing: `edge_social_tablist::rejoin_login_keeps_game_mode_and_previous` (also failed in the agent's copy). Workspace CI step: 248 passed, 0 failed, 12 ignored |

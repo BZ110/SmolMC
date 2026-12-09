@@ -44,6 +44,8 @@ pub struct DamageTypes {
     pub wither: i32,
     pub mob_attack: i32,
     pub thrown: i32,
+    /// `minecraft:generic_kill` (`/kill`, `DamageSources.genericKill`).
+    pub generic_kill: i32,
 }
 impl DamageTypes {
     /// The game-rule damage tag of a damage type SmolMC deals
@@ -190,6 +192,9 @@ pub struct State {
     pub(crate) active_use: Option<ActiveUse>,
     pub(crate) shield_cooldown_until: Option<Instant>,
     pub(crate) respawn_pos: Option<[f64; 3]>,
+    /// Player-state family: experience, previous game mode, forced spawn
+    /// point (`commands/player.rs`).
+    pub player: crate::commands::player::PlayerState,
     pub air_supply: i32,
     pub last_synced_air: i32,
     pub fire_ticks: i32,
@@ -323,6 +328,7 @@ impl State {
             active_use: None,
             shield_cooldown_until: None,
             respawn_pos: None,
+            player: crate::commands::player::PlayerState::new(now),
             air_supply: 300,
             last_synced_air: 300,
             fire_ticks: 0,
@@ -665,7 +671,9 @@ impl State {
         let item_config = self.item_config;
         let account = self.account.clone();
         let inventory = self.inventory.clone();
+        let player = self.player.respawned(now, self.mode == 3);
         *self = Self::new(now, spawn);
+        self.player = player;
         self.chests = chests;
         self.furnaces = furnaces;
         self.crafting = crafting;

@@ -397,10 +397,6 @@ pub fn gamemode(ctx: &mut Ctx<'_>) -> R {
     let Some(Value::GameMode(mode)) = ctx.arg("gamemode").cloned() else {
         return unsupported(ctx);
     };
-    if mode > 2 {
-        // SmolMC has no spectator mode.
-        return unsupported(ctx);
-    }
     let targets = if ctx.arg("target").is_some() {
         ctx.players("target")?
     } else {

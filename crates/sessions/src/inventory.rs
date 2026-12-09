@@ -548,6 +548,8 @@ pub(crate) struct SavedPlayerState {
     pub saturation: f32,
     pub respawn_pos: Option<[f64; 3]>,
     pub effects: Vec<(i32, u8, i32)>,
+    /// Game modes, experience, flight and forced spawn (`commands/player.rs`).
+    pub player: crate::commands::player::PlayerSave,
 }
 
 impl Default for SavedPlayerState {
@@ -558,6 +560,7 @@ impl Default for SavedPlayerState {
             saturation: 5.0,
             respawn_pos: None,
             effects: Vec::new(),
+            player: crate::commands::player::PlayerSave::default(),
         }
     }
 }
@@ -569,6 +572,11 @@ impl SavedPlayerState {
             && (self.saturation - 5.0).abs() < 1e-4
             && self.respawn_pos.is_none()
             && self.effects.is_empty()
+    }
+
+    /// Whether the V8 player-state record is needed.
+    pub fn has_v8_state(&self) -> bool {
+        !self.player.is_default()
     }
 
     pub fn valid(&self) -> bool {
@@ -595,6 +603,7 @@ impl SavedPlayerState {
             saturation: g.saturation.clamp(0.0, 20.0),
             respawn_pos: g.respawn_pos,
             effects: g.effects.snapshot(now),
+            player: g.player.save(g.mode),
         }
     }
 }
@@ -633,6 +642,10 @@ impl AccountLease {
                 g.food = entry.survival.food.clamp(0, 20);
                 g.saturation = entry.survival.saturation.clamp(0.0, 20.0);
                 g.respawn_pos = entry.survival.respawn_pos;
+                g.player.restore(&entry.survival.player);
+                if let Some(mode) = entry.survival.player.mode {
+                    g.mode = i32::from(mode);
+                }
                 if !entry.survival.effects.is_empty() {
                     let _ =
                         g.effects

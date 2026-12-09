@@ -632,12 +632,17 @@ pub fn killed_message(id: i32, text: &str) -> Vec<u8> {
     o.finish()
 }
 pub fn respawn(dimension: i32, mode: i32) -> Vec<u8> {
+    respawn_with_previous(dimension, mode, None)
+}
+/// `ClientboundRespawnPacket` with the previous game mode
+/// (`GameType.OPTIONAL_STREAM_CODEC`: 0 absent, otherwise id + 1).
+pub fn respawn_with_previous(dimension: i32, mode: i32, previous: Option<i32>) -> Vec<u8> {
     let mut o = Encoder::new(0x54);
     o.varint(dimension);
     o.string("smolmc:bootstrap");
     o.raw(&0i64.to_be_bytes());
     o.varint(mode);
-    o.varint(0);
+    o.varint(previous.map_or(0, |m| m + 1));
     o.boolean(false);
     o.boolean(false);
     o.boolean(false);

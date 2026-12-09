@@ -103,6 +103,8 @@ enum Command {
         instance: WorldId,
         token: u64,
         packet: Arc<[u8]>,
+        /// Skip the sending member (it delivers its own copy in line).
+        others_only: bool,
     },
     Action {
         entity: i32,
@@ -303,12 +305,20 @@ impl Lease {
     }
     /// Queues `packet` for every listed member of this instance.
     pub fn broadcast(&self, packet: Vec<u8>) -> io::Result<()> {
+        self.queue_listed(packet, false)
+    }
+    /// Queues `packet` for every listed member except this one.
+    pub fn broadcast_others(&self, packet: Vec<u8>) -> io::Result<()> {
+        self.queue_listed(packet, true)
+    }
+    fn queue_listed(&self, packet: Vec<u8>, others_only: bool) -> io::Result<()> {
         self.sender
             .try_send(Command::Chat {
                 entity: self.entity,
                 instance: self.instance,
                 token: self.token,
                 packet: packet.into(),
+                others_only,
             })
             .map_err(|_| {
                 io::Error::new(io::ErrorKind::WouldBlock, "replication ingress full/closed")
@@ -713,6 +723,7 @@ impl Directory {
                 instance,
                 token,
                 packet,
+                others_only,
             } => {
                 if let Some(index) = self.instances.get_mut(&instance)
                     && index.members.get(&entity).is_some_and(|m| m.token == token)
@@ -724,7 +735,7 @@ impl Directory {
                     self.fanout_at = now;
                     if self.fanout_credit >= index.members.len() as f64 {
                         self.fanout_credit -= index.members.len() as f64;
-                        index.broadcast(packet);
+                        index.broadcast(packet, others_only.then_some(entity));
                     }
                 }
             }
@@ -1645,7 +1656,7 @@ mod tests {
         assert_eq!(ids(&mut a), [(0x7c, Some(10)), (0x47, Some(0xff))]);
         assert_eq!(ids(&mut b), [(0x47, Some(0xff)), (0x47, Some(0xff))]);
         let chat = crate::social::player_chat([1; 16], &[8, 0, 1, b'A'], "hello");
-        d.broadcast(chat.into());
+        d.broadcast(chat.into(), None);
         assert_eq!(metrics.chat_messages.load(Relaxed), 1);
         assert_eq!(ids(&mut a), [(0x42, Some(0))]);
         assert_eq!(ids(&mut b), [(0x42, Some(0))]);
@@ -1849,6 +1860,7 @@ mod tests {
             instance: WorldId(1),
             token: 1,
             packet: crate::social::player_chat([1; 16], &[8, 0, 1, b'A'], "stale").into(),
+            others_only: false,
         });
         d.command(Command::Leave(WorldId(1), 1, 1));
         assert_eq!(metrics.active_replicas.load(Relaxed), 1);
@@ -1861,6 +1873,7 @@ mod tests {
             instance: WorldId(1),
             token: 2,
             packet: crate::social::player_chat([1; 16], &[8, 0, 1, b'A'], "bounded").into(),
+            others_only: false,
         });
         assert_eq!(metrics.chat_messages.load(Relaxed), 0);
         d.command(Command::Leave(WorldId(1), 1, 2));

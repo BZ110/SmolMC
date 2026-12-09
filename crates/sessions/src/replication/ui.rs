@@ -307,17 +307,10 @@ impl InstanceDir {
             } => self.apply_effect(entity, kind, amplifier, duration_ticks, Instant::now()),
             PlayerOp::ClearEffects => self.clear_effects(entity),
             PlayerOp::SetGameMode(mode) => {
-                // `ServerPlayerGameMode.changeGameModeForPlayer`: an
-                // unchanged mode sends nothing; otherwise every listed
-                // player gets `UPDATE_GAME_MODE`.
-                let current = self.members[&entity]
-                    .game
-                    .as_ref()
-                    .map(|g| g.lock().unwrap_or_else(|e| e.into_inner()).mode);
-                if current != Some(i32::from(mode)) {
-                    self.announce_mode(entity, mode);
-                    self.critical(entity, gameplay::Delivery::GameMode(mode));
-                }
+                // The connection applies `ServerPlayer.setGameMode` in
+                // delivery order: it drops an unchanged mode and sends the
+                // whole packet sequence, including the list broadcast.
+                self.critical(entity, gameplay::Delivery::GameMode(mode));
             }
             PlayerOp::TeleportPos(pos) => {
                 self.critical(entity, gameplay::Delivery::CommandTeleport(pos));
@@ -330,7 +323,8 @@ impl InstanceDir {
             }
             PlayerOp::Kill => {
                 if let Some(g) = self.members.get(&entity).and_then(|m| m.game.clone()) {
-                    let dtype = g.lock().unwrap().damage_types.starve;
+                    // `Entity.kill` → `hurtServer(genericKill, Float.MAX_VALUE)`.
+                    let dtype = g.lock().unwrap().damage_types.generic_kill;
                     self.apply_survival_damage(entity, 1000.0, dtype, false);
                 }
             }
