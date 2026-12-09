@@ -17,9 +17,11 @@
 
 **Green** Passed · **Red** Re-implementation required · **Gray** Failed, possible missing functionality
 
-The latest run passed **4,518 of 12,328** executed tests (**36.6%**),
-up from 4,325 (**35.1%**). World rose from **20.4% to 32.8%**, and
-Blocks reached **49.0%**.
+The latest run passed **4,786 of 12,325** executed tests (**38.8%**),
+up from 4,518 (**36.6%**), with no test that passed before failing. World
+rose from **32.8% to 55.9%**, and Combat reached **33.2%**. Three
+180,000-tick weather tests were skipped because they exceed the 600 s
+per-test limit.
 
 [Open run history and individual test results](docs/vanilla-likeness/test-status/README.md)
 

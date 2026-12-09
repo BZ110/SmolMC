@@ -243,5 +243,29 @@
       }
     },
     "results": "runs/game-rules-mining.tsv"
+  },
+  {
+    "id": "production-families",
+    "date": "2026-12-08",
+    "label": "Production command families and server.properties (4439b60)",
+    "passed": 4786,
+    "failed": 7229,
+    "missing": 310,
+    "ignored": 1688,
+    "evidence": {
+      "log": {
+        "path": "target/vl-status/production-families/run.log",
+        "sha256": "72c5eed601b635a3382f221820be3acb7d4ef6e93a80f1594e4f2fce0812c391"
+      },
+      "failure_index": {
+        "path": "target/vl-status/production-families/failures.tsv",
+        "sha256": "b82b18dd0d9dacd8795c1512db50ef9ae6161fb5380dd45c1e0996e6498785f5"
+      },
+      "registrations": {
+        "path": "target/vl-status/production-families/tests.txt",
+        "sha256": "c053ebfb250c4dfcfc4ffe0d6f9cb4e0ee44006b1a7a237bf8447aa3724bca0e"
+      }
+    },
+    "results": "runs/production-families.tsv"
   }
 ]

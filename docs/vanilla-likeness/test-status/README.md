@@ -13,15 +13,15 @@ Percentages use the number of executed tests in the row. Ignored cases, includin
 | Category | Executed | Passed | Re-implementation required (red) | Possibly missing (gray) | Ignored |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Blocks | 3,844 | 1,883 (49.0%) | 1,899 (49.4%) | 62 (1.6%) | 45 |
-| Combat | 2,668 | 865 (32.4%) | 1,684 (63.1%) | 119 (4.5%) | 957 |
+| Combat | 2,668 | 885 (33.2%) | 1,675 (62.8%) | 108 (4.0%) | 957 |
 | Crafting | 2,620 | 117 (4.5%) | 2,502 (95.5%) | 1 (0.0%) | 0 |
 | Entities | 245 | 59 (24.1%) | 120 (49.0%) | 66 (26.9%) | 10 |
 | Items | 1,387 | 1,080 (77.9%) | 307 (22.1%) | 0 (0.0%) | 49 |
-| Protocol | 97 | 22 (22.7%) | 75 (77.3%) | 0 (0.0%) | 30 |
-| Survival | 369 | 104 (28.2%) | 227 (61.5%) | 38 (10.3%) | 0 |
-| World | 1,056 | 346 (32.8%) | 662 (62.7%) | 48 (4.5%) | 594 |
+| Protocol | 97 | 26 (26.8%) | 71 (73.2%) | 0 (0.0%) | 30 |
+| Survival | 369 | 105 (28.5%) | 226 (61.2%) | 38 (10.3%) | 0 |
+| World | 1,053 | 589 (55.9%) | 429 (40.7%) | 35 (3.3%) | 591 |
 | Harness & core | 42 | 42 (100.0%) | 0 (0.0%) | 0 (0.0%) | 6 |
-| **Total** | **12,328** | **4,518 (36.6%)** | **7,476 (60.6%)** | **334 (2.7%)** | **1,691** |
+| **Total** | **12,325** | **4,786 (38.8%)** | **7,229 (58.7%)** | **310 (2.5%)** | **1,688** |
 
 ## Run history
 
@@ -42,6 +42,7 @@ Bars are numbered in run order. Dates use America/Toronto.
 | 9 | 2026-12-08 | World production optimization | 12,328 | 2,854 (23.2%) | 2,939 (23.8%) | 6,535 (53.0%) | 1,691 | [TSV](runs/world-production-optimization.tsv) |
 | 10 | 2026-12-08 | Command core and full registries (a3f6b09) | 12,328 | 4,325 (35.1%) | 7,703 (62.5%) | 300 (2.4%) | 1,691 | [TSV](runs/command-core-registries.tsv) |
 | 11 | 2026-12-08 | Game rules and mining timing (fbb5158) | 12,328 | 4,518 (36.6%) | 7,476 (60.6%) | 334 (2.7%) | 1,691 | [TSV](runs/game-rules-mining.tsv) |
+| 12 | 2026-12-08 | Production command families and server.properties (4439b60) | 12,325 | 4,786 (38.8%) | 7,229 (58.7%) | 310 (2.5%) | 1,688 | [TSV](runs/production-families.tsv) |
 
 TSVs use test IDs without the shared `vanilla_likeness::` prefix. Older runs with aggregate evidence have no named results here. Source log names and checksums are in [history.json](history.json). See the [suite handoff](../HANDOFF.md) for the original validation records.
 

@@ -6,16 +6,16 @@ lists completed milestones and direction. The vanilla-likeness
 This page holds the decisions and the order of work. Update it when an item
 lands or a priority changes.
 
-The latest December 8 snapshot is `game-rules-mining`. The
+The latest December 8 snapshot is `production-families` (`4439b60`). The
 [test-status page](docs/vanilla-likeness/test-status/README.md) has the
 per-category grid.
 
 | Measure | Value |
 | --- | --- |
-| Vanilla-likeness registrations | 14,019 (12,328 executed, 1,691 opt-in stock witnesses) |
-| Passing | 4,518 (36.6% of executed) |
-| Possibly missing functionality (gray) | 334 |
-| Re-implementation required (red) | 7,476 |
+| Vanilla-likeness registrations | 14,019. The run skipped 6: three 180,000-tick weather tests and their stock witnesses. 12,325 executed and 1,688 were opt-in stock witnesses |
+| Passing | 4,786 (38.8% of executed). No test that passed in the previous snapshot fails now |
+| Possibly missing functionality (gray) | 310 |
+| Re-implementation required (red) | 7,229 |
 
 Status words: **Blocked** means it needs a maintainer decision.
 **Ready** means it can start once authorized. **Open** means it needs
@@ -30,24 +30,28 @@ Every item in section 2 is milestone work.
 | --- | --- | --- | --- |
 | D1 | Set the scope of the next vanilla-parity milestone | Item components, recipes, command handlers, and gameplay behavior still account for many failures | Blocked |
 | D2 | POLICY defects: keep or drop the arena starter kit, the "You were defeated in the arena." death message, and `ItemsKeep` death drops | Each is a deliberate difference from vanilla, and tests flag every one (CMB-06, CMB-10, CMB-edge_death-02/06) | Blocked |
-| D3 | Existing tests the stock witnesses suggest are wrong. Combat: about ten, listed in [combat.md](docs/vanilla-likeness/areas/combat.md#existing-tests-the-slices-believe-are-wrong-not-edited). World: about nine, listed in [world.md](docs/vanilla-likeness/areas/world.md#existing-tests-the-slices-believe-are-wrong-not-edited). Examples: zero-motion knockback, `clocks[0]` readers, interior LightUpdate, the speed-limit boundary, difficulty after restart | AUTHORING.md forbids silent edits. An independent reviewer must decide. | Blocked |
+| D3 | Existing tests the stock witnesses suggest are wrong. Combat: about ten, listed in [combat.md](docs/vanilla-likeness/areas/combat.md#existing-tests-the-slices-believe-are-wrong-not-edited). World: about nine, listed in [world.md](docs/vanilla-likeness/areas/world.md#existing-tests-the-slices-believe-are-wrong-not-edited). Examples: zero-motion knockback, `clocks[0]` readers, interior LightUpdate, the speed-limit boundary, difficulty after restart, `gamerule_roundtrip_send_command_feedback`, `weather::weather_cycle_and_command_exist_in_server_protocol`, `weather_deep::weather_{rain,thunder,clear}_ramps` | AUTHORING.md forbids silent edits. An independent reviewer must decide. | Blocked |
 | D4 | Project license | Needed before claiming reuse rights or shipping release artifacts (ROADMAP open work) | Blocked |
 | D5 | Signed chat: the harness runs `enforce-secure-profile=false`, while vanilla's dedicated default is `true`. Decide which mode SmolMC targets | Unsigned-chat World tests assume `false` | Blocked |
+| D6 | The `edge_wres_*` dual scenarios set `server.properties` and `ops.json` options. The SmolMC harness check `smolmc_options` still panics on any option, and `edge_wres_support_self_check` asserts that panic, so `edge_wres_perm_spawn` cannot pass even though production honours `spawn-protection`. Decide whether the harness may apply options | It blocks the edge_wres option tests (WLD-edge_wres-02) | Blocked |
 
 ## 2. SmolMC parity blockers
 
 Counts come from the [snapshot](docs/vanilla-likeness/test-status/README.md)
-and its first-failure index in `target/vl-status/game-rules-mining/`.
+and its first-failure index in `target/vl-status/production-families/`.
 A test unblocked here can still fail on a later assertion.
 
 | # | Work | First-failure tests | Notes | Status |
 | --- | --- | ---: | --- | --- |
 | P1 | **Represent the full item registry.** | — | `a3f6b09` adds all 1,658 item IDs and generated profiles. Item behavior and components have their own gaps. | Landed |
 | P2 | **Represent all block states.** | — | `a3f6b09` adds 35,723 states across 1,286 blocks. Placement, updates, and interactions still need per-block validation. | Landed |
-| P3 | **Expand vanilla command handlers.** | — | `719b1ed` adds operators, console, permission-filtered command trees, and harness hooks. `d99f024` adds `/gamerule`, `/difficulty`, and `/defaultgamemode`. Further command families include `/damage`, `/weather`, `/enchant`, `/item`, and `/ride`. [Command core](docs/COMMAND_CORE.md) | Open |
+| P3 | **Expand vanilla command handlers.** | — | `719b1ed` adds operators, console, permission-filtered command trees, and harness hooks. `d99f024` adds `/gamerule`, `/difficulty`, and `/defaultgamemode`. Five families landed on 2026-12-08: scoreboard/team/tag/trigger (`790fc34`), setblock/fill/clone/execute/data/function/datapack (`d557265`), chat/messaging/admin (`e47a87e`), xp/gamemode/spawnpoint/kill (`08f2e8f`), and weather/worldborder/tick/seed/forceload (`e862496`). Still missing: `/damage`, `/enchant`, `/item`, `/ride` and others. [Command core](docs/COMMAND_CORE.md) | Open |
 | P4 | **Crafting results.** Recipes produce an empty result slot. | 1,900 | Recheck pending recipes against the expanded item registry. | Open |
 | P5 | **Item data components:** enchantments, custom names, potion contents, `weapon`, `blocks_attacks`, `death_protection` and others. The current `Item` stores only id, count and damage. | — | The creative-slot decoder drops any stack with an unsupported component (CMB-edge_enchant-01). | Open |
-| P6 | **Mobs, effects and game modes:** spectator mode; effects such as haste, mining fatigue, slow falling, levitation, darkness, health boost, oozing, wind charged and weaving; mobs such as husk, wither skeleton, guardians, iron golem, wolf, bee and warden | — | CMB-26, CMB-05, CMB-edge_effects-01, CMB-edge_mobcfg-04 | Ready |
+| P6 | **Mobs, effects and game modes:** spectator mode landed in `08f2e8f`; still missing are effects such as haste, mining fatigue, slow falling, levitation, darkness, health boost, oozing, wind charged and weaving; mobs such as husk, wither skeleton, guardians, iron golem, wolf, bee and warden | — | CMB-26, CMB-05, CMB-edge_effects-01, CMB-edge_mobcfg-04 | Ready |
+| P8 | **`server.properties` keys not honoured yet.** `4439b60` honours 15 keys ([SERVER_PROPERTIES.md](docs/SERVER_PROPERTIES.md)). Missing: `view-distance`/`simulation-distance` (the view radius is fixed at 2), `hardcore`, `force-gamemode`, `function-permission-level`, `entity-broadcast-range-percentage`, `allow-flight`, `accepts-transfers`, resource packs, RCON/query/management. `whitelist.json` (and the banned lists) are not persisted, which is why `white-list` defaults to `false` | — | Each key's row in the doc | Open |
+| P9 | **Login refusals after Login Finished.** Bans, the whitelist and `server_full` are checked after the Login Finished acknowledgement, and the refusal uses the login-state disconnect packet. Vanilla `canPlayerLogin` runs before Login Finished | — | `Service::handle` | Ready |
+| P10 | **Time and weather gaps after the env merge:** `/time rate`, an independent End clock, the `advance_time` full sync (`edge_env_time`), `edge_social_tablist::rejoin_login_keeps_game_mode_and_previous`. The three 180,000-tick weather tests exceed the 600 s watchdog and are skipped in shard and full runs | — | SESSION_STATE Numbers log | Open |
 | P7 | **Protocol join and respawn sequence:** dimension key `smolmc:bootstrap`; SetHeldSlot, ServerData and other join packets; respawn packet order and the last death location | 75 red in Protocol | JOIN-01–05, CMB-11, CMB-edge_death-07/09 | Ready |
 
 ## 3. Combat behaviour discrepancies (already reachable)

@@ -2,6 +2,47 @@
 
 Last updated 2026-12-08.
 
+## Production command families and server.properties, 2026-12-08
+
+- Five production command families were built in isolated copies and
+  merged one at a time: scoreboard, teams, tags and trigger (`790fc34`);
+  setblock, fill, clone, execute, data, function and datapack (`d557265`);
+  chat, messaging and admin (`e47a87e`); experience, game modes including
+  spectator, spawn points and kill (`08f2e8f`); weather, world border, tick,
+  seed and forceload (`e862496`). Merge notes are in
+  [SESSION_STATE.md](../SESSION_STATE.md).
+- `a69b0f4` leaves one periodic time packet: vanilla's empty-clock-map
+  `SetTime` every 20 ticks (`MinecraftServer.forceGameTimeSynchronization`).
+  The env merge had added it on top of an existing every-20-ticks clock
+  broadcast, so each world sent two per second.
+- `4439b60` reads and writes a vanilla `server.properties` and sets the
+  default `max-players` to 20. The value appears in Login, the status ping
+  and `/list`. A full server refuses logins with `server_full` unless the
+  op entry has `bypassesPlayerLimit`. It also adds spawn protection, the
+  whitelist keys, the idle timeout, the compression threshold, `motd`,
+  `enable-status`, `max-world-size`, and difficulty and game mode at
+  start. [SERVER_PROPERTIES.md](../SERVER_PROPERTIES.md) lists every key
+  and says which ones SmolMC honours. The harness Login uses the same
+  `max-players`.
+
+The [full snapshot](test-status/README.md) (`production-families`, revision
+`4439b60`) took 899.31 s with `--test-threads=8`. It passed 4,786 of 12,325
+executed tests (38.8%), with 7,539 failures and 1,688 ignored. Three
+180,000-tick weather tests were skipped (`--skip natural_rain_starts_by_game_time_180000
+--skip natural_rain_lasts_12001_to_24001_ticks --skip
+edge_waudit_env_weather_clear_default_duration`) because they exceed the
+600 s watchdog. Their stock witnesses also drop out of the registration
+list, which leaves 14,013 registrations.
+
+Compared with `game-rules-mining`, 268 tests became passing, and the
+test-by-test check found no test that passed before and fails now. By
+category, World went from 346 to 589, Combat from 865 to 885, Protocol
+from 22 to 26 and Survival from 104 to 105. Blocks, Crafting, Entities and
+Items did not change. The World shard went 411 → 589 across the merges and
+the Combat shard 646 → 885. The run log, registration list, failure index
+and pass lists are under `target/vl-status/production-families/`. The run
+reused the `target/vl-check` build.
+
 ## Game rules and mining timing, 2026-12-08
 
 - `d99f024` adds a per-world catalog of 58 game rules, the
