@@ -1250,6 +1250,15 @@ impl InstanceDir {
     }
 
     fn sim_find_arrow_target(&self, shooter: i32, probe: [f64; 3]) -> Option<i32> {
+        let team = |game: &gameplay::Shared| {
+            game.lock()
+                .unwrap()
+                .team_cell
+                .as_ref()
+                .map(|c| c.team.load(Relaxed))
+        };
+        // Read lazily: only a geometric hit needs the owner's team.
+        let mut owner: Option<Option<u64>> = None;
         for (&pid, member) in &self.members {
             if pid == shooter {
                 continue;
@@ -1271,6 +1280,19 @@ impl InstanceDir {
                 && probe[1] >= p[1]
                 && probe[1] <= p[1] + h
             {
+                // `AbstractArrow.canHitEntity`: a player the owner cannot
+                // harm (same team, no friendly fire) is not hit at all.
+                let owner = *owner.get_or_insert_with(|| {
+                    self.members
+                        .get(&shooter)
+                        .and_then(|m| m.game.as_ref())
+                        .and_then(team)
+                });
+                if let Some(owner) = owner
+                    && !crate::commands::scoreboard::word::can_harm(owner, team(game).unwrap_or(0))
+                {
+                    continue;
+                }
                 return Some(pid);
             }
         }

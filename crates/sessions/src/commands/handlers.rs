@@ -1,7 +1,7 @@
 //! Command implementations. Each handler mirrors the vanilla command class
 //! named in its doc comment (`unz/net/minecraft/server/commands/`), using
 //! SmolMC's world/player control paths for the effect.
-use super::args::{ScoreHolder, Value};
+use super::args::Value;
 use super::ops::Target;
 use super::selector::{Filter, Order, Selector};
 use super::tree::{Kind, ROOT, graph};
@@ -104,10 +104,28 @@ pub fn select(ctx: &Ctx<'_>, sel: &Selector) -> Vec<Target> {
         sel.filters.iter().all(|f| match f {
             Filter::Name(n, inv) => (*t.name == **n) != *inv,
             Filter::GameMode(m, inv) => (t.cell.mode.load(Relaxed) == *m) != *inv,
-            Filter::Team(n, inv) => n.is_empty() != *inv,
+            // `EntitySelectorOptions` `team`: the team name, "" for none.
+            Filter::Team(n, inv) => {
+                let team = ctx.svc.commands.scores.team_name(&t.name);
+                (team.as_deref().unwrap_or("") == &**n) != *inv
+            }
             Filter::Type(ty, inv) => (ty == "player") != *inv,
             Filter::TypeTag(_, inv) | Filter::Unmodelled(inv) => *inv,
-            Filter::Tag(tag, inv) => tag.is_empty() != *inv,
+            // `EntitySelectorOptions` `tag`: "" matches an entity without tags.
+            Filter::Tag(tag, inv) => {
+                let has = ctx.svc.commands.scores.has_tag(t.uuid, tag);
+                (if tag.is_empty() { !has } else { has }) != *inv
+            }
+            Filter::Scores(expected) => ctx.svc.commands.scores.read(|st| {
+                expected.iter().all(|(objective, min, max)| {
+                    st.objective_id(objective)
+                        .and_then(|o| st.score(&t.name, o))
+                        .is_some_and(|(v, _)| {
+                            let v = i64::from(v);
+                            min.is_none_or(|m| v >= m) && max.is_none_or(|m| v <= m)
+                        })
+                })
+            }),
             Filter::Level(min, max) => min.is_none_or(|m| m <= 0) && max.is_none_or(|m| m >= 0),
             Filter::XRot(min, max) | Filter::YRot(min, max) => {
                 let r = t.cell.rot();
@@ -1534,311 +1552,6 @@ pub fn bossbar(ctx: &mut Ctx<'_>) -> R {
     let (msg, r) = result;
     ctx.success(msg, true);
     Ok(r)
-}
-
-// ---------------------------------------------------------------------------
-// ScoreboardCommand (dummy objectives, sidebar display, player scores).
-// ---------------------------------------------------------------------------
-
-#[derive(Clone, Debug)]
-struct Objective {
-    display: String,
-    scores: BTreeMap<String, i32>,
-}
-
-#[derive(Default)]
-pub struct Scoreboard {
-    state: Mutex<(BTreeMap<String, Objective>, Option<String>)>,
-}
-
-impl Scoreboard {
-    fn sidebar(&self) -> Option<(String, Vec<(String, i32)>)> {
-        let s = self.state.lock().unwrap();
-        let name = s.1.as_ref()?;
-        let o = s.0.get(name)?;
-        let mut lines: Vec<(String, i32)> = o.scores.iter().map(|(k, v)| (k.clone(), *v)).collect();
-        lines.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-        lines.truncate(15);
-        Some((o.display.clone(), lines))
-    }
-}
-
-fn holders(ctx: &Ctx<'_>, name: &str) -> Result<Vec<String>, CommandError> {
-    match ctx.arg(name) {
-        Some(Value::ScoreHolder(ScoreHolder::Name(n))) => Ok(vec![n.clone()]),
-        Some(Value::ScoreHolder(ScoreHolder::Selector(sel))) => {
-            let found = select(ctx, sel);
-            if found.is_empty() {
-                return Err(CommandError::new("argument.entity.notfound.entity"));
-            }
-            Ok(found.into_iter().map(|t| t.name.to_string()).collect())
-        }
-        Some(Value::ScoreHolder(ScoreHolder::Star)) => {
-            let s = ctx.svc.commands.scoreboard.state.lock().unwrap();
-            let mut all: Vec<String> =
-                s.0.values()
-                    .flat_map(|o| o.scores.keys().cloned())
-                    .collect();
-            all.sort();
-            all.dedup();
-            if all.is_empty() {
-                return Err(CommandError::new("argument.scoreHolder.empty"));
-            }
-            Ok(all)
-        }
-        _ => Err(CommandError::new("argument.scoreHolder.empty")),
-    }
-}
-
-fn push_sidebar(ctx: &Ctx<'_>) {
-    let (title, lines) = ctx.svc.commands.scoreboard.sidebar().unwrap_or_default();
-    let _ = world_op(ctx, WorldOp::SetScoreboard { title, lines });
-}
-
-pub fn scoreboard(ctx: &mut Ctx<'_>) -> R {
-    let obj = ctx.str("objective").map(str::to_owned);
-    let sb = &ctx.svc.commands.scoreboard;
-    if ctx.literal("objectives") {
-        if ctx.literal("add") {
-            let name = obj.unwrap_or_default();
-            let criteria = ctx.str("criteria").unwrap_or("dummy");
-            if criteria != "dummy" {
-                return unsupported(ctx);
-            }
-            let display = match ctx.arg("displayName") {
-                Some(Value::Component(_)) => ctx
-                    .raw("displayName")
-                    .unwrap_or(&name)
-                    .trim_matches('"')
-                    .to_owned(),
-                _ => name.clone(),
-            };
-            let mut s = sb.state.lock().unwrap();
-            if s.0.contains_key(&name) {
-                return Err(CommandError::new(
-                    "commands.scoreboard.objectives.add.duplicate",
-                ));
-            }
-            s.0.insert(
-                name.clone(),
-                Objective {
-                    display,
-                    scores: BTreeMap::new(),
-                },
-            );
-            let n = s.0.len() as i32;
-            drop(s);
-            let shown = tr("chat.square_brackets", vec![Arg::Str(name.into())]);
-            ctx.success(
-                tr(
-                    "commands.scoreboard.objectives.add.success",
-                    vec![shown.into()],
-                ),
-                true,
-            );
-            return Ok(n);
-        }
-        if ctx.literal("remove") {
-            let name = obj.unwrap_or_default();
-            let mut s = sb.state.lock().unwrap();
-            if s.0.remove(&name).is_none() {
-                return Err(CommandError::with_args(
-                    "arguments.objective.notFound",
-                    vec![name.into()],
-                ));
-            }
-            let was_shown = s.1.as_deref() == Some(&name);
-            if was_shown {
-                s.1 = None;
-            }
-            let n = s.0.len() as i32;
-            drop(s);
-            if was_shown {
-                push_sidebar(ctx);
-            }
-            let shown = tr("chat.square_brackets", vec![Arg::Str(name.into())]);
-            ctx.success(
-                tr(
-                    "commands.scoreboard.objectives.remove.success",
-                    vec![shown.into()],
-                ),
-                true,
-            );
-            return Ok(n);
-        }
-        if ctx.literal("setdisplay") {
-            let slot = ctx.str("slot").unwrap_or("");
-            if slot != "sidebar" {
-                return unsupported(ctx);
-            }
-            let mut s = sb.state.lock().unwrap();
-            match obj {
-                None => {
-                    if s.1.is_none() {
-                        return Err(CommandError::new(
-                            "commands.scoreboard.objectives.display.alreadyEmpty",
-                        ));
-                    }
-                    s.1 = None;
-                    drop(s);
-                    push_sidebar(ctx);
-                    ctx.success(
-                        tr(
-                            "commands.scoreboard.objectives.display.cleared",
-                            vec!["sidebar".into()],
-                        ),
-                        true,
-                    );
-                }
-                Some(name) => {
-                    if !s.0.contains_key(&name) {
-                        return Err(CommandError::with_args(
-                            "arguments.objective.notFound",
-                            vec![name.into()],
-                        ));
-                    }
-                    if s.1.as_deref() == Some(&name) {
-                        return Err(CommandError::new(
-                            "commands.scoreboard.objectives.display.alreadySet",
-                        ));
-                    }
-                    s.1 = Some(name.clone());
-                    drop(s);
-                    push_sidebar(ctx);
-                    let shown = tr("chat.square_brackets", vec![Arg::Str(name.into())]);
-                    ctx.success(
-                        tr(
-                            "commands.scoreboard.objectives.display.set",
-                            vec!["sidebar".into(), shown.into()],
-                        ),
-                        true,
-                    );
-                }
-            }
-            return Ok(0);
-        }
-        return unsupported(ctx);
-    }
-    if !ctx.literal("players") {
-        return unsupported(ctx);
-    }
-    let name = obj.unwrap_or_default();
-    let op = if ctx.literal("set") {
-        1
-    } else if ctx.literal("add") {
-        2
-    } else if ctx.literal("remove") {
-        3
-    } else if ctx.literal("get") {
-        4
-    } else if ctx.literal("reset") {
-        5
-    } else {
-        return unsupported(ctx);
-    };
-    let targets = holders(ctx, "targets").or_else(|_| holders(ctx, "target"))?;
-    let score = ctx.int("score").unwrap_or(0);
-    let mut s = sb.state.lock().unwrap();
-    if op == 5 && ctx.arg("objective").is_none() {
-        for o in s.0.values_mut() {
-            for t in &targets {
-                o.scores.remove(t);
-            }
-        }
-        drop(s);
-        push_sidebar(ctx);
-        let msg = if targets.len() == 1 {
-            tr(
-                "commands.scoreboard.players.reset.all.single",
-                vec![targets[0].clone().into()],
-            )
-        } else {
-            tr(
-                "commands.scoreboard.players.reset.all.multiple",
-                vec![(targets.len() as i32).into()],
-            )
-        };
-        ctx.success(msg, true);
-        return Ok(targets.len() as i32);
-    }
-    let Some(o) = s.0.get_mut(&name) else {
-        return Err(CommandError::with_args(
-            "arguments.objective.notFound",
-            vec![name.into()],
-        ));
-    };
-    let shown = || tr("chat.square_brackets", vec![Arg::Str(name.clone().into())]);
-    if op == 4 {
-        let t = &targets[0];
-        let Some(v) = o.scores.get(t).copied() else {
-            return Err(CommandError::with_args(
-                "commands.scoreboard.players.get.null",
-                vec![name.clone().into(), t.clone().into()],
-            ));
-        };
-        drop(s);
-        ctx.success(
-            tr(
-                "commands.scoreboard.players.get.success",
-                vec![t.clone().into(), v.into(), shown().into()],
-            ),
-            false,
-        );
-        return Ok(v);
-    }
-    let mut total = 0;
-    for t in &targets {
-        match op {
-            1 => {
-                o.scores.insert(t.clone(), score);
-                total += score;
-            }
-            2 | 3 => {
-                let delta = if op == 2 { score } else { -score };
-                let v = o.scores.entry(t.clone()).or_insert(0);
-                *v = v.wrapping_add(delta);
-                total += *v;
-            }
-            _ => {
-                o.scores.remove(t);
-            }
-        }
-    }
-    drop(s);
-    push_sidebar(ctx);
-    let n = targets.len();
-    let (single, multiple) = match op {
-        1 => (
-            "commands.scoreboard.players.set.success.single",
-            "commands.scoreboard.players.set.success.multiple",
-        ),
-        2 => (
-            "commands.scoreboard.players.add.success.single",
-            "commands.scoreboard.players.add.success.multiple",
-        ),
-        3 => (
-            "commands.scoreboard.players.remove.success.single",
-            "commands.scoreboard.players.remove.success.multiple",
-        ),
-        _ => (
-            "commands.scoreboard.players.reset.specific.single",
-            "commands.scoreboard.players.reset.specific.multiple",
-        ),
-    };
-    let msg = match (op, n) {
-        (5, 1) => tr(single, vec![shown().into(), targets[0].clone().into()]),
-        (5, _) => tr(multiple, vec![shown().into(), (n as i32).into()]),
-        (_, 1) => tr(
-            single,
-            vec![shown().into(), targets[0].clone().into(), total.into()],
-        ),
-        _ => tr(
-            multiple,
-            vec![shown().into(), (n as i32).into(), score.into()],
-        ),
-    };
-    ctx.success(msg, true);
-    Ok(total)
 }
 
 // ---------------------------------------------------------------------------

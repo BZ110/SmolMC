@@ -696,7 +696,28 @@ pub fn parse(p: &Parser, r: &mut Reader<'_>, selectors: bool, path_hint: &str) -
             &["none", "clockwise_90", "180", "counterclockwise_90"],
         )?),
         Parser::SwingAnimation => Value::Str(enum_arg(r, &["mainhand", "offhand"])?),
-        Parser::ScoreboardSlot => Value::Str(r.read_unquoted().to_owned()),
+        Parser::ScoreboardSlot => {
+            // `ScoreboardSlotArgument.parse`: `DisplaySlot.CODEC.byName`.
+            let name = r.read_unquoted();
+            if !super::scoreboard::SLOTS.contains(&name) {
+                return Err(err_str("argument.scoreboardDisplaySlot.invalid", name).at(r.cursor));
+            }
+            Value::Str(name.to_owned())
+        }
+        Parser::ObjectiveCriteria => {
+            // `ObjectiveCriteriaArgument.parse`: up to the next space, then
+            // `ObjectiveCriteria.byName`.
+            let start = r.cursor;
+            while r.can_read() && r.peek() != b' ' {
+                r.skip();
+            }
+            let id = &r.input[start..r.cursor];
+            if super::scoreboard::Criteria::parse(id).is_none() {
+                r.cursor = start;
+                return Err(err_str("argument.criteria.invalid", id).at(start));
+            }
+            Value::Str(id.to_owned())
+        }
         Parser::Operation => {
             let start = r.cursor;
             while r.can_read() && r.peek() != b' ' {
@@ -768,9 +789,7 @@ pub fn parse(p: &Parser, r: &mut Reader<'_>, selectors: bool, path_hint: &str) -
         | Parser::ContextIntProvider
         | Parser::Dialog
         | Parser::Feature => resource_or_inline(r)?,
-        Parser::NbtPath | Parser::ObjectiveCriteria | Parser::SlotSource => {
-            Value::Raw(skip_structured(r)?)
-        }
+        Parser::NbtPath | Parser::SlotSource => Value::Raw(skip_structured(r)?),
     })
 }
 

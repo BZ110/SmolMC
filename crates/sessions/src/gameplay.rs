@@ -175,6 +175,11 @@ pub struct State {
     pub(crate) mode: i32,
     pub terrain: Option<smolmc_world::collision::TerrainSnapshot>,
     pub(crate) notices: Option<Notices>,
+    /// The player's scoreboard team word (`commands::scoreboard::word`)
+    /// and the server scoreboard, for the PvP team gate and criteria.
+    pub(crate) team_cell: Option<Arc<crate::commands::ops::PlayerCell>>,
+    pub(crate) scores: Option<Arc<crate::commands::scoreboard::Board>>,
+    pub(crate) vitals: crate::commands::scoreboard::VitalRecord,
     pub(crate) trace: bool,
     pub inventory: Inventory,
     pub health: f32,
@@ -305,6 +310,9 @@ impl State {
             mode: 2,
             terrain: None,
             notices: None,
+            team_cell: None,
+            scores: None,
+            vitals: Default::default(),
             trace: false,
             inventory: Inventory::default(),
             health: 20.,

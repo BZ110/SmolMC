@@ -115,10 +115,20 @@ Handlers are synchronous. They act through the existing control paths:
 
 - `player_op(ctx, &target, PlayerOp::...)` covers game mode, items, effects,
   teleports, kill and clear.
-- `world_op(ctx, WorldOp::...)` covers time, mobs, scoreboard sidebar and
+- `world_op(ctx, WorldOp::...)` covers time, mobs, the bridge sidebar and
   boss bars. It goes to the source's world task.
 - `ctx.svc.worlds` and `ctx.svc.commands` give the world catalog, operators,
-  boss bars and scoreboard.
+  boss bars and the server scoreboard.
+- `ctx.svc.commands.scores` is the server-wide vanilla scoreboard
+  (`commands/scoreboard.rs`): objectives, scores, display slots, teams and
+  entity tags. `Board::edit` runs a closure under its lock and broadcasts
+  the packets it queued before releasing it: the source's go into its own
+  reply ahead of the feedback, every other player's into its notice queue.
+  `Board::read` is the read-only form. Use `State::access` and
+  `State::set` to change a score the way `ScoreAccess` does, so vanilla's
+  sync rules hold. Never call `select` or other selector code inside the
+  closure, because selectors read the scoreboard for `team=`, `tag=` and
+  `scores=`.
 
 A handler that needs state owned by a world task pushes a `Deferred` with a
 `oneshot` receiver and returns. `/time` uses `WorldOp::QueryClock` this way.

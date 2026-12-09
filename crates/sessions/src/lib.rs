@@ -1606,7 +1606,18 @@ impl Service {
         // then the level's vanilla Commands tree (pre-encoded; bridge
         // commands are spliced in only when registered).
         let source_name: Arc<str> = Arc::from(profile.name.as_str());
-        let mut op_session = self.commands.ops.join(profile.uuid, &profile.name, entity);
+        // `PlayerList.updateEntireScoreboard` runs right after the
+        // permission level and command tree; the scoreboard registers the
+        // player and snapshots under one lock.
+        let (mut op_session, scoreboard_sync) =
+            self.commands
+                .scores
+                .join(profile.uuid, &profile.name, entity);
+        if let Some(game) = &game {
+            let mut g = game.lock().unwrap();
+            g.team_cell = Some(Arc::clone(&op_session.cell));
+            g.scores = Some(Arc::clone(&self.commands.scores));
+        }
         let mut permission = *op_session.level.borrow_and_update();
         let (mut level_open, mut notices_open) = (true, true);
         op_session.cell.world.store(membership.handle.id.0, Relaxed);
@@ -1637,6 +1648,9 @@ impl Service {
             connection.outbound.send(&tree).await
         })
         .await?;
+        if !scoreboard_sync.is_empty() {
+            deadline(5, send_packets(&mut connection.outbound, &scoreboard_sync)).await?;
+        }
         for packet in self.commands.bossbars.on_join(profile.uuid) {
             deadline(5, connection.outbound.send(&packet)).await?;
         }

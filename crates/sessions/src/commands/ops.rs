@@ -26,6 +26,9 @@ pub struct PlayerCell {
     rot: [AtomicU32; 2],
     pub world: AtomicU64,
     pub mode: AtomicU8,
+    /// The player's team as published by the scoreboard
+    /// (`scoreboard::word`): uid, options and rules; 0 without a team.
+    pub team: AtomicU64,
 }
 
 impl PlayerCell {
@@ -252,7 +255,9 @@ impl Operators {
         let mut s = self.state.lock().unwrap();
         let level = s.ops.get(&uuid).map_or(0, |e| e.level);
         let (level_tx, level_rx) = watch::channel(level);
-        let (chat_tx, chat_rx) = mpsc::channel(32);
+        // Scoreboard start-tracking bursts (one packet per score) share
+        // this queue; tokio allocates its blocks lazily, 32 slots at a time.
+        let (chat_tx, chat_rx) = mpsc::channel(256);
         let cell = Arc::new(PlayerCell::default());
         s.online.insert(
             uuid,
@@ -364,6 +369,28 @@ impl Operators {
                 let _ = o.chat.try_send(Arc::clone(packet));
             }
         }
+    }
+
+    /// Queues `packets` for every online player except `except`, in order,
+    /// taking the directory lock once (`PlayerList.broadcastAll`).
+    pub fn send_batch(&self, except: Option<[u8; 16]>, packets: &[Arc<[u8]>]) {
+        let s = self.state.lock().unwrap();
+        for (uuid, o) in &s.online {
+            if Some(*uuid) != except {
+                for p in packets {
+                    let _ = o.chat.try_send(Arc::clone(p));
+                }
+            }
+        }
+    }
+
+    /// The live cell of the online player whose name is exactly `name`.
+    pub fn cell_by_name(&self, name: &str) -> Option<Arc<PlayerCell>> {
+        let s = self.state.lock().unwrap();
+        s.online
+            .values()
+            .find(|o| &*o.name == name)
+            .map(|o| Arc::clone(&o.cell))
     }
 
     /// Queues `packet` for every online player.

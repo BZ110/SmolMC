@@ -30,6 +30,9 @@ pub enum Filter {
     /// Data SmolMC does not model: matches nothing (or everything when
     /// inverted).
     Unmodelled(bool),
+    /// `scores={objective=range,...}`: every objective must exist and the
+    /// entity's score in it must lie in the range.
+    Scores(Vec<(String, Option<i64>, Option<i64>)>),
     Level(Option<i64>, Option<i64>),
     XRot(Option<f64>, Option<f64>),
     YRot(Option<f64>, Option<f64>),
@@ -513,23 +516,25 @@ impl Parser<'_, '_> {
             "scores" => {
                 self.r.expect(b'{')?;
                 self.r.skip_whitespace();
-                let mut any = false;
+                let mut expected: Vec<(String, Option<i64>, Option<i64>)> = Vec::new();
                 while self.r.can_read() && self.r.peek() != b'}' {
                     self.r.skip_whitespace();
-                    self.r.read_unquoted();
+                    let name = self.r.read_unquoted().to_owned();
                     self.r.skip_whitespace();
                     self.r.expect(b'=')?;
                     self.r.skip_whitespace();
-                    range_i64(self.r)?;
-                    any = true;
+                    let (min, max) = range_i64(self.r)?;
+                    // `HashMap.put`: a repeated objective keeps the last range.
+                    expected.retain(|(n, _, _)| *n != name);
+                    expected.push((name, min, max));
                     self.r.skip_whitespace();
                     if self.r.can_read() && self.r.peek() == b',' {
                         self.r.skip();
                     }
                 }
                 self.r.expect(b'}')?;
-                if any {
-                    self.sel.filters.push(Filter::Unmodelled(false));
+                if !expected.is_empty() {
+                    self.sel.filters.push(Filter::Scores(expected));
                 }
                 self.scores = true;
             }

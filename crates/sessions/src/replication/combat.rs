@@ -235,7 +235,7 @@ impl InstanceDir {
 
     fn finish_direct_damage(&mut self, shared: gameplay::Shared, info: DirectDamage) {
         let target = info.target;
-        let (health, dead, health_pkt, inv_update, abs_pkt, cleared) = {
+        let (health, dead, health_pkt, inv_update, abs_pkt, cleared, scores) = {
             let mut game = shared.lock().unwrap();
             let closed_menu = if game.dead { game.close_menu() } else { None };
             let inv_changed = info.old_inv != game.inventory.revision || closed_menu.is_some();
@@ -268,6 +268,7 @@ impl InstanceDir {
                 inv_update,
                 abs_pkt,
                 cleared,
+                game.scores.clone().filter(|_| game.dead),
             )
         };
         let mut packets = vec![pvp::metadata(target, health)];
@@ -313,8 +314,27 @@ impl InstanceDir {
                 gameplay::Delivery::packets(None, vec![self.killed_packet(target)]),
             );
             self.critical(target, gameplay::Delivery::Died);
+            self.score_death(target, Some(info.source), scores);
         }
         self.sync_block_deadline(target);
+    }
+
+    /// `ServerPlayer.die` scoreboard criteria: the victim's death count
+    /// and, for a player killer, its kill and team-kill criteria.
+    fn score_death(
+        &self,
+        target: i32,
+        source: Option<i32>,
+        scores: Option<Arc<crate::commands::scoreboard::Board>>,
+    ) {
+        let (Some(board), Some(victim)) = (scores, self.members.get(&target)) else {
+            return;
+        };
+        let killer = source
+            .filter(|s| *s != target)
+            .and_then(|s| self.members.get(&s))
+            .map(|m| (m.profile.name.as_str(), m.profile.uuid));
+        board.player_died((victim.profile.name.as_str(), victim.profile.uuid), killer);
     }
 
     pub(super) fn apply_survival_damage(
@@ -657,6 +677,7 @@ impl InstanceDir {
             let mut own_pkts: Vec<Vec<u8>> = Vec::new();
             let mut bcast_pkts: Vec<Vec<u8>> = Vec::new();
             let mut damages: Vec<(f32, i32, bool, Option<&'static str>)> = Vec::new();
+            let mut vitals = None;
 
             {
                 let mut game = shared.lock().unwrap();
@@ -713,6 +734,25 @@ impl InstanceDir {
                 if burning != game.on_fire_flag {
                     game.on_fire_flag = burning;
                     bcast_pkts.push(pvp::entity_shared_flags(id, game.shared_flags()));
+                }
+
+                // `ServerPlayer.doTick` criteria: compare every tick, reach
+                // the scoreboard only for a change it has objectives for.
+                let mask = game.scores.as_ref().map_or(0, |b| b.vitals_mask());
+                let health = game.health + game.effects.absorption;
+                let (food, air) = (game.food, game.air_supply);
+                let armor = game.inventory.armor().0.floor() as i32;
+                let (changes, n) = game.vitals.record(health, food, air, armor, mask);
+                if n > 0
+                    && let Some(board) = game.scores.clone()
+                {
+                    vitals = Some((board, changes, n));
+                }
+            }
+            if let Some((board, changes, n)) = vitals.take() {
+                let profile = &self.members[&id].profile;
+                for &(criteria, value) in &changes[..n] {
+                    board.update_vital(&profile.name, profile.uuid, criteria, value);
                 }
             }
 
@@ -912,11 +952,17 @@ impl InstanceDir {
         if !self.rules.bool(crate::gamerules::Rule::Pvp) && self.members.contains_key(&source) {
             return false;
         }
-        let attacker_is_axe = self
+        let (attacker_is_axe, attacker_team) = self
             .members
             .get(&source)
             .and_then(|m| m.game.as_ref())
-            .is_some_and(|g| g.lock().unwrap().inventory.main().is_axe());
+            .map_or((false, None), |g| {
+                let g = g.lock().unwrap();
+                (
+                    g.inventory.main().is_axe(),
+                    g.team_cell.as_ref().map(|c| c.team.load(Relaxed)),
+                )
+            });
         let Some(shared) = self.members.get(&target).and_then(|m| m.game.clone()) else {
             return false;
         };
@@ -924,6 +970,17 @@ impl InstanceDir {
         game.refresh_terrain();
         game.advance_motion(now);
         if !game.item_active {
+            return false;
+        }
+        // `ServerPlayer.hurtServer`: `canHarmPlayer` (same team without
+        // friendly fire) rejects the hit before shields or armor.
+        if let Some(attacker) = attacker_team
+            && source != target
+            && !crate::commands::scoreboard::word::can_harm(
+                attacker,
+                game.team_cell.as_ref().map_or(0, |c| c.team.load(Relaxed)),
+            )
+        {
             return false;
         }
         if !context.secondary
@@ -958,6 +1015,7 @@ impl InstanceDir {
         let inventory_changed = old_inventory != game.inventory.revision || closed_menu.is_some();
         let health = game.health;
         let dead = game.dead;
+        let death_scores = game.scores.clone().filter(|_| dead);
         let actual = old_health - health;
         self.metrics.combat_hits.fetch_add(1, Relaxed);
         if dead {
@@ -1085,6 +1143,7 @@ impl InstanceDir {
                 gameplay::Delivery::packets(None, vec![self.killed_packet(target)]),
             );
             self.critical(target, gameplay::Delivery::Died);
+            self.score_death(target, Some(source), death_scores);
         }
         if actual > 2. {
             let mut pos = context.target.position;
@@ -1119,6 +1178,7 @@ impl InstanceDir {
         let x1 = ((target.position[0] + 1.6) / 16.).floor() as i32 + 2;
         let z0 = ((target.position[2] - 1.6) / 16.).floor() as i32 - 2;
         let z1 = ((target.position[2] + 1.6) / 16.).floor() as i32 + 2;
+        let attacker_team = self.team_word(id);
         let mut candidates = HashSet::new();
         for x in x0..=x1 {
             for z in z0..=z1 {
@@ -1136,6 +1196,15 @@ impl InstanceDir {
             }
             let other = self.members[&candidate].pending.lock().unwrap().latest;
             if !other.ready || !gameplay::in_sweep(source, target, other.state) {
+                continue;
+            }
+            // `Player.doSweepAttack` skips `isAlliedTo` entities.
+            if attacker_team != 0
+                && crate::commands::scoreboard::word::allied(
+                    attacker_team,
+                    self.team_word(candidate),
+                )
+            {
                 continue;
             }
             // No enchantments/armor/teams exist in this arena profile: vanilla's
@@ -1173,6 +1242,21 @@ impl InstanceDir {
             )],
         );
     }
+    /// A member's scoreboard team word (0 without a team).
+    fn team_word(&self, id: i32) -> u64 {
+        self.members
+            .get(&id)
+            .and_then(|m| m.game.as_ref())
+            .and_then(|g| {
+                g.lock()
+                    .unwrap()
+                    .team_cell
+                    .as_ref()
+                    .map(|c| c.team.load(Relaxed))
+            })
+            .unwrap_or(0)
+    }
+
     fn block_occupied(&self, pos: [i32; 3]) -> bool {
         self.block_occupied_boxes(pos, &[[0., 0., 0., 1., 1., 1.]])
     }

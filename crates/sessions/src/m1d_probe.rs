@@ -226,6 +226,10 @@ struct Observation {
     subtitles: Vec<String>,
     actionbars: Vec<String>,
     scoreboard_title: Option<String>,
+    /// Objectives the client holds: vanilla `/scoreboard` objectives and
+    /// the bridge sidebar coexist, each with its own add/change/remove
+    /// lifecycle.
+    scoreboard_objectives: std::collections::HashSet<String>,
     scoreboard_scores: Vec<(String, i32)>,
     bossbars: Vec<([u8; 16], i32)>,
     gamemode: Option<u8>,
@@ -1318,15 +1322,16 @@ async fn pump(
                 }
             }
             0x6c => {
-                let _name = r.string(64).unwrap();
+                let name = r.string(64).unwrap().to_owned();
                 let method = r.byte().unwrap();
                 let mut o = observation.lock().unwrap();
                 if method == 0 || method == 2 {
                     assert_eq!(
-                        o.scoreboard_title.is_some(),
+                        o.scoreboard_objectives.contains(&name),
                         method == 2,
                         "objective lifecycle"
                     );
+                    o.scoreboard_objectives.insert(name);
                     assert_eq!(r.byte().unwrap(), 8);
                     let len = u16::from_be_bytes(r.take(2).unwrap().try_into().unwrap());
                     let title = String::from_utf8(r.take(len as usize).unwrap().to_vec()).unwrap();
@@ -1334,6 +1339,7 @@ async fn pump(
                     let _has_num_fmt = r.boolean().unwrap();
                     o.scoreboard_title = Some(title);
                 } else {
+                    o.scoreboard_objectives.remove(&name);
                     o.scoreboard_title = None;
                     o.scoreboard_scores.clear();
                 }

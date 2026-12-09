@@ -19,6 +19,8 @@ mod handlers;
 pub mod ops;
 pub mod reader;
 pub mod registries;
+mod score_cmds;
+pub mod scoreboard;
 pub mod selector;
 pub mod snbt;
 pub mod source;
@@ -35,12 +37,24 @@ use std::sync::Arc;
 use tree::{Kind, ROOT, graph};
 
 /// Command-core state owned by the `Service`.
-#[derive(Default)]
 pub struct Core {
     pub ops: Arc<Operators>,
     pub rules: FeedbackRules,
     pub bossbars: handlers::BossBars,
-    pub scoreboard: handlers::Scoreboard,
+    /// The server scoreboard: objectives, scores, teams and tags.
+    pub scores: Arc<scoreboard::Board>,
+}
+
+impl Default for Core {
+    fn default() -> Self {
+        let ops = Arc::new(Operators::default());
+        Self {
+            scores: Arc::new(scoreboard::Board::new(Arc::clone(&ops))),
+            ops,
+            rules: FeedbackRules::default(),
+            bossbars: handlers::BossBars::default(),
+        }
+    }
 }
 
 impl Core {
@@ -300,11 +314,14 @@ static HANDLERS: &[(&str, Handler)] = &[
     ("kill", handlers::kill),
     ("list", handlers::list),
     ("op", handlers::op),
-    ("scoreboard", handlers::scoreboard),
+    ("scoreboard", score_cmds::scoreboard),
     ("summon", handlers::summon),
+    ("tag", score_cmds::tag),
+    ("team", score_cmds::team),
     ("teleport", handlers::teleport),
     ("time", handlers::time),
     ("title", handlers::title),
+    ("trigger", score_cmds::trigger),
 ];
 
 pub fn handler(root: &str) -> Option<Handler> {
