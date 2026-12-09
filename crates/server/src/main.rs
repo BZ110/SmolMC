@@ -88,7 +88,8 @@ fn main() -> io::Result<()> {
         .block_on(run())
 }
 async fn run() -> io::Result<()> {
-    let mut bind: SocketAddr = "127.0.0.1:25565".parse().unwrap();
+    let mut bind: Option<SocketAddr> = None;
+    let mut properties_path = std::path::PathBuf::from("server.properties");
     let mut config = Config {
         max_connections: 512,
         ..Config::default()
@@ -292,16 +293,22 @@ async fn run() -> io::Result<()> {
                     }
                 };
             }
+            "--properties" => {
+                properties_path = std::path::PathBuf::from(args.next().ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::InvalidInput, "--properties needs a path")
+                })?);
+            }
             "--bind" => {
-                bind = args
-                    .next()
-                    .ok_or_else(|| {
-                        io::Error::new(io::ErrorKind::InvalidInput, "--bind needs an IP:port")
-                    })?
-                    .parse()
-                    .map_err(|_| {
-                        io::Error::new(io::ErrorKind::InvalidInput, "invalid --bind IP:port")
-                    })?;
+                bind = Some(
+                    args.next()
+                        .ok_or_else(|| {
+                            io::Error::new(io::ErrorKind::InvalidInput, "--bind needs an IP:port")
+                        })?
+                        .parse()
+                        .map_err(|_| {
+                            io::Error::new(io::ErrorKind::InvalidInput, "invalid --bind IP:port")
+                        })?,
+                );
             }
             "--instances" => {
                 instances = args
@@ -380,7 +387,7 @@ async fn run() -> io::Result<()> {
             }
             "--help" | "-h" => {
                 println!(
-                    "smolmc [--inventory-policy arena-kit|items-keep|items-clear] [--max-items-per-world N] [--max-items-shared N] [--pvp on|off] [--arena-spawn X,Y,Z] [--import-world PATH --import-bounds MIN_X,MIN_Y,MIN_Z,MAX_X,MAX_Y,MAX_Z] [--import-remove-unsupported] [--generate flat|void|islands] [--world-save DIRECTORY] [--autosave-secs N] [--storage-chest X,Y,Z] [--furnace X,Y,Z] [--crafting] [--bridge-dir NEW_PATH] [--bridge-access observe|control] [--bind IP:PORT] [--instances N] [--world-profile build|editable|read-only] [--trace-connections] [--max-connections N] [--connection-rate N] [--per-ip-rate N] [--ops-file PATH] [--op-permission-level 1-4] [--console]\nMinecraft 26.3 protocol 777, online login, isolated arenas, optional PvP, bounded imported or generated terrain and build interactions. Optional Java control bridge.\nJoins route round-robin across N isolated arenas (default 1). Imports are strict unless unsupported-state removal is explicitly enabled. Item drops/durability/armor require explicit items-keep or items-clear inventory policy.\n--generate builds a bounded built-in world (flat, void, or islands) without an external world folder. --world-save requires one editable imported or generated instance; restore at startup and send SIGUSR1 or pass --autosave-secs N for checkpoints (SMOLWS01–SMOLWS07). With --storage-chest, --furnace or --crafting + items policy, checkpoints include independent directional chests, furnaces (with burning block light), player inventories, survival health/food/effects/bed respawn and world daylight clock. --crafting enables survival crafting, smelting, farming, fluids, mobs, status effects and slash commands in build-profile worlds.\nVanilla 26.3 commands are permission-gated: --ops-file loads and maintains a vanilla ops.json (otherwise operators live in memory), --op-permission-level sets the level /op grants (default 4), --console runs stdin lines as server-console commands (e.g. `op NAME`).\nDefaults: loopback 127.0.0.1:25565, 512 connections, 256 accepts/s, 32 accepts/IP/s. Ctrl-C or SIGTERM stops all connections."
+                    "smolmc [--inventory-policy arena-kit|items-keep|items-clear] [--max-items-per-world N] [--max-items-shared N] [--pvp on|off] [--arena-spawn X,Y,Z] [--import-world PATH --import-bounds MIN_X,MIN_Y,MIN_Z,MAX_X,MAX_Y,MAX_Z] [--import-remove-unsupported] [--generate flat|void|islands] [--world-save DIRECTORY] [--autosave-secs N] [--storage-chest X,Y,Z] [--furnace X,Y,Z] [--crafting] [--bridge-dir NEW_PATH] [--bridge-access observe|control] [--bind IP:PORT] [--instances N] [--world-profile build|editable|read-only] [--trace-connections] [--max-connections N] [--connection-rate N] [--per-ip-rate N] [--ops-file PATH] [--op-permission-level 1-4] [--console] [--properties PATH]\nMinecraft 26.3 protocol 777, online login, isolated arenas, optional PvP, bounded imported or generated terrain and build interactions. Optional Java control bridge.\nJoins route round-robin across N isolated arenas (default 1). Imports are strict unless unsupported-state removal is explicitly enabled. Item drops/durability/armor require explicit items-keep or items-clear inventory policy.\n--generate builds a bounded built-in world (flat, void, or islands) without an external world folder. --world-save requires one editable imported or generated instance; restore at startup and send SIGUSR1 or pass --autosave-secs N for checkpoints (SMOLWS01–SMOLWS07). With --storage-chest, --furnace or --crafting + items policy, checkpoints include independent directional chests, furnaces (with burning block light), player inventories, survival health/food/effects/bed respawn and world daylight clock. --crafting enables survival crafting, smelting, farming, fluids, mobs, status effects and slash commands in build-profile worlds.\nVanilla 26.3 commands are permission-gated: --ops-file loads and maintains a vanilla ops.json (otherwise operators live in memory), --op-permission-level sets the level /op grants (default 4), --console runs stdin lines as server-console commands (e.g. `op NAME`).\nserver.properties (vanilla format, docs/SERVER_PROPERTIES.md) is read from the working directory or --properties PATH and saved back on start, like vanilla; command-line options override it. An empty server-ip binds loopback.\nDefaults: loopback 127.0.0.1:25565, max-players 20, 512 connections, 256 accepts/s, 32 accepts/IP/s. Ctrl-C or SIGTERM stops all connections."
                 );
                 return Ok(());
             }
@@ -434,7 +441,29 @@ async fn run() -> io::Result<()> {
             "--crafting requires --world-profile build",
         ));
     }
-    let (service, store) = if let Some(path) = import_path {
+    // `Main`: `server.properties` is loaded before the world and saved back
+    // once the service has applied it (`DedicatedServerSettings.forceSave`).
+    let (properties, existed) =
+        smolmc_sessions::properties::ServerProperties::load(&properties_path);
+    let bind = match bind {
+        Some(bind) => bind,
+        None => {
+            let ip = if properties.server_ip.is_empty() {
+                "127.0.0.1"
+            } else {
+                properties.server_ip.as_str()
+            };
+            let port = u16::try_from(properties.server_port).map_err(|_| {
+                io::Error::new(io::ErrorKind::InvalidInput, "server-port must be 0..65535")
+            })?;
+            std::net::ToSocketAddrs::to_socket_addrs(&(ip, port))?
+                .next()
+                .ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::InvalidInput, "server-ip does not resolve")
+                })?
+        }
+    };
+    let (mut service, store) = if let Some(path) = import_path {
         let bounds = import_bounds.ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -506,6 +535,18 @@ async fn run() -> io::Result<()> {
         ));
     }
     service.configure_pvp(pvp)?;
+    let not_honoured = properties.not_honoured().join(",");
+    if !properties.online_mode {
+        eprintln!(
+            "server_properties warning=online-mode=false is not honoured: SmolMC always verifies accounts"
+        );
+    }
+    eprintln!(
+        "server_properties status=loaded path={} existed={existed} max_players={} not_honoured={not_honoured}",
+        properties_path.display(),
+        properties.max_players,
+    );
+    service.configure_properties(properties, Some(properties_path));
     if let Some(level) = op_level {
         service.set_operator_level(level);
     }
@@ -559,8 +600,9 @@ async fn run() -> io::Result<()> {
     };
     let metrics = Arc::new(Metrics::default());
     eprintln!(
-        "ready address={} minecraft=26.3 protocol=777 stage=M4B-Items online=true max_connections={} registry_bytes={} chunk_template_bytes={}",
+        "ready address={} minecraft=26.3 protocol=777 stage=M4B-Items online=true max_players={} max_connections={} registry_bytes={} chunk_template_bytes={}",
         listener.local_addr()?,
+        service.max_players(),
         config.max_connections,
         service.registry_bytes(),
         service.chunk_template_bytes()

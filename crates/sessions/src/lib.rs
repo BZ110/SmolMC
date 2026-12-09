@@ -18,6 +18,7 @@ pub mod effects;
 pub mod env;
 mod furnace;
 pub mod gamerules;
+pub mod properties;
 #[cfg(all(test, unix))]
 extern crate self as smolmc_sessions;
 pub mod gameplay;
@@ -58,7 +59,9 @@ pub use worlds::WorldResources;
 const HANDSHAKE_SECONDS: u64 = 5;
 const LOGIN_SECONDS: u64 = 15;
 const CONFIG_SECONDS: u64 = 20;
-const MAX_PLAYERS: usize = 512;
+/// SmolMC's hard ceiling on authenticated sessions and world members. The
+/// vanilla player cap is `max-players` ([`properties::Settings`]).
+const PLAYER_CAPACITY: usize = 512;
 
 fn malformed(error: wire::ProtocolError) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, error)
@@ -437,6 +440,10 @@ pub struct Service {
     world_clock: SharedWorldClock,
     /// Operators, command feedback rules and command-owned state.
     commands: commands::Core,
+    /// `server.properties` values the session paths read.
+    settings: properties::Settings,
+    /// The loaded `server.properties`, for vanilla's write-backs.
+    properties_file: Option<properties::PropertiesFile>,
 }
 
 impl Service {
@@ -496,7 +503,7 @@ impl Service {
             registries,
             registry: Arc::new(SessionRegistry {
                 ids: Mutex::new(HashSet::new()),
-                capacity: Arc::new(Semaphore::new(MAX_PLAYERS)),
+                capacity: Arc::new(Semaphore::new(PLAYER_CAPACITY)),
                 metrics: Arc::clone(&metrics),
             }),
             metrics,
@@ -520,8 +527,13 @@ impl Service {
             world_clock: Arc::new(Mutex::new((6000, false, false))),
             commands: {
                 commands::Core::warm();
-                commands::Core::default()
+                let core = commands::Core::default();
+                core.protection
+                    .set_spawn(spawn[0].floor() as i32, spawn[2].floor() as i32);
+                core
             },
+            settings: properties::Settings::default(),
+            properties_file: None,
         })
     }
     pub fn biome_names() -> io::Result<std::collections::HashMap<String, i32>> {
@@ -883,6 +895,87 @@ impl Service {
     pub fn load_operators(&self, path: std::path::PathBuf) -> io::Result<()> {
         self.commands.ops.load(path)
     }
+    /// `PlayerList.getMaxPlayers` (`max-players`).
+    pub fn max_players(&self) -> i32 {
+        self.settings.max_players
+    }
+    /// The `server.properties` values in effect.
+    pub fn settings(&self) -> &properties::Settings {
+        &self.settings
+    }
+    /// The end of `PlayerList.canPlayerLogin`: the player list is full and
+    /// the profile's operator entry does not set `bypassesPlayerLimit`.
+    fn player_limit_refusal(&self, uuid: [u8; 16]) -> Option<&'static str> {
+        let online = self.commands.ops.online_count();
+        (i64::try_from(online).unwrap_or(i64::MAX) >= i64::from(self.settings.max_players)
+            && !self.commands.ops.can_bypass_player_limit(uuid))
+        .then_some("multiplayer.disconnect.server_full")
+    }
+    /// Vanilla's `DedicatedServerSettings.update`: sets one key and saves
+    /// `server.properties` when the server was started from one. Command
+    /// paths only.
+    pub fn update_property(&self, key: &str, value: impl Into<String>) {
+        if let Some(file) = &self.properties_file {
+            file.update(key, value);
+        }
+    }
+    /// Applies `server.properties` before the service is shared
+    /// (`DedicatedServer.initServer`), then saves the file back
+    /// (`DedicatedServerSettings.forceSave`). Keys SmolMC has its own
+    /// effective value for and the file lacks (`gamemode`, see
+    /// `docs/SERVER_PROPERTIES.md`) are written with that value.
+    pub fn configure_properties(
+        &mut self,
+        mut props: properties::ServerProperties,
+        path: Option<std::path::PathBuf>,
+    ) {
+        self.settings = properties::Settings {
+            max_players: props.max_players,
+            motd: props.motd.clone(),
+            enable_status: props.enable_status,
+            compression_threshold: props.network_compression_threshold,
+        };
+        self.commands
+            .ops
+            .default_level
+            .store(props.op_permission_level.min(4), Relaxed);
+        self.commands.protection.set_radius(props.spawn_protection);
+        self.commands.admin.configure(
+            props.white_list.unwrap_or(false),
+            props.enforce_whitelist,
+            props.player_idle_timeout,
+        );
+        env::set_absolute_max_size(props.max_world_size);
+        let worlds = self.worlds.routes();
+        // `forceDifficulty`: every level takes the file's difficulty.
+        for &world in &worlds {
+            gamerules::of(world).set_difficulty(props.difficulty);
+        }
+        // `worldData.setGameType(gamemode)`; without the key SmolMC keeps
+        // (and writes) its own effective default for the world profile.
+        if let Some(&first) = worlds.first()
+            && let Ok(handle) = self.worlds.handle(first)
+        {
+            let effective = self.world_mode(handle) as u8;
+            match props.gamemode {
+                Some(mode) if mode != effective => {
+                    for &world in &worlds {
+                        gamerules::of(world).set_default_mode(mode);
+                    }
+                }
+                Some(_) => {}
+                None => props.raw.set(
+                    "gamemode",
+                    properties::GAME_MODES[usize::from(effective.min(3))],
+                ),
+            }
+        }
+        if let Some(path) = path {
+            let file = properties::PropertiesFile::new(path, props.raw);
+            file.save();
+            self.properties_file = Some(file);
+        }
+    }
     /// `op-permission-level`: the level `/op` grants (1..=4, default 4).
     pub fn set_operator_level(&self, level: u8) {
         self.commands
@@ -1001,6 +1094,7 @@ impl Service {
                     Arc::clone(&self.world_clock),
                     self.gameplay_epoch,
                     Arc::clone(&self.commands.env),
+                    Arc::clone(&self.commands.protection),
                 )
             })
             .await
@@ -1208,7 +1302,12 @@ impl Service {
         }
         self.gameplay
             .set(config)
-            .map_err(|_| invalid("arena already configured"))
+            .map_err(|_| invalid("arena already configured"))?;
+        self.commands.protection.set_spawn(
+            config.spawn[0].floor() as i32,
+            config.spawn[2].floor() as i32,
+        );
+        Ok(())
     }
     pub fn configure_items(&self, config: gameplay::ItemConfig) -> io::Result<()> {
         if !self.worlds.empty()
@@ -1342,11 +1441,12 @@ impl Service {
         let _lease = lease;
         // `PlayerList.canPlayerLogin`: bans, IP bans and the whitelist.
         let address = connection.inbound.peer_addr().ok().map(|a| a.ip());
-        if let Some(key) = self.commands.admin.login_refusal(
-            profile.uuid,
-            address,
-            self.commands.ops.is_op(profile.uuid),
-        ) {
+        let refusal = self
+            .commands
+            .admin
+            .login_refusal(profile.uuid, address, self.commands.ops.is_op(profile.uuid))
+            .or_else(|| self.player_limit_refusal(profile.uuid));
+        if let Some(key) = refusal {
             context.login_rejected();
             let _ = deadline(1, connection.outbound.send(&social::login_refused(key))).await;
             return connection.outbound.shutdown().await;
@@ -1387,7 +1487,7 @@ impl Service {
             connection.outbound.send(&login::play_login_with_rules(
                 entity,
                 self.registries.dimension_id,
-                MAX_PLAYERS as i32,
+                self.settings.max_players,
                 saved
                     .and_then(|p| p.mode)
                     .map_or_else(|| self.world_mode(handle), i32::from),
@@ -1440,14 +1540,19 @@ impl Service {
         connection: &mut Connection,
         context: &ConnectionContext,
     ) -> io::Result<()> {
+        // `ServerHandshakePacketListenerImpl`: without `enable-status` the
+        // status intent is closed unanswered.
+        if !self.settings.enable_status {
+            return connection.outbound.shutdown().await;
+        }
         wire::decode_status_request(&connection.inbound.read_packet().await?).map_err(malformed)?;
         let count = self.metrics.active_sessions.load(Relaxed);
         connection
             .outbound
             .send(&wire::status_response_with(
-                "SmolMC M4B: isolated arenas / terrain / items / PvP",
+                &self.settings.motd,
                 count,
-                MAX_PLAYERS,
+                usize::try_from(self.settings.max_players).unwrap_or(0),
             ))
             .await?;
         context.status_sent();
@@ -1520,8 +1625,15 @@ impl Service {
         if context.trace {
             eprintln!("connection={} state=authenticated", context.id);
         }
-        connection.outbound.send(&login::compression(256)).await?;
-        connection.enable_compression(256)?;
+        // `network-compression-threshold`: a negative value sends no Set
+        // Compression (`ServerLoginPacketListenerImpl.finishLoginAndWaitForClient`).
+        if let Ok(threshold) = usize::try_from(self.settings.compression_threshold) {
+            connection
+                .outbound
+                .send(&login::compression(threshold as i32))
+                .await?;
+            connection.enable_compression(threshold)?;
+        }
         connection.inbound.set_limit(CONTROL_LIMIT)?;
         connection
             .outbound
@@ -1785,7 +1897,7 @@ impl Service {
             play::position(1, config.spawn, [0.0, 0.0]),
             // `PlayerList.placeNewPlayer`: ServerData after the first
             // teleport; the player list follows from the replication task.
-            social::server_data(),
+            social::server_data(&self.settings.motd),
         ] {
             deadline(5, connection.outbound.send(&packet)).await?;
         }
@@ -3431,6 +3543,80 @@ mod tests {
             connection.enable_compression(256).unwrap();
         }
         (server, client)
+    }
+
+    /// `server.properties` on a service: Login/status/`/list` cap, the
+    /// `server_full` refusal with the `bypassesPlayerLimit` exemption, the
+    /// saved-back file and spawn protection.
+    #[test]
+    fn server_properties_apply_and_player_limit() {
+        let dir = std::env::temp_dir().join(format!(
+            "smolmc-props-{}-{}",
+            std::process::id(),
+            smolmc_auth::random_uuid().unwrap()[0]
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("server.properties");
+        std::fs::write(
+            &path,
+            "max-players=0\nmotd=Hi\\u0021\nspawn-protection=4\nwhite-list=false\nsomething-new=1\n",
+        )
+        .unwrap();
+        let ops_path = dir.join("ops.json");
+        let bypass = [1u8; 16];
+        let plain = [2u8; 16];
+        std::fs::write(
+            &ops_path,
+            serde_json::json!([{
+                "uuid": commands::ops::uuid_string(bypass),
+                "name": "Bypass",
+                "level": 0,
+                "bypassesPlayerLimit": true
+            }])
+            .to_string(),
+        )
+        .unwrap();
+        let mut service = Service::new().unwrap();
+        assert_eq!(service.max_players(), 20);
+        assert!(service.player_limit_refusal(plain).is_none());
+        let (props, existed) = properties::ServerProperties::load(&path);
+        assert!(existed);
+        service.configure_properties(props, Some(path.clone()));
+        service.load_operators(ops_path).unwrap();
+        assert_eq!(service.max_players(), 0);
+        assert_eq!(service.settings().motd, "Hi!");
+        assert_eq!(
+            service.player_limit_refusal(plain),
+            Some("multiplayer.disconnect.server_full")
+        );
+        assert!(service.player_limit_refusal(bypass).is_none());
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            saved.starts_with("#Minecraft server properties\n#"),
+            "{saved}"
+        );
+        // `Properties.store` escapes `!`.
+        for line in [
+            "max-players=0",
+            "motd=Hi\\!",
+            "something-new=1",
+            "white-list=false",
+        ] {
+            assert!(saved.lines().any(|l| l == line), "{line} in\n{saved}");
+        }
+        assert!(saved.lines().any(|l| l.starts_with("gamemode=")), "{saved}");
+        let guard = &service.commands.protection;
+        assert_eq!(guard.radius(), 4);
+        // An operator exists: a non-operator is protected within the
+        // Chebyshev radius of the spawn only; the operator never is.
+        let spawn = SPAWN.map(|v| v.floor() as i32);
+        assert!(guard.protects(plain, [spawn[0] + 4, 0, spawn[2] - 4]));
+        assert!(!guard.protects(plain, [spawn[0] + 5, 0, spawn[2]]));
+        assert!(!guard.protects(bypass, spawn));
+        service.update_property("difficulty", "hard");
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert!(saved.lines().any(|l| l == "difficulty=hard"), "{saved}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]

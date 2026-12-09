@@ -61,6 +61,8 @@ pub struct Core {
     pub player: player::Family,
     /// Weather, world border, forced chunks and the tick manager.
     pub env: Arc<crate::env::Registry>,
+    /// `spawn-protection` with the operator list and the world spawn.
+    pub protection: Arc<crate::properties::SpawnProtection>,
 }
 
 impl Default for Core {
@@ -68,6 +70,7 @@ impl Default for Core {
         let ops = Arc::new(Operators::default());
         Self {
             scores: Arc::new(scoreboard::Board::new(Arc::clone(&ops))),
+            protection: Arc::new(crate::properties::SpawnProtection::new(Arc::clone(&ops))),
             ops,
             rules: FeedbackRules::default(),
             bossbars: handlers::BossBars::default(),

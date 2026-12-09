@@ -1338,8 +1338,14 @@ impl InstanceDir {
             ][face as usize];
             target = std::array::from_fn(|i| clicked[i].saturating_add(offset[i]));
         }
-        // `ServerLevel.mayInteract` (the border) is checked before the
-        // spectator restriction (`handleBlockBreakAction`).
+        // `isUnderSpawnProtection` comes first, then `ServerLevel.mayInteract`
+        // (the border), then the spectator restriction
+        // (`handleBlockBreakAction`, `handleUseItemOn`).
+        if let Some(packets) =
+            self.spawn_protection_refusal(id, &action, clicked, target, sequence, game)
+        {
+            return Some(packets);
+        }
         if let Some(packets) = self.border_refusal(&action, clicked, target, sequence, game) {
             return Some(packets);
         }

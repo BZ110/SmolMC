@@ -363,7 +363,22 @@ impl Weather {
 pub const MAX_SIZE: f64 = 5.9999968E7;
 /// `WorldBorder.MAX_CENTER_COORDINATE`.
 pub const MAX_CENTER: f64 = 2.9999984E7;
-const ABSOLUTE_MAX: i32 = 29_999_984;
+/// `WorldBorder.absoluteMaxSize`: `max-world-size`
+/// (`MinecraftServer.loadLevel` -> `setAbsoluteMaxSize`), default
+/// 29999984. Set once at startup; read with relaxed loads.
+static ABSOLUTE_MAX: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(29_999_984);
+
+/// Applies `max-world-size` (already clamped to 1..29999984).
+pub fn set_absolute_max_size(size: i32) {
+    ABSOLUTE_MAX.store(
+        size.clamp(1, 29_999_984),
+        std::sync::atomic::Ordering::Relaxed,
+    );
+}
+
+fn absolute_max() -> i32 {
+    ABSOLUTE_MAX.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 #[derive(Clone, Copy, Debug)]
 enum Extent {
@@ -405,7 +420,8 @@ impl Default for Border {
 }
 
 fn clamp_abs(v: f64) -> f64 {
-    v.clamp(-f64::from(ABSOLUTE_MAX), f64::from(ABSOLUTE_MAX))
+    let max = f64::from(absolute_max());
+    v.clamp(-max, max)
 }
 
 impl Border {
@@ -487,7 +503,7 @@ impl Border {
         out.raw(&self.size().to_be_bytes());
         out.raw(&self.lerp_target().to_be_bytes());
         varlong(&mut out, self.lerp_time());
-        out.varint(ABSOLUTE_MAX);
+        out.varint(absolute_max());
         out.varint(self.warning_blocks);
         out.varint(self.warning_time);
         out.finish()

@@ -134,6 +134,54 @@ impl InstanceDir {
         Some(packets)
     }
 
+    /// `DedicatedServer.isUnderSpawnProtection` for `handleUseItemOn`
+    /// (any use on the clicked block) and `handleBlockBreakAction`
+    /// (START_DESTROY_BLOCK only): the red overlay `build.spawn_protection`
+    /// ["x, y, z"]; a use also resends the clicked block and its neighbour
+    /// on the clicked face; the sequence is acknowledged. The common case
+    /// (no radius or no operators) is two relaxed loads.
+    pub(super) fn spawn_protection_refusal(
+        &self,
+        entity: i32,
+        action: &pvp::Action,
+        clicked: [i32; 3],
+        target: [i32; 3],
+        sequence: i32,
+        game: &mut gameplay::State,
+    ) -> Option<Vec<Vec<u8>>> {
+        let guard = self.protection.as_ref()?;
+        if matches!(action, pvp::Action::Dig { action, .. } if *action != 0) {
+            return None;
+        }
+        let uuid = self.members.get(&entity)?.profile.uuid;
+        if !guard.protects(uuid, clicked) {
+            return None;
+        }
+        use smolmc_protocol_777::text::{Arg, Color, Component};
+        let message = Component::translatable(
+            "build.spawn_protection",
+            vec![Arg::Str(
+                format!("{}, {}, {}", clicked[0], clicked[1], clicked[2]).into(),
+            )],
+        )
+        .color(Color::Red);
+        let mut packets = vec![smolmc_protocol_777::text::system_chat(&message, true).ok()?];
+        game.block_sequence = game.block_sequence.max(sequence);
+        if matches!(action, pvp::Action::Place { .. })
+            && let (Some(owner), Some(mut geometry)) = (game.blocks.clone(), game.terrain.clone())
+        {
+            geometry.overlay = owner.terrain.borrow().clone();
+            for pos in [clicked, target] {
+                packets.push(smolmc_protocol_777::play::block_correction(
+                    pos,
+                    game.rendered_block(pos, geometry.block(pos)),
+                ));
+            }
+        }
+        packets.push(smolmc_protocol_777::play::block_ack(sequence));
+        Some(packets)
+    }
+
     /// The world is raining (`Level.isRaining`).
     pub(super) fn env_raining(&self) -> bool {
         self.env

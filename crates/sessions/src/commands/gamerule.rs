@@ -175,6 +175,8 @@ pub(crate) fn set_difficulty(
         return false;
     }
     rules.set_difficulty(id);
+    // `DedicatedServer.setDifficulty` saves `difficulty`.
+    svc.update_property("difficulty", DIFFICULTIES[usize::from(id.min(3))]);
     let packet = rules.difficulty_packet();
     each_player(svc, world, me, own, |_| packet.clone());
     true
@@ -230,12 +232,17 @@ pub fn difficulty(ctx: &mut Ctx<'_>) -> R {
 
 /// `DefaultGameModeCommands.setMode`: `setDefaultGameType`, then
 /// `enforceGameTypeForPlayers(getForcedGameType())`, which changes no one
-/// without `force-gamemode` (SmolMC has no such property) and returns 0.
+/// without `force-gamemode` (not honoured by SmolMC yet) and returns 0.
 pub fn defaultgamemode(ctx: &mut Ctx<'_>) -> R {
     let Some(super::args::Value::GameMode(mode)) = ctx.arg("gamemode").cloned() else {
         return super::handlers::unsupported(ctx);
     };
     gamerules::of(ctx.src.world.id).set_default_mode(mode);
+    // `DedicatedServer.setDefaultGameType` saves `gamemode`.
+    ctx.svc.update_property(
+        "gamemode",
+        crate::properties::GAME_MODES[usize::from(mode.min(3))],
+    );
     let name = Component::key(super::handlers::GAME_MODE_KEYS[usize::from(mode.min(3))]);
     ctx.success(
         tr("commands.defaultgamemode.success", vec![name.into()]),

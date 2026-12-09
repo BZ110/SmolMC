@@ -188,11 +188,12 @@ pub fn disguised_chat(
     e.finish()
 }
 
-/// `ClientboundServerDataPacket(motd, Optional.empty())` with the dedicated
-/// default `motd` "A Minecraft Server" and no `server-icon.png`.
-pub fn server_data() -> Vec<u8> {
+/// `ClientboundServerDataPacket(motd, Optional.empty())`: the `motd`
+/// (`Component.nullToEmpty(getMotd())`, default "A Minecraft Server") and
+/// no `server-icon.png`.
+pub fn server_data(motd: &str) -> Vec<u8> {
     let mut e = Encoder::new(SERVER_DATA as i32);
-    e.raw(&Component::literal("A Minecraft Server").to_nbt());
+    e.raw(&Component::literal(motd.to_owned()).to_nbt());
     e.boolean(false);
     e.finish()
 }

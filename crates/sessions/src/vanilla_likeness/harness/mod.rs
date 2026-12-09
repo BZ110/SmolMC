@@ -1141,7 +1141,7 @@ async fn serve_post_login(
         .send(&login::play_login_with_mode(
             entity,
             service.registries.dimension_id,
-            crate::MAX_PLAYERS as i32,
+            service.max_players(),
             service.world_mode(handle),
         ))
         .await?;

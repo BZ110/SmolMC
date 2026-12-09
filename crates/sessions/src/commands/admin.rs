@@ -69,6 +69,9 @@ pub struct Admin {
     lists: Mutex<Lists>,
     /// `player-idle-timeout` in minutes (0 disables the kick).
     idle_minutes: AtomicI32,
+    /// `enforce-whitelist`: `/whitelist on|reload|remove` disconnect online
+    /// players missing from the whitelist (`kickUnlistedPlayers`).
+    enforce_whitelist: AtomicBool,
     autosave: AtomicBool,
     save_requests: Arc<tokio::sync::Notify>,
 }
@@ -78,6 +81,7 @@ impl Default for Admin {
         Self {
             lists: Mutex::default(),
             idle_minutes: AtomicI32::new(0),
+            enforce_whitelist: AtomicBool::new(false),
             autosave: AtomicBool::new(true),
             save_requests: Arc::new(tokio::sync::Notify::new()),
         }
@@ -87,6 +91,14 @@ impl Default for Admin {
 impl Admin {
     pub fn idle_minutes(&self) -> i32 {
         self.idle_minutes.load(Relaxed)
+    }
+
+    /// Startup values from `server.properties`: `white-list`,
+    /// `enforce-whitelist` and `player-idle-timeout`.
+    pub fn configure(&self, white_list: bool, enforce: bool, idle_minutes: i32) {
+        self.lists.lock().unwrap().whitelist_on = white_list;
+        self.enforce_whitelist.store(enforce, Relaxed);
+        self.idle_minutes.store(idle_minutes, Relaxed);
     }
 
     /// Remembers a joining profile for later name lookups.
@@ -150,6 +162,31 @@ fn reason_text(ctx: &Ctx<'_>) -> Option<String> {
 
 fn disconnect(ctx: &mut Ctx<'_>, t: &Target, reason: &Component) {
     ctx.send_to(t, social::disconnect(reason));
+}
+
+/// `MinecraftServer.kickUnlistedPlayers`: with `enforce-whitelist` and the
+/// whitelist on, every online player missing from the whitelist (operators
+/// included) is disconnected.
+fn kick_unlisted(ctx: &mut Ctx<'_>) {
+    let admin = &ctx.svc.commands.admin;
+    if !admin.enforce_whitelist.load(Relaxed) {
+        return;
+    }
+    let online = ctx.svc.commands.ops.online();
+    let unlisted: Vec<Target> = {
+        let l = admin.lists.lock().unwrap();
+        if !l.whitelist_on {
+            return;
+        }
+        online
+            .into_iter()
+            .filter(|t| !l.whitelist.iter().any(|(u, _)| *u == t.uuid))
+            .collect()
+    };
+    let reason = tr("multiplayer.disconnect.not_whitelisted", Vec::new());
+    for t in &unlisted {
+        disconnect(ctx, t, &reason);
+    }
 }
 
 /// `KickCommand.kickPlayers`.
@@ -419,12 +456,17 @@ pub fn whitelist(ctx: &mut Ctx<'_>) -> R {
                 "commands.whitelist.alreadyOff"
             }));
         }
+        // `DedicatedServer.setUsingWhitelist` saves `white-list`.
+        ctx.svc.update_property("white-list", on.to_string());
         let key = if on {
             "commands.whitelist.enabled"
         } else {
             "commands.whitelist.disabled"
         };
         ctx.success(tr(key, Vec::new()), true);
+        if on {
+            kick_unlisted(ctx);
+        }
         return Ok(1);
     }
     if ctx.literal("list") {
@@ -452,6 +494,7 @@ pub fn whitelist(ctx: &mut Ctx<'_>) -> R {
     if ctx.literal("reload") {
         // The whitelist lives in memory; reloading keeps it.
         ctx.success(tr("commands.whitelist.reloaded", Vec::new()), true);
+        kick_unlisted(ctx);
         return Ok(1);
     }
     let add = ctx.literal("add");
@@ -484,6 +527,9 @@ pub fn whitelist(ctx: &mut Ctx<'_>) -> R {
         } else {
             "commands.whitelist.remove.failed"
         }));
+    }
+    if !add {
+        kick_unlisted(ctx);
     }
     Ok(count)
 }
@@ -527,6 +573,9 @@ pub fn save_off(ctx: &mut Ctx<'_>) -> R {
 pub fn setidletimeout(ctx: &mut Ctx<'_>) -> R {
     let minutes = ctx.int("minutes").unwrap_or(0);
     ctx.svc.commands.admin.idle_minutes.store(minutes, Relaxed);
+    // `DedicatedServer.setPlayerIdleTimeout` saves `player-idle-timeout`.
+    ctx.svc
+        .update_property("player-idle-timeout", minutes.to_string());
     if minutes > 0 {
         ctx.success(
             tr("commands.setidletimeout.success", vec![minutes.into()]),

@@ -744,6 +744,7 @@ pub fn setworldspawn(ctx: &mut Ctx<'_>) -> R {
         *current = Some(data);
         before != data
     };
+    ctx.svc.commands.protection.set_spawn(pos[0], pos[2]);
     if changed {
         let packet = data.packet();
         for p in ctx.svc.commands.ops.online() {

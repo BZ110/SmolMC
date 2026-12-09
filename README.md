@@ -169,6 +169,12 @@ Add **127.0.0.1:25565** in a signed-in Minecraft Java Edition 26.3 client's
 Multiplayer menu. See the [running guide](docs/RUNNING.md) for imported
 terrain, PvP, inventory modes, Java and resource defaults.
 
+SmolMC reads and writes a vanilla-format `server.properties` in its working
+directory (or `--properties PATH`), with `max-players` defaulting to 20.
+Command-line options override it. The
+[server properties reference](docs/SERVER_PROPERTIES.md) lists every key,
+its default, and whether SmolMC honours it.
+
 ## Testing and contributions
 
 User testing covered stock-client login, flight, instance isolation, PvP,

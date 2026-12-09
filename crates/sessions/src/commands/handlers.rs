@@ -256,7 +256,7 @@ pub fn list(ctx: &mut Ctx<'_>) -> R {
     ctx.success(
         tr(
             "commands.list.players",
-            vec![n.into(), (crate::MAX_PLAYERS as i32).into(), names.into()],
+            vec![n.into(), ctx.svc.max_players().into(), names.into()],
         ),
         false,
     );

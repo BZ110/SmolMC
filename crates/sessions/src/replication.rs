@@ -6,7 +6,7 @@
 //! coalesce state/rosters; only chat has a bounded message queue. No simulation/world
 //! worker. Keys never recycle while outstanding, and a disabled instance's indices are
 //! dropped wholesale rather than reused by another world.
-use crate::{MAX_PLAYERS, Metrics, gameplay, invalid};
+use crate::{Metrics, PLAYER_CAPACITY, gameplay, invalid};
 use smolmc_protocol_777::pvp;
 use smolmc_protocol_777::{
     login::Profile,
@@ -37,7 +37,7 @@ pub(super) mod mobs;
 mod social;
 pub(crate) mod ui;
 
-const COMMAND_CAPACITY: usize = MAX_PLAYERS * 4;
+const COMMAND_CAPACITY: usize = PLAYER_CAPACITY * 4;
 const CHAT_CAPACITY: usize = 64;
 
 /// Per-lease coalescing slot shared between the lease and its member. Writes are frequent
@@ -382,6 +382,7 @@ impl Hub {
         world_clock: crate::SharedWorldClock,
         epoch: Instant,
         env: Arc<crate::env::Registry>,
+        protection: Arc<crate::properties::SpawnProtection>,
     ) -> Self {
         let (sender, receiver) = mpsc::channel(COMMAND_CAPACITY);
         let mut directory = Directory::new(Arc::clone(&metrics));
@@ -389,6 +390,7 @@ impl Hub {
         directory.latency_epoch = epoch;
         directory.default_clock = Some((clock_world, world_clock));
         directory.env = Some(env);
+        directory.protection = Some(protection);
         Self {
             sender,
             serial: AtomicU64::new(1),
@@ -497,6 +499,8 @@ struct InstanceDir {
     /// `advance_time` is false: the clock holds `day_time`.
     time_frozen: bool,
     env: Option<Arc<crate::env::WorldEnv>>,
+    /// `spawn-protection` (shared with the command core).
+    protection: Option<Arc<crate::properties::SpawnProtection>>,
     env_due: Option<Instant>,
     sync_next: Instant,
     item_packets: HashMap<i32, Vec<Vec<u8>>>,
@@ -526,6 +530,7 @@ struct Directory {
     latency_epoch: Instant,
     latency_next: Option<Instant>,
     env: Option<Arc<crate::env::Registry>>,
+    protection: Option<Arc<crate::properties::SpawnProtection>>,
     metrics: Arc<Metrics>,
 }
 impl Directory {
@@ -543,6 +548,7 @@ impl Directory {
             item_scheduled: HashMap::new(),
             default_clock: None,
             env: None,
+            protection: None,
             metrics,
         }
     }
@@ -658,6 +664,7 @@ impl Directory {
                 if let Some(env) = &self.env {
                     index.env_attach(env.world(instance));
                 }
+                index.protection = self.protection.clone();
                 index.item_count = Arc::clone(&self.item_count);
                 index.reliable_bytes = Arc::clone(&self.reliable_bytes);
                 index.sender = self.sender.clone();
@@ -717,7 +724,7 @@ impl Directory {
                 game,
                 social,
             } => {
-                if self.metrics.active_replicas.load(Relaxed) >= MAX_PLAYERS {
+                if self.metrics.active_replicas.load(Relaxed) >= PLAYER_CAPACITY {
                     let _ = reply.send(Err(invalid("global replica capacity")));
                     return true;
                 }
@@ -914,6 +921,7 @@ impl InstanceDir {
             rules: Arc::clone(&crate::gamerules::DEFAULT),
             time_frozen: false,
             env: None,
+            protection: None,
             env_due: None,
             sync_next: Instant::now() + std::time::Duration::from_secs(1),
             item_packets: HashMap::new(),
@@ -956,7 +964,7 @@ impl InstanceDir {
         game: Option<gameplay::Shared>,
         social: Option<crate::social::Joining>,
     ) -> io::Result<Inbox> {
-        if self.members.len() >= MAX_PLAYERS || self.members.contains_key(&entity) {
+        if self.members.len() >= PLAYER_CAPACITY || self.members.contains_key(&entity) {
             return Err(invalid("duplicate/capacity replica"));
         }
         let initial = pending.lock().unwrap_or_else(|e| e.into_inner()).latest;

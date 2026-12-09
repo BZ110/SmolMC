@@ -111,6 +111,10 @@ impl Worlds {
         }
         Ok(c.routes[sequence % c.routes.len()])
     }
+    /// The routed worlds (every joinable instance).
+    pub fn routes(&self) -> Vec<WorldId> {
+        self.catalog.lock().unwrap().routes.clone()
+    }
     pub fn handle(&self, id: WorldId) -> Result<WorldHandle, WorldError> {
         self.catalog.lock().unwrap().manager.handle(id)
     }
@@ -406,7 +410,7 @@ impl Worlds {
     ) -> Result<Membership, WorldError> {
         let mut c = self.catalog.lock().unwrap();
         c.manager.validate(handle)?;
-        if c.players.len() >= crate::MAX_PLAYERS || c.players.contains_key(&entity) {
+        if c.players.len() >= crate::PLAYER_CAPACITY || c.players.contains_key(&entity) {
             return Err(WorldError::CapacityExceeded);
         }
         c.manager.enter(handle.id)?;

@@ -44,3 +44,6 @@ Thumbs.db
 .idea/
 .vscode/
 *.swp
+
+# Runtime server settings written by the server binary on start
+/server.properties

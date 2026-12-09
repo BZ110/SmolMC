@@ -35,7 +35,13 @@ target/release/smolmc --help
 ```
 
 `--bind` accepts IP:port, including `[::1]:25565`; port `0` chooses a free port
-printed in the ready log. Default binding is IPv4 loopback. Ctrl-C/SIGTERM closes
+printed in the ready log. Default binding is IPv4 loopback. Without `--bind`,
+`server-ip` and `server-port` from `server.properties` apply (an empty
+`server-ip` still means loopback). The server reads that file from the
+working directory or `--properties PATH`, writes it back on start like
+vanilla, and honours `max-players` (default 20), `motd`, `spawn-protection`,
+`difficulty`, `gamemode`, the whitelist keys and others; see
+[SERVER_PROPERTIES.md](SERVER_PROPERTIES.md). Ctrl-C/SIGTERM closes
 and joins connection tasks, waits for bounded RSA work, checks resource leases,
 and prints counters. Opt-in connection tracing logs IDs and phase/packet metadata,
 never keys, tokens or payloads. Keep tracing off for ordinary load measurements.

@@ -15,7 +15,7 @@
 use smolmc_protocol_777::text::{Click, Component, Hover};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use tokio::sync::{mpsc, watch};
 
@@ -107,6 +107,9 @@ pub struct Operators {
     /// without an explicit level give.
     pub default_level: AtomicU8,
     path: Mutex<Option<PathBuf>>,
+    /// Number of operator entries, kept with the list so lock-free readers
+    /// (`isUnderSpawnProtection`'s empty-list check) need no lock.
+    count: AtomicUsize,
 }
 
 impl Default for Operators {
@@ -115,6 +118,7 @@ impl Default for Operators {
             state: Mutex::new(State::default()),
             default_level: AtomicU8::new(4),
             path: Mutex::new(None),
+            count: AtomicUsize::new(0),
         }
     }
 }
@@ -200,6 +204,7 @@ impl Operators {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(e),
         }
+        self.count.store(entries.len(), Relaxed);
         self.state.lock().unwrap().ops = entries;
         *self.path.lock().unwrap() = Some(path);
         Ok(())
@@ -245,6 +250,22 @@ impl Operators {
 
     pub fn is_op(&self, uuid: [u8; 16]) -> bool {
         self.state.lock().unwrap().ops.contains_key(&uuid)
+    }
+
+    /// Number of operator entries (`ServerOpList.isEmpty`), lock-free.
+    pub fn count(&self) -> usize {
+        self.count.load(Relaxed)
+    }
+
+    /// `ServerOpList.canBypassPlayerLimit`: the entry's
+    /// `bypassesPlayerLimit`.
+    pub fn can_bypass_player_limit(&self, uuid: [u8; 16]) -> bool {
+        self.state
+            .lock()
+            .unwrap()
+            .ops
+            .get(&uuid)
+            .is_some_and(|e| e.bypasses_player_limit)
     }
 
     pub fn entries(&self) -> Vec<([u8; 16], OpEntry)> {
@@ -295,6 +316,7 @@ impl Operators {
             bypasses_player_limit: bypass,
         };
         let changed = s.ops.insert(uuid, entry.clone()) != Some(entry);
+        self.count.store(s.ops.len(), Relaxed);
         if let Some(o) = s.online.get(&uuid) {
             // `sendPlayerPermissionLevel` runs on every op, changed or not.
             o.level.send_modify(|l| *l = level);
@@ -309,6 +331,7 @@ impl Operators {
         if s.ops.remove(&uuid).is_none() {
             return false;
         }
+        self.count.store(s.ops.len(), Relaxed);
         if let Some(o) = s.online.get(&uuid) {
             o.level.send_modify(|l| *l = 0);
         }
