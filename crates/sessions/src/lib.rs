@@ -628,7 +628,16 @@ impl Service {
         world: WorldHandle,
         edits: Vec<([i32; 3], Material)>,
     ) -> Result<(), WorldError> {
-        self.worlds.edit_terrain(world, edits).await
+        // `Level.setBlock` with updates: fire lights an obsidian frame and
+        // a changed frame breaks its portal (world task, `replication/portal.rs`).
+        let notify = (edits.len() <= 4096).then(|| edits.clone());
+        self.worlds.edit_terrain(world, edits).await?;
+        if let Some(changed) = notify
+            && let Some(hub) = self.replication.get()
+        {
+            let _ = hub.control_world(world.id, replication::WorldOp::PortalUpdate { changed });
+        }
+        Ok(())
     }
     pub fn arena_spawn(&self) -> [f64; 3] {
         self.spawn

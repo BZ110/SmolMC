@@ -177,3 +177,10 @@ sidecar still loads (rules only), and a checkpoint taken by a build
 without level data falls back to the old behaviour. The world save
 format itself (`SMOLWS08`) is unchanged. Rolling back to an older build
 means deleting `level.smol` (game rules then return to their defaults).
+- Nether portal frames (`replication/portal.rs`): fire placed inside an
+  empty obsidian frame (interior 2..21 wide, 3..21 high, corners
+  optional) by flint and steel, `/setblock`/`/fill` or
+  `Service::edit_terrain` becomes `nether_portal` blocks
+  (`PortalShape`), and a changed frame block removes the whole portal
+  (`NetherPortalBlock.updateShape`). SmolMC has no Nether level yet, so
+  entering a portal does not travel.

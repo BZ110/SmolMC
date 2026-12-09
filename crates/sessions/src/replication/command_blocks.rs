@@ -85,5 +85,7 @@ impl InstanceDir {
         if !updated.is_empty() {
             self.fluids.notify_neighbors_from(updated, &ctx.terrain, at);
         }
+        let changed: Vec<[i32; 3]> = destroyed.iter().map(|e| e.0).collect();
+        self.portal_update(updated, &changed);
     }
 }

@@ -200,7 +200,7 @@ impl InstanceDir {
     }
 
     pub(super) fn sleep_next_due(&self) -> Option<Instant> {
-        if self.members.is_empty() {
+        if self.members.is_empty() && self.portal_edits.is_empty() {
             None
         } else {
             self.sleep_due
@@ -210,6 +210,7 @@ impl InstanceDir {
     /// The level phase of a tick: the deep-sleep skip (`ServerLevel.tick`).
     pub(super) fn sleep_tick(&mut self, now: Instant) {
         self.sleep_flush_edits(None);
+        self.flush_portal_edits(None);
         let Some(due) = self.sleep_due else {
             return;
         };
@@ -332,6 +333,39 @@ impl InstanceDir {
                 self.sleep_due = Some(self.sleep_due.map_or(now + TICK, |d| d.min(now + TICK)));
             }
             _ => self.bed_edits.clear(),
+        }
+    }
+
+    /// Commits queued portal edits; a busy terrain pipeline retries next
+    /// tick (through the sleep deadline).
+    pub(super) fn flush_portal_edits(
+        &mut self,
+        via: Option<(
+            smolmc_world::collision::TerrainSnapshot,
+            gameplay::BlockOwner,
+        )>,
+    ) {
+        if self.portal_edits.is_empty() {
+            return;
+        }
+        let Some((_, blocks)) = via.or_else(|| self.world_ctx().map(|c| (c.terrain, c.blocks)))
+        else {
+            self.portal_edits.clear();
+            return;
+        };
+        let (tx, _rx) = oneshot::channel();
+        match blocks.worlds.submit_terrain(
+            blocks.handle,
+            self.portal_edits.clone(),
+            false,
+            None,
+            crate::worlds::lighting::Reply::Control(tx),
+        ) {
+            Err(smolmc_world::WorldError::Busy) => {
+                let now = Instant::now();
+                self.sleep_due = Some(self.sleep_due.map_or(now + TICK, |d| d.min(now + TICK)));
+            }
+            _ => self.portal_edits.clear(),
         }
     }
 

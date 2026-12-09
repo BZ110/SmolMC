@@ -2440,6 +2440,17 @@ impl InstanceDir {
                                 && supported
                             {
                                 desired = Some(Material::Fire);
+                                // `BaseFireBlock.onPlace`: the fire lights an
+                                // empty obsidian frame instead.
+                                if let Some(cells) = super::portal::ignite(&geometry, target) {
+                                    for (pos, m) in cells {
+                                        if pos == target {
+                                            desired = Some(m);
+                                        } else {
+                                            extra_edits.push((pos, m));
+                                        }
+                                    }
+                                }
                                 toggle_action = true;
                                 if game.mode == 0 {
                                     wear_slot = Some((held_slot_used, 1));
@@ -2694,6 +2705,14 @@ impl InstanceDir {
                     if geometry.base.bounds.contains(partner) && geometry.block(partner).is_chest()
                     {
                         edits.push((partner, Material::chest_facing(dir)));
+                    }
+                }
+                if material.air() {
+                    let removed: Vec<[i32; 3]> = edits.iter().map(|e| e.0).collect();
+                    for pos in super::portal::broken(&geometry, &removed, &removed) {
+                        if !edits.iter().any(|e| e.0 == pos) {
+                            edits.push((pos, Material::Air));
+                        }
                     }
                 }
                 let mut trigger_gravity = Vec::new();

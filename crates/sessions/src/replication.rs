@@ -34,6 +34,7 @@ mod environment;
 mod fluids;
 pub(crate) mod items;
 pub(super) mod mobs;
+mod portal;
 mod sleep;
 mod social;
 pub(crate) mod ui;
@@ -205,6 +206,11 @@ pub enum WorldOp {
     /// The world's environment (`crate::env`) changed outside its task:
     /// recompute when it next needs a tick.
     EnvWake,
+    /// Blocks set through `Service::edit_terrain` (`Level.setBlock` with
+    /// updates): portal lighting and frame checks.
+    PortalUpdate {
+        changed: Vec<([i32; 3], smolmc_world::Material)>,
+    },
 }
 
 /// A non-mob entity `/summon` can create, with the NBT SmolMC honours.
@@ -626,6 +632,8 @@ struct InstanceDir {
     sleep_due: Option<Instant>,
     /// Bed `occupied` changes waiting for the terrain pipeline.
     bed_edits: Vec<([i32; 3], bool)>,
+    /// Portal blocks lit or broken by command edits, waiting likewise.
+    portal_edits: Vec<([i32; 3], smolmc_world::Material)>,
     sync_next: Instant,
     item_packets: HashMap<i32, Vec<Vec<u8>>>,
     item_dirty: HashSet<i32>,
@@ -1076,6 +1084,7 @@ impl InstanceDir {
             sleep_status: Default::default(),
             sleep_due: None,
             bed_edits: Vec::new(),
+            portal_edits: Vec::new(),
             sync_next: Instant::now() + std::time::Duration::from_secs(1),
             item_packets: HashMap::new(),
             item_dirty: HashSet::new(),
