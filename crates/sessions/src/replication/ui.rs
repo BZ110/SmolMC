@@ -232,24 +232,73 @@ impl InstanceDir {
                 ticks,
                 add,
                 paused,
+                rate,
             } => {
                 let now = Instant::now();
-                let current = self.current_day_time(now);
+                let frozen = self.time_frozen;
+                if Some(clock_id) == crate::env::world_clock_id("minecraft:the_end") {
+                    // `ServerClockManager.modifyClock` on the End clock.
+                    let c = self.split_end_clock(now);
+                    c.rebase(now, frozen);
+                    if let Some(p) = paused {
+                        c.paused = p;
+                        if !p && c.rate <= 0.0 {
+                            c.rate = 1.0;
+                        }
+                    }
+                    if let Some(r) = rate {
+                        c.rate = r;
+                    }
+                    if let Some(t) = ticks {
+                        c.total = t.max(0);
+                        c.partial = 0.0;
+                    } else if let Some(delta) = add {
+                        c.total = (c.total + delta).max(0);
+                    }
+                    self.broadcast_end_clock(now);
+                    return;
+                }
+                self.split_end_clock(now);
+                self.rebase_overworld_clock(now);
                 if let Some(p) = paused {
-                    self.day_time = current;
-                    self.time_anchor = now;
                     self.time_paused = p;
-                    self.time_rate = if p { 0.0 } else { 1.0 };
+                    // A static arena clock (rate 0) starts at rate 1.
+                    if !p && self.time_rate <= 0.0 {
+                        self.time_rate = 1.0;
+                    }
                     self.sync_shared_clock(self.day_time, true);
+                }
+                if let Some(r) = rate {
+                    self.time_rate = r;
+                }
+                if ticks.is_none() && add.is_none() {
+                    // `modifyClock` broadcasts the clock with its partial tick.
+                    let pkt = smolmc_protocol_777::play::set_time_full(
+                        self.current_game_time(now),
+                        clock_id,
+                        self.day_time,
+                        self.time_partial as f32,
+                        self.overworld_clock().net_rate(frozen),
+                    );
+                    self.clock_id = clock_id;
+                    self.sync_shared_clock(self.day_time, true);
+                    self.broadcast_clock_packet(pkt, now);
+                    return;
                 }
                 let next = if let Some(t) = ticks {
                     t
-                } else if let Some(delta) = add {
-                    (current + delta).max(0)
                 } else {
-                    self.current_day_time(now)
+                    (self.day_time + add.unwrap_or(0)).max(0)
+                };
+                let partial = if ticks.is_some() {
+                    0.0
+                } else {
+                    self.time_partial
                 };
                 self.set_world_time(clock_id, next);
+                if partial != 0.0 {
+                    self.time_partial = partial;
+                }
             }
             WorldOp::Summon { what, pos, reply } => {
                 let now = Instant::now();
@@ -293,16 +342,29 @@ impl InstanceDir {
             // false; `onGameRuleChanged` broadcasts a full clock sync.
             WorldOp::AdvanceTime { enabled } => {
                 let now = Instant::now();
-                let current = self.current_day_time(now);
+                if let Some(c) = self.end_clock.as_mut() {
+                    c.rebase(now, self.time_frozen);
+                }
+                self.rebase_overworld_clock(now);
                 self.time_frozen = !enabled;
-                self.set_world_time(self.clock_id, current);
+                self.sync_shared_clock(self.day_time, false);
+                let pkt = self.clock_full_sync(now);
+                self.broadcast_clock_packet(pkt, now);
             }
-            WorldOp::QueryClock { reply } => {
+            WorldOp::QueryClock { clock, reply } => {
                 let now = Instant::now();
+                let (day_time, paused, rate) = if clock == 1 {
+                    let c = self.end_clock.unwrap_or_else(|| self.overworld_clock());
+                    (self.end_clock_state(now).0, c.paused, c.rate)
+                } else {
+                    (self.current_day_time(now), self.time_paused, self.time_rate)
+                };
                 let _ = reply.send(super::ClockState {
-                    day_time: self.current_day_time(now),
-                    paused: self.time_paused,
+                    day_time,
+                    paused,
                     game_time: self.current_game_time(now),
+                    rate,
+                    clock,
                 });
             }
             WorldOp::CommandBlocks { destroyed, updated } => {

@@ -810,17 +810,96 @@ impl InstanceDir {
         self.game_time.saturating_add(elapsed_ticks)
     }
 
-    pub(super) fn current_day_time(&self, now: Instant) -> i64 {
-        if self.time_rate <= 0.0 || self.time_paused || self.time_frozen {
-            return self.day_time;
+    /// The overworld clock as a [`super::ClockCell`].
+    pub(super) fn overworld_clock(&self) -> super::ClockCell {
+        super::ClockCell {
+            total: self.day_time,
+            partial: self.time_partial,
+            anchor: self.time_anchor,
+            rate: self.time_rate,
+            paused: self.time_paused,
         }
-        let elapsed_ticks = (now
-            .saturating_duration_since(self.time_anchor)
-            .as_secs_f64()
-            * 20.0
-            * f64::from(self.time_rate))
-        .floor() as i64;
-        self.day_time.saturating_add(elapsed_ticks)
+    }
+
+    pub(super) fn current_day_time(&self, now: Instant) -> i64 {
+        self.overworld_clock().at(now, self.time_frozen).0
+    }
+
+    /// Folds the elapsed ticks into `day_time` (rate, pause and
+    /// `advance_time` changes).
+    pub(super) fn rebase_overworld_clock(&mut self, now: Instant) {
+        let mut c = self.overworld_clock();
+        c.rebase(now, self.time_frozen);
+        // `current_game_time` shares the anchor.
+        self.game_time = self.current_game_time(now);
+        self.day_time = c.total;
+        self.time_partial = c.partial;
+        self.time_anchor = now;
+    }
+
+    /// Gives the End clock its own state before either clock changes.
+    pub(super) fn split_end_clock(&mut self, now: Instant) -> &mut super::ClockCell {
+        if self.end_clock.is_none() {
+            let mut c = self.overworld_clock();
+            c.rebase(now, self.time_frozen);
+            self.end_clock = Some(c);
+        }
+        self.end_clock.as_mut().unwrap()
+    }
+
+    /// `(total, partial, network rate)` of the End clock.
+    pub(super) fn end_clock_state(&self, now: Instant) -> (i64, f64, f32) {
+        let c = self.end_clock.unwrap_or_else(|| self.overworld_clock());
+        let (t, p) = c.at(now, self.time_frozen);
+        (t, p, c.net_rate(self.time_frozen))
+    }
+
+    /// `ServerClockManager.createFullSyncPacket`: both clocks.
+    pub(super) fn clock_full_sync(&self, now: Instant) -> Vec<u8> {
+        let ow = self.overworld_clock();
+        let mut clocks = vec![(
+            self.clock_id,
+            ow.at(now, self.time_frozen).0,
+            ow.net_rate(self.time_frozen),
+        )];
+        if let Some(end) = crate::env::world_clock_id("minecraft:the_end") {
+            let (t, _, r) = self.end_clock_state(now);
+            clocks.push((end, t, r));
+        }
+        crate::env::clock_full_sync(self.current_game_time(now), &clocks)
+    }
+
+    pub(super) fn broadcast_clock_packet(&self, packet: Vec<u8>, at: Instant) {
+        let pkt = Arc::<[Vec<u8>]>::from([packet]);
+        let members: Vec<i32> = self.members.keys().copied().collect();
+        for id in members {
+            self.critical(
+                id,
+                gameplay::Delivery::Packets {
+                    entity: None,
+                    packets: Arc::clone(&pkt),
+                    at,
+                },
+            );
+        }
+    }
+
+    /// `modifyClock` for the End clock: broadcasts only that clock.
+    pub(super) fn broadcast_end_clock(&self, now: Instant) {
+        let Some(end) = crate::env::world_clock_id("minecraft:the_end") else {
+            return;
+        };
+        let (t, p, r) = self.end_clock_state(now);
+        self.broadcast_clock_packet(
+            smolmc_protocol_777::play::set_time_full(
+                self.current_game_time(now),
+                end,
+                t,
+                p as f32,
+                r,
+            ),
+            now,
+        );
     }
 
     pub(super) fn sync_shared_clock(&self, ticks: i64, explicit: bool) {
@@ -862,6 +941,7 @@ impl InstanceDir {
         let now = Instant::now();
         self.game_time = self.current_game_time(now);
         self.day_time = ticks.max(0);
+        self.time_partial = 0.0;
         self.time_anchor = now;
         self.clock_id = clock_id;
         self.sync_shared_clock(self.day_time, true);

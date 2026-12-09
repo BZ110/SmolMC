@@ -999,6 +999,7 @@ pub enum ClockOp {
     QueryTime,
     QueryGameTime,
     QueryTimeline(String, bool),
+    Rate(f32),
 }
 
 /// `ClockTimeMarkers` of the overworld clock (`data/minecraft/timeline/
@@ -1015,17 +1016,31 @@ fn marker_ticks(id: &str) -> Option<i64> {
     })
 }
 
-const CLOCK: &str = "minecraft:overworld";
+const CLOCKS: [&str; 2] = ["minecraft:overworld", "minecraft:the_end"];
+
+/// `TimeCommand`'s clock: `of <clock>`, else the default clock of the
+/// source's dimension (`DimensionType.defaultClock`: the Nether has none).
+fn time_clock(ctx: &Ctx<'_>) -> Result<u8, CommandError> {
+    if let Some(Value::Id(id)) = ctx.arg("clock") {
+        let path = id.strip_prefix("minecraft:").unwrap_or(id);
+        return Ok(u8::from(path == "the_end"));
+    }
+    match ctx.src.dimension {
+        1 => Err(CommandError::with_args(
+            "commands.time.no_default_clock",
+            vec![super::exec::DIMENSIONS[1].into()],
+        )),
+        2 => Ok(1),
+        _ => Ok(0),
+    }
+}
 
 pub fn time(ctx: &mut Ctx<'_>) -> R {
-    if ctx
-        .arg("clock")
-        .is_some_and(|c| *c != Value::Id(CLOCK.into()))
-    {
-        // Only the overworld clock exists in SmolMC worlds.
-        return unsupported(ctx);
-    }
-    let op = if ctx.literal("set") {
+    let gametime = ctx.literal("gametime");
+    let clock = if gametime { 0 } else { time_clock(ctx)? };
+    let op = if ctx.literal("rate") {
+        ClockOp::Rate(ctx.float("rate").unwrap_or(1.0))
+    } else if ctx.literal("set") {
         match ctx.int("time") {
             Some(t) => ClockOp::Set(t),
             None => ClockOp::Marker(ctx.str("timemarker").unwrap_or("").to_owned()),
@@ -1049,24 +1064,39 @@ pub fn time(ctx: &mut Ctx<'_>) -> R {
         return unsupported(ctx);
     };
     let (tx, rx) = tokio::sync::oneshot::channel();
-    world_op(ctx, WorldOp::QueryClock { reply: tx })?;
+    world_op(ctx, WorldOp::QueryClock { clock, reply: tx })?;
     ctx.deferred.push(Deferred::Clock { rx, op });
     Ok(0)
 }
 
 /// Completes a `/time` command with the world's clock state.
 pub fn finish_clock(ctx: &mut Ctx<'_>, state: crate::replication::ClockState, op: ClockOp) -> R {
-    let clock = || -> Arg { CLOCK.into() };
-    let set = |ctx: &Ctx<'_>, ticks: Option<i64>, paused: Option<bool>| {
+    let name = CLOCKS[usize::from(state.clock.min(1))];
+    let clock = || -> Arg { name.into() };
+    let clock_id = if state.clock == 1 {
+        crate::env::world_clock_id(name).unwrap_or(ctx.svc.registries.clock_id)
+    } else {
+        ctx.svc.registries.clock_id
+    };
+    let end = state.clock == 1;
+    let modify = |ctx: &Ctx<'_>,
+                  ticks: Option<i64>,
+                  add: Option<i64>,
+                  paused: Option<bool>,
+                  rate: Option<f32>| {
         world_op(
             ctx,
             WorldOp::SetTimeFull {
-                clock_id: ctx.svc.registries.clock_id,
+                clock_id,
                 ticks,
-                add: None,
+                add,
                 paused,
+                rate,
             },
         )
+    };
+    let set = |ctx: &Ctx<'_>, ticks: Option<i64>, paused: Option<bool>| {
+        modify(ctx, ticks, None, paused, None)
     };
     let wrap = |v: i64| (v % i64::from(i32::MAX)) as i32;
     match op {
@@ -1087,7 +1117,8 @@ pub fn finish_clock(ctx: &mut Ctx<'_>, state: crate::replication::ClockState, op
         ClockOp::Marker(id) => {
             // `ServerClockManager.moveToTimeMarker` -> `modifyClock`
             // broadcasts the clock even when it did not move.
-            let Some(at) = marker_ticks(&id) else {
+            // Only the `day` timeline (overworld clock) has time markers.
+            let Some(at) = marker_ticks(&id).filter(|_| !end) else {
                 set(ctx, None, None)?;
                 return Err(CommandError::with_args(
                     "commands.time.no_time_marker_found",
@@ -1113,7 +1144,8 @@ pub fn finish_clock(ctx: &mut Ctx<'_>, state: crate::replication::ClockState, op
         }
         ClockOp::Add(t) => {
             let next = (state.day_time + i64::from(t)).max(0);
-            set(ctx, Some(next), None)?;
+            // `addTicks` keeps the partial tick.
+            modify(ctx, None, Some(i64::from(t)), None, None)?;
             ctx.success(
                 tr("commands.time.set.absolute", vec![clock(), next.into()]),
                 true,
@@ -1159,6 +1191,12 @@ pub fn finish_clock(ctx: &mut Ctx<'_>, state: crate::replication::ClockState, op
             // `data/minecraft/timeline/*.json`: every 26.3 timeline runs on
             // the overworld clock; `early_game` has no period.
             let period = match id.as_str() {
+                _ if end => {
+                    return Err(CommandError::with_args(
+                        "commands.time.wrong_timeline_for_clock",
+                        vec![id.into(), clock()],
+                    ));
+                }
                 "minecraft:day" | "minecraft:villager_schedule" => Some(24000i64),
                 "minecraft:moon" => Some(192_000),
                 "minecraft:early_game" => None,
@@ -1183,6 +1221,18 @@ pub fn finish_clock(ctx: &mut Ctx<'_>, state: crate::replication::ClockState, op
             };
             ctx.success(tr(key, vec![id.into(), v.into()]), false);
             Ok(wrap(v))
+        }
+        ClockOp::Rate(rate) => {
+            // `TimeCommand.setRate`.
+            if state.rate == rate {
+                return Err(CommandError::with_args(
+                    "commands.time.rate.already_same",
+                    vec![clock(), rate.into()],
+                ));
+            }
+            modify(ctx, None, None, None, Some(rate))?;
+            ctx.success(tr("commands.time.rate", vec![clock(), rate.into()]), true);
+            Ok(1)
         }
     }
 }

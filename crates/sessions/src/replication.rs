@@ -170,6 +170,8 @@ pub enum WorldOp {
         ticks: Option<i64>,
         add: Option<i64>,
         paused: Option<bool>,
+        /// `ServerClockManager.setRate`.
+        rate: Option<f32>,
     },
     SpawnMob {
         kind: mobs::MobKind,
@@ -186,7 +188,11 @@ pub enum WorldOp {
         reply: oneshot::Sender<bool>,
     },
     /// Current clock of the world (`/time`), read on the world's task.
-    QueryClock { reply: oneshot::Sender<ClockState> },
+    QueryClock {
+        /// 0 = `minecraft:overworld`, 1 = `minecraft:the_end`.
+        clock: u8,
+        reply: oneshot::Sender<ClockState>,
+    },
     /// The `advance_time` game rule changed (`onGameRuleChanged`).
     AdvanceTime { enabled: bool },
     /// Side effects of a committed `/setblock`, `/fill` or `/clone`:
@@ -228,11 +234,50 @@ pub enum Summoned {
 }
 
 /// A world's clock as `/time` sees it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ClockState {
     pub day_time: i64,
     pub paused: bool,
     pub game_time: i64,
+    /// `ServerClockInstance.rate` (also while paused).
+    pub rate: f32,
+    /// 0 = `minecraft:overworld`, 1 = `minecraft:the_end`.
+    pub clock: u8,
+}
+
+/// An independent world clock (`ServerClockManager.ServerClockInstance`):
+/// the End clock once a command touched either clock.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ClockCell {
+    pub total: i64,
+    pub partial: f64,
+    pub anchor: Instant,
+    pub rate: f32,
+    pub paused: bool,
+}
+
+impl ClockCell {
+    /// `(totalTicks, partialTick)` at `now`; `frozen` is `!advance_time`.
+    pub fn at(&self, now: Instant, frozen: bool) -> (i64, f64) {
+        if self.paused || frozen || self.rate <= 0.0 {
+            return (self.total, self.partial);
+        }
+        let ticks = (now.saturating_duration_since(self.anchor).as_nanos() / 50_000_000) as f64;
+        let v = self.partial + ticks * f64::from(self.rate);
+        (self.total.saturating_add(v.floor() as i64), v - v.floor())
+    }
+    pub fn rebase(&mut self, now: Instant, frozen: bool) {
+        (self.total, self.partial) = self.at(now, frozen);
+        self.anchor = now;
+    }
+    /// `packNetworkState` rate.
+    pub fn net_rate(&self, frozen: bool) -> f32 {
+        if self.paused || frozen {
+            0.0
+        } else {
+            self.rate
+        }
+    }
 }
 
 pub enum PlayerOp {
@@ -559,6 +604,11 @@ struct InstanceDir {
     time_rate: f32,
     time_paused: bool,
     time_anchor: Instant,
+    /// `partialTick` of the overworld clock at `time_anchor`.
+    time_partial: f64,
+    /// The End clock; `None` while it still ticks in step with the
+    /// overworld clock (both start together, `ServerClockManager.init`).
+    end_clock: Option<ClockCell>,
     game_time: i64,
     clock_id: i32,
     shared_clock: Option<crate::SharedWorldClock>,
@@ -769,6 +819,7 @@ impl Directory {
                 && i.mobs.is_empty()
                 && i.day_time == 6000
                 && !i.time_paused
+                && i.end_clock.is_none()
         }) {
             if let Some(env) = self.instances.remove(&world).and_then(|i| i.env) {
                 env.suspend();
@@ -994,6 +1045,8 @@ impl InstanceDir {
             time_rate: 0.0,
             time_paused: false,
             time_anchor: Instant::now(),
+            time_partial: 0.0,
+            end_clock: None,
             game_time: 0,
             clock_id: 0,
             shared_clock: None,
@@ -1106,29 +1159,17 @@ impl InstanceDir {
         {
             self.clock_id = clock_id;
             if survival && self.time_rate == 0.0 && !self.time_paused {
-                self.time_rate = 1.0;
-                self.time_anchor = Instant::now();
-            }
-            if self.day_time != 6000 || self.time_rate != 0.0 {
                 let now = Instant::now();
-                let ticks = self.current_day_time(now);
-                self.critical(
-                    entity,
-                    gameplay::Delivery::packets(
-                        None,
-                        vec![smolmc_protocol_777::play::set_time_full(
-                            self.current_game_time(now),
-                            clock_id,
-                            ticks,
-                            0.0,
-                            if self.time_frozen {
-                                0.0
-                            } else {
-                                self.time_rate
-                            },
-                        )],
-                    ),
-                );
+                // SmolMC keeps its static 6000 as the start (vanilla
+                // creates levels at 0; see docs/SERVER_PROPERTIES.md).
+                self.rebase_overworld_clock(now);
+                self.time_rate = 1.0;
+            }
+            if self.day_time != 6000 || self.time_rate != 0.0 || self.end_clock.is_some() {
+                // `sendLevelInfo`: `createFullSyncPacket` (both clocks).
+                let now = Instant::now();
+                let pkt = self.clock_full_sync(now);
+                self.critical(entity, gameplay::Delivery::packets(None, vec![pkt]));
             }
         }
         if let Some(social) = &social {

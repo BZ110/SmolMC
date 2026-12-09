@@ -138,3 +138,28 @@ reference profile in `scripts/vanilla_likeness/reference_server.py`
 (`spawn-protection=0`, `white-list=false`, every other key at its vanilla
 default), and the harness Login reports the same `max-players` as
 production.
+
+## World behaviour tuned by game rules
+
+These behaviours follow vanilla 26.3 and are tuned with vanilla game rules
+(`/gamerule`, saved in the world's `level.smol` sidecar), not with
+`server.properties` keys:
+
+- Sleeping (`replication/sleep.rs`): `players_sleeping_percentage`
+  (default 100; above 100 nights cannot be skipped), `advance_time` (the
+  skip moves the clock only while it is true) and `advance_weather` (a
+  skipped night clears rain only while it is true). Beds follow
+  `BedRule.CAN_SLEEP_WHEN_DARK`: sleeping needs sky darkness 4 or more
+  from the `day` timeline and the rain and thunder levels. Spawn
+  protection still applies to bed use.
+- World clocks (`/time`): the overworld and End clocks run independently
+  once either is changed (`/time of <clock>`), `/time rate` sets a clock's
+  rate (1.0E-5 to 1000), and `advance_time false` freezes both and sends a
+  full clock sync.
+
+**SmolMC deviation:** vanilla creates a level with both clocks at 0.
+SmolMC worlds start at day time 6000 (the static arena noon), and a
+survival world's clock starts running from 6000 on its first join. The
+save format selection (`world_save`) treats a clock far from 6000 as
+custom, so changing the start would change which checkpoint format new
+saves use; that needs a maintainer decision.

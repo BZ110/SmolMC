@@ -1240,6 +1240,7 @@ impl Service {
                     ticks: Some(ticks),
                     add: None,
                     paused: Some(paused),
+                    rate: None,
                 },
             )
             .map_err(|_| control::ControlError::Backpressure)
