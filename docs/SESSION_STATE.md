@@ -1,6 +1,6 @@
 # Session state (live)
 
-**Last updated:** 2026-12-09 01:20 EST (America/Toronto), after the vanilla-move merges (`0d9ea77`, `032a7e4`) on top of the agent 6 crash fixes (`329ae19`, `38e4747`); local, not pushed
+**Last updated:** 2026-12-09 04:50 EST (America/Toronto), after the c1 merge (`a3fa1b2`, `2e24db0`, `dc56ead`), the harness helper fix `5b05fb5` and the PvP-off mob melee fix `8649c81`, gated at `8649c81`; local, not pushed
 
 ## Current goal
 
@@ -32,6 +32,9 @@ in isolated copies, whose patches the main session merges one at a time.
 | `329ae19`, `38e4747` | Claude | Agent 6 crash fixes: command parse depth bounded at 512 nodes; SNBT nesting bounded like vanilla | No VL change (crash/security fixes) |
 | `0d9ea77` | Claude | Vanilla relative entity movement packets (move/rotate deltas, position sync beyond 32767, 256-step rotation, head yaw) | World 591 (+2), Combat 885 |
 | `032a7e4` | Claude | A missing `gamemode` key in `server.properties` means survival, like vanilla (`docs/SERVER_PROPERTIES.md`) | World 591, Combat 885 |
+| `a3fa1b2`, `2e24db0`, `dc56ead` | Claude | Wave 2 c1 MERGED: vanilla `/damage` with damage sources and death messages; item component patches, `/give` and `/item replace` with components, `/enchant`; `/summon` for tnt, lightning and projectiles | World 595, Combat 1,206 (0 lost) |
+| `5b05fb5` | Claude | Harness helpers `combat/pvp_support.rs::equip` and `world/edge_move_support.rs::equip_chest` wait for the vanilla `/item replace` key `commands.item.entity.replace.success.single` (c1's "tests believed wrong" item 1), committed with the user's approval | Combat 1,206 (+0): the same 165 tests still fail, now visibly at `argument.entity.notfound.entity` (the player-name selector, see Numbers log) |
+| `8649c81` | concurrent agent, committed by Claude | Mob melee allowed in worlds with PvP disabled (player targets stay gated); new m1d probe `pvp_off_allows_zombie_melee_but_blocks_player_melee`. Found uncommitted in the working tree at 03:48; approved for commit | World 595, Combat 1,206 (identical pass lists) |
 
 Push state (verified 20:18): `origin/main` = `c9561fe`, so `d99f024` and
 `fbb5158` ARE pushed. GitHub CI passed for `fbb5158`. CI for `c9561fe` was
@@ -56,6 +59,27 @@ Already merged (patch files stay untracked in `docs/vanilla-likeness/`):
 `prod-command-core`, `prod-items-blocks`, `prod-gamerules`, `prod-mining`.
 Do not re-apply them.
 
+## USER PLAN after all current work (2026-12-09 ~04:10)
+
+Post-merge plan: 1. Run tests again 2. Push to main
+(with README updates) 3. Start development on END TO END tests for Entities.
+"Everything" means these merges into main:
+- the c1 gate
+- w2
+- c2
+- w1
+- the verified perf patches (agents 1-8)
+- agent 9, if agent 7 re-verifies it
+
+Then:
+1. Run a full suite run and a test-by-test regression check against the
+   last run.
+2. Refresh the README and test-status, then push to origin main. The push is
+   pre-approved by that message, and CI must be confirmed green.
+3. Begin Entities end-to-end vanilla-likeness test authoring, the same way as
+   the Combat/World coverage work: tests from unz/ with stock witnesses,
+   failures are defect reports, and SmolMC is not fixed in that task.
+
 ## Wave 2: World + Combat (started 2026-12-09 ~00:30 UTC)
 
 The user authorized it ("Start wave on both World and Combat at the same
@@ -76,6 +100,10 @@ Merge the patches one at a time with `--3way`, with zero regressions in the
 World and Combat shards. Watch for two agents both claiming save format
 `SMOLWS09`. Base numbers (run 12): World 589, Combat 885.
 
+Status (04:50): c1 MERGED (`a3fa1b2`, `2e24db0`, `dc56ead`; gate World 595,
+Combat 1,206, 0 lost). Next: w2 (pre-resolved patches
+`scratchpad/w2resolved/s1..s5.patch`), then c2, then w1.
+
 ## Side job: performance initiative (started 2026-12-08 ~22:00)
 
 The user asked for seven performance agents (world/terrain, networking,
@@ -89,6 +117,37 @@ Merge a perf patch only after agent 7 accepts it with numbers, one at a time,
 with `--3way`, and with the World/Combat shards showing zero regressions. Agent 6 finished (2026-12-08 late): 6 fix patches plus 1 probe patch. Two of them, `agent6-parse-depth` and `agent6-snbt-depth`, fix whole-process stack-overflow aborts from 32 KB command or SNBT input. They are correctness and security fixes, merged without a perf verdict: both MERGED (2026-12-09) as `329ae19` (parse depth: the command parser stops at 512 nested nodes with `command.unknown.argument`) and `38e4747` (SNBT: nesting beyond 512 is rejected with `arguments.nbtpath.too_deep`). Both applied cleanly with `--3way`, with no conflicts. Agent 6's report lists ten unfixed issues, N1 to N10, for scheduling. Agents 1, 3 and 4 have also finished; their reports are in the perf folder. Overlap: agent 1's `lighting-concurrency` and agent 3's `incremental-skylight` both change lighting. Merge agent 3 first, since it makes skylight about 100x cheaper, then re-measure whether agent 1's concurrency patch still pays for its cost to login threads. Merge agent 4's `chunk-scratch` and `destroy-forget` before `fanout-buffers` (optional; it costs memory). USER DECISION (2026-12-08): "If you can make it pass tests, then yes" covers (a) vanilla relative-move packets and (b) a missing `gamemode` key meaning survival. DONE (2026-12-09): (a) MERGED as `0d9ea77` ("feat: vanilla relative entity movement packets") and (b) as `032a7e4` ("fix: default game mode survival like vanilla"); both applied cleanly with `--3way` on `38e4747`, no conflicts. Gate: World 591, Combat 885, entities 59, protocol 26, 0 lost passes against run 12. The copy `/tmp/vl-work/vanilla-move` is deleted. If
 the scratchpad is wiped, the copies under /tmp/vl-work/perf-* still hold the
 work as git commits.
+
+### Perf verification complete (agent 7, 2026-12-09 ~03:30)
+
+Verdicts are in `scratchpad/perf/agent7-verification.md`. Every gate passed
+with 0 lost tests.
+
+ACCEPT:
+- agent3-lighting-all (best)
+- the agent2 stack (transport, view-staging, chunk-staging)
+- agent1-replication-diff
+- agent4-chunk-scratch
+- agent5-flush-yield
+- agent3-entity-viewer-sync
+- agent1-lighting-concurrency, ONLY on top of agent3-lighting
+- agent5-worker-threads (opt-in)
+- agent4-destroy-forget
+- agent6's remaining four fixes
+- the agent8 stack
+
+REJECT: agent4-fanout-buffers (superseded by agent2-view-staging).
+
+These pairs conflict and need a rebase:
+- agent2-view-staging with agent5-flush-yield
+- agent2-chunk-staging with agent4-chunk-scratch
+- agent4-destroy-forget with agent6-destroy-events
+- agent6-fanout-share with agent5-flush-yield
+
+Integrate one patch at a time on main, AFTER the wave merges in flight,
+with World and Combat zero-regression gates.
+
+Known flaky test: `combat::edge_melee_sweep::diagonal_move_0_18_no_sweep`.
 
 ## Next steps (ordered)
 
@@ -264,3 +323,5 @@ this checkout), **agent** (a subagent's isolated copy), or **README**
 | 2026-12-09 | agent 6 crash fixes (`329ae19` + `38e4747`, on `e237634`) | Workspace CI step + targeted VL modules | 261 / 131 | 261 / 194 | main. fmt and clippy `-D warnings` clean. Workspace: 261 passed, 0 failed, 13 ignored (259 plus the new `dispatch::tests::deeply_redirected_commands_fail_without_overflowing_the_stack` and `snbt::tests::nesting_is_bounded_by_the_nbt_depth_limit`). VL modules `world::{commands,edge_cmds,edge_waudit_cmd,edge_waudit_fn,score_arithmetic}` and `combat::pvp_teams` (prefix filters): 49+30+12+5+28+7 = 131 passed, identical test by test to run 12's pass list (0 lost, 0 new) |
 | 2026-12-09 | `032a7e4` (vanilla-move: `0d9ea77` + `032a7e4`, on `38e4747`) | Workspace CI step | 264 | 264 | main. fmt and clippy `-D warnings` clean. 264 passed, 0 failed, 13 ignored (261 plus the 3 new unit tests from the two patches) |
 | 2026-12-09 | `032a7e4` | World / Combat / entities / protocol shards | 591 / 885 / 59 / 26 | 1,053 / 2,668 / 245 / 97 | main, `--test-threads=4`, `CARGO_TARGET_DIR=target/vl-check`, World with the three 180k-tick weather skips. Test by test against run 12 (`production-families/now-pass.txt`): 0 lost in every shard; new: `world::edge_chunks_track::{move_delta_32767_is_relative_and_32768_is_position_sync,rotation_is_quantised_to_256_steps_and_head_follows_yaw_only}`. Combat, entities and protocol pass lists identical to run 12 |
+| 2026-12-09 | `dc56ead` (c1 gate A) + `5b05fb5` (gate B) | World / Combat shards | 595 / 1,206 | 1,053 / 2,668 | main (coordinator). Gate A at `dc56ead` against `032a7e4`: World 591 → 595 (+4: `commands_matrix::damage_command_deals_exact_amount_and_damage_type`, `edge_waudit_net_rules::{projectiles_can_break_blocks_false_keeps_pot,tnt_explodes_false_discards_without_explosion,tnt_explodes_true_explodes}`), Combat 885 → 1,206 (+321), 0 lost. Gate B (World after `5b05fb5`): 595, identical. Workspace CI step: 270 passed, 0 failed, 13 ignored |
+| 2026-12-09 | `8649c81` | Workspace CI step + World / Combat shards | 271 / 595 / 1,206 | 271 / 1,053 / 2,668 | main. fmt, clippy `-D warnings` clean. Workspace: 271 passed, 0 failed, 13 ignored (incl. new `m1d_probe::pvp_off_allows_zombie_melee_but_blocks_player_melee`). Shards `--test-threads=4`, `target/vl-check`, World with the three weather skips: pass lists identical test by test to gate B (World) and gate A (Combat): 0 lost, 0 new. The helper fix `5b05fb5` gained no Combat passes: the 165 tests that equip a component item through `pvp_support::equip` fail because SmolMC answers `/item replace entity PvpDefender ...` with `argument.entity.notfound.entity` (167 occurrences both before and after the fix); the feedback key was never the blocker. Production defect for a later lane |
