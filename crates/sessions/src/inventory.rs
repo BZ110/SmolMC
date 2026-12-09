@@ -473,9 +473,17 @@ impl Inventory {
             .fold((0., 0.), |(a, t), i| (a + i.armor, t + i.toughness))
     }
     pub fn hurt_armor(&mut self, damage: f32) {
+        self.hurt_equipment(damage, 5..9);
+    }
+    /// `LivingEntity.hurtHelmet` (`damages_helmet` damage types).
+    pub fn hurt_helmet(&mut self, damage: f32) {
+        self.hurt_equipment(damage, 5..6);
+    }
+    /// `LivingEntity.doHurtEquipment` over inventory-menu armor slots.
+    fn hurt_equipment(&mut self, damage: f32, range: std::ops::Range<usize>) {
         let cost = (damage / 4.).max(1.) as u16;
         let mut changed = false;
-        for slot in &mut self.slots[5..9] {
+        for slot in &mut self.slots[range] {
             if !slot.info().is_some_and(|i| i.damage_on_hurt) {
                 continue;
             }

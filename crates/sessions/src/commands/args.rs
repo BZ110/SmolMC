@@ -803,9 +803,11 @@ fn resource_exists(registry: &str, id: &str) -> bool {
                 | "minecraft:mob_effect"
                 | "minecraft:timeline"
                 | "minecraft:world_clock"
+                | "minecraft:damage_type"
         );
     };
     match registry {
+        "minecraft:damage_type" => crate::damage::id(path).is_some(),
         "minecraft:entity_type" => registries::ENTITY_TYPES.contains(&path),
         "minecraft:mob_effect" => registries::MOB_EFFECTS.contains(&path),
         // `data/minecraft/timeline/*.json`, `data/minecraft/world_clock/*.json`.

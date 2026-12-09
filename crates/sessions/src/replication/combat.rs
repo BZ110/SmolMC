@@ -4,6 +4,7 @@ mod bucket;
 #[cfg(test)]
 mod fluid_tests;
 use super::*;
+use smolmc_protocol_777::text::Component;
 use smolmc_world::Material;
 #[derive(Clone, Copy)]
 struct DamageContext {
@@ -43,6 +44,16 @@ struct DirectDamage {
     fresh: bool,
     velocity: Option<[f64; 3]>,
     old_inv: i32,
+}
+
+/// An attributed hit (`/damage`): its exact `ClientboundDamageEventPacket`
+/// and `ClientboundHurtAnimationPacket` yaw, the hurt sound, and the
+/// knockback (`dealDefaultKnockback`), replacing the defaults of
+/// [`InstanceDir::finish_direct_damage`].
+struct Attributed {
+    event: Vec<u8>,
+    hurt_yaw: f32,
+    sound: Option<(&'static str, [f64; 3])>,
 }
 
 impl InstanceDir {
@@ -234,9 +245,37 @@ impl InstanceDir {
     }
 
     fn finish_direct_damage(&mut self, shared: gameplay::Shared, info: DirectDamage) {
+        self.finish_damage(shared, info, None);
+    }
+
+    fn finish_damage(
+        &mut self,
+        shared: gameplay::Shared,
+        info: DirectDamage,
+        attributed: Option<Attributed>,
+    ) {
         let target = info.target;
-        let (health, dead, health_pkt, inv_update, abs_pkt, cleared, scores) = {
+        let (health, dead, health_pkt, inv_update, abs_pkt, cleared, scores, death_message) = {
             let mut game = shared.lock().unwrap();
+            // `CombatTracker.getDeathMessage` for an attributed killing blow.
+            let death_message = if game.dead {
+                game.last_cause.take().map(|cause| {
+                    let profile = &self.members[&target].profile;
+                    let victim = crate::commands::ops::display_name(&profile.name, profile.uuid);
+                    let tick = game.tick(Instant::now());
+                    let credit = game
+                        .kill_credit
+                        .as_ref()
+                        .filter(|c| tick.saturating_sub(c.tick) <= crate::damage::KILL_CREDIT_TICKS)
+                        .map(|c| &c.party);
+                    crate::damage::death_message(victim, &cause, credit)
+                })
+            } else {
+                None
+            };
+            if game.dead {
+                game.kill_credit = None;
+            }
             let closed_menu = if game.dead { game.close_menu() } else { None };
             let inv_changed = info.old_inv != game.inventory.revision || closed_menu.is_some();
             let inv_update = inv_changed.then(|| {
@@ -269,6 +308,7 @@ impl InstanceDir {
                 abs_pkt,
                 cleared,
                 game.scores.clone().filter(|_| game.dead),
+                death_message,
             )
         };
         let mut packets = vec![pvp::metadata(target, health)];
@@ -287,11 +327,15 @@ impl InstanceDir {
             self.critical(target, gameplay::Delivery::packets(None, own));
             packets.push(pvp::entity_shared_flags(target, 0));
         }
+        let (event, hurt_yaw, sound) = match attributed {
+            Some(a) => (a.event, a.hurt_yaw, a.sound),
+            None => (pvp::damage(target, info.source, info.damage_type), 0., None),
+        };
+        if let Some((name, at)) = sound {
+            self.sound(target, name, at);
+        }
         if info.fresh {
-            packets.extend([
-                pvp::damage(target, info.source, info.damage_type),
-                pvp::hurt(target, 0.),
-            ]);
+            packets.extend([event, pvp::hurt(target, hurt_yaw)]);
             if let Some(vel) = info.velocity {
                 self.critical(
                     target,
@@ -309,10 +353,11 @@ impl InstanceDir {
         self.broadcast_critical(target, packets, true);
         self.critical(target, gameplay::Delivery::packets(None, vec![health_pkt]));
         if dead {
-            self.critical(
-                target,
-                gameplay::Delivery::packets(None, vec![self.killed_packet(target)]),
-            );
+            let killed = match &death_message {
+                Some(message) => self.death_message(target, message),
+                None => self.killed_packet(target),
+            };
+            self.critical(target, gameplay::Delivery::packets(None, vec![killed]));
             self.critical(target, gameplay::Delivery::Died);
             self.score_death(target, Some(info.source), scores);
         }
@@ -388,6 +433,210 @@ impl InstanceDir {
                 velocity: None,
                 old_inv,
             },
+        );
+        true
+    }
+
+    /// `ServerPlayer.die` with a vanilla death message: the victim's
+    /// `ClientboundPlayerCombatKillPacket`, and `broadcastSystemMessage` to
+    /// every player of the world, while `show_death_messages`; otherwise
+    /// `CommonComponents.EMPTY` and no chat.
+    fn death_message(&self, target: i32, message: &Component) -> Vec<u8> {
+        if !self.rules.bool(crate::gamerules::Rule::ShowDeathMessages) {
+            return pvp::killed_message(target, "");
+        }
+        if let Ok(chat) = smolmc_protocol_777::text::system_chat(message, false) {
+            let packets: Arc<[Vec<u8>]> = Arc::from([chat]);
+            let at = Instant::now();
+            for &member in self.members.keys() {
+                self.critical(
+                    member,
+                    gameplay::Delivery::Packets {
+                        entity: None,
+                        packets: Arc::clone(&packets),
+                        at,
+                    },
+                );
+            }
+        }
+        pvp::killed_component(target, message)
+    }
+
+    /// `/damage <target> <amount> <type> [at <pos> | by <entity> [from
+    /// <cause>]]` on a player: `Player.hurtServer` → `LivingEntity.
+    /// hurtServer` → `actuallyHurt`, in vanilla's order. Returns
+    /// `hurtServer`'s result.
+    pub(super) fn apply_command_damage(
+        &mut self,
+        target: i32,
+        amount: f32,
+        cause: crate::damage::Cause,
+        at: Option<[f64; 3]>,
+        now: Instant,
+    ) -> bool {
+        use crate::damage as dmg;
+        let Some(t) = dmg::info(cause.type_id) else {
+            return false;
+        };
+        let Some(shared) = self.members.get(&target).and_then(|m| m.game.clone()) else {
+            return false;
+        };
+        let pose_of = |id: i32| {
+            self.members
+                .get(&id)
+                .map(|m| m.pending.lock().unwrap().latest.state)
+        };
+        let Some(target_pose) = pose_of(target) else {
+            return false;
+        };
+        // `DamageSource.getSourcePosition`: the direct entity's position,
+        // else the explicit `at` location.
+        let source_pos = match cause.direct.as_ref() {
+            Some(d) => pose_of(d.entity).map(|p| p.position),
+            None => at,
+        };
+        let player_cause = cause.causing.clone();
+        let rules = Arc::clone(&self.rules);
+        let (old_inv, fresh, velocity) = {
+            let mut game = shared.lock().unwrap();
+            if !game.item_active || game.dead {
+                return false;
+            }
+            let bypass_invulnerability = t.is(dmg::TAG_BYPASSES_INVULNERABILITY);
+            // `Player.isInvulnerableTo`: the game-rule tags.
+            let class = if t.is(dmg::TAG_IS_DROWNING) {
+                crate::gamerules::DamageClass::Drowning
+            } else if t.is(dmg::TAG_IS_FALL) {
+                crate::gamerules::DamageClass::Fall
+            } else if t.is(dmg::TAG_IS_FIRE) {
+                crate::gamerules::DamageClass::Fire
+            } else if t.is(dmg::TAG_IS_FREEZING) {
+                crate::gamerules::DamageClass::Freezing
+            } else {
+                crate::gamerules::DamageClass::Other
+            };
+            if game.rules.blocks_damage(class) {
+                return false;
+            }
+            // `abilities.invulnerable` (creative and spectator).
+            if (game.mode == 1 || game.mode == 3) && !bypass_invulnerability {
+                return false;
+            }
+            let mut amount = amount;
+            if cause.scales_with_difficulty() {
+                amount = rules.scale_damage(amount);
+            }
+            if amount == 0. {
+                return false;
+            }
+            if t.is(dmg::TAG_IS_FIRE) && game.effects.has_fire_resistance() {
+                return false;
+            }
+            let amount = amount.max(0.);
+            let amount =
+                if t.is(dmg::TAG_DAMAGES_HELMET) && game.inventory.slots[5] != pvp::Item::Empty {
+                    if game.item_config.policy != gameplay::InventoryPolicy::ArenaKit {
+                        game.inventory.hurt_helmet(amount);
+                    }
+                    amount * 0.75
+                } else {
+                    amount
+                };
+            let amount = if amount.is_finite() { amount } else { f32::MAX };
+            game.refresh_terrain();
+            game.advance_motion(now);
+            let grounded = game.motion_state().2;
+            let old_inv = game.inventory.revision;
+            let spec = gameplay::Hurt {
+                bypass_armor: t.is(dmg::TAG_BYPASSES_ARMOR),
+                bypass_effects: t.is(dmg::TAG_BYPASSES_EFFECTS),
+                bypass_resistance: t.is(dmg::TAG_BYPASSES_RESISTANCE),
+                bypass_cooldown: t.is(dmg::TAG_BYPASSES_COOLDOWN),
+                exhaustion: t.exhaustion,
+            };
+            let Some((_, fresh)) = game.hurt_by(amount, now, spec) else {
+                return false;
+            };
+            game.last_cause = Some(Box::new(cause.clone()));
+            // `resolvePlayerResponsibleForDamage`.
+            if let Some(p) = player_cause.clone() {
+                let tick = game.tick(now);
+                game.kill_credit = Some(Box::new(dmg::KillCredit { party: p, tick }));
+            }
+            game.schedule_regen(now);
+            // `dealDefaultKnockback` (no `no_knockback` tag): away from the
+            // source position, or a random direction without one.
+            let velocity = (fresh && !t.is(dmg::TAG_NO_KNOCKBACK) && !game.dead).then(|| {
+                let away = source_pos.map_or([0., 0.], |s| {
+                    [
+                        target_pose.position[0] - s[0],
+                        target_pose.position[2] - s[2],
+                    ]
+                });
+                let resistance = if game.item_config.policy != gameplay::InventoryPolicy::ArenaKit {
+                    game.inventory.resistance()
+                } else {
+                    0.
+                };
+                let v = gameplay::directed_knockback(
+                    game.velocity,
+                    away,
+                    grounded,
+                    0.4000000059604645 * (1. - resistance),
+                );
+                game.velocity = v;
+                v
+            });
+            (old_inv, fresh, velocity)
+        };
+        let causing = cause.causing.as_ref().map(|c| c.entity);
+        let direct = cause.direct.as_ref().map(|d| d.entity);
+        // `ServerPlayer.indicateDamage`.
+        let hurt_yaw = match source_pos {
+            Some(s) if !t.is(dmg::TAG_NO_KNOCKBACK) => {
+                let (xd, zd) = (
+                    s[0] - target_pose.position[0],
+                    s[2] - target_pose.position[2],
+                );
+                (zd.atan2(xd) * 57.2957763671875 - f64::from(target_pose.rotation[0])) as f32
+            }
+            _ => 0.,
+        };
+        let sound = match t.effects {
+            1 => "minecraft:enchant.thorns.hit",
+            2 => "minecraft:entity.player.hurt_drown",
+            3 => "minecraft:entity.player.hurt_on_fire",
+            4 => "minecraft:entity.player.hurt_sweet_berry_bush",
+            5 => "minecraft:entity.player.hurt_freeze",
+            _ => "minecraft:entity.player.hurt",
+        };
+        let dead = shared.lock().unwrap().dead;
+        let sound = if dead {
+            "minecraft:entity.player.death"
+        } else {
+            sound
+        };
+        self.finish_damage(
+            shared,
+            DirectDamage {
+                target,
+                source: causing.unwrap_or(0),
+                damage_type: cause.type_id,
+                fresh,
+                velocity,
+                old_inv,
+            },
+            Some(Attributed {
+                event: pvp::damage_event(
+                    target,
+                    cause.type_id,
+                    causing,
+                    direct,
+                    if direct.is_none() { at } else { None },
+                ),
+                hurt_yaw,
+                sound: fresh.then_some((sound, target_pose.position)),
+            }),
         );
         true
     }

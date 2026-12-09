@@ -372,6 +372,15 @@ impl InstanceDir {
                     self.inventory_sync(entity);
                 }
             }
+            PlayerOp::Damage {
+                amount,
+                cause,
+                at,
+                reply,
+            } => {
+                let hurt = self.apply_command_damage(entity, amount, *cause, at, Instant::now());
+                let _ = reply.send(hurt);
+            }
             PlayerOp::ClearInventory => {
                 if let Some(g) = self.members.get(&entity).and_then(|m| m.game.clone()) {
                     {

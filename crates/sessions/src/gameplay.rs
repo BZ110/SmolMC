@@ -63,6 +63,18 @@ impl DamageTypes {
         }
     }
 }
+/// Damage type tags that change `LivingEntity.hurtServer` /
+/// `actuallyHurt` (`DamageTypeTags`), plus `DamageType.exhaustion`.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Hurt {
+    pub bypass_armor: bool,
+    pub bypass_effects: bool,
+    pub bypass_resistance: bool,
+    pub bypass_cooldown: bool,
+    /// Food exhaustion of a hit that is not fully absorbed
+    /// (`Player.actuallyHurt`).
+    pub exhaustion: f32,
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UseKind {
     Eat,
@@ -206,6 +218,12 @@ pub struct State {
     pub last_synced_absorption: f32,
     pub ender_pearl_cooldown_until: Option<Instant>,
     pub dead: bool,
+    /// The attributed source of the last damage taken (`/damage`), read
+    /// by the death message. Any other damage clears it.
+    pub(crate) last_cause: Option<Box<crate::damage::Cause>>,
+    /// `LivingEntity.lastHurtByPlayer` (kill credit), with the tick of the
+    /// hit; valid for `damage::KILL_CREDIT_TICKS`.
+    pub(crate) kill_credit: Option<Box<crate::damage::KillCredit>>,
     origin: Instant,
     last_attack: u64,
     last_hurt: u64,
@@ -340,6 +358,8 @@ impl State {
             last_synced_absorption: 0.,
             ender_pearl_cooldown_until: None,
             dead: false,
+            last_cause: None,
+            kill_credit: None,
             origin: now,
             last_attack: 0,
             last_hurt: 0,
@@ -535,11 +555,28 @@ impl State {
         now: Instant,
         use_armor: bool,
     ) -> Option<(f32, bool)> {
+        self.last_cause = None;
+        self.hurt_by(
+            damage,
+            now,
+            Hurt {
+                bypass_armor: !use_armor,
+                ..Hurt::default()
+            },
+        )
+    }
+    /// `LivingEntity.hurtServer` from the cooldown check through
+    /// `actuallyHurt`, with the damage type's tags in `spec`. Returns the
+    /// damage after armor and effects, and whether it was a fresh hit
+    /// (`tookFullDamage`); `None` when the hurt cooldown rejects it.
+    pub fn hurt_by(&mut self, damage: f32, now: Instant, spec: Hurt) -> Option<(f32, bool)> {
         if self.dead || !damage.is_finite() || damage <= 0. {
             return None;
         }
         let tick = self.tick(now);
-        let fresh = self.last_damage == 0. || tick.saturating_sub(self.last_hurt) >= 10;
+        let fresh = spec.bypass_cooldown
+            || self.last_damage == 0.
+            || tick.saturating_sub(self.last_hurt) >= 10;
         let applied = if fresh {
             self.last_hurt = tick;
             damage
@@ -550,7 +587,8 @@ impl State {
             damage - self.last_damage
         };
         self.last_damage = damage;
-        let applied = if use_armor && self.item_config.policy != InventoryPolicy::ArenaKit {
+        let applied = if !spec.bypass_armor && self.item_config.policy != InventoryPolicy::ArenaKit
+        {
             // Vanilla wears armor before reading attributes, so a broken piece
             // no longer mitigates this hit. Raw iframe comparison stays intact.
             self.inventory.hurt_armor(applied);
@@ -559,10 +597,17 @@ impl State {
         } else {
             applied
         };
-        let applied = applied * self.effects.resistance_multiplier();
+        let applied = if spec.bypass_effects || spec.bypass_resistance {
+            applied
+        } else {
+            applied * self.effects.resistance_multiplier()
+        };
         let absorbed = applied.min(self.effects.absorption);
         self.effects.absorption = (self.effects.absorption - absorbed).max(0.);
         let remaining = (applied - absorbed).max(0.);
+        if remaining != 0. && spec.exhaustion > 0. {
+            self.add_exhaustion(spec.exhaustion, now);
+        }
         self.health = (self.health - remaining).max(0.);
         self.dead = self.health == 0.;
         if self.dead {

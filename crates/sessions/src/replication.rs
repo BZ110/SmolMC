@@ -232,6 +232,15 @@ pub enum PlayerOp {
         id: i32,
         max: i32,
     },
+    /// `/damage`: `Entity.hurtServer(level, source, amount)`; the reply is
+    /// its result (`commands.damage.invulnerable` when false).
+    Damage {
+        amount: f32,
+        cause: Box<crate::damage::Cause>,
+        /// `damage ... at <location>`: the source position.
+        at: Option<[f64; 3]>,
+        reply: oneshot::Sender<bool>,
+    },
 }
 pub struct Hub {
     sender: mpsc::Sender<Command>,

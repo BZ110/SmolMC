@@ -14,6 +14,7 @@ use smolmc_world::{
 pub mod commands;
 pub mod control;
 mod crafting;
+pub mod damage;
 pub mod effects;
 pub mod env;
 mod furnace;
@@ -1085,6 +1086,14 @@ impl Service {
                     }
                 }
                 commands::Deferred::Blocks(job) => job.finish(&mut ctx).await,
+                commands::Deferred::Damage { rx, amount, target } => {
+                    match tokio::time::timeout(Duration::from_secs(2), rx).await {
+                        Ok(Ok(hurt)) => commands::finish_damage(&mut ctx, hurt, amount, target),
+                        _ => {
+                            ctx.failure(smolmc_protocol_777::text::Component::key("command.failed"))
+                        }
+                    }
+                }
             }
         }
     }

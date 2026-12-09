@@ -585,6 +585,29 @@ pub fn damage(id: i32, source: i32, damage_type: i32) -> Vec<u8> {
     o.boolean(false);
     o.finish()
 }
+/// `ClientboundDamageEventPacket`: entity, damage type, causing and
+/// direct entity ids (each `id + 1`, 0 for none) and the optional source
+/// position.
+pub fn damage_event(
+    id: i32,
+    damage_type: i32,
+    causing: Option<i32>,
+    direct: Option<i32>,
+    position: Option<[f64; 3]>,
+) -> Vec<u8> {
+    let mut o = Encoder::new(0x19);
+    o.varint(id);
+    o.varint(damage_type);
+    o.varint(causing.map_or(0, |c| c + 1));
+    o.varint(direct.map_or(0, |d| d + 1));
+    o.boolean(position.is_some());
+    if let Some(p) = position {
+        for v in p {
+            o.raw(&v.to_be_bytes());
+        }
+    }
+    o.finish()
+}
 pub fn hurt(id: i32, yaw: f32) -> Vec<u8> {
     let mut o = Encoder::new(0x2b);
     o.varint(id);
@@ -619,6 +642,15 @@ pub fn entity_event(id: i32, event: u8) -> Vec<u8> {
 }
 pub fn killed(id: i32) -> Vec<u8> {
     killed_message(id, "You were defeated in the arena.")
+}
+/// `ClientboundPlayerCombatKillPacket` with a text component message.
+pub fn killed_component(id: i32, message: &crate::text::Component) -> Vec<u8> {
+    let mut o = Encoder::new(0x45);
+    o.varint(id);
+    let mut body = Vec::with_capacity(96);
+    message.write_nbt(&mut body);
+    o.raw(&body);
+    o.finish()
 }
 /// `ClientboundPlayerCombatKillPacket` with a plain-text message (an NBT
 /// string tag; `""` is `CommonComponents.EMPTY`).

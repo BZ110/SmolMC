@@ -17,6 +17,7 @@ pub mod blocks;
 #[cfg(all(test, unix, feature = "vanilla-likeness"))]
 mod capture;
 mod chat;
+mod combat;
 mod data;
 pub mod dispatch;
 mod env;
@@ -37,6 +38,7 @@ pub mod suggest;
 pub mod tree;
 
 use args::{Coords, Value};
+pub use combat::finish_damage;
 use dispatch::{Level, parse_error_messages};
 pub use handlers::{ClockOp, finish_clock, finish_world_info};
 use ops::{Operators, Target};
@@ -103,6 +105,12 @@ pub enum Deferred {
     /// A `/setblock`, `/fill` or `/clone` terrain transaction; its
     /// feedback is sent once the edit is committed.
     Blocks(Box<blocks::Job>),
+    /// `/damage`: the world's `hurtServer` result.
+    Damage {
+        rx: tokio::sync::oneshot::Receiver<bool>,
+        amount: f32,
+        target: Component,
+    },
 }
 
 /// Everything a handler sees.
@@ -338,6 +346,7 @@ static HANDLERS: &[(&str, Handler)] = &[
     ("bossbar", handlers::bossbar),
     ("clear", handlers::clear),
     ("clone", blocks::clone),
+    ("damage", combat::damage),
     ("data", data::data),
     ("datapack", packs::datapack),
     ("defaultgamemode", gamerule::defaultgamemode),
