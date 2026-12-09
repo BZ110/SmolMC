@@ -805,7 +805,7 @@ pub fn block_sound(name: &str, position: [i32; 3], seed: i64, volume: f32) -> Ve
         1.0,
     )
 }
-fn positioned_sound(
+pub fn positioned_sound(
     name: &str,
     position: [f64; 3],
     seed: i64,

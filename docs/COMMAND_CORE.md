@@ -238,3 +238,14 @@ a `Deferred` variant and its completion in `Service::complete_commands`.
   to players in its strike box; no fire blocks, rods or conversions),
   `snowball`, `egg`, `ender_pearl` and `arrow` (`Motion`). Every other
   entity type fails with `commands.summon.failed`.
+- `/random`, `/stopwatch`, `/version`, `/transfer`, `/playsound`,
+  `/stopsound` and `/stop` are in `commands/misc.rs`. Random sequences
+  and stopwatches are server-wide and in memory (vanilla saves them in
+  saved data). `/random` draws from one server RNG, not from per-level or
+  per-sequence vanilla streams (values are not protocol-visible). `/stop`
+  sends `commands.stop.stopping`, disconnects every player with
+  `multiplayer.disconnect.server_shutdown` and resolves
+  `Service::stop_requested`, which the server binary treats like SIGTERM.
+- `/time` addresses the overworld or End clock (`of <clock>`, else the
+  source dimension's default clock; the Nether has none) and supports
+  `rate`.

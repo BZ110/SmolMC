@@ -610,7 +610,9 @@ pub fn clear(ctx: &mut Ctx<'_>) -> R {
                 .filter(|i| matches(**i))
                 .map(|i| i32::from(i.count()))
                 .sum();
-            total += if max >= 0 { n.min(max) } else { n };
+            // `Inventory.clearOrCountMatchingItems`: a limit of 0 only
+            // counts every match.
+            total += if max > 0 { n.min(max) } else { n };
         }
         if max != 0 {
             match filter.as_deref() {
@@ -1494,7 +1496,8 @@ pub fn bossbar(ctx: &mut Ctx<'_>) -> R {
     let display = bar.display(&id);
     let mut notify: Vec<(Target, Vec<u8>)> = Vec::new();
     let result = if ctx.literal("remove") {
-        for p in &bar.players {
+        // `ServerBossEvent.removeAllPlayers`: a packet only while visible.
+        for p in bar.players.iter().filter(|_| bar.visible) {
             notify.push((p.clone(), wire::boss_event_remove(&bar.uuid)));
         }
         bars.remove(&id);
@@ -1553,12 +1556,15 @@ pub fn bossbar(ctx: &mut Ctx<'_>) -> R {
         if bar.value == v {
             return Err(CommandError::new("commands.bossbar.set.value.unchanged"));
         }
+        let before = bar.progress();
         bar.value = v;
-        for p in &bar.players {
-            notify.push((
-                p.clone(),
-                wire::boss_event_progress(&bar.uuid, bar.progress()),
-            ));
+        if bar.visible && bar.progress() != before {
+            for p in &bar.players {
+                notify.push((
+                    p.clone(),
+                    wire::boss_event_progress(&bar.uuid, bar.progress()),
+                ));
+            }
         }
         (
             tr(
@@ -1572,12 +1578,15 @@ pub fn bossbar(ctx: &mut Ctx<'_>) -> R {
         if bar.max == v {
             return Err(CommandError::new("commands.bossbar.set.max.unchanged"));
         }
+        let before = bar.progress();
         bar.max = v;
-        for p in &bar.players {
-            notify.push((
-                p.clone(),
-                wire::boss_event_progress(&bar.uuid, bar.progress()),
-            ));
+        if bar.visible && bar.progress() != before {
+            for p in &bar.players {
+                notify.push((
+                    p.clone(),
+                    wire::boss_event_progress(&bar.uuid, bar.progress()),
+                ));
+            }
         }
         (
             tr(
@@ -1592,7 +1601,7 @@ pub fn bossbar(ctx: &mut Ctx<'_>) -> R {
             return Err(CommandError::new("commands.bossbar.set.color.unchanged"));
         }
         bar.color = c;
-        for p in &bar.players {
+        for p in bar.players.iter().filter(|_| bar.visible) {
             notify.push((p.clone(), bar_update_style(bar)));
         }
         (
@@ -1608,7 +1617,7 @@ pub fn bossbar(ctx: &mut Ctx<'_>) -> R {
             return Err(CommandError::new("commands.bossbar.set.style.unchanged"));
         }
         bar.style = s;
-        for p in &bar.players {
+        for p in bar.players.iter().filter(|_| bar.visible) {
             notify.push((p.clone(), bar_update_style(bar)));
         }
         (
@@ -1623,7 +1632,7 @@ pub fn bossbar(ctx: &mut Ctx<'_>) -> R {
             return Err(CommandError::new("commands.bossbar.set.name.unchanged"));
         }
         bar.name = name;
-        for p in &bar.players {
+        for p in bar.players.iter().filter(|_| bar.visible) {
             notify.push((p.clone(), bar_update_name(bar)));
         }
         (

@@ -25,6 +25,7 @@ pub mod exec;
 pub(crate) mod gamerule;
 mod handlers;
 pub mod item_arg;
+pub mod misc;
 pub mod ops;
 mod packs;
 pub mod player;
@@ -67,6 +68,8 @@ pub struct Core {
     pub env: Arc<crate::env::Registry>,
     /// `spawn-protection` with the operator list and the world spawn.
     pub protection: Arc<crate::properties::SpawnProtection>,
+    /// Random sequences, stopwatches and the `/stop` request.
+    pub misc: misc::Misc,
 }
 
 impl Default for Core {
@@ -82,6 +85,7 @@ impl Default for Core {
             admin: admin::Admin::default(),
             player: player::Family::default(),
             env: Arc::default(),
+            misc: misc::Misc::default(),
         }
     }
 }
@@ -379,6 +383,8 @@ static HANDLERS: &[(&str, Handler)] = &[
     ("op", handlers::op),
     ("pardon", admin::pardon),
     ("pardon-ip", admin::pardon_ip),
+    ("playsound", misc::playsound),
+    ("random", misc::random),
     ("reload", packs::reload),
     ("save-all", admin::save_all),
     ("save-off", admin::save_off),
@@ -390,6 +396,9 @@ static HANDLERS: &[(&str, Handler)] = &[
     ("setidletimeout", admin::setidletimeout),
     ("setworldspawn", player::setworldspawn),
     ("spawnpoint", player::spawnpoint),
+    ("stop", misc::stop),
+    ("stopsound", misc::stopsound),
+    ("stopwatch", misc::stopwatch),
     ("summon", handlers::summon),
     ("tag", score_cmds::tag),
     ("team", score_cmds::team),
@@ -399,7 +408,9 @@ static HANDLERS: &[(&str, Handler)] = &[
     ("tick", env::tick),
     ("time", handlers::time),
     ("title", handlers::title),
+    ("transfer", misc::transfer),
     ("trigger", score_cmds::trigger),
+    ("version", misc::version),
     ("weather", env::weather),
     ("whitelist", admin::whitelist),
     ("worldborder", env::worldborder),

@@ -1404,6 +1404,17 @@ impl Service {
             |c| c.bytes(),
         )
     }
+    /// Resolves once `/stop` ran (`MinecraftServer.halt`).
+    pub async fn stop_requested(&self) {
+        let misc = &self.commands.misc;
+        loop {
+            let notified = misc.stop.notified();
+            if misc.stopping.load(Relaxed) {
+                return;
+            }
+            notified.await;
+        }
+    }
     pub async fn shutdown(&self) -> io::Result<()> {
         self.auth.wait_idle().await?;
         self.worlds.stop_lighting().await?;

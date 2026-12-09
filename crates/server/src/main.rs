@@ -649,7 +649,18 @@ async fn run() -> io::Result<()> {
         listener,
         config,
         Arc::clone(&metrics),
-        shutdown_signal(),
+        {
+            let service = Arc::clone(&service);
+            async move {
+                tokio::select! {
+                    _ = shutdown_signal() => {},
+                    _ = service.stop_requested() => {
+                        // Let the disconnect packets reach the players.
+                        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                    },
+                }
+            }
+        },
         move |connection, context| {
             let sessions = Arc::clone(&sessions);
             async move { sessions.handle(connection, context).await }

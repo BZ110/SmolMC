@@ -209,10 +209,10 @@ impl ActiveEffects {
     pub fn speed_attribute(&self) -> f64 {
         let mut mul = 1.0_f64;
         if let Some(amp) = self.amplifier(EffectKind::Speed) {
-            mul += 0.2 * f64::from(amp + 1);
+            mul += 0.2 * (f64::from(amp) + 1.0);
         }
         if let Some(amp) = self.amplifier(EffectKind::Slowness) {
-            mul = (mul - 0.15 * f64::from(amp + 1)).max(0.05);
+            mul = (mul - 0.15 * (f64::from(amp) + 1.0)).max(0.05);
         }
         0.1 * mul
     }
@@ -220,17 +220,17 @@ impl ActiveEffects {
     pub fn melee_bonus(&self) -> f32 {
         let mut bonus = 0.0_f32;
         if let Some(amp) = self.amplifier(EffectKind::Strength) {
-            bonus += 3.0 * f32::from(amp + 1);
+            bonus += 3.0 * (f32::from(amp) + 1.0);
         }
         if let Some(amp) = self.amplifier(EffectKind::Weakness) {
-            bonus -= 4.0 * f32::from(amp + 1);
+            bonus -= 4.0 * (f32::from(amp) + 1.0);
         }
         bonus
     }
 
     pub fn resistance_multiplier(&self) -> f32 {
         if let Some(amp) = self.amplifier(EffectKind::Resistance) {
-            (1.0 - 0.2 * f32::from(amp + 1)).max(0.0)
+            (1.0 - 0.2 * (f32::from(amp) + 1.0)).max(0.0)
         } else {
             1.0
         }
@@ -287,7 +287,7 @@ impl ActiveEffects {
         }
 
         if kind == EffectKind::Absorption {
-            let target = 4.0 * f32::from(amplifier + 1);
+            let target = 4.0 * (f32::from(amplifier) + 1.0);
             if target > self.absorption {
                 self.absorption = target;
                 out.absorption_changed = true;
@@ -386,8 +386,8 @@ impl ActiveEffects {
                     EffectKind::Regeneration => out.heal += 1.0,
                     EffectKind::Poison => out.poison_damage += 1.0,
                     EffectKind::Wither => out.wither_damage += 1.0,
-                    EffectKind::Hunger => out.exhaustion += 0.1 * f32::from(amp + 1),
-                    EffectKind::Saturation => out.saturation_food += i32::from(amp + 1),
+                    EffectKind::Hunger => out.exhaustion += 0.1 * (f32::from(amp) + 1.0),
+                    EffectKind::Saturation => out.saturation_food += i32::from(amp) + 1,
                     _ => {}
                 }
             }
