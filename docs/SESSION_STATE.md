@@ -63,7 +63,7 @@ agent's copy is `/tmp/vl-work/perf-<N>`, a `git archive` of `e862496` with its
 own git repo. Deliverables (`agent<N>-report.md`, `agent<N>-*.patch`, and
 agent 7's `agent7-verification.md`) go to that perf folder, NOT into the repo.
 Merge a perf patch only after agent 7 accepts it with numbers, one at a time,
-with `--3way`, and with the World/Combat shards showing zero regressions. If
+with `--3way`, and with the World/Combat shards showing zero regressions. Agent 6 finished (2026-12-08 late): 6 fix patches plus 1 probe patch. Two of them, `agent6-parse-depth` and `agent6-snbt-depth`, fix whole-process stack-overflow aborts from 32 KB command or SNBT input. They are correctness and security fixes: merge them first, even without a perf verdict. Agent 6's report lists ten unfixed issues, N1 to N10, for scheduling. Agents 1, 3 and 4 have also finished; their reports are in the perf folder. Overlap: agent 1's `lighting-concurrency` and agent 3's `incremental-skylight` both change lighting. Merge agent 3 first, since it makes skylight about 100x cheaper, then re-measure whether agent 1's concurrency patch still pays for its cost to login threads. Merge agent 4's `chunk-scratch` and `destroy-forget` before `fanout-buffers` (optional; it costs memory). If
 the scratchpad is wiped, the copies under /tmp/vl-work/perf-* still hold the
 work as git commits.
 
