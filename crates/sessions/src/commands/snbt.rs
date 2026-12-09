@@ -370,7 +370,12 @@ fn number(text: &str) -> Option<Tag> {
     if !core.is_empty() && core.bytes().all(|b| (b as char).is_digit(radix)) {
         let v = i128::from_str_radix(core, radix).ok()?;
         let v = if neg { -v } else { v };
-        let kind = suffix.trim_start_matches(['u', 's']);
+        // `u`/`s` signedness prefix, then the size (`6s` is a short).
+        let kind = if suffix.len() == 2 {
+            &suffix[1..]
+        } else {
+            suffix
+        };
         return Some(match kind {
             "b" => Tag::Byte(
                 i8::try_from(v)

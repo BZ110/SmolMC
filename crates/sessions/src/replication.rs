@@ -28,6 +28,7 @@ use tokio::{
 };
 
 mod combat;
+mod command_blocks;
 mod entities;
 mod fluids;
 pub(crate) mod items;
@@ -173,6 +174,13 @@ pub enum WorldOp {
     QueryClock { reply: oneshot::Sender<ClockState> },
     /// The `advance_time` game rule changed (`onGameRuleChanged`).
     AdvanceTime { enabled: bool },
+    /// Side effects of a committed `/setblock`, `/fill` or `/clone`:
+    /// `Level.destroyBlock` events and drops, then neighbour updates of
+    /// non-strict placements.
+    CommandBlocks {
+        destroyed: Vec<([i32; 3], smolmc_world::Material)>,
+        updated: Vec<([i32; 3], smolmc_world::Material)>,
+    },
 }
 
 /// A world's clock as `/time` sees it.

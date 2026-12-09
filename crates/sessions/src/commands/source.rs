@@ -52,6 +52,14 @@ pub struct Source {
     /// (yaw, pitch); vanilla stores `Vec2(xRot, yRot)`.
     pub rot: [f32; 2],
     pub world: WorldHandle,
+    /// The `CommandSource` that receives feedback when `execute as` gave
+    /// the stack another entity (`CommandSourceStack.withEntity` keeps the
+    /// original source). `None`: `origin` itself.
+    pub caller: Option<Origin>,
+    /// `EntityAnchorArgument.Anchor.EYES` (`execute anchored eyes`).
+    pub anchor_eyes: bool,
+    /// Index into `commands::exec::DIMENSIONS` (`execute in`).
+    pub dimension: u8,
 }
 
 impl Source {
@@ -70,6 +78,9 @@ impl Source {
             pos,
             rot,
             world,
+            caller: None,
+            anchor_eyes: false,
+            dimension: 0,
         }
     }
     /// `MinecraftServer.createCommandSourceStack`.
@@ -80,6 +91,9 @@ impl Source {
             pos: spawn.map(f64::floor),
             rot: [0.0, 0.0],
             world,
+            caller: None,
+            anchor_eyes: false,
+            dimension: 0,
         }
     }
     pub fn uuid(&self) -> Option<[u8; 16]> {
@@ -99,6 +113,17 @@ impl Source {
         match &self.origin {
             Origin::Player { uuid, name, .. } => display_name(name, *uuid),
             Origin::Console => Component::literal("Server"),
+        }
+    }
+    /// The origin feedback is delivered to (`CommandSourceStack.source`).
+    pub fn feedback(&self) -> &Origin {
+        self.caller.as_ref().unwrap_or(&self.origin)
+    }
+    /// UUID of the player that receives this source's feedback.
+    pub fn feedback_uuid(&self) -> Option<[u8; 16]> {
+        match self.feedback() {
+            Origin::Player { uuid, .. } => Some(*uuid),
+            Origin::Console => None,
         }
     }
     pub fn text_name(&self) -> &str {
@@ -122,7 +147,7 @@ pub struct Output {
 
 impl Output {
     fn deliver(&mut self, source: &Source, message: &Component) {
-        match source.origin {
+        match source.feedback() {
             Origin::Player { .. } => {
                 if let Ok(p) = system_chat(message, false) {
                     self.to_source.push(p);
@@ -141,11 +166,11 @@ impl Output {
         message: Component,
         broadcast: bool,
     ) {
-        let accepts = match source.origin {
+        let accepts = match source.feedback() {
             Origin::Player { .. } => rules.send_command_feedback,
             Origin::Console => true,
         };
-        let inform = match source.origin {
+        let inform = match source.feedback() {
             Origin::Player { .. } => true,
             Origin::Console => rules.broadcast_console_to_ops,
         };
@@ -162,9 +187,9 @@ impl Output {
             if rules.send_command_feedback
                 && let Ok(p) = system_chat(&admin, false)
             {
-                ops.send_to_ops(source.uuid(), &Arc::from(p));
+                ops.send_to_ops(source.feedback_uuid(), &Arc::from(p));
             }
-            if !matches!(source.origin, Origin::Console) && rules.log_admin_commands {
+            if !matches!(source.feedback(), Origin::Console) && rules.log_admin_commands {
                 self.log.push(admin.plain());
             }
         }

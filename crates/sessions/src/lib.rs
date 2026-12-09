@@ -979,6 +979,7 @@ impl Service {
                         commands::finish_world_info(&mut ctx, world, info);
                     }
                 }
+                commands::Deferred::Blocks(job) => job.finish(&mut ctx).await,
             }
         }
     }

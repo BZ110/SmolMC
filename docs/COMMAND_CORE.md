@@ -169,9 +169,29 @@ a `Deferred` variant and its completion in `Service::complete_commands`.
 
 - Brigadier tries argument children in packet order, which is the
   dispatcher's insertion order.
-- `execute` forks and modifiers are not run. Only plain aliases such as
-  `tp`, `xp`, `tell`, `w`, `tm` and `execute run` may precede the executed
-  command.
+- `execute` runs in `commands/exec.rs` (`BuildContexts` model): one cost
+  per modifier stage and per execution against `max_command_sequence_length`,
+  `command.forkLimit` against `max_command_forks`, silent errors once a
+  stage forks, and `store` callbacks chained in order. Selectors see
+  players only, so `as`/`at`/`if entity` fork over players; `summon`,
+  `on`, `if biome|items|stopwatch` are not modelled. The limits
+  (`max_command_forks`, `max_command_sequence_length`,
+  `max_block_modifications`) are read from the source world's game rules
+  (`crate::gamerules`) each time a command runs, so `/gamerule` changes
+  apply at once. `execute if|unless score` and `execute store ... score`
+  use the server scoreboard (`ctx.svc.commands.scores`) and the holder
+  resolution of `/scoreboard`; stores go through `Board::edit`, so their
+  packets are queued and flushed like `/scoreboard players set`.
+- `/setblock`, `/fill` and `/clone` (`commands/blocks.rs`) read under one
+  catalog lock and commit through `Worlds::submit_terrain` in
+  `MAX_EDIT_BATCH` transactions; feedback follows the commit
+  (`Deferred::Blocks`). Loaded chunks are the stored terrain plus every
+  column within `VIEW_RADIUS` of a player; blocks outside the stored
+  terrain cannot be placed (`command.failed`).
+- `/data` (`commands/data.rs`) covers storage (in memory) and player
+  reads; block entities fail with `command.failed`. `/datapack`,
+  `/function` and `/reload` (`commands/packs.rs`) model only the built-in
+  `vanilla` pack and the three feature packs; no data packs load.
 - SNBT errors use approximate keys (`argument.nbt.*`, `snbt.parser.*`,
   `parsing.expected`).
 - Parse-time registry checks cover the registries SmolMC knows:

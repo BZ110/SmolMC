@@ -1,5 +1,6 @@
 //! Trusted in-process M2A control plane. Locks cover lifecycle/admin work only;
 //! movement and chunk serialization consume per-world immutable watch snapshots.
+pub(crate) mod commands;
 pub(crate) mod lighting;
 use crate::control::{ControlError, ControlEvent, EVENT_CAPACITY, Events, PlayerSnapshot};
 use smolmc_protocol_777::login::Profile;

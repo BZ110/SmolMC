@@ -11,12 +11,17 @@
 pub mod args;
 #[cfg(test)]
 mod bench;
+mod block_tags;
+pub mod blocks;
 #[cfg(all(test, unix, feature = "vanilla-likeness"))]
 mod capture;
+mod data;
 pub mod dispatch;
+pub mod exec;
 pub(crate) mod gamerule;
 mod handlers;
 pub mod ops;
+mod packs;
 pub mod reader;
 pub mod registries;
 mod score_cmds;
@@ -43,6 +48,8 @@ pub struct Core {
     pub bossbars: handlers::BossBars,
     /// The server scoreboard: objectives, scores, teams and tags.
     pub scores: Arc<scoreboard::Board>,
+    /// Command storage and the built-in pack selection.
+    pub exec: exec::State,
 }
 
 impl Default for Core {
@@ -53,6 +60,7 @@ impl Default for Core {
             ops,
             rules: FeedbackRules::default(),
             bossbars: handlers::BossBars::default(),
+            exec: exec::State::default(),
         }
     }
 }
@@ -75,6 +83,9 @@ pub enum Deferred {
         rx: tokio::sync::oneshot::Receiver<(usize, usize, i64)>,
         world: smolmc_world::WorldHandle,
     },
+    /// A `/setblock`, `/fill` or `/clone` terrain transaction; its
+    /// feedback is sent once the edit is committed.
+    Blocks(Box<blocks::Job>),
 }
 
 /// Everything a handler sees.
@@ -178,7 +189,7 @@ impl Ctx<'_> {
     /// Sends a packet to `target`: in-line for the source player, through
     /// its connection's notice queue otherwise.
     pub fn send_to(&mut self, target: &Target, packet: Vec<u8>) {
-        if Some(target.uuid) == self.src.uuid() {
+        if Some(target.uuid) == self.src.feedback_uuid() {
             self.out.to_source.push(packet);
         } else {
             self.svc
@@ -258,6 +269,9 @@ impl Ctx<'_> {
     /// `LocalCoordinates.getPosition`).
     pub fn position(&self, name: &str) -> Option<[f64; 3]> {
         match self.arg(name)? {
+            Value::Coords(c @ Coords::Local(_)) => {
+                Some(resolve_coords(c, exec::anchor(self.src), self.src.rot))
+            }
             Value::Coords(c) => Some(resolve_coords(c, self.src.pos, self.src.rot)),
             _ => None,
         }
@@ -303,10 +317,16 @@ pub fn resolve_coords(c: &Coords, origin: [f64; 3], rot: [f32; 2]) -> [f64; 3] {
 static HANDLERS: &[(&str, Handler)] = &[
     ("bossbar", handlers::bossbar),
     ("clear", handlers::clear),
+    ("clone", blocks::clone),
+    ("data", data::data),
+    ("datapack", packs::datapack),
     ("defaultgamemode", gamerule::defaultgamemode),
     ("deop", handlers::deop),
     ("difficulty", gamerule::difficulty),
     ("effect", handlers::effect),
+    ("execute", exec::conditional),
+    ("fill", blocks::fill),
+    ("function", packs::function),
     ("gamemode", handlers::gamemode),
     ("gamerule", gamerule::gamerule),
     ("give", handlers::give),
@@ -314,7 +334,9 @@ static HANDLERS: &[(&str, Handler)] = &[
     ("kill", handlers::kill),
     ("list", handlers::list),
     ("op", handlers::op),
+    ("reload", packs::reload),
     ("scoreboard", score_cmds::scoreboard),
+    ("setblock", blocks::setblock),
     ("summon", handlers::summon),
     ("tag", score_cmds::tag),
     ("team", score_cmds::team),
@@ -376,29 +398,13 @@ pub fn execute(
         return Outcome::Done(None);
     }
     let (modifiers, last) = parsed.chain();
-    let g = graph();
-    // Only plain aliases (`tp`, `xp`, `tell`, `w`, `tm`, `execute run`)
-    // may precede the executed context: forks and source modifiers of
-    // `execute` are not implemented.
-    let plain = modifiers.iter().all(|m| {
-        let mut path = m.entries.iter().map(|e| &*g.node(e.node).name);
-        let first = path.next();
-        let second = path.next();
-        m.root == ROOT
-            && path.next().is_none()
-            && (second.is_none() || (first, second) == (Some("execute"), Some("run")))
-    });
-    // Handler key: the root literal that starts the executed context, or
-    // the redirect target it continued from (`tp` -> `teleport`).
-    let start = if last.root == ROOT {
-        last.entries.first().map(|e| e.node)
-    } else {
-        Some(last.root)
-    };
-    let name = start
-        .filter(|&n| g.node(ROOT).literals.contains(&n))
-        .map_or("", |n| &*g.node(n).name);
-    let h = if plain { handler(name) } else { None };
+    if !modifiers.is_empty() {
+        // `BuildContexts`: modifier stages, forks and result callbacks.
+        return Outcome::Done(exec::run_chain(
+            svc, src, input, &modifiers, last, out, deferred,
+        ));
+    }
+    let h = handler_for(last);
     let mut ctx = Ctx {
         svc,
         src,
@@ -407,7 +413,22 @@ pub fn execute(
         out,
         deferred,
     };
-    Outcome::Done(run(h.unwrap_or(handlers::unsupported), &mut ctx))
+    Outcome::Done(run(h, &mut ctx))
+}
+
+/// The handler for an executed context: the root literal that starts it,
+/// or the redirect target it continued from (`tp` -> `teleport`).
+fn handler_for(last: &Level) -> Handler {
+    let g = graph();
+    let start = if last.root == ROOT {
+        last.entries.first().map(|e| e.node)
+    } else {
+        Some(last.root)
+    };
+    let name = start
+        .filter(|&n| g.node(ROOT).literals.contains(&n))
+        .map_or("", |n| &*g.node(n).name);
+    handler(name).unwrap_or(handlers::unsupported)
 }
 
 fn run(h: Handler, ctx: &mut Ctx<'_>) -> Option<i32> {

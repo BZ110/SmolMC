@@ -1604,3 +1604,46 @@ pub fn finish_world_info(
         world.id.0, world.generation
     )));
 }
+
+// ---------------------------------------------------------------------------
+// Boss bar access for `/execute store ... bossbar`.
+// ---------------------------------------------------------------------------
+
+/// `BossBarCommands.getBossBar` for `execute store ... bossbar`.
+pub(super) fn bossbar_exists(ctx: &Ctx<'_>, id: &str) -> bool {
+    ctx.svc
+        .commands
+        .bossbars
+        .bars
+        .lock()
+        .unwrap()
+        .contains_key(id)
+}
+
+/// `CustomBossEvent.setValue` / `setMax` from an `execute store` callback.
+pub(super) fn store_bossbar(ctx: &mut Ctx<'_>, id: &str, value: bool, v: i32) {
+    let mut notify = Vec::new();
+    {
+        let mut bars = ctx.svc.commands.bossbars.bars.lock().unwrap();
+        let Some(bar) = bars.get_mut(id) else {
+            return;
+        };
+        let before = bar.progress();
+        if value {
+            bar.value = v;
+        } else {
+            bar.max = v;
+        }
+        if bar.progress() != before {
+            for p in &bar.players {
+                notify.push((
+                    p.clone(),
+                    wire::boss_event_progress(&bar.uuid, bar.progress()),
+                ));
+            }
+        }
+    }
+    for (t, p) in notify {
+        ctx.send_to(&t, p);
+    }
+}

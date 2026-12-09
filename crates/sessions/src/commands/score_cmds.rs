@@ -118,7 +118,7 @@ fn not_found(name: &str) -> CommandError {
 
 /// A score holder argument resolved outside the scoreboard lock
 /// (selectors read the operator directory and the scoreboard).
-enum Holders {
+pub(super) enum Holders {
     List(Vec<HolderRef>),
     Wildcard,
 }
@@ -126,7 +126,7 @@ enum Holders {
 /// `ScoreHolderArgument.parse` results: selectors, `*`, `#name`, a UUID
 /// of an online player, an online player's name (case-insensitive,
 /// `PlayerList.getPlayerByName`), else the name itself.
-fn holders(ctx: &Ctx<'_>, arg: &str) -> Result<Holders, CommandError> {
+pub(super) fn holders(ctx: &Ctx<'_>, arg: &str) -> Result<Holders, CommandError> {
     let ops = &ctx.svc.commands.ops;
     Ok(match ctx.arg(arg) {
         Some(Value::ScoreHolder(ScoreHolder::Selector(sel))) => {
@@ -167,7 +167,11 @@ fn holders(ctx: &Ctx<'_>, arg: &str) -> Result<Holders, CommandError> {
 
 /// `getNamesWithDefaultWildcard` (`wildcard`) or `getName(s)` (no
 /// wildcard holders: `*` is empty).
-fn resolve(h: Holders, st: &State, wildcard: bool) -> Result<Vec<HolderRef>, CommandError> {
+pub(super) fn resolve(
+    h: Holders,
+    st: &State,
+    wildcard: bool,
+) -> Result<Vec<HolderRef>, CommandError> {
     match h {
         Holders::List(v) => Ok(v),
         Holders::Wildcard => {
@@ -218,7 +222,7 @@ fn number_format(ctx: &Ctx<'_>, path: &[&str]) -> Result<Option<NumFormat>, Comm
     })
 }
 
-fn holder_display(st: &State, o: u32, h: &HolderRef) -> Option<Box<[u8]>> {
+pub(super) fn holder_display(st: &State, o: u32, h: &HolderRef) -> Option<Box<[u8]>> {
     if st.objective(o).auto_update {
         st.holder_display(h)
     } else {

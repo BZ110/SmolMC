@@ -273,6 +273,9 @@ impl InstanceDir {
                     game_time: self.current_game_time(now),
                 });
             }
+            WorldOp::CommandBlocks { destroyed, updated } => {
+                self.command_blocks(&destroyed, &updated);
+            }
             WorldOp::WorldInfo { reply } => {
                 let now = Instant::now();
                 let _ = reply.send((
