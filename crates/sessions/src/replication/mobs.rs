@@ -1075,7 +1075,18 @@ impl InstanceDir {
                 .map(|(p, d, t, k)| (p, self.rules.scale_damage(d), t, k))
                 .filter(|h| h.1 > 0.0)
             {
-                self.apply_survival_damage(pid, dmg, dtype, true);
+                self.apply_damage_from(
+                    pid,
+                    dmg,
+                    gameplay::HitSource {
+                        damage_type: dtype,
+                        causing: id,
+                        direct: id,
+                        by_player: false,
+                        living: true,
+                    },
+                    true,
+                );
                 self.critical(
                     pid,
                     gameplay::Delivery::packets(

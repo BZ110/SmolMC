@@ -22,7 +22,7 @@ use std::sync::atomic::Ordering::Relaxed;
 impl InstanceDir {
     /// Listed members (those with a tab-list presence) in `PlayerList`
     /// order: entity ids are assigned in login order.
-    fn listed(&self) -> Vec<i32> {
+    pub(super) fn listed(&self) -> Vec<i32> {
         let mut ids: Vec<i32> = self
             .members
             .iter()

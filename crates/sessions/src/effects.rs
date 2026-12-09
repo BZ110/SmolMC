@@ -157,6 +157,14 @@ const NAMES: [&str; 40] = [
     "breath_of_the_nautilus",
 ];
 
+/// `MobEffect` colours in registry order (`MobEffects`).
+const COLORS: [u32; 40] = [
+    3402751, 9154528, 14270531, 4866583, 16762624, 16262179, 11101546, 16646020, 5578058, 13458603,
+    9520880, 16750848, 10017472, 16185078, 2039587, 12779366, 5797459, 4738376, 8889187, 7561558,
+    16284963, 2445989, 16262179, 9740385, 13565951, 5882118, 12624973, 15978425, 1950417, 8954814,
+    745784, 4521796, 2696993, 1484454, 14565464, 12438015, 7891290, 10092451, 9214860, 65518,
+];
+
 /// When an effect's `applyEffectTick` runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Cadence {
@@ -267,6 +275,8 @@ pub struct ApplyResult {
     pub invis_changed: bool,
     pub flags_changed: bool,
     pub health_boost_changed: bool,
+    /// The set of effects changed (`effectsDirty`): resend the particles.
+    pub particles_changed: bool,
 }
 
 #[derive(Default)]
@@ -546,6 +556,7 @@ impl ActiveEffects {
             Self::schedule(&mut entry, now);
             self.entries.push(entry);
             flags = Some(FLAG_VISIBLE | FLAG_SHOW_ICON | FLAG_BLEND);
+            out.particles_changed = true;
         }
         if kind == EffectKind::Absorption {
             // `AbsorptionMobEffect.onEffectStarted` runs for every
@@ -576,6 +587,19 @@ impl ActiveEffects {
         out.invis_changed = after.1 != before.1;
         out.flags_changed = after.1 != before.1 || after.2 != before.2;
         out.health_boost_changed = after.3 != before.3;
+    }
+
+    /// `LivingEntity.updateSynchronizedMobEffectParticles`: the visible
+    /// effects' opaque colours (`ColorParticleOption(ENTITY_EFFECT, ARGB)`;
+    /// the omen effects use their own particles and are left out).
+    pub fn particle_colors(&self) -> Vec<u32> {
+        self.entries
+            .iter()
+            .filter(|e| {
+                e.show_particles && !matches!(e.kind, EffectKind::TrialOmen | EffectKind::RaidOmen)
+            })
+            .map(|e| 0xFF00_0000 | COLORS[e.kind as usize])
+            .collect()
     }
 
     pub fn clear(&mut self) -> Vec<i32> {

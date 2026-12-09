@@ -59,6 +59,8 @@ pub enum Action {
         sequence: i32,
         rotation: [f32; 2],
     },
+    /// `ServerboundPlayerActionPacket.Action.STAB` (piercing weapons).
+    Stab,
 }
 fn bounded(r: &mut Reader<'_>, max: i32) -> Result<i32, E> {
     let n = r.varint()?;
@@ -261,6 +263,7 @@ pub fn decode(bytes: &[u8]) -> Result<Option<Action>, E> {
                 7 => Action::Swap,
                 4 | 5 => Action::Drop { all: action == 4 },
                 6 => Action::Release,
+                8 => Action::Stab,
                 _ => return Ok(None),
             }
         }
@@ -431,6 +434,27 @@ pub fn metadata(id: i32, value: f32) -> Vec<u8> {
     o.byte(255);
     o.finish()
 }
+/// `LivingEntity.DATA_EFFECT_PARTICLES` (index 10, `PARTICLES`) as
+/// `entity_effect` colour particles, and `DATA_EFFECT_AMBIENCE_ID`
+/// (index 11) false.
+pub fn effect_particles(id: i32, colors: &[u32]) -> Vec<u8> {
+    /// `ParticleTypes.ENTITY_EFFECT` registry id.
+    const ENTITY_EFFECT: i32 = 28;
+    let mut o = Encoder::new(0x65);
+    o.varint(id);
+    o.byte(10);
+    o.varint(17);
+    o.varint(colors.len() as i32);
+    for color in colors {
+        o.varint(ENTITY_EFFECT);
+        o.raw(&color.to_be_bytes());
+    }
+    o.byte(11);
+    o.varint(8);
+    o.boolean(false);
+    o.byte(255);
+    o.finish()
+}
 pub fn entity_shared_flags(id: i32, flags: u8) -> Vec<u8> {
     let mut o = Encoder::new(0x65);
     o.varint(id);
@@ -591,12 +615,18 @@ pub fn explode(
     o.boolean(true); // Let the client play the explosion's sound once.
     o.finish()
 }
+/// `ClientboundDamageEventPacket` with the same causing and direct entity;
+/// `source <= 0` is no entity (encoded as 0).
 pub fn damage(id: i32, source: i32, damage_type: i32) -> Vec<u8> {
+    damage_from(id, damage_type, source, source)
+}
+/// `ClientboundDamageEventPacket`: entity ids are sent plus one, 0 for none.
+pub fn damage_from(id: i32, damage_type: i32, causing: i32, direct: i32) -> Vec<u8> {
     let mut o = Encoder::new(0x19);
     o.varint(id);
     o.varint(damage_type);
-    o.varint(source + 1);
-    o.varint(source + 1);
+    o.varint(if causing > 0 { causing + 1 } else { 0 });
+    o.varint(if direct > 0 { direct + 1 } else { 0 });
     o.boolean(false);
     o.finish()
 }
@@ -622,6 +652,16 @@ pub fn damage_event(
         }
     }
     o.finish()
+}
+/// `ClientboundPlayerCombatEndPacket`: the combat duration in ticks.
+pub fn combat_end(duration: i32) -> Vec<u8> {
+    let mut o = Encoder::new(0x43);
+    o.varint(duration);
+    o.finish()
+}
+/// `ClientboundPlayerCombatEnterPacket` (no fields).
+pub fn combat_enter() -> Vec<u8> {
+    Encoder::new(0x44).finish()
 }
 pub fn hurt(id: i32, yaw: f32) -> Vec<u8> {
     let mut o = Encoder::new(0x2b);

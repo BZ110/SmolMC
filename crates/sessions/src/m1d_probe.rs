@@ -784,6 +784,21 @@ async fn pump(
                     }
                     continue;
                 }
+                // Wave 2: `LivingEntity.DATA_EFFECT_PARTICLES` (10, particle
+                // list) and `DATA_EFFECT_AMBIENCE_ID` (11, boolean).
+                if first == 10 {
+                    assert_eq!(r.varint().unwrap(), 17);
+                    for _ in 0..r.varint().unwrap() {
+                        assert_eq!(r.varint().unwrap(), 28);
+                        r.take(4).unwrap();
+                    }
+                    assert_eq!(r.byte().unwrap(), 11);
+                    assert_eq!(r.varint().unwrap(), 8);
+                    r.boolean().unwrap();
+                    assert_eq!(r.byte().unwrap(), 255);
+                    r.finish().unwrap();
+                    continue;
+                }
                 if first == 9 {
                     assert_eq!(r.varint().unwrap(), 3);
                     let health = f32::from_be_bytes(r.take(4).unwrap().try_into().unwrap());
@@ -1160,11 +1175,28 @@ async fn pump(
                     observation.lock().unwrap().death_animations.push(entity);
                 }
             }
+            // Wave 2: `PlayerCombatEnd` (duration) and `PlayerCombatEnter`.
+            0x43 => {
+                r.varint().unwrap();
+                r.finish().unwrap();
+            }
+            0x44 => {
+                r.finish().unwrap();
+            }
             0x45 => {
                 r.varint().unwrap();
-                assert_eq!(r.byte().unwrap(), 8);
-                let n = u16::from_be_bytes(r.take(2).unwrap().try_into().unwrap());
-                r.take(n as usize).unwrap();
+                // Wave 2: vanilla death messages are translatable
+                // (compound) components; the empty message stays a string.
+                match r.byte().unwrap() {
+                    8 => {
+                        let n = u16::from_be_bytes(r.take(2).unwrap().try_into().unwrap());
+                        r.take(n as usize).unwrap();
+                    }
+                    10 => {
+                        r.take(r.remaining().len()).unwrap();
+                    }
+                    tag => panic!("unexpected combat kill message tag {tag}"),
+                }
                 r.finish().unwrap();
                 observation.lock().unwrap().deaths += 1;
                 if combat {

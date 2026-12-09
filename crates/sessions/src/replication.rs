@@ -999,7 +999,16 @@ impl Directory {
                     && index.members.get(&entity).is_some_and(|m| m.token == token)
                 {
                     index.critical_batch.replace(Some(HashMap::new()));
-                    index.apply_survival_damage(entity, damage, damage_type, false);
+                    // Fall damage from a move packet: handled with the
+                    // client's packets, before the tick's cooldown decrement.
+                    index.apply_damage(
+                        entity,
+                        damage,
+                        gameplay::HitSource::environment(damage_type),
+                        false,
+                        true,
+                        Instant::now(),
+                    );
                     index.flush_critical_batch();
                 }
             }

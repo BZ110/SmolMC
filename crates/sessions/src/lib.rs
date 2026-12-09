@@ -15,6 +15,7 @@ pub mod commands;
 pub mod control;
 mod crafting;
 pub mod damage;
+pub mod death;
 pub mod effects;
 pub mod enchant;
 pub mod env;

@@ -197,7 +197,14 @@ pub struct Inventory {
     pub revision: i32,
     pub(crate) crafting: Option<Box<[Item; 9]>>,
     pub(crate) drag: DragState,
+    /// Equipment slots whose item broke since the last
+    /// [`Inventory::take_broken`] (`BROKE_*` bits).
+    pub(crate) broken: u8,
 }
+/// `LivingEntity.onEquippedItemBroken` slots.
+pub(crate) const BROKE_MAINHAND: u8 = 1;
+pub(crate) const BROKE_OFFHAND: u8 = 2;
+const BROKE_ARMOR: [u8; 4] = [4, 8, 16, 32];
 impl Default for Inventory {
     fn default() -> Self {
         let mut slots = [Item::Empty; 46];
@@ -211,6 +218,7 @@ impl Default for Inventory {
             revision: 0,
             crafting: None,
             drag: DragState::default(),
+            broken: 0,
         }
     }
 }
@@ -456,7 +464,21 @@ impl Inventory {
         if old != *slot {
             self.changed();
         }
+        if broken {
+            self.broken |= BROKE_MAINHAND;
+        }
         broken
+    }
+    /// `LivingEntity.entityEventForEquipmentBreak` codes for every item that
+    /// broke since the last call (main hand, off hand, head, chest, legs,
+    /// feet).
+    pub(crate) fn take_broken(&mut self) -> impl Iterator<Item = u8> {
+        let bits = std::mem::take(&mut self.broken);
+        [47u8, 48, 49, 50, 51, 52]
+            .into_iter()
+            .enumerate()
+            .filter(move |(i, _)| bits & (1 << i) != 0)
+            .map(|(_, code)| code)
     }
     pub fn resistance(&self) -> f64 {
         self.slots[5..9]
@@ -483,12 +505,15 @@ impl Inventory {
     fn hurt_equipment(&mut self, damage: f32, range: std::ops::Range<usize>) {
         let cost = (damage / 4.).max(1.) as u16;
         let mut changed = false;
-        for slot in &mut self.slots[range] {
+        let first = range.start - 5;
+        for (i, slot) in self.slots[range].iter_mut().enumerate() {
             if !slot.info().is_some_and(|i| i.damage_on_hurt) {
                 continue;
             }
             let old = *slot;
-            slot.wear(cost);
+            if slot.wear(cost) {
+                self.broken |= BROKE_ARMOR[first + i];
+            }
             changed |= old != *slot;
         }
         if changed {
@@ -864,7 +889,7 @@ mod tests {
             let mut g = crate::gameplay::State::new(now, [8., 64., 8.]);
             g.item_config.policy = policy;
             g.inventory.wear_main(17);
-            g.hurt(40., now);
+            g.hurt(40., now, crate::gameplay::HitSource::default());
             g.reset(now, [8., 64., 8.]);
             match policy {
                 crate::gameplay::InventoryPolicy::ArenaKit => {

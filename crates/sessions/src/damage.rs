@@ -122,41 +122,65 @@ pub const KILL_CREDIT_TICKS: u64 = 100;
 /// `CombatTracker.getDeathMessage` for a killing blow from `cause`
 /// (no fall history: `getMostSignificantFall` is null, see module docs).
 pub fn death_message(victim: Component, cause: &Cause, credit: Option<&Party>) -> Component {
-    let Some(t) = info(cause.type_id) else {
-        return Component::translatable("death.attack.generic", vec![victim.into()]);
-    };
-    let key = format!("death.attack.{}", t.msg_id);
-    if t.death_message == DEATH_INTENTIONAL {
-        let link = Component::translatable(
-            "chat.square_brackets",
-            vec![Component::translatable(format!("{key}.link"), Vec::new()).into()],
-        )
-        .click(Click::OpenUrl(
-            "https://bugs.mojang.com/browse/MCPE-28723".into(),
-        ))
-        .hover(Hover::ShowText(Box::new(Component::literal("MCPE-28723"))));
-        return Component::translatable(format!("{key}.message"), vec![victim.into(), link.into()]);
+    if info(cause.type_id).is_some_and(|t| t.death_message == DEATH_INTENTIONAL) {
+        return intentional(&victim, cause.type_id);
     }
-    // `DamageSource.getLocalizedDeathMessage`.
-    match cause.causing.as_ref().or(cause.direct.as_ref()) {
+    let entity = cause.causing.as_ref().or(cause.direct.as_ref()).map(|e| {
+        let held = cause.causing.as_ref().and_then(|c| c.held_name.clone());
+        (e.display_name(), held)
+    });
+    localized(
+        &victim,
+        cause.type_id,
+        entity,
+        credit.map(Party::display_name),
+    )
+}
+
+/// The `intentional_game_design` message: `death.attack.<id>.message` with
+/// the bracketed MCPE-28723 link.
+pub fn intentional(victim: &Component, type_id: i32) -> Component {
+    let msg = info(type_id).map_or("badRespawnPoint", |t| t.msg_id);
+    let key = format!("death.attack.{msg}");
+    let link = Component::translatable(
+        "chat.square_brackets",
+        vec![Component::translatable(format!("{key}.link"), Vec::new()).into()],
+    )
+    .click(Click::OpenUrl(
+        "https://bugs.mojang.com/browse/MCPE-28723".into(),
+    ))
+    .hover(Hover::ShowText(Box::new(Component::literal("MCPE-28723"))));
+    Component::translatable(
+        format!("{key}.message"),
+        vec![victim.clone().into(), link.into()],
+    )
+}
+
+/// `DamageSource.getLocalizedDeathMessage`: `entity` is the source's
+/// entity (causing, else direct) with the causing entity's held item
+/// custom name; `credit` is `getKillCredit()` for a source without one.
+pub fn localized(
+    victim: &Component,
+    type_id: i32,
+    entity: Option<(Component, Option<Component>)>,
+    credit: Option<Component>,
+) -> Component {
+    let msg = info(type_id).map_or("generic", |t| t.msg_id);
+    let key = format!("death.attack.{msg}");
+    match entity {
         None => match credit {
             Some(killer) => Component::translatable(
                 format!("{key}.player"),
-                vec![victim.into(), killer.display_name().into()],
+                vec![victim.clone().into(), killer.into()],
             ),
-            None => Component::translatable(key, vec![victim.into()]),
+            None => Component::translatable(key, vec![victim.clone().into()]),
         },
-        Some(entity) => {
-            let held = cause.causing.as_ref().and_then(|c| c.held_name.clone());
-            match held {
-                Some(item) => Component::translatable(
-                    format!("{key}.item"),
-                    vec![victim.into(), entity.display_name().into(), Arg::Text(item)],
-                ),
-                None => {
-                    Component::translatable(key, vec![victim.into(), entity.display_name().into()])
-                }
-            }
+        Some((name, Some(item))) => Component::translatable(
+            format!("{key}.item"),
+            vec![victim.clone().into(), name.into(), Arg::Text(item)],
+        ),
+        Some((name, None)) => {
+            Component::translatable(key, vec![victim.clone().into(), name.into()])
         }
     }
 }

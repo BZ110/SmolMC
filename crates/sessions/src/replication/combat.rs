@@ -4,7 +4,6 @@ mod bucket;
 #[cfg(test)]
 mod fluid_tests;
 use super::*;
-use smolmc_protocol_777::text::Component;
 use smolmc_world::Material;
 #[derive(Clone, Copy)]
 struct DamageContext {
@@ -37,6 +36,15 @@ struct ShieldHit {
     attacker_is_axe: bool,
 }
 
+/// What `ServerPlayer.die` sends: the victim's `PlayerCombatKill` (and the
+/// combat end that `recheckStatus` sends after it), the death message for
+/// system chat with its recipients, and the kill credit.
+struct DeathOutcome {
+    own: Vec<Vec<u8>>,
+    chat: Option<(Arc<[u8]>, Vec<i32>)>,
+    killer: Option<i32>,
+}
+
 struct DirectDamage {
     target: i32,
     source: i32,
@@ -53,7 +61,6 @@ struct DirectDamage {
 struct Attributed {
     event: Vec<u8>,
     hurt_yaw: f32,
-    sound: Option<(&'static str, [f64; 3])>,
 }
 
 impl InstanceDir {
@@ -179,6 +186,63 @@ impl InstanceDir {
             }
         }
     }
+    /// `Player.playSound` (`makeSound`): heard by every nearby player except
+    /// the player itself, in `PLAYERS`, volume and pitch 1.
+    fn voice(&self, id: i32, name: &str) {
+        let position = self.members[&id]
+            .pending
+            .lock()
+            .unwrap()
+            .latest
+            .state
+            .position;
+        let mut bytes = [0u8; 8];
+        let _ = openssl::rand::rand_bytes(&mut bytes);
+        let packets: Arc<[Vec<u8>]> = vec![pvp::player_sound(
+            name,
+            position,
+            i64::from_be_bytes(bytes),
+            1.0,
+            1.0,
+        )]
+        .into();
+        let at = Instant::now();
+        for &recipient in &self.members[&id].viewers {
+            let pose = self.members[&recipient].pending.lock().unwrap().latest;
+            if pose.ready
+                && (0..3)
+                    .map(|i| (pose.state.position[i] - position[i]).powi(2))
+                    .sum::<f64>()
+                    < 16.0 * 16.0
+            {
+                self.critical(
+                    recipient,
+                    gameplay::Delivery::Packets {
+                        entity: None,
+                        packets: Arc::clone(&packets),
+                        at,
+                    },
+                );
+            }
+        }
+    }
+    /// `LivingEntity.hurtServer` audio for a full-damage hit: the death sound
+    /// when it killed, else `Player.getHurtSound(source)`.
+    fn hurt_voice(&self, id: i32, damage_type: i32, dead: bool) {
+        let name = if dead {
+            "minecraft:entity.player.death"
+        } else {
+            // `Player.getHurtSound`: the damage type's `effects` sound.
+            match crate::damage::info(damage_type).map_or(0, |t| t.effects) {
+                2 => "minecraft:entity.player.hurt_drown",
+                3 => "minecraft:entity.player.hurt_on_fire",
+                4 => "minecraft:entity.player.hurt_sweet_berry_bush",
+                5 => "minecraft:entity.player.hurt_freeze",
+                _ => "minecraft:entity.player.hurt",
+            }
+        };
+        self.voice(id, name);
+    }
     fn sound(&self, id: i32, name: &str, position: [f64; 3]) {
         let mut bytes = [0u8; 8];
         let seed = if openssl::rand::rand_bytes(&mut bytes).is_ok() {
@@ -213,7 +277,13 @@ impl InstanceDir {
         // factor 1): no wear below 3, else `floor(1 + damage)`.
         if game.item_config.policy != gameplay::InventoryPolicy::ArenaKit && hit.damage >= 3. {
             let wear = (1. + hit.damage).floor().min(u16::MAX as f32) as u16;
-            game.inventory.slots[shield_slot].wear(wear);
+            if game.inventory.slots[shield_slot].wear(wear) {
+                game.inventory.broken |= if shield_slot == 45 {
+                    crate::inventory::BROKE_OFFHAND
+                } else {
+                    crate::inventory::BROKE_MAINHAND
+                };
+            }
             game.inventory.changed();
         }
         let mut broadcast = Vec::new();
@@ -223,6 +293,11 @@ impl InstanceDir {
         ];
         let equip = game.inventory.equipment(hit.target);
         broadcast.push(equip);
+        broadcast.extend(
+            game.inventory
+                .take_broken()
+                .map(|code| pvp::entity_event(hit.target, code)),
+        );
         if hit.attacker_is_axe {
             if let Some(flags) = game.cancel_use(hit.target) {
                 broadcast.push(flags);
@@ -266,27 +341,10 @@ impl InstanceDir {
         if self.sleepers.contains_key(&target) {
             self.stop_sleeping(target, true);
         }
-        let (health, dead, health_pkt, inv_update, cleared, scores, death_message) = {
+        let (health, dead, health_pkt, inv_update, cleared, scores, combat_own, death, breaks) = {
             let mut game = shared.lock().unwrap();
-            // `CombatTracker.getDeathMessage` for an attributed killing blow.
-            let death_message = if game.dead {
-                game.last_cause.take().map(|cause| {
-                    let profile = &self.members[&target].profile;
-                    let victim = crate::commands::ops::display_name(&profile.name, profile.uuid);
-                    let tick = game.tick(Instant::now());
-                    let credit = game
-                        .kill_credit
-                        .as_ref()
-                        .filter(|c| tick.saturating_sub(c.tick) <= crate::damage::KILL_CREDIT_TICKS)
-                        .map(|c| &c.party);
-                    crate::damage::death_message(victim, &cause, credit)
-                })
-            } else {
-                None
-            };
-            if game.dead {
-                game.kill_credit = None;
-            }
+            let combat_own = take_combat_packets(&mut game);
+            let death = game.dead.then(|| self.death_outcome(target, &mut game));
             let closed_menu = if game.dead { game.close_menu() } else { None };
             let inv_changed = info.old_inv != game.inventory.revision || closed_menu.is_some();
             let inv_update = inv_changed.then(|| {
@@ -297,6 +355,11 @@ impl InstanceDir {
                 own.extend([game.inventory_packet(), game.inventory.attributes(target)]);
                 (game.inventory.equipment(target), own)
             });
+            let breaks: Vec<Vec<u8>> = game
+                .inventory
+                .take_broken()
+                .map(|code| pvp::entity_event(target, code))
+                .collect();
             let cleared = if game.dead {
                 let ids = game.effects.clear();
                 game.fire_ticks = 0;
@@ -318,9 +381,14 @@ impl InstanceDir {
                 inv_update,
                 cleared,
                 game.scores.clone().filter(|_| game.dead),
-                death_message,
+                combat_own,
+                death,
+                breaks,
             )
         };
+        if !combat_own.is_empty() {
+            self.critical(target, gameplay::Delivery::packets(None, combat_own));
+        }
         let mut packets = Vec::new();
         if health_pkt.is_some() {
             packets.push(pvp::metadata(target, health));
@@ -329,21 +397,22 @@ impl InstanceDir {
             packets.push(equip);
             self.critical(target, gameplay::Delivery::packets(None, own));
         }
+        packets.extend(breaks);
         if let Some((ids, speed_pkt)) = cleared {
             let mut own = vec![speed_pkt];
+            if !ids.is_empty() {
+                packets.push(pvp::effect_particles(target, &[]));
+            }
             for eid in ids {
                 own.push(smolmc_protocol_777::ui::remove_mob_effect(target, eid));
             }
             self.critical(target, gameplay::Delivery::packets(None, own));
             packets.push(pvp::entity_shared_flags(target, 0));
         }
-        let (event, hurt_yaw, sound) = match attributed {
-            Some(a) => (a.event, a.hurt_yaw, a.sound),
-            None => (pvp::damage(target, info.source, info.damage_type), 0., None),
+        let (event, hurt_yaw) = match attributed {
+            Some(a) => (a.event, a.hurt_yaw),
+            None => (pvp::damage(target, info.source, info.damage_type), 0.),
         };
-        if let Some((name, at)) = sound {
-            self.sound(target, name, at);
-        }
         if info.fresh {
             packets.extend([event, pvp::hurt(target, hurt_yaw)]);
             if let Some(vel) = info.velocity {
@@ -363,17 +432,17 @@ impl InstanceDir {
         if !packets.is_empty() {
             self.broadcast_critical(target, packets, true);
         }
+        if info.fresh {
+            self.hurt_voice(target, info.damage_type, dead);
+        }
         if let Some(pkt) = health_pkt {
             self.critical(target, gameplay::Delivery::packets(None, vec![pkt]));
         }
-        if dead {
-            let killed = match &death_message {
-                Some(message) => self.death_message(target, message),
-                None => self.killed_packet(target),
-            };
-            self.critical(target, gameplay::Delivery::packets(None, vec![killed]));
+        if let Some(death) = death {
+            let killer = death.killer;
+            self.deliver_death(target, death);
             self.critical(target, gameplay::Delivery::Died);
-            self.score_death(target, Some(info.source), scores);
+            self.score_death(target, killer, scores);
         }
         self.sync_block_deadline(target);
     }
@@ -396,6 +465,7 @@ impl InstanceDir {
         board.player_died((victim.profile.name.as_str(), victim.profile.uuid), killer);
     }
 
+    /// Damage from the environment (no entity), in the server tick.
     pub(super) fn apply_survival_damage(
         &mut self,
         target: i32,
@@ -403,17 +473,39 @@ impl InstanceDir {
         damage_type: i32,
         use_armor: bool,
     ) {
-        self.apply_survival_damage_at(target, damage, damage_type, use_armor, Instant::now());
+        self.apply_damage(
+            target,
+            damage,
+            gameplay::HitSource::environment(damage_type),
+            use_armor,
+            false,
+            Instant::now(),
+        );
     }
 
-    fn apply_survival_damage_at(
+    /// Damage with a causing/direct entity, in the server tick.
+    pub(super) fn apply_damage_from(
         &mut self,
         target: i32,
         damage: f32,
-        damage_type: i32,
+        source: gameplay::HitSource,
         use_armor: bool,
+    ) {
+        self.apply_damage(target, damage, source, use_armor, false, Instant::now());
+    }
+
+    /// `LivingEntity.hurtServer` for a player. `packet_phase`: the hit is
+    /// handled with the client's packets (fall damage from a move packet).
+    pub(super) fn apply_damage(
+        &mut self,
+        target: i32,
+        damage: f32,
+        source: gameplay::HitSource,
+        use_armor: bool,
+        packet_phase: bool,
         now: Instant,
     ) -> bool {
+        let damage_type = source.damage_type;
         let Some(shared) = self.members.get(&target).and_then(|m| m.game.clone()) else {
             return false;
         };
@@ -431,7 +523,8 @@ impl InstanceDir {
                 return false;
             }
             let old_inv = game.inventory.revision;
-            let Some((_, fresh)) = game.hurt_with_armor(damage, now, use_armor) else {
+            let Some((_, fresh)) = game.hurt_in_phase(damage, now, use_armor, packet_phase, source)
+            else {
                 return false;
             };
             game.schedule_regen(now);
@@ -441,7 +534,7 @@ impl InstanceDir {
             shared,
             DirectDamage {
                 target,
-                source: 0,
+                source: source.causing,
                 damage_type,
                 fresh,
                 velocity: None,
@@ -449,31 +542,6 @@ impl InstanceDir {
             },
         );
         true
-    }
-
-    /// `ServerPlayer.die` with a vanilla death message: the victim's
-    /// `ClientboundPlayerCombatKillPacket`, and `broadcastSystemMessage` to
-    /// every player of the world, while `show_death_messages`; otherwise
-    /// `CommonComponents.EMPTY` and no chat.
-    fn death_message(&self, target: i32, message: &Component) -> Vec<u8> {
-        if !self.rules.bool(crate::gamerules::Rule::ShowDeathMessages) {
-            return pvp::killed_message(target, "");
-        }
-        if let Ok(chat) = smolmc_protocol_777::text::system_chat(message, false) {
-            let packets: Arc<[Vec<u8>]> = Arc::from([chat]);
-            let at = Instant::now();
-            for &member in self.members.keys() {
-                self.critical(
-                    member,
-                    gameplay::Delivery::Packets {
-                        entity: None,
-                        packets: Arc::clone(&packets),
-                        at,
-                    },
-                );
-            }
-        }
-        pvp::killed_component(target, message)
     }
 
     /// `/damage <target> <amount> <type> [at <pos> | by <entity> [from
@@ -522,7 +590,6 @@ impl InstanceDir {
             Some(d) => pose_of(d.entity).map(|p| p.position),
             None => at,
         };
-        let player_cause = cause.causing.clone();
         let rules = Arc::clone(&self.rules);
         let (old_inv, fresh, velocity) = {
             let mut game = shared.lock().unwrap();
@@ -579,17 +646,27 @@ impl InstanceDir {
                 bypass_effects: t.is(dmg::TAG_BYPASSES_EFFECTS),
                 bypass_resistance: t.is(dmg::TAG_BYPASSES_RESISTANCE),
                 bypass_cooldown: t.is(dmg::TAG_BYPASSES_COOLDOWN),
-                exhaustion: t.exhaustion,
             };
-            let Some((_, fresh)) = game.hurt_by(amount, now, spec) else {
+            // The combat tracker records the source and
+            // `resolvePlayerResponsibleForDamage` keeps the kill credit (the
+            // only command-visible entities are players).
+            let causing = cause.causing.as_ref().map_or(0, |c| c.entity);
+            let source = gameplay::HitSource {
+                damage_type: cause.type_id,
+                causing,
+                direct: cause.direct.as_ref().map_or(0, |d| d.entity),
+                by_player: causing != 0,
+                living: causing != 0,
+            };
+            let Some((_, fresh)) = game.hurt_by(amount, now, spec, source) else {
                 return false;
             };
-            game.last_cause = Some(Box::new(cause.clone()));
-            // `resolvePlayerResponsibleForDamage`.
-            if let Some(p) = player_cause.clone() {
-                let tick = game.tick(now);
-                game.kill_credit = Some(Box::new(dmg::KillCredit { party: p, tick }));
-            }
+            // The causing player's held item name for a `.item` message.
+            game.last_cause = cause
+                .causing
+                .as_ref()
+                .is_some_and(|c| c.held_name.is_some())
+                .then(|| Box::new(cause.clone()));
             game.schedule_regen(now);
             // `dealDefaultKnockback` (no `no_knockback` tag): away from the
             // source position, or a random direction without one.
@@ -629,20 +706,6 @@ impl InstanceDir {
             }
             _ => 0.,
         };
-        let sound = match t.effects {
-            1 => "minecraft:enchant.thorns.hit",
-            2 => "minecraft:entity.player.hurt_drown",
-            3 => "minecraft:entity.player.hurt_on_fire",
-            4 => "minecraft:entity.player.hurt_sweet_berry_bush",
-            5 => "minecraft:entity.player.hurt_freeze",
-            _ => "minecraft:entity.player.hurt",
-        };
-        let dead = shared.lock().unwrap().dead;
-        let sound = if dead {
-            "minecraft:entity.player.death"
-        } else {
-            sound
-        };
         self.finish_damage(
             shared,
             DirectDamage {
@@ -662,19 +725,117 @@ impl InstanceDir {
                     if direct.is_none() { at } else { None },
                 ),
                 hurt_yaw,
-                sound: fresh.then_some((sound, target_pose.position)),
             }),
         );
         true
     }
 
-    /// `ServerPlayer.die`: the death message only while
-    /// `show_death_messages`, otherwise `CommonComponents.EMPTY`.
-    fn killed_packet(&self, target: i32) -> Vec<u8> {
-        if self.rules.bool(crate::gamerules::Rule::ShowDeathMessages) {
-            pvp::killed(target)
+    /// `Entity.getDisplayName` for a death message: a player's team-
+    /// formatted name, or a mob's type name.
+    fn death_name(
+        &self,
+        entity: i32,
+        board: Option<&crate::commands::scoreboard::Board>,
+    ) -> Option<crate::death::Named> {
+        use smolmc_protocol_777::text::Component;
+        if let Some(m) = self.members.get(&entity) {
+            let (name, uuid) = (m.profile.name.as_str(), m.profile.uuid);
+            let name = match board {
+                Some(b) => b.read(|st| st.player_name(name, uuid, false)),
+                None => crate::commands::ops::display_name(name, uuid),
+            };
+            return Some(crate::death::Named {
+                name,
+                held_custom_name: None,
+            });
+        }
+        self.mobs
+            .entities
+            .get(&entity)
+            .map(|mob| crate::death::Named {
+                name: Component::translatable(
+                    format!("entity.minecraft.{}", mob_type_name(mob.kind)),
+                    Vec::new(),
+                ),
+                held_custom_name: None,
+            })
+    }
+
+    /// `ServerPlayer.die`: the death message (`CombatTracker.getDeathMessage`)
+    /// to the victim and, by the team's death-message visibility, to the
+    /// other players; `CommonComponents.EMPTY` while `show_death_messages`
+    /// is off. Then `recheckStatus` ends combat.
+    fn death_outcome(&self, target: i32, game: &mut gameplay::State) -> DeathOutcome {
+        let pos = game.last_hit_pos;
+        let killer = game.kill_credit(pos);
+        let board = game.scores.clone();
+        let mut own = Vec::with_capacity(2);
+        let mut chat = None;
+        if self.rules.bool(crate::gamerules::Rule::ShowDeathMessages)
+            && let Some(victim) = self.members.get(&target)
+        {
+            let (name, uuid) = (victim.profile.name.as_str(), victim.profile.uuid);
+            let victim_name = self
+                .death_name(target, board.as_deref())
+                .map(|n| n.name)
+                .unwrap_or_else(|| crate::commands::ops::display_name(name, uuid));
+            let credit = killer.and_then(|k| self.death_name(k, board.as_deref()));
+            let held = game.last_cause.take();
+            let name_of = |e: i32| {
+                let mut named = self.death_name(e, board.as_deref())?;
+                if let Some(party) = held.as_ref().and_then(|c| c.causing.as_ref())
+                    && party.entity == e
+                {
+                    named.held_custom_name = party.held_name.clone();
+                }
+                Some(named)
+            };
+            let message = crate::death::death_message(&game.combat, &victim_name, credit, &name_of);
+            own.push(pvp::killed_component(target, &message));
+            // `PlayerList.broadcastSystemMessage` / `broadcastSystemToTeam` /
+            // `broadcastSystemToAllExceptTeam`.
+            let listed = self.listed();
+            let team = board
+                .as_deref()
+                .and_then(|b| b.read(|st| st.team_of(name).map(|t| (t, st.team(t).death_message))));
+            let team_of = |id: i32| {
+                let b = board.as_deref()?;
+                let m = self.members.get(&id)?;
+                b.read(|st| st.team_of(&m.profile.name))
+            };
+            let recipients: Vec<i32> = match team {
+                Some((_, 1)) => Vec::new(),
+                Some((t, 2)) => listed
+                    .into_iter()
+                    .filter(|&id| id != target && team_of(id) == Some(t))
+                    .collect(),
+                Some((t, 3)) => listed
+                    .into_iter()
+                    .filter(|&id| team_of(id) != Some(t))
+                    .collect(),
+                _ => listed,
+            };
+            if let Ok(packet) = smolmc_protocol_777::text::system_chat(&message, false)
+                && !recipients.is_empty()
+            {
+                chat = Some((Arc::<[u8]>::from(packet), recipients));
+            }
         } else {
-            pvp::killed_message(target, "")
+            own.push(pvp::killed_message(target, ""));
+        }
+        if let Some(duration) = game.combat.recheck(game.tick(Instant::now()), false) {
+            own.push(pvp::combat_end(duration));
+        }
+        game.combat_change = crate::death::Change::default();
+        DeathOutcome { own, chat, killer }
+    }
+
+    fn deliver_death(&self, target: i32, death: DeathOutcome) {
+        self.critical(target, gameplay::Delivery::packets(None, death.own));
+        if let Some((packet, recipients)) = death.chat {
+            for id in recipients {
+                self.deliver(id, Arc::clone(&packet));
+            }
         }
     }
 
@@ -724,7 +885,16 @@ impl InstanceDir {
             let old_inv = game.inventory.revision;
             let old_vel = game.velocity;
             let dmg_type = game.damage_types.arrow;
-            let Some((_, fresh)) = game.hurt_with_armor(damage, now, true) else {
+            // `DamageSources.arrow(arrow, owner)`: the shooter causes it.
+            let hit_source = gameplay::HitSource {
+                damage_type: dmg_type,
+                causing: shooter,
+                direct: shooter,
+                by_player: self.members.contains_key(&shooter),
+                living: self.members.contains_key(&shooter)
+                    || self.mobs.entities.contains_key(&shooter),
+            };
+            let Some((_, fresh)) = game.hurt_with_armor(damage, now, true, hit_source) else {
                 return false;
             };
             game.schedule_regen(now);
@@ -790,7 +960,8 @@ impl InstanceDir {
             game.advance_motion(now);
             let old_inv = game.inventory.revision;
             let dmg_type = game.damage_types.explosion;
-            let Some((_, fresh)) = game.hurt_with_armor(damage, now, true) else {
+            let hit_source = gameplay::HitSource::environment(dmg_type);
+            let Some((_, fresh)) = game.hurt_with_armor(damage, now, true, hit_source) else {
                 return false;
             };
             game.schedule_regen(now);
@@ -1056,7 +1227,8 @@ impl InstanceDir {
                             2.0,
                             game.damage_types.drown,
                             false,
-                            Some("minecraft:entity.player.hurt_drown"),
+                            // The hurt sound follows the damage type.
+                            None,
                         ));
                     }
                 } else if game.air_supply < 300 {
@@ -1144,8 +1316,14 @@ impl InstanceDir {
                 self.broadcast_critical(id, bcast_pkts, true);
             }
             for (dmg, dtype, use_armor, sound) in damages {
-                if self.apply_survival_damage_at(id, dmg, dtype, use_armor, now)
-                    && let Some(sound) = sound
+                if self.apply_damage(
+                    id,
+                    dmg,
+                    gameplay::HitSource::environment(dtype),
+                    use_armor,
+                    false,
+                    now,
+                ) && let Some(sound) = sound
                 {
                     if sound == "minecraft:entity.generic.burn" {
                         self.fluid_fire_sound(id, sound, p, true);
@@ -1205,7 +1383,16 @@ impl InstanceDir {
                 false,
             );
         }
-        if entered_lava && self.apply_survival_damage_at(id, 4.0, lava_type, true, now) {
+        if entered_lava
+            && self.apply_damage(
+                id,
+                4.0,
+                gameplay::HitSource::environment(lava_type),
+                true,
+                false,
+                now,
+            )
+        {
             self.fluid_fire_sound(id, "minecraft:entity.generic.burn", position, true);
         }
     }
@@ -1306,6 +1493,9 @@ impl InstanceDir {
                 if res.flags_changed {
                     bcast.push(pvp::entity_shared_flags(id, game.shared_flags()));
                 }
+                if res.particles_changed {
+                    bcast.push(pvp::effect_particles(id, &game.effects.particle_colors()));
+                }
             }
         }
         if !own.is_empty() {
@@ -1328,7 +1518,14 @@ impl InstanceDir {
             return;
         }
         if amount > 0.0 {
-            self.apply_survival_damage_at(id, amount, damage_type, false, now);
+            self.apply_damage(
+                id,
+                amount,
+                gameplay::HitSource::environment(damage_type),
+                false,
+                false,
+                now,
+            );
             return;
         }
         let Some(shared) = self.members.get(&id).and_then(|m| m.game.clone()) else {
@@ -1371,11 +1568,14 @@ impl InstanceDir {
             )
         };
         let mut own = vec![speed_pkt];
+        let mut bcast = vec![flags_pkt];
+        if !ids.is_empty() {
+            bcast.push(pvp::effect_particles(id, &[]));
+        }
         for eid in ids {
             own.push(smolmc_protocol_777::ui::remove_mob_effect(id, eid));
         }
         self.critical(id, gameplay::Delivery::packets(None, own));
-        let mut bcast = vec![flags_pkt];
         if let Some(pkt) = abs_pkt {
             bcast.push(pkt);
         }
@@ -1450,7 +1650,14 @@ impl InstanceDir {
         let old_inventory = game.inventory.revision;
         let old_velocity = game.velocity;
         let grounded = game.motion_state().2;
-        let Some((_, fresh)) = game.hurt(damage, now) else {
+        let hit_source = gameplay::HitSource {
+            damage_type: context.damage_type,
+            causing: source,
+            direct: source,
+            by_player: true,
+            living: true,
+        };
+        let Some((_, fresh)) = game.hurt(damage, now, hit_source) else {
             return false;
         };
         game.schedule_regen(now);
@@ -1464,6 +1671,8 @@ impl InstanceDir {
         let health = game.health;
         let dead = game.dead;
         let death_scores = game.scores.clone().filter(|_| dead);
+        let combat_own = take_combat_packets(&mut game);
+        let death = dead.then(|| self.death_outcome(target, &mut game));
         let actual = old_health - health;
         self.metrics.combat_hits.fetch_add(1, Relaxed);
         if dead {
@@ -1539,6 +1748,11 @@ impl InstanceDir {
             own.extend([game.inventory_packet(), game.inventory.attributes(target)]);
             (game.inventory.equipment(target), own)
         });
+        let breaks: Vec<Vec<u8>> = game
+            .inventory
+            .take_broken()
+            .map(|code| pvp::entity_event(target, code))
+            .collect();
         drop(game);
         if trace {
             eprintln!(
@@ -1571,6 +1785,7 @@ impl InstanceDir {
             packets.push(equipment);
             self.critical(target, gameplay::Delivery::packets(None, own));
         }
+        packets.extend(breaks);
         if fresh {
             let yaw = ((context.source.position[2] - context.target.position[2])
                 .atan2(context.source.position[0] - context.target.position[0])
@@ -1596,19 +1811,21 @@ impl InstanceDir {
         if !packets.is_empty() {
             self.broadcast_critical(target, packets, true);
         }
+        if fresh {
+            self.hurt_voice(target, context.damage_type, dead);
+        }
         if let Some(pkt) = health_pkt {
             self.critical(target, gameplay::Delivery::packets(None, vec![pkt]));
         }
         self.sync_block_deadline(target);
-        // Vanilla handles hurt/death audio from DamageEvent/EntityEvent; an
-        // explicit sound here would double it on every stock client.
-        if dead {
-            self.critical(
-                target,
-                gameplay::Delivery::packets(None, vec![self.killed_packet(target)]),
-            );
+        if !combat_own.is_empty() {
+            self.critical(target, gameplay::Delivery::packets(None, combat_own));
+        }
+        if let Some(death) = death {
+            let killer = death.killer;
+            self.deliver_death(target, death);
             self.critical(target, gameplay::Delivery::Died);
-            self.score_death(target, Some(source), death_scores);
+            self.score_death(target, killer, death_scores);
         }
         if actual > 2. {
             let mut pos = context.target.position;
@@ -3293,6 +3510,9 @@ impl InstanceDir {
                 if tick.flags_changed {
                     bcast.push(pvp::entity_shared_flags(id, game.shared_flags()));
                 }
+                if !tick.expired_ids.is_empty() {
+                    bcast.push(pvp::effect_particles(id, &game.effects.particle_colors()));
+                }
                 drop(game);
                 if !own.is_empty() {
                     self.critical(id, gameplay::Delivery::packets(None, own));
@@ -3302,6 +3522,21 @@ impl InstanceDir {
                 }
                 for (d, dtype) in hits {
                     self.apply_effect_damage(id, d, dtype, now);
+                }
+                self.sync_block_deadline(id);
+                continue;
+            }
+            // `ServerPlayer.tick`: `recheckStatus` every 20 ticks ends combat.
+            if game.combat_recheck_at().is_some_and(|t| t <= now) {
+                let tick = game.tick(now);
+                let alive = !game.dead;
+                let ended = game.combat.recheck(tick, alive);
+                drop(game);
+                if let Some(duration) = ended {
+                    self.critical(
+                        id,
+                        gameplay::Delivery::packets(None, vec![pvp::combat_end(duration)]),
+                    );
                 }
                 self.sync_block_deadline(id);
                 continue;
@@ -3719,6 +3954,10 @@ impl InstanceDir {
                 if mob.is_none() && !game.combat_enabled {
                     return;
                 }
+                // `handleAttack`: a `piercing_weapon` attacks only by STAB.
+                if is_spear(game.inventory.main()) {
+                    return;
+                }
                 self.metrics.combat_attacks.fetch_add(1, Relaxed);
                 if id == target {
                     return;
@@ -3779,7 +4018,15 @@ impl InstanceDir {
                         }
                         let hunger_pkt =
                             game.add_exhaustion(0.1, now).then(|| game.health_packet());
+                        let breaks: Vec<Vec<u8>> = game
+                            .inventory
+                            .take_broken()
+                            .map(|code| pvp::entity_event(id, code))
+                            .collect();
                         drop(game);
+                        if !breaks.is_empty() {
+                            self.broadcast_critical(id, breaks, true);
+                        }
                         self.inventory_sync(id);
                         if let Some(pkt) = hunger_pkt {
                             self.critical(id, gameplay::Delivery::packets(None, vec![pkt]));
@@ -3801,11 +4048,23 @@ impl InstanceDir {
                 if !target_pose.ready || !gameplay::in_reach(source.state, target_pose.state) {
                     return;
                 }
+                if victim.game.is_none() {
+                    return;
+                }
+                // A dying player (`isDeadOrDying`) rejects the hit:
+                // `Player.attack` plays the no-damage sound.
                 if victim
                     .game
                     .as_ref()
-                    .is_none_or(|game| game.lock().unwrap().dead)
+                    .is_some_and(|game| game.lock().unwrap().dead)
                 {
+                    game.attack_damage(now);
+                    drop(game);
+                    self.sound(
+                        id,
+                        "minecraft:entity.player.attack.nodamage",
+                        source.state.position,
+                    );
                     return;
                 }
                 let kind = game.classify(source.state, now);
@@ -3853,7 +4112,15 @@ impl InstanceDir {
                         g.inventory.wear_main(cost);
                     }
                     let hunger_pkt = g.add_exhaustion(0.1, now).then(|| g.health_packet());
+                    let breaks: Vec<Vec<u8>> = g
+                        .inventory
+                        .take_broken()
+                        .map(|code| pvp::entity_event(id, code))
+                        .collect();
                     drop(g);
+                    if !breaks.is_empty() {
+                        self.broadcast_critical(id, breaks, true);
+                    }
                     if let Some(pkt) = hunger_pkt {
                         self.critical(id, gameplay::Delivery::packets(None, vec![pkt]));
                     }
@@ -4203,6 +4470,24 @@ impl InstanceDir {
                     ),
                 );
             }
+            pvp::Action::Stab => {
+                // `ServerGamePacketListenerImpl.handlePlayerAction` STAB.
+                let main = game.inventory.main();
+                if game.mode == 3 || !game.combat_enabled || !is_spear(main) {
+                    return;
+                }
+                // `cannotAttackWithItem(item, 5)`: spears need a full charge.
+                if game.below_full_charge(now, 5) {
+                    return;
+                }
+                let creative = game.mode == 1;
+                let movement = game.known_movement;
+                // `PiercingWeapon.attack`: the attack damage attribute,
+                // scaled by `baseDamageScaleFactor` (`onAttack` resets it).
+                let damage = game.attack_damage(now);
+                drop(game);
+                self.stab(id, source.state, movement, creative, damage, main, now);
+            }
             pvp::Action::Release => {
                 let mut flags_pkt = None;
                 let mut arrow_launch = None;
@@ -4263,6 +4548,149 @@ impl InstanceDir {
                 }
             }
             pvp::Action::Respawn | pvp::Action::ClientCommand => unreachable!(),
+        }
+    }
+
+    /// `PiercingWeapon.attack`: every entity along the view ray between the
+    /// spear's minimum and maximum range (`AttackRange(2, 4.5, 2, 6.5,
+    /// 0.125)`) takes `Player.stabAttack` damage of type `spear`; a block
+    /// before the minimum range stops the jab.
+    #[allow(clippy::too_many_arguments)]
+    fn stab(
+        &mut self,
+        id: i32,
+        source: EntitySnapshot,
+        movement: [f64; 3],
+        creative: bool,
+        damage: f32,
+        weapon: pvp::Item,
+        now: Instant,
+    ) {
+        let mut eye = source.position;
+        eye[1] += if source.crouching { 1.27 } else { 1.62 };
+        let (yaw, pitch) = (
+            f64::from(source.rotation[0]).to_radians(),
+            f64::from(source.rotation[1]).to_radians(),
+        );
+        let look = [
+            -yaw.sin() * pitch.cos(),
+            -pitch.sin(),
+            yaw.cos() * pitch.cos(),
+        ];
+        let (min, max) = if creative { (2.0, 6.5) } else { (2.0, 4.5) };
+        let ahead = (0..3).map(|i| movement[i] * look[i]).sum::<f64>().max(0.0);
+        let from: [f64; 3] = std::array::from_fn(|i| eye[i] + look[i] * min);
+        let mut reach = max + ahead;
+        let blocked = self
+            .members
+            .get(&id)
+            .and_then(|m| m.game.as_ref())
+            .and_then(|g| {
+                let g = g.lock().unwrap();
+                g.terrain
+                    .as_ref()
+                    .and_then(|t| first_solid(t, eye, look, reach))
+            });
+        if let Some(hit) = blocked {
+            if hit < min {
+                return;
+            }
+            reach = hit;
+        }
+        let to: [f64; 3] = std::array::from_fn(|i| eye[i] + look[i] * reach);
+        let margin = 0.125;
+        let hits_box = |min_c: [f64; 3], max_c: [f64; 3]| {
+            let lo = min_c.map(|v| v - margin);
+            let hi = max_c.map(|v| v + margin);
+            segment_hits(from, to, lo, hi)
+        };
+        let players: Vec<(i32, EntitySnapshot)> = self.members[&id]
+            .visible
+            .iter()
+            .filter_map(|&t| {
+                let m = self.members.get(&t)?;
+                let pose = m.pending.lock().unwrap().latest;
+                let p = pose.state.position;
+                let h = if pose.state.crouching { 1.5 } else { 1.8 };
+                (t != id
+                    && pose.ready
+                    && hits_box(
+                        [p[0] - 0.3, p[1], p[2] - 0.3],
+                        [p[0] + 0.3, p[1] + h, p[2] + 0.3],
+                    ))
+                .then_some((t, pose.state))
+            })
+            .collect();
+        let mobs: Vec<i32> = self
+            .mobs
+            .entities
+            .iter()
+            .filter(|(_, m)| m.viewers.contains(&id))
+            .filter(|(_, m)| {
+                let (w, h) = m.kind.dims();
+                let p = m.position;
+                hits_box([p[0] - w, p[1], p[2] - w], [p[0] + w, p[1] + h, p[2] + w])
+            })
+            .map(|(&mid, _)| mid)
+            .collect();
+        let spear_type = crate::death::damage_type_id("spear").unwrap_or(0);
+        let mut hit_any = false;
+        for (target, pose) in players {
+            hit_any |= self.damage_target(
+                id,
+                target,
+                damage,
+                DamageContext {
+                    source,
+                    target: pose,
+                    damage_type: spear_type,
+                    kind: gameplay::AttackKind::Strong,
+                    secondary: false,
+                },
+            );
+        }
+        for target in mobs {
+            hit_any |= self.mob_melee(
+                target,
+                id,
+                source,
+                damage,
+                spear_type,
+                gameplay::AttackKind::Strong,
+            );
+        }
+        if hit_any {
+            // `Player.itemAttackInteraction`: `Weapon(1)`.
+            if let Some(shared) = self.members.get(&id).and_then(|m| m.game.clone()) {
+                let breaks: Vec<Vec<u8>> = {
+                    let mut g = shared.lock().unwrap();
+                    if g.mode != 1 && g.item_config.policy != gameplay::InventoryPolicy::ArenaKit {
+                        let cost = weapon.info().map_or(0, |i| i.attack_cost);
+                        g.inventory.wear_main(cost);
+                    }
+                    g.add_exhaustion(0.1, now);
+                    g.inventory
+                        .take_broken()
+                        .map(|code| pvp::entity_event(id, code))
+                        .collect()
+                };
+                if !breaks.is_empty() {
+                    self.broadcast_critical(id, breaks, true);
+                }
+                self.inventory_sync(id);
+            }
+            let wood = weapon
+                .info()
+                .is_some_and(|i| i.name == "minecraft:wooden_spear");
+            self.sound(
+                id,
+                if wood {
+                    "minecraft:item.spear_wood.hit"
+                } else {
+                    "minecraft:item.spear.hit"
+                },
+                source.position,
+            );
         }
     }
 
@@ -4437,4 +4865,79 @@ fn grow_oak_tree(
         }
     }
     edits
+}
+
+/// The owner's pending `PlayerCombatEnter`/`PlayerCombatEnd` packets.
+fn take_combat_packets(game: &mut gameplay::State) -> Vec<Vec<u8>> {
+    let change = std::mem::take(&mut game.combat_change);
+    let mut own = Vec::new();
+    if let Some(duration) = change.ended {
+        own.push(pvp::combat_end(duration));
+    }
+    if change.entered {
+        own.push(pvp::combat_enter());
+    }
+    own
+}
+
+/// `EntityType` registry path of a SmolMC mob (`entity.minecraft.<path>`).
+fn mob_type_name(kind: super::mobs::MobKind) -> &'static str {
+    use super::mobs::MobKind;
+    match kind {
+        MobKind::Cow => "cow",
+        MobKind::Pig => "pig",
+        MobKind::Sheep => "sheep",
+        MobKind::Zombie => "zombie",
+        MobKind::Skeleton => "skeleton",
+        MobKind::Creeper => "creeper",
+    }
+}
+
+/// A `piercing_weapon` item (the spears).
+fn is_spear(item: pvp::Item) -> bool {
+    item.info().is_some_and(|i| i.name.ends_with("_spear"))
+}
+
+/// Distance along `dir` (unit) from `from` to the first block collision box,
+/// sampled every 1/32 block, within `reach`.
+fn first_solid(
+    terrain: &smolmc_world::collision::TerrainSnapshot,
+    from: [f64; 3],
+    dir: [f64; 3],
+    reach: f64,
+) -> Option<f64> {
+    let steps = (reach * 32.0).ceil() as u32;
+    (0..=steps).find_map(|step| {
+        let d = reach * f64::from(step) / f64::from(steps.max(1));
+        let p: [f64; 3] = std::array::from_fn(|i| from[i] + dir[i] * d);
+        let cell = p.map(|v| v.floor() as i32);
+        let inside: [f64; 3] = std::array::from_fn(|i| p[i] - f64::from(cell[i]));
+        terrain
+            .block(cell)
+            .boxes()
+            .iter()
+            .any(|b| (0..3).all(|i| (b[i]..b[i + 3]).contains(&inside[i])))
+            .then_some(d)
+    })
+}
+
+/// `AABB.clip` or `AABB.contains(from)` for the segment `from`..`to`.
+fn segment_hits(from: [f64; 3], to: [f64; 3], lo: [f64; 3], hi: [f64; 3]) -> bool {
+    let (mut t0, mut t1) = (0.0f64, 1.0f64);
+    for i in 0..3 {
+        let d = to[i] - from[i];
+        if d.abs() < 1e-12 {
+            if from[i] < lo[i] || from[i] > hi[i] {
+                return false;
+            }
+            continue;
+        }
+        let (a, b) = ((lo[i] - from[i]) / d, (hi[i] - from[i]) / d);
+        t0 = t0.max(a.min(b));
+        t1 = t1.min(a.max(b));
+        if t0 > t1 {
+            return false;
+        }
+    }
+    true
 }

@@ -126,6 +126,7 @@ those through `/gamerule`.
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `--item-patch-capacity N` | `4096` | How many distinct item component patches (enchantments, custom names and the other components of `docs/COMMAND_CORE.md`) the process keeps, 16..65535. Vanilla has no such limit. Stacks share a patch when their components are equal. When the table is full, a command that would create a new distinct patch fails with `command.failed` and a creative-mode slot with one is refused. |
+| `--join-attack-charge TICKS` | `0` (vanilla) | Attack-strength ticks credited to a player who has not attacked since joining or respawning (0..20). Vanilla's `Player.attackStrengthTicker` starts at 0 with the entity, so a hit right after joining is weak. `20` restores SmolMC's earlier arena behaviour, where the first hit was always fully charged. Library: `Service::configure_join_attack_charge`. |
 
 ## Library defaults
 

@@ -29,6 +29,25 @@ impl Default for ItemConfig {
         }
     }
 }
+/// `DamageSource`: type, causing and direct entity (0 = none).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct HitSource {
+    pub damage_type: i32,
+    pub causing: i32,
+    pub direct: i32,
+    /// The causing entity is a player (`resolvePlayerResponsibleForDamage`).
+    pub by_player: bool,
+    /// The causing entity is living (`shouldEnterCombat`, `lastHurtByMob`).
+    pub living: bool,
+}
+impl HitSource {
+    pub fn environment(damage_type: i32) -> Self {
+        Self {
+            damage_type,
+            ..Self::default()
+        }
+    }
+}
 #[derive(Clone, Copy, Debug, Default)]
 pub struct DamageTypes {
     pub player_attack: i32,
@@ -71,9 +90,6 @@ pub struct Hurt {
     pub bypass_effects: bool,
     pub bypass_resistance: bool,
     pub bypass_cooldown: bool,
-    /// Food exhaustion of a hit that is not fully absorbed
-    /// (`Player.actuallyHurt`).
-    pub exhaustion: f32,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UseKind {
@@ -224,16 +240,31 @@ pub struct State {
     /// Health before the last accepted hit (`hurt_with_armor`): SetHealth
     /// and the health entity data only go out when it changed.
     pub health_before_hit: f32,
+    /// `CombatTracker` (entries only while taking damage).
+    pub combat: crate::death::Tracker,
+    /// Combat enter/end packets the owner has not been sent yet.
+    pub combat_change: crate::death::Change,
+    /// `lastHurtByPlayer` and `lastHurtByMob`: entity and the
+    /// damage-cooldown clock position of the hit.
+    pub last_hurt_by_player: Option<(i32, u64)>,
+    pub last_hurt_by_mob: Option<(i32, u64)>,
+    /// Damage-cooldown clock position of the last accepted hit.
+    pub last_hit_pos: u64,
+    /// `lastClimbablePos`, as the fall location of its block.
+    pub last_climbable: Option<crate::death::FallLocation>,
+    /// `isInWater` at the last reported position.
+    pub in_water: bool,
+    /// Fall distance and location of a landing whose fall damage has not
+    /// been recorded yet (`checkFallDamage` records before resetting).
+    pending_fall: Option<(f32, Option<crate::death::FallLocation>)>,
     /// Tick of the last client-reported fall-distance change.
     fall_tick: u64,
     pub ender_pearl_cooldown_until: Option<Instant>,
     pub dead: bool,
-    /// The attributed source of the last damage taken (`/damage`), read
-    /// by the death message. Any other damage clears it.
+    /// The source of the last damage taken when its causing player held a
+    /// named item (`/damage ... by`), read by the death message (`.item`).
+    /// Any other damage clears it.
     pub(crate) last_cause: Option<Box<crate::damage::Cause>>,
-    /// `LivingEntity.lastHurtByPlayer` (kill credit), with the tick of the
-    /// hit; valid for `damage::KILL_CREDIT_TICKS`.
-    pub(crate) kill_credit: Option<Box<crate::damage::KillCredit>>,
     origin: Instant,
     last_attack: u64,
     /// Tick of the entity's creation (join or respawn): the attack strength
@@ -374,11 +405,18 @@ impl State {
             last_synced_absorption: 0.,
             absorption_sync_at: None,
             health_before_hit: 20.,
+            combat: crate::death::Tracker::default(),
+            combat_change: crate::death::Change::default(),
+            last_hurt_by_player: None,
+            last_hurt_by_mob: None,
+            last_hit_pos: 0,
+            last_climbable: None,
+            in_water: false,
+            pending_fall: None,
             fall_tick: 0,
             ender_pearl_cooldown_until: None,
             dead: false,
             last_cause: None,
-            kill_credit: None,
             origin: now,
             last_attack: 0,
             charge_origin: 0,
@@ -527,6 +565,17 @@ impl State {
     }
 
     pub fn attack_strength(&self, now: Instant) -> f32 {
+        let (elapsed, delay) = self.charge(now);
+        ((elapsed as f32 + 0.5) / delay).clamp(0., 1.)
+    }
+    /// `Player.cannotAttackWithItem(item, tolerance)` for an item with a
+    /// `minimum_attack_charge` of 1 (spears).
+    pub fn below_full_charge(&self, now: Instant, tolerance: u64) -> bool {
+        let (elapsed, delay) = self.charge(now);
+        ((elapsed + tolerance) as f32 / delay) < 1.0
+    }
+    /// The attack strength ticker and the item's attack strength delay.
+    fn charge(&self, now: Instant) -> (u64, f32) {
         // `Player.getCurrentItemAttackStrengthDelay`: `1 / attack_speed * 20`,
         // with Haste and Mining Fatigue multiplying the total and the
         // attribute clamped at 0.
@@ -546,7 +595,7 @@ impl State {
         } else {
             ticks.saturating_sub(self.last_attack - 1)
         };
-        ((elapsed as f32 + 0.5) / delay).clamp(0., 1.)
+        (elapsed, delay)
     }
     pub fn attack_damage(&mut self, now: Instant) -> f32 {
         let ticks = self.tick(now);
@@ -609,9 +658,8 @@ impl State {
     }
     /// A hit from a client packet (melee): vanilla handles packets at the
     /// start of the tick, before `baseTick` decrements the damage cooldown.
-    pub fn hurt(&mut self, damage: f32, now: Instant) -> Option<(f32, bool)> {
-        self.last_cause = None;
-        self.hurt_phase(damage, now, Hurt::default(), true)
+    pub fn hurt(&mut self, damage: f32, now: Instant, source: HitSource) -> Option<(f32, bool)> {
+        self.hurt_phase(damage, now, Hurt::default(), true, source)
     }
     /// A hit from the server tick (effects, hazards, projectiles), after
     /// that tick's damage-cooldown decrement.
@@ -620,8 +668,8 @@ impl State {
         damage: f32,
         now: Instant,
         use_armor: bool,
+        source: HitSource,
     ) -> Option<(f32, bool)> {
-        self.last_cause = None;
         self.hurt_phase(
             damage,
             now,
@@ -630,14 +678,62 @@ impl State {
                 ..Hurt::default()
             },
             false,
+            source,
         )
     }
     /// `LivingEntity.hurtServer` from the cooldown check through
     /// `actuallyHurt`, with the damage type's tags in `spec`. Returns the
     /// damage after armor and effects, and whether it was a fresh hit
     /// (`tookFullDamage`); `None` when the hurt cooldown rejects it.
-    pub fn hurt_by(&mut self, damage: f32, now: Instant, spec: Hurt) -> Option<(f32, bool)> {
-        self.hurt_phase(damage, now, spec, false)
+    pub fn hurt_by(
+        &mut self,
+        damage: f32,
+        now: Instant,
+        spec: Hurt,
+        source: HitSource,
+    ) -> Option<(f32, bool)> {
+        self.hurt_phase(damage, now, spec, false, source)
+    }
+    /// A hit in a chosen phase (`packet_phase`: handled with the client's
+    /// packets, before the tick's damage-cooldown decrement).
+    pub fn hurt_in_phase(
+        &mut self,
+        damage: f32,
+        now: Instant,
+        use_armor: bool,
+        packet_phase: bool,
+        source: HitSource,
+    ) -> Option<(f32, bool)> {
+        self.hurt_phase(
+            damage,
+            now,
+            Hurt {
+                bypass_armor: !use_armor,
+                ..Hurt::default()
+            },
+            packet_phase,
+            source,
+        )
+    }
+    /// `FallLocation.getCurrentFallLocation`.
+    pub fn fall_location(&self) -> Option<crate::death::FallLocation> {
+        self.last_climbable
+            .or(self.in_water.then_some(crate::death::FallLocation::Water))
+    }
+    /// `getKillCredit` as seen at cooldown-clock position `pos`: the
+    /// player memory lasts 100 ticks, as does the mob reference.
+    pub fn kill_credit(&self, pos: u64) -> Option<i32> {
+        let live = |r: Option<(i32, u64)>| {
+            r.filter(|&(_, at)| pos.saturating_sub(at) <= 100)
+                .map(|(e, _)| e)
+        };
+        live(self.last_hurt_by_player).or_else(|| live(self.last_hurt_by_mob))
+    }
+    /// Tick of the next periodic combat-status recheck that changes state.
+    pub fn combat_recheck_at(&self) -> Option<Instant> {
+        self.combat
+            .next_recheck(self.charge_origin)
+            .map(|t| self.tick_deadline(t))
     }
     /// Position of `now` on the damage-cooldown clock: a packet-phase hit at
     /// tick `t` sees the cooldown before tick `t`'s decrement.
@@ -650,6 +746,7 @@ impl State {
         now: Instant,
         spec: Hurt,
         packet_phase: bool,
+        source: HitSource,
     ) -> Option<(f32, bool)> {
         if self.dead || !damage.is_finite() || damage <= 0. {
             return None;
@@ -668,6 +765,7 @@ impl State {
             damage - self.last_damage
         };
         self.last_damage = damage;
+        self.last_cause = None;
         self.health_before_hit = self.health;
         let applied = if !spec.bypass_armor && self.item_config.policy != InventoryPolicy::ArenaKit
         {
@@ -690,8 +788,41 @@ impl State {
             self.effects.absorption_spent(now);
         }
         let remaining = (applied - absorbed).max(0.);
-        if remaining != 0. && spec.exhaustion > 0. {
-            self.add_exhaustion(spec.exhaustion, now);
+        self.last_hit_pos = tick;
+        if remaining != 0. {
+            // `Player.actuallyHurt`: `causeFoodExhaustion(type.exhaustion)`.
+            let exhaustion = crate::damage::info(source.damage_type).map_or(0., |t| t.exhaustion);
+            if exhaustion > 0. {
+                self.add_exhaustion(exhaustion, now);
+            }
+            // `CombatTracker.recordDamage` runs before `setHealth`.
+            let (fall_distance, fall_location) = self
+                .pending_fall
+                .take()
+                .filter(|_| crate::death::is_fall(source.damage_type))
+                .unwrap_or((self.fall_distance as f32, self.fall_location()));
+            let entry = crate::death::Entry {
+                damage_type: source.damage_type,
+                causing: source.causing,
+                direct: source.direct,
+                damage: remaining,
+                fall_distance,
+                fall_location,
+            };
+            let change = self
+                .combat
+                .record(entry, self.tick(now), true, source.living);
+            self.combat_change.entered |= change.entered;
+            if change.ended.is_some() {
+                self.combat_change.ended = change.ended;
+            }
+        }
+        // `resolvePlayerResponsibleForDamage` / `resolveMobResponsibleForDamage`.
+        if source.causing != 0 && source.living {
+            self.last_hurt_by_mob = Some((source.causing, tick));
+            if source.by_player {
+                self.last_hurt_by_player = Some((source.causing, tick));
+            }
         }
         self.health = (self.health - remaining).max(0.);
         self.dead = self.health == 0.;
@@ -798,6 +929,7 @@ impl State {
             self.effects.next_due(),
             self.shield_cooldown_until,
             self.absorption_sync_at,
+            self.combat_recheck_at(),
         ]
         .into_iter()
         .flatten()
@@ -1096,6 +1228,21 @@ impl State {
                 || t.block([bx, by0, bz]).is_water()
                 || t.block([bx, by1, bz]).is_water()
         });
+        if let Some(t) = &self.terrain {
+            let feet = [
+                pose.position[0].floor() as i32,
+                pose.position[1].floor() as i32,
+                pose.position[2].floor() as i32,
+            ];
+            // `ServerGamePacketListenerImpl.handleMovePlayer` evaluates
+            // `onClimbable` for a packet that is not on the ground.
+            if !pose.on_ground
+                && let Some(location) = climbable_location(t, feet)
+            {
+                self.last_climbable = Some(location);
+            }
+            self.in_water = t.block(feet).is_water();
+        }
         if in_climbable_or_water {
             self.fall_distance = 0.;
         }
@@ -1122,6 +1269,14 @@ impl State {
                 }
             }
             fall_damage = (((effective_fall + 1.0e-6) - 3.0).floor() as i32).max(0) as f32;
+            if fall_damage > 0. {
+                self.pending_fall = Some((landed_fall as f32, self.fall_location()));
+            }
+        }
+        // `checkFallDamage` clears `lastClimbablePos` on the ground, after
+        // the fall damage.
+        if supported {
+            self.last_climbable = None;
         }
         let dx = pose.position[0] - prev_pos[0];
         let dz = pose.position[2] - prev_pos[2];
@@ -1226,6 +1381,23 @@ impl State {
             self.velocity[1] = (self.velocity[1] - 0.08) * 0.98_f32 as f64;
         }
     }
+}
+/// `LivingEntity.onClimbable` for the feet block: a `#climbable` block, or
+/// an open trapdoor over a ladder facing the same way.
+fn climbable_location(
+    t: &smolmc_world::collision::TerrainSnapshot,
+    feet: [i32; 3],
+) -> Option<crate::death::FallLocation> {
+    let block = t.block(feet);
+    let name = block.block().name;
+    if name.ends_with("_trapdoor") {
+        let below = t.block([feet[0], feet[1] - 1, feet[2]]);
+        return (block.property("open") == Some("true")
+            && below.block().name == "minecraft:ladder"
+            && below.property("facing") == block.property("facing"))
+        .then_some(crate::death::FallLocation::Ladder);
+    }
+    crate::death::FallLocation::of_block(name)
 }
 pub(crate) fn fluid_surface(
     terrain: &smolmc_world::collision::TerrainSnapshot,
@@ -1684,22 +1856,28 @@ mod tests {
         assert_eq!(g.attack_damage(now), 6.);
         assert!((g.attack_damage(now) - 1.20768).abs() < 0.0001);
         assert_eq!(g.attack_damage(now + Duration::from_millis(650)), 6.);
-        assert_eq!(g.hurt(6., now), Some((6., true)));
-        assert_eq!(g.hurt(6., now + Duration::from_millis(499)), None);
+        assert_eq!(g.hurt(6., now, HitSource::default()), Some((6., true)));
         assert_eq!(
-            g.hurt(7., now + Duration::from_millis(499)),
+            g.hurt(6., now + Duration::from_millis(499), HitSource::default()),
+            None
+        );
+        assert_eq!(
+            g.hurt(7., now + Duration::from_millis(499), HitSource::default()),
             Some((1., false))
         );
         assert_eq!(g.health, 13.);
         assert_eq!(
-            g.hurt(7., now + Duration::from_millis(500)),
+            g.hurt(7., now + Duration::from_millis(500), HitSource::default()),
             Some((7., true))
         );
-        assert_eq!(g.hurt(f32::NAN, now), None);
-        g.hurt(20., now + Duration::from_secs(1));
+        assert_eq!(g.hurt(f32::NAN, now, HitSource::default()), None);
+        g.hurt(20., now + Duration::from_secs(1), HitSource::default());
         assert!(g.dead);
         assert_eq!(g.health, 0.);
-        assert_eq!(g.hurt(1., now + Duration::from_secs(2)), None);
+        assert_eq!(
+            g.hurt(1., now + Duration::from_secs(2), HitSource::default()),
+            None
+        );
         g.reset(now + Duration::from_secs(3), [16., 65., 16.]);
         assert_eq!(g.health, 20.);
         assert!(!g.dead);
