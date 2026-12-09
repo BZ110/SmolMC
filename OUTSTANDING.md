@@ -6,16 +6,16 @@ lists completed milestones and direction. The vanilla-likeness
 This page holds the decisions and the order of work. Update it when an item
 lands or a priority changes.
 
-The December 8 snapshot is `command-core-registries`. The
+The latest December 8 snapshot is `game-rules-mining`. The
 [test-status page](docs/vanilla-likeness/test-status/README.md) has the
 per-category grid.
 
 | Measure | Value |
 | --- | --- |
 | Vanilla-likeness registrations | 14,019 (12,328 executed, 1,691 opt-in stock witnesses) |
-| Passing | 4,325 (35.1% of executed) |
-| Possibly missing functionality (gray) | 300 |
-| Re-implementation required (red) | 7,703 |
+| Passing | 4,518 (36.6% of executed) |
+| Possibly missing functionality (gray) | 334 |
+| Re-implementation required (red) | 7,476 |
 
 Status words: **Blocked** means it needs a maintainer decision.
 **Ready** means it can start once authorized. **Open** means it needs
@@ -37,18 +37,18 @@ Every item in section 2 is milestone work.
 ## 2. SmolMC parity blockers
 
 Counts come from the [snapshot](docs/vanilla-likeness/test-status/README.md)
-and its first-failure index in `target/vl-status/command-core-registries/`.
+and its first-failure index in `target/vl-status/game-rules-mining/`.
 A test unblocked here can still fail on a later assertion.
 
 | # | Work | First-failure tests | Notes | Status |
 | --- | --- | ---: | --- | --- |
 | P1 | **Represent the full item registry.** | — | `a3f6b09` adds all 1,658 item IDs and generated profiles. Item behavior and components have their own gaps. | Landed |
 | P2 | **Represent all block states.** | — | `a3f6b09` adds 35,723 states across 1,286 blocks. Placement, updates, and interactions still need per-block validation. | Landed |
-| P3 | **Expand vanilla command handlers.** | — | `719b1ed` adds operators, console, permission-filtered command trees, and harness hooks. Further command families include `/gamerule`, `/damage`, `/weather`, `/enchant`, `/item`, and `/ride`. [Command core](docs/COMMAND_CORE.md) | Open |
+| P3 | **Expand vanilla command handlers.** | — | `719b1ed` adds operators, console, permission-filtered command trees, and harness hooks. `d99f024` adds `/gamerule`, `/difficulty`, and `/defaultgamemode`. Further command families include `/damage`, `/weather`, `/enchant`, `/item`, and `/ride`. [Command core](docs/COMMAND_CORE.md) | Open |
 | P4 | **Crafting results.** Recipes produce an empty result slot. | 1,900 | Recheck pending recipes against the expanded item registry. | Open |
 | P5 | **Item data components:** enchantments, custom names, potion contents, `weapon`, `blocks_attacks`, `death_protection` and others. The current `Item` stores only id, count and damage. | — | The creative-slot decoder drops any stack with an unsupported component (CMB-edge_enchant-01). | Open |
 | P6 | **Mobs, effects and game modes:** spectator mode; effects such as haste, mining fatigue, slow falling, levitation, darkness, health boost, oozing, wind charged and weaving; mobs such as husk, wither skeleton, guardians, iron golem, wolf, bee and warden | — | CMB-26, CMB-05, CMB-edge_effects-01, CMB-edge_mobcfg-04 | Ready |
-| P7 | **Protocol join and respawn sequence:** dimension key `smolmc:bootstrap`; missing ChangeDifficulty, SetHeldSlot, ServerData and other join packets; respawn packet order and the last death location | 76 red in Protocol | JOIN-01–05, CMB-11, CMB-edge_death-07/09 | Ready |
+| P7 | **Protocol join and respawn sequence:** dimension key `smolmc:bootstrap`; SetHeldSlot, ServerData and other join packets; respawn packet order and the last death location | 75 red in Protocol | JOIN-01–05, CMB-11, CMB-edge_death-07/09 | Ready |
 
 ## 3. Combat behaviour discrepancies (already reachable)
 

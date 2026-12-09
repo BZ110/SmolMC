@@ -2,6 +2,31 @@
 
 Last updated 2026-12-08.
 
+## Game rules and mining timing, 2026-12-08
+
+- `d99f024` adds a per-world catalog of 58 game rules, the
+  `/gamerule`, `/difficulty`, and `/defaultgamemode` handlers, and the
+  operator-only difficulty and game rule packets. Hot-path rule reads use
+  atomic slots. Checkpoints keep changed rules and the difficulty lock in
+  `level.smol` (`SMOLGR01`), alongside the V1–V7 world saves.
+- `fbb5158` schedules mining feedback on the instance's tick boundaries
+  and sends delayed block destruction on the following client-visible tick.
+  The source reference is `ServerPlayerGameMode` and the order of chunk
+  broadcasts and entity ticks in `ServerLevel.tick`.
+
+The [full snapshot](test-status/README.md) took 707.66 s and passed 4,518
+of 12,328 executed tests (36.6%), with 7,810 failures and 1,691 ignored.
+Compared with the previous snapshot, 193 tests became passing and every
+previous pass stayed green. The game rule catalog passed 115 of 116
+cases. The remaining case expects feedback from disabling
+`send_command_feedback`. All six previous early-stop mining regressions
+passed both the focused rerun and the full run. The focused rerun also
+passed the level-rules sidecar round-trip and corruption check.
+
+The build log, tested revision, and diagnostics are under
+`target/vl-status/game-rules-mining/`. The build reused the existing
+optimized parity target with incremental caching disabled.
+
 ## Command core and full registries, 2026-12-08
 
 - `719b1ed` adds persistent operator permissions, a local console command

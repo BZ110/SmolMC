@@ -17,9 +17,9 @@
 
 **Green** Passed · **Red** Re-implementation required · **Gray** Failed, possible missing functionality
 
-The December 8 run passed **4,325 of 12,328** executed tests (**35.1%**),
-up from 2,854 (**23.2%**). Blocks reached **47.7%**, Items **77.9%**,
-and World **20.4%**.
+The latest run passed **4,518 of 12,328** executed tests (**36.6%**),
+up from 4,325 (**35.1%**). World rose from **20.4% to 32.8%**, and
+Blocks reached **49.0%**.
 
 [Open run history and individual test results](docs/vanilla-likeness/test-status/README.md)
 
@@ -130,15 +130,16 @@ simulation loop.
   tracks gameplay behavior separately.
 - Vanilla command trees are filtered by operator level. Start with
   `--console` for server commands and `--ops-file ops.json` to persist
-  operator grants. Supported commands include `/give`, `/teleport`, and
-  `/time`. [Command core](docs/COMMAND_CORE.md)
+  operator grants. Operators can configure a world's rules, difficulty,
+  and default game mode with `/gamerule`, `/difficulty`, and
+  `/defaultgamemode`. [Command core](docs/COMMAND_CORE.md)
 - Opt-in arena PvP with server-authoritative combat, death and respawn.
   Imported maps can opt into counted inventories, dropped items, supported
   loot, durability and armor.
 - An optional Java SDK for managing arenas through local IPC. The Rust
   server runs on its own. [Java example](java/examples/TinyArena.java)
 - An imported arena can opt into operator-triggered checkpoints for block
-  edits, containers, and player inventories.
+  edits, containers, player inventories, game rules, and the difficulty lock.
   [Running guide](docs/RUNNING.md#save-an-imported-arenas-block-edits)
 - Imported build worlds can opt into 2×2 inventory crafting, 3×3 tables,
   and a stock-client recipe book. Item checkpoints can restore unfinished

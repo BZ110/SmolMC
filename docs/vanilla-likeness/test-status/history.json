@@ -219,5 +219,29 @@
       }
     },
     "results": "runs/command-core-registries.tsv"
+  },
+  {
+    "id": "game-rules-mining",
+    "date": "2026-12-08",
+    "label": "Game rules and mining timing (fbb5158)",
+    "passed": 4518,
+    "failed": 7476,
+    "missing": 334,
+    "ignored": 1691,
+    "evidence": {
+      "log": {
+        "path": "target/vl-status/game-rules-mining/run.log",
+        "sha256": "2bf19f6e9c2366f6ae5304c06e3ec6c864918b7f8c7dc4d05e3406d1e2ca8601"
+      },
+      "failure_index": {
+        "path": "target/vl-status/game-rules-mining/failures.tsv",
+        "sha256": "4212edab9bfd2929384f099b4a8dd97e6f1e9d52a57a9fd4a379f3c7484e5bd1"
+      },
+      "registrations": {
+        "path": "target/vl-status/game-rules-mining/tests.txt",
+        "sha256": "8da8599051972cf322c48fddcd306b5aad146c5bf96b065e3f592a617844f546"
+      }
+    },
+    "results": "runs/game-rules-mining.tsv"
   }
 ]
