@@ -121,6 +121,12 @@ as not honoured. Examples are `pvp`, `allow-nether`, `spawn-monsters` and
 `spawn_monsters`, `command_blocks_work`, and so on), and SmolMC supports
 those through `/gamerule`.
 
+## SmolMC options
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--item-patch-capacity N` | `4096` | How many distinct item component patches (enchantments, custom names and the other components of `docs/COMMAND_CORE.md`) the process keeps, 16..65535. Vanilla has no such limit. Stacks share a patch when their components are equal. When the table is full, a command that would create a new distinct patch fails with `command.failed` and a creative-mode slot with one is refused. |
+
 ## Library defaults
 
 `Service::new` and the other constructors do not read a file. They start

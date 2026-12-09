@@ -481,6 +481,19 @@ impl InstanceDir {
         let Some(shared) = self.members.get(&target).and_then(|m| m.game.clone()) else {
             return false;
         };
+        // `getLocalizedDeathMessage` reads the causing living entity's main
+        // hand (`held.getDisplayName()` when it has `custom_name`); SmolMC
+        // captures it with the hit.
+        let mut cause = cause;
+        if let Some(c) = cause.causing.as_mut()
+            && let Some(g) = self.members.get(&c.entity).and_then(|m| m.game.clone())
+        {
+            let main = g.lock().unwrap().inventory.main();
+            c.held_name = main.custom_name().map(|_| {
+                let id = main.info().map_or("minecraft:air", |i| i.name);
+                crate::commands::stack_display(id, main)
+            });
+        }
         let pose_of = |id: i32| {
             self.members
                 .get(&id)
@@ -3994,7 +4007,7 @@ impl InstanceDir {
         }
     }
 
-    fn main_changed(&mut self, id: i32, game: &mut gameplay::State, now: Instant) {
+    pub(super) fn main_changed(&mut self, id: i32, game: &mut gameplay::State, now: Instant) {
         game.delayed_block.clear();
         if let Some(mining) = game.mining.take() {
             self.broadcast_critical(id, vec![pvp::block_destruction(id, mining.pos, -1)], false);

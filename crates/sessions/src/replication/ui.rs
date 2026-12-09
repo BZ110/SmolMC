@@ -372,6 +372,48 @@ impl InstanceDir {
                     self.inventory_sync(entity);
                 }
             }
+            PlayerOp::SetSlots {
+                slots,
+                item,
+                potion_kind,
+            } => {
+                if let Some(g) = self.members.get(&entity).and_then(|m| m.game.clone()) {
+                    {
+                        let mut game = g.lock().unwrap();
+                        let main = game.inventory.main();
+                        for &slot in &slots {
+                            let index = if slot == super::MAIN_HAND {
+                                36 + usize::from(game.inventory.selected)
+                            } else {
+                                usize::from(slot)
+                            };
+                            if index < game.inventory.slots.len() {
+                                game.inventory.slots[index] = item;
+                                game.inventory.potion_kinds[index] = potion_kind;
+                            }
+                        }
+                        game.inventory.changed();
+                        if main != game.inventory.main() {
+                            self.main_changed(entity, &mut game, Instant::now());
+                        }
+                    }
+                    self.inventory_sync(entity);
+                }
+            }
+            PlayerOp::ReplaceMainHand { expect, item } => {
+                if let Some(g) = self.members.get(&entity).and_then(|m| m.game.clone()) {
+                    {
+                        let mut game = g.lock().unwrap();
+                        let index = 36 + usize::from(game.inventory.selected);
+                        if game.inventory.slots[index] != expect {
+                            return;
+                        }
+                        game.inventory.slots[index] = item;
+                        game.inventory.changed();
+                    }
+                    self.inventory_sync(entity);
+                }
+            }
             PlayerOp::Damage {
                 amount,
                 cause,

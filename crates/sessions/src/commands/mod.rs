@@ -24,6 +24,7 @@ mod env;
 pub mod exec;
 pub(crate) mod gamerule;
 mod handlers;
+pub mod item_arg;
 pub mod ops;
 mod packs;
 pub mod player;
@@ -40,6 +41,7 @@ pub mod tree;
 use args::{Coords, Value};
 pub use combat::finish_damage;
 use dispatch::{Level, parse_error_messages};
+pub(crate) use handlers::stack_display;
 pub use handlers::{ClockOp, finish_clock, finish_world_info};
 use ops::{Operators, Target};
 pub use reader::CommandError;
@@ -353,6 +355,7 @@ static HANDLERS: &[(&str, Handler)] = &[
     ("deop", handlers::deop),
     ("difficulty", gamerule::difficulty),
     ("effect", handlers::effect),
+    ("enchant", combat::enchant),
     ("execute", exec::conditional),
     ("experience", player::experience),
     ("fill", blocks::fill),
@@ -362,6 +365,7 @@ static HANDLERS: &[(&str, Handler)] = &[
     ("gamerule", gamerule::gamerule),
     ("give", handlers::give),
     ("help", handlers::help),
+    ("item", combat::item),
     ("kick", admin::kick),
     ("kill", handlers::kill),
     ("list", handlers::list),

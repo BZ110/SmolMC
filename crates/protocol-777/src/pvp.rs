@@ -118,8 +118,12 @@ pub fn decode(bytes: &[u8]) -> Result<Option<Action>, E> {
                 let item_id = bounded(&mut r, i32::MAX)?;
                 let added = bounded(&mut r, 256)?;
                 let removed = bounded(&mut r, 256)?;
-                let mut supported = removed == 0;
+                // `DataComponentPatch.DELIMITED_STREAM_CODEC`: each value is
+                // length-prefixed. Values SmolMC cannot validate make the
+                // whole stack unsupported (the slot is resynced).
+                let mut supported = true;
                 let mut damage = None;
+                let mut patch = crate::components::Builder::new();
                 for _ in 0..added {
                     let component = bounded(&mut r, i32::MAX)?;
                     let len = bounded(&mut r, i32::MAX)? as usize;
@@ -128,20 +132,29 @@ pub fn decode(bytes: &[u8]) -> Result<Option<Action>, E> {
                         let mut value = Reader::new(payload);
                         damage = Some(bounded(&mut value, u16::MAX as i32)? as u16);
                         value.finish()?;
-                    } else {
-                        supported = false;
+                    } else if supported {
+                        supported = u16::try_from(component).is_ok_and(|t| {
+                            patch.get(t).is_none() && patch.set(t, payload.to_vec()).is_ok()
+                        });
                     }
                 }
                 for _ in 0..removed {
-                    bounded(&mut r, i32::MAX)?;
+                    let component = bounded(&mut r, i32::MAX)?;
+                    if supported {
+                        supported = u16::try_from(component)
+                            .is_ok_and(|t| patch.get(t).is_none() && patch.remove(t).is_ok());
+                    }
                 }
-                if supported {
-                    u8::try_from(count)
-                        .ok()
-                        .and_then(|count| Item::new(item_id, count, damage.unwrap_or_default()))
+                let handle = if supported {
+                    crate::components::intern(patch.build())
                 } else {
                     None
-                }
+                };
+                handle.and_then(|handle| {
+                    u8::try_from(count).ok().and_then(|count| {
+                        Item::with_components(item_id, count, damage.unwrap_or_default(), handle)
+                    })
+                })
             };
             Action::CreativeSlot { slot, item }
         }

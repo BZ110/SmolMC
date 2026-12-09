@@ -733,12 +733,30 @@ pub fn parse(p: &Parser, r: &mut Reader<'_>, selectors: bool, path_hint: &str) -
             Value::Str(op.to_owned())
         }
         Parser::ItemSlot | Parser::ItemSlots => Value::Str(r.read_unquoted().to_owned()),
-        Parser::ItemStack => Value::Item(item_or_block(
-            r,
-            registries::ITEMS,
-            "argument.item.id.invalid",
-            false,
-        )?),
+        Parser::ItemStack => {
+            // `ItemParser`: the id, then the component list converted by
+            // each component's codec (errors at their cursor).
+            let start = r.cursor;
+            let id = read_identifier(r)?;
+            let path = id.strip_prefix("minecraft:");
+            if path.is_none_or(|p| !registries::ITEMS.contains(&p)) {
+                r.cursor = start;
+                return Err(err_str("argument.item.id.invalid", &id).at(start));
+            }
+            if r.can_read() && r.peek() == b'[' {
+                let mut scratch = super::item_arg::ItemInput {
+                    id,
+                    item_id: 0,
+                    damage: 0,
+                    patch: Default::default(),
+                };
+                super::item_arg::read_components(r, &mut scratch)?;
+            }
+            if r.can_read() && r.peek() == b'{' {
+                snbt::parse_compound(r)?;
+            }
+            Value::Item(r.input[start..r.cursor].to_owned())
+        }
         Parser::ItemPredicate => {
             if r.can_read() && r.peek() == b'*' {
                 r.skip();

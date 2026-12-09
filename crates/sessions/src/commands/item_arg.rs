@@ -1,0 +1,491 @@
+//! `ItemParser` (`commands/arguments/item/ItemParser.java`): an item id and
+//! an optional `[type=value, !type, ...]` component list, each value read
+//! as SNBT and converted by the component's codec into its network form
+//! (`smolmc_protocol_777::components`).
+//!
+//! LIMITS: SmolMC converts the component types listed in [`encode`]. Any
+//! other registered type is parsed as SNBT and then dropped from the stack
+//! (`potion_contents` still selects SmolMC's potion kind). Codec error
+//! messages are SmolMC's own text inside the vanilla
+//! `arguments.item.component.malformed` key.
+use super::args::read_identifier;
+use super::reader::{CommandError, Reader, Result};
+use super::snbt::{self, Tag};
+use smolmc_protocol_777::components::{self as comp, Builder, ty};
+use smolmc_protocol_777::encode_varint;
+use smolmc_protocol_777::pvp::Item;
+use smolmc_protocol_777::text::Arg;
+
+/// A parsed item argument.
+#[derive(Debug)]
+pub struct ItemInput {
+    /// Namespaced id.
+    pub id: String,
+    pub item_id: i32,
+    /// `minecraft:damage`.
+    pub damage: u16,
+    pub patch: Builder,
+}
+
+impl ItemInput {
+    /// `ItemInput.createItemStack(count)`: interns the patch and bounds the
+    /// count by the (possibly overridden) maximum stack size.
+    pub fn create(self, count: i32) -> std::result::Result<Item, CommandError> {
+        let handle =
+            comp::intern(self.patch.build()).ok_or_else(|| CommandError::new("command.failed"))?;
+        let proto = Item::with_components(self.item_id, 1, 0, handle)
+            .ok_or_else(|| CommandError::new("command.failed"))?;
+        let max = i32::from(proto.max_count());
+        if count > max {
+            return Err(CommandError::with_args(
+                "arguments.item.overstacked",
+                vec![Arg::Str(self.id.into()), max.into()],
+            ));
+        }
+        let damage = self.damage.min(proto.max_damage().saturating_sub(1));
+        Item::with_components(self.item_id, count.max(1) as u8, damage, handle)
+            .ok_or_else(|| CommandError::new("command.failed"))
+    }
+}
+
+/// Parses `[...]` at the reader (after the item id).
+pub fn read_components(r: &mut Reader<'_>, out: &mut ItemInput) -> Result<()> {
+    r.expect(b'[')?;
+    let mut seen: u128 = 0;
+    while r.can_read() && r.peek() != b']' {
+        r.skip_whitespace();
+        let removed = r.can_read() && r.peek() == b'!';
+        if removed {
+            r.skip();
+        }
+        let start = r.cursor;
+        if !r.can_read() {
+            return Err(CommandError::new("arguments.item.component.expected").at(r.cursor));
+        }
+        let name = read_identifier(r)?;
+        let Some(t) = comp::type_id(&name).filter(|_| name.starts_with("minecraft:")) else {
+            r.cursor = start;
+            return Err(CommandError::with_args(
+                "arguments.item.component.unknown",
+                vec![Arg::Str(name.into())],
+            )
+            .at(start));
+        };
+        if seen & (1 << t) != 0 {
+            return Err(CommandError::with_args(
+                "arguments.item.component.repeated",
+                vec![Arg::Str(name.into())],
+            ));
+        }
+        seen |= 1 << t;
+        if removed {
+            if t != ty::DAMAGE {
+                let _ = out.patch.remove(t);
+            } else {
+                out.damage = 0;
+            }
+            r.skip_whitespace();
+        } else {
+            r.skip_whitespace();
+            r.expect(b'=')?;
+            r.skip_whitespace();
+            let at = r.cursor;
+            let value = snbt::parse_value(r)?;
+            if let Err(msg) = apply(t, &value, out) {
+                r.cursor = at;
+                return Err(CommandError::with_args(
+                    "arguments.item.component.malformed",
+                    vec![Arg::Str(name.into()), Arg::Str(msg.into())],
+                )
+                .at(at));
+            }
+            r.skip_whitespace();
+        }
+        if !r.can_read() || r.peek() != b',' {
+            break;
+        }
+        r.skip();
+        r.skip_whitespace();
+        if !r.can_read() {
+            return Err(CommandError::new("arguments.item.component.expected").at(r.cursor));
+        }
+    }
+    r.expect(b']')
+}
+
+/// Parses a whole `item_stack` argument as typed (`id[components]`).
+pub fn parse(raw: &str) -> Result<ItemInput> {
+    let mut r = Reader::new(raw);
+    let id = read_identifier(&mut r)?;
+    let item_id = smolmc_protocol_777::items::item_id(&id)
+        .filter(|&i| i != 0)
+        .ok_or_else(|| {
+            CommandError::with_args(
+                "argument.item.id.invalid",
+                vec![Arg::Str(id.clone().into())],
+            )
+        })?;
+    let mut out = ItemInput {
+        id,
+        item_id,
+        damage: 0,
+        patch: Builder::new(),
+    };
+    if r.can_read() && r.peek() == b'[' {
+        read_components(&mut r, &mut out)?;
+    }
+    Ok(out)
+}
+
+type Conv<T> = std::result::Result<T, String>;
+
+fn num(t: &Tag) -> Conv<f64> {
+    match t {
+        Tag::Byte(v) => Ok(f64::from(*v)),
+        Tag::Short(v) => Ok(f64::from(*v)),
+        Tag::Int(v) => Ok(f64::from(*v)),
+        Tag::Long(v) => Ok(*v as f64),
+        Tag::Float(v) => Ok(f64::from(*v)),
+        Tag::Double(v) => Ok(*v),
+        _ => Err("Not a number".into()),
+    }
+}
+
+fn int_in(t: &Tag, min: i32, max: i32) -> Conv<i32> {
+    let v = num(t)? as i32;
+    if (min..=max).contains(&v) {
+        Ok(v)
+    } else {
+        Err(format!("Value {v} outside of range [{min}:{max}]"))
+    }
+}
+
+fn float_min(t: &Tag, min: f32) -> Conv<f32> {
+    let v = num(t)? as f32;
+    if v >= min {
+        Ok(v)
+    } else {
+        Err(format!("Value must be non-negative: {v}"))
+    }
+}
+
+fn field<'a>(t: &'a Tag, key: &str) -> Option<&'a Tag> {
+    t.get(key)
+}
+
+fn compound(t: &Tag) -> Conv<&[(String, Tag)]> {
+    match t {
+        Tag::Compound(kv) => Ok(kv),
+        _ => Err("Not a map".into()),
+    }
+}
+
+fn varint(v: i32) -> Vec<u8> {
+    let mut out = Vec::with_capacity(5);
+    encode_varint(v, &mut out);
+    out
+}
+
+fn put_f32(out: &mut Vec<u8>, v: f32) {
+    out.extend_from_slice(&v.to_be_bytes());
+}
+
+fn put_str(out: &mut Vec<u8>, s: &str) {
+    encode_varint(s.len() as i32, out);
+    out.extend_from_slice(s.as_bytes());
+}
+
+/// A text component value (`ComponentSerialization.CODEC`): a string, a
+/// list, or a compound with a content key.
+fn text(t: &Tag) -> Conv<Vec<u8>> {
+    fn ok(t: &Tag) -> bool {
+        match t {
+            Tag::String(_) => true,
+            Tag::List(items) => !items.is_empty() && items.iter().all(ok),
+            Tag::Compound(kv) => kv.iter().any(|(k, _)| {
+                matches!(
+                    k.as_str(),
+                    "text" | "translate" | "keybind" | "score" | "selector" | "nbt" | "object"
+                )
+            }),
+            _ => false,
+        }
+    }
+    if ok(t) {
+        Ok(t.encode())
+    } else {
+        Err("Not a text component".into())
+    }
+}
+
+/// `RegistryCodecs.holderSet(DAMAGE_TYPE)` → `ByteBufCodecs.holderSet`.
+fn damage_types(t: &Tag) -> Conv<Vec<u8>> {
+    let id = |s: &str| -> Conv<i32> {
+        crate::damage::id(s).ok_or_else(|| format!("Unknown registry key: {s}"))
+    };
+    let mut out = Vec::new();
+    match t {
+        Tag::String(s) if s.starts_with('#') => {
+            let tag = super::args::normalize_identifier(&s[1..]).ok_or("Bad tag id")?;
+            encode_varint(0, &mut out);
+            put_str(&mut out, &tag);
+        }
+        Tag::String(s) => {
+            encode_varint(2, &mut out);
+            encode_varint(id(s)?, &mut out);
+        }
+        Tag::List(items) => {
+            encode_varint(items.len() as i32 + 1, &mut out);
+            for it in items {
+                let s = it.as_str().ok_or("Not a string")?;
+                encode_varint(id(s)?, &mut out);
+            }
+        }
+        _ => return Err("Not a holder set".into()),
+    }
+    Ok(out)
+}
+
+/// `SoundEvent.CODEC` (a sound id) as a direct `SoundEvent.STREAM_CODEC`
+/// value: 0, the location, no fixed range.
+fn sound(t: &Tag) -> Conv<Vec<u8>> {
+    let s = t.as_str().ok_or("Not a string")?;
+    let id = super::args::normalize_identifier(s).ok_or("Bad sound id")?;
+    let mut out = vec![0];
+    put_str(&mut out, &id);
+    out.push(0);
+    Ok(out)
+}
+
+fn enchantments(t: &Tag) -> Conv<Vec<u8>> {
+    let kv = compound(t)?;
+    let mut out = Vec::new();
+    encode_varint(kv.len() as i32, &mut out);
+    for (k, v) in kv {
+        let id = comp::enchantment_id(k)
+            .filter(|_| k.starts_with("minecraft:") || !k.contains(':'))
+            .ok_or_else(|| format!("Unknown registry key in ResourceKey[minecraft:root / minecraft:enchantment]: {k}"))?;
+        let level = int_in(v, 1, comp::MAX_ENCHANTMENT_LEVEL)?;
+        encode_varint(i32::from(id), &mut out);
+        encode_varint(level, &mut out);
+    }
+    Ok(out)
+}
+
+fn blocks_attacks(t: &Tag) -> Conv<Vec<u8>> {
+    compound(t)?;
+    let mut out = Vec::new();
+    let f = |k: &str, d: f32| field(t, k).map_or(Ok(d), |v| float_min(v, 0.));
+    put_f32(&mut out, f("block_delay_seconds", 0.)?);
+    put_f32(&mut out, f("disable_cooldown_scale", 1.)?);
+    match field(t, "damage_reductions") {
+        None => {
+            encode_varint(1, &mut out);
+            put_f32(&mut out, 90.);
+            out.push(0);
+            put_f32(&mut out, 0.);
+            put_f32(&mut out, 1.);
+        }
+        Some(Tag::List(items)) => {
+            encode_varint(items.len() as i32, &mut out);
+            for it in items {
+                compound(it)?;
+                let angle = field(it, "horizontal_blocking_angle").map_or(Ok(90.), |v| {
+                    let a = num(v)? as f32;
+                    if a > 0. {
+                        Ok(a)
+                    } else {
+                        Err(format!("Value must be positive: {a}"))
+                    }
+                })?;
+                put_f32(&mut out, angle);
+                match field(it, "type") {
+                    Some(set) => {
+                        out.push(1);
+                        out.extend(damage_types(set)?);
+                    }
+                    None => out.push(0),
+                }
+                put_f32(
+                    &mut out,
+                    num(field(it, "base").ok_or("No key base")?)? as f32,
+                );
+                put_f32(
+                    &mut out,
+                    num(field(it, "factor").ok_or("No key factor")?)? as f32,
+                );
+            }
+        }
+        Some(_) => return Err("Not a list".into()),
+    }
+    match field(t, "item_damage") {
+        None => {
+            for v in [1., 0., 1.] {
+                put_f32(&mut out, v);
+            }
+        }
+        Some(d) => {
+            compound(d)?;
+            put_f32(
+                &mut out,
+                float_min(field(d, "threshold").ok_or("No key threshold")?, 0.)?,
+            );
+            put_f32(
+                &mut out,
+                num(field(d, "base").ok_or("No key base")?)? as f32,
+            );
+            put_f32(
+                &mut out,
+                num(field(d, "factor").ok_or("No key factor")?)? as f32,
+            );
+        }
+    }
+    match field(t, "bypassed_by") {
+        Some(set) => {
+            out.push(1);
+            out.extend(damage_types(set)?);
+        }
+        None => out.push(0),
+    }
+    for key in ["block_sound", "disabled_sound"] {
+        match field(t, key) {
+            Some(s) => {
+                out.push(1);
+                out.extend(sound(s)?);
+            }
+            None => out.push(0),
+        }
+    }
+    Ok(out)
+}
+
+/// Converts one component value. `Ok` without a patch entry means SmolMC
+/// drops the component (see the module LIMITS).
+fn encode(t: u16, v: &Tag) -> Conv<Option<Vec<u8>>> {
+    Ok(Some(match t {
+        ty::CUSTOM_DATA => {
+            compound(v)?;
+            v.encode()
+        }
+        ty::MAX_STACK_SIZE => varint(int_in(v, 1, 99)?),
+        ty::MAX_DAMAGE => varint(int_in(v, 1, i32::from(u16::MAX))?),
+        ty::UNBREAKABLE | ty::INTANGIBLE_PROJECTILE => {
+            compound(v)?;
+            Vec::new()
+        }
+        ty::CUSTOM_NAME | ty::ITEM_NAME => text(v)?,
+        ty::MINIMUM_ATTACK_CHARGE => {
+            let c = num(v)? as f32;
+            if !(0.0..=1.0).contains(&c) {
+                return Err(format!("Value {c} outside of range [0.0:1.0]"));
+            }
+            c.to_be_bytes().to_vec()
+        }
+        ty::LORE => {
+            let Tag::List(items) = v else {
+                return Err("Not a list".into());
+            };
+            if items.len() > 256 {
+                return Err("List too long".into());
+            }
+            let mut out = varint(items.len() as i32);
+            for it in items {
+                out.extend(text(it)?);
+            }
+            out
+        }
+        ty::RARITY => varint(match v.as_str() {
+            Some("common") => 0,
+            Some("uncommon") => 1,
+            Some("rare") => 2,
+            Some("epic") => 3,
+            _ => return Err("Unknown rarity".into()),
+        }),
+        ty::ENCHANTMENTS | ty::STORED_ENCHANTMENTS => enchantments(v)?,
+        ty::REPAIR_COST => varint(int_in(v, 0, i32::MAX)?),
+        ty::ENCHANTMENT_GLINT_OVERRIDE => match v {
+            Tag::Byte(b @ (0 | 1)) => vec![*b as u8],
+            _ => return Err("Not a boolean".into()),
+        },
+        ty::DAMAGE_RESISTANT => {
+            compound(v)?;
+            damage_types(field(v, "types").ok_or("No key types")?)?
+        }
+        ty::WEAPON => {
+            compound(v)?;
+            let mut out = varint(
+                field(v, "item_damage_per_attack").map_or(Ok(1), |d| int_in(d, 0, i32::MAX))?,
+            );
+            put_f32(
+                &mut out,
+                field(v, "disable_blocking_for_seconds").map_or(Ok(0.), |d| float_min(d, 0.))?,
+            );
+            out
+        }
+        ty::BLOCKS_ATTACKS => blocks_attacks(v)?,
+        _ => return Ok(None),
+    }))
+}
+
+fn apply(t: u16, v: &Tag, out: &mut ItemInput) -> Conv<()> {
+    if t == ty::DAMAGE {
+        out.damage = int_in(v, 0, i32::from(u16::MAX))? as u16;
+        return Ok(());
+    }
+    if let Some(bytes) = encode(t, v)? {
+        out.patch
+            .set(t, bytes)
+            .map_err(|_| "Invalid value".to_owned())?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_components() {
+        let i = parse("diamond_sword[enchantments={\"minecraft:sharpness\":5},damage=3,custom_name=\"Blade\"]")
+            .unwrap();
+        assert_eq!(i.damage, 3);
+        let item = i.create(1).unwrap();
+        assert_eq!(item.enchantments(), &[(33, 5)]);
+        assert_eq!(item.damage(), 3);
+        assert_eq!(
+            item.custom_name(),
+            Some(&[8, 0, 5, b'B', b'l', b'a', b'd', b'e'][..])
+        );
+        let s = parse("stick[blocks_attacks={damage_reductions:[{horizontal_blocking_angle:45,base:0,factor:1}]}]")
+            .unwrap()
+            .create(1)
+            .unwrap();
+        assert!(s.patch().unwrap().has(ty::BLOCKS_ATTACKS));
+        let e = parse("diamond_sword[foo=1]").unwrap_err();
+        assert_eq!(
+            e.message.plain(),
+            "arguments.item.component.unknown[minecraft:foo]"
+        );
+        let e = parse("diamond_sword[enchantments={\"minecraft:sharpness\":0}]").unwrap_err();
+        assert!(
+            e.message
+                .plain()
+                .starts_with("arguments.item.component.malformed")
+        );
+        let e = parse("diamond_sword[damage=1,damage=2]").unwrap_err();
+        assert!(
+            e.message
+                .plain()
+                .starts_with("arguments.item.component.repeated")
+        );
+        assert!(parse("stone").unwrap().create(65).is_err());
+        assert_eq!(
+            parse("stone[max_stack_size=99]")
+                .unwrap()
+                .create(99)
+                .unwrap()
+                .count(),
+            99
+        );
+    }
+}

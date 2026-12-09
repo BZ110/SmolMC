@@ -116,508 +116,612 @@ fn item_name(id: usize) -> &'static str {
         _ => "",
     }
 }
+/// An item stack: registry id, count, the `damage` component inline and a
+/// handle to its other data components ([`crate::components`]); 8 bytes,
+/// `Copy`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Item {
-    id: i32,
-    count: u8,
+    id: u16,
     damage: u16,
+    patch: u16,
+    count: u8,
 }
+const _: () = assert!(std::mem::size_of::<Item>() == 8);
 #[allow(non_upper_case_globals)]
 impl Item {
     pub const Empty: Self = Self {
         id: 0,
         count: 0,
         damage: 0,
+        patch: 0,
     };
     pub const Torch: Self = Self {
         id: 395,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const Chest: Self = Self {
         id: 404,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const OakDoor: Self = Self {
         id: 889,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const CoalBlock: Self = Self {
         id: 112,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const IronBlock: Self = Self {
         id: 119,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const CopperBlock: Self = Self {
         id: 120,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const GoldBlock: Self = Self {
         id: 128,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const DiamondBlock: Self = Self {
         id: 129,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const WoodenSword: Self = Self {
         id: 1025,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const WoodenShovel: Self = Self {
         id: 1026,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const WoodenPickaxe: Self = Self {
         id: 1027,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const WoodenAxe: Self = Self {
         id: 1028,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const StoneSword: Self = Self {
         id: 1035,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const StoneShovel: Self = Self {
         id: 1036,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const StonePickaxe: Self = Self {
         id: 1037,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const StoneAxe: Self = Self {
         id: 1038,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const IronSword: Self = Self {
         id: 1045,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const IronShovel: Self = Self {
         id: 1046,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const IronPickaxe: Self = Self {
         id: 1047,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const IronAxe: Self = Self {
         id: 1048,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const DiamondSword: Self = Self {
         id: 1050,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const DiamondShovel: Self = Self {
         id: 1051,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const DiamondPickaxe: Self = Self {
         id: 1052,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const DiamondAxe: Self = Self {
         id: 1053,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const IronHelmet: Self = Self {
         id: 1080,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const IronChestplate: Self = Self {
         id: 1081,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const IronLeggings: Self = Self {
         id: 1082,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const IronBoots: Self = Self {
         id: 1083,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const DiamondHelmet: Self = Self {
         id: 1084,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const DiamondChestplate: Self = Self {
         id: 1085,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const DiamondLeggings: Self = Self {
         id: 1086,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const DiamondBoots: Self = Self {
         id: 1087,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const Furnace: Self = Self {
         id: 407,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const Gravel: Self = Self {
         id: 92,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const Glass: Self = Self {
         id: 231,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const OakSlab: Self = Self {
         id: 341,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const StoneSlab: Self = Self {
         id: 355,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const CobblestoneSlab: Self = Self {
         id: 360,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const Ladder: Self = Self {
         id: 408,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const CobblestoneStairs: Self = Self {
         id: 409,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const OakFence: Self = Self {
         id: 417,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const OakStairs: Self = Self {
         id: 515,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const Tnt: Self = Self {
         id: 853,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const OakTrapdoor: Self = Self {
         id: 911,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const OakFenceGate: Self = Self {
         id: 932,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const FlintAndSteel: Self = Self {
         id: 1005,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const Apple: Self = Self {
         id: 1007,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const Bow: Self = Self {
         id: 1008,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const Arrow: Self = Self {
         id: 1009,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const StringItem: Self = Self {
         id: 1062,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const Feather: Self = Self {
         id: 1063,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const Gunpowder: Self = Self {
         id: 1064,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const Wheat: Self = Self {
         id: 1066,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const Bread: Self = Self {
         id: 1067,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const Flint: Self = Self {
         id: 1096,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const GoldenApple: Self = Self {
         id: 1100,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const WhiteBed: Self = Self {
         id: 1219,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const Beef: Self = Self {
         id: 1260,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const CookedBeef: Self = Self {
         id: 1261,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const Potato: Self = Self {
         id: 1379,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const Bucket: Self = Self {
         id: 1128,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const WaterBucket: Self = Self {
         id: 1129,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const LavaBucket: Self = Self {
         id: 1130,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const Snowball: Self = Self {
         id: 1132,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const MilkBucket: Self = Self {
         id: 1134,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const Shears: Self = Self {
         id: 1255,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const Leather: Self = Self {
         id: 1133,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const Egg: Self = Self {
         id: 1148,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const FishingRod: Self = Self {
         id: 1186,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const BoneMeal: Self = Self {
         id: 1215,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const Bone: Self = Self {
         id: 1216,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const RottenFlesh: Self = Self {
         id: 1264,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const EnderPearl: Self = Self {
         id: 1265,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const Potion: Self = Self {
         id: 1271,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const SplashPotion: Self = Self {
         id: 1442,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const FireCharge: Self = Self {
         id: 1369,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const EnchantedGoldenApple: Self = Self {
         id: 1101,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const WheatSeeds: Self = Self {
         id: 1065,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const OakSapling: Self = Self {
         id: 77,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const Porkchop: Self = Self {
         id: 1097,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const CookedPorkchop: Self = Self {
         id: 1098,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const Mutton: Self = Self {
         id: 1415,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const CookedMutton: Self = Self {
         id: 1416,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const WhiteWool: Self = Self {
         id: 250,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const WoodenHoe: Self = Self {
         id: 1029,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const StoneHoe: Self = Self {
         id: 1039,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const IronHoe: Self = Self {
         id: 1049,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const DiamondHoe: Self = Self {
         id: 1054,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const CowSpawnEgg: Self = Self {
         id: 1281,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const PigSpawnEgg: Self = Self {
         id: 1282,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const SheepSpawnEgg: Self = Self {
         id: 1283,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const ZombieSpawnEgg: Self = Self {
         id: 1333,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const SkeletonSpawnEgg: Self = Self {
         id: 1328,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const CreeperSpawnEgg: Self = Self {
         id: 1341,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const BakedPotato: Self = Self {
         id: 1380,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const Shield: Self = Self {
         id: 1446,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const IronNugget: Self = Self {
         id: 1456,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub const Lantern: Self = Self {
         id: 1515,
         count: 1,
         damage: 0,
+        patch: 0,
     };
     pub fn new(id: i32, count: u8, damage: u16) -> Option<Self> {
         if count == 0 {
@@ -625,10 +729,66 @@ impl Item {
         }
         let info = Self::info_id(id)?;
         (count <= info.max_count && (damage == 0 || damage < info.max_damage)).then_some(Self {
-            id,
+            id: id as u16,
             count,
             damage,
+            patch: 0,
         })
+    }
+    /// A stack with a component patch (`components::intern` handle). The
+    /// patch's `max_stack_size` and `max_damage` bound count and damage.
+    pub fn with_components(id: i32, count: u8, damage: u16, patch: u16) -> Option<Self> {
+        if count == 0 {
+            return (id == 0 && damage == 0 && patch == 0).then_some(Self::Empty);
+        }
+        let info = Self::info_id(id)?;
+        let p = crate::components::get(patch);
+        if patch != 0 && p.is_none() {
+            return None;
+        }
+        let max_count = p.and_then(|p| p.max_stack_size()).unwrap_or(info.max_count);
+        let max_damage = p.and_then(|p| p.max_damage()).unwrap_or(info.max_damage);
+        (count <= max_count && (damage == 0 || damage < max_damage)).then_some(Self {
+            id: id as u16,
+            count,
+            damage,
+            patch,
+        })
+    }
+    /// The component patch handle (0: default components only).
+    pub fn patch_handle(self) -> u16 {
+        self.patch
+    }
+    /// The component patch, if any.
+    #[inline]
+    pub fn patch(self) -> Option<&'static crate::components::Patch> {
+        crate::components::get(self.patch)
+    }
+    /// `minecraft:enchantments` (registry id, level); empty without one.
+    pub fn enchantments(self) -> &'static [(u8, u8)] {
+        self.patch().map_or(&[], |p| p.enchantments())
+    }
+    /// Level of enchantment `id` on this stack (0 when absent).
+    pub fn enchantment_level(self, id: u8) -> u8 {
+        self.enchantments()
+            .iter()
+            .find(|(e, _)| *e == id)
+            .map_or(0, |(_, l)| *l)
+    }
+    /// `minecraft:custom_name` as network NBT.
+    pub fn custom_name(self) -> Option<&'static [u8]> {
+        self.patch().and_then(|p| p.custom_name())
+    }
+    /// `DataComponents.UNBREAKABLE`.
+    pub fn unbreakable(self) -> bool {
+        self.patch().is_some_and(|p| p.unbreakable())
+    }
+    /// `max_damage`, with the patch's override.
+    pub fn max_damage(self) -> u16 {
+        self.patch()
+            .and_then(|p| p.max_damage())
+            .or_else(|| self.info().map(|i| i.max_damage))
+            .unwrap_or(0)
     }
     /// O(1): every registry id except air (0) has facts.
     #[inline]
@@ -675,7 +835,7 @@ impl Item {
     }
     #[inline]
     pub fn info(self) -> Option<ItemInfo> {
-        Self::info_id(self.id)
+        Self::info_id(self.id())
     }
     /// The item's `Tool` component, if any.
     pub fn tool(self) -> Option<&'static ToolInfo> {
@@ -683,7 +843,7 @@ impl Item {
         (tool != 0).then(|| &TOOLS[usize::from(tool)])
     }
     pub fn id(self) -> i32 {
-        self.id
+        i32::from(self.id)
     }
     pub fn count(self) -> u8 {
         self.count
@@ -692,16 +852,24 @@ impl Item {
         self.damage
     }
     pub fn max_count(self) -> u8 {
-        self.info().map_or(0, |i| i.max_count)
+        self.patch()
+            .and_then(|p| p.max_stack_size())
+            .or_else(|| self.info().map(|i| i.max_count))
+            .unwrap_or(0)
     }
+    /// `ItemStack.isSameItemSameComponents`.
     pub fn compatible(self, other: Self) -> bool {
-        self.id != 0 && self.id == other.id && self.damage == other.damage
+        self.id != 0
+            && self.id == other.id
+            && self.damage == other.damage
+            && self.patch == other.patch
     }
     pub fn with_count(self, count: u8) -> Self {
         if count == 0 {
             Self::Empty
         } else {
-            Self::new(self.id, count, self.damage).expect("bounded server count")
+            Self::with_components(self.id(), count, self.damage, self.patch)
+                .expect("bounded server count")
         }
     }
     pub fn take(&mut self, count: u8) -> Self {
@@ -711,8 +879,9 @@ impl Item {
         out
     }
     pub fn wear(&mut self, amount: u16) -> bool {
-        let max = self.info().map_or(0, |i| i.max_damage);
-        if max == 0 || amount == 0 {
+        let max = self.max_damage();
+        // `ItemStack.isDamageableItem`: `unbreakable` stops wear.
+        if max == 0 || amount == 0 || self.unbreakable() {
             return false;
         }
         if self.damage.saturating_add(amount) >= max {
@@ -783,12 +952,23 @@ pub fn stack(out: &mut Encoder, item: Item) {
     if item.count == 0 {
         return;
     }
-    out.varint(item.id);
-    out.varint(i32::from(item.damage != 0));
-    out.varint(0);
+    out.varint(item.id());
+    let patch = item.patch();
+    let added = i32::from(item.damage != 0) + patch.map_or(0, |p| p.added_len() as i32);
+    out.varint(added);
+    out.varint(patch.map_or(0, |p| p.removed().len() as i32));
     if item.damage != 0 {
         out.varint(DAMAGE_COMPONENT);
         out.varint(item.damage as i32);
+    }
+    if let Some(p) = patch {
+        for (t, v) in p.added() {
+            out.varint(i32::from(t));
+            out.raw(v);
+        }
+        for &t in p.removed() {
+            out.varint(i32::from(t));
+        }
     }
 }
 pub fn equipment(id: i32, items: [Item; 6]) -> Vec<u8> {

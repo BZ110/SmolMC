@@ -200,3 +200,34 @@ a `Deferred` variant and its completion in `Service::complete_commands`.
 - `send_command_feedback` and `log_admin_commands` come from the source
   world's game rules (`crate::gamerules`, set by `/gamerule`). The
   property `broadcast-console-to-ops` keeps its vanilla default.
+- `/damage` (`commands/combat.rs`, `crate::damage`) applies vanilla
+  `Player.hurtServer` on the target's world task and replies through
+  `Deferred::Damage`: the damage type's tags (generated from
+  `data/minecraft/{damage_type,tags/damage_type}` into
+  `damage_catalog.rs`), game-rule and creative/spectator invulnerability,
+  difficulty scaling, `damages_helmet`, the hurt cooldown, armor,
+  resistance, absorption and food exhaustion, the exact `DamageEvent`
+  (causing, direct, source position), knockback, hurt sound and kill
+  credit. A death from an attributed hit sends the vanilla death message
+  (`DamageSource.getLocalizedDeathMessage`, the intentional-game-design
+  link, `.player` kill credit within 100 ticks, `.item` with the causing
+  player's custom-named main hand) as `PlayerCombatKill` and as system chat
+  to every player of the world. Targets and `by`/`from` entities are
+  players only. Fall-variant messages ignore fall history.
+- Item arguments (`item_stack`) parse their `[component=value, !component]`
+  list at parse time (`commands/item_arg.rs`, `ItemParser` errors). The
+  values of `custom_data`, `max_stack_size`, `max_damage`, `damage`,
+  `unbreakable`, `custom_name`, `item_name`, `minimum_attack_charge`,
+  `lore`, `rarity`, `enchantments`, `stored_enchantments`, `repair_cost`,
+  `enchantment_glint_override`, `intangible_projectile`,
+  `damage_resistant`, `weapon` and `blocks_attacks` are converted to their
+  network form and kept on the stack
+  (`smolmc_protocol_777::components`); other component types are parsed
+  and dropped. `/give` and `/item replace entity <targets> <slot> with`
+  create such stacks; `/item` block targets, `from` sources and `modify`
+  fail with `command.failed`. World saves (`SMOLWS0x`) still store only id,
+  count and damage: other components are lost across a restart.
+- `/enchant` follows `EnchantCommand` (max level, supported items,
+  exclusive sets, level 0) with the data in `enchant_catalog.rs`. The
+  `incompatible` and `itemless` arguments are the hover name component and
+  the player name instead of vanilla's English `getString()` text.

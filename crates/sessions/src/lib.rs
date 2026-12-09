@@ -16,6 +16,7 @@ pub mod control;
 mod crafting;
 pub mod damage;
 pub mod effects;
+pub mod enchant;
 pub mod env;
 mod furnace;
 pub mod gamerules;
@@ -56,6 +57,14 @@ use tokio::{
     time::{Instant, timeout},
 };
 pub use worlds::WorldResources;
+
+/// `--item-patch-capacity`: how many distinct item component patches the
+/// process interns (16..=65535, default
+/// `smolmc_protocol_777::components::DEFAULT_CAPACITY`). Takes effect only
+/// before the first item with components exists; returns whether it did.
+pub fn set_item_patch_capacity(capacity: usize) -> bool {
+    smolmc_protocol_777::components::set_capacity(capacity)
+}
 
 const HANDSHAKE_SECONDS: u64 = 5;
 const LOGIN_SECONDS: u64 = 15;

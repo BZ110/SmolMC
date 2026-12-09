@@ -1,0 +1,750 @@
+//! Item data component patches (`core/component/DataComponentPatch.java`)
+//! beyond `damage`, which [`crate::items::Item`] keeps inline.
+//!
+//! An item stack stays an 8-byte `Copy` value: its patch is a `u16`
+//! handle into a process-wide, append-only interner. Equal patches share
+//! one handle, so stacking compares handles. Patches are created only by
+//! commands and creative-mode slot packets, never per tick; reading one is
+//! two atomic loads (`OnceLock::get`) and takes no lock. The interner is a
+//! fixed-size open-addressing table allocated on first use; its capacity is
+//! set once at startup ([`set_capacity`], `smolmc-item-patch-capacity`).
+//! When it is full, a new distinct patch is refused (the command fails or
+//! the creative slot is rejected), so memory stays bounded.
+//!
+//! Wire values follow each type's `STREAM_CODEC`; component type ids are the
+//! `DataComponents` registration order.
+use crate::{ProtocolError as E, Reader};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+/// `DataComponents` registry ids SmolMC reads or validates.
+pub mod ty {
+    pub const CUSTOM_DATA: u16 = 0;
+    pub const MAX_STACK_SIZE: u16 = 1;
+    pub const MAX_DAMAGE: u16 = 2;
+    pub const DAMAGE: u16 = 3;
+    pub const UNBREAKABLE: u16 = 4;
+    pub const CUSTOM_NAME: u16 = 6;
+    pub const MINIMUM_ATTACK_CHARGE: u16 = 7;
+    pub const ITEM_NAME: u16 = 9;
+    pub const LORE: u16 = 11;
+    pub const RARITY: u16 = 12;
+    pub const ENCHANTMENTS: u16 = 13;
+    pub const REPAIR_COST: u16 = 19;
+    pub const ENCHANTMENT_GLINT_OVERRIDE: u16 = 21;
+    pub const INTANGIBLE_PROJECTILE: u16 = 22;
+    pub const DAMAGE_RESISTANT: u16 = 27;
+    pub const WEAPON: u16 = 29;
+    pub const BLOCKS_ATTACKS: u16 = 37;
+    pub const STORED_ENCHANTMENTS: u16 = 45;
+    /// Number of registered component types.
+    pub const COUNT: u16 = 122;
+}
+
+/// `DataComponents` registration order (registry id = index).
+pub static TYPE_NAMES: [&str; ty::COUNT as usize] = [
+    "custom_data",
+    "max_stack_size",
+    "max_damage",
+    "damage",
+    "unbreakable",
+    "use_effects",
+    "custom_name",
+    "minimum_attack_charge",
+    "damage_type",
+    "item_name",
+    "item_model",
+    "lore",
+    "rarity",
+    "enchantments",
+    "can_place_on",
+    "can_break",
+    "attribute_modifiers",
+    "custom_model_data",
+    "tooltip_display",
+    "repair_cost",
+    "creative_slot_lock",
+    "enchantment_glint_override",
+    "intangible_projectile",
+    "food",
+    "consumable",
+    "use_remainder",
+    "use_cooldown",
+    "damage_resistant",
+    "tool",
+    "weapon",
+    "attack_range",
+    "enchantable",
+    "equippable",
+    "repairable",
+    "glider",
+    "tooltip_style",
+    "death_protection",
+    "blocks_attacks",
+    "piercing_weapon",
+    "kinetic_weapon",
+    "attack_animation",
+    "interact_animation",
+    "additional_trade_cost",
+    "block_transformer",
+    "villager_food",
+    "stored_enchantments",
+    "dye",
+    "dyed_color",
+    "map_id",
+    "map_decorations",
+    "map_post_processing",
+    "charged_projectiles",
+    "bundle_contents",
+    "potion_contents",
+    "potion_duration_scale",
+    "suspicious_stew_effects",
+    "writable_book_content",
+    "written_book_content",
+    "trim",
+    "debug_stick_state",
+    "entity_data",
+    "bucket_entity_data",
+    "block_entity_data",
+    "instrument",
+    "provides_trim_material",
+    "ominous_bottle_amplifier",
+    "jukebox_playable",
+    "provides_banner_patterns",
+    "recipes",
+    "lodestone_tracker",
+    "firework_explosion",
+    "fireworks",
+    "profile",
+    "note_block_sound",
+    "banner_patterns",
+    "base_color",
+    "pot_decorations",
+    "container",
+    "block_state",
+    "bees",
+    "sulfur_cube_content",
+    "lock",
+    "container_loot",
+    "break_sound",
+    "compostable",
+    "cooking_fuel",
+    "brewing_fuel",
+    "mob_visibility",
+    "villager/variant",
+    "wolf/variant",
+    "wolf/sound_variant",
+    "wolf/collar",
+    "fox/variant",
+    "salmon/size",
+    "parrot/variant",
+    "tropical_fish/pattern",
+    "tropical_fish/base_color",
+    "tropical_fish/pattern_color",
+    "mooshroom/variant",
+    "rabbit/variant",
+    "pig/variant",
+    "pig/sound_variant",
+    "cow/variant",
+    "cow/sound_variant",
+    "chicken/variant",
+    "chicken/sound_variant",
+    "zombie_nautilus/variant",
+    "frog/variant",
+    "horse/variant",
+    "painting/variant",
+    "llama/variant",
+    "axolotl/variant",
+    "cat/variant",
+    "cat/sound_variant",
+    "cat/collar",
+    "sheep/color",
+    "shulker/color",
+    "provides_pottery_pattern",
+    "sign_text_front",
+    "sign_text_back",
+    "waxed",
+    "cushion/color",
+];
+
+/// Component type id of `name` (`minecraft:` prefix optional).
+pub fn type_id(name: &str) -> Option<u16> {
+    let path = name.strip_prefix("minecraft:").unwrap_or(name);
+    TYPE_NAMES.iter().position(|n| *n == path).map(|i| i as u16)
+}
+
+/// The synced `minecraft:enchantment` registry (alphabetical, as
+/// `crates/sessions/data/registry_names.json`).
+pub static ENCHANTMENTS: [&str; 43] = [
+    "aqua_affinity",
+    "bane_of_arthropods",
+    "binding_curse",
+    "blast_protection",
+    "breach",
+    "channeling",
+    "density",
+    "depth_strider",
+    "efficiency",
+    "feather_falling",
+    "fire_aspect",
+    "fire_protection",
+    "flame",
+    "fortune",
+    "frost_walker",
+    "impaling",
+    "infinity",
+    "knockback",
+    "looting",
+    "loyalty",
+    "luck_of_the_sea",
+    "lunge",
+    "lure",
+    "mending",
+    "multishot",
+    "piercing",
+    "power",
+    "projectile_protection",
+    "protection",
+    "punch",
+    "quick_charge",
+    "respiration",
+    "riptide",
+    "sharpness",
+    "silk_touch",
+    "smite",
+    "soul_speed",
+    "sweeping_edge",
+    "swift_sneak",
+    "thorns",
+    "unbreaking",
+    "vanishing_curse",
+    "wind_burst",
+];
+
+/// Registry id of an enchantment (`minecraft:` prefix optional).
+pub fn enchantment_id(name: &str) -> Option<u8> {
+    let path = name.strip_prefix("minecraft:").unwrap_or(name);
+    ENCHANTMENTS.binary_search(&path).ok().map(|i| i as u8)
+}
+
+/// Largest wire value SmolMC accepts for one component.
+pub const MAX_VALUE_BYTES: usize = 4096;
+/// `ItemEnchantments` levels are 1..=255 (`Enchantment.MAX_LEVEL`).
+pub const MAX_ENCHANTMENT_LEVEL: i32 = 255;
+const MAX_NBT_DEPTH: usize = 16;
+
+/// One interned patch: the added components (except `damage`) in wire
+/// form ordered by type id, the removed types, and the values gameplay
+/// reads, decoded once when the patch is built.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Patch {
+    added: Box<[(u16, Box<[u8]>)]>,
+    removed: Box<[u16]>,
+    enchantments: Box<[(u8, u8)]>,
+    stored_enchantments: Box<[(u8, u8)]>,
+    max_damage: Option<u16>,
+    max_stack_size: Option<u8>,
+    rarity: Option<u8>,
+    unbreakable: bool,
+}
+
+impl Patch {
+    pub fn added(&self) -> impl Iterator<Item = (u16, &[u8])> {
+        self.added.iter().map(|(t, v)| (*t, &v[..]))
+    }
+    pub fn removed(&self) -> &[u16] {
+        &self.removed
+    }
+    pub fn get(&self, ty: u16) -> Option<&[u8]> {
+        self.added
+            .binary_search_by_key(&ty, |(t, _)| *t)
+            .ok()
+            .map(|i| &self.added[i].1[..])
+    }
+    pub fn has(&self, ty: u16) -> bool {
+        self.get(ty).is_some()
+    }
+    pub fn is_removed(&self, ty: u16) -> bool {
+        self.removed.binary_search(&ty).is_ok()
+    }
+    /// `minecraft:enchantments`: (registry id, level), in wire order.
+    pub fn enchantments(&self) -> &[(u8, u8)] {
+        &self.enchantments
+    }
+    pub fn stored_enchantments(&self) -> &[(u8, u8)] {
+        &self.stored_enchantments
+    }
+    pub fn max_damage(&self) -> Option<u16> {
+        self.max_damage
+    }
+    pub fn max_stack_size(&self) -> Option<u8> {
+        self.max_stack_size
+    }
+    pub fn rarity(&self) -> Option<u8> {
+        self.rarity
+    }
+    pub fn unbreakable(&self) -> bool {
+        self.unbreakable
+    }
+    /// `minecraft:custom_name` as network NBT (an anonymous tag).
+    pub fn custom_name(&self) -> Option<&[u8]> {
+        self.get(ty::CUSTOM_NAME)
+    }
+    pub fn item_name(&self) -> Option<&[u8]> {
+        self.get(ty::ITEM_NAME)
+    }
+    pub fn added_len(&self) -> usize {
+        self.added.len()
+    }
+}
+
+/// Builds a patch from validated wire values.
+#[derive(Clone, Debug, Default)]
+pub struct Builder {
+    added: Vec<(u16, Vec<u8>)>,
+    removed: Vec<u16>,
+}
+
+impl Builder {
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Starts from an existing patch (`ItemStack.applyComponents`).
+    pub fn from_patch(patch: Option<&Patch>) -> Self {
+        let mut b = Self::default();
+        if let Some(p) = patch {
+            b.added = p.added.iter().map(|(t, v)| (*t, v.to_vec())).collect();
+            b.removed = p.removed.to_vec();
+        }
+        b
+    }
+    /// Sets component `ty` to the wire `value` after validating it against
+    /// the type's codec. `damage` is not stored here.
+    pub fn set(&mut self, ty: u16, value: Vec<u8>) -> Result<(), E> {
+        if ty == ty::DAMAGE || value.len() > MAX_VALUE_BYTES {
+            return Err(E::UnexpectedPacket);
+        }
+        let mut r = Reader::new(&value);
+        validate(ty, &mut r)?;
+        r.finish()?;
+        self.removed.retain(|&t| t != ty);
+        match self.added.iter_mut().find(|(t, _)| *t == ty) {
+            Some(slot) => slot.1 = value,
+            None => self.added.push((ty, value)),
+        }
+        Ok(())
+    }
+    /// `!type`: removes the component (and any value set for it).
+    pub fn remove(&mut self, ty: u16) -> Result<(), E> {
+        if ty >= ty::COUNT || ty == ty::DAMAGE {
+            return Err(E::UnexpectedPacket);
+        }
+        self.added.retain(|(t, _)| *t != ty);
+        if !self.removed.contains(&ty) {
+            self.removed.push(ty);
+        }
+        Ok(())
+    }
+    pub fn is_empty(&self) -> bool {
+        self.added.is_empty() && self.removed.is_empty()
+    }
+    pub fn get(&self, ty: u16) -> Option<&[u8]> {
+        self.added
+            .iter()
+            .find(|(t, _)| *t == ty)
+            .map(|(_, v)| &v[..])
+    }
+    pub fn build(mut self) -> Patch {
+        self.added.sort_unstable_by_key(|(t, _)| *t);
+        self.removed.sort_unstable();
+        let read = |ty: u16| {
+            self.added
+                .iter()
+                .find(|(t, _)| *t == ty)
+                .map(|(_, v)| &v[..])
+        };
+        let enchants = |ty: u16| -> Box<[(u8, u8)]> {
+            read(ty).map_or_else(Default::default, |v| {
+                let mut r = Reader::new(v);
+                let n = r.varint().unwrap_or(0);
+                (0..n)
+                    .filter_map(|_| Some((r.varint().ok()? as u8, r.varint().ok()? as u8)))
+                    .collect()
+            })
+        };
+        let varint = |ty: u16| read(ty).and_then(|v| Reader::new(v).varint().ok());
+        Patch {
+            enchantments: enchants(ty::ENCHANTMENTS),
+            stored_enchantments: enchants(ty::STORED_ENCHANTMENTS),
+            max_damage: varint(ty::MAX_DAMAGE).map(|v| v as u16),
+            max_stack_size: varint(ty::MAX_STACK_SIZE).map(|v| v as u8),
+            rarity: varint(ty::RARITY).map(|v| v as u8),
+            unbreakable: read(ty::UNBREAKABLE).is_some(),
+            added: self
+                .added
+                .into_iter()
+                .map(|(t, v)| (t, v.into_boxed_slice()))
+                .collect(),
+            removed: self.removed.into_boxed_slice(),
+        }
+    }
+}
+
+fn bounded(r: &mut Reader<'_>, min: i32, max: i32) -> Result<i32, E> {
+    let v = r.varint()?;
+    if (min..=max).contains(&v) {
+        Ok(v)
+    } else {
+        Err(E::InvalidLength)
+    }
+}
+
+fn float(r: &mut Reader<'_>) -> Result<f32, E> {
+    let v = f32::from_be_bytes(r.take(4)?.try_into().unwrap());
+    if v.is_finite() {
+        Ok(v)
+    } else {
+        Err(E::UnexpectedPacket)
+    }
+}
+
+fn boolean(r: &mut Reader<'_>) -> Result<bool, E> {
+    match r.take(1)?[0] {
+        0 => Ok(false),
+        1 => Ok(true),
+        _ => Err(E::UnexpectedPacket),
+    }
+}
+
+/// `ByteBufCodecs.holderSet`: 0 then a tag id, or `n + 1` then n holder ids.
+fn holder_set(r: &mut Reader<'_>, registry_len: i32) -> Result<(), E> {
+    match bounded(r, 0, 4097)? {
+        0 => {
+            r.string(32767)?;
+        }
+        n => {
+            for _ in 1..n {
+                bounded(r, 0, registry_len - 1)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `SoundEvent.STREAM_CODEC`: registry id + 1, or 0 then a direct event
+/// (location, optional fixed range).
+fn sound_event(r: &mut Reader<'_>) -> Result<(), E> {
+    if r.varint()? == 0 {
+        r.string(32767)?;
+        if boolean(r)? {
+            float(r)?;
+        }
+    }
+    Ok(())
+}
+
+/// Network NBT: an anonymous tag (`NbtIo`), bounded in depth.
+pub fn skip_nbt(r: &mut Reader<'_>) -> Result<u8, E> {
+    let id = r.take(1)?[0];
+    skip_payload(r, id, 0)?;
+    Ok(id)
+}
+
+fn skip_payload(r: &mut Reader<'_>, id: u8, depth: usize) -> Result<(), E> {
+    if depth > MAX_NBT_DEPTH {
+        return Err(E::InvalidLength);
+    }
+    let len = |r: &mut Reader<'_>| -> Result<usize, E> {
+        let n = i32::from_be_bytes(r.take(4)?.try_into().unwrap());
+        usize::try_from(n).map_err(|_| E::InvalidLength)
+    };
+    match id {
+        1 => {
+            r.take(1)?;
+        }
+        2 => {
+            r.take(2)?;
+        }
+        3 | 5 => {
+            r.take(4)?;
+        }
+        4 | 6 => {
+            r.take(8)?;
+        }
+        7 => {
+            let n = len(r)?;
+            r.take(n)?;
+        }
+        8 => {
+            let n = u16::from_be_bytes(r.take(2)?.try_into().unwrap()) as usize;
+            r.take(n)?;
+        }
+        9 => {
+            let inner = r.take(1)?[0];
+            let n = len(r)?;
+            if inner == 0 && n > 0 || inner > 12 {
+                return Err(E::UnexpectedPacket);
+            }
+            for _ in 0..n {
+                skip_payload(r, inner, depth + 1)?;
+            }
+        }
+        10 => loop {
+            let inner = r.take(1)?[0];
+            if inner == 0 {
+                break;
+            }
+            let n = u16::from_be_bytes(r.take(2)?.try_into().unwrap()) as usize;
+            r.take(n)?;
+            skip_payload(r, inner, depth + 1)?;
+        },
+        11 => {
+            let n = len(r)?;
+            r.take(n.checked_mul(4).ok_or(E::InvalidLength)?)?;
+        }
+        12 => {
+            let n = len(r)?;
+            r.take(n.checked_mul(8).ok_or(E::InvalidLength)?)?;
+        }
+        _ => return Err(E::UnexpectedPacket),
+    }
+    Ok(())
+}
+
+/// A text component as network NBT: a string, list or compound.
+fn component(r: &mut Reader<'_>) -> Result<(), E> {
+    match skip_nbt(r)? {
+        8..=10 => Ok(()),
+        _ => Err(E::UnexpectedPacket),
+    }
+}
+
+/// Validates one wire value of a component type SmolMC understands.
+/// Every other type is refused, so a client is never sent bytes SmolMC
+/// could not check.
+fn validate(t: u16, r: &mut Reader<'_>) -> Result<(), E> {
+    match t {
+        ty::CUSTOM_DATA => {
+            if skip_nbt(r)? != 10 {
+                return Err(E::UnexpectedPacket);
+            }
+        }
+        ty::MAX_STACK_SIZE => {
+            bounded(r, 1, 99)?;
+        }
+        ty::MAX_DAMAGE => {
+            bounded(r, 1, i32::from(u16::MAX))?;
+        }
+        ty::UNBREAKABLE | ty::INTANGIBLE_PROJECTILE => {}
+        ty::CUSTOM_NAME | ty::ITEM_NAME => component(r)?,
+        ty::MINIMUM_ATTACK_CHARGE => {
+            float(r)?;
+        }
+        ty::LORE => {
+            for _ in 0..bounded(r, 0, 256)? {
+                component(r)?;
+            }
+        }
+        ty::RARITY => {
+            bounded(r, 0, 3)?;
+        }
+        ty::ENCHANTMENTS | ty::STORED_ENCHANTMENTS => {
+            let n = bounded(r, 0, ENCHANTMENTS.len() as i32)?;
+            let mut seen = 0u64;
+            for _ in 0..n {
+                let id = bounded(r, 0, ENCHANTMENTS.len() as i32 - 1)?;
+                bounded(r, 1, MAX_ENCHANTMENT_LEVEL)?;
+                if seen & (1 << id) != 0 {
+                    return Err(E::UnexpectedPacket);
+                }
+                seen |= 1 << id;
+            }
+        }
+        ty::REPAIR_COST => {
+            bounded(r, 0, i32::MAX)?;
+        }
+        ty::ENCHANTMENT_GLINT_OVERRIDE => {
+            boolean(r)?;
+        }
+        ty::DAMAGE_RESISTANT => holder_set(r, DAMAGE_TYPE_COUNT)?,
+        ty::WEAPON => {
+            bounded(r, 0, i32::MAX)?;
+            if float(r)? < 0. {
+                return Err(E::UnexpectedPacket);
+            }
+        }
+        ty::BLOCKS_ATTACKS => {
+            float(r)?;
+            float(r)?;
+            for _ in 0..bounded(r, 0, 64)? {
+                float(r)?;
+                if boolean(r)? {
+                    holder_set(r, DAMAGE_TYPE_COUNT)?;
+                }
+                float(r)?;
+                float(r)?;
+            }
+            float(r)?;
+            float(r)?;
+            float(r)?;
+            if boolean(r)? {
+                holder_set(r, DAMAGE_TYPE_COUNT)?;
+            }
+            for _ in 0..2 {
+                if boolean(r)? {
+                    sound_event(r)?;
+                }
+            }
+        }
+        _ => return Err(E::UnexpectedPacket),
+    }
+    Ok(())
+}
+
+/// Entries of the synced `minecraft:damage_type` registry.
+pub const DAMAGE_TYPE_COUNT: i32 = 51;
+
+/// Default interner capacity (`smolmc-item-patch-capacity`).
+pub const DEFAULT_CAPACITY: usize = 4096;
+const MAX_CAPACITY: usize = u16::MAX as usize;
+const MAX_PROBE: usize = 64;
+static CAPACITY: AtomicUsize = AtomicUsize::new(DEFAULT_CAPACITY);
+static INTERNED: AtomicUsize = AtomicUsize::new(0);
+static TABLE: OnceLock<Box<[OnceLock<Box<Patch>>]>> = OnceLock::new();
+
+/// Sets the interner capacity (distinct patches, 16..=65535). Only the
+/// first call before any patch exists takes effect; returns whether it
+/// did.
+pub fn set_capacity(capacity: usize) -> bool {
+    if TABLE.get().is_some() {
+        return false;
+    }
+    CAPACITY.store(capacity.clamp(16, MAX_CAPACITY), Relaxed);
+    true
+}
+
+/// Distinct patches interned so far.
+pub fn interned() -> usize {
+    INTERNED.load(Relaxed)
+}
+
+fn table() -> &'static [OnceLock<Box<Patch>>] {
+    TABLE.get_or_init(|| {
+        (0..CAPACITY.load(Relaxed))
+            .map(|_| OnceLock::new())
+            .collect()
+    })
+}
+
+fn hash(p: &Patch) -> usize {
+    let mut h = 0xcbf2_9ce4_8422_2325u64;
+    let mut mix = |b: u8| h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+    for (t, v) in p.added.iter() {
+        t.to_le_bytes().into_iter().for_each(&mut mix);
+        v.iter().copied().for_each(&mut mix);
+        mix(0xff);
+    }
+    for t in p.removed.iter() {
+        t.to_le_bytes().into_iter().for_each(&mut mix);
+    }
+    h as usize
+}
+
+/// Interns `patch` and returns its handle (0 for an empty patch), or
+/// `None` when the table has no room for a new distinct patch.
+pub fn intern(patch: Patch) -> Option<u16> {
+    if patch.added.is_empty() && patch.removed.is_empty() {
+        return Some(0);
+    }
+    let t = table();
+    let n = t.len();
+    let start = hash(&patch) % n;
+    let mut patch = Box::new(patch);
+    for i in 0..n.min(MAX_PROBE) {
+        let at = (start + i) % n;
+        let slot = &t[at];
+        loop {
+            if let Some(existing) = slot.get() {
+                if **existing == *patch {
+                    return Some(at as u16 + 1);
+                }
+                break;
+            }
+            match slot.set(patch) {
+                Ok(()) => {
+                    INTERNED.fetch_add(1, Relaxed);
+                    return Some(at as u16 + 1);
+                }
+                // Another thread filled the slot first: compare again.
+                Err(back) => patch = back,
+            }
+        }
+    }
+    None
+}
+
+/// The patch behind a handle (`None` for 0).
+#[inline]
+pub fn get(handle: u16) -> Option<&'static Patch> {
+    if handle == 0 {
+        return None;
+    }
+    TABLE
+        .get()?
+        .get(usize::from(handle) - 1)?
+        .get()
+        .map(|b| &**b)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::encode_varint;
+
+    fn ench(list: &[(u8, u8)]) -> Vec<u8> {
+        let mut v = Vec::new();
+        encode_varint(list.len() as i32, &mut v);
+        for &(id, lvl) in list {
+            encode_varint(i32::from(id), &mut v);
+            encode_varint(i32::from(lvl), &mut v);
+        }
+        v
+    }
+
+    #[test]
+    fn names_and_ids() {
+        assert_eq!(type_id("minecraft:enchantments"), Some(ty::ENCHANTMENTS));
+        assert_eq!(type_id("blocks_attacks"), Some(ty::BLOCKS_ATTACKS));
+        assert_eq!(type_id("cushion/color"), Some(121));
+        assert_eq!(enchantment_id("minecraft:sharpness"), Some(33));
+        assert_eq!(enchantment_id("aqua_affinity"), Some(0));
+        assert!(ENCHANTMENTS.windows(2).all(|w| w[0] < w[1]));
+    }
+
+    #[test]
+    fn interning_dedups_and_validates() {
+        let mut a = Builder::new();
+        a.set(ty::ENCHANTMENTS, ench(&[(33, 5)])).unwrap();
+        a.set(ty::UNBREAKABLE, Vec::new()).unwrap();
+        let mut b = Builder::new();
+        b.set(ty::UNBREAKABLE, Vec::new()).unwrap();
+        b.set(ty::ENCHANTMENTS, ench(&[(33, 5)])).unwrap();
+        let ha = intern(a.build()).unwrap();
+        let hb = intern(b.build()).unwrap();
+        assert_eq!(ha, hb);
+        assert_ne!(ha, 0);
+        let p = get(ha).unwrap();
+        assert_eq!(p.enchantments(), &[(33, 5)]);
+        assert!(p.unbreakable());
+        assert_eq!(intern(Builder::new().build()), Some(0));
+        let mut bad = Builder::new();
+        assert!(bad.set(ty::ENCHANTMENTS, ench(&[(43, 1)])).is_err());
+        assert!(bad.set(ty::ENCHANTMENTS, ench(&[(1, 0)])).is_err());
+        assert!(bad.set(ty::ENCHANTMENTS, ench(&[(1, 1), (1, 2)])).is_err());
+        assert!(bad.set(ty::DAMAGE, vec![1]).is_err());
+        assert!(bad.set(ty::CUSTOM_NAME, vec![3, 0, 0, 0, 1]).is_err());
+        assert!(bad.set(ty::CUSTOM_NAME, vec![8, 0, 1, b'x']).is_ok());
+        assert!(bad.set(ty::CUSTOM_NAME, vec![10, 9, 0, 0, 0]).is_err());
+        assert!(bad.set(5, Vec::new()).is_err());
+    }
+}

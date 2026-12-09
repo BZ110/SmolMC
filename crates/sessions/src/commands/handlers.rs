@@ -462,7 +462,7 @@ fn item_display(id: &str) -> Component {
 
 /// Item id and SmolMC potion kind from an `item_stack` argument
 /// (`potion[potion_contents={potion:"minecraft:x"}]` or the short form).
-fn item_spec(raw: &str) -> (String, u8) {
+pub(super) fn item_spec(raw: &str) -> (String, u8) {
     let end = raw.find(['[', '{']).unwrap_or(raw.len());
     let id = super::args::normalize_identifier(&raw[..end]).unwrap_or_default();
     let mut potion = 0;
@@ -482,12 +482,51 @@ fn item_spec(raw: &str) -> (String, u8) {
     (id, potion)
 }
 
+/// `ItemStack.getDisplayName`: `[name]` (italic for a custom name) in
+/// the rarity color with a `show_item` hover.
+pub(crate) fn stack_display(id: &str, item: Item) -> Component {
+    let Some(name) = item.custom_name() else {
+        return item_display(id);
+    };
+    // `ItemStack.getRarity`: enchanted stacks move up one rarity.
+    let rarity = item.patch().and_then(|p| p.rarity()).unwrap_or(0);
+    let rarity = if item.enchantments().is_empty() {
+        rarity
+    } else {
+        match rarity {
+            0 | 1 => 2,
+            _ => 3,
+        }
+    };
+    let color = match rarity {
+        1 => Color::Yellow,
+        2 => Color::Aqua,
+        3 => Color::LightPurple,
+        _ => Color::White,
+    };
+    tr(
+        "chat.square_brackets",
+        vec![
+            Component::empty()
+                .append(Component::raw(name.into()))
+                .italic()
+                .into(),
+        ],
+    )
+    .color(color)
+    .hover(Hover::ShowItem {
+        id: id.to_owned().into(),
+        count: 1,
+    })
+}
+
 pub fn give(ctx: &mut Ctx<'_>) -> R {
     let raw = ctx.str("item").unwrap_or("").to_owned();
     let (id, potion_kind) = item_spec(&raw);
     let count = ctx.int("count").unwrap_or(1);
     let targets = ctx.players("targets")?;
-    let Some(proto) = Item::named(&id, 1) else {
+    // `ItemInput.createItemStack(1)`.
+    let Ok(proto) = super::item_arg::parse(&raw).and_then(|i| i.create(1)) else {
         // An item SmolMC's inventory model cannot hold.
         return unsupported(ctx);
     };
@@ -495,7 +534,7 @@ pub fn give(ctx: &mut Ctx<'_>) -> R {
     if count > max * 100 {
         return Err(CommandError::with_args(
             "commands.give.failed.toomanyitems",
-            vec![(max * 100).into(), item_display(&id).into()],
+            vec![(max * 100).into(), stack_display(&id, proto).into()],
         ));
     }
     for t in &targets {
@@ -512,7 +551,7 @@ pub fn give(ctx: &mut Ctx<'_>) -> R {
             "commands.give.success.single",
             vec![
                 count.into(),
-                item_display(&id).into(),
+                stack_display(&id, proto).into(),
                 targets[0].display_name().into(),
             ],
         )
@@ -521,7 +560,7 @@ pub fn give(ctx: &mut Ctx<'_>) -> R {
             "commands.give.success.multiple",
             vec![
                 count.into(),
-                item_display(&id).into(),
+                stack_display(&id, proto).into(),
                 (targets.len() as i32).into(),
             ],
         )

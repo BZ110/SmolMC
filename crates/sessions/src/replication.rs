@@ -232,6 +232,18 @@ pub enum PlayerOp {
         id: i32,
         max: i32,
     },
+    /// `/item replace entity`: puts `item` into inventory-menu `slots`
+    /// ([`MAIN_HAND`] for the selected hotbar slot).
+    SetSlots {
+        slots: Vec<u8>,
+        item: pvp::Item,
+        potion_kind: u8,
+    },
+    /// `/enchant`: replaces the main-hand stack when it still is `expect`.
+    ReplaceMainHand {
+        expect: pvp::Item,
+        item: pvp::Item,
+    },
     /// `/damage`: `Entity.hurtServer(level, source, amount)`; the reply is
     /// its result (`commands.damage.invulnerable` when false).
     Damage {
@@ -242,6 +254,8 @@ pub enum PlayerOp {
         reply: oneshot::Sender<bool>,
     },
 }
+/// [`PlayerOp::SetSlots`] slot for `weapon.mainhand`.
+pub const MAIN_HAND: u8 = u8::MAX;
 pub struct Hub {
     sender: mpsc::Sender<Command>,
     serial: AtomicU64,

@@ -8,6 +8,7 @@ pub const MINECRAFT_VERSION: &str = "26.3";
 /// Stage-specific inbound budget, below the wire's 2^21 - 1 byte ceiling.
 pub const MAX_INBOUND_FRAME: usize = 1024;
 pub const MAX_OUTBOUND_FRAME: usize = 4096;
+pub mod components;
 pub mod login;
 pub mod play;
 pub mod presence;
