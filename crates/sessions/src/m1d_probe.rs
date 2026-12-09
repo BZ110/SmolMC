@@ -1498,8 +1498,10 @@ async fn pump(
                 r.boolean().unwrap();
                 r.finish().unwrap();
             }
-            // SetExperience (`ServerPlayer.doTick` after join and respawn).
-            0x63 | 0x60 | 0x0c | 0x69 => {}
+            // SetExperience (`ServerPlayer.doTick` after join and respawn),
+            // border (`InitializeBorder`, `SetBorder*`) and tick-rate
+            // (`TickingState`, `TickingStep`) state from `sendLevelInfo`.
+            0x63 | 0x60 | 0x0c | 0x69 | 0x2c | 0x5a..=0x5e | 0x82 | 0x83 => {}
             other => panic!("unexpected probe packet {other:x}"),
         }
         if matches!(id, 0x01 | 0x4e) {

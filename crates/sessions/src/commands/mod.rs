@@ -19,6 +19,7 @@ mod capture;
 mod chat;
 mod data;
 pub mod dispatch;
+mod env;
 pub mod exec;
 pub(crate) mod gamerule;
 mod handlers;
@@ -58,6 +59,8 @@ pub struct Core {
     pub admin: admin::Admin,
     /// Player-state family: world spawn (`commands/player.rs`).
     pub player: player::Family,
+    /// Weather, world border, forced chunks and the tick manager.
+    pub env: Arc<crate::env::Registry>,
 }
 
 impl Default for Core {
@@ -71,6 +74,7 @@ impl Default for Core {
             exec: exec::State::default(),
             admin: admin::Admin::default(),
             player: player::Family::default(),
+            env: Arc::default(),
         }
     }
 }
@@ -340,6 +344,7 @@ static HANDLERS: &[(&str, Handler)] = &[
     ("execute", exec::conditional),
     ("experience", player::experience),
     ("fill", blocks::fill),
+    ("forceload", env::forceload),
     ("function", packs::function),
     ("gamemode", handlers::gamemode),
     ("gamerule", gamerule::gamerule),
@@ -359,6 +364,7 @@ static HANDLERS: &[(&str, Handler)] = &[
     ("save-on", admin::save_on),
     ("say", chat::say),
     ("scoreboard", score_cmds::scoreboard),
+    ("seed", env::seed),
     ("setblock", blocks::setblock),
     ("setidletimeout", admin::setidletimeout),
     ("setworldspawn", player::setworldspawn),
@@ -369,10 +375,13 @@ static HANDLERS: &[(&str, Handler)] = &[
     ("teammsg", chat::teammsg),
     ("teleport", handlers::teleport),
     ("tellraw", chat::tellraw),
+    ("tick", env::tick),
     ("time", handlers::time),
     ("title", handlers::title),
     ("trigger", score_cmds::trigger),
+    ("weather", env::weather),
     ("whitelist", admin::whitelist),
+    ("worldborder", env::worldborder),
 ];
 
 pub fn handler(root: &str) -> Option<Handler> {

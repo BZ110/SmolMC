@@ -969,7 +969,10 @@ pub fn finish_clock(ctx: &mut Ctx<'_>, state: crate::replication::ClockState, op
             Ok(t)
         }
         ClockOp::Marker(id) => {
+            // `ServerClockManager.moveToTimeMarker` -> `modifyClock`
+            // broadcasts the clock even when it did not move.
             let Some(at) = marker_ticks(&id) else {
+                set(ctx, None, None)?;
                 return Err(CommandError::with_args(
                     "commands.time.no_time_marker_found",
                     vec![id.into(), clock()],
@@ -977,6 +980,7 @@ pub fn finish_clock(ctx: &mut Ctx<'_>, state: crate::replication::ClockState, op
             };
             let cur = state.day_time;
             if cur.rem_euclid(24000) == at {
+                set(ctx, None, None)?;
                 return Err(CommandError::with_args(
                     "commands.time.set.already_at_time_marker",
                     vec![clock(), id.into()],
@@ -1036,21 +1040,29 @@ pub fn finish_clock(ctx: &mut Ctx<'_>, state: crate::replication::ClockState, op
             Ok(wrap(state.game_time))
         }
         ClockOp::QueryTimeline(id, repetitions) => {
-            if id != "minecraft:day" {
-                return Err(CommandError::with_args(
-                    "commands.time.wrong_timeline_for_clock",
-                    vec![id.into(), clock()],
-                ));
-            }
+            // `data/minecraft/timeline/*.json`: every 26.3 timeline runs on
+            // the overworld clock; `early_game` has no period.
+            let period = match id.as_str() {
+                "minecraft:day" | "minecraft:villager_schedule" => Some(24000i64),
+                "minecraft:moon" => Some(192_000),
+                "minecraft:early_game" => None,
+                _ => {
+                    return Err(CommandError::with_args(
+                        "commands.time.wrong_timeline_for_clock",
+                        vec![id.into(), clock()],
+                    ));
+                }
+            };
+            // `Timeline.getCurrentTicks` / `getPeriodCount`.
             let (key, v) = if repetitions {
                 (
                     "commands.time.query.timeline.repetitions",
-                    state.day_time / 24000,
+                    period.map_or(0, |p| state.day_time / p),
                 )
             } else {
                 (
                     "commands.time.query.timeline",
-                    state.day_time.rem_euclid(24000),
+                    period.map_or(state.day_time, |p| state.day_time.rem_euclid(p)),
                 )
             };
             ctx.success(tr(key, vec![id.into(), v.into()]), false);

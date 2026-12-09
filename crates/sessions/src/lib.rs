@@ -15,6 +15,7 @@ pub mod commands;
 pub mod control;
 mod crafting;
 pub mod effects;
+pub mod env;
 mod furnace;
 pub mod gamerules;
 #[cfg(all(test, unix))]
@@ -784,10 +785,14 @@ impl Service {
         self.worlds.edit(world, pos, material)
     }
     pub fn reset_world(&self, world: WorldHandle) -> Result<WorldHandle, WorldError> {
-        self.worlds.reset(world)
+        let fresh = self.worlds.reset(world)?;
+        self.commands.env.forget(world.id);
+        Ok(fresh)
     }
     pub fn destroy_world(&self, world: WorldHandle) -> Result<(), WorldError> {
-        self.worlds.destroy(world)
+        self.worlds.destroy(world)?;
+        self.commands.env.forget(world.id);
+        Ok(())
     }
     /// Accepted requests coalesce; membership commits after outstanding wire ACKs.
     /// A target destroyed/reset before commit causes safe session closure.
@@ -995,6 +1000,7 @@ impl Service {
                     self.seed,
                     Arc::clone(&self.world_clock),
                     self.gameplay_epoch,
+                    Arc::clone(&self.commands.env),
                 )
             })
             .await
@@ -1754,8 +1760,13 @@ impl Service {
             op_session.cell.mode.store(game_mode, Relaxed);
         }
         let mut teleport_id = 1i32;
+        // `PlayerList.sendLevelInfo`: border first, then (after the clock
+        // and spawn) the weather, then the tick-rate state.
+        let mut world_env = self.commands.env.world(membership.handle.id);
+        let (border_init, env_join) = self.env_join_packets(&world_env);
+        deadline(5, connection.outbound.send(&border_init)).await?;
         for packet in [
-            play::default_spawn(config.spawn.map(|v| v as i32)),
+            play::default_spawn(self.advertised_spawn(&world_env, config.spawn)),
             if arena {
                 wire::ui::player_abilities(
                     commands::player::ability_flags(game_mode, player.flying),
@@ -1765,7 +1776,10 @@ impl Service {
             } else {
                 play::abilities(false)
             },
-            play::static_time(self.registries.clock_id),
+            self.env_clock_sync(
+                game.as_ref().is_some_and(|g| g.lock().unwrap().survival),
+                membership.handle,
+            ),
             play::center(player.view.center().x, player.view.center().z),
             play::start_loading(),
             play::position(1, config.spawn, [0.0, 0.0]),
@@ -1773,6 +1787,14 @@ impl Service {
             // teleport; the player list follows from the replication task.
             social::server_data(),
         ] {
+            deadline(5, connection.outbound.send(&packet)).await?;
+        }
+        for packet in &env_join {
+            deadline(5, connection.outbound.send(packet)).await?;
+        }
+        // `ServerTickRateManager.updateJoiningPlayer`.
+        let tick = &self.commands.env.tick;
+        for packet in [tick.state_packet(), tick.step_packet(Instant::now())] {
             deadline(5, connection.outbound.send(&packet)).await?;
         }
         if let Some(game) = &game {
@@ -2133,6 +2155,22 @@ impl Service {
                         .outbound
                         .send(&gamerules::of(target.id).difficulty_packet())
                         .await?;
+                    if target != previous_world {
+                        world_env = self.commands.env.world(target.id);
+                        let (border_init, weather) = self.env_join_packets(&world_env);
+                        connection.outbound.send(&border_init).await?;
+                        if weather.is_empty() {
+                            // Same dimension, so the client keeps the old
+                            // world's rain unless told otherwise.
+                            connection
+                                .outbound
+                                .send(&env::game_event(env::STOP_RAINING, 0.0))
+                                .await?;
+                        }
+                        for packet in &weather {
+                            connection.outbound.send(packet).await?;
+                        }
+                    }
                     connection.outbound.send(&play::start_loading()).await?;
                     connection
                         .outbound
@@ -3103,6 +3141,14 @@ impl Service {
                             || (0..3)
                                 .any(|i| (movement.position.unwrap()[i] - wanted[i]).abs() > 0.001);
                     }
+                    // `Entity.collectAllColliders`: the world border wall.
+                    if let Some(wanted) = movement.position
+                        && let Some(border) = world_env.border_box.view()
+                        && border.blocks_move(player.position, wanted)
+                    {
+                        movement.position = Some(player.position);
+                        corrected = true;
+                    }
                     let moved = player.movement(movement, now)?;
                     op_session.cell.set_pos(player.position);
                     op_session.cell.set_rot(player.rotation);
@@ -3531,10 +3577,11 @@ mod tests {
         client.enable_compression(256).unwrap();
         // The fixed join sequence: ChangeDifficulty, permission EntityEvent
         // and the level-0 Commands tree (`PlayerList.placeNewPlayer`,
-        // `sendPlayerPermissionLevel`), then the seven
-        // spawn/position/ServerData packets. The player list follows from
+        // `sendPlayerPermissionLevel`), then `InitializeBorder`, the
+        // seven spawn/position/ServerData packets and the tick-rate state
+        // (`TickingState`, `TickingStep`). The player list follows from
         // the replication task (`receive_view` skips it).
-        for _ in 0..10 {
+        for _ in 0..13 {
             let packet = client.inbound.read_packet().await.unwrap();
             if packet[0] == 0x49 {
                 let mut ack = vec![0, 1];

@@ -645,6 +645,9 @@ impl InstanceDir {
                 return true;
             }
             let pose = member.pending.lock().unwrap().latest.state;
+            if self.border_damage(pose.position).is_some() {
+                return true;
+            }
             let (_, lava, fire) = hazard_contact(&ctx.terrain, pose);
             if lava || fire || eyes_in_water(&ctx.terrain, pose) {
                 return true;
@@ -660,6 +663,7 @@ impl InstanceDir {
         let Some(ctx) = self.world_ctx() else {
             return;
         };
+        let raining = self.env_raining();
         let ids: Vec<i32> = self.members.keys().copied().collect();
         for id in ids {
             let Some(member) = self.members.get(&id) else {
@@ -728,6 +732,25 @@ impl InstanceDir {
                     if !fire_res && game.fire_ticks % 20 == 0 && game.fire_ticks > 0 {
                         damages.push((1.0, game.damage_types.on_fire, false, None));
                     }
+                }
+                // `Entity.applyEffectsFromBlocks`: `isInRain` -> `clearFire`.
+                if game.fire_ticks > 0
+                    && raining
+                    && super::environment::entity_in_rain(
+                        &ctx.terrain,
+                        p,
+                        if pose.crouching { 1.5 } else { 1.8 },
+                    )
+                {
+                    game.fire_ticks = 0;
+                }
+
+                // `LivingEntity.baseTick`: outside the border beyond the
+                // safe zone (`minecraft:outside_border` bypasses armor).
+                if let Some(amount) = self.border_damage(p)
+                    && let Some(kind) = crate::env::outside_border_damage_type()
+                {
+                    damages.push((amount, kind, false, None));
                 }
 
                 let burning = game.fire_ticks > 0;
@@ -1331,6 +1354,11 @@ impl InstanceDir {
                 [1, 0, 0],
             ][face as usize];
             target = std::array::from_fn(|i| clicked[i].saturating_add(offset[i]));
+        }
+        // `ServerLevel.mayInteract` (the border) is checked before the
+        // spectator restriction (`handleBlockBreakAction`).
+        if let Some(packets) = self.border_refusal(&action, clicked, target, sequence, game) {
+            return Some(packets);
         }
         if game.mode == 3
             && let Some(geometry) = game.terrain.clone()
@@ -3186,6 +3214,25 @@ impl InstanceDir {
                 }
                 self.metrics.combat_attacks.fetch_add(1, Relaxed);
                 if id == target {
+                    return;
+                }
+                // `ServerGamePacketListenerImpl.handleInteract`: targets whose
+                // block position lies outside the border are ignored.
+                let target_pos =
+                    self.mobs
+                        .entities
+                        .get(&target)
+                        .map(|m| m.position)
+                        .or_else(|| {
+                            self.members
+                                .get(&target)
+                                .map(|m| m.pending.lock().unwrap().latest.state.position)
+                        });
+                if let (Some(p), Some(border)) = (
+                    target_pos,
+                    self.env.as_ref().and_then(|e| e.border_box.view()),
+                ) && !border.contains(p[0].floor(), p[2].floor())
+                {
                     return;
                 }
                 if let Some(mob) = self.mobs.entities.get(&target) {

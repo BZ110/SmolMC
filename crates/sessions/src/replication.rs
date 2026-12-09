@@ -30,6 +30,7 @@ use tokio::{
 mod combat;
 mod command_blocks;
 mod entities;
+mod environment;
 mod fluids;
 pub(crate) mod items;
 pub(super) mod mobs;
@@ -188,6 +189,9 @@ pub enum WorldOp {
         destroyed: Vec<([i32; 3], smolmc_world::Material)>,
         updated: Vec<([i32; 3], smolmc_world::Material)>,
     },
+    /// The world's environment (`crate::env`) changed outside its task:
+    /// recompute when it next needs a tick.
+    EnvWake,
 }
 
 /// A world's clock as `/time` sees it.
@@ -377,12 +381,14 @@ impl Hub {
         clock_world: WorldId,
         world_clock: crate::SharedWorldClock,
         epoch: Instant,
+        env: Arc<crate::env::Registry>,
     ) -> Self {
         let (sender, receiver) = mpsc::channel(COMMAND_CAPACITY);
         let mut directory = Directory::new(Arc::clone(&metrics));
         directory.sender = Some(sender.clone());
         directory.latency_epoch = epoch;
         directory.default_clock = Some((clock_world, world_clock));
+        directory.env = Some(env);
         Self {
             sender,
             serial: AtomicU64::new(1),
@@ -491,6 +497,9 @@ struct InstanceDir {
     pub(super) rules: Arc<crate::gamerules::GameRules>,
     /// `advance_time` is false: the clock holds `day_time`.
     time_frozen: bool,
+    env: Option<Arc<crate::env::WorldEnv>>,
+    env_due: Option<Instant>,
+    sync_next: Instant,
     item_packets: HashMap<i32, Vec<Vec<u8>>>,
     item_dirty: HashSet<i32>,
     item_equipment: HashSet<i32>,
@@ -517,6 +526,7 @@ struct Directory {
     /// Server start: the `PlayerList.tick` latency broadcast grid.
     latency_epoch: Instant,
     latency_next: Option<Instant>,
+    env: Option<Arc<crate::env::Registry>>,
     metrics: Arc<Metrics>,
 }
 impl Directory {
@@ -533,6 +543,7 @@ impl Directory {
             item_due: Default::default(),
             item_scheduled: HashMap::new(),
             default_clock: None,
+            env: None,
             metrics,
         }
     }
@@ -576,6 +587,7 @@ impl Directory {
                                 index.tick_world_time(now);
                                 index.item_next=now+std::time::Duration::from_millis(50);
                             }
+                            index.env_tick(now);
                             index.flush_critical_batch();
                             index.flush_items(world);
                         }
@@ -624,7 +636,8 @@ impl Directory {
             .then_some(i.item_next);
             let fluid = i.fluids.next_due();
             let block = i.block_deadlines.first().map(|e| e.0);
-            [items, fluid, block].into_iter().flatten().min()
+            let env = i.env_next_due();
+            [items, fluid, block, env].into_iter().flatten().min()
         });
         let old = self.item_scheduled.get(&world).copied();
         if old == desired {
@@ -644,6 +657,9 @@ impl Directory {
             std::collections::hash_map::Entry::Occupied(o) => o.into_mut(),
             std::collections::hash_map::Entry::Vacant(v) => {
                 let mut index = InstanceDir::new(Arc::clone(&self.metrics));
+                if let Some(env) = &self.env {
+                    index.env_attach(env.world(instance));
+                }
                 index.item_count = Arc::clone(&self.item_count);
                 index.reliable_bytes = Arc::clone(&self.reliable_bytes);
                 index.sender = self.sender.clone();
@@ -670,7 +686,9 @@ impl Directory {
                 && i.day_time == 6000
                 && !i.time_paused
         }) {
-            self.instances.remove(&world);
+            if let Some(env) = self.instances.remove(&world).and_then(|i| i.env) {
+                env.suspend();
+            }
             if let Some(due) = self.item_scheduled.remove(&world) {
                 self.item_due.remove(&(due, world));
             }
@@ -898,6 +916,9 @@ impl InstanceDir {
             shared_clock: None,
             rules: Arc::clone(&crate::gamerules::DEFAULT),
             time_frozen: false,
+            env: None,
+            env_due: None,
+            sync_next: Instant::now() + std::time::Duration::from_secs(1),
             item_packets: HashMap::new(),
             item_dirty: HashSet::new(),
             item_equipment: HashSet::new(),

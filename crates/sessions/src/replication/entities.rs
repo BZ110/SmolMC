@@ -527,6 +527,13 @@ impl InstanceDir {
                 continue;
             }
             let mut hit: Option<([f64; 3], [i32; 3], Option<i32>)> = None;
+            // `CollisionGetter.clipIncludingBorder`: a projectile leaving the
+            // border hits its plane.
+            let border = self
+                .env
+                .as_ref()
+                .and_then(|e| e.border_box.view())
+                .filter(|b| b.contains(t.position[0], t.position[2]));
             let mut prev_pos = t.position;
             let mut prev_air = [
                 t.position[0].floor() as i32,
@@ -552,6 +559,10 @@ impl InstanceDir {
                     probe[1].floor() as i32,
                     probe[2].floor() as i32,
                 ];
+                if border.is_some_and(|b| !b.contains(probe[0], probe[2])) {
+                    hit = Some((prev_pos, prev_air, None));
+                    break;
+                }
                 let mat = ctx.terrain.block(bp);
                 let rel = [
                     probe[0] - bp[0] as f64,

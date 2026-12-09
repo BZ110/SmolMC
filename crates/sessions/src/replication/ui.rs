@@ -276,6 +276,7 @@ impl InstanceDir {
             WorldOp::CommandBlocks { destroyed, updated } => {
                 self.command_blocks(&destroyed, &updated);
             }
+            WorldOp::EnvWake => self.env_refresh(Instant::now()),
             WorldOp::WorldInfo { reply } => {
                 let now = Instant::now();
                 let _ = reply.send((

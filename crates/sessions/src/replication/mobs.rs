@@ -248,15 +248,19 @@ impl Mob {
         }
     }
 
-    fn skeleton_arrow(&mut self, target: [f64; 3]) -> ([f64; 3], [f64; 3]) {
+    /// `Skeleton.performRangedAttack` → `Projectile.shoot(.., 1.6F,
+    /// 14 - difficulty * 4)`: each axis gets `triangle(0, 0.0172275 *
+    /// uncertainty)`.
+    fn skeleton_arrow(&mut self, target: [f64; 3], uncertainty: f64) -> ([f64; 3], [f64; 3]) {
         let origin = [self.position[0], self.position[1] + 1.64, self.position[2]];
         let dx = target[0] - origin[0];
         let dz = target[2] - origin[2];
         let dy = target[1] + 0.6 - origin[1] + dx.hypot(dz) * 0.2;
         let length = dx.hypot(dz).hypot(dy).max(0.01);
         let velocity = [dx, dy, dz].map(|axis| {
-            let uncertainty = (self.random_fraction() - self.random_fraction()) * (0.0172275 * 6.0);
-            (axis / length + uncertainty) * 1.6
+            let spread =
+                (self.random_fraction() - self.random_fraction()) * (0.0172275 * uncertainty);
+            (axis / length + spread) * 1.6
         });
         (origin, velocity)
     }
@@ -710,6 +714,8 @@ impl InstanceDir {
             return;
         }
         let daytime = !(12542..23460).contains(&self.current_day_time(now).rem_euclid(24000));
+        let raining = self.env_raining();
+        let arrow_uncertainty = f64::from(14 - 4 * i32::from(self.rules.difficulty()));
         let ids: Vec<i32> = self.mobs.entities.keys().copied().collect();
 
         // Collect living survival/non-invisible player targets once per tick
@@ -749,13 +755,18 @@ impl InstanceDir {
             let in_water = water > 0.0;
             let in_lava = lava > 0.0;
 
+            // `Entity.isInRain`: rain clears fire and prevents sunburn
+            // (`Mob.isSunBurnTick`).
+            let in_rain =
+                raining && super::environment::entity_in_rain(&ctx.terrain, mob.position, height);
             let sun = mob.death_at.is_none()
                 && daytime
                 && mob.kind.burns_in_daylight()
                 && !in_water
+                && !in_rain
                 && mob.random_fraction() < 0.04
                 && exposed_to_sky(&ctx.terrain, mob.position);
-            let fire_damage = mob.tick_fire(now, sun, in_water, in_lava);
+            let fire_damage = mob.tick_fire(now, sun, in_water || in_rain, in_lava);
             let burning = mob.fire_ticks > 0;
             if burning != mob.on_fire_flag {
                 mob.on_fire_flag = burning;
@@ -871,7 +882,7 @@ impl InstanceDir {
                                 } else if can_see && now >= since + Duration::from_secs(1) {
                                     bow.drawing_since = None;
                                     mob.attack_cd_until = now + Duration::from_secs(2);
-                                    shoot_arrow = Some(mob.skeleton_arrow(tp));
+                                    shoot_arrow = Some(mob.skeleton_arrow(tp, arrow_uncertainty));
                                 }
                             } else if now >= mob.attack_cd_until && bow.visible_ticks >= -60 {
                                 bow.drawing_since = Some(now);

@@ -85,6 +85,13 @@ pub(crate) fn apply(
                 let _ = hub.control_world(world.id, WorldOp::AdvanceTime { enabled: on });
             }
         }
+        // The world's environment reads the rule each tick; wake its task
+        // so a paused weather timer is rescheduled (`ServerLevel.tick`).
+        Rule::AdvanceWeather => {
+            if let Some(hub) = svc.replication.get() {
+                let _ = hub.control_world(world.id, WorldOp::EnvWake);
+            }
+        }
         _ => {}
     }
 }
