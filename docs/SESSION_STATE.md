@@ -1,6 +1,6 @@
 # Session state (live)
 
-**Last updated:** 2026-12-09 04:50 EST (America/Toronto), after the c1 merge (`a3fa1b2`, `2e24db0`, `dc56ead`), the harness helper fix `5b05fb5` and the PvP-off mob melee fix `8649c81`, gated at `8649c81`; local, not pushed
+**Last updated:** 2026-12-09 05:10 EST (America/Toronto), after the w2 merge (`4ef498b`, `014a474`, `0cf1adc`, `8da0735`, `926e14b`) on top of c1, `5b05fb5` and `8649c81`; local, not pushed
 
 ## Current goal
 
@@ -35,6 +35,7 @@ in isolated copies, whose patches the main session merges one at a time.
 | `a3fa1b2`, `2e24db0`, `dc56ead` | Claude | Wave 2 c1 MERGED: vanilla `/damage` with damage sources and death messages; item component patches, `/give` and `/item replace` with components, `/enchant`; `/summon` for tnt, lightning and projectiles | World 595, Combat 1,206 (0 lost) |
 | `5b05fb5` | Claude | Harness helpers `combat/pvp_support.rs::equip` and `world/edge_move_support.rs::equip_chest` wait for the vanilla `/item replace` key `commands.item.entity.replace.success.single` (c1's "tests believed wrong" item 1), committed with the user's approval | Combat 1,206 (+0): the same 165 tests still fail, now visibly at `argument.entity.notfound.entity` (the player-name selector, see Numbers log) |
 | `8649c81` | concurrent agent, committed by Claude | Mob melee allowed in worlds with PvP disabled (player targets stay gated); new m1d probe `pvp_off_allows_zombie_melee_but_blocks_player_melee`. Found uncommitted in the working tree at 03:48; approved for commit | World 595, Combat 1,206 (identical pass lists) |
+| `4ef498b`, `014a474`, `0cf1adc`, `8da0735`, `926e14b` | Claude | Wave 2 w2 MERGED (pre-resolved patches `scratchpad/w2resolved/s1..s5.patch`, all applied cleanly with `--3way` on `a6f6b93`): vanilla beds and sleeping (replaces the accepted M4B instant bed skip, maintainer-approved in `4ef498b`); independent End clock, `/time rate` and `of`; level data in the `level.smol` sidecar, which claims save format `SMOLGR02` (`world.smol` stays `SMOLWS08`; `SMOLWS09` is still unclaimed); `/random`, `/stopwatch`, `/version`, `/transfer`, `/playsound`, `/stopsound`, `/stop`, bossbar and `/clear` fixes; Nether portal frames | World 595 → 646 (+51), Combat 1,206 → 1,207 (+1), 0 lost |
 
 Push state (verified 20:18): `origin/main` = `c9561fe`, so `d99f024` and
 `fbb5158` ARE pushed. GitHub CI passed for `fbb5158`. CI for `c9561fe` was
@@ -58,6 +59,8 @@ Five production command-family subagents, each in an isolated copy
 Already merged (patch files stay untracked in `docs/vanilla-likeness/`):
 `prod-command-core`, `prod-items-blocks`, `prod-gamerules`, `prod-mining`.
 Do not re-apply them.
+
+USER DECISION (2026-12-09): the test harness and library view distance stays at 2 chunks. The two tests that assume a harness at view distance 10 stay red and are recorded as harness assumptions.
 
 ## USER PLAN after all current work (2026-12-09 ~04:10)
 
@@ -100,9 +103,11 @@ Merge the patches one at a time with `--3way`, with zero regressions in the
 World and Combat shards. Watch for two agents both claiming save format
 `SMOLWS09`. Base numbers (run 12): World 589, Combat 885.
 
-Status (04:50): c1 MERGED (`a3fa1b2`, `2e24db0`, `dc56ead`; gate World 595,
-Combat 1,206, 0 lost). Next: w2 (pre-resolved patches
-`scratchpad/w2resolved/s1..s5.patch`), then c2, then w1.
+Status (05:10): c1 MERGED (`a3fa1b2`, `2e24db0`, `dc56ead`; gate World 595,
+Combat 1,206, 0 lost). w2 MERGED (`4ef498b`..`926e14b`; World 646, Combat
+1,207, 0 lost). Save-format claims so far: w2 `SMOLGR02` (`level.smol`
+sidecar); `SMOLWS09` unclaimed. `/tmp/vl-work/wave-w2` deleted. Next: w1
+(in progress), then c2.
 
 ## Side job: performance initiative (started 2026-12-08 ~22:00)
 
@@ -147,7 +152,9 @@ These pairs conflict and need a rebase:
 Integrate one patch at a time on main, AFTER the wave merges in flight,
 with World and Combat zero-regression gates.
 
-Known flaky test: `combat::edge_melee_sweep::diagonal_move_0_18_no_sweep`.
+Known flaky tests: `combat::edge_melee_sweep::diagonal_move_0_18_no_sweep`,
+`combat::edge_mobs_skeleton::shield_blocks_skeleton_arrow` (failed once under
+load after w2, passed 5 of 5 reruns).
 
 ## Next steps (ordered)
 
@@ -325,3 +332,4 @@ this checkout), **agent** (a subagent's isolated copy), or **README**
 | 2026-12-09 | `032a7e4` | World / Combat / entities / protocol shards | 591 / 885 / 59 / 26 | 1,053 / 2,668 / 245 / 97 | main, `--test-threads=4`, `CARGO_TARGET_DIR=target/vl-check`, World with the three 180k-tick weather skips. Test by test against run 12 (`production-families/now-pass.txt`): 0 lost in every shard; new: `world::edge_chunks_track::{move_delta_32767_is_relative_and_32768_is_position_sync,rotation_is_quantised_to_256_steps_and_head_follows_yaw_only}`. Combat, entities and protocol pass lists identical to run 12 |
 | 2026-12-09 | `dc56ead` (c1 gate A) + `5b05fb5` (gate B) | World / Combat shards | 595 / 1,206 | 1,053 / 2,668 | main (coordinator). Gate A at `dc56ead` against `032a7e4`: World 591 → 595 (+4: `commands_matrix::damage_command_deals_exact_amount_and_damage_type`, `edge_waudit_net_rules::{projectiles_can_break_blocks_false_keeps_pot,tnt_explodes_false_discards_without_explosion,tnt_explodes_true_explodes}`), Combat 885 → 1,206 (+321), 0 lost. Gate B (World after `5b05fb5`): 595, identical. Workspace CI step: 270 passed, 0 failed, 13 ignored |
 | 2026-12-09 | `8649c81` | Workspace CI step + World / Combat shards | 271 / 595 / 1,206 | 271 / 1,053 / 2,668 | main. fmt, clippy `-D warnings` clean. Workspace: 271 passed, 0 failed, 13 ignored (incl. new `m1d_probe::pvp_off_allows_zombie_melee_but_blocks_player_melee`). Shards `--test-threads=4`, `target/vl-check`, World with the three weather skips: pass lists identical test by test to gate B (World) and gate A (Combat): 0 lost, 0 new. The helper fix `5b05fb5` gained no Combat passes: the 165 tests that equip a component item through `pvp_support::equip` fail because SmolMC answers `/item replace entity PvpDefender ...` with `argument.entity.notfound.entity` (167 occurrences both before and after the fix); the feedback key was never the blocker. Production defect for a later lane |
+| 2026-12-09 | `926e14b` (w2 merged, on `a6f6b93`) | Workspace CI step + World / Combat shards | 274 / 646 / 1,207 | 274 / 1,053 / 2,668 | main. fmt, clippy `-D warnings` clean. Workspace: 274 passed, 0 failed, 13 ignored. Shards `--test-threads=4`, `target/vl-check`, World with the three weather skips, test by test against the `8649c81` gate: World +51, 0 lost (`edge_env_sleep` 16, `edge_dims_portal` 6, `edge_waudit_cmd_server` 6, `edge_waudit_env_sleep` 5, `edge_dims_level` 3, `edge_env_time` 3, 2 each `edge_social_bossbar`, `edge_waudit_cmd_feedback`, `edge_wres_misc_sleep`, `edge_wres_rst_weather`, `multiplayer_races`, 1 each `edge_cmds_parse`, `edge_wres_rst_level`); Combat +1 (`edge_audit_states::damage_wakes_sleeping_player`). Shard run printed 1,206: `combat::edge_mobs_skeleton::shield_blocks_skeleton_arrow` failed once under load (`arrow blocked or landed` not reached in 400 ticks) and passed 5 of 5 reruns (3 alone with `--exact --test-threads=1`, 2 in its module at 4 threads), so it is counted as passing and is a new known flaky test |
