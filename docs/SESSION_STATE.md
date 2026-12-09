@@ -1,0 +1,199 @@
+# Session state (live)
+
+**Last updated:** 2026-12-08 20:20 EST (America/Toronto)
+
+## Current goal
+
+Objective: implement as much World parity as possible in SmolMC
+production code; #1 optimization, #2 green vanilla-likeness tests.
+Performance comes first: compact storage, O(1) lookups, no per-tick or
+per-packet allocation, no global locks in hot paths, no new per-world
+threads. Within that, turn World (and Combat) vanilla-likeness tests green.
+The earlier goals (combat and World vanilla-likeness test coverage from
+`unz/` with stock witnesses) are COMPLETE and pushed (`31e983f`, `3f09af1`,
+`7ecf851`). The current method: parallel production command-family agents
+in isolated copies, whose patches the main session merges one at a time.
+
+## Done
+
+| Commit | Author | What | Effect |
+| --- | --- | --- | --- |
+| `ebe6937`, `e5b57d8` | ChatGPT | Chunk streaming, skylight, keep-alive, teleport resend; README stats | World 117 → 160 |
+| `719b1ed` | Claude | Command core: ops, console, exact vanilla trees per level (`crates/sessions/data/commands/level0..4.bin`), brigadier-equivalent dispatcher, text components (`crates/protocol-777/src/text.rs`), harness operator/console gates | World 160 → 207 |
+| `a3f6b09` | Claude | Full 26.3 item (1,658) and block (35,723 states / 1,286 blocks) registries, O(1) lookups | +1,428 suite passes |
+| `87f60fe` | ChatGPT | Parity status docs (also pushed `719b1ed`, `a3f6b09`) | Run 10: 4,325 |
+| `d99f024` | Claude | Game rules store (58 rules, `SMOLGR01` sidecar), `/gamerule`, `/difficulty`, `/defaultgamemode` | World 207 → 338, Combat 634 → 646 |
+| `fbb5158` | Claude | Mining delayed-destroy on vanilla tick phase | +50 `mining_matrix` passes |
+| `c9561fe` | Probably ChatGPT (BZ110 identity) | Parity status refresh for game rules and mining timing | Run 11: 4,518 |
+| `790fc34` | Claude | Scoreboard, teams, tags, trigger (prod-scores, merged with one manual conflict in `replication/combat.rs`: kept the gamerule PvP gate and the team lookup) | World +65, Combat +7 (agent-measured); local, not pushed |
+
+Push state (verified 20:18): `origin/main` = `c9561fe`, so `d99f024` and
+`fbb5158` ARE pushed. GitHub CI passed for `fbb5158`. CI for `c9561fe` was
+in progress at 20:18. Check with `gh run list --workflow ci.yml --limit 5`.
+
+## In flight
+
+Five production command-family subagents, each in an isolated copy
+`/tmp/vl-work/prod-<family>`, base `719b1ed`. Each delivers
+`docs/vanilla-likeness/prod-<family>.patch`. Brief:
+`docs/PROD_FAMILY_BRIEF.md`. Command API: `docs/COMMAND_CORE.md`.
+
+| Family | Scope | Patch status (20:18) |
+| --- | --- | --- |
+| scores | scoreboard, teams, tags, trigger | MERGED as `790fc34` |
+| env | weather, worldborder, tick, seed, forceload | no patch yet (copies `prod-env`, `prod-env-git`) |
+| player | xp, gamemode incl. spectator, spawnpoint, setworldspawn, kill | no patch yet |
+| exec | setblock, fill, clone, execute, data, function, datapack | `prod-exec.patch` written 20:16. NOT merged |
+| chat | PlayerChat relay, /msg family, join/leave messages, PlayerInfo actions, kick/ban/whitelist/save, suggestions, pick item | no patch yet |
+
+Already merged (patch files stay untracked in `docs/vanilla-likeness/`):
+`prod-command-core`, `prod-items-blocks`, `prod-gamerules`, `prod-mining`.
+Do not re-apply them.
+
+## Next steps (ordered)
+
+1. **First, fix the git worktree trap** (see Known pitfalls #1). Check that
+   `git config --get core.worktree` prints nothing.
+2. Merge the ready patches one at a time (scores, exec, then the others as
+   they arrive). For each: `git apply --3way -p1`, resolve conflicts against
+   `d99f024`/`fbb5158` (patches are based on `719b1ed`), then fmt, clippy
+   `-D warnings`, targeted tests, commit with the BZ110 identity.
+3. After each merge, run the World and Combat shards. Compare with the last
+   row of the Numbers log. Investigate every regression. Append a row.
+4. Record the deliberate deviations in docs (COMMAND_CORE.md / HANDOFF.md /
+   OUTSTANDING.md), if not already there:
+   - SmolMC-only `/world` is not in the vanilla trees. It runs for level ≥2.
+   - Mining delayed destroy keeps the M3/M4B rule "progress since START
+     reaches 1.0", not vanilla's `delayedTickStart` quirk (anti-exploit).
+   - Default inventory puts an iron sword in slot 36 (vanilla: empty hand).
+     POLICY (OUTSTANDING D2).
+5. Run the local CI, push to `origin main` only after it passes, and confirm
+   GitHub CI.
+6. Run the full suite, then refresh the README and test-status page (see How to
+   resume).
+7. Update this file.
+
+## How to resume
+
+```sh
+cd $REPO_ROOT
+git config --get core.worktree          # must print nothing
+git log --oneline -10 && git status     # another agent may have committed
+ls -lT docs/vanilla-likeness/prod-*.patch
+ls /tmp/vl-work/                        # agent copies and logs
+```
+
+Merge one patch (main checkout, only when no agent runs cargo here):
+
+```sh
+git apply --3way -p1 docs/vanilla-likeness/prod-<family>.patch
+cargo fmt --all
+cargo clippy --workspace --all-targets --locked -- -D warnings
+# targeted tests for the family, then:
+GIT_AUTHOR_NAME=BZ110 GIT_AUTHOR_EMAIL=49293139+BZ110@users.noreply.github.com \
+GIT_COMMITTER_NAME=BZ110 GIT_COMMITTER_EMAIL=49293139+BZ110@users.noreply.github.com \
+git -c user.name=BZ110 -c user.email=49293139+BZ110@users.noreply.github.com commit -m "..."
+```
+
+Shards:
+
+```sh
+scripts/vanilla_likeness/test.sh vanilla_likeness::world:: -- --test-threads=8
+scripts/vanilla_likeness/test.sh vanilla_likeness::combat:: -- --test-threads=8
+```
+
+Local CI (same as `.github/workflows/ci.yml`):
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked \
+  --config 'profile.test.package.smolmc-world.opt-level=1' -- --test-threads=2
+git push origin main
+gh run list --workflow ci.yml --limit 5
+```
+
+Full suite and README refresh: follow "Record another run" in
+`docs/vanilla-likeness/test-status/README.md`. Add `--test-threads=8`
+after the `--`.
+
+## Key files and conventions
+
+- `AGENTS.md`: binding rules. `OUTSTANDING.md`: priorities and maintainer
+  decisions D1–D5.
+- `docs/vanilla-likeness/HANDOFF.md`: suite history, newest section first.
+- `docs/vanilla-likeness/test-status/README.md`: latest per-category table
+  and run history.
+- `docs/PROD_FAMILY_BRIEF.md`: agent brief (base, rules, validation,
+  delivery). `docs/COMMAND_CORE.md`: command API and handler coverage.
+- Command trees: `crates/sessions/data/commands/level0..4.bin`. Handlers:
+  `crates/sessions/src/commands/`. Game rules: `crates/sessions/src/gamerules.rs`.
+- Tests are the specification: `crates/sessions/src/vanilla_likeness/`.
+  Area docs: `docs/vanilla-likeness/areas/`. Vanilla behaviour comes only
+  from `unz/net/minecraft` and `unz/data`. Never edit test expectations or
+  the harness.
+- Isolated copies: `scripts/vanilla_likeness/isolated_copy.sh <COPY>`, then
+  `eval "$(scripts/vanilla_likeness/isolated_copy.sh --env)"` inside it.
+  The copies exclude `.git`.
+- Commits: BZ110 noreply identity only (see `CLAUDE.md`).
+
+## Known pitfalls
+
+- **2026-12-08 20:16 incident (resolved).** The exec agent set
+  `core.worktree = /private/tmp/vl-work/prod-exec` in the MAIN repo's
+  `.git/config`. That redirected every git command in the main checkout and
+  made `git status` show ~78 fake changes and "packfile index unavailable"
+  errors. The setting was unset at 20:21, and `git fsck --full` and
+  `verify-pack` then passed. A full `.git` backup is at
+  `target/git-backup-20261208-202019`. A hard-linked clone at
+  `/tmp/vl-work/applycheck` shared pack files and was deleted. Before any git
+  write, check that `git config --get core.worktree` prints nothing. Agents
+  must never run `git config` on the main repo, and must clone with
+  `--no-hardlinks`.
+
+1. **`core.worktree` trap (found 20:18).** The main repo's `.git/config`
+   has `core.worktree = /private/tmp/vl-work/prod-exec`. It was set at
+   20:16:54, the same time `prod-exec.patch` was written. Probably an agent
+   diffing its `.git`-less copy did this. While it is set, every `git`
+   command in the main checkout reads and writes the prod-exec copy:
+   `git status` shows ~78 bogus changes, and `git add`/`commit` would
+   capture the agent's tree. Fix (main session, after confirming no agent
+   still relies on it): `git config --unset core.worktree`. Until then,
+   use `git --work-tree=$REPO_ROOT ...`. Tell agents
+   to use `git --git-dir=... --work-tree=...` flags, never `git config`.
+2. Patches are based on `719b1ed`, but main now has `d99f024`, `fbb5158`
+   and `c9561fe`. Use `--3way`. Expect conflicts in
+   `commands/handlers.rs`, `commands/mod.rs`, `lib.rs` and replication.
+3. ChatGPT/Codex commits and pushes on its own. Re-check `git log` before
+   committing or pushing, and do not overwrite its doc refreshes.
+4. Tests that contradict vanilla stay unedited and need a reviewer:
+   `gamerules_catalog::gamerule_roundtrip_send_command_feedback`,
+   `edge_dims_level::difficulty_persists_across_restart`, plus the
+   "Existing tests the slices believe are wrong" lists in
+   `docs/vanilla-likeness/areas/combat.md` and `world.md` (OUTSTANDING D3).
+5. Harness gap: the harness `serve_post_login` builds its own Login
+   (`play_login_with_mode`), so two tests do not see Login game-rule flags
+   (`reduced_debug_info`, `immediate_respawn`). Production uses
+   `login::play_login_with_rules`.
+6. Never run cargo in the main checkout while agents build in
+   `/tmp/vl-work`. The shared target dir and locks interfere.
+7. Agent-measured numbers come from isolated copies at other bases. Treat
+   them as indicative. Only full runs recorded in test-status are canonical.
+
+## Numbers log
+
+Append one row per test run. Mark the source: **main** (main session in
+this checkout), **agent** (a subagent's isolated copy), or **README**
+(a recorded full snapshot).
+
+| When (Toronto) | Revision | Scope | Passed | Executed | Source / notes |
+| --- | --- | --- | ---: | ---: | --- |
+| 2026-12-08 | `7ecf851` | World shard | 117 | 1,056 | baseline before production work |
+| 2026-12-08 | `e5b57d8` | World shard | 160 | 1,056 | after ChatGPT chunk/skylight work |
+| 2026-12-08 | `7ecf851` | Full suite (run 8, world-edge-complete) | 2,813 | 12,328 | README |
+| 2026-12-08 | `719b1ed` | World shard | 207 | 1,056 | after command core. Combat baseline 634 |
+| 2026-12-08 | items/blocks patch | Full suite | 4,276 | 12,328 | agent-measured |
+| 2026-12-08 | `a3f6b09` | Full suite (run 10, command-core-registries) | 4,325 | 12,328 | README |
+| 2026-12-08 | gamerules patch | World / Combat shards | 338 / 646 | 1,056 / 2,668 | agent-measured |
+| 2026-12-08 | mining patch (pre-gamerules) | Full suite | 4,375 | 12,328 | agent-measured, before gamerules merge |
+| 2026-12-08 | `fbb5158` | Full suite (run 11, game-rules-mining) | 4,518 | 12,328 | README. Category rows: World 346, Combat 865. The README "Combat" category is not the `combat::` shard (646), so compare shards only with shards |
