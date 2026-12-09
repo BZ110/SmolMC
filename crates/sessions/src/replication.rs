@@ -33,10 +33,11 @@ mod entities;
 mod fluids;
 pub(crate) mod items;
 pub(super) mod mobs;
+mod social;
 pub(crate) mod ui;
 
 const COMMAND_CAPACITY: usize = MAX_PLAYERS * 4;
-const CHAT_CAPACITY: usize = 32;
+const CHAT_CAPACITY: usize = 64;
 
 /// Per-lease coalescing slot shared between the lease and its member. Writes are frequent
 /// (every movement); the hub resets `queued` after it drains one, so a burst of updates
@@ -64,7 +65,6 @@ pub struct Replica {
 pub struct Peer {
     pub entity: i32,
     pub uuid: [u8; 16],
-    pub info: Arc<[u8]>,
     pub state: watch::Receiver<Replica>,
     game: Option<gameplay::Shared>,
 }
@@ -89,17 +89,20 @@ enum Command {
         pending: Arc<SlotMutex<Pending>>,
         reply: oneshot::Sender<io::Result<Inbox>>,
         game: Option<gameplay::Shared>,
+        social: Option<crate::social::Joining>,
     },
     Update {
         entity: i32,
         instance: WorldId,
         token: u64,
     },
+    /// A packet for every listed member of the instance (player chat,
+    /// list updates), sent by a member.
     Chat {
         entity: i32,
         instance: WorldId,
         token: u64,
-        text: String,
+        packet: Arc<[u8]>,
     },
     Action {
         entity: i32,
@@ -140,6 +143,8 @@ enum Command {
         token: u64,
     },
     Leave(WorldId, i32, u64),
+    /// A leave that is not a quit (world switch or respawn).
+    LeaveAs(WorldId, i32, u64, crate::social::LeaveKind),
     Stop,
 }
 
@@ -234,15 +239,25 @@ pub struct Lease {
     sender: mpsc::Sender<Command>,
     leave: Option<mpsc::OwnedPermit<Command>>,
     pending: Arc<SlotMutex<Pending>>,
+    leave_kind: crate::social::LeaveKind,
 }
 impl Drop for Lease {
     fn drop(&mut self) {
         if let Some(permit) = self.leave.take() {
-            permit.send(Command::Leave(self.instance, self.entity, self.token));
+            permit.send(match self.leave_kind {
+                crate::social::LeaveKind::Quit => {
+                    Command::Leave(self.instance, self.entity, self.token)
+                }
+                kind => Command::LeaveAs(self.instance, self.entity, self.token, kind),
+            });
         }
     }
 }
 impl Lease {
+    /// How dropping this lease leaves the instance's player list.
+    pub fn set_leave(&mut self, kind: crate::social::LeaveKind) {
+        self.leave_kind = kind;
+    }
     pub fn pose(&self, source: Replica) {
         self.pending
             .lock()
@@ -286,13 +301,14 @@ impl Lease {
         slot.queued = true;
         Ok(())
     }
-    pub fn chat(&self, text: String) -> io::Result<()> {
+    /// Queues `packet` for every listed member of this instance.
+    pub fn broadcast(&self, packet: Vec<u8>) -> io::Result<()> {
         self.sender
             .try_send(Command::Chat {
                 entity: self.entity,
                 instance: self.instance,
                 token: self.token,
-                text,
+                packet: packet.into(),
             })
             .map_err(|_| {
                 io::Error::new(io::ErrorKind::WouldBlock, "replication ingress full/closed")
@@ -350,10 +366,12 @@ impl Hub {
         metrics: Arc<Metrics>,
         clock_world: WorldId,
         world_clock: crate::SharedWorldClock,
+        epoch: Instant,
     ) -> Self {
         let (sender, receiver) = mpsc::channel(COMMAND_CAPACITY);
         let mut directory = Directory::new(Arc::clone(&metrics));
         directory.sender = Some(sender.clone());
+        directory.latency_epoch = epoch;
         directory.default_clock = Some((clock_world, world_clock));
         Self {
             sender,
@@ -369,7 +387,7 @@ impl Hub {
         profile: Arc<Profile>,
         replica: Replica,
     ) -> io::Result<(Lease, Inbox)> {
-        self.join_game(entity, instance, profile, replica, None)
+        self.join_game(entity, instance, profile, replica, None, None)
             .await
     }
     pub async fn join_game(
@@ -379,6 +397,7 @@ impl Hub {
         profile: Arc<Profile>,
         replica: Replica,
         game: Option<gameplay::Shared>,
+        social: Option<crate::social::Joining>,
     ) -> io::Result<(Lease, Inbox)> {
         let leave = self
             .sender
@@ -397,6 +416,7 @@ impl Hub {
             sender: self.sender.clone(),
             leave: Some(leave),
             pending: Arc::clone(&pending),
+            leave_kind: crate::social::LeaveKind::default(),
         };
         let (reply, answer) = oneshot::channel();
         self.sender
@@ -408,6 +428,7 @@ impl Hub {
                 pending,
                 reply,
                 game,
+                social,
             })
             .map_err(|_| io::Error::new(io::ErrorKind::WouldBlock, "replication ingress"))?;
         let inbox = answer
@@ -443,8 +464,6 @@ struct InstanceDir {
     members: HashMap<i32, Member>,
     occupants: HashMap<ChunkPos, HashSet<i32>>,
     subscribers: HashMap<ChunkPos, HashSet<i32>>,
-    fanout_credit: f64,
-    fanout_at: Instant,
     drops: items::Drops,
     sim: entities::SimEntities,
     fluids: fluids::FluidSim,
@@ -485,11 +504,16 @@ struct Directory {
     item_due: std::collections::BTreeSet<(Instant, WorldId)>,
     item_scheduled: HashMap<WorldId, Instant>,
     default_clock: Option<(WorldId, crate::SharedWorldClock)>,
+    /// Server start: the `PlayerList.tick` latency broadcast grid.
+    latency_epoch: Instant,
+    latency_next: Option<Instant>,
     metrics: Arc<Metrics>,
 }
 impl Directory {
     fn new(metrics: Arc<Metrics>) -> Self {
         Self {
+            latency_epoch: Instant::now(),
+            latency_next: None,
             fanout_credit: 8192.,
             fanout_at: Instant::now(),
             sender: None,
@@ -505,8 +529,23 @@ impl Directory {
     async fn run(mut self, mut receiver: mpsc::Receiver<Command>) {
         'commands: loop {
             let due = self.item_due.first().map(|e| e.0);
+            // `PlayerList.tick` latency broadcast: scheduled only while
+            // someone is online (zero idle work).
+            if self.metrics.active_replicas.load(Relaxed) == 0 {
+                self.latency_next = None;
+            } else if self.latency_next.is_none() {
+                self.latency_next = Some(social::next_latency(self.latency_epoch, Instant::now()));
+            }
+            let latency_due = self.latency_next;
             let command = tokio::select! {
                 command=receiver.recv()=>{let Some(c)=command else{break;};c},
+                _=async {if let Some(due)=latency_due{tokio::time::sleep_until(due).await}else{std::future::pending::<()>().await}}=>{
+                    for index in self.instances.values() {
+                        index.broadcast_latency();
+                    }
+                    self.latency_next = Some(social::next_latency(self.latency_epoch, Instant::now()));
+                    continue;
+                },
                 _=async {if let Some(due)=due{tokio::time::sleep_until(due).await}else{std::future::pending::<()>().await}}=>{
                     let now=Instant::now();
                     if let Some((_,world))=self.item_due.pop_first(){
@@ -638,7 +677,7 @@ impl Directory {
             | Command::ControlWorld { instance, .. }
             | Command::ControlPlayer { instance, .. }
             | Command::SyncDeadline { instance, .. } => Some(*instance),
-            Command::Leave(instance, ..) => Some(*instance),
+            Command::Leave(instance, ..) | Command::LeaveAs(instance, ..) => Some(*instance),
             Command::Stop => None,
         };
         match command {
@@ -650,13 +689,15 @@ impl Directory {
                 pending,
                 reply,
                 game,
+                social,
             } => {
                 if self.metrics.active_replicas.load(Relaxed) >= MAX_PLAYERS {
                     let _ = reply.send(Err(invalid("global replica capacity")));
                     return true;
                 }
                 let index = self.ensure_instance(instance);
-                let _ = reply.send(index.join_with_game(entity, token, profile, pending, game));
+                let _ =
+                    reply.send(index.join_listed(entity, token, profile, pending, game, social));
             }
             Command::Update {
                 entity,
@@ -671,7 +712,7 @@ impl Directory {
                 entity,
                 instance,
                 token,
-                text,
+                packet,
             } => {
                 if let Some(index) = self.instances.get_mut(&instance)
                     && index.members.get(&entity).is_some_and(|m| m.token == token)
@@ -683,7 +724,7 @@ impl Directory {
                     self.fanout_at = now;
                     if self.fanout_credit >= index.members.len() as f64 {
                         self.fanout_credit -= index.members.len() as f64;
-                        index.chat(entity, text);
+                        index.broadcast(packet);
                     }
                 }
             }
@@ -777,7 +818,12 @@ impl Directory {
             }
             Command::Leave(instance, entity, token) => {
                 if let Some(index) = self.instances.get_mut(&instance) {
-                    index.leave(entity, token);
+                    index.leave_as(entity, token, crate::social::LeaveKind::Quit);
+                }
+            }
+            Command::LeaveAs(instance, entity, token, kind) => {
+                if let Some(index) = self.instances.get_mut(&instance) {
+                    index.leave_as(entity, token, kind);
                 }
             }
             Command::Stop => return false,
@@ -810,10 +856,10 @@ struct Member {
     reliable_bytes: Arc<std::sync::atomic::AtomicUsize>,
     deferred: std::collections::VecDeque<(pvp::Action, ActionSource, i32)>,
     viewers: HashSet<i32>,
-    chat_credit: f64,
-    chat_at: Instant,
     game: Option<gameplay::Shared>,
     critical: Option<mpsc::Sender<gameplay::Delivery>>,
+    /// Tab-list state; `None` for members outside the player list.
+    presence: Option<Arc<crate::social::Presence>>,
 }
 
 impl InstanceDir {
@@ -848,8 +894,6 @@ impl InstanceDir {
             critical_batch: std::cell::RefCell::new(None),
             item_count: Arc::default(),
             reliable_bytes: Arc::default(),
-            fanout_credit: 8192.,
-            fanout_at: Instant::now(),
             metrics,
         }
     }
@@ -861,8 +905,9 @@ impl InstanceDir {
         profile: Arc<Profile>,
         pending: Arc<SlotMutex<Pending>>,
     ) -> io::Result<Inbox> {
-        self.join_with_game(entity, token, profile, pending, None)
+        self.join_listed(entity, token, profile, pending, None, None)
     }
+    #[cfg(test)]
     fn join_with_game(
         &mut self,
         entity: i32,
@@ -870,6 +915,17 @@ impl InstanceDir {
         profile: Arc<Profile>,
         pending: Arc<SlotMutex<Pending>>,
         game: Option<gameplay::Shared>,
+    ) -> io::Result<Inbox> {
+        self.join_listed(entity, token, profile, pending, game, None)
+    }
+    fn join_listed(
+        &mut self,
+        entity: i32,
+        token: u64,
+        profile: Arc<Profile>,
+        pending: Arc<SlotMutex<Pending>>,
+        game: Option<gameplay::Shared>,
+        social: Option<crate::social::Joining>,
     ) -> io::Result<Inbox> {
         if self.members.len() >= MAX_PLAYERS || self.members.contains_key(&entity) {
             return Err(invalid("duplicate/capacity replica"));
@@ -879,11 +935,6 @@ impl InstanceDir {
         let peer = Arc::new(Peer {
             entity,
             uuid: profile.uuid,
-            info: presence::player_info_mode(
-                &profile,
-                game.as_ref().map_or(1, |g| g.lock().unwrap().mode),
-            )
-            .into(),
             state: state_rx,
             game: game.clone(),
         });
@@ -915,10 +966,9 @@ impl InstanceDir {
                 reliable_bytes: Arc::default(),
                 deferred: Default::default(),
                 viewers: HashSet::new(),
-                chat_credit: 3.,
-                chat_at: Instant::now(),
                 game,
                 critical,
+                presence: social.as_ref().map(|s| Arc::clone(&s.presence)),
             },
         );
         if resume_fluids && let Some(ctx) = self.world_ctx() {
@@ -960,6 +1010,9 @@ impl InstanceDir {
                     ),
                 );
             }
+        }
+        if let Some(social) = &social {
+            self.announce_join(entity, social.kind);
         }
         self.index_add(entity, initial);
         self.reconcile(entity);
@@ -1164,7 +1217,11 @@ impl InstanceDir {
         }
         self.publish_roster(id);
     }
+    #[cfg(test)]
     fn leave(&mut self, id: i32, token: u64) {
+        self.leave_as(id, token, crate::social::LeaveKind::Quit);
+    }
+    fn leave_as(&mut self, id: i32, token: u64, kind: crate::social::LeaveKind) {
         let Some(member) = self.members.get(&id) else {
             return;
         };
@@ -1173,6 +1230,9 @@ impl InstanceDir {
             // It must not remove the current member; by construction this InstanceDir holds exactly one world.
             return;
         }
+        let listed = member.presence.is_some().then_some(member.profile.uuid);
+        self.announce_quit(id, kind);
+        let member = &self.members[&id];
         let old = *member.state.borrow();
         self.index_remove(id, old);
         let member = self.members.remove(&id).unwrap();
@@ -1202,6 +1262,9 @@ impl InstanceDir {
             self.reconcile_pair(viewer, id);
         }
         self.metrics.active_replicas.fetch_sub(1, Relaxed);
+        if let Some(uuid) = listed {
+            self.announce_removed(uuid, kind);
+        }
         if self.members.is_empty() {
             // Drop hash-table high-water capacity after the last active player.
             self.members = HashMap::new();
@@ -1231,48 +1294,6 @@ impl InstanceDir {
             }
         }
     }
-    fn chat(&mut self, id: i32, text: String) {
-        let now = Instant::now();
-        let Some(member) = self.members.get_mut(&id) else {
-            return;
-        };
-        if !member.state.borrow().ready || *member.closed.borrow() {
-            return;
-        }
-        member.chat_credit =
-            (member.chat_credit + now.duration_since(member.chat_at).as_secs_f64()).min(3.);
-        member.chat_at = now;
-        self.fanout_credit = (self.fanout_credit
-            + now.duration_since(self.fanout_at).as_secs_f64() * 8192.)
-            .min(8192.);
-        self.fanout_at = now;
-        if member.chat_credit < 1. || self.fanout_credit < self.members.len() as f64 {
-            self.deliver(
-                id,
-                presence::system("[System] Chat rate/capacity limit; please wait.")
-                    .unwrap()
-                    .into(),
-            );
-            return;
-        }
-        let member = self.members.get_mut(&id).unwrap();
-        member.chat_credit -= 1.;
-        self.fanout_credit -= self.members.len() as f64;
-        let packet: Arc<[u8]> = presence::system(&format!(
-            "[System relay] <{}> {}",
-            self.members[&id].profile.name, text
-        ))
-        .expect("bounded validated chat")
-        .into();
-        // Deliver only to ready peers that share this instance. Members live in exactly
-        // one instance, so the fanout set is per-instance by construction.
-        for &viewer in self.members.keys() {
-            if self.members[&viewer].state.borrow().ready {
-                self.deliver(viewer, Arc::clone(&packet));
-            }
-        }
-        self.metrics.chat_messages.fetch_add(1, Relaxed);
-    }
 }
 fn remove_index(index: &mut HashMap<ChunkPos, HashSet<i32>>, pos: ChunkPos, id: i32) {
     if let Some(ids) = index.get_mut(&pos) {
@@ -1284,7 +1305,6 @@ fn remove_index(index: &mut HashMap<ChunkPos, HashSet<i32>>, pos: ChunkPos, id: 
 }
 
 struct Sent {
-    uuid: [u8; 16],
     state: EntitySnapshot,
     version: u64,
 }
@@ -1342,9 +1362,10 @@ impl View {
     ) -> io::Result<()> {
         self.flush_packets(output).await?;
         self.last_roster = None;
-        for (id, old) in self.sent.drain() {
+        // List entries belong to the instance's player list, not to the
+        // entity view (`crate::social::Link::leave_instance`).
+        for (id, _) in self.sent.drain() {
             output.send(&presence::entity_remove(id)).await?;
-            output.send(&presence::player_remove(&old.uuid)).await?;
         }
         Ok(())
     }
@@ -1377,9 +1398,8 @@ impl View {
             self.last_roster = Some(Arc::clone(&roster));
         }
         for id in self.removals.drain(..) {
-            let old = self.sent.remove(&id).unwrap();
+            self.sent.remove(&id);
             output.send(&presence::entity_remove(id)).await?;
-            output.send(&presence::player_remove(&old.uuid)).await?;
         }
         for (index, peer) in roster.iter().enumerate() {
             let r = *peer.state.borrow();
@@ -1431,7 +1451,6 @@ impl View {
                 sent.version = r.version;
             } else {
                 self.flush_packets(output).await?;
-                output.send(&peer.info).await?;
                 output
                     .send(&presence::spawn(id, &peer.uuid, r.state))
                     .await?;
@@ -1457,7 +1476,6 @@ impl View {
                 self.sent.insert(
                     id,
                     Sent {
-                        uuid: peer.uuid,
                         state: r.state,
                         version: r.version,
                     },
@@ -1598,22 +1616,43 @@ mod tests {
         assert!(!*healthy.closed.borrow());
         assert_eq!(metrics.slow_viewers.load(Relaxed), 1);
     }
+    fn listed(kind: crate::social::JoinKind) -> Option<crate::social::Joining> {
+        Some(crate::social::Joining {
+            kind,
+            presence: Arc::default(),
+        })
+    }
     #[test]
-    fn chat_rate_is_per_sender_and_never_signed_player_chat() {
+    fn player_list_rosters_and_chat_reach_listed_members_only() {
+        use crate::social::JoinKind::Login;
         let metrics = Arc::new(Metrics::default());
         let mut d = InstanceDir::new(Arc::clone(&metrics));
-        let _a = d.test_join(1, 1, profile(1), replica(8.)).unwrap();
-        let mut b = d.test_join(2, 2, profile(2), replica(9.)).unwrap();
-        for _ in 0..10 {
-            d.chat(1, "hello".into());
-        }
-        assert_eq!(metrics.chat_messages.load(Relaxed), 3);
-        for _ in 0..3 {
-            let p = b.chat.try_recv().unwrap();
-            assert_eq!(p[0], 0x7c);
-            assert!(p.windows(14).any(|s| s == b"[System relay]"));
-        }
-        assert!(b.chat.is_empty());
+        let mut a = d
+            .join_listed(1, 1, profile(1), pending(replica(8.)), None, listed(Login))
+            .unwrap();
+        // First player: an empty roster, then its own entry.
+        let ids = |i: &mut Inbox| {
+            std::iter::from_fn(|| i.chat.try_recv().ok())
+                .map(|p| (p[0], p.get(1).copied()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&mut a), [(0x47, Some(0xff)), (0x47, Some(0xff))]);
+        let mut b = d
+            .join_listed(2, 2, profile(2), pending(replica(9.)), None, listed(Login))
+            .unwrap();
+        let mut unlisted = d.test_join(3, 3, profile(3), replica(9.)).unwrap();
+        // A: join message, then B's entry. B: roster [A], then its entry.
+        assert_eq!(ids(&mut a), [(0x7c, Some(10)), (0x47, Some(0xff))]);
+        assert_eq!(ids(&mut b), [(0x47, Some(0xff)), (0x47, Some(0xff))]);
+        let chat = crate::social::player_chat([1; 16], &[8, 0, 1, b'A'], "hello");
+        d.broadcast(chat.into());
+        assert_eq!(metrics.chat_messages.load(Relaxed), 1);
+        assert_eq!(ids(&mut a), [(0x42, Some(0))]);
+        assert_eq!(ids(&mut b), [(0x42, Some(0))]);
+        assert!(unlisted.chat.try_recv().is_err());
+        // Quit: leave message, then the list removal.
+        d.leave(1, 1);
+        assert_eq!(ids(&mut b), [(0x7c, Some(10)), (0x46, Some(1))]);
     }
     #[tokio::test]
     async fn joined_entities_conflict_within_a_world() {
@@ -1701,13 +1740,33 @@ mod tests {
         // Two identical worlds, each with one player at the SAME entity id (1): same
         // content, different instances. Membership must not cross the instance boundary.
         let (lease_a, mut inbox_a) = hub
-            .join(1, WorldId(1), profile(1), replica(8.))
+            .join_game(
+                1,
+                WorldId(1),
+                profile(1),
+                replica(8.),
+                None,
+                listed(crate::social::JoinKind::Login),
+            )
             .await
             .unwrap();
         let (lease_b, mut inbox_b) = hub
-            .join(1, WorldId(2), profile(2), replica(8.))
+            .join_game(
+                1,
+                WorldId(2),
+                profile(2),
+                replica(8.),
+                None,
+                listed(crate::social::JoinKind::Login),
+            )
             .await
             .unwrap();
+        // Each instance's own player list: its roster and entry only.
+        for inbox in [&mut inbox_a, &mut inbox_b] {
+            assert_eq!(inbox.chat.try_recv().unwrap()[0], 0x47);
+            assert_eq!(inbox.chat.try_recv().unwrap()[0], 0x47);
+            assert!(inbox.chat.try_recv().is_err());
+        }
         tokio::task::yield_now().await;
         assert_eq!(metrics.active_replicas.load(Relaxed), 2);
         // Each instance holds exactly one member, so each presence roster is empty: a player's
@@ -1716,7 +1775,9 @@ mod tests {
         // another, which both rosters being empty proves.
         assert_eq!(inbox_a.roster.borrow().len(), 0);
         assert_eq!(inbox_b.roster.borrow().len(), 0);
-        lease_a.chat("hi".to_string()).unwrap();
+        lease_a
+            .broadcast(crate::social::player_chat([1; 16], &[8, 0, 1, b'A'], "hi"))
+            .unwrap();
         tokio::task::yield_now().await;
         let got_b =
             tokio::time::timeout(std::time::Duration::from_millis(150), inbox_b.chat.recv()).await;
@@ -1776,6 +1837,7 @@ mod tests {
             pending: pending(replica(8.)),
             reply,
             game: None,
+            social: None,
         });
         d.command(Command::Update {
             entity: 1,
@@ -1786,7 +1848,7 @@ mod tests {
             entity: 1,
             instance: WorldId(1),
             token: 1,
-            text: "stale".into(),
+            packet: crate::social::player_chat([1; 16], &[8, 0, 1, b'A'], "stale").into(),
         });
         d.command(Command::Leave(WorldId(1), 1, 1));
         assert_eq!(metrics.active_replicas.load(Relaxed), 1);
@@ -1798,7 +1860,7 @@ mod tests {
             entity: 1,
             instance: WorldId(1),
             token: 2,
-            text: "bounded".into(),
+            packet: crate::social::player_chat([1; 16], &[8, 0, 1, b'A'], "bounded").into(),
         });
         assert_eq!(metrics.chat_messages.load(Relaxed), 0);
         d.command(Command::Leave(WorldId(1), 1, 2));

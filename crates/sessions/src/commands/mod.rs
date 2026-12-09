@@ -8,6 +8,7 @@
 //! (raw message, then the gray context line), else the handler registered
 //! for the final context's root literal runs with typed arguments and
 //! reports through [`source::Output`]. See `docs/COMMAND_CORE.md`.
+pub mod admin;
 pub mod args;
 #[cfg(test)]
 mod bench;
@@ -15,6 +16,7 @@ mod block_tags;
 pub mod blocks;
 #[cfg(all(test, unix, feature = "vanilla-likeness"))]
 mod capture;
+mod chat;
 mod data;
 pub mod dispatch;
 pub mod exec;
@@ -29,6 +31,7 @@ pub mod scoreboard;
 pub mod selector;
 pub mod snbt;
 pub mod source;
+pub mod suggest;
 pub mod tree;
 
 use args::{Coords, Value};
@@ -50,6 +53,8 @@ pub struct Core {
     pub scores: Arc<scoreboard::Board>,
     /// Command storage and the built-in pack selection.
     pub exec: exec::State,
+    /// Bans, whitelist, autosave and idle-timeout state.
+    pub admin: admin::Admin,
 }
 
 impl Default for Core {
@@ -61,6 +66,7 @@ impl Default for Core {
             rules: FeedbackRules::default(),
             bossbars: handlers::BossBars::default(),
             exec: exec::State::default(),
+            admin: admin::Admin::default(),
         }
     }
 }
@@ -315,6 +321,9 @@ pub fn resolve_coords(c: &Coords, origin: [f64; 3], rot: [f32; 2]) -> [f64; 3] {
 /// without an entry still parses exactly; running it reports
 /// `command.failed` (see `docs/COMMAND_CORE.md`).
 static HANDLERS: &[(&str, Handler)] = &[
+    ("ban", admin::ban),
+    ("ban-ip", admin::ban_ip),
+    ("banlist", admin::banlist),
     ("bossbar", handlers::bossbar),
     ("clear", handlers::clear),
     ("clone", blocks::clone),
@@ -331,19 +340,32 @@ static HANDLERS: &[(&str, Handler)] = &[
     ("gamerule", gamerule::gamerule),
     ("give", handlers::give),
     ("help", handlers::help),
+    ("kick", admin::kick),
     ("kill", handlers::kill),
     ("list", handlers::list),
+    ("me", chat::me),
+    ("msg", chat::msg),
     ("op", handlers::op),
+    ("pardon", admin::pardon),
+    ("pardon-ip", admin::pardon_ip),
     ("reload", packs::reload),
+    ("save-all", admin::save_all),
+    ("save-off", admin::save_off),
+    ("save-on", admin::save_on),
+    ("say", chat::say),
     ("scoreboard", score_cmds::scoreboard),
     ("setblock", blocks::setblock),
+    ("setidletimeout", admin::setidletimeout),
     ("summon", handlers::summon),
     ("tag", score_cmds::tag),
     ("team", score_cmds::team),
+    ("teammsg", chat::teammsg),
     ("teleport", handlers::teleport),
+    ("tellraw", chat::tellraw),
     ("time", handlers::time),
     ("title", handlers::title),
     ("trigger", score_cmds::trigger),
+    ("whitelist", admin::whitelist),
 ];
 
 pub fn handler(root: &str) -> Option<Handler> {

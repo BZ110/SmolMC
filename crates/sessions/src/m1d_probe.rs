@@ -336,6 +336,7 @@ async fn pump(
     let mut stats = Stats::default();
     let mut info = HashSet::new();
     let mut self_id = None;
+    let mut initializing = 0u32;
     let mut entities = HashMap::new();
     let mut ticks = 0u64;
     let mut pvp_mode = false;
@@ -544,30 +545,78 @@ async fn pump(
                 stats.keepalives += 1;
             }
             0x47 => {
-                assert_eq!(r.byte().unwrap(), 0x8f);
-                assert_eq!(r.varint().unwrap(), 1);
-                let uuid: [u8; 16] = r.take(16).unwrap().try_into().unwrap();
-                if self_id.is_none() {
-                    self_id = Some(i32::from_be_bytes(uuid[..4].try_into().unwrap()));
-                    observation.lock().unwrap().self_entity = self_id.unwrap();
-                }
-                r.string(16).unwrap();
+                // `ClientboundPlayerInfoUpdatePacket`: action set, entries.
+                let actions = r.byte().unwrap();
                 let count = r.varint().unwrap();
-                assert!(count <= 16);
+                // A joiner gets the roster of the others, then its own entry.
+                if actions == 0xff {
+                    initializing += 1;
+                }
                 for _ in 0..count {
-                    r.string(64).unwrap();
-                    r.string(32767).unwrap();
-                    if r.boolean().unwrap() {
-                        r.string(1024).unwrap();
+                    let uuid: [u8; 16] = r.take(16).unwrap().try_into().unwrap();
+                    if initializing == 2 && self_id.is_none() {
+                        self_id = Some(i32::from_be_bytes(uuid[..4].try_into().unwrap()));
+                        observation.lock().unwrap().self_entity = self_id.unwrap();
+                    }
+                    if actions & 0x01 != 0 {
+                        r.string(16).unwrap();
+                        let properties = r.varint().unwrap();
+                        assert!(properties <= 16);
+                        for _ in 0..properties {
+                            r.string(64).unwrap();
+                            r.string(32767).unwrap();
+                            if r.boolean().unwrap() {
+                                r.string(1024).unwrap();
+                            }
+                        }
+                        info.insert(uuid);
+                    } else {
+                        assert!(info.contains(&uuid));
+                    }
+                    if actions & 0x02 != 0 {
+                        assert!(!r.boolean().unwrap());
+                    }
+                    if actions & 0x04 != 0 {
+                        assert!((0..=3).contains(&r.varint().unwrap()));
+                    }
+                    if actions & 0x08 != 0 {
+                        assert!(r.boolean().unwrap());
+                    }
+                    if actions & 0x10 != 0 {
+                        assert!(r.varint().unwrap() >= 0);
+                    }
+                    if actions & 0x20 != 0 {
+                        assert!(!r.boolean().unwrap());
+                    }
+                    if actions & 0x40 != 0 {
+                        r.varint().unwrap();
+                    }
+                    if actions & 0x80 != 0 {
+                        r.boolean().unwrap();
                     }
                 }
-                assert!(!r.boolean().unwrap());
-                let mode = r.varint().unwrap();
-                assert!((0..=2).contains(&mode));
-                assert!(r.boolean().unwrap());
-                assert!(r.boolean().unwrap());
                 r.finish().unwrap();
-                info.insert(uuid);
+            }
+            0x58 => {
+                // ServerData: MOTD component, no icon.
+                r.take(r.remaining().len() - 1).unwrap();
+                assert!(!r.boolean().unwrap());
+            }
+            0x42 => {
+                // Unsigned PlayerChat: index, sender, link index, no
+                // signature, then the content.
+                r.varint().unwrap();
+                let sender: [u8; 16] = r.take(16).unwrap().try_into().unwrap();
+                assert_eq!(r.varint().unwrap(), 0);
+                assert!(!r.boolean().unwrap());
+                let content = r.string(256).unwrap().to_owned();
+                let account = i32::from_be_bytes(sender[..4].try_into().unwrap());
+                stats.chats += 1;
+                observation
+                    .lock()
+                    .unwrap()
+                    .chats
+                    .push(format!("<Probe{account}> {content}"));
             }
             0x01 => {
                 let entity = r.varint().unwrap();
@@ -1182,7 +1231,8 @@ async fn pump(
                 let dur = r.varint().unwrap();
                 let _flags = r.byte().unwrap();
                 r.finish().unwrap();
-                if Some(ent) == self_id {
+                // Join-time effects precede the player list that names us.
+                if Some(ent) == self_id || self_id.is_none() {
                     observation
                         .lock()
                         .unwrap()

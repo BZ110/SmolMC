@@ -20,11 +20,14 @@ async fn operator_saves(
         // Skip initial immediate tick at startup.
         iv.tick().await;
     }
+    // `/save-all` requests a checkpoint; `/save-off` pauses the periodic one.
+    let requests = service.save_requests();
     loop {
         tokio::select! {
             biased;
             _ = &mut stop => break,
             signal = trigger.recv() => if signal.is_none() { break },
+            _ = requests.notified() => {},
             _ = async {
                 match &mut interval {
                     Some(iv) => {
@@ -32,7 +35,7 @@ async fn operator_saves(
                     }
                     None => std::future::pending::<()>().await,
                 }
-            } => {},
+            } => if !service.autosave_enabled() { continue },
         }
         let start = std::time::Instant::now();
         let mut result = store.checkpoint(&service).await;

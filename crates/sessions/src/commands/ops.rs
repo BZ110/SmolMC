@@ -29,6 +29,8 @@ pub struct PlayerCell {
     /// The player's team as published by the scoreboard
     /// (`scoreboard::word`): uid, options and rules; 0 without a team.
     pub team: AtomicU64,
+    /// The client's address (`ServerPlayer.getIpAddress`), set once.
+    pub address: std::sync::OnceLock<std::net::IpAddr>,
 }
 
 impl PlayerCell {

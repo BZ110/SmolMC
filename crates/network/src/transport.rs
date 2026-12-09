@@ -509,6 +509,12 @@ impl<W: AsyncWrite + Unpin> Outbound<W> {
 }
 
 pub type TcpInbound = Inbound<tokio::net::tcp::OwnedReadHalf>;
+impl TcpInbound {
+    /// The remote address of the underlying socket.
+    pub fn peer_addr(&self) -> io::Result<std::net::SocketAddr> {
+        self.io.peer_addr()
+    }
+}
 pub type TcpOutbound = Outbound<tokio::net::tcp::OwnedWriteHalf>;
 pub struct Connection {
     pub inbound: TcpInbound,

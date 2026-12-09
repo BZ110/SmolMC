@@ -30,6 +30,7 @@ mod m1d_probe;
 mod perf;
 mod player;
 mod replication;
+mod social;
 mod storage;
 // Opt-in vanilla behavioral parity suite; see docs/vanilla-likeness/README.md.
 #[cfg(all(test, unix, feature = "vanilla-likeness"))]
@@ -990,6 +991,7 @@ impl Service {
                     Arc::clone(&self.metrics),
                     self.seed,
                     Arc::clone(&self.world_clock),
+                    self.gameplay_epoch,
                 )
             })
             .await
@@ -1312,6 +1314,17 @@ impl Service {
             }
         };
         let _lease = lease;
+        // `PlayerList.canPlayerLogin`: bans, IP bans and the whitelist.
+        let address = connection.inbound.peer_addr().ok().map(|a| a.ip());
+        if let Some(key) = self.commands.admin.login_refusal(
+            profile.uuid,
+            address,
+            self.commands.ops.is_op(profile.uuid),
+        ) {
+            context.login_rejected();
+            let _ = deadline(1, connection.outbound.send(&social::login_refused(key))).await;
+            return connection.outbound.shutdown().await;
+        }
         if context.trace {
             eprintln!("connection={} state=configuration", context.id);
         }
@@ -1619,6 +1632,12 @@ impl Service {
             g.team_cell = Some(Arc::clone(&op_session.cell));
             g.scores = Some(Arc::clone(&self.commands.scores));
         }
+        let mut link = social::Link::new(profile.uuid, Instant::now());
+        if let Ok(address) = connection.inbound.peer_addr() {
+            let _ = op_session.cell.address.set(address.ip());
+        }
+        self.commands.admin.remember(profile.uuid, &profile.name);
+        let display_nbt = commands::ops::display_name(&profile.name, profile.uuid).to_nbt();
         let mut permission = *op_session.level.borrow_and_update();
         let (mut level_open, mut notices_open) = (true, true);
         op_session.cell.world.store(membership.handle.id.0, Relaxed);
@@ -1710,11 +1729,9 @@ impl Service {
             play::center(player.view.center().x, player.view.center().z),
             play::start_loading(),
             play::position(1, config.spawn, [0.0, 0.0]),
-            presence::player_info_mode(&profile, self.world_mode(membership.handle)),
-            presence::system(
-                "[System] Chat is a server relay; player-chat signatures are not verified.",
-            )
-            .map_err(malformed)?,
+            // `PlayerList.placeNewPlayer`: ServerData after the first
+            // teleport; the player list follows from the replication task.
+            social::server_data(),
         ] {
             deadline(5, connection.outbound.send(&packet)).await?;
         }
@@ -1770,6 +1787,10 @@ impl Service {
                     Arc::clone(&profile),
                     player.replica(),
                     game.clone(),
+                    Some(social::Joining {
+                        kind: social::JoinKind::Login,
+                        presence: Arc::clone(&link.presence),
+                    }),
                 )
                 .await?;
             (inbox, lease)
@@ -1854,7 +1875,16 @@ impl Service {
                 {
                     notices.world = membership.handle;
                 }
+                let changed_instance = target != previous_world;
+                replica_lease.set_leave(if changed_instance {
+                    social::LeaveKind::Switch
+                } else {
+                    social::LeaveKind::Respawn
+                });
                 drop(replica_lease);
+                if changed_instance && let Some(packet) = link.leave_instance() {
+                    deadline(5, connection.outbound.send(&packet)).await?;
+                }
                 for &id in visible_items.iter() {
                     deadline(5, connection.outbound.send(&presence::entity_remove(id))).await?;
                 }
@@ -1981,6 +2011,14 @@ impl Service {
                             Arc::clone(&profile),
                             player.replica(),
                             game.clone(),
+                            Some(social::Joining {
+                                kind: if changed_instance {
+                                    social::JoinKind::Switch
+                                } else {
+                                    social::JoinKind::Respawn
+                                },
+                                presence: Arc::clone(&link.presence),
+                            }),
                         )
                         .await?;
                     (inbox, lease)
@@ -2128,6 +2166,16 @@ impl Service {
                 publish_due = now + Duration::from_millis(50);
             }
             if viewer_dirty && now >= viewer_due {
+                deadline(
+                    5,
+                    social::drain(
+                        &mut link,
+                        &mut inbox,
+                        &mut peer_view,
+                        &mut connection.outbound,
+                    ),
+                )
+                .await?;
                 deadline(5, peer_view.flush(&mut connection.outbound, &inbox)).await?;
                 viewer_dirty = false;
                 viewer_due = Instant::now() + Duration::from_millis(50);
@@ -2142,6 +2190,7 @@ impl Service {
                     ));
                 }
                 let nonce = player.issue_keepalive(now);
+                link.keepalive_sent(now);
                 deadline(5, connection.outbound.send(&play::keep_alive(nonce))).await?;
             }
             // Control changes and bounded view reconciliation precede chunk sends.
@@ -2356,6 +2405,36 @@ impl Service {
             if let Some(corpse_due) = corpse_due {
                 due = due.min(corpse_due);
             }
+            // `ServerGamePacketListenerImpl.tick`: idle kick and the
+            // once-per-tick suggestion answer.
+            if let Some(idle) = link.idle_deadline(self.commands.admin.idle_minutes()) {
+                if Instant::now() >= idle {
+                    let packet = social::kicked("multiplayer.disconnect.idling");
+                    deadline(5, connection.outbound.send(&packet)).await?;
+                    return Err(social::closed("idle timeout"));
+                }
+                due = due.min(idle);
+            }
+            if let Some(at) = link.suggestion_due {
+                if Instant::now() >= at {
+                    link.suggestion_due = None;
+                    if let Some((id, text)) = link.suggestion.take() {
+                        let source = commands::source::Source::player(
+                            entity,
+                            profile.uuid,
+                            Arc::clone(&source_name),
+                            permission,
+                            player.position,
+                            player.rotation,
+                            membership.handle,
+                        );
+                        let packet = commands::suggest::answer(self, &source, id, &text);
+                        deadline(5, connection.outbound.send(&packet)).await?;
+                    }
+                } else {
+                    due = due.min(at);
+                }
+            }
             if publish_dirty {
                 due = due.min(publish_due);
             }
@@ -2369,10 +2448,11 @@ impl Service {
                     let events=match event {gameplay::Delivery::Batch(events)=>events,event=>vec![event]};
                     for event in events {match event {
                         gameplay::Delivery::Batch(_)|gameplay::Delivery::Charged{..}=>return Err(invalid("nested critical batch")),
-                        gameplay::Delivery::Items{world,packets,visible}=>{if world==membership.handle.id{deadline(5,peer_view.flush(&mut connection.outbound,&inbox)).await?;for batch in packets.chunks(64){deadline(5,connection.outbound.send_batch(batch)).await?;tokio::task::yield_now().await;}visible_items=visible;}},
+                        gameplay::Delivery::Items{world,packets,visible}=>{if world==membership.handle.id{deadline(5,social::drain(&mut link,&mut inbox,&mut peer_view,&mut connection.outbound)).await?;deadline(5,peer_view.flush(&mut connection.outbound,&inbox)).await?;for batch in packets.chunks(64){deadline(5,connection.outbound.send_batch(batch)).await?;tokio::task::yield_now().await;}visible_items=visible;}},
                         gameplay::Delivery::TerrainCommitted{world,packets,at}=>{if world==membership.handle {for batch in packets.chunks(64){deadline(5,connection.outbound.send_batch(batch)).await?;}#[cfg(test)]crate::perf::BLOCK_WRITE.record(at.elapsed().as_micros()as u64);}#[cfg(not(test))]let _=at;},
                         gameplay::Delivery::Packets{entity:target,packets,at}=>{
                             if let Some(target)=target {
+                                deadline(5,social::drain(&mut link,&mut inbox,&mut peer_view,&mut connection.outbound)).await?;
                                 deadline(5,peer_view.flush(&mut connection.outbound,&inbox)).await?;
                                 if !peer_view.contains(target){continue;}
                             }
@@ -2408,9 +2488,15 @@ impl Service {
                                 g.survival = self.crafting && mode == 0;
                                 g.schedule_regen(Instant::now());
                             }
+                            // `ServerPlayer.setGameMode`: abilities, the list's
+                            // UPDATE_GAME_MODE (this player's copy), GameEvent 3,
+                            // abilities again.
+                            let abilities = wire::ui::player_abilities(if mode == 1 { 0x0d | (u8::from(player.flying) << 1) } else { 0x00 }, 0.05, 0.1);
                             let pkts = [
+                                abilities.clone(),
+                                social::info_update(social::action::UPDATE_GAME_MODE, &[social::Entry { profile: &profile, mode: i32::from(mode), latency: 0, hat: true }]),
                                 wire::ui::game_event(3, f32::from(mode)),
-                                wire::ui::player_abilities(if mode == 1 { 0x0d | (u8::from(player.flying) << 1) } else { 0x00 }, 0.05, 0.1),
+                                abilities,
                             ];
                             deadline(5, connection.outbound.send_batch(&pkts)).await?;
                         },
@@ -2451,7 +2537,7 @@ impl Service {
                 },
                 notice=op_session.chat.recv(), if notices_open=>{
                     match notice {
-                        Some(packet) => deadline(5,connection.outbound.send(&packet)).await?,
+                        Some(packet) => deadline(5,social::forward(&mut link,&packet,&mut peer_view,&inbox,&mut connection.outbound)).await?,
                         None => notices_open = false,
                     }
                     continue;
@@ -2466,7 +2552,7 @@ impl Service {
                 _=wake.notified(),if !viewer_dirty=>{viewer_dirty=true;continue;},
                 message=inbox.chat.recv()=>{
                     let packet=message.ok_or_else(||io::Error::other("replication directory closed"))?;
-                    deadline(5,connection.outbound.send(&packet)).await?;continue;
+                    deadline(5,social::forward(&mut link,&packet,&mut peer_view,&inbox,&mut connection.outbound)).await?;continue;
                 },
                 packet=connection.inbound.read_packet()=>packet?,
             };
@@ -2480,6 +2566,215 @@ impl Service {
                 return Err(invalid("Play packet rate exceeded"));
             }
             self.metrics.play_packets_observed.fetch_add(1, Relaxed);
+            // Chat, chat options, the player list and suggestions
+            // (`social`); everything else continues below.
+            match packet.first().copied() {
+                Some(0x09) => {
+                    // `handleChat`: decode, last-seen update, then
+                    // `tryHandleChat`, broadcast and `detectChatRateSpam`.
+                    let Some(chat) = social::decode_chat(&packet) else {
+                        deadline(5, connection.outbound.send(&social::decode_failure("chat")))
+                            .await?;
+                        return Err(social::closed("chat decode failure"));
+                    };
+                    if !chat.last_seen_valid() {
+                        let packet =
+                            social::kicked("multiplayer.disconnect.chat_validation_failed");
+                        deadline(5, connection.outbound.send(&packet)).await?;
+                        return Err(social::closed("chat validation failed"));
+                    }
+                    if social::illegal(chat.message) {
+                        let packet = play::disconnect(play::Disconnect::Chat);
+                        deadline(5, connection.outbound.send(&packet)).await?;
+                        return Err(social::closed("illegal chat characters"));
+                    }
+                    if link.visibility == social::VISIBILITY_HIDDEN {
+                        let notice = commands::tr("chat.disabled.options", Vec::new())
+                            .color(smolmc_protocol_777::text::Color::Red);
+                        if let Ok(packet) = smolmc_protocol_777::text::system_chat(&notice, false) {
+                            deadline(5, connection.outbound.send(&packet)).await?;
+                        }
+                        continue;
+                    }
+                    if context.trace
+                        && chat.message.eq_ignore_ascii_case("THAT RIGHT THERE")
+                        && let Some(game) = &game
+                    {
+                        let marker_tick = game.lock().unwrap().tick(now);
+                        eprintln!("pvp_marker connection={} tick={}", context.id, marker_tick);
+                    }
+                    link.act(now);
+                    replica_lease.broadcast(social::player_chat(
+                        profile.uuid,
+                        &display_nbt,
+                        chat.message,
+                    ))?;
+                    if !link.chat_spam.increment(now) && !self.commands.ops.is_op(profile.uuid) {
+                        deadline(
+                            5,
+                            connection.outbound.send(&social::kicked("disconnect.spam")),
+                        )
+                        .await?;
+                        return Err(social::closed("chat spam"));
+                    }
+                    continue;
+                }
+                Some(0x06) => {
+                    // `handleChatAck`: `applyOffset` with nothing tracked.
+                    match social::decode_ack(&packet) {
+                        Some(0) => continue,
+                        Some(_) => {
+                            let packet =
+                                social::kicked("multiplayer.disconnect.chat_validation_failed");
+                            deadline(5, connection.outbound.send(&packet)).await?;
+                            return Err(social::closed("chat acknowledgement rejected"));
+                        }
+                        None => {
+                            deadline(
+                                5,
+                                connection
+                                    .outbound
+                                    .send(&social::decode_failure("chat_ack")),
+                            )
+                            .await?;
+                            return Err(social::closed("chat ack decode failure"));
+                        }
+                    }
+                }
+                Some(0x0a) => {
+                    if !social::chat_session_valid(&packet) {
+                        let packet = social::decode_failure("chat_session_update");
+                        deadline(5, connection.outbound.send(&packet)).await?;
+                        return Err(social::closed("malformed chat session"));
+                    }
+                    continue;
+                }
+                Some(0x0e) => {
+                    let options = social::decode_options(&packet)
+                        .ok_or_else(|| invalid("malformed client information"))?;
+                    if link.apply_options(options) {
+                        // `handleClientInformation`: UPDATE_HAT to everyone.
+                        let entry = social::Entry {
+                            profile: &profile,
+                            mode: 0,
+                            latency: 0,
+                            hat: link.hat(),
+                        };
+                        replica_lease
+                            .broadcast(social::info_update(social::action::UPDATE_HAT, &[entry]))?;
+                    }
+                    continue;
+                }
+                Some(0x0f) => {
+                    // `GameProtocols`: the full codec only for creative
+                    // gamemasters; an over-long chat-only request is skipped.
+                    let full = permission >= 2 && op_session.cell.mode.load(Relaxed) == 1;
+                    if let Some((id, text)) =
+                        social::decode_suggestion(&packet, if full { 32500 } else { 256 })
+                    {
+                        link.suggestion = Some((id, text.to_owned()));
+                        link.suggestion_due = Some(now + Duration::from_millis(1));
+                    }
+                    continue;
+                }
+                Some(0x05) => {
+                    // `handleChangeGameMode`: gamemasters run
+                    // `GameModeCommand.setGameMode` as themselves.
+                    let mut r = Reader::new(&packet[1..]);
+                    let mode = r.varint().ok().filter(|m| (0..=3).contains(m));
+                    if let Some(mode) = mode
+                        && permission >= 2
+                    {
+                        let name =
+                            ["survival", "creative", "adventure", "spectator"][mode as usize];
+                        let source = commands::source::Source::player(
+                            entity,
+                            profile.uuid,
+                            Arc::clone(&source_name),
+                            permission,
+                            player.position,
+                            player.rotation,
+                            membership.handle,
+                        );
+                        let mut out = commands::source::Output::default();
+                        let mut deferred = Vec::new();
+                        commands::execute(
+                            self,
+                            &source,
+                            &format!("gamemode {name}"),
+                            &mut out,
+                            &mut deferred,
+                        );
+                        out.to_source.retain(|p| link.accepts(p));
+                        deadline(5, send_packets(&mut connection.outbound, &out.to_source)).await?;
+                    }
+                    continue;
+                }
+                Some(0x0c) => {
+                    // `ServerboundClientCommandPacket`: `readEnum` over 3 actions.
+                    let mut r = Reader::new(&packet[1..]);
+                    if !r.varint().is_ok_and(|a| (0..=2).contains(&a)) {
+                        deadline(
+                            5,
+                            connection
+                                .outbound
+                                .send(&social::decode_failure("client_command")),
+                        )
+                        .await?;
+                        return Err(social::closed("client command decode failure"));
+                    }
+                    link.act(now);
+                }
+                Some(0x24) => {
+                    // `handlePickItemFromBlock` (731-751).
+                    let Some(pos) = social::decode_pick_block(&packet) else {
+                        let packet = social::decode_failure("pick_item_from_block");
+                        deadline(5, connection.outbound.send(&packet)).await?;
+                        return Err(social::closed("pick item decode failure"));
+                    };
+                    let eye = [
+                        player.position[0],
+                        player.position[1] + if player.crouching { 1.27 } else { 1.62 },
+                        player.position[2],
+                    ];
+                    let loaded = player.view.contains(ChunkPos {
+                        x: pos[0].div_euclid(16),
+                        z: pos[2].div_euclid(16),
+                    });
+                    if let Some(game) = &game
+                        && loaded
+                        && social::within_pick_range(eye, pos)
+                    {
+                        let material = terrain
+                            .override_at(pos)
+                            .unwrap_or_else(|| self.base_block(pos));
+                        let item = material.info().item;
+                        if let Some(item) = (item != 0)
+                            .then(|| wire::pvp::Item::new(item, 1, 0))
+                            .flatten()
+                        {
+                            let packets = {
+                                let mut g = game.lock().unwrap();
+                                let creative = g.mode == 1;
+                                social::pick_item(&mut g.inventory, item, creative)
+                            };
+                            deadline(5, connection.outbound.send_batch(&packets)).await?;
+                        }
+                    }
+                    continue;
+                }
+                // `handlePickItemFromEntity`: SmolMC's mobs live on the
+                // replication task; the request is accepted and ignored.
+                Some(0x25) => continue,
+                // `resetLastActionTime` handlers: attack, container
+                // clicks, interact, place recipe, player action and
+                // command, punch, carried item, sign, spectate, use item.
+                Some(
+                    0x01 | 0x11 | 0x12 | 0x1a | 0x27 | 0x29 | 0x2a | 0x2e | 0x36 | 0x3e | 0x3f
+                    | 0x42 | 0x43,
+                ) => link.act(now),
+                _ => {}
+            }
             if arena
                 && let Some(action) = wire::pvp::decode(&packet).map_err(|error| {
                     if context.trace {
@@ -2539,6 +2834,7 @@ impl Service {
             match event {
                 play::Event::Loaded => player.loaded = true,
                 play::Event::Command(command) => {
+                    link.act(now);
                     let source = commands::source::Source::player(
                         entity,
                         profile.uuid,
@@ -2564,11 +2860,24 @@ impl Service {
                     for line in &out.log {
                         eprintln!("command source={} {line}", profile.name);
                     }
+                    // `ServerPlayer.sendSystemMessage` honours chat visibility;
+                    // a Disconnect for this player (`/kick @s`) ends the batch.
+                    out.to_source.retain(|p| link.accepts(p));
+                    let kicked = out
+                        .to_source
+                        .iter()
+                        .position(|p| p.first() == Some(&social::DISCONNECT));
+                    if let Some(at) = kicked {
+                        out.to_source.truncate(at + 1);
+                    }
                     deadline(5, send_packets(&mut connection.outbound, &out.to_source)).await?;
+                    if kicked.is_some() {
+                        return Err(social::closed("disconnected by command"));
+                    }
                     if !player.admit_command(now) && !self.commands.ops.is_op(profile.uuid) {
                         let packet = play::disconnect(play::Disconnect::Spam);
                         deadline(5, connection.outbound.send(&packet)).await?;
-                        return Err(invalid("command spam"));
+                        return Err(social::closed("command spam"));
                     }
                 }
                 play::Event::ChangeDifficulty(_)
@@ -2609,6 +2918,7 @@ impl Service {
                         deadline(5, connection.outbound.send(&packet)).await?;
                         return Err(invalid("unexpected keepalive response"));
                     }
+                    link.keepalive_answered(Instant::now());
                     self.metrics.keepalives_acked.fetch_add(1, Relaxed);
                 }
                 play::Event::Batch(desired) => {
@@ -2817,17 +3127,7 @@ impl Service {
                         publish_dirty = true;
                     }
                 }
-                play::Event::Chat(text) => {
-                    if context.trace
-                        && text.eq_ignore_ascii_case("THAT RIGHT THERE")
-                        && let Some(game) = &game
-                    {
-                        let marker_tick = game.lock().unwrap().tick(now);
-                        eprintln!("pvp_marker connection={} tick={}", context.id, marker_tick);
-                    }
-                    player.admit_chat(now)?;
-                    replica_lease.chat(text)?;
-                }
+                play::Event::Chat(_) => {}
                 play::Event::ReadOnlyAction { pos, sequence } => {
                     let target = ChunkPos {
                         x: pos[0].div_euclid(16),
@@ -3130,9 +3430,10 @@ mod tests {
         client.enable_compression(256).unwrap();
         // The fixed join sequence: ChangeDifficulty, permission EntityEvent
         // and the level-0 Commands tree (`PlayerList.placeNewPlayer`,
-        // `sendPlayerPermissionLevel`), then the eight spawn/position/info
-        // packets.
-        for _ in 0..11 {
+        // `sendPlayerPermissionLevel`), then the seven
+        // spawn/position/ServerData packets. The player list follows from
+        // the replication task (`receive_view` skips it).
+        for _ in 0..10 {
             let packet = client.inbound.read_packet().await.unwrap();
             if packet[0] == 0x49 {
                 let mut ack = vec![0, 1];
@@ -3151,7 +3452,7 @@ mod tests {
             while count < expected {
                 let packet = deadline(2, client.inbound.read_packet()).await.unwrap();
                 match packet[0] {
-                    0x60 => {}
+                    0x60 | 0x47 => {}
                     0x26 => {
                         unloaded += 1;
                         assert_eq!(packet.len(), 9);
@@ -3179,12 +3480,13 @@ mod tests {
                         assert_eq!(r.varint().unwrap(), 0x0b);
                         assert_eq!(r.varint().unwrap(), batch_count);
                         r.finish().unwrap();
-                        // Server must await ACK; cancelled reads preserve frame state.
-                        assert!(
-                            timeout(Duration::from_millis(5), client.inbound.read_packet())
-                                .await
-                                .is_err()
-                        );
+                        // Server must await ACK; cancelled reads preserve frame
+                        // state. Only player-list packets may arrive meanwhile.
+                        while let Ok(packet) =
+                            timeout(Duration::from_millis(5), client.inbound.read_packet()).await
+                        {
+                            assert_eq!(packet.unwrap()[0], 0x47);
+                        }
                         let mut ack = vec![0x0b];
                         ack.extend_from_slice(&4f32.to_be_bytes());
                         client.outbound.send(&ack).await.unwrap();

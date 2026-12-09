@@ -153,8 +153,6 @@ pub struct Player {
     travel_credit: f64,
     last_move: Instant,
     nonce: i64,
-    chat_credit: f64,
-    chat_at: Instant,
     /// `ServerGamePacketListenerImpl.commandSpamThrottler`
     /// (`TickThrottler(20, 20 * command-spam-threshold-seconds)`, default
     /// 10 s): +20 per command, -1 per tick.
@@ -186,8 +184,6 @@ impl Player {
             travel_credit: 32.0,
             last_move: now,
             nonce: 0,
-            chat_credit: 3.0,
-            chat_at: now,
             command_spam: 0.0,
             command_at: now,
         }
@@ -224,18 +220,6 @@ impl Player {
             next = next.min(self.chunks.ready_at);
         }
         next
-    }
-    /// Admit chat before it can consume shared replication ingress. The
-    /// directory independently limits accepted fanout as defense in depth.
-    pub fn admit_chat(&mut self, now: Instant) -> io::Result<()> {
-        self.chat_credit =
-            (self.chat_credit + now.saturating_duration_since(self.chat_at).as_secs_f64()).min(3.0);
-        self.chat_at = now;
-        if self.chat_credit < 1.0 {
-            return Err(invalid("chat sender rate exceeded"));
-        }
-        self.chat_credit -= 1.0;
-        Ok(())
     }
     /// `detectCommandRateSpam` after a command: false when the throttler
     /// is at or above its threshold (the caller disconnects non-operators
@@ -411,11 +395,6 @@ mod tests {
     fn ack_matching_deadlines_and_no_idle_batch_timer() {
         let now = Instant::now();
         let mut player = Player::new(now);
-        for _ in 0..3 {
-            player.admit_chat(now).unwrap();
-        }
-        assert!(player.admit_chat(now).is_err());
-        player.admit_chat(now + Duration::from_secs(1)).unwrap();
         assert!(player.teleport_ack(2, SPAWN, [0.0; 2]).is_err());
         assert!(player.teleport_ack(1, [8.0, 999.0, 8.0], [0.0; 2]).is_err());
         player.teleport_ack(1, SPAWN, [0.0; 2]).unwrap();

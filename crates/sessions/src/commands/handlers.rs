@@ -176,7 +176,7 @@ pub fn select(ctx: &Ctx<'_>, sel: &Selector) -> Vec<Target> {
 // Operators: OpCommand / DeOpCommand.
 // ---------------------------------------------------------------------------
 
-fn profiles(ctx: &Ctx<'_>, name: &str) -> Result<Vec<([u8; 16], String)>, CommandError> {
+pub(super) fn profiles(ctx: &Ctx<'_>, name: &str) -> Result<Vec<([u8; 16], String)>, CommandError> {
     match ctx.arg(name) {
         Some(Value::Profile(Ok(sel))) => {
             let found = select(ctx, sel);

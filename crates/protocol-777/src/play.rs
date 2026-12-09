@@ -85,7 +85,8 @@ pub fn decode(bytes: &[u8]) -> Result<Event, ProtocolError> {
             Event::Ignored // attack has no effect in the M1D read-only profile
         }
         0x07 => {
-            let command = r.string(256)?;
+            // `ServerboundChatCommandPacket`: `readUtf()` (32767 units).
+            let command = r.string(32767)?;
             crate::presence::validate_chat_characters(command)?;
             Event::Command(command.to_owned())
         }
@@ -448,8 +449,12 @@ mod tests {
             decode(&p.finish()).unwrap(),
             Event::Command("arena b".into())
         );
+        // `readUtf()`: up to 32767 UTF-16 units.
         let mut p = Encoder::new(7);
-        p.string(&"a".repeat(257));
+        p.string(&"a".repeat(32767));
+        assert!(decode(&p.finish()).is_ok());
+        let mut p = Encoder::new(7);
+        p.string(&"a".repeat(32768));
         assert!(decode(&p.finish()).is_err());
         assert!(decode(&[7, 1, b'a', 0]).is_err());
         assert!(decode(&[8, 0]).is_err());
