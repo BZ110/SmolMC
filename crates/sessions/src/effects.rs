@@ -1,132 +1,242 @@
 //! Bounded zero-idle status effects, potion presets, and modifier calculations.
-use smolmc_protocol_777::{pvp, ui};
+//!
+//! Vanilla model (`world/effect/MobEffectInstance.java`, `MobEffects.java`,
+//! `LivingEntity.addEffect`/`tickEffects`): each active effect has an
+//! amplifier, a remaining duration in ticks (or infinite) and a chain of
+//! hidden weaker-but-longer instances. Durations are kept as absolute
+//! deadlines, so an idle player schedules exactly one wake-up (the earliest
+//! periodic tick or expiry) and nothing runs in between.
+use smolmc_protocol_777::ui;
 use std::time::Duration;
 use tokio::time::Instant;
 
 pub const MAX_EFFECTS: usize = 16;
+/// Hidden instances kept below one active effect (`MobEffectInstance.hiddenEffect`).
+const MAX_HIDDEN: usize = 4;
+const TICK: Duration = Duration::from_millis(50);
+/// Stand-in deadline for an infinite (`-1`) duration.
+const INFINITE: Duration = Duration::from_secs(365 * 24 * 3600);
 
+/// `ClientboundUpdateMobEffectPacket` flags.
+const FLAG_VISIBLE: u8 = 0x02;
+const FLAG_SHOW_ICON: u8 = 0x04;
+const FLAG_BLEND: u8 = 0x08;
+
+/// `MobEffects` in registry order: the discriminant is the protocol id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u8)]
 pub enum EffectKind {
     Speed,
     Slowness,
+    Haste,
+    MiningFatigue,
     Strength,
     InstantHealth,
     InstantDamage,
+    JumpBoost,
+    Nausea,
     Regeneration,
     Resistance,
     FireResistance,
     WaterBreathing,
     Invisibility,
+    Blindness,
+    NightVision,
     Hunger,
     Weakness,
     Poison,
     Wither,
+    HealthBoost,
     Absorption,
     Saturation,
+    Glowing,
+    Levitation,
+    Luck,
+    Unluck,
+    SlowFalling,
+    ConduitPower,
+    DolphinsGrace,
+    BadOmen,
+    HeroOfTheVillage,
+    Darkness,
+    TrialOmen,
+    RaidOmen,
+    WindCharged,
+    Weaving,
+    Oozing,
+    Infested,
+    BreathOfTheNautilus,
+}
+
+const ALL: [EffectKind; 40] = {
+    use EffectKind::*;
+    [
+        Speed,
+        Slowness,
+        Haste,
+        MiningFatigue,
+        Strength,
+        InstantHealth,
+        InstantDamage,
+        JumpBoost,
+        Nausea,
+        Regeneration,
+        Resistance,
+        FireResistance,
+        WaterBreathing,
+        Invisibility,
+        Blindness,
+        NightVision,
+        Hunger,
+        Weakness,
+        Poison,
+        Wither,
+        HealthBoost,
+        Absorption,
+        Saturation,
+        Glowing,
+        Levitation,
+        Luck,
+        Unluck,
+        SlowFalling,
+        ConduitPower,
+        DolphinsGrace,
+        BadOmen,
+        HeroOfTheVillage,
+        Darkness,
+        TrialOmen,
+        RaidOmen,
+        WindCharged,
+        Weaving,
+        Oozing,
+        Infested,
+        BreathOfTheNautilus,
+    ]
+};
+
+const NAMES: [&str; 40] = [
+    "speed",
+    "slowness",
+    "haste",
+    "mining_fatigue",
+    "strength",
+    "instant_health",
+    "instant_damage",
+    "jump_boost",
+    "nausea",
+    "regeneration",
+    "resistance",
+    "fire_resistance",
+    "water_breathing",
+    "invisibility",
+    "blindness",
+    "night_vision",
+    "hunger",
+    "weakness",
+    "poison",
+    "wither",
+    "health_boost",
+    "absorption",
+    "saturation",
+    "glowing",
+    "levitation",
+    "luck",
+    "unluck",
+    "slow_falling",
+    "conduit_power",
+    "dolphins_grace",
+    "bad_omen",
+    "hero_of_the_village",
+    "darkness",
+    "trial_omen",
+    "raid_omen",
+    "wind_charged",
+    "weaving",
+    "oozing",
+    "infested",
+    "breath_of_the_nautilus",
+];
+
+/// When an effect's `applyEffectTick` runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Cadence {
+    /// Never (attribute or flag effects).
+    None,
+    /// `base >> amplifier` ticks of remaining duration (`0` = every tick).
+    Shifted(i32),
+    /// Every tick while the remaining duration is at least 1
+    /// (`InstantaneousMobEffect`).
+    EveryTick,
+    /// SmolMC's coarse 20-tick cadence for hunger and saturation.
+    Coarse,
 }
 
 impl EffectKind {
     pub const fn id(self) -> i32 {
-        match self {
-            Self::Speed => pvp::EFFECT_SPEED,
-            Self::Slowness => pvp::EFFECT_SLOWNESS,
-            Self::Strength => pvp::EFFECT_STRENGTH,
-            Self::InstantHealth => pvp::EFFECT_INSTANT_HEALTH,
-            Self::InstantDamage => pvp::EFFECT_INSTANT_DAMAGE,
-            Self::Regeneration => pvp::EFFECT_REGENERATION,
-            Self::Resistance => pvp::EFFECT_RESISTANCE,
-            Self::FireResistance => pvp::EFFECT_FIRE_RESISTANCE,
-            Self::WaterBreathing => pvp::EFFECT_WATER_BREATHING,
-            Self::Invisibility => pvp::EFFECT_INVISIBILITY,
-            Self::Hunger => pvp::EFFECT_HUNGER,
-            Self::Weakness => pvp::EFFECT_WEAKNESS,
-            Self::Poison => pvp::EFFECT_POISON,
-            Self::Wither => pvp::EFFECT_WITHER,
-            Self::Absorption => pvp::EFFECT_ABSORPTION,
-            Self::Saturation => pvp::EFFECT_SATURATION,
-        }
+        self as i32
     }
 
-    pub const fn from_id(id: i32) -> Option<Self> {
-        match id {
-            pvp::EFFECT_SPEED => Some(Self::Speed),
-            pvp::EFFECT_SLOWNESS => Some(Self::Slowness),
-            pvp::EFFECT_STRENGTH => Some(Self::Strength),
-            pvp::EFFECT_INSTANT_HEALTH => Some(Self::InstantHealth),
-            pvp::EFFECT_INSTANT_DAMAGE => Some(Self::InstantDamage),
-            pvp::EFFECT_REGENERATION => Some(Self::Regeneration),
-            pvp::EFFECT_RESISTANCE => Some(Self::Resistance),
-            pvp::EFFECT_FIRE_RESISTANCE => Some(Self::FireResistance),
-            pvp::EFFECT_WATER_BREATHING => Some(Self::WaterBreathing),
-            pvp::EFFECT_INVISIBILITY => Some(Self::Invisibility),
-            pvp::EFFECT_HUNGER => Some(Self::Hunger),
-            pvp::EFFECT_WEAKNESS => Some(Self::Weakness),
-            pvp::EFFECT_POISON => Some(Self::Poison),
-            pvp::EFFECT_WITHER => Some(Self::Wither),
-            pvp::EFFECT_ABSORPTION => Some(Self::Absorption),
-            pvp::EFFECT_SATURATION => Some(Self::Saturation),
-            _ => None,
-        }
+    pub fn from_id(id: i32) -> Option<Self> {
+        usize::try_from(id).ok().and_then(|i| ALL.get(i).copied())
     }
 
     pub fn from_name(name: &str) -> Option<Self> {
         let stripped = name.strip_prefix("minecraft:").unwrap_or(name);
         match stripped {
-            "speed" => Some(Self::Speed),
-            "slowness" => Some(Self::Slowness),
-            "strength" => Some(Self::Strength),
-            "instant_health" | "healing" => Some(Self::InstantHealth),
-            "instant_damage" | "harming" => Some(Self::InstantDamage),
-            "regeneration" => Some(Self::Regeneration),
-            "resistance" => Some(Self::Resistance),
-            "fire_resistance" => Some(Self::FireResistance),
-            "water_breathing" => Some(Self::WaterBreathing),
-            "invisibility" => Some(Self::Invisibility),
-            "hunger" => Some(Self::Hunger),
-            "weakness" => Some(Self::Weakness),
-            "poison" => Some(Self::Poison),
-            "wither" => Some(Self::Wither),
-            "absorption" => Some(Self::Absorption),
-            "saturation" => Some(Self::Saturation),
-            _ => None,
+            "healing" => Some(Self::InstantHealth),
+            "harming" => Some(Self::InstantDamage),
+            _ => NAMES.iter().position(|n| *n == stripped).map(|i| ALL[i]),
         }
     }
 
     pub const fn wire_name(self) -> &'static str {
-        match self {
-            Self::Speed => "speed",
-            Self::Slowness => "slowness",
-            Self::Strength => "strength",
-            Self::InstantHealth => "instant_health",
-            Self::InstantDamage => "instant_damage",
-            Self::Regeneration => "regeneration",
-            Self::Resistance => "resistance",
-            Self::FireResistance => "fire_resistance",
-            Self::WaterBreathing => "water_breathing",
-            Self::Invisibility => "invisibility",
-            Self::Hunger => "hunger",
-            Self::Weakness => "weakness",
-            Self::Poison => "poison",
-            Self::Wither => "wither",
-            Self::Absorption => "absorption",
-            Self::Saturation => "saturation",
-        }
+        NAMES[self as usize]
     }
 
     pub const fn is_instant(self) -> bool {
         matches!(self, Self::InstantHealth | Self::InstantDamage)
     }
 
-    pub fn interval(self, amplifier: u8) -> Option<Duration> {
-        let ticks = match self {
-            Self::Regeneration => u64::from((50u16 >> amplifier.min(5)).max(1)),
-            Self::Poison => u64::from((25u16 >> amplifier.min(4)).max(1)),
-            Self::Wither => u64::from((40u16 >> amplifier.min(4)).max(1)),
-            Self::Hunger | Self::Saturation => 20,
-            _ => return None,
-        };
-        Some(Duration::from_millis(ticks * 50))
+    const fn cadence(self) -> Cadence {
+        match self {
+            Self::Regeneration => Cadence::Shifted(50),
+            Self::Poison => Cadence::Shifted(25),
+            Self::Wither => Cadence::Shifted(40),
+            Self::InstantHealth | Self::InstantDamage => Cadence::EveryTick,
+            Self::Hunger | Self::Saturation => Cadence::Coarse,
+            _ => Cadence::None,
+        }
     }
+
+    /// Periodic interval in ticks: Java's `base >> amplifier` (the shift
+    /// distance is masked to 5 bits), `Some(0)` for every tick.
+    pub fn interval_ticks(self, amplifier: u8) -> Option<u32> {
+        match self.cadence() {
+            Cadence::Shifted(base) => Some(base.wrapping_shr(u32::from(amplifier)).max(0) as u32),
+            Cadence::EveryTick => Some(0),
+            Cadence::Coarse => Some(20),
+            Cadence::None => None,
+        }
+    }
+
+    /// `HealOrHarmMobEffect`: heal `max(4 << amp, 0)`, harm `6 << amp`
+    /// (Java int shifts, so large amplifiers wrap).
+    pub fn instant_amounts(self, amplifier: u8) -> (f32, f32) {
+        let amp = u32::from(amplifier);
+        match self {
+            Self::InstantHealth => (4i32.wrapping_shl(amp).max(0) as f32, 0.0),
+            Self::InstantDamage => (0.0, 6i32.wrapping_shl(amp) as f32),
+            _ => (0.0, 0.0),
+        }
+    }
+}
+
+/// A hidden instance under an active effect.
+#[derive(Clone, Copy, Debug)]
+pub struct HiddenEffect {
+    pub amplifier: u8,
+    pub expires_at: Instant,
+    pub infinite: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -134,9 +244,12 @@ pub struct ActiveEffect {
     pub kind: EffectKind,
     pub amplifier: u8,
     pub expires_at: Instant,
+    pub infinite: bool,
     pub next_tick_at: Option<Instant>,
     pub show_particles: bool,
     pub show_icon: bool,
+    /// Weaker but longer instances, most recent first.
+    pub hidden: Vec<HiddenEffect>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -149,24 +262,30 @@ pub struct EffectSpec {
 #[derive(Default)]
 pub struct ApplyResult {
     pub packet: Option<Vec<u8>>,
-    pub instant_heal: f32,
-    pub instant_damage: f32,
     pub speed_changed: bool,
     pub absorption_changed: bool,
     pub invis_changed: bool,
+    pub flags_changed: bool,
+    pub health_boost_changed: bool,
 }
 
 #[derive(Default)]
 pub struct EffectTick {
     pub expired_ids: Vec<i32>,
+    /// `onEffectUpdated` packets for downgrades to a hidden instance.
+    pub updated: Vec<Vec<u8>>,
     pub heal: f32,
     pub poison_damage: f32,
     pub wither_damage: f32,
+    /// Instant Damage ticks (`6 << amp`, possibly negative or zero).
+    pub harm: Vec<f32>,
     pub exhaustion: f32,
     pub saturation_food: i32,
     pub speed_changed: bool,
     pub absorption_changed: bool,
     pub invis_changed: bool,
+    pub flags_changed: bool,
+    pub health_boost_changed: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -175,11 +294,33 @@ pub struct ActiveEffects {
     pub absorption: f32,
 }
 
+fn ticks(n: u32) -> Duration {
+    TICK * n
+}
+
+/// `MobEffectInstance.isShorterDurationThan`.
+fn shorter(a_infinite: bool, a_left: i64, b_infinite: bool, b_left: i64) -> bool {
+    !a_infinite && (a_left < b_left || b_infinite)
+}
+
+fn left_ticks(expires_at: Instant, now: Instant) -> i64 {
+    expires_at
+        .saturating_duration_since(now)
+        .as_millis()
+        .div_ceil(50)
+        .min(i64::MAX as u128) as i64
+}
+
 impl ActiveEffects {
     pub fn next_due(&self) -> Option<Instant> {
         self.entries
             .iter()
-            .flat_map(|e| std::iter::once(e.expires_at).chain(e.next_tick_at))
+            .flat_map(|e| {
+                (!e.infinite || !e.hidden.is_empty())
+                    .then_some(e.expires_at)
+                    .into_iter()
+                    .chain(e.next_tick_at)
+            })
             .min()
     }
 
@@ -194,8 +335,16 @@ impl ActiveEffects {
         self.entries.iter().any(|e| e.kind == kind)
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
     pub fn is_invisible(&self) -> bool {
         self.has(EffectKind::Invisibility)
+    }
+
+    pub fn is_glowing(&self) -> bool {
+        self.has(EffectKind::Glowing)
     }
 
     pub fn has_fire_resistance(&self) -> bool {
@@ -204,6 +353,12 @@ impl ActiveEffects {
 
     pub fn has_water_breathing(&self) -> bool {
         self.has(EffectKind::WaterBreathing)
+    }
+
+    /// `LivingEntity.travel`: Slow Falling and Levitation reset the fall
+    /// distance every tick.
+    pub fn resets_fall_distance(&self) -> bool {
+        self.has(EffectKind::SlowFalling) || self.has(EffectKind::Levitation)
     }
 
     pub fn speed_attribute(&self) -> f64 {
@@ -217,6 +372,20 @@ impl ActiveEffects {
         0.1 * mul
     }
 
+    /// `Attributes.ATTACK_SPEED` `ADD_MULTIPLIED_TOTAL` factor from Haste
+    /// (`+0.1 × (amp + 1)`) and Mining Fatigue (`-0.1 × (amp + 1)`).
+    pub fn attack_speed_factor(&self) -> f64 {
+        let step = 0.10000000149011612_f64;
+        let mut factor = 1.0_f64;
+        if let Some(amp) = self.amplifier(EffectKind::Haste) {
+            factor *= 1.0 + step * (f64::from(amp) + 1.0);
+        }
+        if let Some(amp) = self.amplifier(EffectKind::MiningFatigue) {
+            factor *= 1.0 - step * (f64::from(amp) + 1.0);
+        }
+        factor
+    }
+
     pub fn melee_bonus(&self) -> f32 {
         let mut bonus = 0.0_f32;
         if let Some(amp) = self.amplifier(EffectKind::Strength) {
@@ -226,6 +395,18 @@ impl ActiveEffects {
             bonus -= 4.0 * (f32::from(amp) + 1.0);
         }
         bonus
+    }
+
+    /// `Attributes.MAX_HEALTH` bonus from Health Boost (`+4 × (amp + 1)`).
+    pub fn health_boost(&self) -> f32 {
+        self.amplifier(EffectKind::HealthBoost)
+            .map_or(0.0, |amp| 4.0 * (f32::from(amp) + 1.0))
+    }
+
+    /// `Attributes.MAX_ABSORPTION` from the active Absorption effect.
+    pub fn max_absorption(&self) -> f32 {
+        self.amplifier(EffectKind::Absorption)
+            .map_or(0.0, |amp| 4.0 * (f32::from(amp) + 1.0))
     }
 
     /// `LivingEntity.getDamageAfterMagicAbsorb` Resistance step, in
@@ -239,6 +420,60 @@ impl ActiveEffects {
         }
     }
 
+    /// `LivingEntity.setAbsorptionAmount` clamps to `[0, max_absorption]`.
+    /// Returns whether the amount changed.
+    fn clamp_absorption(&mut self) -> bool {
+        let clamped = self.absorption.clamp(0.0, self.max_absorption());
+        let changed = clamped != self.absorption;
+        self.absorption = clamped;
+        changed
+    }
+
+    /// Called after damage reduced the absorption amount: an Absorption
+    /// effect whose amount reached 0 is removed on the next tick
+    /// (`AbsorptionMobEffect.applyEffectTick` returns false).
+    pub fn absorption_spent(&mut self, now: Instant) {
+        if self.absorption <= 0.0
+            && let Some(e) = self
+                .entries
+                .iter_mut()
+                .find(|e| e.kind == EffectKind::Absorption)
+        {
+            e.next_tick_at = Some(now + TICK);
+        }
+    }
+
+    /// First periodic tick for `entry` as seen from `now`: vanilla applies
+    /// the tick when the remaining duration (before the decrement) is a
+    /// multiple of the interval.
+    fn schedule(entry: &mut ActiveEffect, now: Instant) {
+        entry.next_tick_at = entry.kind.interval_ticks(entry.amplifier).map(|iv| {
+            if entry.kind.cadence() == Cadence::Coarse {
+                return now + ticks(20);
+            }
+            let left = left_ticks(entry.expires_at, now);
+            let offset = if iv == 0 || entry.infinite {
+                1
+            } else {
+                1 + (left % i64::from(iv)) as u32
+            };
+            now + ticks(offset)
+        });
+    }
+
+    fn state(&self) -> (f64, bool, bool, f32) {
+        (
+            self.speed_attribute(),
+            self.is_invisible(),
+            self.is_glowing(),
+            self.health_boost(),
+        )
+    }
+
+    /// `LivingEntity.addEffect` from a command, the control API, food or a
+    /// potion's lasting effects. Instant effects become one-tick instances
+    /// that apply on the next tick (use [`Self::instant_amounts`] for a
+    /// potion's immediate application).
     pub fn apply(
         &mut self,
         entity_id: i32,
@@ -248,65 +483,99 @@ impl ActiveEffects {
         now: Instant,
     ) -> ApplyResult {
         let mut out = ApplyResult::default();
-        if kind.is_instant() {
-            let mult = 1u32 << u32::from(amplifier.min(4));
-            match kind {
-                EffectKind::InstantHealth => out.instant_heal = 4.0 * (mult as f32),
-                EffectKind::InstantDamage => out.instant_damage = 6.0 * (mult as f32),
-                _ => {}
-            }
+        let infinite = duration_ticks == -1;
+        if !infinite && duration_ticks <= 0 {
             return out;
         }
-        if duration_ticks <= 0 {
-            return out;
-        }
-        let duration = Duration::from_millis((duration_ticks as u64) * 50);
-        let expires_at = now + duration;
-        let next_tick_at = kind.interval(amplifier).map(|iv| now + iv);
-        let prev_speed = self.speed_attribute();
-        let prev_invis = self.is_invisible();
-
+        let expires_at = if infinite {
+            now + INFINITE
+        } else {
+            now + ticks(duration_ticks as u32)
+        };
+        let new_left = i64::from(duration_ticks);
+        let before = self.state();
+        let mut flags = None;
         if let Some(existing) = self.entries.iter_mut().find(|e| e.kind == kind) {
-            if amplifier < existing.amplifier
-                || (amplifier == existing.amplifier && expires_at <= existing.expires_at)
-            {
-                return out;
+            // `MobEffectInstance.update`.
+            let left = left_ticks(existing.expires_at, now);
+            let mut changed = false;
+            if amplifier > existing.amplifier {
+                if shorter(infinite, new_left, existing.infinite, left)
+                    && existing.hidden.len() < MAX_HIDDEN
+                {
+                    existing.hidden.insert(
+                        0,
+                        HiddenEffect {
+                            amplifier: existing.amplifier,
+                            expires_at: existing.expires_at,
+                            infinite: existing.infinite,
+                        },
+                    );
+                }
+                existing.amplifier = amplifier;
+                existing.expires_at = expires_at;
+                existing.infinite = infinite;
+                changed = true;
+            } else if shorter(existing.infinite, left, infinite, new_left) {
+                if amplifier == existing.amplifier {
+                    existing.expires_at = expires_at;
+                    existing.infinite = infinite;
+                    changed = true;
+                } else {
+                    update_hidden(&mut existing.hidden, amplifier, expires_at, infinite, now);
+                }
             }
-            existing.amplifier = amplifier;
-            existing.expires_at = expires_at;
-            existing.next_tick_at = next_tick_at;
+            if changed {
+                Self::schedule(existing, now);
+                flags = Some(FLAG_VISIBLE | FLAG_SHOW_ICON);
+            }
         } else {
             if self.entries.len() >= MAX_EFFECTS {
                 return out;
             }
-            self.entries.push(ActiveEffect {
+            let mut entry = ActiveEffect {
                 kind,
                 amplifier,
                 expires_at,
-                next_tick_at,
+                infinite,
+                next_tick_at: None,
                 show_particles: true,
                 show_icon: true,
-            });
+                hidden: Vec::new(),
+            };
+            Self::schedule(&mut entry, now);
+            self.entries.push(entry);
+            flags = Some(FLAG_VISIBLE | FLAG_SHOW_ICON | FLAG_BLEND);
         }
-
         if kind == EffectKind::Absorption {
-            let target = 4.0 * (f32::from(amplifier) + 1.0);
-            if target > self.absorption {
-                self.absorption = target;
-                out.absorption_changed = true;
-            }
+            // `AbsorptionMobEffect.onEffectStarted` runs for every
+            // application, changed or not, after the attribute refresh.
+            let prev = self.absorption;
+            self.absorption = self.absorption.max(4.0 * (f32::from(amplifier) + 1.0));
+            self.clamp_absorption();
+            out.absorption_changed = self.absorption != prev;
         }
-        out.speed_changed = (self.speed_attribute() - prev_speed).abs() > 1.0e-9;
-        out.invis_changed = self.is_invisible() != prev_invis;
-        // flags bit 0x02 = showParticles, 0x04 = showIcon
-        out.packet = Some(ui::update_mob_effect(
-            entity_id,
-            kind.id(),
-            i32::from(amplifier),
-            duration_ticks,
-            0x06,
-        ));
+        if let Some(flags) = flags
+            && let Some(e) = self.entries.iter().find(|e| e.kind == kind)
+        {
+            out.packet = Some(ui::update_mob_effect(
+                entity_id,
+                kind.id(),
+                i32::from(e.amplifier),
+                if e.infinite { -1 } else { duration_ticks },
+                flags,
+            ));
+        }
+        self.diff(before, &mut out);
         out
+    }
+
+    fn diff(&self, before: (f64, bool, bool, f32), out: &mut ApplyResult) {
+        let after = self.state();
+        out.speed_changed = (after.0 - before.0).abs() > 1.0e-9;
+        out.invis_changed = after.1 != before.1;
+        out.flags_changed = after.1 != before.1 || after.2 != before.2;
+        out.health_boost_changed = after.3 != before.3;
     }
 
     pub fn clear(&mut self) -> Vec<i32> {
@@ -328,12 +597,16 @@ impl ActiveEffects {
     pub fn snapshot(&self, now: Instant) -> Vec<(i32, u8, i32)> {
         self.entries
             .iter()
-            .filter(|e| e.expires_at > now)
+            .filter(|e| e.infinite || e.expires_at > now)
             .map(|e| {
                 (
                     e.kind.id(),
                     e.amplifier,
-                    Self::remaining_ticks(e, now).min(72_000),
+                    if e.infinite {
+                        72_000
+                    } else {
+                        Self::remaining_ticks(e, now).min(72_000)
+                    },
                 )
             })
             .collect()
@@ -352,7 +625,7 @@ impl ActiveEffects {
             if ticks > 0
                 && let Some(kind) = EffectKind::from_id(id)
             {
-                let res = self.apply(entity_id, kind, amp.min(10), ticks.min(72_000), now);
+                let res = self.apply(entity_id, kind, amp, ticks.min(72_000), now);
                 if let Some(pkt) = res.packet {
                     packets.push(pkt);
                 }
@@ -361,50 +634,134 @@ impl ActiveEffects {
         packets
     }
 
-    pub fn tick(&mut self, now: Instant) -> EffectTick {
+    /// `LivingEntity.tickEffects` for every tick up to `now`.
+    pub fn tick(&mut self, entity_id: i32, now: Instant) -> EffectTick {
         let mut out = EffectTick::default();
-        let prev_speed = self.speed_attribute();
-        let prev_invis = self.is_invisible();
-
+        let before = self.state();
+        let max_absorption = self.max_absorption();
         let mut i = 0;
         while i < self.entries.len() {
-            if now >= self.entries[i].expires_at {
-                let removed = self.entries.remove(i);
-                out.expired_ids.push(removed.kind.id());
-                if removed.kind == EffectKind::Absorption && self.absorption > 0.0 {
-                    self.absorption = 0.0;
-                    out.absorption_changed = true;
-                }
-                continue;
-            }
-            if let Some(due) = self.entries[i].next_tick_at
-                && now >= due
+            // Periodic ticks due at or before the expiry.
+            while let Some(due) = self.entries[i].next_tick_at
+                && due <= now
+                && (self.entries[i].infinite || due <= self.entries[i].expires_at)
             {
-                let kind = self.entries[i].kind;
-                let amp = self.entries[i].amplifier;
-                if let Some(iv) = kind.interval(amp) {
-                    self.entries[i].next_tick_at = Some(now + iv);
-                }
+                let e = &mut self.entries[i];
+                let kind = e.kind;
+                let amp = e.amplifier;
+                e.next_tick_at = match kind.interval_ticks(amp) {
+                    Some(0) => Some(due + TICK),
+                    Some(iv) => Some(due + ticks(iv)),
+                    None => None,
+                };
                 match kind {
                     EffectKind::Regeneration => out.heal += 1.0,
                     EffectKind::Poison => out.poison_damage += 1.0,
                     EffectKind::Wither => out.wither_damage += 1.0,
                     EffectKind::Hunger => out.exhaustion += 0.1 * (f32::from(amp) + 1.0),
                     EffectKind::Saturation => out.saturation_food += i32::from(amp) + 1,
+                    EffectKind::InstantHealth => out.heal += kind.instant_amounts(amp).0,
+                    EffectKind::InstantDamage => out.harm.push(kind.instant_amounts(amp).1),
+                    EffectKind::Absorption => {
+                        e.next_tick_at = None;
+                        if self.absorption <= 0.0 {
+                            // Removed like an expiry, this tick.
+                            self.entries[i].expires_at = due;
+                            self.entries[i].infinite = false;
+                            self.entries[i].hidden.clear();
+                            break;
+                        }
+                    }
                     _ => {}
                 }
+                // Regeneration, poison and wither stop once their next tick
+                // lies past the expiry; instant ticks run while time is left.
+            }
+            let e = &mut self.entries[i];
+            if !e.infinite && now >= e.expires_at {
+                // `downgradeToHiddenEffect`, else removal.
+                e.hidden.retain(|h| h.infinite || h.expires_at > now);
+                if e.hidden.is_empty() {
+                    let removed = self.entries.remove(i);
+                    out.expired_ids.push(removed.kind.id());
+                    continue;
+                }
+                let h = e.hidden.remove(0);
+                e.amplifier = h.amplifier;
+                e.expires_at = h.expires_at;
+                e.infinite = h.infinite;
+                Self::schedule(e, now);
+                out.updated.push(ui::update_mob_effect(
+                    entity_id,
+                    e.kind.id(),
+                    i32::from(e.amplifier),
+                    if e.infinite {
+                        -1
+                    } else {
+                        left_ticks(e.expires_at, now).min(i64::from(i32::MAX)) as i32
+                    },
+                    FLAG_VISIBLE | FLAG_SHOW_ICON,
+                ));
             }
             i += 1;
         }
-
-        out.speed_changed = (self.speed_attribute() - prev_speed).abs() > 1.0e-9;
-        out.invis_changed = self.is_invisible() != prev_invis;
+        if self.max_absorption() != max_absorption {
+            out.absorption_changed |= self.clamp_absorption();
+        }
+        let after = self.state();
+        out.speed_changed = (after.0 - before.0).abs() > 1.0e-9;
+        out.invis_changed = after.1 != before.1;
+        out.flags_changed = after.1 != before.1 || after.2 != before.2;
+        out.health_boost_changed = after.3 != before.3;
         out
     }
 
     pub fn remaining_ticks(effect: &ActiveEffect, now: Instant) -> i32 {
-        let ms = effect.expires_at.saturating_duration_since(now).as_millis();
-        ms.div_ceil(50).min(i32::MAX as u128) as i32
+        left_ticks(effect.expires_at, now).min(i64::from(i32::MAX)) as i32
+    }
+}
+
+/// `hiddenEffect.update(takeOver)` down the hidden chain.
+fn update_hidden(
+    chain: &mut Vec<HiddenEffect>,
+    amplifier: u8,
+    expires_at: Instant,
+    infinite: bool,
+    now: Instant,
+) {
+    let new_left = left_ticks(expires_at, now);
+    let mut i = 0;
+    loop {
+        let Some(h) = chain.get_mut(i) else {
+            if chain.len() < MAX_HIDDEN {
+                chain.push(HiddenEffect {
+                    amplifier,
+                    expires_at,
+                    infinite,
+                });
+            }
+            return;
+        };
+        let left = left_ticks(h.expires_at, now);
+        if amplifier > h.amplifier {
+            let old = *h;
+            h.amplifier = amplifier;
+            h.expires_at = expires_at;
+            h.infinite = infinite;
+            if shorter(infinite, new_left, old.infinite, left) && chain.len() < MAX_HIDDEN {
+                chain.insert(i + 1, old);
+            }
+            return;
+        }
+        if !shorter(h.infinite, left, infinite, new_left) {
+            return;
+        }
+        if amplifier == h.amplifier {
+            h.expires_at = expires_at;
+            h.infinite = infinite;
+            return;
+        }
+        i += 1;
     }
 }
 
@@ -460,5 +817,73 @@ pub fn potion_kind_from_name(name: &str) -> Option<u8> {
         "poison" => Some(5),
         "harming" | "instant_damage" => Some(6),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use smolmc_protocol_777::pvp;
+
+    #[test]
+    fn registry_ids_names_and_java_shifts() {
+        for (i, kind) in ALL.iter().enumerate() {
+            assert_eq!(kind.id(), i as i32);
+            assert_eq!(EffectKind::from_id(i as i32), Some(*kind));
+            assert_eq!(EffectKind::from_name(kind.wire_name()), Some(*kind));
+        }
+        assert_eq!(EffectKind::from_id(40), None);
+        for (kind, id) in [
+            (EffectKind::Speed, pvp::EFFECT_SPEED),
+            (EffectKind::Haste, pvp::EFFECT_HASTE),
+            (EffectKind::Strength, pvp::EFFECT_STRENGTH),
+            (EffectKind::Regeneration, pvp::EFFECT_REGENERATION),
+            (EffectKind::NightVision, pvp::EFFECT_NIGHT_VISION),
+            (EffectKind::Wither, pvp::EFFECT_WITHER),
+            (EffectKind::Absorption, pvp::EFFECT_ABSORPTION),
+            (EffectKind::Saturation, pvp::EFFECT_SATURATION),
+        ] {
+            assert_eq!(kind.id(), id);
+        }
+        assert_eq!(
+            EffectKind::from_name("minecraft:breath_of_the_nautilus").map(EffectKind::id),
+            Some(39)
+        );
+        assert_eq!(EffectKind::Poison.interval_ticks(32), Some(25));
+        assert_eq!(EffectKind::Poison.interval_ticks(31), Some(0));
+        assert_eq!(
+            EffectKind::InstantDamage.instant_amounts(29).1,
+            -1073741824.0
+        );
+        assert_eq!(EffectKind::InstantDamage.instant_amounts(31).1, 0.0);
+        assert_eq!(EffectKind::InstantHealth.instant_amounts(29).0, 0.0);
+        assert_eq!(EffectKind::InstantHealth.instant_amounts(32).0, 4.0);
+    }
+
+    #[test]
+    fn periodic_ticks_follow_remaining_duration_and_hidden_chain() {
+        let mut e = ActiveEffects::default();
+        let t0 = Instant::now();
+        // Poison I for 50 ticks: due at remaining 50 and 25 (k = 1, 26).
+        assert!(e.apply(1, EffectKind::Poison, 0, 50, t0).packet.is_some());
+        let mut hits = Vec::new();
+        for k in 1..=51u32 {
+            let tick = e.tick(1, t0 + ticks(k));
+            if tick.poison_damage > 0.0 {
+                hits.push(k);
+            }
+        }
+        assert_eq!(hits, vec![1, 26]);
+        assert!(e.entries.is_empty());
+        // Strength II (20 ticks) over Strength I (60 ticks): downgrade at 20.
+        assert!(e.apply(1, EffectKind::Strength, 0, 60, t0).packet.is_some());
+        assert!(e.apply(1, EffectKind::Strength, 1, 20, t0).packet.is_some());
+        // An identical re-application changes nothing.
+        assert!(e.apply(1, EffectKind::Strength, 1, 20, t0).packet.is_none());
+        let tick = e.tick(1, t0 + ticks(20));
+        assert_eq!(tick.updated.len(), 1);
+        assert_eq!(e.amplifier(EffectKind::Strength), Some(0));
+        let tick = e.tick(1, t0 + ticks(60));
+        assert_eq!(tick.expired_ids, vec![EffectKind::Strength.id()]);
     }
 }

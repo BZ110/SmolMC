@@ -218,6 +218,14 @@ pub struct State {
     pub on_fire_flag: bool,
     pub effects: crate::effects::ActiveEffects,
     pub last_synced_absorption: f32,
+    /// Next tick boundary at which an effect-driven absorption change is
+    /// broadcast (entity data is sent by the tracker on the following tick).
+    pub absorption_sync_at: Option<Instant>,
+    /// Health before the last accepted hit (`hurt_with_armor`): SetHealth
+    /// and the health entity data only go out when it changed.
+    pub health_before_hit: f32,
+    /// Tick of the last client-reported fall-distance change.
+    fall_tick: u64,
     pub ender_pearl_cooldown_until: Option<Instant>,
     pub dead: bool,
     /// The attributed source of the last damage taken (`/damage`), read
@@ -231,6 +239,8 @@ pub struct State {
     /// Tick of the entity's creation (join or respawn): the attack strength
     /// ticker's start until the first attack.
     charge_origin: u64,
+    /// `Service::configure_join_attack_charge` (vanilla 0).
+    pub(crate) charge_floor: u64,
     last_hurt: u64,
     last_damage: f32,
     pub velocity: [f64; 3],
@@ -362,6 +372,9 @@ impl State {
             on_fire_flag: false,
             effects: crate::effects::ActiveEffects::default(),
             last_synced_absorption: 0.,
+            absorption_sync_at: None,
+            health_before_hit: 20.,
+            fall_tick: 0,
             ender_pearl_cooldown_until: None,
             dead: false,
             last_cause: None,
@@ -369,6 +382,10 @@ impl State {
             origin: now,
             last_attack: 0,
             charge_origin: 0,
+            // The service sets every joining player's floor from
+            // `--join-attack-charge` (vanilla 0); a bare state keeps the
+            // M3 arena's always-charged first attack.
+            charge_floor: 20,
             last_hurt: 0,
             last_damage: 0.,
             velocity: [0.; 3],
@@ -510,15 +527,22 @@ impl State {
     }
 
     pub fn attack_strength(&self, now: Instant) -> f32 {
-        let speed = 4.0 + self.inventory.main().speed_modifier().map_or(0., f64::from);
-        let delay = (20.0 / speed) as f32;
+        // `Player.getCurrentItemAttackStrengthDelay`: `1 / attack_speed * 20`,
+        // with Haste and Mining Fatigue multiplying the total and the
+        // attribute clamped at 0.
+        let speed = ((4.0 + self.inventory.main().speed_modifier().map_or(0., f64::from))
+            * self.effects.attack_speed_factor())
+        .clamp(0.0, 1024.0);
+        let delay = (1.0 / speed * 20.0) as f32;
         let ticks = self.tick(now);
         // `Player.attackStrengthTicker` counts from the entity's creation
         // (join or respawn) until the first attack or main-hand change.
-        // SmolMC keeps its accepted M3 floor of 20 ticks for a player that
-        // has not attacked yet, so a hit right after joining stays full.
+        // `charge_floor` (`--join-attack-charge`, vanilla 0) credits extra
+        // ticks before the first attack.
         let elapsed = if self.last_attack == 0 {
-            ticks.saturating_sub(self.charge_origin).max(20)
+            ticks
+                .saturating_sub(self.charge_origin)
+                .max(self.charge_floor)
         } else {
             ticks.saturating_sub(self.last_attack - 1)
         };
@@ -550,6 +574,31 @@ impl State {
             } else {
                 0x00
             })
+            | (if self.effects.is_glowing() {
+                0x40
+            } else {
+                0x00
+            })
+    }
+    /// `Attributes.MAX_HEALTH`: 20 plus Health Boost.
+    pub fn max_health(&self) -> f32 {
+        20.0 + self.effects.health_boost()
+    }
+    /// Schedules the absorption entity-data broadcast for the next tick.
+    pub fn defer_absorption_sync(&mut self, now: Instant) {
+        if self.absorption_sync_at.is_none() {
+            self.absorption_sync_at = Some(now + Duration::from_millis(50));
+        }
+    }
+    /// Fall distance used by a hit at `now`: Slow Falling and Levitation
+    /// reset it at every server tick (`LivingEntity.travel`), so only a
+    /// fall reported since the last tick boundary counts.
+    pub fn effective_fall_distance(&self, now: Instant) -> f64 {
+        if self.effects.resets_fall_distance() && self.tick(now) != self.fall_tick {
+            0.
+        } else {
+            self.fall_distance
+        }
     }
     pub fn speed_packet(&self, id: i32) -> Vec<u8> {
         smolmc_protocol_777::pvp::attributes_with_speed(
@@ -558,9 +607,14 @@ impl State {
             self.effects.speed_attribute(),
         )
     }
+    /// A hit from a client packet (melee): vanilla handles packets at the
+    /// start of the tick, before `baseTick` decrements the damage cooldown.
     pub fn hurt(&mut self, damage: f32, now: Instant) -> Option<(f32, bool)> {
-        self.hurt_with_armor(damage, now, true)
+        self.last_cause = None;
+        self.hurt_phase(damage, now, Hurt::default(), true)
     }
+    /// A hit from the server tick (effects, hazards, projectiles), after
+    /// that tick's damage-cooldown decrement.
     pub fn hurt_with_armor(
         &mut self,
         damage: f32,
@@ -568,13 +622,14 @@ impl State {
         use_armor: bool,
     ) -> Option<(f32, bool)> {
         self.last_cause = None;
-        self.hurt_by(
+        self.hurt_phase(
             damage,
             now,
             Hurt {
                 bypass_armor: !use_armor,
                 ..Hurt::default()
             },
+            false,
         )
     }
     /// `LivingEntity.hurtServer` from the cooldown check through
@@ -582,10 +637,24 @@ impl State {
     /// damage after armor and effects, and whether it was a fresh hit
     /// (`tookFullDamage`); `None` when the hurt cooldown rejects it.
     pub fn hurt_by(&mut self, damage: f32, now: Instant, spec: Hurt) -> Option<(f32, bool)> {
+        self.hurt_phase(damage, now, spec, false)
+    }
+    /// Position of `now` on the damage-cooldown clock: a packet-phase hit at
+    /// tick `t` sees the cooldown before tick `t`'s decrement.
+    fn cooldown_tick(&self, now: Instant, packet_phase: bool) -> u64 {
+        self.tick(now) + u64::from(!packet_phase)
+    }
+    fn hurt_phase(
+        &mut self,
+        damage: f32,
+        now: Instant,
+        spec: Hurt,
+        packet_phase: bool,
+    ) -> Option<(f32, bool)> {
         if self.dead || !damage.is_finite() || damage <= 0. {
             return None;
         }
-        let tick = self.tick(now);
+        let tick = self.cooldown_tick(now, packet_phase);
         let fresh = spec.bypass_cooldown
             || self.last_damage == 0.
             || tick.saturating_sub(self.last_hurt) >= 10;
@@ -599,6 +668,7 @@ impl State {
             damage - self.last_damage
         };
         self.last_damage = damage;
+        self.health_before_hit = self.health;
         let applied = if !spec.bypass_armor && self.item_config.policy != InventoryPolicy::ArenaKit
         {
             // Vanilla wears armor before reading attributes, so a broken piece
@@ -616,6 +686,9 @@ impl State {
         };
         let absorbed = applied.min(self.effects.absorption);
         self.effects.absorption = (self.effects.absorption - absorbed).max(0.);
+        if absorbed > 0. {
+            self.effects.absorption_spent(now);
+        }
         let remaining = (applied - absorbed).max(0.);
         if remaining != 0. && spec.exhaustion > 0. {
             self.add_exhaustion(spec.exhaustion, now);
@@ -637,6 +710,22 @@ impl State {
             self.inventory.changed();
         }
         Some((applied, fresh))
+    }
+    /// `LivingEntity.hurtServer` with an amount clamped to 0 (a negative
+    /// Instant Damage): outside the damage cooldown it is a full-damage hit
+    /// that changes no health; inside it, `0 <= lastHurt` rejects it.
+    pub fn hurt_zero(&mut self, now: Instant) -> bool {
+        if self.dead {
+            return false;
+        }
+        let tick = self.cooldown_tick(now, false);
+        if self.last_damage == 0. || tick.saturating_sub(self.last_hurt) >= 10 {
+            self.last_hurt = tick;
+            self.last_damage = 0.;
+            true
+        } else {
+            false
+        }
     }
     pub fn health_packet(&self) -> Vec<u8> {
         if self.survival {
@@ -665,10 +754,11 @@ impl State {
         // `FoodData.tick`: both healing branches need
         // `natural_health_regeneration`; starvation does not.
         let natural = self.natural_regeneration();
-        if natural && self.food >= 20 && self.saturation > 0. && self.health < 20. {
+        let max = self.max_health();
+        if natural && self.food >= 20 && self.saturation > 0. && self.health < max {
             let fast = now + Duration::from_millis(500);
             self.regen_at = Some(self.regen_at.map_or(fast, |t| t.min(fast)));
-        } else if (natural && self.food >= 18 && self.health < 20.)
+        } else if (natural && self.food >= 18 && self.health < max)
             || (self.food == 0 && self.health > 1.)
         {
             if self.regen_at.is_none() {
@@ -707,6 +797,7 @@ impl State {
             self.regen_at,
             self.effects.next_due(),
             self.shield_cooldown_until,
+            self.absorption_sync_at,
         ]
         .into_iter()
         .flatten()
@@ -729,6 +820,7 @@ impl State {
         let respawn_pos = self.respawn_pos;
         let mode = self.mode;
         let trace = self.trace;
+        let charge_floor = self.charge_floor;
         let epoch = self.origin;
         let item_config = self.item_config;
         let account = self.account.clone();
@@ -764,6 +856,7 @@ impl State {
             self.build_kit();
         }
         self.trace = trace;
+        self.charge_floor = charge_floor;
         self.origin = epoch;
         self.motion_tick = self.tick(now);
         self.charge_origin = self.motion_tick;
@@ -915,7 +1008,7 @@ impl State {
     }
     pub fn can_crit(&self, pose: EntitySnapshot, now: Instant) -> bool {
         self.attack_strength(now) > 0.9
-            && self.fall_distance > 0.
+            && self.effective_fall_distance(now) > 0.
             && !pose.on_ground
             && !pose.sprinting
             && (self.terrain.is_some() || pose.position[1] > 64.01)
@@ -954,6 +1047,11 @@ impl State {
         let supported = self.terrain.as_ref().map_or(position[1] <= 64.01, |t| {
             t.grounded(position, pose.crouching)
         });
+        let tick = self.tick(now);
+        if self.effects.resets_fall_distance() && tick != self.fall_tick {
+            self.fall_distance = 0.;
+        }
+        self.fall_tick = tick;
         if supported {
             self.fall_distance = 0.;
         } else if position[1] < self.previous_y {

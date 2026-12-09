@@ -35,6 +35,9 @@ impl Server {
     }
     async fn configured(count: usize, cloned: bool, pvp: bool) -> Self {
         let service = Arc::new(Service::new().unwrap());
+        // The M3 probes hit right after joining with the arena's accepted
+        // always-charged first attack.
+        service.configure_join_attack_charge(20);
         if pvp {
             service
                 .configure_pvp(gameplay::Config {

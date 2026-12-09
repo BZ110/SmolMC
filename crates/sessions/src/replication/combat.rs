@@ -266,7 +266,7 @@ impl InstanceDir {
         if self.sleepers.contains_key(&target) {
             self.stop_sleeping(target, true);
         }
-        let (health, dead, health_pkt, inv_update, abs_pkt, cleared, scores, death_message) = {
+        let (health, dead, health_pkt, inv_update, cleared, scores, death_message) = {
             let mut game = shared.lock().unwrap();
             // `CombatTracker.getDeathMessage` for an attributed killing blow.
             let death_message = if game.dead {
@@ -305,26 +305,25 @@ impl InstanceDir {
             } else {
                 None
             };
-            let abs_pkt = if (game.effects.absorption - game.last_synced_absorption).abs() > 1e-4 {
-                game.last_synced_absorption = game.effects.absorption;
-                Some(pvp::player_absorption(target, game.effects.absorption))
-            } else {
-                None
-            };
+            // The tracker sends absorption entity data on the next tick.
+            if game.effects.absorption != game.last_synced_absorption && !game.dead {
+                game.defer_absorption_sync(Instant::now());
+            }
+            // `ServerPlayer.doTick` sends SetHealth only for a changed value.
+            let health_changed = game.health != game.health_before_hit;
             (
                 game.health,
                 game.dead,
-                game.health_packet(),
+                health_changed.then(|| game.health_packet()),
                 inv_update,
-                abs_pkt,
                 cleared,
                 game.scores.clone().filter(|_| game.dead),
                 death_message,
             )
         };
-        let mut packets = vec![pvp::metadata(target, health)];
-        if let Some(pkt) = abs_pkt {
-            packets.push(pkt);
+        let mut packets = Vec::new();
+        if health_pkt.is_some() {
+            packets.push(pvp::metadata(target, health));
         }
         if let Some((equip, own)) = inv_update {
             packets.push(equip);
@@ -361,8 +360,12 @@ impl InstanceDir {
             self.metrics.combat_deaths.fetch_add(1, Relaxed);
             packets.push(pvp::death(target));
         }
-        self.broadcast_critical(target, packets, true);
-        self.critical(target, gameplay::Delivery::packets(None, vec![health_pkt]));
+        if !packets.is_empty() {
+            self.broadcast_critical(target, packets, true);
+        }
+        if let Some(pkt) = health_pkt {
+            self.critical(target, gameplay::Delivery::packets(None, vec![pkt]));
+        }
         if dead {
             let killed = match &death_message {
                 Some(message) => self.death_message(target, message),
@@ -1231,6 +1234,8 @@ impl InstanceDir {
         );
     }
 
+    /// `LivingEntity.addEffect` (commands, the control API, food). Instant
+    /// effects tick on the next server tick.
     pub(super) fn apply_effect(
         &mut self,
         id: i32,
@@ -1238,6 +1243,32 @@ impl InstanceDir {
         amplifier: u8,
         duration_ticks: i32,
         now: Instant,
+    ) {
+        self.apply_effect_with(id, kind, amplifier, duration_ticks, now, false);
+    }
+
+    /// A potion's effects (`PotionContents.applyToLivingEntity`): instant
+    /// effects apply at once (`applyInstantenousEffect`), the others are
+    /// added as with [`Self::apply_effect`].
+    pub(super) fn apply_potion_effect(
+        &mut self,
+        id: i32,
+        kind: crate::effects::EffectKind,
+        amplifier: u8,
+        duration_ticks: i32,
+        now: Instant,
+    ) {
+        self.apply_effect_with(id, kind, amplifier, duration_ticks, now, true);
+    }
+
+    fn apply_effect_with(
+        &mut self,
+        id: i32,
+        kind: crate::effects::EffectKind,
+        amplifier: u8,
+        duration_ticks: i32,
+        now: Instant,
+        immediate_instant: bool,
     ) {
         let Some(shared) = self.members.get(&id).and_then(|m| m.game.clone()) else {
             return;
@@ -1250,27 +1281,31 @@ impl InstanceDir {
             if game.dead || !game.item_active {
                 return;
             }
-            let res = game.effects.apply(id, kind, amplifier, duration_ticks, now);
-            if let Some(pkt) = res.packet {
-                own.push(pkt);
-            }
-            if res.instant_heal > 0.0 && game.health < 20.0 {
-                game.health = (game.health + res.instant_heal).min(20.0);
-                own.push(game.health_packet());
-                bcast.push(pvp::metadata(id, game.health));
-            }
-            if res.instant_damage > 0.0 {
-                dmg = Some((res.instant_damage, game.damage_types.magic));
-            }
-            if res.absorption_changed {
-                game.last_synced_absorption = game.effects.absorption;
-                bcast.push(pvp::player_absorption(id, game.effects.absorption));
-            }
-            if res.speed_changed {
-                own.push(game.speed_packet(id));
-            }
-            if res.invis_changed {
-                bcast.push(pvp::entity_shared_flags(id, game.shared_flags()));
+            if immediate_instant && kind.is_instant() {
+                let (heal, harm) = kind.instant_amounts(amplifier);
+                let max = game.max_health();
+                if heal > 0.0 && game.health < max {
+                    game.health = (game.health + heal).min(max);
+                    own.push(game.health_packet());
+                    bcast.push(pvp::metadata(id, game.health));
+                }
+                if harm != 0.0 {
+                    dmg = Some((harm, game.damage_types.magic));
+                }
+            } else {
+                let res = game.effects.apply(id, kind, amplifier, duration_ticks, now);
+                if let Some(pkt) = res.packet {
+                    own.push(pkt);
+                }
+                if res.absorption_changed {
+                    game.defer_absorption_sync(now);
+                }
+                if res.speed_changed {
+                    own.push(game.speed_packet(id));
+                }
+                if res.flags_changed {
+                    bcast.push(pvp::entity_shared_flags(id, game.shared_flags()));
+                }
             }
         }
         if !own.is_empty() {
@@ -1280,9 +1315,40 @@ impl InstanceDir {
             self.broadcast_critical(id, bcast, true);
         }
         if let Some((amount, dtype)) = dmg {
-            self.apply_survival_damage(id, amount, dtype, false);
+            self.apply_effect_damage(id, amount, dtype, now);
         }
         self.sync_block_deadline(id);
+    }
+
+    /// Effect damage through `Player.hurtServer`: a raw 0 does nothing, a
+    /// negative amount is clamped to a 0 hit, anything else is a normal
+    /// armor-bypassing hit.
+    fn apply_effect_damage(&mut self, id: i32, amount: f32, damage_type: i32, now: Instant) {
+        if amount == 0.0 {
+            return;
+        }
+        if amount > 0.0 {
+            self.apply_survival_damage_at(id, amount, damage_type, false, now);
+            return;
+        }
+        let Some(shared) = self.members.get(&id).and_then(|m| m.game.clone()) else {
+            return;
+        };
+        let hit = {
+            let mut game = shared.lock().unwrap();
+            game.item_active
+                && !game
+                    .rules
+                    .blocks_damage(game.damage_types.class(damage_type))
+                && game.hurt_zero(now)
+        };
+        if hit {
+            self.broadcast_critical(
+                id,
+                vec![pvp::damage(id, 0, damage_type), pvp::hurt(id, 0.)],
+                true,
+            );
+        }
     }
 
     #[allow(dead_code)]
@@ -1458,14 +1524,13 @@ impl InstanceDir {
         if context.secondary {
             game.velocity = velocity;
         }
-        let health_pkt = game.health_packet();
-        // `Player.DATA_PLAYER_ABSORPTION_ID` follows `setAbsorptionAmount`
-        // in `actuallyHurt`.
-        let absorption_pkt = ((game.effects.absorption - game.last_synced_absorption).abs() > 1e-4)
-            .then(|| {
-                game.last_synced_absorption = game.effects.absorption;
-                pvp::player_absorption(target, game.effects.absorption)
-            });
+        // `ServerPlayer.doTick` sends SetHealth only for a changed value.
+        let health_pkt = (health != old_health).then(|| game.health_packet());
+        // `Player.DATA_PLAYER_ABSORPTION_ID` changed in `actuallyHurt`; the
+        // tracker sends it on the next tick.
+        if game.effects.absorption != game.last_synced_absorption && !dead {
+            game.defer_absorption_sync(now);
+        }
         let inventory_update = inventory_changed.then(|| {
             let mut own = Vec::new();
             if let Some(window) = closed_menu {
@@ -1496,8 +1561,10 @@ impl InstanceDir {
         if self.sleepers.contains_key(&target) {
             self.stop_sleeping(target, true);
         }
-        let mut packets = vec![pvp::metadata(target, health)];
-        packets.extend(absorption_pkt);
+        let mut packets = Vec::new();
+        if health_pkt.is_some() {
+            packets.push(pvp::metadata(target, health));
+        }
         if let Some((equipment, own)) = inventory_update {
             // A sweep can wear every nearby target. Piggyback equipment on its
             // existing hurt delivery instead of adding one fanout event per hit.
@@ -1526,8 +1593,12 @@ impl InstanceDir {
         if dead {
             packets.push(pvp::death(target));
         }
-        self.broadcast_critical(target, packets, true);
-        self.critical(target, gameplay::Delivery::packets(None, vec![health_pkt]));
+        if !packets.is_empty() {
+            self.broadcast_critical(target, packets, true);
+        }
+        if let Some(pkt) = health_pkt {
+            self.critical(target, gameplay::Delivery::packets(None, vec![pkt]));
+        }
         self.sync_block_deadline(target);
         // Vanilla handles hurt/death audio from DamageEvent/EntityEvent; an
         // explicit sound here would double it on every stock client.
@@ -3145,7 +3216,7 @@ impl InstanceDir {
                     self.clear_effects(id);
                 }
                 for (ek, amp, dur) in post_effects {
-                    self.apply_effect(id, ek, amp, dur, now);
+                    self.apply_potion_effect(id, ek, amp, dur, now);
                 }
                 if let Some((sfx, pos)) = consumed_sound {
                     self.sound(id, sfx, pos);
@@ -3168,23 +3239,36 @@ impl InstanceDir {
             if game.effects.next_due().is_some_and(|t| t <= now) {
                 let mut own = Vec::new();
                 let mut bcast = Vec::new();
-                let mut poison_dmg = None;
-                let mut wither_dmg = None;
-                let tick = game.effects.tick(now);
-                for eid in tick.expired_ids {
-                    own.push(smolmc_protocol_777::ui::remove_mob_effect(id, eid));
+                let mut hits: Vec<(f32, i32)> = Vec::new();
+                let tick = game.effects.tick(id, now);
+                for eid in &tick.expired_ids {
+                    own.push(smolmc_protocol_777::ui::remove_mob_effect(id, *eid));
                 }
-                if !game.dead && tick.heal > 0.0 && game.health < 20.0 {
-                    game.health = (game.health + tick.heal).min(20.0);
+                own.extend(tick.updated);
+                if tick.health_boost_changed {
+                    // `LivingEntity.onAttributeUpdated(MAX_HEALTH)` clamps.
+                    let max = game.max_health();
+                    if game.health > max {
+                        game.health = max;
+                        own.push(game.health_packet());
+                        bcast.push(pvp::metadata(id, game.health));
+                    }
+                }
+                let max = game.max_health();
+                if !game.dead && tick.heal > 0.0 && game.health < max {
+                    game.health = (game.health + tick.heal).min(max);
                     own.push(game.health_packet());
                     bcast.push(pvp::metadata(id, game.health));
                 }
+                // `PoisonMobEffect`: `if (getHealth() > 1.0F) hurtServer(magic, 1)`.
                 if !game.dead && tick.poison_damage > 0.0 && game.health > 1.0 {
-                    let dmg = (game.health - 1.0).min(tick.poison_damage);
-                    poison_dmg = Some((dmg, game.damage_types.magic));
+                    hits.push((tick.poison_damage, game.damage_types.magic));
                 }
                 if !game.dead && tick.wither_damage > 0.0 {
-                    wither_dmg = Some((tick.wither_damage, game.damage_types.wither));
+                    hits.push((tick.wither_damage, game.damage_types.wither));
+                }
+                for &harm in &tick.harm {
+                    hits.push((harm, game.damage_types.magic));
                 }
                 let mut food_dirty = false;
                 if tick.exhaustion > 0.0 {
@@ -3201,13 +3285,12 @@ impl InstanceDir {
                     own.push(game.health_packet());
                 }
                 if tick.absorption_changed {
-                    game.last_synced_absorption = game.effects.absorption;
-                    bcast.push(pvp::player_absorption(id, game.effects.absorption));
+                    game.defer_absorption_sync(now);
                 }
                 if tick.speed_changed {
                     own.push(game.speed_packet(id));
                 }
-                if tick.invis_changed {
+                if tick.flags_changed {
                     bcast.push(pvp::entity_shared_flags(id, game.shared_flags()));
                 }
                 drop(game);
@@ -3217,11 +3300,21 @@ impl InstanceDir {
                 if !bcast.is_empty() {
                     self.broadcast_critical(id, bcast, true);
                 }
-                if let Some((d, dtype)) = poison_dmg {
-                    self.apply_survival_damage(id, d, dtype, false);
+                for (d, dtype) in hits {
+                    self.apply_effect_damage(id, d, dtype, now);
                 }
-                if let Some((d, dtype)) = wither_dmg {
-                    self.apply_survival_damage(id, d, dtype, false);
+                self.sync_block_deadline(id);
+                continue;
+            }
+            if game.absorption_sync_at.is_some_and(|t| t <= now) {
+                game.absorption_sync_at = None;
+                let pkt = (game.effects.absorption != game.last_synced_absorption).then(|| {
+                    game.last_synced_absorption = game.effects.absorption;
+                    pvp::player_absorption(id, game.effects.absorption)
+                });
+                drop(game);
+                if let Some(pkt) = pkt {
+                    self.broadcast_critical(id, vec![pkt], true);
                 }
                 self.sync_block_deadline(id);
                 continue;
@@ -3234,11 +3327,11 @@ impl InstanceDir {
                     None,
                 }
                 let action = if game.survival && !game.dead {
-                    if game.health < 20.
+                    if game.health < game.max_health()
                         && game.natural_regeneration()
                         && ((game.food >= 20 && game.saturation > 0.) || game.food >= 18)
                     {
-                        game.health = (game.health + 1.0).min(20.0);
+                        game.health = (game.health + 1.0).min(game.max_health());
                         game.add_exhaustion(6.0, now);
                         RegenAction::Heal(game.health_packet(), pvp::metadata(id, game.health))
                     } else if game.food == 0 && game.health > 1. {
@@ -3669,6 +3762,9 @@ impl InstanceDir {
                         };
                     drop(game);
                     self.broadcast_critical(id, vec![pvp::swing(id, 0)], false);
+                    if damage <= 0. {
+                        return;
+                    }
                     if self.mob_melee(target, id, source.state, damage, damage_type, kind) {
                         let mut game = shared.lock().unwrap();
                         if kind == gameplay::AttackKind::Knockback {
@@ -3722,6 +3818,11 @@ impl InstanceDir {
                     };
                 drop(game);
                 self.broadcast_critical(id, vec![pvp::swing(id, 0)], false);
+                // `Player.attack`: with no base damage (and no enchantment
+                // boost) nothing past `onAttack` happens: no sound, no hit.
+                if damage <= 0. {
+                    return;
+                }
                 if kind == gameplay::AttackKind::Knockback {
                     self.sound(id, kind.sound(), source.state.position);
                 }

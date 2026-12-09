@@ -445,6 +445,9 @@ pub struct Service {
     seed: WorldId,
     next_route: AtomicUsize,
     gameplay: std::sync::OnceLock<gameplay::Config>,
+    /// `--join-attack-charge`: attack-strength ticks credited to a player
+    /// who has not attacked since joining or respawning (vanilla 0).
+    join_attack_charge: std::sync::atomic::AtomicU8,
     items: std::sync::OnceLock<gameplay::ItemConfig>,
     item_accounts: inventory::Accounts,
     persistent_chests: Option<WorldHandle>,
@@ -532,6 +535,7 @@ impl Service {
             seed,
             next_route: AtomicUsize::new(0),
             gameplay: std::sync::OnceLock::new(),
+            join_attack_charge: std::sync::atomic::AtomicU8::new(0),
             items: std::sync::OnceLock::new(),
             item_accounts: Arc::default(),
             persistent_chests: None,
@@ -1321,7 +1325,8 @@ impl Service {
         let Some(kind) = effects::EffectKind::from_name(effect) else {
             return Err(control::ControlError::InvalidRequest);
         };
-        if duration_ticks <= 0 {
+        // `-1` is an infinite duration (`MobEffectInstance.INFINITE_DURATION`).
+        if duration_ticks <= 0 && duration_ticks != -1 {
             return Err(control::ControlError::InvalidRequest);
         }
         let (_, world_id) = self.worlds.validate_player(entity, uuid)?;
@@ -1332,7 +1337,7 @@ impl Service {
                 world_id,
                 replication::PlayerOp::GiveEffect {
                     kind,
-                    amplifier: amplifier.min(10),
+                    amplifier,
                     duration_ticks,
                 },
             )
@@ -1352,6 +1357,14 @@ impl Service {
             .await
             .control_player(entity, world_id, replication::PlayerOp::SetGameMode(mode))
             .map_err(|_| control::ControlError::Backpressure)
+    }
+    /// Minimum attack-strength ticks a player has before its first attack
+    /// after joining or respawning. Vanilla is 0 (`Player.attackStrengthTicker`
+    /// starts with the entity); SmolMC's M3 arena used 20 (always fully
+    /// charged). Values above 20 are clamped.
+    pub fn configure_join_attack_charge(&self, ticks: u8) {
+        self.join_attack_charge
+            .store(ticks.min(20), std::sync::atomic::Ordering::Relaxed);
     }
     /// Optional startup arena profile; no world/player timer is constructed.
     pub fn configure_pvp(&self, config: gameplay::Config) -> io::Result<()> {
@@ -1798,6 +1811,10 @@ impl Service {
             let mut state = gameplay::State::new(Instant::now(), config.spawn);
             state.item_config = self.items.get().copied().unwrap_or_default();
             state.crafting = self.crafting;
+            state.charge_floor = u64::from(
+                self.join_attack_charge
+                    .load(std::sync::atomic::Ordering::Relaxed),
+            );
             state.align_clock(self.gameplay_epoch);
             state.trace = context.trace;
             state.combat_enabled = config.enabled;
@@ -2008,8 +2025,12 @@ impl Service {
                 if !g.effects.entries.is_empty() {
                     let now = Instant::now();
                     for entry in &g.effects.entries {
-                        let rem = entry.expires_at.saturating_duration_since(now);
-                        let ticks = rem.as_millis().div_ceil(50).clamp(1, 72_000) as i32;
+                        let ticks = if entry.infinite {
+                            -1
+                        } else {
+                            let rem = entry.expires_at.saturating_duration_since(now);
+                            rem.as_millis().div_ceil(50).clamp(1, 72_000) as i32
+                        };
                         effect_pkts.push(wire::ui::update_mob_effect(
                             entity,
                             entry.kind.id(),
