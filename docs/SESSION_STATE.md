@@ -43,7 +43,7 @@ Five production command-family subagents, each in an isolated copy
 | scores | scoreboard, teams, tags, trigger | MERGED as `790fc34` |
 | env | weather, worldborder, tick, seed, forceload | no patch yet (copies `prod-env`, `prod-env-git`) |
 | player | xp, gamemode incl. spectator, spawnpoint, setworldspawn, kill | no patch yet |
-| exec | setblock, fill, clone, execute, data, function, datapack | `prod-exec.patch` written 20:16. NOT merged |
+| exec | setblock, fill, clone, execute, data, function, datapack | MERGED as `d557265` (score access ported to `scoreboard::Board`; limits read from game rules) |
 | chat | PlayerChat relay, /msg family, join/leave messages, PlayerInfo actions, kick/ban/whitelist/save, suggestions, pick item | no patch yet |
 
 Already merged (patch files stay untracked in `docs/vanilla-likeness/`):
@@ -51,6 +51,8 @@ Already merged (patch files stay untracked in `docs/vanilla-likeness/`):
 Do not re-apply them.
 
 ## Next steps (ordered)
+
+- 2026-12-08 ~21:20: exec is MERGED as `d557265` (World shard 411 → 430, no regressions; workspace tests green). Player, env and chat patches come after it, merged one at a time. Chat is READY (`prod-chat.patch`, 20:5x): World 207→254 on 719b1ed (agent-measured), expect `--3way` conflicts in `commands/mod.rs`, `commands/ops.rs` and `lib.rs`. After merging chat: point /teammsg at `scoreboard::Board` teams. Player is READY too (`prod-player.patch`): World 207→264 and Combat 634→643 on 719b1ed (agent-measured). It adds save format `SMOLWS08` (players' game mode, XP and spawn). Merge order: chat, then player. OVERLAP WARNING: chat (`replication/ui.rs`) and player (`lib.rs`) both implement the game-mode-change PlayerInfo `UPDATE_GAME_MODE` broadcast and "unchanged mode sends nothing". Keep ONE, or every game-mode change sends duplicate packets; check `edge_social_tablist` and `edge_social_gamemode` after merging. USER DECISION (2026-12-08): the default max players becomes 20 (vanilla), and SmolMC must be configurable for EVERY vanilla server.properties setting (max-players, spawn-protection, view/simulation distance, difficulty, gamemode, pvp, motd, whitelist, etc.), with matching tests as the priority. After the family merges: add a vanilla-compatible `server.properties` loader and CLI overrides, enforce max-players at login with the vanilla `multiplayer.disconnect.server_full` kick (ops bypass via `bypassesPlayerLimit`), report it in Login and /list, and make the harness Login use the same value.
 
 1. **First, fix the git worktree trap** (see Known pitfalls #1). Check that
    `git config --get core.worktree` prints nothing.
@@ -197,3 +199,5 @@ this checkout), **agent** (a subagent's isolated copy), or **README**
 | 2026-12-08 | gamerules patch | World / Combat shards | 338 / 646 | 1,056 / 2,668 | agent-measured |
 | 2026-12-08 | mining patch (pre-gamerules) | Full suite | 4,375 | 12,328 | agent-measured, before gamerules merge |
 | 2026-12-08 | `fbb5158` | Full suite (run 11, game-rules-mining) | 4,518 | 12,328 | README. Category rows: World 346, Combat 865. The README "Combat" category is not the `combat::` shard (646), so compare shards only with shards |
+| 2026-12-08 | `2c567bf` | World shard | 411 | 1,056 | main (HEAD before exec merge, baseline copy) |
+| 2026-12-08 | `d557265` | World shard | 430 | 1,056 | main. Exec merge: +19, 0 regressions. Targeted: score_arithmetic 28/28, gamerules_catalog 115/116 (known-wrong `gamerule_roundtrip_send_command_feedback`), combat::pvp_teams 7/7. Workspace CI step: 235 passed, 0 failed, 11 ignored |
