@@ -150,7 +150,6 @@ pub struct Player {
     pub chunks: ChunkBatches,
     keepalive_pending: bool,
     pub next_keepalive: Instant,
-    travel_credit: f64,
     last_move: Instant,
     nonce: i64,
     /// `ServerGamePacketListenerImpl.commandSpamThrottler`
@@ -181,7 +180,6 @@ impl Player {
             chunks: ChunkBatches::new(now),
             keepalive_pending: false,
             next_keepalive: now + KEEPALIVE_INTERVAL,
-            travel_credit: 32.0,
             last_move: now,
             nonce: 0,
             command_spam: 0.0,
@@ -198,7 +196,6 @@ impl Player {
         self.sprinting = false;
         self.begin_teleport(id, now);
         self.loaded = false;
-        self.travel_credit = 32.;
         self.last_move = now;
         // Keepalive and chat credit belong to the connection, not the world.
     }
@@ -268,6 +265,10 @@ impl Player {
         Ok(true)
     }
 
+    /// `handleAcceptTeleportPacket` for the awaited id: a missing awaited
+    /// position or invalid values (`containsInvalidValues`) are errors;
+    /// otherwise the teleport completes and the caller handles the
+    /// acknowledged position as a movement.
     pub fn teleport_ack(
         &mut self,
         id: i32,
@@ -277,18 +278,8 @@ impl Player {
         if self.pending_teleport.as_ref().map(|t| t.id) != Some(id) {
             return Err(invalid("unexpected teleport acknowledgement"));
         }
-        if position
-            .iter()
-            .zip(self.position)
-            .any(|(a, b)| !a.is_finite() || (a - b).abs() > 0.001)
-            || rotation
-                .iter()
-                .zip(self.rotation)
-                .any(|(a, b)| !a.is_finite() || (a - b).abs() > 0.001)
-        {
-            return Err(invalid(
-                "teleport acknowledgement does not match destination",
-            ));
+        if position.iter().any(|v| v.is_nan()) || !rotation.iter().all(|v| v.is_finite()) {
+            return Err(invalid("invalid teleport acknowledgement values"));
         }
         self.pending_teleport = None;
         Ok(())
@@ -333,10 +324,14 @@ impl Player {
         }
         self.on_ground = movement.flags & 1 != 0;
         if let Some(rotation) = movement.rotation {
-            if !rotation.iter().all(|v| v.is_finite()) || rotation[1].abs() > 90.01 {
+            if !rotation.iter().all(|v| v.is_finite()) {
                 return Err(invalid("invalid rotation"));
             }
-            self.rotation = [rotation[0] % 360.0, rotation[1]];
+            // `absSnapTo`: wrapped yaw, `setXRot` clamps the pitch.
+            self.rotation = [
+                crate::movecheck::wrap_degrees(rotation[0]),
+                crate::movecheck::wrap_degrees(rotation[1]).clamp(-90.0, 90.0),
+            ];
         }
         let Some(position) = movement.position else {
             return Ok(false);
@@ -349,20 +344,8 @@ impl Player {
         {
             return Err(invalid("position outside M1C bounds"));
         }
-        self.travel_credit = (self.travel_credit
-            + now.saturating_duration_since(self.last_move).as_secs_f64() * 64.0)
-            .min(32.0);
+        // Speed is validated by `movecheck` (vanilla's corrective teleport).
         self.last_move = now;
-        let distance = position
-            .iter()
-            .zip(self.position)
-            .map(|(a, b)| (a - b) * (a - b))
-            .sum::<f64>()
-            .sqrt();
-        if distance > self.travel_credit + 0.01 {
-            return Err(invalid("movement exceeds M1C travel budget"));
-        }
-        self.travel_credit = (self.travel_credit - distance).max(0.0);
         self.position = position;
         let center = ChunkPos::from_position(position[0], position[2])
             .ok_or_else(|| invalid("invalid interest center"))?;
@@ -396,7 +379,11 @@ mod tests {
         let now = Instant::now();
         let mut player = Player::new(now);
         assert!(player.teleport_ack(2, SPAWN, [0.0; 2]).is_err());
-        assert!(player.teleport_ack(1, [8.0, 999.0, 8.0], [0.0; 2]).is_err());
+        assert!(
+            player
+                .teleport_ack(1, [f64::NAN, 65.0, 8.0], [0.0; 2])
+                .is_err()
+        );
         player.teleport_ack(1, SPAWN, [0.0; 2]).unwrap();
         assert!(!player.keepalive_ack(1));
         let nonce = player.issue_keepalive(now);
@@ -433,7 +420,11 @@ mod tests {
         assert_eq!(player.position, SPAWN);
         player.teleport_ack(1, SPAWN, [0.0; 2]).unwrap();
         assert!(player.movement(event, now).unwrap());
-        for pos in [[f64::NAN, 65.0, 8.0], [16.0, 0.0, 8.0], [9999.0, 65.0, 8.0]] {
+        for pos in [
+            [f64::NAN, 65.0, 8.0],
+            [16.0, 0.0, 8.0],
+            [999_999.0, 65.0, 8.0],
+        ] {
             assert!(
                 player
                     .movement(
@@ -451,7 +442,20 @@ mod tests {
                 .movement(
                     Movement {
                         position: None,
-                        rotation: Some([0.0, 100.0]),
+                        rotation: Some([270.0, 100.0]),
+                        flags: 0
+                    },
+                    now
+                )
+                .is_ok()
+        );
+        assert_eq!(player.rotation, [-90.0, 90.0]);
+        assert!(
+            player
+                .movement(
+                    Movement {
+                        position: None,
+                        rotation: Some([f32::INFINITY, 0.0]),
                         flags: 0
                     },
                     now

@@ -47,7 +47,7 @@ the row says so and gives the reason.
 | Key | Vanilla default | SmolMC |
 | --- | --- | --- |
 | `accepts-transfers` | `false` | Kept. SmolMC refuses every transfer handshake. |
-| `allow-flight` | `false` | Kept. SmolMC has no flight kick. |
+| `allow-flight` | `false` | **Honoured.** With `true`, no player is kicked for floating. With `false`, a survival or adventure player whose accepted moves report floating (`clientIsFloating`: not moving down by more than 1/32, nothing below, only air around the box) is disconnected with `multiplayer.disconnect.flying` on the 81st player tick (`tickPlayer`). Creative and spectator players are exempt. |
 | `broadcast-console-to-ops` | `true` | Kept. |
 | `broadcast-rcon-to-ops` | `true` | Kept (no RCON). |
 | `bug-report-link` | empty | Kept. |

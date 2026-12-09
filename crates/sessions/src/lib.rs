@@ -30,6 +30,7 @@ mod inventory;
 mod java_bridge_fixture;
 #[cfg(all(test, unix))]
 mod m1d_probe;
+mod movecheck;
 #[cfg(test)]
 mod perf;
 mod player;
@@ -72,6 +73,9 @@ const CONFIG_SECONDS: u64 = 20;
 /// SmolMC's hard ceiling on authenticated sessions and world members. The
 /// vanilla player cap is `max-players` ([`properties::Settings`]).
 const PLAYER_CAPACITY: usize = 512;
+
+static ELYTRA: std::sync::LazyLock<Option<i32>> =
+    std::sync::LazyLock::new(|| wire::items::item_id("minecraft:elytra"));
 
 fn malformed(error: wire::ProtocolError) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, error)
@@ -715,6 +719,17 @@ impl Service {
             1
         }
     }
+    /// Service tick index at `now` (the shared 50 ms tick phase of
+    /// `gameplay::State::tick`).
+    fn tick_index(&self, now: Instant) -> u64 {
+        (now.saturating_duration_since(self.gameplay_epoch)
+            .as_nanos()
+            / 50_000_000) as u64
+    }
+    /// Start of service tick `tick`.
+    fn tick_start(&self, tick: u64) -> Instant {
+        self.gameplay_epoch + Duration::from_millis(tick.saturating_mul(50))
+    }
     fn base_sky(&self, pos: ChunkPos, sy: i32) -> Arc<[u8]> {
         self.imported
             .as_ref()
@@ -952,6 +967,7 @@ impl Service {
             motd: props.motd.clone(),
             enable_status: props.enable_status,
             compression_threshold: props.network_compression_threshold,
+            allow_flight: props.allow_flight,
         };
         self.commands
             .ops
@@ -1918,6 +1934,10 @@ impl Service {
             op_session.cell.mode.store(game_mode, Relaxed);
         }
         let mut teleport_id = 1i32;
+        // Vanilla movement validation state and the world's game rules
+        // (re-read on world switches only, never per packet).
+        let mut moves = movecheck::MoveCheck::new(self.tick_index(Instant::now()), config.spawn);
+        let mut move_rules = gamerules::of(membership.handle.id);
         // `PlayerList.sendLevelInfo`: border first, then (after the clock
         // and spawn) the weather, then the tick-rate state.
         let mut world_env = self.commands.env.world(membership.handle.id);
@@ -2039,6 +2059,16 @@ impl Service {
                 replica_lease.update(player.replica())?;
             }
             player.check_deadlines(now)?;
+            // `tickPlayer`: the floating kick.
+            if let Some(kick) = moves.kick_tick() {
+                if player.dead || player.pending_teleport.is_some() {
+                    moves.stop_floating();
+                } else if self.tick_index(now) >= kick {
+                    let packet = play::disconnect(play::Disconnect::Flying);
+                    deadline(5, connection.outbound.send(&packet)).await?;
+                    return Err(social::closed("floating too long"));
+                }
+            }
             if *inbox.closed.borrow() {
                 return Err(io::Error::new(
                     io::ErrorKind::WouldBlock,
@@ -2073,8 +2103,9 @@ impl Service {
                         .move_to(target)
                         .map_err(|_| invalid("switch target expired"))?;
                     op_session.cell.world.store(membership.handle.id.0, Relaxed);
+                    move_rules = gamerules::of(membership.handle.id);
                     if let Some(game) = &game {
-                        game.lock().unwrap().rules = gamerules::of(membership.handle.id);
+                        game.lock().unwrap().rules = Arc::clone(&move_rules);
                     }
                     if let Some(commands) = membership.commands.as_mut() {
                         commands.borrow_and_update();
@@ -2250,6 +2281,7 @@ impl Service {
                     }
                 }
                 player.spawn_at(spawn_point);
+                moves.reset(self.tick_index(now), spawn_point);
                 player.rotation = spawn_rotation;
                 if let Some(game) = &game {
                     game.lock().unwrap().reposition(now, spawn_point);
@@ -2684,6 +2716,9 @@ impl Service {
             if let Some(corpse_due) = corpse_due {
                 due = due.min(corpse_due);
             }
+            if let Some(kick) = moves.kick_tick() {
+                due = due.min(self.tick_start(kick));
+            }
             // `ServerGamePacketListenerImpl.tick`: idle kick and the
             // once-per-tick suggestion answer.
             if let Some(idle) = link.idle_deadline(self.commands.admin.idle_minutes()) {
@@ -2743,6 +2778,7 @@ impl Service {
                         gameplay::Delivery::Respawn=>respawning=true,
                         gameplay::Delivery::Teleport(target_pos)|gameplay::Delivery::CommandTeleport(target_pos)=>{ let keep_rotation = matches!(event, gameplay::Delivery::CommandTeleport(_));
                             player.position = target_pos;
+                            moves.reset(self.tick_index(Instant::now()), target_pos);
                             op_session.cell.set_pos(target_pos);
                             if let Some(chunk) = ChunkPos::from_position(target_pos[0], target_pos[2]) {
                                 player.view.set_center(chunk);
@@ -3121,6 +3157,37 @@ impl Service {
                     return Err(malformed(error));
                 }
             };
+            // `handleAcceptTeleportPacket`: only the awaited id counts; the
+            // acknowledged position then goes through
+            // `handlePlayerPositionChange` (on ground false).
+            let event = match event {
+                play::Event::Teleport {
+                    id,
+                    position,
+                    rotation,
+                } => {
+                    if id != teleport_id {
+                        continue;
+                    }
+                    if let Err(error) = player.teleport_ack(id, position, rotation) {
+                        let packet = play::disconnect(play::Disconnect::Movement);
+                        deadline(5, connection.outbound.send(&packet)).await?;
+                        return Err(error);
+                    }
+                    replica_lease.pose(player.replica());
+                    publish_dirty = true;
+                    self.metrics.teleports_acked.fetch_add(1, Relaxed);
+                    if context.trace {
+                        eprintln!("connection={} teleport_confirmed=true", context.id);
+                    }
+                    play::Event::Move(play::Movement {
+                        position: Some(position),
+                        rotation: Some(rotation),
+                        flags: 0,
+                    })
+                }
+                event => event,
+            };
             match event {
                 play::Event::Loaded => player.loaded = true,
                 play::Event::Command(command) => {
@@ -3182,26 +3249,8 @@ impl Service {
                     );
                     deadline(5, send_packets(&mut connection.outbound, &own)).await?;
                 }
-                play::Event::Teleport {
-                    id,
-                    position,
-                    rotation,
-                } => {
-                    if id != teleport_id {
-                        continue;
-                    }
-                    if let Err(error) = player.teleport_ack(id, position, rotation) {
-                        let packet = play::disconnect(play::Disconnect::Movement);
-                        deadline(5, connection.outbound.send(&packet)).await?;
-                        return Err(error);
-                    }
-                    replica_lease.pose(player.replica());
-                    publish_dirty = true;
-                    self.metrics.teleports_acked.fetch_add(1, Relaxed);
-                    if context.trace {
-                        eprintln!("connection={} teleport_confirmed=true", context.id);
-                    }
-                }
+                // Converted to a movement above.
+                play::Event::Teleport { .. } => {}
                 play::Event::KeepAlive(nonce) => {
                     if !player.keepalive_ack(nonce) {
                         let packet = play::disconnect(play::Disconnect::KeepAlive);
@@ -3260,6 +3309,7 @@ impl Service {
                             .ok_or_else(|| invalid("teleport IDs exhausted"))?;
                         player.switch_world(now, teleport_id);
                         player.spawn_at(config.spawn);
+                        moves.reset(self.tick_index(now), config.spawn);
                         if let Some(game) = &game {
                             game.lock().unwrap().reposition(now, config.spawn);
                         }
@@ -3275,36 +3325,53 @@ impl Service {
                         replica_lease.update(player.replica())?;
                         continue;
                     }
-                    let mut corrected = false;
-                    if let Some(geometry) = &geometry
-                        && let Some(wanted) = movement.position
-                    {
-                        let delta = std::array::from_fn(|i| wanted[i] - player.position[i]);
-                        let resolved = smolmc_world::collision::resolve(
-                            player.position,
-                            delta,
-                            player.crouching,
-                            player.on_ground,
-                            |p| geometry.block(p),
+                    // `handlePlayerPositionChange` (vanilla speed check,
+                    // "moved wrongly", new collisions and floating).
+                    let tick = self.tick_index(now);
+                    moves.advance(tick, player.position, player.crouching, geometry.as_ref());
+                    let cx = movecheck::Context {
+                        tick,
+                        runs_normally: self.commands.env.tick.runs(now),
+                        movement_check: move_rules.bool(gamerules::Rule::PlayerMovementCheck),
+                        elytra_check: move_rules.bool(gamerules::Rule::ElytraMovementCheck),
+                        mode: op_session.cell.mode.load(Relaxed),
+                        allow_flight: self.settings.allow_flight,
+                        crouching: player.crouching,
+                        geometry: geometry.as_ref(),
+                    };
+                    let verdict = if player.dead {
+                        movecheck::Verdict::Accept {
+                            position: player.position,
+                            rotation: player.rotation,
+                        }
+                    } else {
+                        moves.handle(
+                            &cx,
+                            (player.position, player.rotation),
+                            movement.position.unwrap_or(player.position),
+                            movement.rotation.unwrap_or(player.rotation),
+                            movement.flags & 1 != 0,
                         )
-                        .ok_or_else(|| invalid("collision work/coordinate budget"))?;
-                        let position =
-                            std::array::from_fn(|i| player.position[i] + resolved.delta[i]);
-                        let inside = position[0] - 0.3 >= geometry.base.bounds.min[0] as f64
-                            && position[0] + 0.3 <= geometry.base.bounds.max[0] as f64
-                            && position[2] - 0.3 >= geometry.base.bounds.min[2] as f64
-                            && position[2] + 0.3 <= geometry.base.bounds.max[2] as f64;
-                        movement.position = Some(if !inside { player.position } else { position });
-                        corrected = !inside
-                            || (0..3)
-                                .any(|i| (movement.position.unwrap()[i] - wanted[i]).abs() > 0.001);
+                    };
+                    let mut corrected = false;
+                    match verdict {
+                        movecheck::Verdict::Accept { position, rotation } => {
+                            movement.position = movement.position.map(|_| position);
+                            movement.rotation = movement.rotation.map(|_| rotation);
+                        }
+                        movecheck::Verdict::Reject { rotation, .. } => {
+                            movement.position = None;
+                            movement.rotation = None;
+                            player.rotation = rotation;
+                            corrected = true;
+                        }
                     }
                     // `Entity.collectAllColliders`: the world border wall.
                     if let Some(wanted) = movement.position
                         && let Some(border) = world_env.border_box.view()
                         && border.blocks_move(player.position, wanted)
                     {
-                        movement.position = Some(player.position);
+                        movement.position = None;
                         corrected = true;
                     }
                     let moved = player.movement(movement, now)?;
@@ -3414,6 +3481,17 @@ impl Service {
                         }
                         replica_lease.pose(player.replica());
                         publish_dirty = true;
+                    }
+                    // START_FALL_FLYING (`Player.tryToStartFallFlying` →
+                    // `canGlide`): an elytra in the chest slot whose next
+                    // damage will not break it. Only the movement allowance
+                    // uses it here.
+                    if action == 6 {
+                        let glider = game.as_ref().is_some_and(|g| {
+                            let chest = g.lock().unwrap().inventory.slots[6];
+                            *ELYTRA == Some(chest.id()) && chest.damage() < 431
+                        });
+                        moves.start_fall_flying(glider);
                     }
                 }
                 play::Event::Input(flags) => {
@@ -3915,15 +3993,19 @@ mod tests {
         }
         receive_view(&mut client, 25, 0).await;
         let mut movement = vec![0x1e];
-        for value in [24f64, 65.0, 8.0] {
+        for value in [17f64, 65.0, 8.0] {
             movement.extend_from_slice(&value.to_be_bytes());
         }
         movement.push(0);
         client.outbound.send(&movement).await.unwrap();
         receive_view(&mut client, 5, 5).await;
         tokio::time::sleep(Duration::from_millis(500)).await;
-        movement[1..9].copy_from_slice(&(-0.1f64).to_be_bytes());
-        client.outbound.send(&movement).await.unwrap();
+        // Three packets in one tick: vanilla's speed allowance grows with
+        // the packet count (17 -> -0.1 is 17.1 blocks, under sqrt(300)).
+        for x in [12f64, 6.0, -0.1] {
+            movement[1..9].copy_from_slice(&x.to_be_bytes());
+            client.outbound.send(&movement).await.unwrap();
+        }
         // From center 1 to center -1, ten columns depart/enter; no full resend.
         receive_view(&mut client, 10, 10).await;
         // An unchanged view must idle without chunk retransmission; the next
@@ -3951,7 +4033,8 @@ mod tests {
         let snapshot = service.metrics.snapshot();
         assert_eq!(snapshot.chunks_sent, 40);
         assert_eq!(snapshot.chunks_unloaded, 15);
-        assert_eq!(snapshot.chunk_boundaries, 2);
+        // 8 -> 17 (chunk 1), 12 (chunk 0), -0.1 (chunk -1).
+        assert_eq!(snapshot.chunk_boundaries, 3);
         assert_eq!(snapshot.teleports_acked, 1);
         assert_eq!(snapshot.keepalives_acked, 1);
         assert_eq!(network.snapshot().frame_bytes_retained, 0);

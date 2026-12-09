@@ -6579,7 +6579,10 @@ async fn door_toggles_while_player_inside_block_and_menu_shift_and_drag_clicks_s
     a.wait(|o| o.blocks.get(&log_pos) == Some(&0)).await;
 
     tokio::time::sleep(Duration::from_millis(550)).await;
+    // A walkable path: vanilla movement validation reverts a move whose
+    // collision path is blocked (the crafting table at [7, 64, 8]).
     for pos in [
+        [8.5, 64., 7.5],
         [6.5, 64., 7.5],
         [6.5, 64., 6.5],
         [9.5, 64., 6.5],

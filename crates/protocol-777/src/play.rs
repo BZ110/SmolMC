@@ -111,12 +111,18 @@ pub fn decode(bytes: &[u8]) -> Result<Event, ProtocolError> {
         // PlayerChunkSender clamps the entire wire f32 range, including NaN.
         0x0b => Event::Batch(f32::from_be_bytes(r.take(4)?.try_into().unwrap())),
         0x1e..=0x21 => {
+            // `containsInvalidValues`: only NaN coordinates are invalid;
+            // infinities are clamped by the listener.
             let position = if id == 0x1e || id == 0x1f {
-                Some([
-                    double(&mut r, true)?,
-                    double(&mut r, true)?,
-                    double(&mut r, true)?,
-                ])
+                let p = [
+                    double(&mut r, false)?,
+                    double(&mut r, false)?,
+                    double(&mut r, false)?,
+                ];
+                if p.iter().any(|v| v.is_nan()) {
+                    return Err(ProtocolError::InvalidMovement);
+                }
+                Some(p)
             } else {
                 None
             };
@@ -331,6 +337,7 @@ pub enum Disconnect {
     Movement,
     Chat,
     Spam,
+    Flying,
 }
 
 pub fn disconnect(reason: Disconnect) -> Vec<u8> {
@@ -339,6 +346,7 @@ pub fn disconnect(reason: Disconnect) -> Vec<u8> {
         Disconnect::Movement => "multiplayer.disconnect.invalid_player_movement",
         Disconnect::Chat => "multiplayer.disconnect.illegal_characters",
         Disconnect::Spam => "disconnect.spam",
+        Disconnect::Flying => "multiplayer.disconnect.flying",
     };
     let mut out = Encoder::with_capacity(0x20, key.len() + 16);
     // Anonymous TAG_Compound with one TAG_String named "translate".

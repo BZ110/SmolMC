@@ -121,6 +121,7 @@ pub const HONOURED: &[&str] = &[
     "network-compression-threshold",
     "enable-status",
     "max-world-size",
+    "allow-flight",
 ];
 
 /// Legacy keys `DedicatedServerProperties` reads once and removes
@@ -462,6 +463,8 @@ pub struct ServerProperties {
     pub enforce_whitelist: bool,
     pub accepts_transfers: bool,
     pub max_tick_time: i64,
+    /// `allow-flight` (`DedicatedServer.allowFlight`).
+    pub allow_flight: bool,
 }
 
 impl ServerProperties {
@@ -501,6 +504,7 @@ impl ServerProperties {
             enforce_whitelist: false,
             accepts_transfers: false,
             max_tick_time: 60_000,
+            allow_flight: false,
             raw: Properties::default(),
         };
         let int = |raw: &Properties, key: &str, default: i32| {
@@ -547,6 +551,7 @@ impl ServerProperties {
         p.white_list = had_white_list.then(|| boolean(&raw, "white-list", true));
         p.enforce_whitelist = boolean(&raw, "enforce-whitelist", false);
         p.accepts_transfers = boolean(&raw, "accepts-transfers", false);
+        p.allow_flight = boolean(&raw, "allow-flight", false);
         p.max_tick_time = raw
             .get("max-tick-time")
             .and_then(java_long)
@@ -714,6 +719,9 @@ pub struct Settings {
     pub enable_status: bool,
     /// `network-compression-threshold`; negative disables compression.
     pub compression_threshold: i32,
+    /// `allow-flight`: exempts every player from the floating kick
+    /// (`clientIsFloating` requires `!server.allowFlight()`).
+    pub allow_flight: bool,
 }
 
 impl Default for Settings {
@@ -723,6 +731,7 @@ impl Default for Settings {
             motd: "A Minecraft Server".into(),
             enable_status: true,
             compression_threshold: 256,
+            allow_flight: false,
         }
     }
 }
