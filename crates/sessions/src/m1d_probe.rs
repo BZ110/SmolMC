@@ -1355,6 +1355,13 @@ async fn pump(
                 let vol = f32::from_be_bytes(r.take(4).unwrap().try_into().unwrap());
                 let pitch = f32::from_be_bytes(r.take(4).unwrap().try_into().unwrap());
                 match name {
+                    // Wave 2: `BlocksAttacks` sounds (disable 0.8, block 1)
+                    // with pitch `0.8 + random * 0.4`.
+                    "minecraft:item.shield.break" | "minecraft:item.shield.block" => {
+                        assert_eq!(cat, 7);
+                        assert!(vol == 0.8 || vol == 1.0);
+                        assert!((0.8..=1.2).contains(&pitch));
+                    }
                     "minecraft:entity.generic.extinguish_fire" => {
                         assert_eq!(cat, 7);
                         assert_eq!(vol, 0.7);

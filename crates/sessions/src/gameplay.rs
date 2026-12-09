@@ -274,6 +274,8 @@ pub struct State {
     pub(crate) charge_floor: u64,
     last_hurt: u64,
     last_damage: f32,
+    /// A hit was ever accepted (the damage cooldown has a reference).
+    hurt_once: bool,
     pub velocity: [f64; 3],
     motion_tick: u64,
     motion_y: f64,
@@ -426,6 +428,7 @@ impl State {
             charge_floor: 20,
             last_hurt: 0,
             last_damage: 0.,
+            hurt_once: false,
             velocity: [0.; 3],
             motion_tick: 0,
             motion_y: spawn[1],
@@ -752,9 +755,9 @@ impl State {
             return None;
         }
         let tick = self.cooldown_tick(now, packet_phase);
-        let fresh = spec.bypass_cooldown
-            || self.last_damage == 0.
-            || tick.saturating_sub(self.last_hurt) >= 10;
+        let fresh =
+            spec.bypass_cooldown || !self.hurt_once || tick.saturating_sub(self.last_hurt) >= 10;
+        self.hurt_once = true;
         let applied = if fresh {
             self.last_hurt = tick;
             damage
@@ -850,7 +853,22 @@ impl State {
             return false;
         }
         let tick = self.cooldown_tick(now, false);
-        if self.last_damage == 0. || tick.saturating_sub(self.last_hurt) >= 10 {
+        self.zero_hit(tick)
+    }
+    /// A hit fully blocked by a shield (`hurtServer` with the blocked
+    /// amount 0): outside the damage cooldown it takes full damage of 0
+    /// (`lastHurt = 0`, the shield's `onBlocked` runs); inside it is
+    /// rejected. `packet_phase` as in [`State::hurt_in_phase`].
+    pub fn blocked_hit(&mut self, now: Instant, packet_phase: bool) -> bool {
+        if self.dead {
+            return false;
+        }
+        let tick = self.cooldown_tick(now, packet_phase);
+        self.zero_hit(tick)
+    }
+    fn zero_hit(&mut self, tick: u64) -> bool {
+        if !self.hurt_once || tick.saturating_sub(self.last_hurt) >= 10 {
+            self.hurt_once = true;
             self.last_hurt = tick;
             self.last_damage = 0.;
             true
@@ -1451,9 +1469,15 @@ pub(crate) fn fluid_depths(
 }
 
 pub fn in_reach(a: EntitySnapshot, b: EntitySnapshot) -> bool {
+    in_attack_range(a, b, 3.0)
+}
+/// `Player.isWithinAttackRange(item, box, 3.0)` with the default
+/// `AttackRange` (`entity_interaction_range`: 3, creative 5): the eye
+/// (float eye height) to the target box, `sqrt(d²) <= range + 3`.
+pub fn in_attack_range(a: EntitySnapshot, b: EntitySnapshot, interaction_range: f64) -> bool {
     let eye = [
         a.position[0],
-        a.position[1] + if a.crouching { 1.27 } else { 1.62 },
+        a.position[1] + f64::from(if a.crouching { 1.27f32 } else { 1.62f32 }),
         a.position[2],
     ];
     let h = if b.crouching { 1.5 } else { 1.8 };
@@ -1463,7 +1487,8 @@ pub fn in_reach(a: EntitySnapshot, b: EntitySnapshot) -> bool {
         .enumerate()
         .map(|(i, v)| (v - v.clamp(min[i], max[i])).powi(2))
         .sum::<f64>()
-        <= 36.
+        .sqrt()
+        <= interaction_range + 3.0
 }
 /// 1.19.4 Mth uses float multiplication/indexing for its 65536-entry table.
 /// Compute only the selected entries, avoiding a retained 256 KiB table.

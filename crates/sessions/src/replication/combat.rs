@@ -34,6 +34,12 @@ struct ShieldHit {
     target_pose: EntitySnapshot,
     damage: f32,
     attacker_is_axe: bool,
+    /// The blocked hit's damage type and causing entity (0 for none), for
+    /// the DamageEvent sent when the shield breaks while blocking.
+    damage_type: i32,
+    source: i32,
+    /// The hit comes with the client's packets (melee).
+    packet_phase: bool,
 }
 
 /// What `ServerPlayer.die` sends: the victim's `PlayerCombatKill` (and the
@@ -243,6 +249,26 @@ impl InstanceDir {
         };
         self.voice(id, name);
     }
+    /// A `PLAYERS` sound with `volume` and pitch `0.8 + random * 0.4`.
+    fn sound_with(&self, id: i32, name: &str, position: [f64; 3], volume: f32) {
+        let mut bytes = [0u8; 12];
+        let _ = openssl::rand::rand_bytes(&mut bytes);
+        let seed = i64::from_be_bytes(bytes[..8].try_into().unwrap());
+        let fraction =
+            (u32::from_be_bytes(bytes[8..].try_into().unwrap()) >> 8) as f32 / (1u32 << 24) as f32;
+        self.effects(
+            id,
+            position,
+            16.,
+            vec![pvp::player_sound(
+                name,
+                position,
+                seed,
+                volume,
+                0.8 + fraction * 0.4,
+            )],
+        );
+    }
     fn sound(&self, id: i32, name: &str, position: [f64; 3]) {
         let mut bytes = [0u8; 8];
         let seed = if openssl::rand::rand_bytes(&mut bytes).is_ok() {
@@ -286,18 +312,18 @@ impl InstanceDir {
             }
             game.inventory.changed();
         }
+        let broke = game.inventory.broken != 0;
         let mut broadcast = Vec::new();
         let mut own = vec![
             game.inventory_packet(),
             game.inventory.attributes(hit.target),
         ];
-        let equip = game.inventory.equipment(hit.target);
-        broadcast.push(equip);
-        broadcast.extend(
-            game.inventory
-                .take_broken()
-                .map(|code| pvp::entity_event(hit.target, code)),
-        );
+        broadcast.push(game.inventory.equipment(hit.target));
+        let breaks: Vec<Vec<u8>> = game
+            .inventory
+            .take_broken()
+            .map(|code| pvp::entity_event(hit.target, code))
+            .collect();
         if hit.attacker_is_axe {
             if let Some(flags) = game.cancel_use(hit.target) {
                 broadcast.push(flags);
@@ -305,24 +331,44 @@ impl InstanceDir {
             game.shield_cooldown_until = Some(now + std::time::Duration::from_secs(5));
             own.push(pvp::cooldown("minecraft:shield", 100));
         }
+        // `hurtServer` goes on with the blocked amount 0: the damage
+        // cooldown decides whether it took full damage.
+        let took_full = game.blocked_hit(now, hit.packet_phase);
         self.critical(hit.target, gameplay::Delivery::packets(None, own));
-        if !broadcast.is_empty() {
-            self.broadcast_critical(hit.target, broadcast, false);
+        self.broadcast_critical(hit.target, broadcast, false);
+        if !breaks.is_empty() {
+            self.broadcast_critical(hit.target, breaks, true);
         }
-        // `BlocksAttacks.disable` plays the disable sound inside
-        // `applyItemBlocking`; `onBlocked` plays the block sound after.
+        // `BlocksAttacks.disable` (in `applyItemBlocking`): volume 0.8;
+        // `onBlocked` after the damage cooldown: volume 1; both with pitch
+        // `0.8 + random * 0.4`.
         if hit.attacker_is_axe {
-            self.sound(
+            self.sound_with(
                 hit.target,
                 "minecraft:item.shield.break",
                 hit.target_pose.position,
+                0.8,
             );
         }
-        self.sound(
-            hit.target,
-            "minecraft:item.shield.block",
-            hit.target_pose.position,
-        );
+        if took_full {
+            if broke {
+                // The use-item stack is empty now, so it has no
+                // `blocks_attacks`: `broadcastDamageEvent` instead.
+                self.broadcast_critical(
+                    hit.target,
+                    vec![pvp::damage(hit.target, hit.source, hit.damage_type)],
+                    true,
+                );
+                self.hurt_voice(hit.target, hit.damage_type, false);
+            } else {
+                self.sound_with(
+                    hit.target,
+                    "minecraft:item.shield.block",
+                    hit.target_pose.position,
+                    1.0,
+                );
+            }
+        }
         true
     }
 
@@ -390,6 +436,7 @@ impl InstanceDir {
             self.critical(target, gameplay::Delivery::packets(None, combat_own));
         }
         let mut packets = Vec::new();
+        let mut hurt_pkt = None;
         if health_pkt.is_some() {
             packets.push(pvp::metadata(target, health));
         }
@@ -414,7 +461,12 @@ impl InstanceDir {
             None => (pvp::damage(target, info.source, info.damage_type), 0.),
         };
         if info.fresh {
-            packets.extend([event, pvp::hurt(target, hurt_yaw)]);
+            packets.push(event);
+            // `ServerPlayer.indicateDamage` (from `dealDefaultKnockback`)
+            // goes to the player only.
+            if !crate::death::no_knockback(info.damage_type) {
+                hurt_pkt = Some(pvp::hurt(target, hurt_yaw));
+            }
             if let Some(vel) = info.velocity {
                 self.critical(
                     target,
@@ -431,6 +483,9 @@ impl InstanceDir {
         }
         if !packets.is_empty() {
             self.broadcast_critical(target, packets, true);
+        }
+        if let Some(pkt) = hurt_pkt {
+            self.critical(target, gameplay::Delivery::packets(None, vec![pkt]));
         }
         if info.fresh {
             self.hurt_voice(target, info.damage_type, dead);
@@ -866,6 +921,7 @@ impl InstanceDir {
             if !game.item_active {
                 return false;
             }
+            let arrow_type = game.damage_types.arrow;
             if self.try_block_shield(
                 &mut game,
                 ShieldHit {
@@ -874,6 +930,9 @@ impl InstanceDir {
                     target_pose: target_pose.state,
                     damage,
                     attacker_is_axe: false,
+                    damage_type: arrow_type,
+                    source: shooter,
+                    packet_phase: false,
                 },
                 now,
             ) {
@@ -943,6 +1002,7 @@ impl InstanceDir {
             if !game.item_active {
                 return false;
             }
+            let explosion_type = game.damage_types.explosion;
             if self.try_block_shield(
                 &mut game,
                 ShieldHit {
@@ -951,6 +1011,9 @@ impl InstanceDir {
                     target_pose: target_pose.state,
                     damage,
                     attacker_is_axe: false,
+                    damage_type: explosion_type,
+                    source: 0,
+                    packet_phase: false,
                 },
                 now,
             ) {
@@ -1540,11 +1603,7 @@ impl InstanceDir {
                 && game.hurt_zero(now)
         };
         if hit {
-            self.broadcast_critical(
-                id,
-                vec![pvp::damage(id, 0, damage_type), pvp::hurt(id, 0.)],
-                true,
-            );
+            self.broadcast_critical(id, vec![pvp::damage(id, 0, damage_type)], true);
         }
     }
 
@@ -1602,8 +1661,10 @@ impl InstanceDir {
             .and_then(|m| m.game.as_ref())
             .map_or((false, None), |g| {
                 let g = g.lock().unwrap();
+                // `getSecondsToDisableBlocking`: only while the axe is the
+                // active item (not while using, e.g., its own shield).
                 (
-                    g.inventory.main().is_axe(),
+                    g.inventory.main().is_axe() && g.active_use.is_none(),
                     g.team_cell.as_ref().map(|c| c.team.load(Relaxed)),
                 )
             });
@@ -1638,6 +1699,9 @@ impl InstanceDir {
                     target_pose: context.target,
                     damage,
                     attacker_is_axe,
+                    damage_type: context.damage_type,
+                    source,
+                    packet_phase: true,
                 },
                 now,
             )
@@ -1776,6 +1840,7 @@ impl InstanceDir {
             self.stop_sleeping(target, true);
         }
         let mut packets = Vec::new();
+        let mut hurt_pkt = None;
         if health_pkt.is_some() {
             packets.push(pvp::metadata(target, health));
         }
@@ -1791,10 +1856,12 @@ impl InstanceDir {
                 .atan2(context.source.position[0] - context.target.position[0])
                 * 57.2957763671875
                 - context.target.rotation[0] as f64) as f32;
-            packets.extend([
-                pvp::damage(target, source, context.damage_type),
-                pvp::hurt(target, yaw),
-            ]);
+            packets.push(pvp::damage(target, source, context.damage_type));
+            // `ServerPlayer.indicateDamage`: the hurt direction, to the
+            // victim only.
+            if !crate::death::no_knockback(context.damage_type) {
+                hurt_pkt = Some(pvp::hurt(target, yaw));
+            }
         }
         if fresh || extra > 0. {
             self.critical(
@@ -1810,6 +1877,9 @@ impl InstanceDir {
         }
         if !packets.is_empty() {
             self.broadcast_critical(target, packets, true);
+        }
+        if let Some(pkt) = hurt_pkt {
+            self.critical(target, gameplay::Delivery::packets(None, vec![pkt]));
         }
         if fresh {
             self.hurt_voice(target, context.damage_type, dead);
@@ -1829,7 +1899,12 @@ impl InstanceDir {
         }
         if actual > 2. {
             let mut pos = context.target.position;
-            pos[1] += if context.target.crouching { 0.75 } else { 0.9 };
+            // `getY(0.5)`: half the float bounding-box height.
+            pos[1] += f64::from(if context.target.crouching {
+                1.5f32
+            } else {
+                1.8f32
+            }) * 0.5;
             self.effects(
                 target,
                 pos,
@@ -3944,14 +4019,27 @@ impl InstanceDir {
                 self.broadcast_critical(id, vec![pvp::swing(id, 0)], false);
             }
             pvp::Action::Attack(target) => {
-                // `ServerGamePacketListenerImpl.handleAttack` ignores spectators.
+                // `ServerGamePacketListenerImpl.handleInteract`: a spectator's
+                // attack only selects a camera target, it never hits.
                 if game.mode == 3 {
                     return;
                 }
                 let mob = self.mobs.entities.get(&target);
                 // The arena PvP switch gates player targets. Mobs can still be
                 // attacked in build worlds with PvP disabled.
+                // PvP off (`--pvp off`): `ServerPlayer.hurtServer` rejects a
+                // player's hit (`canHarmPlayer`), so `Player.attack` plays
+                // the no-damage sound.
                 if mob.is_none() && !game.combat_enabled {
+                    if target != id && self.members[&id].visible.contains(&target) {
+                        game.attack_damage(now);
+                        drop(game);
+                        self.sound(
+                            id,
+                            "minecraft:entity.player.attack.nodamage",
+                            source.state.position,
+                        );
+                    }
                     return;
                 }
                 // `handleAttack`: a `piercing_weapon` attacks only by STAB.
@@ -4000,7 +4088,7 @@ impl InstanceDir {
                             1.0
                         };
                     drop(game);
-                    self.broadcast_critical(id, vec![pvp::swing(id, 0)], false);
+                    // The arm swing comes from the client's own swing packet.
                     if damage <= 0. {
                         return;
                     }
@@ -4045,7 +4133,11 @@ impl InstanceDir {
                     return;
                 };
                 let target_pose = victim.pending.lock().unwrap().latest;
-                if !target_pose.ready || !gameplay::in_reach(source.state, target_pose.state) {
+                // Creative players have `entity_interaction_range` 5.
+                let range = if game.mode == 1 { 5.0 } else { 3.0 };
+                if !target_pose.ready
+                    || !gameplay::in_attack_range(source.state, target_pose.state, range)
+                {
                     return;
                 }
                 if victim.game.is_none() {
@@ -4076,7 +4168,8 @@ impl InstanceDir {
                         1.
                     };
                 drop(game);
-                self.broadcast_critical(id, vec![pvp::swing(id, 0)], false);
+                // The arm swing comes from the client's own swing packet
+                // (`handleAnimate`), not from the attack.
                 // `Player.attack`: with no base damage (and no enchantment
                 // boost) nothing past `onAttack` happens: no sound, no hit.
                 if damage <= 0. {
@@ -4107,7 +4200,8 @@ impl InstanceDir {
                 }
                 {
                     let mut g = shared.lock().unwrap();
-                    if g.item_config.policy != gameplay::InventoryPolicy::ArenaKit {
+                    // `hurtAndBreak` skips players with infinite materials.
+                    if g.mode != 1 && g.item_config.policy != gameplay::InventoryPolicy::ArenaKit {
                         let cost = g.inventory.main().info().map_or(0, |i| i.attack_cost);
                         g.inventory.wear_main(cost);
                     }

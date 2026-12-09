@@ -3176,6 +3176,12 @@ impl Service {
                 {
                     return Err(invalid("unexpected container window"));
                 }
+                // `handleAttack`: attacking oneself is an invalid entity.
+                if action == wire::pvp::Action::Attack(entity) {
+                    let packet = social::kicked("multiplayer.disconnect.invalid_entity_attacked");
+                    deadline(5, connection.outbound.send(&packet)).await?;
+                    return Err(social::closed("attacked itself"));
+                }
                 replica_lease.action(action, player.replica(), damage_type)?;
                 continue;
             }
