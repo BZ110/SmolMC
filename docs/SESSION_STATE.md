@@ -44,6 +44,7 @@ Push state (verified 20:18): `origin/main` = `c9561fe`, so `d99f024` and
 in progress at 20:18. Check with `gh run list --workflow ci.yml --limit 5`.
 
 ## In flight
+- 2026-12-09: c2 merged (bd33b6e..7e94823, docs 6daaaf3): World 693, Combat 1,785, workspace 284/0. Integration agent now in /tmp/vl-work/integ (not main, entity agents are running): stage 0 = /item fix (ctx.entities("targets") vs vanilla arg name "target", ItemCommands.java:64; blocks ~167 combat tests), then perf patches in agent7 order; output format-patch series to scratchpad/integ/series/, applied to main by the coordinator with git am.
 - 2026-12-09: Proceeding autonomously: Decision: started Entities E2E authoring early, in parallel with the c2 merge (test-only, isolated copies, staged at scratchpad/entities/staging, merged into main only AFTER the production push so the run/push step is unaffected). Brief: scratchpad/entities/ENTITIES_EDGE_BRIEF.md. Wave 1 slices running: edge_drops (items/XP orbs), edge_spawn (summon/spawners/despawn), edge_phys (physics/hazards), edge_sync (wire format). Queued wave 2: edge_ai (mob behaviour), edge_ride (vehicles/riding/leash), edge_breed (breeding/taming/villagers).
 
 - 2026-12-09: c2 MERGED (maintainer-approved merge, recorded in `7e94823`; see the Done table and Numbers log; logs and pass lists in scratchpad/merge-c2/logs). Next: perf patch integration in the agreed order, then the user plan (full run, README + push, Entities E2E).
