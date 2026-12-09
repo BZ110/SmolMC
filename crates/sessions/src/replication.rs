@@ -490,7 +490,6 @@ struct InstanceDir {
     time_paused: bool,
     time_anchor: Instant,
     game_time: i64,
-    time_sync_ticks: u8,
     clock_id: i32,
     shared_clock: Option<crate::SharedWorldClock>,
     /// This world's game rules (one atomic load per read).
@@ -584,7 +583,6 @@ impl Directory {
                                     index.sim_tick_mobs(&ctx, now);
                                 }
                                 index.sim_tick_hazards(now);
-                                index.tick_world_time(now);
                                 index.item_next=now+std::time::Duration::from_millis(50);
                             }
                             index.env_tick(now);
@@ -911,7 +909,6 @@ impl InstanceDir {
             time_paused: false,
             time_anchor: Instant::now(),
             game_time: 0,
-            time_sync_ticks: 0,
             clock_id: 0,
             shared_clock: None,
             rules: Arc::clone(&crate::gamerules::DEFAULT),

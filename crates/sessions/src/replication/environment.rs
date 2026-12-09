@@ -51,6 +51,13 @@ impl InstanceDir {
         let started = std::time::Instant::now();
         let mut packets = Vec::new();
         if now >= self.sync_next {
+            // Vanilla's only periodic time packet: the clocks themselves are
+            // sent on join and on change (`ServerClockManager.modifyClock`),
+            // never periodically. The running day time is still recorded for
+            // saves and later joins.
+            if self.time_rate > 0.0 && !self.time_paused && !self.time_frozen {
+                self.sync_shared_clock(self.current_day_time(now), false);
+            }
             packets.push(crate::env::game_time_sync(self.current_game_time(now)));
             self.sync_next = if now.saturating_duration_since(self.sync_next) < SYNC_PERIOD {
                 self.sync_next + SYNC_PERIOD

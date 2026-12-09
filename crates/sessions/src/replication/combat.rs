@@ -557,22 +557,6 @@ impl InstanceDir {
         self.day_time.saturating_add(elapsed_ticks)
     }
 
-    pub(super) fn tick_world_time(&mut self, now: Instant) {
-        if self.members.is_empty() || self.time_rate <= 0.0 || self.time_paused || self.time_frozen
-        {
-            return;
-        }
-        self.time_sync_ticks = self.time_sync_ticks.wrapping_add(1);
-        if self.time_sync_ticks < 20 {
-            return;
-        }
-        self.time_sync_ticks = 0;
-        let ticks = self.current_day_time(now);
-        let gtime = self.current_game_time(now);
-        self.sync_shared_clock(ticks, false);
-        self.broadcast_world_time(gtime, self.clock_id, ticks, self.time_rate, now);
-    }
-
     pub(super) fn sync_shared_clock(&self, ticks: i64, explicit: bool) {
         if let Some(clock) = &self.shared_clock {
             let mut guard = clock.lock().unwrap();
@@ -614,7 +598,6 @@ impl InstanceDir {
         self.day_time = ticks.max(0);
         self.time_anchor = now;
         self.clock_id = clock_id;
-        self.time_sync_ticks = 0;
         self.sync_shared_clock(self.day_time, true);
         // `ServerClockInstance.packNetworkState`: rate 0 while paused or
         // while `advance_time` is false.

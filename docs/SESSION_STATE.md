@@ -41,7 +41,7 @@ Five production command-family subagents, each in an isolated copy
 | Family | Scope | Patch status (20:18) |
 | --- | --- | --- |
 | scores | scoreboard, teams, tags, trigger | MERGED as `790fc34` |
-| env | weather, worldborder, tick, seed, forceload | MERGED (commit "feat: vanilla weather, world border and tick commands", after `08f2e8f`). Conflicts in `commands/mod.rs`, `lib.rs` (respawn: difficulty packet then border/weather; join packet count 13), `m1d_probe.rs`, `replication.rs` (kept `AdvanceTime`/`CommandBlocks` + `EnvWake`, rules + env fields, epoch + env Hub args), `replication/combat.rs` (border refusal before the spectator restriction), `replication/ui.rs`. Integration: `env::EnvState` reads `advance_weather` from `gamerules::of(world)` each tick (setter and server-wide flag removed); `/gamerule advance_weather` sends `WorldOp::EnvWake`; the join clock rate is 0 while `advance_time` is false. Skeleton arrow spread now `14 - 4*difficulty` (fixes flaky `combat::edge_mobs_skeleton::skeleton_arrow_launch_speed_hard`). World shard runs need `--skip natural_rain_starts_by_game_time_180000 --skip natural_rain_lasts_12001_to_24001_ticks --skip edge_waudit_env_weather_clear_default_duration` (600 s watchdog) |
+| env | weather, worldborder, tick, seed, forceload | MERGED as `e862496`. Conflicts in `commands/mod.rs`, `lib.rs` (respawn: difficulty packet then border/weather; join packet count 13), `m1d_probe.rs`, `replication.rs` (kept `AdvanceTime`/`CommandBlocks` + `EnvWake`, rules + env fields, epoch + env Hub args), `replication/combat.rs` (border refusal before the spectator restriction), `replication/ui.rs`. Integration: `env::EnvState` reads `advance_weather` from `gamerules::of(world)` each tick (setter and server-wide flag removed); `/gamerule advance_weather` sends `WorldOp::EnvWake`; the join clock rate is 0 while `advance_time` is false. Skeleton arrow spread now `14 - 4*difficulty` (fixes flaky `combat::edge_mobs_skeleton::skeleton_arrow_launch_speed_hard`). World shard runs need `--skip natural_rain_starts_by_game_time_180000 --skip natural_rain_lasts_12001_to_24001_ticks --skip edge_waudit_env_weather_clear_default_duration` (600 s watchdog) |
 | player | xp, gamemode incl. spectator, spawnpoint, setworldspawn, kill | MERGED as `08f2e8f`. Save format `SMOLWS08` (unclaimed before). Game-mode overlap resolved to ONE path: the connection's `Delivery::GameMode` handler (`lib.rs`) drops an unchanged mode, sends abilities, its own UPDATE_GAME_MODE, GameEvent 3, abilities, and queues UPDATE_GAME_MODE for the other listed instance members via `Lease::broadcast_others`; `replication/ui.rs` only forwards the op (chat's racy `g.mode` guard and `announce_mode` removed; player's `ops.send_to` loop and `info_game_mode` removed). F3+F4 (0x05) uses chat's pre-decode branch with player's `change_game_mode_request` decoding (unknown id = survival, malformed = decode-failure disconnect). `play_login_with_rules` gained the previous-mode argument |
 | exec | setblock, fill, clone, execute, data, function, datapack | MERGED as `d557265` (score access ported to `scoreboard::Board`; limits read from game rules) |
 | chat | PlayerChat relay, /msg family, join/leave messages, PlayerInfo actions, kick/ban/whitelist/save, suggestions, pick item | MERGED as `e47a87e`. Conflicts in `commands/mod.rs` (kept `Board`/exec `Core` + `admin`, merged handler table), `commands/ops.rs` (kept `team` + `address`), `lib.rs` (`Board::join` replaces `ops.join`; join packet count 10). `/teammsg` now uses `scoreboard::Board` teams |
@@ -49,6 +49,20 @@ Five production command-family subagents, each in an isolated copy
 Already merged (patch files stay untracked in `docs/vanilla-likeness/`):
 `prod-command-core`, `prod-items-blocks`, `prod-gamerules`, `prod-mining`.
 Do not re-apply them.
+
+## Side job: performance initiative (started 2026-12-08 ~22:00)
+
+The user asked for seven performance agents (world/terrain, networking,
+simulation, memory, runtime, adversarial scalability, benchmark/verification).
+This is a side job; passing tests stays the main objective. The shared brief is
+`$SCRATCHPAD/perf/PERF_BRIEF.md`. Each
+agent's copy is `/tmp/vl-work/perf-<N>`, a `git archive` of `e862496` with its
+own git repo. Deliverables (`agent<N>-report.md`, `agent<N>-*.patch`, and
+agent 7's `agent7-verification.md`) go to that perf folder, NOT into the repo.
+Merge a perf patch only after agent 7 accepts it with numbers, one at a time,
+with `--3way`, and with the World/Combat shards showing zero regressions. If
+the scratchpad is wiped, the copies under /tmp/vl-work/perf-* still hold the
+work as git commits.
 
 ## Next steps (ordered)
 
@@ -204,3 +218,4 @@ this checkout), **agent** (a subagent's isolated copy), or **README**
 | 2026-12-08 | chat merge (on `44f0834`) | World / Combat shards | 478 / 874 | 1,056 / 2,668 | main. Baseline at `44f0834`: World 430, Combat 874. Chat: World +48 (incl. `edge_session_msg::teammsg_requires_team_and_reaches_only_members`), Combat +0, 0 regressions. Workspace CI step: 242 passed, 0 failed, 12 ignored |
 | 2026-12-08 | player merge (on `e47a87e`) | World / Combat shards | 535 / 883 | 1,056 / 2,668 | main. Player: World +57, Combat +9, 0 regressions. Still failing: `edge_social_tablist::rejoin_login_keeps_game_mode_and_previous` (also failed in the agent's copy). Workspace CI step: 248 passed, 0 failed, 12 ignored |
 | 2026-12-08 | env merge (on `08f2e8f`) | World / Combat shards | 586 / 885 | 1,053 / 2,668 | main. World run with the three 180k-tick weather tests skipped (all three failed before). Env: World +51, Combat +2, 0 regressions (`skeleton_arrow_launch_speed_hard` failed 3 of 4 runs until the arrow spread followed difficulty; then 5/5 and kept). Known-wrong, left failing: `weather::weather_cycle_and_command_exist_in_server_protocol`, `weather_deep::weather_{rain,thunder,clear}_ramps`. Workspace CI step: 254 passed, 0 failed, 13 ignored |
+| 2026-12-08 | one time sync (on `e862496`) | World / Combat shards | 586 / 885 | 1,053 / 2,668 | main. Removed the duplicate every-20-ticks full-clock `SetTime` (`tick_world_time`); the periodic sync is now only vanilla's empty-clock-map packet (`env_tick`), which also records the running day time for saves. Pass lists identical to the env merge (0 new, 0 lost) |
