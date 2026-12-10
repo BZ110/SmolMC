@@ -34,7 +34,7 @@ Slice ID `edge_evt`. All vanilla paths below are relative to `unz/net/minecraft/
   (or `connection.send(new ClientboundEntityEventPacket(...))` for the
   player-directed 9/22/23/24..28) -> `server/level/ServerLevel.java:1263`
   -> `ChunkMap.sendToTrackingPlayersAndSelf(entity, packet)`; the wire format
-  is `network/protocol/game/ClientboundEntityEventPacket.java` (varint entity
+  is `network/protocol/game/ClientboundEntityEventPacket.java` (raw int entity
   id + byte event id).
 - `scripts/vanilla_likeness/edge_evt_derive.py` re-scans `unz/` at derive
   time and asserts the 80 literal `(byte) N` emission sites match the
@@ -118,7 +118,7 @@ only once that is fixed.
 | --- | --- | --- | --- |
 | ENT-edge_evt-01 | MISSING event | `edge_evt_smolmc::snowball_impact_emits_event_3_then_discards` (SmolMC red; stock twin green — `edge_evt_smol1..4.log`) | Vanilla broadcasts 3 on ANY snowball impact then discards (`Snowball.onHit`, `Snowball.java:66-73`). SmolMC drops the snowball on ground impact (`RemoveEntities` observed at t4) but emits NO EntityEvent: the throwable impact path (`crates/sessions/src/replication/entities.rs:728-762`) handles player targets only and never broadcasts. The stock twin proves the harness decodes the event and the fixture is sound. |
 | ENT-edge_evt-02 | MISSING event | `edge_evt_stock::falling_onto_honey_emits_landing_54` (SmolMC red; stock twin green) | SmolMC DOES drop an AI cow from y=66 (EntityMotion/MoveEntity observed accelerating, `edge_evt_smol3.log`) but emits no EntityEvent 54 on the honey landing: no `HoneyBlock.fallOn` / landing-event path exists. Fall simulation present, landing event missing. |
-| ENT-edge_evt-03 | Systemic MISSING surface | grep + all stock-first rows red on SmolMC | SmolMC's EntityEvent emission surface is limited to five families: 3 on entity death (`replication/combat.rs:494,1893`, `replication/mobs.rs:745` via `pvp::death`), 10 sheep grazing (`replication/mobs.rs:376`, `mobs/husbandry.rs:151`), 22/23 reduced-debug-info (`commands/gamerule.rs:69`), 24..28 permission level (`commands/mod.rs:538`), 47..52 equipment break (`inventory.rs:475-482` `take_broken`, consumed at the six `combat.rs` hit paths). NO other catalog code (0..2, 4, 8, 13, 16..17, 19, 32, 40/41, 54, 70, ...) is emitted anywhere. The 10 stock-first setup masks are coverage gaps of this surface, not independent defects. |
+| ENT-edge_evt-03 | Systemic MISSING surface | grep + all stock-first rows red on SmolMC | SmolMC's EntityEvent emission surface is limited to six families: 3 on entity death (`replication/combat.rs:494,1893`, `replication/mobs.rs:745` via `pvp::death`), 9 use-item complete (`pvp::finish_using_item` pvp.rs:577-582 → `replication/combat.rs:3463`), 10 sheep grazing (`replication/mobs.rs:376`, `mobs/husbandry.rs:151`), 22/23 reduced-debug-info (`commands/gamerule.rs:69`), 24..28 permission level (`commands/mod.rs:538`), 47..52 equipment break (`inventory.rs:475-482` `take_broken`, consumed at the six `combat.rs` hit paths). NO other catalog code (0..2, 4, 8, 13, 16..17, 19, 32, 40/41, 54, 70, ...) is emitted anywhere. The 10 stock-first setup masks are coverage gaps of this surface, not independent defects. |
 
 Test-side fixes found by the first stock run (NOT product defects, fixed in
 this slice, never by weakening an expectation): the armor-stand row counted

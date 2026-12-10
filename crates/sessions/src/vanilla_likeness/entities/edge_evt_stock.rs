@@ -782,7 +782,8 @@ async fn firework_rocket_explodes_after_lifetime(b: &Backend) {
 ///   `out::interact` -> one event per feed until 41, then silence.
 /// EXPECT: every feed emits exactly one code in {40, 41}; 41 appears within
 ///   30 feeds ((2/3)^30 < 5e-6); after the first 41, three more feeds emit
-///   no ocelot events.
+///   no further trust events (40/41); an 18 love fall-through is legitimate
+///   per `Animal.java:144-158`.
 /// WHY: bounded-RNG invariant in the established wolf-taming pattern
 ///   (`edge_sync_events.rs`: at most 40 bones, (2/3)^40 < 1e-7).
 /// DETECTS: missing trust events, both events per feed, events after trust,

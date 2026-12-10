@@ -30,7 +30,15 @@ Last updated 2026-12-10 (~13:00).
   copy, mod.rs additive, whole-crate compile clean (33s), run 1/25/26 == smol9,
   0-lost verified on the shared-infra subset (edge_drops_support/xpsrc/
   edge_sync_support == recovered-run1.pass). **Awaiting gate-1 + gate-3/4.**
-- **edge_evt** still authoring (EntityEvent code catalog, scout A7).
+- **edge_evt** integrated (`4935258`): EntityEvent catalog — 73 codes 0..=72
+  (Q4 answered: constants exist past 32 up to BOAT_LAUNCH=72), generated
+  drift-guarded rows + 6 anchors + 15 dual scenarios; SmolMC 9/12/15, stock
+  15/15, mutation controls 4/4. Gate-1 source review (fresh non-author
+  validator): **ACCEPT conditional on doc correction F-1** (-03 row "five
+  families"→six, add code 9 `pvp::finish_using_item`); recommended F-2 (varint
+  → raw int entity id comments) + F-3 (ocelot EXPECT aligned to the legitimate
+  18 love fall-through) also applied — all text-only, re-audit pending. F-4
+  (ocelot window-level positive evidence), F-5, F-6, D-2 deferred non-blocking.
 - **Staged launch artifacts (ready, memory-gated):**
   `scratchpad/entities/NEXT_validator_batch_message.md` (gate-1 review of
   edge_sync2/ai/ride; edge_breed to queue), `NEXT_edge_targets_PROMPT.md`

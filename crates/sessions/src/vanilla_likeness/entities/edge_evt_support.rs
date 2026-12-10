@@ -25,7 +25,7 @@ pub(super) use super::edge_sync2_support::STILL;
 
 /// `(tick, code)` of every `ClientboundEntityEventPacket` for `id`, in
 /// arrival order. Wire source: `network/protocol/game/ClientboundEntityEventPacket.java`
-/// (varint entity id, byte event id); the emission broadcast is
+/// (raw int entity id, byte event id); the emission broadcast is
 /// `server/level/ServerLevel.java:1263 broadcastEntityEvent` ->
 /// `sendToTrackingPlayersAndSelf`.
 pub(super) fn evt_at(ev: &[Event], id: i32) -> Vec<(u64, i8)> {
