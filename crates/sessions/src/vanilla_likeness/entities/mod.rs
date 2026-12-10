@@ -50,3 +50,9 @@ mod edge_sync_types;
 mod edge_sync2_cadence;
 mod edge_sync2_rows;
 mod edge_sync2_support;
+
+mod edge_ai_ambient;
+mod edge_ai_animals;
+mod edge_ai_support;
+mod edge_ai_swell;
+mod edge_ai_targeting;
