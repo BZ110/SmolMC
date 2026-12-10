@@ -83,13 +83,7 @@ async fn rig(b: &Backend, pos: [f64; 3]) -> Client {
 /// Feeds `item` until the tamed bit (index 18, 0x04) sets for a Cat with
 /// the same 1/3-per-attempt invariant as the wolf (`Cat.tryToTame`,
 /// Cat.java:499-508). Returns (bones/foods used, event sequence 6/7).
-async fn tame_with_food(
-    b: &Backend,
-    c: &Client,
-    mob: i32,
-    item: &str,
-    max: u32,
-) -> (u32, Vec<i8>) {
+async fn tame_with_food(b: &Backend, c: &Client, mob: i32, item: &str, max: u32) -> (u32, Vec<i8>) {
     // Clone first: see `tame_wolf` — a held ClientState guard across the
     // await self-deadlocks in `cmd` -> `until`.
     let name = c.st().name.clone();
@@ -103,7 +97,12 @@ async fn tame_with_food(
             .into_iter()
             .filter(|e| *e == 6 || *e == 7)
             .collect();
-        assert_eq!(codes.len(), 1, "vanilla: exactly one taming EntityEvent per feed ({item}): {codes:?}\n{}", fmt_events(&c.events_since(m)));
+        assert_eq!(
+            codes.len(),
+            1,
+            "vanilla: exactly one taming EntityEvent per feed ({item}): {codes:?}\n{}",
+            fmt_events(&c.events_since(m))
+        );
         seq.push(codes[0]);
         let flags = meta_byte(c, mob, IDX_TAMED_FLAGS).unwrap_or(0);
         if flags & 0x04 != 0 {
@@ -153,7 +152,11 @@ async fn sc_wolf_collar_dye_healing_feed_and_full_health_love(b: &Backend) {
     let m0 = a.mark();
     poke(b, &a, wolf).await;
     steps(b, 4).await;
-    assert_eq!(slot(&a, 36).count, 8, "vanilla: dye on a wild wolf is not consumed (Wolf.java:444/487)");
+    assert_eq!(
+        slot(&a, 36).count,
+        8,
+        "vanilla: dye on a wild wolf is not consumed (Wolf.java:444/487)"
+    );
     assert_ne!(
         meta_int(&a, wolf, IDX_WOLF_COLLAR),
         Some(DYE_BLUE),
@@ -163,13 +166,20 @@ async fn sc_wolf_collar_dye_healing_feed_and_full_health_love(b: &Backend) {
 
     // Tame (1/3 per bone; ≤40 bones, failure < 1e-7).
     let _used = tame_wolf(b, &a, wolf, 40).await;
-    assert!(meta_byte(&a, wolf, IDX_TAMED_FLAGS).unwrap_or(0) & 0x04 != 0, "the wolf must be tamed");
+    assert!(
+        meta_byte(&a, wolf, IDX_TAMED_FLAGS).unwrap_or(0) & 0x04 != 0,
+        "the wolf must be tamed"
+    );
 
     // Collar dyeing on the tamed wolf.
     inventory(b, &a, OP, &[(0, "blue_dye", 8)]).await;
     poke(b, &a, wolf).await;
     steps(b, 4).await;
-    assert_eq!(slot(&a, 36).count, 7, "vanilla: dyeing a tamed wolf's collar consumes 1 (Wolf.java:484)");
+    assert_eq!(
+        slot(&a, 36).count,
+        7,
+        "vanilla: dyeing a tamed wolf's collar consumes 1 (Wolf.java:484)"
+    );
     assert_eq!(
         meta_int(&a, wolf, IDX_WOLF_COLLAR),
         Some(DYE_BLUE),
@@ -177,13 +187,21 @@ async fn sc_wolf_collar_dye_healing_feed_and_full_health_love(b: &Backend) {
     );
     poke(b, &a, wolf).await; // same color again: refused
     steps(b, 4).await;
-    assert_eq!(slot(&a, 36).count, 7, "vanilla: the same collar color is not consumed (Wolf.java:482)");
+    assert_eq!(
+        slot(&a, 36).count,
+        7,
+        "vanilla: the same collar color is not consumed (Wolf.java:482)"
+    );
     assert_eq!(meta_int(&a, wolf, IDX_WOLF_COLLAR), Some(DYE_BLUE));
     inventory(b, &a, OP, &[(0, "red_dye", 4)]).await;
     poke(b, &a, wolf).await;
     steps(b, 4).await;
     assert_eq!(slot(&a, 36).count, 3, "vanilla: red dye consumed");
-    assert_eq!(meta_int(&a, wolf, IDX_WOLF_COLLAR), Some(DYE_RED), "collar back to RED (14)");
+    assert_eq!(
+        meta_int(&a, wolf, IDX_WOLF_COLLAR),
+        Some(DYE_RED),
+        "collar back to RED (14)"
+    );
 
     // Damage: 8 full-damage bare-hand hits (15-tick spacing).
     for _ in 0..8 {
@@ -201,7 +219,11 @@ async fn sc_wolf_collar_dye_healing_feed_and_full_health_love(b: &Backend) {
     inventory(b, &a, OP, &[(0, "porkchop", 8)]).await;
     poke(b, &a, wolf).await;
     steps(b, 4).await;
-    assert_eq!(slot(&a, 36).count, 7, "vanilla: `usePlayerItem` consumes the porkchop (TamableAnimal.java:145)");
+    assert_eq!(
+        slot(&a, 36).count,
+        7,
+        "vanilla: `usePlayerItem` consumes the porkchop (TamableAnimal.java:145)"
+    );
     assert_eq!(
         meta_float(&a, wolf, IDX_HEALTH),
         Some(38.0),
@@ -219,9 +241,14 @@ async fn sc_wolf_collar_dye_healing_feed_and_full_health_love(b: &Backend) {
     // Full-health feed: the heal branch is skipped → love entry.
     let m1 = a.mark();
     poke(b, &a, wolf).await;
-    await_event(b, &a, m1, 10, "EntityEvent 18 on the full-health feed", |ev| {
-        has_event(ev, wolf, 18)
-    })
+    await_event(
+        b,
+        &a,
+        m1,
+        10,
+        "EntityEvent 18 on the full-health feed",
+        |ev| has_event(ev, wolf, 18),
+    )
     .await;
     assert_eq!(
         slot(&a, 36).count,
@@ -269,7 +296,12 @@ async fn sc_tamed_wolves_breed_wild_wolves_do_not(b: &Backend) {
     let a = rig(b, [0.5, 64.0, 1.5]).await;
     for y in [64, 65] {
         for p in [
-            [0, y, 2], [1, y, 2], [0, y, 4], [1, y, 4], [-1, y, 3], [2, y, 3],
+            [0, y, 2],
+            [1, y, 2],
+            [0, y, 4],
+            [1, y, 4],
+            [-1, y, 3],
+            [2, y, 3],
         ] {
             b.set_block(p, "stone", &[]).await;
         }
@@ -282,12 +314,16 @@ async fn sc_tamed_wolves_breed_wild_wolves_do_not(b: &Backend) {
     inventory(b, &a, OP, &[(0, "porkchop", 8)]).await;
     let m1 = a.mark();
     poke(b, &a, w1).await;
-    await_event(b, &a, m1, 10, "EntityEvent 18 for wild wolf 1", |ev| has_event(ev, w1, 18))
-        .await;
+    await_event(b, &a, m1, 10, "EntityEvent 18 for wild wolf 1", |ev| {
+        has_event(ev, w1, 18)
+    })
+    .await;
     let m2 = a.mark();
     poke(b, &a, w2).await;
-    await_event(b, &a, m2, 10, "EntityEvent 18 for wild wolf 2", |ev| has_event(ev, w2, 18))
-        .await;
+    await_event(b, &a, m2, 10, "EntityEvent 18 for wild wolf 2", |ev| {
+        has_event(ev, w2, 18)
+    })
+    .await;
     let wolf_kind = vanilla::entity_type("wolf");
     let m3 = a.mark();
     steps(b, 100).await;
@@ -310,7 +346,10 @@ async fn sc_tamed_wolves_breed_wild_wolves_do_not(b: &Backend) {
     steps(b, 5).await;
     for w in [w1, w2] {
         let flags = meta_byte(&a, w, IDX_TAMED_FLAGS).unwrap_or(0);
-        assert!(flags & 0x04 != 0, "wolf #{w} must still be tamed after standing up");
+        assert!(
+            flags & 0x04 != 0,
+            "wolf #{w} must still be tamed after standing up"
+        );
         assert_eq!(
             flags & 0x01,
             0,
@@ -356,14 +395,21 @@ async fn sc_tamed_wolves_breed_wild_wolves_do_not(b: &Backend) {
     // before the mark, so the goal sits at an arbitrary phase: the pup
     // lands anywhere in [mark, mark+122].
     let ev = await_event(b, &a, m4, 130, "the baby wolf AddEntity", |ev| {
-        added(ev, wolf_kind).iter().any(|(_, id, _, _)| *id != w1 && *id != w2)
+        added(ev, wolf_kind)
+            .iter()
+            .any(|(_, id, _, _)| *id != w1 && *id != w2)
     })
     .await;
     let babies = added(&ev, wolf_kind)
         .into_iter()
         .filter(|(_, id, _, _)| *id != w1 && *id != w2)
         .collect::<Vec<_>>();
-    assert_eq!(babies.len(), 1, "exactly one baby wolf:\n{}", fmt_events(&ev));
+    assert_eq!(
+        babies.len(),
+        1,
+        "exactly one baby wolf:\n{}",
+        fmt_events(&ev)
+    );
     let (t_baby, baby, _, _) = babies[0];
     assert!(
         (0..=122).contains(&(t_baby as i64 - m4_tick(&a, m4) as i64)),
@@ -376,7 +422,11 @@ async fn sc_tamed_wolves_breed_wild_wolves_do_not(b: &Backend) {
         m4_tick(&a, m4)
     );
     steps(b, 3).await;
-    assert_eq!(meta_bool(&a, baby, IDX_BABY), Some(true), "vanilla: `spawnChildFromBreeding` sets the pup baby (Animal.java:219)");
+    assert_eq!(
+        meta_bool(&a, baby, IDX_BABY),
+        Some(true),
+        "vanilla: `spawnChildFromBreeding` sets the pup baby (Animal.java:219)"
+    );
     assert!(
         meta_byte(&a, baby, IDX_TAMED_FLAGS).unwrap_or(0) & 0x04 != 0,
         "vanilla: `getBreedOffspring` tames the pup of tamed parents (Wolf.java:595-600)"
@@ -405,10 +455,7 @@ async fn sc_tamed_wolves_breed_wild_wolves_do_not(b: &Backend) {
 
 /// Tick of the first event at/after `mark` (anchor for offset windows).
 fn m4_tick(a: &Client, mark: usize) -> u64 {
-    a.events_since(mark)
-        .first()
-        .map(|e| e.tick)
-        .unwrap_or(0)
+    a.events_since(mark).first().map(|e| e.tick).unwrap_or(0)
 }
 
 /// VANILLA: `Cat.java:452-460` (wild cat + CAT_FOOD → consume +
@@ -437,21 +484,33 @@ async fn sc_cat_taming_food_and_events(b: &Backend) {
     let m0 = a.mark();
     poke(b, &a, cat).await;
     steps(b, 4).await;
-    assert_eq!(slot(&a, 36).count, 8, "vanilla: wheat is not in `cat_food.json`; nothing is consumed (Cat.java:452)");
+    assert_eq!(
+        slot(&a, 36).count,
+        8,
+        "vanilla: wheat is not in `cat_food.json`; nothing is consumed (Cat.java:452)"
+    );
     assert!(
-        event_codes(&a.events_since(m0), cat).iter().all(|e| *e != 6 && *e != 7),
+        event_codes(&a.events_since(m0), cat)
+            .iter()
+            .all(|e| *e != 6 && *e != 7),
         "vanilla: no taming events for a non-food item"
     );
 
     let (used, seq) = tame_with_food(b, &a, cat, "cod", 40).await;
     assert_eq!(*seq.last().unwrap(), 7, "the last event must be the heart");
-    assert!(seq[..seq.len() - 1].iter().all(|e| *e == 6), "smoke before hearts: {seq:?}");
+    assert!(
+        seq[..seq.len() - 1].iter().all(|e| *e == 6),
+        "smoke before hearts: {seq:?}"
+    );
     assert_eq!(
         slot(&a, 36).count,
         64 - used as i32,
         "vanilla: every cod feed consumes exactly 1 (Cat.java:454)"
     );
-    assert!(meta_byte(&a, cat, IDX_TAMED_FLAGS).unwrap_or(0) & 0x04 != 0, "the cat must be tamed");
+    assert!(
+        meta_byte(&a, cat, IDX_TAMED_FLAGS).unwrap_or(0) & 0x04 != 0,
+        "the cat must be tamed"
+    );
     assert_eq!(
         meta(&a, cat, IDX_OWNER),
         Some(MetaValue::OptUuid(Some(a.uuid()))),
@@ -499,21 +558,36 @@ async fn sc_ocelot_trust_not_tame(b: &Backend) {
             .into_iter()
             .filter(|e| *e == 40 || *e == 41)
             .collect();
-        assert_eq!(codes.len(), 1, "vanilla: exactly one trust EntityEvent per cod (Ocelot.java:180/183): {codes:?}\n{}", fmt_events(&a.events_since(m)));
+        assert_eq!(
+            codes.len(),
+            1,
+            "vanilla: exactly one trust EntityEvent per cod (Ocelot.java:180/183): {codes:?}\n{}",
+            fmt_events(&a.events_since(m))
+        );
         seq.push(codes[0]);
         if codes[0] == 41 {
             trusted = true;
             break;
         }
     }
-    assert!(trusted, "ocelot not trusted within 40 cod ((2/3)^40 < 1e-7); {seq:?}");
-    assert!(seq[..seq.len() - 1].iter().all(|e| *e == 40), "40 (smoke) before 41: {seq:?}");
+    assert!(
+        trusted,
+        "ocelot not trusted within 40 cod ((2/3)^40 < 1e-7); {seq:?}"
+    );
+    assert!(
+        seq[..seq.len() - 1].iter().all(|e| *e == 40),
+        "40 (smoke) before 41: {seq:?}"
+    );
     assert_eq!(
         meta_bool(&a, ocelot, IDX_OCELOT_TRUSTING),
         Some(true),
         "vanilla: `setTrusting(true)` syncs DATA_TRUSTING (index 18, Ocelot.java:80-81)"
     );
-    assert_eq!(slot(&a, 36).count, 64 - seq.len() as i32, "each feed consumed 1 cod");
+    assert_eq!(
+        slot(&a, 36).count,
+        64 - seq.len() as i32,
+        "each feed consumed 1 cod"
+    );
 
     // After trust: the gate refuses the trust interaction entirely.
     let m2 = a.mark();
@@ -523,7 +597,10 @@ async fn sc_ocelot_trust_not_tame(b: &Backend) {
         .into_iter()
         .filter(|e| *e == 40 || *e == 41)
         .collect();
-    assert!(after.is_empty(), "vanilla: `!isTrusting()` gates the branch (Ocelot.java:174); no trust events after trust: {after:?}");
+    assert!(
+        after.is_empty(),
+        "vanilla: `!isTrusting()` gates the branch (Ocelot.java:174); no trust events after trust: {after:?}"
+    );
     a.assert_healthy();
 }
 
@@ -570,12 +647,30 @@ async fn sc_parrot_taming_one_in_ten_and_eat_sound(b: &Backend) {
             .into_iter()
             .filter(|e| *e == 6 || *e == 7)
             .collect();
-        assert_eq!(codes.len(), 1, "vanilla: exactly one taming EntityEvent per seed (Parrot.java:268/270): {codes:?}\n{}", fmt_events(&ev));
+        assert_eq!(
+            codes.len(),
+            1,
+            "vanilla: exactly one taming EntityEvent per seed (Parrot.java:268/270): {codes:?}\n{}",
+            fmt_events(&ev)
+        );
         let sounds = sounds_named(&ev, "entity.parrot.eat");
-        assert_eq!(sounds.len(), 1, "vanilla: exactly one PARROT_EAT sound per seed (Parrot.java:262):\n{}", fmt_events(&ev));
+        assert_eq!(
+            sounds.len(),
+            1,
+            "vanilla: exactly one PARROT_EAT sound per seed (Parrot.java:262):\n{}",
+            fmt_events(&ev)
+        );
         match sounds[0].1 {
-            Cb::Sound { source, volume, pitch, .. } => {
-                assert_eq!(source, SRC_NEUTRAL, "the eat sound is NEUTRAL (6) (Parrot.java:373-375)");
+            Cb::Sound {
+                source,
+                volume,
+                pitch,
+                ..
+            } => {
+                assert_eq!(
+                    source, SRC_NEUTRAL,
+                    "the eat sound is NEUTRAL (6) (Parrot.java:373-375)"
+                );
                 assert_eq!(volume, 1.0, "volume 1.0 (Parrot.java:262)");
                 assert!(
                     (0.8..1.2).contains(&pitch),
@@ -590,8 +685,14 @@ async fn sc_parrot_taming_one_in_ten_and_eat_sound(b: &Backend) {
             break;
         }
     }
-    assert!(tamed_at > 0, "parrot not tamed within 200 seeds (0.9^200 < 1e-9); {seq:?}");
-    assert!(seq[..seq.len() - 1].iter().all(|e| *e == 6), "6 (smoke) before 7: {seq:?}");
+    assert!(
+        tamed_at > 0,
+        "parrot not tamed within 200 seeds (0.9^200 < 1e-9); {seq:?}"
+    );
+    assert!(
+        seq[..seq.len() - 1].iter().all(|e| *e == 6),
+        "6 (smoke) before 7: {seq:?}"
+    );
     assert!(
         meta_byte(&a, parrot, IDX_TAMED_FLAGS).unwrap_or(0) & 0x04 != 0,
         "the parrot must be tamed"
@@ -608,7 +709,11 @@ async fn sc_parrot_taming_one_in_ten_and_eat_sound(b: &Backend) {
     poke(b, &a, parrot).await;
     steps(b, 4).await;
     let ev2 = a.events_since(m2);
-    assert_eq!(slot(&a, 36).count, before, "vanilla: the tamed-parrot branch does not consume (Parrot.java:276-281)");
+    assert_eq!(
+        slot(&a, 36).count,
+        before,
+        "vanilla: the tamed-parrot branch does not consume (Parrot.java:276-281)"
+    );
     assert!(
         event_codes(&ev2, parrot).iter().all(|e| *e != 6 && *e != 7),
         "vanilla: no taming events for a tamed parrot:\n{}",
@@ -645,13 +750,23 @@ async fn sc_parrot_cookie_kills(b: &Backend) {
     let m1 = a.mark();
     poke(b, &a, parrot).await;
     steps(b, 4).await;
-    assert_eq!(slot(&a, 36).count, 7, "vanilla: `usePlayerItem` consumes the cookie (Parrot.java:286)");
-    await_event(b, &a, m1, 10, "EntityEvent 3 (death) for the poisoned parrot", |ev| {
-        has_event(ev, parrot, 3)
-    })
+    assert_eq!(
+        slot(&a, 36).count,
+        7,
+        "vanilla: `usePlayerItem` consumes the cookie (Parrot.java:286)"
+    );
+    await_event(
+        b,
+        &a,
+        m1,
+        10,
+        "EntityEvent 3 (death) for the poisoned parrot",
+        |ev| has_event(ev, parrot, 3),
+    )
     .await;
     await_event(b, &a, m1, 35, "RemoveEntities for the dead parrot", |ev| {
-        ev.iter().any(|e| matches!(&e.pkt, Cb::RemoveEntities { ids } if ids.contains(&parrot)))
+        ev.iter()
+            .any(|e| matches!(&e.pkt, Cb::RemoveEntities { ids } if ids.contains(&parrot)))
     })
     .await;
     a.assert_healthy();

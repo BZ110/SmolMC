@@ -162,11 +162,16 @@ pub(super) async fn summon(b: &Backend, w: &Client, kind: &str, pos: [f64; 3], n
     let command = format!("summon minecraft:{kind} {} {nbt}", coords(pos));
     cmd(b, w, &command, "Summoned new ", "commands.summon.success[").await;
     if let Backend::SmolMc(s) = b {
-        s.until(w, 3, &format!("PRECONDITION: AddEntity for /{command}"), |st| {
-            st.events[mark..]
-                .iter()
-                .any(|e| matches!(e.pkt, Cb::AddEntity { kind: k, .. } if k == want))
-        })
+        s.until(
+            w,
+            3,
+            &format!("PRECONDITION: AddEntity for /{command}"),
+            |st| {
+                st.events[mark..]
+                    .iter()
+                    .any(|e| matches!(e.pkt, Cb::AddEntity { kind: k, .. } if k == want))
+            },
+        )
         .await;
     }
     w.events_since(mark)

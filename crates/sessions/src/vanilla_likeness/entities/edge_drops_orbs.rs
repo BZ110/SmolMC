@@ -60,7 +60,14 @@ async fn orb_level(b: &Backend, value: i32) {
     let a = rig(b).await;
     let me = a.st().entity;
     let m = a.mark();
-    let (_, id, _, _) = summon(b, &a, "experience_orb", SPAWN, &format!("{{Value:{value}s}}")).await;
+    let (_, id, _, _) = summon(
+        b,
+        &a,
+        "experience_orb",
+        SPAWN,
+        &format!("{{Value:{value}s}}"),
+    )
+    .await;
     let ev = wait(b, &a, m, 5, "orb pickup and SetExperience", |ev| {
         removed_at(ev, id).is_some() && last_xp(ev).is_some_and(|x| x.2 == value)
     })
@@ -134,7 +141,10 @@ async fn orb_count_cooldown(b: &Backend) {
         "cumulative orb takes per tick (2-tick cooldown):\n{}",
         fmt_events(&ev)
     );
-    assert!(removed_at(&ev, id).is_some(), "orb removed after its Count ran out");
+    assert!(
+        removed_at(&ev, id).is_some(),
+        "orb removed after its Count ran out"
+    );
     assert_eq!(last_xp(&ev).map(|x| x.2), Some(9), "total XP");
     a.assert_healthy();
 }
@@ -160,7 +170,10 @@ async fn two_orbs(b: &Backend) {
         )
         .await;
     }
-    let ids: Vec<i32> = added(&a.events_since(m), orb_kind()).iter().map(|o| o.1).collect();
+    let ids: Vec<i32> = added(&a.events_since(m), orb_kind())
+        .iter()
+        .map(|o| o.1)
+        .collect();
     assert_eq!(ids.len(), 2, "PRECONDITION: two orbs paired");
     begin_exact(b).await;
     exact_cmd(
@@ -179,7 +192,12 @@ async fn two_orbs(b: &Backend) {
     }
     end_exact(b).await;
     let ev = a.events_since(m);
-    assert_eq!(seen, vec![1, 1, 2, 2], "cumulative takes:\n{}", fmt_events(&ev));
+    assert_eq!(
+        seen,
+        vec![1, 1, 2, 2],
+        "cumulative takes:\n{}",
+        fmt_events(&ev)
+    );
     assert_eq!(last_xp(&ev).map(|x| x.2), Some(10), "total XP");
     a.assert_healthy();
 }
@@ -221,11 +239,27 @@ async fn per_player(b: &Backend) {
     collectors.sort_unstable();
     let mut want = vec![ia, ib];
     want.sort_unstable();
-    assert_eq!(collectors, want, "collectors after one tick:\n{}", fmt_events(&ev));
-    assert!(removed_at(&ev, id).is_some(), "orb removed after both takes");
+    assert_eq!(
+        collectors,
+        want,
+        "collectors after one tick:\n{}",
+        fmt_events(&ev)
+    );
+    assert!(
+        removed_at(&ev, id).is_some(),
+        "orb removed after both takes"
+    );
     b.quiet().await;
-    assert_eq!(last_xp(&a.events_since(m)).map(|x| x.2), Some(3), "A's total");
-    assert_eq!(last_xp(&bb.events_since(mb)).map(|x| x.2), Some(3), "B's total");
+    assert_eq!(
+        last_xp(&a.events_since(m)).map(|x| x.2),
+        Some(3),
+        "A's total"
+    );
+    assert_eq!(
+        last_xp(&bb.events_since(mb)).map(|x| x.2),
+        Some(3),
+        "B's total"
+    );
     a.assert_healthy();
     bb.assert_healthy();
 }
@@ -245,7 +279,10 @@ async fn orb_age(b: &Backend) {
         "{Value:1s,Age:5990s,NoGravity:1b}",
     )
     .await;
-    let ev = wait(b, &a, m, 15, "orb despawn", |ev| removed_at(ev, id).is_some()).await;
+    let ev = wait(b, &a, m, 15, "orb despawn", |ev| {
+        removed_at(ev, id).is_some()
+    })
+    .await;
     assert_eq!(removed_at(&ev, id).unwrap() - t0, 10, "ticks until despawn");
     a.assert_healthy();
 }
@@ -263,7 +300,13 @@ async fn orb_age(b: &Backend) {
 async fn orb_follow(b: &Backend, dx: f64, spectator: bool, follows: bool) {
     let a = rig(b).await;
     if spectator {
-        cmd(b, &a, "gamemode spectator", "commands.gamemode.success.self").await;
+        cmd(
+            b,
+            &a,
+            "gamemode spectator",
+            "commands.gamemode.success.self",
+        )
+        .await;
         place(b, &a, OP, SPAWN).await;
     }
     let m = a.mark();
@@ -311,7 +354,10 @@ async fn orb_merge(b: &Backend, gap: i32, age_a: i32) {
         &a,
         "experience_orb",
         at,
-        &format!("{{Value:5s,Age:{age_a}s,NoGravity:1b,UUID:{}}}", uuid_nbt(u)),
+        &format!(
+            "{{Value:5s,Age:{age_a}s,NoGravity:1b,UUID:{}}}",
+            uuid_nbt(u)
+        ),
     )
     .await;
     for _ in 0..gap - 1 {
@@ -327,8 +373,16 @@ async fn orb_merge(b: &Backend, gap: i32, age_a: i32) {
     assert_eq!(ib - ia, gap, "PRECONDITION: entity id gap between the orbs");
     if gap % 40 == 0 {
         let ev = wait(b, &a, m, 3, "merge", |ev| removed_at(ev, ib).is_some()).await;
-        assert_eq!(removed_at(&ev, ib).unwrap() - t0, 1, "merge on the first tick");
-        assert_eq!(data_get(b, &a, u, "Count").await, "2", "A's Count after the merge");
+        assert_eq!(
+            removed_at(&ev, ib).unwrap() - t0,
+            1,
+            "merge on the first tick"
+        );
+        assert_eq!(
+            data_get(b, &a, u, "Count").await,
+            "2",
+            "A's Count after the merge"
+        );
         if age_a > 0 {
             step(b, 15).await;
             let ev = a.events_since(m);

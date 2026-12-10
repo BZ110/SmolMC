@@ -131,15 +131,7 @@ async fn merge_tick(b: &Backend) {
 /// DETECTS: survivor keeping its own (older) age, max instead of min.
 async fn merge_age(b: &Backend) {
     let a = rig(b).await;
-    let (t0, ia, ib, m) = pair(
-        b,
-        &a,
-        P,
-        &stone(2, ",Age:5950s"),
-        P,
-        &stone(1, ",Age:0s"),
-    )
-    .await;
+    let (t0, ia, ib, m) = pair(b, &a, P, &stone(2, ",Age:5950s"), P, &stone(1, ",Age:0s")).await;
     let ev = wait(b, &a, m, 45, "merge", |ev| removed_at(ev, ib).is_some()).await;
     assert_eq!(removed_at(&ev, ib).unwrap() - t0, 40, "merge tick");
     step(b, 70 - 40).await;

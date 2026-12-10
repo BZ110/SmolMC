@@ -132,7 +132,8 @@ fn orb_values(ev: &[Event], orb_kind: i32) -> Vec<i32> {
 }
 
 fn saw_death(ev: &[Event], id: i32) -> bool {
-    ev.iter().any(|e| matches!(e.pkt, Cb::EntityEvent { id: eid, event: 3 } if eid == id))
+    ev.iter()
+        .any(|e| matches!(e.pkt, Cb::EntityEvent { id: eid, event: 3 } if eid == id))
         || ev
             .iter()
             .any(|e| matches!(&e.pkt, Cb::RemoveEntities { ids } if ids.contains(&id)))
@@ -348,7 +349,13 @@ async fn loot_matrix_creeper_player_kill_drops_gunpowder_0_to_2() {
 /// to fail with MISSING FUNCTIONALITY until spiders become spawnable.
 #[tokio::test(start_paused = true)]
 async fn loot_matrix_spider_player_kill_drops_string_0_to_2_and_maybe_eye() {
-    loot_matrix_row("spider", 5, &[("string", 0, 2), ("spider_eye", 0, 1)], false).await;
+    loot_matrix_row(
+        "spider",
+        5,
+        &[("string", 0, 2), ("spider_eye", 0, 1)],
+        false,
+    )
+    .await;
 }
 
 /// VANILLA: `unz/data/minecraft/loot_table/entities/enderman.json`: pool 0
@@ -398,11 +405,16 @@ async fn fall_killed_spider_never_drops_gated_spider_eye() {
     ]);
     let mark = a.mark();
     // Precondition: the fall itself must kill the 16 HP spider (23 damage).
-    s.until(&a, 150, "spider killed by fall damage from y=90 (EntityEvent 3)", |st| {
-        st.events[mark..]
-            .iter()
-            .any(|e| matches!(e.pkt, Cb::EntityEvent { id: eid, event: 3 } if eid == id))
-    })
+    s.until(
+        &a,
+        150,
+        "spider killed by fall damage from y=90 (EntityEvent 3)",
+        |st| {
+            st.events[mark..]
+                .iter()
+                .any(|e| matches!(e.pkt, Cb::EntityEvent { id: eid, event: 3 } if eid == id))
+        },
+    )
     .await;
     s.tick(25).await;
     let ev = a.events_since(mark);
@@ -445,11 +457,16 @@ async fn fall_killed_zombie_drops_no_player_gated_loot_or_experience() {
         out::client_tick_end(),
     ]);
     let mark = a.mark();
-    s.until(&a, 150, "zombie killed by fall damage from y=90 (EntityEvent 3)", |st| {
-        st.events[mark..]
-            .iter()
-            .any(|e| matches!(e.pkt, Cb::EntityEvent { id: eid, event: 3 } if eid == id))
-    })
+    s.until(
+        &a,
+        150,
+        "zombie killed by fall damage from y=90 (EntityEvent 3)",
+        |st| {
+            st.events[mark..]
+                .iter()
+                .any(|e| matches!(e.pkt, Cb::EntityEvent { id: eid, event: 3 } if eid == id))
+        },
+    )
     .await;
     s.tick(25).await;
     let ev = a.events_since(mark);
@@ -568,7 +585,10 @@ async fn player_killed_spiders_drop_spider_eye_within_vanilla_chance() {
             "spider cycle {i} (#{id}) did not die after 5 sword hits:\n{}",
             fmt_events(&ev)
         );
-        eyes += item_drops(&ev, item_kind).get("spider_eye").copied().unwrap_or(0);
+        eyes += item_drops(&ev, item_kind)
+            .get("spider_eye")
+            .copied()
+            .unwrap_or(0);
     }
     assert!(
         eyes >= 1,
@@ -813,11 +833,16 @@ async fn summoned_zombie_with_iron_sword_drops_six_to_eight_xp() {
         out::move_pos([2.5, 64.0, 0.5], true),
         out::client_tick_end(),
     ]);
-    s.until(&a, 30, "SetExperience after collecting equipped-zombie orbs", |st| {
-        st.events[mark..]
-            .iter()
-            .any(|e| matches!(e.pkt, Cb::Experience { total, .. } if total > 0))
-    })
+    s.until(
+        &a,
+        30,
+        "SetExperience after collecting equipped-zombie orbs",
+        |st| {
+            st.events[mark..]
+                .iter()
+                .any(|e| matches!(e.pkt, Cb::Experience { total, .. } if total > 0))
+        },
+    )
     .await;
     s.tick(5).await;
     let ev = a.events_since(mark);

@@ -42,14 +42,14 @@ mod edge_phys_hazards;
 mod edge_phys_motion;
 mod edge_phys_support;
 
+mod edge_sync2_cadence;
+mod edge_sync2_rows;
+mod edge_sync2_support;
 mod edge_sync_add;
 mod edge_sync_events;
 mod edge_sync_meta;
 mod edge_sync_support;
 mod edge_sync_types;
-mod edge_sync2_cadence;
-mod edge_sync2_rows;
-mod edge_sync2_support;
 
 mod edge_ai_ambient;
 mod edge_ai_animals;
@@ -57,25 +57,25 @@ mod edge_ai_support;
 mod edge_ai_swell;
 mod edge_ai_targeting;
 
-mod edge_ride_support;
 mod edge_ride_boats;
 mod edge_ride_minecarts;
+mod edge_ride_support;
 
-mod edge_breed_support;
 mod edge_breed_breeding;
 mod edge_breed_growth;
+mod edge_breed_interact;
+mod edge_breed_support;
 mod edge_breed_tame;
 mod edge_breed_transform;
-mod edge_breed_interact;
 
-mod edge_evt_support;
-mod edge_evt_rows;
 mod edge_evt_catalog;
+mod edge_evt_rows;
 mod edge_evt_smolmc;
 mod edge_evt_stock;
+mod edge_evt_support;
 
-mod edge_targets_support;
-mod edge_targets_zombie;
 mod edge_targets_creeper;
 mod edge_targets_skeleton;
+mod edge_targets_support;
 mod edge_targets_wolf;
+mod edge_targets_zombie;

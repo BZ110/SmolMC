@@ -359,4 +359,3 @@ Slice `edge_breed`: **26 scenarios, dual pattern complete** (one
   reference server; SmolMC deviations classified against unz. Mutation runs
   not performed (F9 optional; the one green test's window proven to have
   teeth by smol7's wrong +24 window → trap-16 reclass).
-

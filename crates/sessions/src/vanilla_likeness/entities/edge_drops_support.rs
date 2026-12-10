@@ -214,7 +214,10 @@ pub(super) async fn summon(
     cmd(
         b,
         c,
-        &format!("summon minecraft:{kind} {} {} {} {nbt}", pos[0], pos[1], pos[2]),
+        &format!(
+            "summon minecraft:{kind} {} {} {} {nbt}",
+            pos[0], pos[1], pos[2]
+        ),
         "commands.summon.success",
     )
     .await;
@@ -426,8 +429,10 @@ pub(super) async fn clear(b: &Backend, c: &Client, name: &str) {
     match b {
         Backend::SmolMc(s) => {
             s.settle().await;
-            s.until(c, 10, "reply to `/clear`", |st| reply(&st.events[mark..]).is_some())
-                .await;
+            s.until(c, 10, "reply to `/clear`", |st| {
+                reply(&st.events[mark..]).is_some()
+            })
+            .await;
         }
         Backend::Stock(s) => {
             for _ in 0..60 {
@@ -639,7 +644,13 @@ pub(super) async fn end_exact(b: &Backend) {
 /// tick, before the next player tick: stock console (`DedicatedServer
 /// .handleConsoleInputs` runs after the player ticks of a tick and its reply
 /// marks the boundary), SmolMC operator chat command (handled between ticks).
-pub(super) async fn exact_cmd(b: &Backend, c: &Client, command: &str, stock_expect: &str, key: &str) {
+pub(super) async fn exact_cmd(
+    b: &Backend,
+    c: &Client,
+    command: &str,
+    stock_expect: &str,
+    key: &str,
+) {
     match b {
         Backend::Stock(s) => {
             s.run(command, stock_expect).await;
@@ -676,9 +687,15 @@ pub(super) async fn settle_exact(b: &Backend) {
 fn edge_drops_support_self_check() {
     // ExperienceOrb.getExperienceValue thresholds.
     assert_eq!(
-        [1, 2, 3, 6, 7, 16, 17, 36, 37, 72, 73, 148, 149, 306, 307, 616, 617, 1236, 1237, 2476, 2477, 9999]
-            .map(experience_value),
-        [1, 1, 3, 3, 7, 7, 17, 17, 37, 37, 73, 73, 149, 149, 307, 307, 617, 617, 1237, 1237, 2477, 2477]
+        [
+            1, 2, 3, 6, 7, 16, 17, 36, 37, 72, 73, 148, 149, 306, 307, 616, 617, 1236, 1237, 2476,
+            2477, 9999
+        ]
+        .map(experience_value),
+        [
+            1, 1, 3, 3, 7, 7, 17, 17, 37, 37, 73, 73, 149, 149, 307, 307, 617, 617, 1237, 1237,
+            2477, 2477
+        ]
     );
     assert_eq!(
         split(4925),

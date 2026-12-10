@@ -117,16 +117,17 @@ fn entity_meta_bool(ev: &[Event], target: i32, idx: u8) -> Option<bool> {
 
 /// All FLOAT health (index 9) updates for `target` in `ev`, oldest first.
 fn health_updates(ev: &[Event], target: i32) -> Vec<f32> {
-    ev.iter().filter_map(|e| match &e.pkt {
-        Cb::EntityData { id, values } if *id == target => {
-            values.iter().find_map(|(k, v)| match (k, v) {
-                (9, MetaValue::Float(h)) => Some(*h),
-                _ => None,
-            })
-        }
-        _ => None,
-    })
-    .collect()
+    ev.iter()
+        .filter_map(|e| match &e.pkt {
+            Cb::EntityData { id, values } if *id == target => {
+                values.iter().find_map(|(k, v)| match (k, v) {
+                    (9, MetaValue::Float(h)) => Some(*h),
+                    _ => None,
+                })
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 /// Count of `DamageEvent` packets for victim `target` with damage type `ty`.
@@ -165,7 +166,9 @@ async fn summon_nbt(s: &Server, op: &Client, kind: &str, pos: [f64; 3], nbt: &st
             Cb::AddEntity { id, kind, .. } if kind == want_kind => Some((id, e.tick)),
             _ => None,
         })
-        .unwrap_or_else(|| panic!("`/summon minecraft:{kind} … {nbt}` succeeded without AddEntity for {kind}"))
+        .unwrap_or_else(|| {
+            panic!("`/summon minecraft:{kind} … {nbt}` succeeded without AddEntity for {kind}")
+        })
 }
 
 /// `creative_slot_named` from `mobs_deep.rs`: a creative-slot packet carrying an item
@@ -334,7 +337,8 @@ async fn feeding_baby_cow_wheat_emits_10_happy_villager_particles_and_accelerate
 
     let happy = count_particles(&ev, "happy_villager");
     assert_eq!(
-        happy, 10,
+        happy,
+        10,
         "vanilla: forcedAgeTimer=40 emits HAPPY_VILLAGER at %4==0 then decrements \
          (AgeableMob.java:201-207) — timers 40,36,…,4 give exactly 10 particles over 40 ticks; \
          got {happy} within 45 ticks:\n{}",
@@ -374,7 +378,8 @@ async fn golden_dandelion_on_baby_cow_locks_age_and_emits_20_pause_particles() {
     let s = Server::start(Spec::survival()).await;
     let a = s.join("AgeLocker").await;
     s.grant_operator(&a).await;
-    s.fixture_inventory(&a, &[(36, "golden_dandelion", 4)]).await;
+    s.fixture_inventory(&a, &[(36, "golden_dandelion", 4)])
+        .await;
     a.move_to([0.5, 64.0, 0.5], true);
     s.tick(1).await;
 
@@ -406,7 +411,8 @@ async fn golden_dandelion_on_baby_cow_locks_age_and_emits_20_pause_particles() {
 
     let pause = count_particles(&ev, "pause_mob_growth");
     assert_eq!(
-        pause, 20,
+        pause,
+        20,
         "vanilla: ageLockParticleTimer=40 emits PAUSE_MOB_GROWTH at %2==0 then decrements \
          (AgeableMob.java:229-243) — timers 40,38,…,2 give exactly 20 particles over 40 ticks; \
          got {pause} within 45 ticks:\n{}",
@@ -508,8 +514,13 @@ async fn unnamed_cod_despawns_beyond_64_blocks_but_named_persists() {
 
     // Unnamed cod: summoned through the vanilla command path (SummonCommand.java:47-50).
     let mark = a.mark();
-    s.command_feedback(&a, "summon minecraft:cod 0.5 64.0 0.5", "commands.summon.success[", 5)
-        .await;
+    s.command_feedback(
+        &a,
+        "summon minecraft:cod 0.5 64.0 0.5",
+        "commands.summon.success[",
+        5,
+    )
+    .await;
     s.tick(2).await;
     let cod1 = a
         .events_since(mark)
@@ -519,7 +530,10 @@ async fn unnamed_cod_despawns_beyond_64_blocks_but_named_persists() {
             _ => None,
         })
         .expect("`/summon minecraft:cod` succeeded without AddEntity for cod");
-    assert!(a.st().entities.contains_key(&cod1), "setup gate: cod tracked near player");
+    assert!(
+        a.st().entities.contains_key(&cod1),
+        "setup gate: cod tracked near player"
+    );
 
     walk_to(&s, &a, [70.5, 64.0, 0.5]).await;
     s.tick(5).await;
@@ -535,8 +549,13 @@ async fn unnamed_cod_despawns_beyond_64_blocks_but_named_persists() {
 
     // Named cod: same trip must not remove it.
     let mark2 = a.mark();
-    s.command_feedback(&a, "summon minecraft:cod -2.5 64.0 0.5", "commands.summon.success[", 5)
-        .await;
+    s.command_feedback(
+        &a,
+        "summon minecraft:cod -2.5 64.0 0.5",
+        "commands.summon.success[",
+        5,
+    )
+    .await;
     s.tick(2).await;
     let cod2 = a
         .events_since(mark2)

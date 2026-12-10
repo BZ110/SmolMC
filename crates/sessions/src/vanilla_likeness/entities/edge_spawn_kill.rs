@@ -29,7 +29,13 @@ use crate::vanilla_likeness::harness::packets::Cb;
 async fn kill_removal_packets_and_id_rules(b: &Backend) {
     let c = setup(b, Env::NIGHT_CREATIVE).await;
     let positions: Vec<[f64; 3]> = (0..100)
-        .map(|i| [-9.5 + 2.0 * (i % 10) as f64, 64.0, 3.5 + 2.0 * (i / 10) as f64])
+        .map(|i| {
+            [
+                -9.5 + 2.0 * (i % 10) as f64,
+                64.0,
+                3.5 + 2.0 * (i / 10) as f64,
+            ]
+        })
         .collect();
     let cows = summon_batch(b, &c, "cow", &positions, "{NoAI:1b}").await;
     let ev = c.events_since(0);
@@ -52,12 +58,29 @@ async fn kill_removal_packets_and_id_rules(b: &Backend) {
     );
     let mut arrows = Vec::new();
     for i in 0..4 {
-        let s = summon(b, &c, "arrow", [-3.5 + 2.0 * f64::from(i), 66.0, 25.5], "{NoGravity:1b}").await;
+        let s = summon(
+            b,
+            &c,
+            "arrow",
+            [-3.5 + 2.0 * f64::from(i), 66.0, 25.5],
+            "{NoGravity:1b}",
+        )
+        .await;
         arrows.push(s.id);
     }
     let m = c.mark();
-    let (t, ev) = ok(b, &c, "kill @e[type=minecraft:arrow]", "commands.kill.success.multiple").await;
-    assert_eq!(args_of(&t).iter().map(flat).collect::<Vec<_>>(), vec!["4"], "arrow kill count");
+    let (t, ev) = ok(
+        b,
+        &c,
+        "kill @e[type=minecraft:arrow]",
+        "commands.kill.success.multiple",
+    )
+    .await;
+    assert_eq!(
+        args_of(&t).iter().map(flat).collect::<Vec<_>>(),
+        vec!["4"],
+        "arrow kill count"
+    );
     let reply_tick = msgs_at(&ev).first().map(|x| x.0).unwrap();
     let rem = removals(&c.events_since(m));
     let mut got: Vec<(i64, Vec<i32>)> = rem
@@ -68,18 +91,35 @@ async fn kill_removal_packets_and_id_rules(b: &Backend) {
     got.sort();
     let mut want: Vec<(i64, Vec<i32>)> = arrows.iter().map(|a| (0, vec![*a])).collect();
     want.sort();
-    assert_eq!(got, want, "arrow removals: one single-id packet each, in the reply tick");
+    assert_eq!(
+        got, want,
+        "arrow removals: one single-id packet each, in the reply tick"
+    );
 
     let m = c.mark();
-    let (t, ev) = ok(b, &c, "kill @e[type=minecraft:cow]", "commands.kill.success.multiple").await;
-    assert_eq!(args_of(&t).iter().map(flat).collect::<Vec<_>>(), vec!["100"], "cow kill count");
+    let (t, ev) = ok(
+        b,
+        &c,
+        "kill @e[type=minecraft:cow]",
+        "commands.kill.success.multiple",
+    )
+    .await;
+    assert_eq!(
+        args_of(&t).iter().map(flat).collect::<Vec<_>>(),
+        vec!["100"],
+        "cow kill count"
+    );
     let t_kill = msgs_at(&ev).first().map(|x| x.0).unwrap();
     b.tick_bulk(19).await;
     b.tick(2).await;
     let ev = c.events_since(m);
     let deaths = cows
         .iter()
-        .filter(|id| entity_events(&ev, **id).iter().any(|(tk, e)| *e == 3 && *tk == t_kill))
+        .filter(|id| {
+            entity_events(&ev, **id)
+                .iter()
+                .any(|(tk, e)| *e == 3 && *tk == t_kill)
+        })
         .count();
     let rem: Vec<(u64, Vec<i32>)> = removals(&ev)
         .into_iter()
@@ -98,7 +138,17 @@ async fn kill_removal_packets_and_id_rules(b: &Backend) {
     let seen_max = adds(&c.events_since(0)).iter().map(|a| a.1).max().unwrap();
     let mut fresh = Vec::new();
     for i in 0..3 {
-        fresh.push(summon(b, &c, "cow", [-3.5 + 3.0 * f64::from(i), 64.0, 27.5], "{NoAI:1b}").await.id);
+        fresh.push(
+            summon(
+                b,
+                &c,
+                "cow",
+                [-3.5 + 3.0 * f64::from(i), 64.0, 27.5],
+                "{NoAI:1b}",
+            )
+            .await
+            .id,
+        );
     }
     assert!(
         fresh[0] > seen_max && fresh[0] < fresh[1] && fresh[1] < fresh[2],

@@ -17,8 +17,8 @@
 use super::edge_ai_support::*;
 use super::edge_spawn_support::*;
 use crate::vanilla_likeness::harness::backend::Backend;
-use crate::vanilla_likeness::harness::packets::Cb;
 use crate::vanilla_likeness::harness::fmt_events;
+use crate::vanilla_likeness::harness::packets::Cb;
 
 /// VANILLA: `world/entity/ai/targeting/TargetingConditions.java` `test`
 ///   (lines 89-95): when `checkLineOfSight` is set (its `forCombat()` default,
@@ -96,10 +96,18 @@ async fn scenario_swell_los(b: &Backend) {
     // swells and detonates. Gate on the explosion — the reliable signal.
     blocks(b, &ring, "air").await;
     let m2 = c.mark();
-    step_until(b, &c, m2, 90, "creeper explodes once it can see the player", |ev| {
-        ev.iter()
-            .any(|e| matches!(&e.pkt, Cb::Explode { radius, .. } if (*radius - 3.0).abs() < 0.01))
-    })
+    step_until(
+        b,
+        &c,
+        m2,
+        90,
+        "creeper explodes once it can see the player",
+        |ev| {
+            ev.iter().any(
+                |e| matches!(&e.pkt, Cb::Explode { radius, .. } if (*radius - 3.0).abs() < 0.01),
+            )
+        },
+    )
     .await;
     b.quiet().await;
     assert!(

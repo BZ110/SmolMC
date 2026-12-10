@@ -17,8 +17,8 @@ use super::edge_ride_support::*;
 use crate::vanilla_likeness::combat::formulas::lp_vec3_roundtrip;
 use crate::vanilla_likeness::combat::sounds;
 use crate::vanilla_likeness::harness::backend::Backend;
-use crate::vanilla_likeness::harness::packets::{Cb, out};
 use crate::vanilla_likeness::harness::fmt_events;
+use crate::vanilla_likeness::harness::packets::{Cb, out};
 
 /// The seven 26.3 minecart registrations (`world/entity/EntityTypes.java`,
 /// all `sized(0.98F, 0.7F).passengerAttachments(0.1875F).clientTrackingRange(8)`).
@@ -103,7 +103,10 @@ async fn minecart_type_pairing_matrix(b: &Backend) {
             .find(|e| matches!(e.pkt, Cb::AddEntity { id: i, .. } if i == *id))
             .unwrap();
         let Cb::AddEntity {
-            pitch, yaw, head_yaw, ..
+            pitch,
+            yaw,
+            head_yaw,
+            ..
         } = &raw.pkt
         else {
             unreachable!()
@@ -195,7 +198,10 @@ async fn furnace_minecart_fuel_boundary_and_run(b: &Backend) {
         matched.len() >= 5,
         "at least five run reports expected, got {}: {:?}",
         matched.len(),
-        reports.iter().map(|r| (r.tick, r.pos[0])).collect::<Vec<_>>()
+        reports
+            .iter()
+            .map(|r| (r.tick, r.pos[0]))
+            .collect::<Vec<_>>()
     );
     for r in reports.iter().filter(|r| r.via != Via::Add) {
         assert!(
@@ -261,11 +267,20 @@ async fn furnace_minecart_fuel_boundary_and_run(b: &Backend) {
          {last}): {obs:?}"
     );
     assert!(
-        matched.len() >= 2 && matched.iter().map(|&(_, _, v)| v).collect::<Vec<_>>().windows(2).all(|w| w[1] >= w[0] - noise),
+        matched.len() >= 2
+            && matched
+                .iter()
+                .map(|&(_, _, v)| v)
+                .collect::<Vec<_>>()
+                .windows(2)
+                .all(|w| w[1] >= w[0] - noise),
         "the observed motions are monotone non-decreasing toward the \
          equilibrium: {obs:?}"
     );
-    assert!(w.st().entities.contains_key(&cart), "the cart stays tracked");
+    assert!(
+        w.st().entities.contains_key(&cart),
+        "the cart stays tracked"
+    );
     w.assert_healthy();
 }
 
@@ -309,7 +324,12 @@ async fn tnt_minecart_activator_primes_and_explodes_at_80(b: &Backend) {
             Cb::EntityEvent { id, event } if *id == cart && *event == 70 => Some(e.tick),
             _ => None,
         })
-        .unwrap_or_else(|| panic!("no EntityEvent(70) on the first tick:\n{}", fmt_events(&ev0)));
+        .unwrap_or_else(|| {
+            panic!(
+                "no EntityEvent(70) on the first tick:\n{}",
+                fmt_events(&ev0)
+            )
+        });
     let primed = sounds(&ev0)
         .into_iter()
         .filter(|s| s.name == "entity.tnt.primed")
@@ -344,7 +364,11 @@ async fn tnt_minecart_activator_primes_and_explodes_at_80(b: &Backend) {
     let (tick, centre) = blasts
         .first()
         .unwrap_or_else(|| panic!("no Explode packet at P+80:\n{}", fmt_events(&ev)));
-    assert_eq!(*tick, p + 80, "the explosion fires exactly 80 ticks after priming");
+    assert_eq!(
+        *tick,
+        p + 80,
+        "the explosion fires exactly 80 ticks after priming"
+    );
     assert_eq!(
         *centre,
         [6.5, 64.0625, 0.5],
@@ -410,7 +434,10 @@ async fn activator_rail_ejects_rider_and_marks_cart_hurt(b: &Backend) {
     .await;
     let mounted = set_passengers_events(&w.events_since(mount_mark));
     assert_eq!(
-        mounted.iter().filter(|(_, v, ps)| *v == cart && *ps == vec![rider]).count(),
+        mounted
+            .iter()
+            .filter(|(_, v, ps)| *v == cart && *ps == vec![rider])
+            .count(),
         2,
         "exactly two mount SetPassengers (player-direct + vehicle-sync):\n{}",
         fmt_events(&w.events_since(mount_mark))
@@ -499,7 +526,10 @@ async fn activator_rail_ejects_rider_and_marks_cart_hurt(b: &Backend) {
         (r.pos[0] - 6.5).abs() <= 2.5 && (r.pos[2] - 0.5).abs() <= 2.5,
         "the rider is dismounted beside the cart: {r:?}"
     );
-    assert!(w.st().entities.contains_key(&cart), "the cart stays tracked");
+    assert!(
+        w.st().entities.contains_key(&cart),
+        "the cart stays tracked"
+    );
     w.assert_healthy();
     watch.assert_healthy();
 }
@@ -548,7 +578,10 @@ async fn minecart_coasts_on_plain_rail_with_096_decay(b: &Backend) {
         matched.len() >= 8,
         "at least eight coast reports expected, got {}: {:?}",
         matched.len(),
-        reports.iter().map(|r| (r.tick, r.pos[0])).collect::<Vec<_>>()
+        reports
+            .iter()
+            .map(|r| (r.tick, r.pos[0]))
+            .collect::<Vec<_>>()
     );
     // The exact 3-tick report cadence is `world::edge_waudit_trk_move`'s
     // contract, measured in exact-drive (real-time) mode; under freeze +
@@ -572,7 +605,10 @@ async fn minecart_coasts_on_plain_rail_with_096_decay(b: &Backend) {
         last_x < 12.5 && last_x < 30.0,
         "the cart coasts towards the 12.5 asymptote and stays on the rails: {last_x}"
     );
-    assert!(w.st().entities.contains_key(&cart), "the cart stays tracked");
+    assert!(
+        w.st().entities.contains_key(&cart),
+        "the cart stays tracked"
+    );
     w.assert_healthy();
 }
 
@@ -724,7 +760,10 @@ async fn rider_forward_input_pushes_stationary_cart(b: &Backend) {
         last_x > 2.5 + 0.5,
         "the cart actually moved east under rider input: {last_x}"
     );
-    assert!(w.st().entities.contains_key(&cart), "the cart stays tracked");
+    assert!(
+        w.st().entities.contains_key(&cart),
+        "the cart stays tracked"
+    );
     w.assert_healthy();
 }
 
@@ -1123,7 +1162,10 @@ async fn dismount_while_moving_minecart_keeps_moving(b: &Backend) {
         "the rider lands beside the track near the cart's dismount position \
          (cart x {mx}): {r:?}"
     );
-    assert!(w.st().entities.contains_key(&cart), "the cart stays tracked");
+    assert!(
+        w.st().entities.contains_key(&cart),
+        "the cart stays tracked"
+    );
     w.assert_healthy();
     watch.assert_healthy();
 }

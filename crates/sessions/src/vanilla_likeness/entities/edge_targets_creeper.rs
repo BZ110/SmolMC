@@ -10,8 +10,8 @@
 use super::edge_spawn_support::*;
 use super::edge_targets_support::*;
 use crate::vanilla_likeness::harness::backend::Backend;
-use crate::vanilla_likeness::harness::packets::Cb;
 use crate::vanilla_likeness::harness::fmt_events;
+use crate::vanilla_likeness::harness::packets::Cb;
 
 /// VANILLA: `world/entity/monster/Creeper.java:79-81` `createAttributes` adds
 ///   only `MOVEMENT_SPEED 0.25` to `Monster.createMonsterAttributes()`
@@ -71,7 +71,8 @@ async fn scenario_acquisition_band(b: &Backend) {
     b.tick_bulk(120).await;
     let ev1 = c.events_since(m1);
     assert!(
-        !ev1.iter().any(|e| matches!(&e.pkt, Cb::Explode { radius, .. } if (*radius - 3.0).abs() < 0.01)),
+        !ev1.iter()
+            .any(|e| matches!(&e.pkt, Cb::Explode { radius, .. } if (*radius - 3.0).abs() < 0.01)),
         "a creeper 27.5 blocks away is beyond the creeper FOLLOW_RANGE 16: \
          it must not acquire, swell or explode:\n{}",
         fmt_events(&ev1)
@@ -102,8 +103,9 @@ async fn scenario_acquisition_band(b: &Backend) {
         250,
         "the creeper detonates once the player is inside its 16-block follow range",
         |ev| {
-            ev.iter()
-                .any(|e| matches!(&e.pkt, Cb::Explode { radius, .. } if (*radius - 3.0).abs() < 0.01))
+            ev.iter().any(
+                |e| matches!(&e.pkt, Cb::Explode { radius, .. } if (*radius - 3.0).abs() < 0.01),
+            )
         },
     )
     .await;

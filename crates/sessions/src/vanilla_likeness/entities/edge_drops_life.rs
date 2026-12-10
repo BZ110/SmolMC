@@ -80,7 +80,10 @@ async fn age_despawn(b: &Backend, age: i32) {
     )
     .await;
     let want = (6000 - age) as u64;
-    let ev = wait(b, &a, m, want + 5, "despawn", |ev| removed_at(ev, id).is_some()).await;
+    let ev = wait(b, &a, m, want + 5, "despawn", |ev| {
+        removed_at(ev, id).is_some()
+    })
+    .await;
     assert_eq!(
         removed_at(&ev, id).unwrap() - t0,
         want,
@@ -352,7 +355,12 @@ async fn water(b: &Backend) {
 ///   0.98 factor, items sliding on forever (no minimum movement).
 async fn slide(b: &Backend) {
     let a = rig(b).await;
-    let rows = [("stone", 3, 0.6f32), ("ice", 5, 0.98), ("packed_ice", 7, 0.98), ("blue_ice", 9, 0.989)];
+    let rows = [
+        ("stone", 3, 0.6f32),
+        ("ice", 5, 0.98),
+        ("packed_ice", 7, 0.98),
+        ("blue_ice", 9, 0.989),
+    ];
     let mut ids = Vec::new();
     for (block, z, fr) in rows {
         cmd(

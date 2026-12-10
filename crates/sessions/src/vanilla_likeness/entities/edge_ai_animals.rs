@@ -71,13 +71,18 @@ async fn scenario_panic(b: &Backend, kind: &str) {
         |ev| !damage_to(ev, m.id).is_empty(),
     )
     .await;
-    b.until(&c, 60, &format!("{kind} flees more than 0.5 blocks after the hit"), |st| {
-        st.entities.get(&m.id).is_some_and(|e| {
-            let dx = e.pos[0] - 2.5;
-            let dz = e.pos[2] - 0.5;
-            dx * dx + dz * dz > 0.25
-        })
-    })
+    b.until(
+        &c,
+        60,
+        &format!("{kind} flees more than 0.5 blocks after the hit"),
+        |st| {
+            st.entities.get(&m.id).is_some_and(|e| {
+                let dx = e.pos[0] - 2.5;
+                let dz = e.pos[2] - 0.5;
+                dx * dx + dz * dz > 0.25
+            })
+        },
+    )
     .await;
     c.assert_healthy();
 }
@@ -132,11 +137,16 @@ async fn scenario_tempt(b: &Backend, kind: &str, food: &str) {
     // The player holds the species' food in the selected hotbar slot.
     hold(b, &c, food, 1).await;
     let home = [0.5, 64.0, 0.5];
-    b.until(&c, 60, &format!("{kind} approaches the {food} holder"), |st| {
-        st.entities
-            .get(&m.id)
-            .is_some_and(|e| horizontal_disp(e.pos, home) < 4.5)
-    })
+    b.until(
+        &c,
+        60,
+        &format!("{kind} approaches the {food} holder"),
+        |st| {
+            st.entities
+                .get(&m.id)
+                .is_some_and(|e| horizontal_disp(e.pos, home) < 4.5)
+        },
+    )
     .await;
     // It stops near the player and stays there (MOVE flag locked by the goal).
     b.tick_bulk(20).await;

@@ -15,8 +15,8 @@
 
 use super::edge_ride_support::*;
 use crate::vanilla_likeness::harness::backend::Backend;
-use crate::vanilla_likeness::harness::packets::{Cb, MetaValue, out};
 use crate::vanilla_likeness::harness::fmt_events;
+use crate::vanilla_likeness::harness::packets::{Cb, MetaValue, out};
 
 /// The 26.3 boat family as registered in `world/entity/EntityTypes.java`:
 /// eleven `boat`-tag hulls (`data/minecraft/tags/entity_type/boat.json`:
@@ -113,7 +113,10 @@ async fn boat_variant_pairing_matrix(b: &Backend) {
             .find(|e| matches!(e.pkt, Cb::AddEntity { id: i, .. } if i == *id))
             .unwrap();
         let Cb::AddEntity {
-            pitch, yaw, head_yaw, ..
+            pitch,
+            yaw,
+            head_yaw,
+            ..
         } = &raw.pkt
         else {
             unreachable!()
@@ -194,7 +197,10 @@ async fn boat_underwater_ejection_when_submerged(b: &Backend) {
     // direct copy; the vehicle's `ServerEntity.sendChanges` sends the sync
     // copy (passenger list != lastPassengers).
     assert_eq!(
-        mounts.iter().filter(|(_, v, ps)| *v == boat && *ps == vec![rider]).count(),
+        mounts
+            .iter()
+            .filter(|(_, v, ps)| *v == boat && *ps == vec![rider])
+            .count(),
         2,
         "exactly two mount SetPassengers (player-direct + vehicle-sync):\n{}",
         fmt_events(&w.events_since(mount_mark))
@@ -326,7 +332,9 @@ async fn boat_damage_of_four_survives_and_decays(b: &Backend) {
         "first DAMAGE report is 40.0 or 39.0, got {damages:?}"
     );
     assert!(
-        damages.windows(2).all(|w| (w[0].1 - w[1].1 - 1.0).abs() < 1e-6),
+        damages
+            .windows(2)
+            .all(|w| (w[0].1 - w[1].1 - 1.0).abs() < 1e-6),
         "DAMAGE decays by 1.0: {damages:?}"
     );
     assert!(
@@ -337,7 +345,10 @@ async fn boat_damage_of_four_survives_and_decays(b: &Backend) {
         removed_at(&ev, boat).is_none(),
         "4.0 generic damage (accumulated 40.0) must not destroy the boat"
     );
-    assert!(w.st().entities.contains_key(&boat), "the boat stays tracked");
+    assert!(
+        w.st().entities.contains_key(&boat),
+        "the boat stays tracked"
+    );
     w.assert_healthy();
 }
 
@@ -394,9 +405,9 @@ async fn boat_damage_above_four_destroys_and_drops(b: &Backend, drops: bool) {
         let id = item.1;
         b.tick(1).await;
         let stacks = meta_values(&w.events_since(mark), id, META_ITEM);
-        let (tick, value) = stacks
-            .first()
-            .unwrap_or_else(|| panic!("the dropped item must sync DATA_ITEM:\n{}", fmt_events(&ev)));
+        let (tick, value) = stacks.first().unwrap_or_else(|| {
+            panic!("the dropped item must sync DATA_ITEM:\n{}", fmt_events(&ev))
+        });
         let MetaValue::Stack(stack) = value else {
             panic!("DATA_ITEM must be a stack, got {value:?} at tick {tick}");
         };
@@ -411,7 +422,10 @@ async fn boat_damage_above_four_destroys_and_drops(b: &Backend, drops: bool) {
             fmt_events(&ev2)
         );
     }
-    assert!(!w.st().entities.contains_key(&boat), "the broken boat is untracked");
+    assert!(
+        !w.st().entities.contains_key(&boat),
+        "the broken boat is untracked"
+    );
     w.assert_healthy();
 }
 
@@ -449,7 +463,10 @@ async fn boat_falls_unharmed_and_lands_at_ground(b: &Backend) {
         matched.len() >= 4,
         "at least four fall reports expected, got {}: {:?}",
         matched.len(),
-        reports.iter().map(|r| (r.tick, r.pos[1])).collect::<Vec<_>>()
+        reports
+            .iter()
+            .map(|r| (r.tick, r.pos[1]))
+            .collect::<Vec<_>>()
     );
     // Motion: (0, -0.04k, 0) until the landing tick, then it stops being sent.
     let mut motion_path: Vec<[f64; 3]> = Vec::new();
@@ -473,7 +490,10 @@ async fn boat_falls_unharmed_and_lands_at_ground(b: &Backend) {
         "a landing boat takes no damage metadata:\n{}",
         fmt_refs(meta.as_slice())
     );
-    assert!(w.st().entities.contains_key(&boat), "the hull stays tracked");
+    assert!(
+        w.st().entities.contains_key(&boat),
+        "the hull stays tracked"
+    );
     assert!(
         (w.st().entities[&boat].pos[1] - 64.0).abs() <= POS_TOL,
         "rests at ground"
@@ -513,7 +533,9 @@ async fn boat_mount_shift_dismount_and_immediate_remount(b: &Backend) {
     let rider = w.entity();
     // No SetPassengers before the first mount (the empty boat never pairs one).
     assert!(
-        set_passengers_events(&w.st().events).iter().all(|(_, v, _)| *v != boat),
+        set_passengers_events(&w.st().events)
+            .iter()
+            .all(|(_, v, _)| *v != boat),
         "an empty boat must not emit SetPassengers before mounting"
     );
     w.send(out::interact(boat, 0, [0.0, 0.2, 0.0], false));

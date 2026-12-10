@@ -137,9 +137,7 @@ pub(super) async fn observer(b: &Backend, name: &str, pos: [f64; 3]) -> Client {
             s.fixture_game_mode(&w, 1).await;
             w.st().position = Some(pos);
             w.send_all(vec![
-                crate::vanilla_likeness::harness::packets::out::move_pos_rot(
-                    pos, -90.0, 0.0, true,
-                ),
+                crate::vanilla_likeness::harness::packets::out::move_pos_rot(pos, -90.0, 0.0, true),
                 crate::vanilla_likeness::harness::packets::out::client_tick_end(),
             ]);
             s.tick(1).await;
@@ -172,9 +170,7 @@ pub(super) async fn extra_watcher(b: &Backend, name: &str, pos: [f64; 3]) -> Cli
             s.fixture_game_mode(&w, 1).await;
             w.st().position = Some(pos);
             w.send_all(vec![
-                crate::vanilla_likeness::harness::packets::out::move_pos_rot(
-                    pos, -90.0, 0.0, true,
-                ),
+                crate::vanilla_likeness::harness::packets::out::move_pos_rot(pos, -90.0, 0.0, true),
                 crate::vanilla_likeness::harness::packets::out::client_tick_end(),
             ]);
             s.tick(1).await;
@@ -223,9 +219,7 @@ pub(super) async fn survival_observer(b: &Backend, name: &str, pos: [f64; 3]) ->
             s.fixture_game_mode(&w, 0).await;
             w.st().position = Some(pos);
             w.send_all(vec![
-                crate::vanilla_likeness::harness::packets::out::move_pos_rot(
-                    pos, -90.0, 0.0, true,
-                ),
+                crate::vanilla_likeness::harness::packets::out::move_pos_rot(pos, -90.0, 0.0, true),
                 crate::vanilla_likeness::harness::packets::out::client_tick_end(),
             ]);
             s.tick(1).await;
@@ -273,11 +267,16 @@ pub(super) async fn summon(b: &Backend, w: &Client, kind: &str, pos: [f64; 3], n
     let command = format!("summon minecraft:{kind} {} {nbt}", coords(pos));
     cmd(b, w, &command, "Summoned new ", "commands.summon.success[").await;
     if let Backend::SmolMc(s) = b {
-        s.until(w, 3, &format!("PRECONDITION: AddEntity for /{command}"), |st| {
-            st.events[mark..]
-                .iter()
-                .any(|e| matches!(e.pkt, Cb::AddEntity { kind: k, .. } if k == want))
-        })
+        s.until(
+            w,
+            3,
+            &format!("PRECONDITION: AddEntity for /{command}"),
+            |st| {
+                st.events[mark..]
+                    .iter()
+                    .any(|e| matches!(e.pkt, Cb::AddEntity { kind: k, .. } if k == want))
+            },
+        )
         .await;
     }
     w.events_since(mark)
@@ -351,10 +350,7 @@ pub(super) async fn tp_entity(b: &Backend, w: &Client, selector: &str, pos: [f64
 pub(super) async fn hotbar_count(b: &Backend, c: &Client, slot: usize) -> i32 {
     b.refresh_inventory(c).await;
     let st = c.st();
-    st.inventory
-        .get(36 + slot)
-        .map(|s| s.count)
-        .unwrap_or(0)
+    st.inventory.get(36 + slot).map(|s| s.count).unwrap_or(0)
 }
 
 // ------------------------------------------------------------- decoders
@@ -690,7 +686,10 @@ pub(super) fn move_vehicle(pos: [f64; 3], yaw: f32, pitch: f32, on_ground: bool)
 
 /// `ServerboundPaddleBoatPacket` (two booleans: left, right).
 pub(super) fn paddle_boat(left: bool, right: bool) -> Vec<u8> {
-    Wr::packet(vanilla::play_sb::PADDLE_BOAT).bool(left).bool(right).finish()
+    Wr::packet(vanilla::play_sb::PADDLE_BOAT)
+        .bool(left)
+        .bool(right)
+        .finish()
 }
 
 /// `sounds/SoundSource.java` ordinals (MASTER 0 … BLOCKS 4 … NEUTRAL 6);

@@ -8,8 +8,8 @@
 use super::edge_ai_support::*;
 use super::edge_spawn_support::*;
 use crate::vanilla_likeness::harness::backend::Backend;
-use crate::vanilla_likeness::harness::packets::out;
 use crate::vanilla_likeness::harness::fmt_events;
+use crate::vanilla_likeness::harness::packets::out;
 
 /// VANILLA: `world/entity/ai/goal/target/HurtByTargetGoal.java`:
 ///   `HURT_BY_TARGETING = TargetingConditions.forCombat().ignoreLineOfSight()
@@ -94,9 +94,14 @@ async fn scenario_hurt_by_invisible(b: &Backend) {
     c.send(out::attack(z.id));
     // The DamageEvent lands a few server ticks after the attack packet, so
     // wait for it boundedly rather than sampling after a fixed 2 ticks.
-    step_until(b, &c, hit, 10, "the punch registers a DamageEvent for the zombie", |ev| {
-        !damage_to(ev, z.id).is_empty()
-    })
+    step_until(
+        b,
+        &c,
+        hit,
+        10,
+        "the punch registers a DamageEvent for the zombie",
+        |ev| !damage_to(ev, z.id).is_empty(),
+    )
     .await;
     let hit_ev = c.events_since(hit);
     assert!(
@@ -109,9 +114,12 @@ async fn scenario_hurt_by_invisible(b: &Backend) {
     // HurtByTargetGoal (ignores invisibility, no range) sets the target; the
     // zombie paths the 5.0 blocks and melee-attacks.
     let after = c.mark();
-    b.until(&c, 120, "the punched zombie attacks the invisible player", |st| {
-        !damage_from(&st.events[after..], me, z.id).is_empty()
-    })
+    b.until(
+        &c,
+        120,
+        "the punched zombie attacks the invisible player",
+        |st| !damage_from(&st.events[after..], me, z.id).is_empty(),
+    )
     .await;
     let ev = c.events_since(after);
     assert!(
@@ -189,9 +197,14 @@ async fn scenario_nearest_of_two(b: &Backend) {
     let a_id = a.entity();
     let mark_a = a.mark();
     let mark_f = far.mark();
-    step_until(b, &a, mark_a, 120, "the zombie melee-attacks the nearer player", |ev| {
-        !damage_from(ev, a_id, z.id).is_empty()
-    })
+    step_until(
+        b,
+        &a,
+        mark_a,
+        120,
+        "the zombie melee-attacks the nearer player",
+        |ev| !damage_from(ev, a_id, z.id).is_empty(),
+    )
     .await;
 
     let ev_a = a.events_since(mark_a);

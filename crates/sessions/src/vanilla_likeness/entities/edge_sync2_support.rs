@@ -12,8 +12,8 @@
 //! stationary-mob NBT this slice needs. Every expected value is sourced from
 //! `unz/` and cited per test; nothing here computes an expectation from
 //! SmolMC. Paths below are relative to `unz/net/minecraft/`.
-use crate::vanilla_likeness::harness::packets::Cb;
 use crate::vanilla_likeness::harness::Event;
+use crate::vanilla_likeness::harness::packets::Cb;
 
 /// NBT for a summoned mob that must not run AI and stands on the ground:
 /// `Mob.isEffectiveAi()` false (no `travel`, no gravity, no goals), resting
@@ -52,5 +52,8 @@ pub(super) fn position_refreshes(ev: &[Event], id: i32) -> Vec<&Event> {
 
 /// The tick stamps of `ev` entries that are position refreshes for `id`.
 pub(super) fn position_refresh_ticks(ev: &[Event], id: i32) -> Vec<u64> {
-    position_refreshes(ev, id).into_iter().map(|e| e.tick).collect()
+    position_refreshes(ev, id)
+        .into_iter()
+        .map(|e| e.tick)
+        .collect()
 }

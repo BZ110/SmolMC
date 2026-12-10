@@ -100,17 +100,16 @@ fn removed_tick(events: &[Event], id: i32) -> Option<u64> {
 /// embedding; the implementation under test does not broadcast the `IN_GROUND`
 /// metadata itself. Panics with the sample dump if the arrow never stops
 /// within `max_ticks` (it missed the wall).
-async fn wait_for_motion_stop(
-    s: &Server,
-    client: &Client,
-    arrow_id: i32,
-    max_ticks: u64,
-) -> u64 {
+async fn wait_for_motion_stop(s: &Server, client: &Client, arrow_id: i32, max_ticks: u64) -> u64 {
     let mut last: Option<([f64; 3], u64)> = None;
     for _ in 0..max_ticks {
         s.tick(1).await;
         // Read into a local so no state guard is held across ticks.
-        let cur = client.st().entities.get(&arrow_id).map(|e| (e.pos, s.now()));
+        let cur = client
+            .st()
+            .entities
+            .get(&arrow_id)
+            .map(|e| (e.pos, s.now()));
         let Some(cur) = cur else {
             panic!(
                 "arrow #{arrow_id} disappeared before embedding in the wall \
@@ -134,7 +133,8 @@ async fn wait_for_motion_stop(
 /// Build the proven stone-wall setup: a 3-wide, 4-tall stone wall at z=4 and
 /// the shooter standing at [0.5, 64.0, 0.5] facing south (+Z).
 async fn stone_wall_setup(s: &Server, client: &Client) {
-    s.fixture_inventory(client, &[(36, "bow", 1), (9, "arrow", 1)]).await;
+    s.fixture_inventory(client, &[(36, "bow", 1), (9, "arrow", 1)])
+        .await;
     for y in 64..=67 {
         for x in -1..=1 {
             s.fixture_block([x, y, 4], "stone", &[]).await;
@@ -182,12 +182,9 @@ async fn embedded_arrow_despawns_1200_ticks_after_embedding() {
     // One bounded wait: vanilla removes the arrow at life >= 1200, i.e. right
     // after the embed boundary; anything earlier (wrong lifetime constant) or
     // later fails the window assertion below with full diagnostics.
-    s.until(
-        &a,
-        1210,
-        "embedded arrow despawns at life >= 1200",
-        |st| removed_tick(&st.events[mark..], arrow_id).is_some(),
-    )
+    s.until(&a, 1210, "embedded arrow despawns at life >= 1200", |st| {
+        removed_tick(&st.events[mark..], arrow_id).is_some()
+    })
     .await;
     let ev = a.events_since(mark);
     let removed = removed_tick(&ev, arrow_id).expect("until just observed the removal");
@@ -301,11 +298,7 @@ async fn embedded_arrow_pickup_waits_out_seven_tick_shake_time() {
 /// tracked position once per server tick until it disappears (max 16 ticks).
 /// Returns the entity id and `(pos, tick)` samples taken purely from the
 /// client's entity view, so every interval spans exactly one server tick.
-async fn sample_flight(
-    s: &Server,
-    client: &Client,
-    item: &str,
-) -> (i32, Vec<([f64; 3], u64)>) {
+async fn sample_flight(s: &Server, client: &Client, item: &str) -> (i32, Vec<([f64; 3], u64)>) {
     let kind = vanilla::entity_type(item);
     let mark = client.mark();
     client.send(out::use_item(0, 1, 0.0, 0.0));
@@ -502,7 +495,8 @@ async fn experience_bottle_flight_overrides_gravity_to_007() {
     let s = Server::start(Spec::survival()).await;
     s.service.enable_control().expect("enable_control");
     let a = s.join("Bottler").await;
-    s.fixture_inventory(&a, &[(36, "experience_bottle", 1)]).await;
+    s.fixture_inventory(&a, &[(36, "experience_bottle", 1)])
+        .await;
     a.move_to([0.5, 64.0, 0.5], true);
     s.tick(1).await;
 
@@ -540,12 +534,14 @@ async fn arrow_water_column_applies_vanilla_water_inertia() {
     let s = Server::start(Spec::survival()).await;
     s.service.enable_control().expect("enable_control");
     let a = s.join("HydroArchery").await;
-    s.fixture_inventory(&a, &[(36, "bow", 1), (9, "arrow", 1)]).await;
+    s.fixture_inventory(&a, &[(36, "bow", 1), (9, "arrow", 1)])
+        .await;
     // Unsupported water sources at y=65, z=10..16 — no platform underneath:
     // the arrow descends ~0.2 blocks/tick and would otherwise clip the floor
     // mid-column, truncating a delta with the collision sub-step snap.
     for z in 10..=16 {
-        s.fixture_block([0, 65, z], "water", &[("level", "0")]).await;
+        s.fixture_block([0, 65, z], "water", &[("level", "0")])
+            .await;
     }
     a.move_to([0.5, 64.0, 0.5], true);
     s.tick(1).await;
@@ -591,7 +587,8 @@ async fn arrow_water_column_applies_vanilla_water_inertia() {
     let mut water_ratios: Vec<(u64, f64)> = Vec::new();
     let mut air_ratios: Vec<(u64, f64)> = Vec::new();
     for k in 1..d_val.len() {
-        if d_tick[k] - d_tick[k - 1] != 1 || d_val[k - 1][2].abs() < 0.5 || d_val[k][2].abs() < 0.5 {
+        if d_tick[k] - d_tick[k - 1] != 1 || d_val[k - 1][2].abs() < 0.5 || d_val[k][2].abs() < 0.5
+        {
             continue;
         }
         // Boundary sample between the two deltas: samples index of d_tick[k]-1.
@@ -676,7 +673,8 @@ async fn burning_arrow_entering_water_loses_on_fire_flag() {
     let s = Server::start(Spec::survival()).await;
     s.service.enable_control().expect("enable_control");
     let a = s.join("SteamArcher").await;
-    s.fixture_inventory(&a, &[(36, "bow", 1), (9, "arrow", 1)]).await;
+    s.fixture_inventory(&a, &[(36, "bow", 1), (9, "arrow", 1)])
+        .await;
     // Proven lava setup from projectiles_deep (raised source at [0,65,3] with
     // glass sides and stone beneath), then a water column beyond it.
     s.fixture_block([0, 64, 3], "stone", &[]).await;
@@ -686,7 +684,8 @@ async fn burning_arrow_entering_water_loses_on_fire_flag() {
     s.fixture_block([0, 65, 3], "lava", &[("level", "0")]).await;
     for z in 5..=7 {
         s.fixture_block([0, 64, z], "stone", &[]).await;
-        s.fixture_block([0, 65, z], "water", &[("level", "0")]).await;
+        s.fixture_block([0, 65, z], "water", &[("level", "0")])
+            .await;
     }
     a.move_to([0.5, 64.0, 0.5], true);
     s.tick(1).await;

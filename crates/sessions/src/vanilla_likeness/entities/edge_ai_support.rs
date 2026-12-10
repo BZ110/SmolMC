@@ -11,8 +11,8 @@
 //! setup, summon, command-reply and waiting helpers are reused from
 //! `edge_spawn_support` (no shared file is edited).
 
-use crate::vanilla_likeness::harness::packets::Cb;
 use crate::vanilla_likeness::harness::Event;
+use crate::vanilla_likeness::harness::packets::Cb;
 
 /// Every `Cb::RotateHead` for `id`: (tick, packed byte yaw).
 pub(super) fn rotate_heads(ev: &[Event], id: i32) -> Vec<(u64, i8)> {

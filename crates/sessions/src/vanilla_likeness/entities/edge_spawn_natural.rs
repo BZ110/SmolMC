@@ -61,7 +61,10 @@ async fn spawn_mobs_false_spawns_nothing(b: &Backend) {
     let c = setup(b, NATURAL_NIGHT).await;
     ok(b, &c, "gamerule spawn_mobs false", "commands.gamerule.set").await;
     let (found, ev) = window(b, &c, |k| !incidental(k)).await;
-    assert!(found.is_empty(), "spawn_mobs false: no mob in {WINDOW} ticks; got {found:?}\n{ev}");
+    assert!(
+        found.is_empty(),
+        "spawn_mobs false: no mob in {WINDOW} ticks; got {found:?}\n{ev}"
+    );
     c.assert_healthy();
 }
 
@@ -70,9 +73,18 @@ async fn spawn_mobs_false_spawns_nothing(b: &Backend) {
 /// DETECTS: spawn_monsters ignored.
 async fn spawn_monsters_false_spawns_no_monster(b: &Backend) {
     let c = setup(b, NATURAL_NIGHT).await;
-    ok(b, &c, "gamerule spawn_monsters false", "commands.gamerule.set").await;
+    ok(
+        b,
+        &c,
+        "gamerule spawn_monsters false",
+        "commands.gamerule.set",
+    )
+    .await;
     let (found, ev) = window(b, &c, is_monster_type).await;
-    assert!(found.is_empty(), "spawn_monsters false: no monster in {WINDOW} ticks; got {found:?}\n{ev}");
+    assert!(
+        found.is_empty(),
+        "spawn_monsters false: no monster in {WINDOW} ticks; got {found:?}\n{ev}"
+    );
     c.assert_healthy();
 }
 
@@ -91,7 +103,10 @@ async fn noon_spawns_no_monster(b: &Backend) {
     )
     .await;
     let (found, ev) = window(b, &c, is_monster_type).await;
-    assert!(found.is_empty(), "noon light: no monster in {WINDOW} ticks; got {found:?}\n{ev}");
+    assert!(
+        found.is_empty(),
+        "noon light: no monster in {WINDOW} ticks; got {found:?}\n{ev}"
+    );
     c.assert_healthy();
 }
 
@@ -111,7 +126,10 @@ async fn peaceful_spawns_no_monster(b: &Backend) {
     let c = setup(b, NATURAL_NIGHT).await;
     ok(b, &c, "difficulty peaceful", "commands.difficulty.success").await;
     let (found, ev) = window(b, &c, is_not_in_peaceful_type).await;
-    assert!(found.is_empty(), "peaceful: no not-in-peaceful monster in {WINDOW} ticks; got {found:?}\n{ev}");
+    assert!(
+        found.is_empty(),
+        "peaceful: no not-in-peaceful monster in {WINDOW} ticks; got {found:?}\n{ev}"
+    );
     c.assert_healthy();
 }
 

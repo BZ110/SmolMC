@@ -176,7 +176,11 @@ pub(super) fn level_events(ev: &[Event], kind: i32) -> Vec<(u64, [i32; 3])> {
 }
 
 /// The first event index (>= mark) whose packet satisfies `pred`.
-pub(super) fn find_first(ev: &[Event], mark: usize, pred: impl Fn(&Cb) -> bool) -> Option<(usize, &Event)> {
+pub(super) fn find_first(
+    ev: &[Event],
+    mark: usize,
+    pred: impl Fn(&Cb) -> bool,
+) -> Option<(usize, &Event)> {
     ev[mark..]
         .iter()
         .position(|e| pred(&e.pkt))
@@ -304,7 +308,10 @@ pub(super) async fn bulk_steps(b: &Backend, n: u64, chunk: u64) {
 /// One interaction packet at `id` (main hand) plus a settle.
 pub(super) async fn poke(b: &Backend, c: &Client, id: i32) {
     c.send(crate::vanilla_likeness::harness::packets::out::interact(
-        id, 0, [0.0, 0.5, 0.0], false,
+        id,
+        0,
+        [0.0, 0.5, 0.0],
+        false,
     ));
     b.quiet().await;
 }
@@ -421,7 +428,10 @@ pub(super) async fn summon_wait(
     cmd(
         b,
         c,
-        &format!("summon minecraft:{kind} {} {} {} {nbt}", pos[0], pos[1], pos[2]),
+        &format!(
+            "summon minecraft:{kind} {} {} {} {nbt}",
+            pos[0], pos[1], pos[2]
+        ),
         "commands.summon.success",
     )
     .await;

@@ -20,8 +20,8 @@
 //!   `range = clientTrackingRange() * 16`; `updateInterval =
 //!   hasUpdateInterval() ? periodic(updateInterval()) : NEVER`.
 use super::edge_phys_support::*;
-use super::edge_sync2_rows::{sync_spec, ENTITY_SYNC_MATRIX};
-use super::edge_sync2_support::{position_refreshes, STILL};
+use super::edge_sync2_rows::{ENTITY_SYNC_MATRIX, sync_spec};
+use super::edge_sync2_support::{STILL, position_refreshes};
 use crate::vanilla_likeness::harness::backend::Backend;
 
 // ------------------------------------------------------------- generator anchor
@@ -78,7 +78,10 @@ fn matrix_anchor_values_match_entitytypes_java() {
     );
     // :161 ARROW clientTrackingRange(4) updateInterval(20).
     let arrow = sync_spec("arrow");
-    assert_eq!((arrow.client_tracking_range, arrow.update_interval), (4, 20));
+    assert_eq!(
+        (arrow.client_tracking_range, arrow.update_interval),
+        (4, 20)
+    );
     // :169 BAT clientTrackingRange(5) dontTrackDeltas, default interval 3.
     let bat = sync_spec("bat");
     assert_eq!(
@@ -92,7 +95,10 @@ fn matrix_anchor_values_match_entitytypes_java() {
     );
     // :355 FISHING_BOBBER clientTrackingRange(4) updateInterval(5).
     let bobber = sync_spec("fishing_bobber");
-    assert_eq!((bobber.client_tracking_range, bobber.update_interval), (4, 5));
+    assert_eq!(
+        (bobber.client_tracking_range, bobber.update_interval),
+        (4, 5)
+    );
     // :253 LIGHTNING_BOLT clientTrackingRange(16) noUpdateInterval.
     let lightning = sync_spec("lightning_bolt");
     assert_eq!(
@@ -109,7 +115,10 @@ fn matrix_anchor_values_match_entitytypes_java() {
     // Remaining MobCategories, each with the default interval 3:
     // :194 COD clientTrackingRange(4) WATER_AMBIENT.
     let cod = sync_spec("cod");
-    assert_eq!((cod.client_tracking_range, cod.category), (4, "WATER_AMBIENT"));
+    assert_eq!(
+        (cod.client_tracking_range, cod.category),
+        (4, "WATER_AMBIENT")
+    );
     // :162 AXOLOTL clientTrackingRange(10) AXOLOTLS.
     let axolotl = sync_spec("axolotl");
     assert_eq!(

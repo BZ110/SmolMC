@@ -20,7 +20,13 @@ fn seq() -> i32 {
 
 /// Clicks `face` of block `pos` with the main hand, cursor `cursor`
 /// (relative to the block), and lets 3 ticks pass. Returns the events.
-async fn use_on(b: &Backend, c: &crate::vanilla_likeness::harness::Client, pos: [i32; 3], face: i32, cursor: [f32; 3]) -> Vec<crate::vanilla_likeness::harness::Event> {
+async fn use_on(
+    b: &Backend,
+    c: &crate::vanilla_likeness::harness::Client,
+    pos: [i32; 3],
+    face: i32,
+    cursor: [f32; 3],
+) -> Vec<crate::vanilla_likeness::harness::Event> {
     let m = c.mark();
     c.send_all(vec![
         out::use_item_on(0, pos, face, cursor, false, seq()),
@@ -59,7 +65,8 @@ async fn use_on(b: &Backend, c: &crate::vanilla_likeness::harness::Client, pos: 
 async fn egg_placement_positions_survival(b: &Backend) {
     let c = setup(b, Env::NIGHT_SURVIVAL).await;
     b.set_block([2, 64, 2], "stone", &[]).await;
-    b.set_block([-2, 64, 2], "oak_slab", &[("type", "bottom")]).await;
+    b.set_block([-2, 64, 2], "oak_slab", &[("type", "bottom")])
+        .await;
     b.set_block([0, 64, -2], "short_grass", &[]).await;
     hold(b, &c, "cow_spawn_egg", 4).await;
     let rows: [([i32; 3], i32, [f32; 3], [f64; 3]); 4] = [
@@ -74,9 +81,9 @@ async fn egg_placement_positions_survival(b: &Backend) {
         let cows: Vec<([f64; 3], i8)> = ev
             .iter()
             .filter_map(|e| match e.pkt {
-                Cb::AddEntity { kind, pos, pitch, .. }
-                    if kind == crate::vanilla_likeness::vanilla::entity_type("cow") =>
-                {
+                Cb::AddEntity {
+                    kind, pos, pitch, ..
+                } if kind == crate::vanilla_likeness::vanilla::entity_type("cow") => {
                     Some((pos, pitch))
                 }
                 _ => None,
@@ -138,7 +145,10 @@ async fn egg_use_at_water_source(b: &Backend) {
     hold(b, &c, "cow_spawn_egg", 2).await;
     let m = c.mark();
     for pitch in [45.0f32, -90.0] {
-        c.send_all(vec![out::use_item(0, seq(), 0.0, pitch), out::client_tick_end()]);
+        c.send_all(vec![
+            out::use_item(0, seq(), 0.0, pitch),
+            out::client_tick_end(),
+        ]);
         b.quiet().await;
         b.tick(3).await;
     }
@@ -147,7 +157,10 @@ async fn egg_use_at_water_source(b: &Backend) {
     b.set_block([0, 63, 2], "water", &[]).await;
     b.tick(2).await;
     let m = c.mark();
-    c.send_all(vec![out::use_item(0, seq(), 0.0, 45.0), out::client_tick_end()]);
+    c.send_all(vec![
+        out::use_item(0, seq(), 0.0, 45.0),
+        out::client_tick_end(),
+    ]);
     b.quiet().await;
     b.tick(3).await;
     let ev = c.events_since(m);
@@ -224,9 +237,7 @@ async fn egg_on_mobs(b: &Backend) {
                 && added[0].2 == pos
                 && added[0].3 == 0
                 && added[0].4 == 0;
-            let flag = added
-                .first()
-                .and_then(|a| pairing_value(&ev, a.0, 16));
+            let flag = added.first().and_then(|a| pairing_value(&ev, a.0, 16));
             if !ok_add || flag != Some(MetaValue::Bool(true)) || held.1 != 1 {
                 wrong.push(format!(
                     "{egg} on {kind}: one baby {kind} at {pos:?} yaw/pitch 0, egg 2 → 1; got {added:?}, baby {flag:?}, held {held:?}"
@@ -254,7 +265,13 @@ async fn egg_on_mobs(b: &Backend) {
 ///   updated, egg not consumed.
 async fn egg_on_spawner_sets_spawn_data(b: &Backend) {
     let c = setup(b, Env::NIGHT_SURVIVAL).await;
-    ok(b, &c, "setblock 0 64 3 minecraft:spawner", "commands.setblock.success").await;
+    ok(
+        b,
+        &c,
+        "setblock 0 64 3 minecraft:spawner",
+        "commands.setblock.success",
+    )
+    .await;
     hold(b, &c, "cow_spawn_egg", 2).await;
     let m = c.mark();
     c.send_all(vec![

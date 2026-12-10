@@ -166,15 +166,28 @@ async fn sc_sheep_regrow_wool_after_eating_grass(b: &Backend) {
         let sounds: Vec<_> = ev
             .iter()
             .filter_map(|e| match &e.pkt {
-                Cb::SoundEntity { sound, inline, source, id, volume, pitch, .. }
-                    if *sound == shear_sound
-                        || inline.as_deref() == Some("minecraft:entity.sheep.shear") =>
+                Cb::SoundEntity {
+                    sound,
+                    inline,
+                    source,
+                    id,
+                    volume,
+                    pitch,
+                    ..
+                } if *sound == shear_sound
+                    || inline.as_deref() == Some("minecraft:entity.sheep.shear") =>
                 {
                     Some((*source, *volume, *pitch, Some(*id)))
                 }
-                Cb::Sound { sound, inline, source, volume, pitch, .. }
-                    if *sound == shear_sound
-                        || inline.as_deref() == Some("minecraft:entity.sheep.shear") =>
+                Cb::Sound {
+                    sound,
+                    inline,
+                    source,
+                    volume,
+                    pitch,
+                    ..
+                } if *sound == shear_sound
+                    || inline.as_deref() == Some("minecraft:entity.sheep.shear") =>
                 {
                     Some((*source, *volume, *pitch, None))
                 }
@@ -189,10 +202,20 @@ async fn sc_sheep_regrow_wool_after_eating_grass(b: &Backend) {
             fmt_events(&ev)
         );
         let (source, volume, pitch, sound_id) = sounds[0];
-        assert_eq!(source, SRC_PLAYERS, "the shear sound is PLAYERS (7) (Sheep.java:170)");
-        assert_eq!((volume, pitch), (1.0, 1.0), "volume 1.0, pitch 1.0 (Sheep.java:170)");
+        assert_eq!(
+            source, SRC_PLAYERS,
+            "the shear sound is PLAYERS (7) (Sheep.java:170)"
+        );
+        assert_eq!(
+            (volume, pitch),
+            (1.0, 1.0),
+            "volume 1.0, pitch 1.0 (Sheep.java:170)"
+        );
         if let Some(sound_id) = sound_id {
-            assert_eq!(sound_id, sheep, "the SoundEntity references the sheared sheep");
+            assert_eq!(
+                sound_id, sheep,
+                "the SoundEntity references the sheared sheep"
+            );
         }
         let wool_drop = added(&ev, item_kind)
             .into_iter()
@@ -373,7 +396,11 @@ async fn sc_bucket_milk_only_the_adult_cow(b: &Backend) {
     let m3 = a.mark();
     poke(b, &a, baby).await;
     steps(b, 4).await;
-    assert_eq!(slot(&a, 36).count, 3, "vanilla: the age-up feed consumes 1 wheat (Animal.java:163-164)");
+    assert_eq!(
+        slot(&a, 36).count,
+        3,
+        "vanilla: the age-up feed consumes 1 wheat (Animal.java:163-164)"
+    );
     await_event(b, &a, m3, 45, "the forced-age HAPPY_VILLAGER burst", |ev| {
         count_particles(ev, "happy_villager") >= 1
     })

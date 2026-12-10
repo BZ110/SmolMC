@@ -224,7 +224,14 @@ async fn lava(b: &Backend) {
 ///   cadence, wrong drowning damage, missing drowning particles event.
 async fn drowning(b: &Backend) {
     let w = watcher(b).await;
-    fill(b, &w, [SITE[0], 62, SITE[2]], [SITE[0], 63, SITE[2]], "water").await;
+    fill(
+        b,
+        &w,
+        [SITE[0], 62, SITE[2]],
+        [SITE[0], 63, SITE[2]],
+        "water",
+    )
+    .await;
     b.tick_bulk(1).await;
     let (id, ev) = run(b, &w, "cow", [SITE_X, 62.0, SITE_Z], STILL, 310, 32).await;
     let t0 = added_at(&ev, id).unwrap();
@@ -278,7 +285,10 @@ async fn freezing(b: &Backend) {
     setblock(b, &w, SITE, "powder_snow").await;
     b.tick_bulk(1).await;
     let (id, ev) = run(b, &w, "pig", [SITE_X, GROUND, SITE_Z], STILL, 155, 50).await;
-    let got: Vec<i32> = meta_ints(&ev, id, META_FROZEN).iter().map(|a| a.1).collect();
+    let got: Vec<i32> = meta_ints(&ev, id, META_FROZEN)
+        .iter()
+        .map(|a| a.1)
+        .collect();
     let want: Vec<i32> = (1..=140).collect();
     assert_eq!(got, want, "pig ticks-frozen values in powder snow");
     assert_eq!(
@@ -309,9 +319,15 @@ async fn thawing(b: &Backend) {
     b.tick_bulk(80).await;
     b.quiet().await;
     let ev = w.events_since(mark);
-    let got: Vec<i32> = meta_ints(&ev, id, META_FROZEN).iter().map(|a| a.1).collect();
+    let got: Vec<i32> = meta_ints(&ev, id, META_FROZEN)
+        .iter()
+        .map(|a| a.1)
+        .collect();
     let want: Vec<i32> = (0..=69).rev().map(|k| 2 * k).collect();
-    assert_eq!(got, want, "pig ticks-frozen values after leaving powder snow");
+    assert_eq!(
+        got, want,
+        "pig ticks-frozen values after leaving powder snow"
+    );
     assert!(
         hit_ticks(&w, &ev, id, "freeze").is_empty(),
         "no freeze hit after thawing starts:\n{}",
@@ -338,11 +354,20 @@ async fn suffocation(b: &Backend, block: &str, hurts: bool) {
     let (id, ev) = run(b, &w, "cow", [SITE_X, GROUND, SITE_Z], STILL, 0, 25).await;
     let got = rel_hits(&w, &ev, id, "in_wall");
     if hurts {
-        assert_eq!(got, vec![1, 11, 21], "in_wall hits with {block} at the eye:\n{}", quiet(&ev));
+        assert_eq!(
+            got,
+            vec![1, 11, 21],
+            "in_wall hits with {block} at the eye:\n{}",
+            quiet(&ev)
+        );
         let hs: Vec<f32> = healths(&ev, id).iter().map(|h| h.1).collect();
         assert_eq!(hs, vec![9.0, 8.0, 7.0], "cow health while suffocating");
     } else {
-        assert!(got.is_empty(), "{block} at the eye must not suffocate: {got:?}:\n{}", quiet(&ev));
+        assert!(
+            got.is_empty(),
+            "{block} at the eye must not suffocate: {got:?}:\n{}",
+            quiet(&ev)
+        );
     }
     w.assert_healthy();
 }
@@ -386,7 +411,11 @@ async fn void(b: &Backend, kind: &str, below: bool) {
                 let hs: Vec<f32> = healths(&ev, id).iter().map(|h| h.1).collect();
                 assert_eq!(hs, vec![6.0, 2.0, 0.0], "cow health in the void");
             } else {
-                assert!(got.is_empty(), "no void damage at exactly y {y}: {got:?}:\n{}", quiet(&ev));
+                assert!(
+                    got.is_empty(),
+                    "no void damage at exactly y {y}: {got:?}:\n{}",
+                    quiet(&ev)
+                );
             }
         }
         "item" => {
@@ -447,13 +476,23 @@ async fn void_tnt_below(b: &Backend) {
 
 /// Sets noon and clear weather on both backends.
 async fn noon(b: &Backend, w: &Client) {
-    cmd(b, w, "weather clear", "weather", "commands.weather.set.clear").await;
+    cmd(
+        b,
+        w,
+        "weather clear",
+        "weather",
+        "commands.weather.set.clear",
+    )
+    .await;
     b.time_set(6000).await;
     b.tick_bulk(1).await;
 }
 
 /// Head-slot (`EquipmentSlot.HEAD` ordinal 5) stacks sent for `id`, in order.
-fn head_updates(ev: &[Event], id: i32) -> Vec<(usize, crate::vanilla_likeness::harness::packets::Stack)> {
+fn head_updates(
+    ev: &[Event],
+    id: i32,
+) -> Vec<(usize, crate::vanilla_likeness::harness::packets::Stack)> {
     ev.iter()
         .filter_map(|e| match &e.pkt {
             Cb::Equipment { id: i, slots } if *i == id => slots
@@ -529,11 +568,18 @@ async fn sun_helmet_breaks(b: &Backend) {
         "{NoAI:1b,OnGround:1b,PersistenceRequired:1b,equipment:{head:{id:\"minecraft:leather_helmet\",count:1,components:{\"minecraft:damage\":54}}}}",
     )
     .await;
-    until_bulk(b, &w, 50, 20, "the zombie's helmet breaks (head slot emptied)", |st| {
-        head_updates(&st.events[mark..], id)
-            .iter()
-            .any(|(_, s)| s.is_empty())
-    })
+    until_bulk(
+        b,
+        &w,
+        50,
+        20,
+        "the zombie's helmet breaks (head slot emptied)",
+        |st| {
+            head_updates(&st.events[mark..], id)
+                .iter()
+                .any(|(_, s)| s.is_empty())
+        },
+    )
     .await;
     until_bulk(b, &w, 30, 20, "the bare-headed zombie ignites", |st| {
         meta_bytes(&st.events[mark..], id, META_FLAGS)
@@ -551,9 +597,9 @@ async fn sun_helmet_breaks(b: &Backend) {
     let lit = ev
         .iter()
         .find(|e| match &e.pkt {
-            Cb::EntityData { id: i, values } if *i == id => values
-                .iter()
-                .any(|(k, v)| *k == META_FLAGS && matches!(v, MetaValue::Byte(f) if f & FLAG_ON_FIRE != 0)),
+            Cb::EntityData { id: i, values } if *i == id => values.iter().any(|(k, v)| {
+                *k == META_FLAGS && matches!(v, MetaValue::Byte(f) if f & FLAG_ON_FIRE != 0)
+            }),
             _ => false,
         })
         .map(|e| e.seq)
@@ -587,9 +633,9 @@ async fn cramming(b: &Backend, rule: i32, hurts: bool) {
         ids.push(summon(b, &w, "cow", [SITE_X, GROUND, SITE_Z], STILL).await);
     }
     let cram = |st: &crate::vanilla_likeness::harness::ClientState| {
-        st.events[mark..].iter().any(|e| {
-            matches!(e.pkt, Cb::DamageEvent { id, .. } if ids.contains(&id))
-        })
+        st.events[mark..]
+            .iter()
+            .any(|e| matches!(e.pkt, Cb::DamageEvent { id, .. } if ids.contains(&id)))
     };
     if hurts {
         until_bulk(b, &w, 20, 10, "first cramming DamageEvent on a cow", cram).await;
@@ -600,7 +646,12 @@ async fn cramming(b: &Backend, rule: i32, hurts: bool) {
             .iter()
             .find_map(|id| hits(&w, &ev, *id).first().map(|h| (*id, h.1.clone())))
             .unwrap();
-        assert_eq!(kind, "cramming", "first damage to a crammed cow:\n{}", quiet(&ev));
+        assert_eq!(
+            kind,
+            "cramming",
+            "first damage to a crammed cow:\n{}",
+            quiet(&ev)
+        );
         assert_eq!(
             healths(&ev, victim).first().map(|h| h.1),
             Some(4.0),

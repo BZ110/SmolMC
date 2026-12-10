@@ -51,7 +51,11 @@ async fn falling_block_data(b: &Backend) {
             [3.5, 66.0, 0.5],
             vanilla::state("oak_log", &[("axis", "x")]),
         ),
-        ("{NoGravity:1b}", [5.5, 66.0, 0.5], vanilla::default_state("sand")),
+        (
+            "{NoGravity:1b}",
+            [5.5, 66.0, 0.5],
+            vanilla::default_state("sand"),
+        ),
         (
             "{BlockState:\"minecraft:red_sand\",NoGravity:1b}",
             [7.5, 66.0, 0.5],
@@ -94,7 +98,11 @@ async fn item_frame_facing_data(b: &Backend) {
     for f in 0..6i32 {
         let block = [3 + 2 * f, 65, 4];
         let pos = [block[0] as f64 + 0.5, 65.5, 4.5];
-        let kind = if f == 5 { "glow_item_frame" } else { "item_frame" };
+        let kind = if f == 5 {
+            "glow_item_frame"
+        } else {
+            "item_frame"
+        };
         let mark = op.mark();
         let id = summon(b, &op, &op, kind, pos, &format!("{{Facing:{f}b}}")).await;
         let ev = op.events_since(mark);
@@ -150,13 +158,24 @@ async fn painting_facing_and_variant(b: &Backend) {
     let ev = op.events_since(mark);
     assert_eq!(
         add_of(&ev, north),
-        (vanilla::entity_type("painting"), [4.0, 66.0, 6.0], [0.0; 3], 0, -128, 0, 2),
+        (
+            vanilla::entity_type("painting"),
+            [4.0, 66.0, 6.0],
+            [0.0; 3],
+            0,
+            -128,
+            0,
+            2
+        ),
         "north painting AddEntity:\n{}",
         quiet(&ev)
     );
     assert_eq!(
         pairing_data(&ev, north),
-        Some(vec![(8, MetaValue::Direction(2)), (9, MetaValue::Holder(2))]),
+        Some(vec![
+            (8, MetaValue::Direction(2)),
+            (9, MetaValue::Holder(2))
+        ]),
         "north painting ({v1}) pairing metadata:\n{}",
         quiet(&ev)
     );
@@ -173,7 +192,15 @@ async fn painting_facing_and_variant(b: &Backend) {
     let ev = op.events_since(mark);
     assert_eq!(
         add_of(&ev, south),
-        (vanilla::entity_type("painting"), [8.0, 66.0, 6.0], [0.0; 3], 0, 0, 0, 3),
+        (
+            vanilla::entity_type("painting"),
+            [8.0, 66.0, 6.0],
+            [0.0; 3],
+            0,
+            0,
+            0,
+            3
+        ),
         "south painting AddEntity:\n{}",
         quiet(&ev)
     );
@@ -248,7 +275,15 @@ async fn velocity_quantisation(b: &Backend) {
             motion[0], motion[1], motion[2]
         );
         let mark = op.mark();
-        let id = summon(b, &op, &op, "snowball", [3.5, 66.0, -8.5 + 2.0 * i as f64], &nbt).await;
+        let id = summon(
+            b,
+            &op,
+            &op,
+            "snowball",
+            [3.5, 66.0, -8.5 + 2.0 * i as f64],
+            &nbt,
+        )
+        .await;
         let ev = op.events_since(mark);
         let want = lp_roundtrip(*loaded);
         assert_eq!(
@@ -292,7 +327,11 @@ async fn rotation_and_head_yaw(b: &Backend) {
             "{kind} Rotation {rotation}: (pitch, yaw, head yaw):\n{}",
             quiet(&ev)
         );
-        assert_eq!(pack_degrees(-10.0), -8, "self-check of the packDegrees port");
+        assert_eq!(
+            pack_degrees(-10.0),
+            -8,
+            "self-check of the packDegrees port"
+        );
     }
     op.assert_healthy();
 }

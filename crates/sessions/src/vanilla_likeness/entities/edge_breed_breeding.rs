@@ -42,8 +42,8 @@
 //!   3.0)`, no line-of-sight check.
 use super::edge_breed_support::*;
 use crate::vanilla_likeness::harness::backend::Backend;
-use crate::vanilla_likeness::harness::packets::out;
 use crate::vanilla_likeness::harness::packets::Cb;
+use crate::vanilla_likeness::harness::packets::out;
 use crate::vanilla_likeness::harness::{Client, Event, Spec, fmt_events};
 use crate::vanilla_likeness::vanilla;
 
@@ -133,9 +133,14 @@ async fn sc_love_mode_lasts_600_ticks(b: &Backend) {
     steps(b, 510).await;
     let m3 = a.mark();
     poke(b, &a, cow).await;
-    let ev3 = await_event(b, &a, m3, 10, "EntityEvent 18 on the re-feed after 600 ticks", |ev| {
-        has_event(ev, cow, 18)
-    })
+    let ev3 = await_event(
+        b,
+        &a,
+        m3,
+        10,
+        "EntityEvent 18 on the re-feed after 600 ticks",
+        |ev| has_event(ev, cow, 18),
+    )
     .await;
     assert_eq!(
         event_codes(&ev3, cow).iter().filter(|e| **e == 18).count(),
@@ -185,7 +190,8 @@ async fn sc_damage_cancels_love_mode(b: &Backend) {
     let m2 = a.mark();
     a.send(out::attack(cow));
     let ev2 = await_event(b, &a, m2, 10, "DamageEvent for the punched cow", |ev| {
-        ev.iter().any(|e| matches!(&e.pkt, Cb::DamageEvent { id, .. } if *id == cow))
+        ev.iter()
+            .any(|e| matches!(&e.pkt, Cb::DamageEvent { id, .. } if *id == cow))
     })
     .await;
     assert_eq!(
@@ -201,9 +207,14 @@ async fn sc_damage_cancels_love_mode(b: &Backend) {
     steps(b, 3).await;
     let m3 = a.mark();
     poke(b, &a, cow).await;
-    let _ = await_event(b, &a, m3, 10, "EntityEvent 18 on the re-feed after damage", |ev| {
-        has_event(ev, cow, 18)
-    })
+    let _ = await_event(
+        b,
+        &a,
+        m3,
+        10,
+        "EntityEvent 18 on the re-feed after damage",
+        |ev| has_event(ev, cow, 18),
+    )
     .await;
     assert_eq!(
         slot(&a, 36).count,
@@ -254,8 +265,14 @@ async fn sc_breeding_spawns_one_baby_at_a_parent_and_hearts_the_breeder(b: &Back
     let near = |p: [f64; 3], q: [f64; 3]| {
         (p[0] - q[0]).abs() < 0.01 && (p[1] - q[1]).abs() < 0.01 && (p[2] - q[2]).abs() < 0.01
     };
-    assert!(near(pos1, [2.5, 64.0, 0.5]), "vanilla: /summon places the cow at the requested position; got {pos1:?}");
-    assert!(near(pos2, [1.5, 64.0, 1.5]), "vanilla: /summon places the cow at the requested position; got {pos2:?}");
+    assert!(
+        near(pos1, [2.5, 64.0, 0.5]),
+        "vanilla: /summon places the cow at the requested position; got {pos1:?}"
+    );
+    assert!(
+        near(pos2, [1.5, 64.0, 1.5]),
+        "vanilla: /summon places the cow at the requested position; got {pos2:?}"
+    );
 
     let m1 = a.mark();
     poke(b, &a, c1).await;
@@ -288,14 +305,21 @@ async fn sc_breeding_spawns_one_baby_at_a_parent_and_hearts_the_breeder(b: &Back
     // The full cycle-1 window (counter 30..60, per-tick distance gate)
     // spans feed+58..+121; 130 covers it with margin.
     let babies_ev = await_event(b, &a, m2, 130, "the baby cow AddEntity", |ev| {
-        added(ev, cow_kind).iter().any(|(_, id, _, _)| *id != c1 && *id != c2)
+        added(ev, cow_kind)
+            .iter()
+            .any(|(_, id, _, _)| *id != c1 && *id != c2)
     })
     .await;
     let babies = added(&babies_ev, cow_kind)
         .into_iter()
         .filter(|(_, id, _, _)| *id != c1 && *id != c2)
         .collect::<Vec<_>>();
-    assert_eq!(babies.len(), 1, "exactly one baby cow:\n{}", fmt_events(&babies_ev));
+    assert_eq!(
+        babies.len(),
+        1,
+        "exactly one baby cow:\n{}",
+        fmt_events(&babies_ev)
+    );
     let (t_b, baby, baby_pos, baby_vel) = babies[0];
     assert!(
         (55..=122).contains(&(t_b as i64 - t_feed as i64)),
@@ -307,15 +331,17 @@ async fn sc_breeding_spawns_one_baby_at_a_parent_and_hearts_the_breeder(b: &Back
          ~+58..61 plus the full counter-30..60 window)"
     );
     assert_eq!(
-        baby_vel,
-        [0.0; 3],
+        baby_vel, [0.0; 3],
         "vanilla: `snapTo` keeps the zero motion of the fresh offspring (Animal.java:220)"
     );
     // The breeder may have moved up to ~1 block toward its partner during
     // the 30-tick BreedGoal approach, and mob position sync runs on the
     // 60-tick tracker interval, so the exact snap target is not observable;
     // the baby must still sit at (y 64.0, within 2.0 of) a parent.
-    assert_eq!(baby_pos[1], 64.0, "vanilla: the baby snaps to the breeder's y (Animal.java:220)");
+    assert_eq!(
+        baby_pos[1], 64.0,
+        "vanilla: the baby snaps to the breeder's y (Animal.java:220)"
+    );
     let near1 = (baby_pos[0] - pos1[0]).hypot(baby_pos[2] - pos1[2]) <= 2.0;
     let near2 = (baby_pos[0] - pos2[0]).hypot(baby_pos[2] - pos2[2]) <= 2.0;
     assert!(
@@ -331,8 +357,14 @@ async fn sc_breeding_spawns_one_baby_at_a_parent_and_hearts_the_breeder(b: &Back
 
     // Breeder-heart structure: one parent has two 18s, the second at t_b.
     let ev_all = a.events_since(m1);
-    let n1 = event_codes(&ev_all, c1).iter().filter(|e| **e == 18).count();
-    let n2 = event_codes(&ev_all, c2).iter().filter(|e| **e == 18).count();
+    let n1 = event_codes(&ev_all, c1)
+        .iter()
+        .filter(|e| **e == 18)
+        .count();
+    let n2 = event_codes(&ev_all, c2)
+        .iter()
+        .filter(|e| **e == 18)
+        .count();
     assert!(
         (n1 == 2 && n2 == 1) || (n1 == 1 && n2 == 2),
         "vanilla: `finalizeSpawnChildFromBreeding` re-emits EntityEvent 18 on the breeder only (Animal.java:237); counts c1={n1} c2={n2}"
@@ -354,7 +386,12 @@ async fn sc_breeding_spawns_one_baby_at_a_parent_and_hearts_the_breeder(b: &Back
         .into_iter()
         .filter(|(_, id, _, _)| *id != c1 && *id != c2 && *id != baby)
         .count();
-    assert_eq!(second, 0, "vanilla: both goals stop after the breed (love reset, AgeableMob canMate); no further baby:\n{}", fmt_events(&a.events_since(m3)));
+    assert_eq!(
+        second,
+        0,
+        "vanilla: both goals stop after the breed (love reset, AgeableMob canMate); no further baby:\n{}",
+        fmt_events(&a.events_since(m3))
+    );
     a.assert_healthy();
 }
 
@@ -388,8 +425,14 @@ async fn sc_breeding_cooldown_is_6000_ticks(b: &Backend) {
     let near = |p: [f64; 3], q: [f64; 3]| {
         (p[0] - q[0]).abs() < 0.01 && (p[1] - q[1]).abs() < 0.01 && (p[2] - q[2]).abs() < 0.01
     };
-    assert!(near(pos1, [2.5, 64.0, 0.5]), "vanilla: /summon places the cow at the requested position; got {pos1:?}");
-    assert!(near(pos2, [1.5, 64.0, 1.5]), "vanilla: /summon places the cow at the requested position; got {pos2:?}");
+    assert!(
+        near(pos1, [2.5, 64.0, 0.5]),
+        "vanilla: /summon places the cow at the requested position; got {pos1:?}"
+    );
+    assert!(
+        near(pos2, [1.5, 64.0, 1.5]),
+        "vanilla: /summon places the cow at the requested position; got {pos2:?}"
+    );
 
     let m1 = a.mark();
     poke(b, &a, c1).await;
@@ -404,7 +447,9 @@ async fn sc_breeding_cooldown_is_6000_ticks(b: &Backend) {
     // BreedGoal counter steps once per two real ticks, baby at feed+58..61;
     // the full cycle-1 window spans feed+58..+121).
     let ev_b = await_event(b, &a, m2, 130, "the baby cow AddEntity", |ev| {
-        added(ev, cow_kind).iter().any(|(_, id, _, _)| *id != c1 && *id != c2)
+        added(ev, cow_kind)
+            .iter()
+            .any(|(_, id, _, _)| *id != c1 && *id != c2)
     })
     .await;
     let (_, _, _, _) = added(&ev_b, cow_kind)
@@ -417,7 +462,9 @@ async fn sc_breeding_cooldown_is_6000_ticks(b: &Backend) {
     bulk_steps(b, 5900, 500).await;
     let ev_cool = a.events_since(m3);
     assert!(
-        !ev_cool.iter().any(|e| matches!(&e.pkt, Cb::EntityEvent { id, event: 18 } if *id == c1 || *id == c2)),
+        !ev_cool
+            .iter()
+            .any(|e| matches!(&e.pkt, Cb::EntityEvent { id, event: 18 } if *id == c1 || *id == c2)),
         "vanilla: parents on `Age 6000` cannot enter love (Animal.java:153 + 233); no EntityEvent 18 may appear during the cooldown:\n{}",
         fmt_events(&ev_cool)
     );
@@ -433,15 +480,24 @@ async fn sc_breeding_cooldown_is_6000_ticks(b: &Backend) {
         "vanilla: at ~5987 ticks post-breed the parent's age is still > 0; the re-feed must be refused:\n{}",
         fmt_events(&ev4)
     );
-    assert_eq!(slot(&a, 36).count, 2, "the refused re-feed consumes no wheat");
+    assert_eq!(
+        slot(&a, 36).count,
+        2,
+        "the refused re-feed consumes no wheat"
+    );
 
     // Acceptance sample at ~t_b+6015 (age reached 0 at ~t_b+6000).
     steps(b, 23).await;
     let m5 = a.mark();
     poke(b, &a, c1).await;
-    await_event(b, &a, m5, 10, "EntityEvent 18 after the 6000-tick cooldown", |ev| {
-        has_event(ev, c1, 18)
-    })
+    await_event(
+        b,
+        &a,
+        m5,
+        10,
+        "EntityEvent 18 after the 6000-tick cooldown",
+        |ev| has_event(ev, c1, 18),
+    )
     .await;
     assert_eq!(
         slot(&a, 36).count,
@@ -478,9 +534,14 @@ async fn sc_pig_food_tag_carrot_potato_beetroot_yes_wheat_no(b: &Backend) {
         poke(b, &a, pig).await;
         let expect_love = i < 3;
         if expect_love {
-            await_event(b, &a, m, 10, &format!("EntityEvent 18 for the {food}-fed pig"), |ev| {
-                has_event(ev, pig, 18)
-            })
+            await_event(
+                b,
+                &a,
+                m,
+                10,
+                &format!("EntityEvent 18 for the {food}-fed pig"),
+                |ev| has_event(ev, pig, 18),
+            )
             .await;
             assert_eq!(
                 slot(&a, 36).count,
@@ -535,8 +596,10 @@ async fn sc_two_love_modes_of_different_species_do_not_breed(b: &Backend) {
     let m1 = a.mark();
     place(b, &a, OP, [1.5, 64.0, 0.5]).await;
     poke(b, &a, cow).await;
-    await_event(b, &a, m1, 10, "EntityEvent 18 for the cow", |ev| has_event(ev, cow, 18))
-        .await;
+    await_event(b, &a, m1, 10, "EntityEvent 18 for the cow", |ev| {
+        has_event(ev, cow, 18)
+    })
+    .await;
     let m2 = a.mark();
     place(b, &a, OP, [4.5, 64.0, 0.5]).await;
     // The pig needs PIG_FOOD: wheat is not in `pig_food.json`
@@ -544,16 +607,24 @@ async fn sc_two_love_modes_of_different_species_do_not_breed(b: &Backend) {
     // cow's). Slot 0 is re-filled with a carrot before the poke.
     inventory(b, &a, OP, &[(0, "carrot", 8)]).await;
     poke(b, &a, pig).await;
-    await_event(b, &a, m2, 10, "EntityEvent 18 for the pig", |ev| has_event(ev, pig, 18))
-        .await;
+    await_event(b, &a, m2, 10, "EntityEvent 18 for the pig", |ev| {
+        has_event(ev, pig, 18)
+    })
+    .await;
 
     let m3 = a.mark();
     steps(b, 100).await;
     let ev = a.events_since(m3);
     let cow_kind = vanilla::entity_type("cow");
     let pig_kind = vanilla::entity_type("pig");
-    let extra = added(&ev, cow_kind).into_iter().filter(|(_, id, _, _)| *id != cow).count()
-        + added(&ev, pig_kind).into_iter().filter(|(_, id, _, _)| *id != pig).count();
+    let extra = added(&ev, cow_kind)
+        .into_iter()
+        .filter(|(_, id, _, _)| *id != cow)
+        .count()
+        + added(&ev, pig_kind)
+            .into_iter()
+            .filter(|(_, id, _, _)| *id != pig)
+            .count();
     assert_eq!(
         extra, 0,
         "vanilla: `canMate` requires the same class (Animal.java:212); a cow and a pig in love produce no offspring"

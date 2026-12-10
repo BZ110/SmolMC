@@ -24,7 +24,11 @@ use crate::vanilla_likeness::harness::packets::{MetaValue, out};
 use crate::vanilla_likeness::harness::{Client, Event, fmt_events, last_difficulty};
 
 /// Summons `(kind, pos, nbt)` rows; returns (label, id, add tick).
-async fn summon_rows(b: &Backend, c: &Client, rows: &[(&str, [f64; 3], &str)]) -> Vec<(String, i32, u64)> {
+async fn summon_rows(
+    b: &Backend,
+    c: &Client,
+    rows: &[(&str, [f64; 3], &str)],
+) -> Vec<(String, i32, u64)> {
     let mut out = Vec::new();
     for (kind, pos, nbt) in rows {
         let s = summon(b, c, kind, *pos, nbt).await;
@@ -48,9 +52,7 @@ fn check_rows(ev: &[Event], rows: &[(String, i32, u64)], want: &[Option<u64>]) -
         .filter_map(|((label, id, t), w)| {
             let got: Vec<u64> = removed_ticks(ev, *id).into_iter().map(|r| r - t).collect();
             let expect: Vec<u64> = w.iter().copied().collect();
-            (got != expect).then(|| {
-                format!("{label}: removal after {expect:?} ticks; got {got:?}")
-            })
+            (got != expect).then(|| format!("{label}: removal after {expect:?} ticks; got {got:?}"))
         })
         .collect()
 }
@@ -82,7 +84,11 @@ async fn instant_despawn_by_category(b: &Backend) {
     let ids = summon_rows(b, &c, &rows).await;
     watch(b, 38).await;
     let wrong = check_rows(&c.events_since(0), &ids, &want);
-    assert!(wrong.is_empty(), "category despawn rows:\n{}", wrong.join("\n"));
+    assert!(
+        wrong.is_empty(),
+        "category despawn rows:\n{}",
+        wrong.join("\n")
+    );
     c.assert_healthy();
 }
 
@@ -100,7 +106,10 @@ async fn instant_despawn_exact_boundaries(b: &Backend) {
     ];
     for (_, p, _) in &rows {
         let d = dist_sq(HOME, *p);
-        assert!(d == 16384.0 || d == 4096.0 || d == 4100.0, "geometry {p:?}: {d}");
+        assert!(
+            d == 16384.0 || d == 4096.0 || d == 4100.0,
+            "geometry {p:?}: {d}"
+        );
     }
     let ids = summon_rows(b, &c, &rows).await;
     watch(b, 38).await;
@@ -155,7 +164,10 @@ async fn tp_zombie_beyond_128(b: &Backend, c: &Client) -> u64 {
         "commands.teleport.success.location.single",
     )
     .await;
-    msgs_at(&c.events_since(m)).first().map(|(t, _)| *t).unwrap()
+    msgs_at(&c.events_since(m))
+        .first()
+        .map(|(t, _)| *t)
+        .unwrap()
 }
 
 /// VANILLA: `world/item/NameTagItem.java` `interactLivingEntity`: a name tag
@@ -210,7 +222,14 @@ async fn name_tag_makes_mob_persistent(b: &Backend) {
 /// DETECTS: NBT custom names treated as name tags.
 async fn command_name_does_not_make_mob_persistent(b: &Backend) {
     let c = setup(b, Env::NIGHT_SURVIVAL).await;
-    let z = summon(b, &c, "zombie", [0.5, 64.0, 2.5], "{NoAI:1b,CustomName:\"Rex\"}").await;
+    let z = summon(
+        b,
+        &c,
+        "zombie",
+        [0.5, 64.0, 2.5],
+        "{NoAI:1b,CustomName:\"Rex\"}",
+    )
+    .await;
     let m = c.mark();
     let t = tp_zombie_beyond_128(b, &c).await;
     watch(b, 8).await;
@@ -234,7 +253,14 @@ async fn command_name_does_not_make_mob_persistent(b: &Backend) {
 /// DETECTS: no loot pickup, pickup without persistence.
 async fn picked_up_item_makes_mob_persistent(b: &Backend) {
     let c = setup(b, Env::NIGHT_SURVIVAL).await;
-    let z = summon(b, &c, "zombie", [0.5, 64.0, 2.5], "{NoAI:1b,CanPickUpLoot:1b}").await;
+    let z = summon(
+        b,
+        &c,
+        "zombie",
+        [0.5, 64.0, 2.5],
+        "{NoAI:1b,CanPickUpLoot:1b}",
+    )
+    .await;
     let item = summon(
         b,
         &c,
@@ -251,7 +277,10 @@ async fn picked_up_item_makes_mob_persistent(b: &Backend) {
     .await;
     b.tick(1).await;
     let ev = c.events_since(0);
-    let takes: Vec<(i32, i32, i32)> = take_items(&ev).into_iter().map(|t| (t.1, t.2, t.3)).collect();
+    let takes: Vec<(i32, i32, i32)> = take_items(&ev)
+        .into_iter()
+        .map(|t| (t.1, t.2, t.3))
+        .collect();
     let main = equipment(&ev, z.id);
     assert!(
         takes == vec![(item.id, z.id, 1)] && main == vec![(0, "iron_sword".to_string())],
@@ -351,12 +380,25 @@ async fn peaceful_removes_not_in_peaceful_mobs(b: &Backend) {
     let rows: Vec<(&str, [f64; 3], &str)> = table
         .iter()
         .enumerate()
-        .map(|(i, (k, n, _))| (*k, [-12.5 + 3.0 * (i % 7) as f64, 64.0, 5.5 + 5.0 * (i / 7) as f64], *n))
+        .map(|(i, (k, n, _))| {
+            (
+                *k,
+                [
+                    -12.5 + 3.0 * (i % 7) as f64,
+                    64.0,
+                    5.5 + 5.0 * (i / 7) as f64,
+                ],
+                *n,
+            )
+        })
         .collect();
     let ids = summon_rows(b, &c, &rows).await;
     let m = c.mark();
     ok(b, &c, "difficulty peaceful", "commands.difficulty.success").await;
-    wait_events(b, &c, m, 5, "ChangeDifficulty(0)", |ev| last_difficulty(ev) == Some(0)).await;
+    wait_events(b, &c, m, 5, "ChangeDifficulty(0)", |ev| {
+        last_difficulty(ev) == Some(0)
+    })
+    .await;
     let ev = c.events_since(m);
     let t_d = ev
         .iter()
@@ -367,7 +409,10 @@ async fn peaceful_removes_not_in_peaceful_mobs(b: &Backend) {
     let ev = c.events_since(m);
     let mut wrong = Vec::new();
     for ((label, id, _), (_, _, removed)) in ids.iter().zip(table.iter()) {
-        let got: Vec<u64> = removed_ticks(&ev, *id).into_iter().map(|r| r - t_d).collect();
+        let got: Vec<u64> = removed_ticks(&ev, *id)
+            .into_iter()
+            .map(|r| r - t_d)
+            .collect();
         let want: Vec<u64> = if *removed { vec![1] } else { vec![] };
         let died = entity_events(&ev, *id).iter().any(|(_, e)| *e == 3);
         if got != want || died {

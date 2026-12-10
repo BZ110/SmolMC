@@ -16,8 +16,8 @@
 //! NOT re-asserted here. This slice owns the RANGE/DISTANCE dimension:
 //! acquisition bounds, attack/melee-reach bounds, target-loss bounds and the
 //! owner/hurt-by retaliation range.
-use crate::vanilla_likeness::harness::backend::Backend;
 use crate::vanilla_likeness::harness::Client;
+use crate::vanilla_likeness::harness::backend::Backend;
 
 // ---------------------------------------------------------------------------
 // Derived range constants (unz/ only; every value recalculated independently)
@@ -212,7 +212,9 @@ fn edge_targets_support_self_check() {
     // never intersect (AABB.intersects needs an overlap on every axis).
     assert!(PEDESTAL_TOP_GAP > 0.0 && PEDESTAL_TOP_GAP < 0.1);
     // Spawn-bonus ceiling for a no-NBT summon: 35 * (1 + 0.11485) = 39.01975.
-    assert!((FOLLOW_RANGE_ZOMBIE * (1.0 + SPAWN_BONUS_MAX) - ZOMBIE_SPAWN_BONUS_CEILING).abs() < 1e-9);
+    assert!(
+        (FOLLOW_RANGE_ZOMBIE * (1.0 + SPAWN_BONUS_MAX) - ZOMBIE_SPAWN_BONUS_CEILING).abs() < 1e-9
+    );
     assert!(ZOMBIE_SPAWN_BONUS_CEILING > 39.0 && ZOMBIE_SPAWN_BONUS_CEILING < 39.1);
     // The scenario bands used below, each strictly between the two bounds it
     // probes (so no row sits on a knife edge):
@@ -223,7 +225,9 @@ fn edge_targets_support_self_check() {
     assert_eq!(ACQ_ROLL_INTERVAL, 5);
     assert_eq!(HURT_BY_UNSEEN_MEMORY / 2, 150);
     // owned_wolf_nbt formatting (big-endian int array).
-    let nbt = owned_wolf_nbt([0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0, 0, 1, 2, 3, 4, 5, 6, 7]);
+    let nbt = owned_wolf_nbt([
+        0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0, 0, 1, 2, 3, 4, 5, 6, 7,
+    ]);
     assert_eq!(
         nbt,
         "{PersistenceRequired:1b,Owner:[I; 305419896, -1698898192, 66051, 67438087]}"

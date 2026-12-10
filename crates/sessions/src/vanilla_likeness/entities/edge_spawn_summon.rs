@@ -170,10 +170,13 @@ async fn summon_spawnable_bounds_boundary_pairs(b: &Backend) {
             wrong.push(format!("/{cmd}: vanilla `{key}`; got\n{}", show(&texts)));
         }
     }
-    assert!(wrong.is_empty(), "spawnable bounds rows:\n{}", wrong.join("\n"));
+    assert!(
+        wrong.is_empty(),
+        "spawnable bounds rows:\n{}",
+        wrong.join("\n")
+    );
     c.assert_healthy();
 }
-
 
 /// VANILLA: `SummonCommand.createEntity`: on PEACEFUL,
 ///   `!type.isAllowedInPeaceful()` throws `commands.summon.failed.peaceful`
@@ -205,7 +208,10 @@ async fn summon_in_peaceful_refuses_exactly_not_in_peaceful_types(b: &Backend) {
             && is_failure(&texts[0])
             && key_of(&texts[0]).as_deref() == Some("commands.summon.failed.peaceful"))
         {
-            wrong.push(format!("/{cmd}: vanilla failed.peaceful; got\n{}", show(&texts)));
+            wrong.push(format!(
+                "/{cmd}: vanilla failed.peaceful; got\n{}",
+                show(&texts)
+            ));
         }
     }
     b.tick(2).await;
@@ -283,7 +289,11 @@ async fn summon_finalizes_only_without_nbt(b: &Backend) {
             wrong.push(format!("{kind} with {{}}: no equipment; got {eq:?}"));
         }
     }
-    assert!(wrong.is_empty(), "finalizeSpawn rows:\n{}", wrong.join("\n"));
+    assert!(
+        wrong.is_empty(),
+        "finalizeSpawn rows:\n{}",
+        wrong.join("\n")
+    );
     c.assert_healthy();
 }
 
@@ -321,7 +331,9 @@ async fn summon_one_mob_of_every_category(b: &Backend) {
         let s = summon(b, &c, kind, pos, nbt).await;
         let arg = args_of(&s.feedback).first().map(flat);
         if arg.as_deref() != Some(&format!("entity.minecraft.{kind}")) {
-            wrong.push(format!("{kind}: argument entity.minecraft.{kind}; got {arg:?}"));
+            wrong.push(format!(
+                "{kind}: argument entity.minecraft.{kind}; got {arg:?}"
+            ));
         }
         let add = s
             .events

@@ -190,8 +190,14 @@ async fn sc_charged_creeper_blast_drops_zombie_head(b: &Backend) {
         }
     }
     let m = a.mark();
-    let (t0, creeper, _, _) =
-        summon_wait(b, &a, "creeper", [2.5, 64.0, 0.5], "{NoAI:1b,ignited:1b,powered:1b}").await;
+    let (t0, creeper, _, _) = summon_wait(
+        b,
+        &a,
+        "creeper",
+        [2.5, 64.0, 0.5],
+        "{NoAI:1b,ignited:1b,powered:1b}",
+    )
+    .await;
     let (_, zombie, zpos, _) = summon_wait(b, &a, "zombie", [3.5, 64.0, 0.5], "{NoAI:1b}").await;
     b.tick(2).await;
 
@@ -223,13 +229,30 @@ async fn sc_charged_creeper_blast_drops_zombie_head(b: &Backend) {
         fmt_events(&ev)
     );
     match primed[0].1 {
-        Cb::Sound { source, pos, volume, pitch, .. } => {
-            assert_eq!(source, SRC_HOSTILE, "Monster.getSoundSource is HOSTILE (5) (Monster.java:38-40)");
-            assert_eq!((volume, pitch), (1.0, 0.5), "CREEPER_PRIMED at 1.0F/0.5F (Creeper.java:140)");
+        Cb::Sound {
+            source,
+            pos,
+            volume,
+            pitch,
+            ..
+        } => {
+            assert_eq!(
+                source, SRC_HOSTILE,
+                "Monster.getSoundSource is HOSTILE (5) (Monster.java:38-40)"
+            );
+            assert_eq!(
+                (volume, pitch),
+                (1.0, 0.5),
+                "CREEPER_PRIMED at 1.0F/0.5F (Creeper.java:140)"
+            );
             // `ClientboundSoundPacket` carries the position as `(int)(v * 8)`
             // fixed point (`LOCATION_ACCURACY = 8.0F`, the packet ctor) — the
             // creeper at (2.5, 64.0, 0.5) encodes as (20, 512, 4).
-            assert_eq!(pos, [20, 512, 4], "the sound is at the creeper (ClientboundSoundPacket.java:14,27-29)");
+            assert_eq!(
+                pos,
+                [20, 512, 4],
+                "the sound is at the creeper (ClientboundSoundPacket.java:14,27-29)"
+            );
         }
         _ => unreachable!(),
     }
@@ -256,11 +279,17 @@ async fn sc_charged_creeper_blast_drops_zombie_head(b: &Backend) {
     );
     match &explode {
         Cb::Explode { center, radius, .. } => {
-            assert_eq!(*radius, 6.0, "vanilla: powered -> radius 3 x 2 (Creeper.java:240-244)");
+            assert_eq!(
+                *radius, 6.0,
+                "vanilla: powered -> radius 3 x 2 (Creeper.java:240-244)"
+            );
             let dx = center[0] - 2.5;
             let dy = center[1] - 64.0;
             let dz = center[2] - 0.5;
-            assert!(dx * dx + dy * dy + dz * dz < 0.01, "the blast centres on the creeper: {center:?}");
+            assert!(
+                dx * dx + dy * dy + dz * dz < 0.01,
+                "the blast centres on the creeper: {center:?}"
+            );
         }
         _ => unreachable!(),
     }
@@ -273,9 +302,14 @@ async fn sc_charged_creeper_blast_drops_zombie_head(b: &Backend) {
     // at `deathTime >= 20` — the 20-tick death animation — with an
     // EntityEvent 60 first. Wait the removal out (bounded), then settle.
     let m_rm = a.mark();
-    let _ = await_event(b, &a, m_rm, 40, "the zombie's RemoveEntities (death animation)", |ev| {
-        removed_at(ev, zombie).is_some()
-    })
+    let _ = await_event(
+        b,
+        &a,
+        m_rm,
+        40,
+        "the zombie's RemoveEntities (death animation)",
+        |ev| removed_at(ev, zombie).is_some(),
+    )
     .await;
     steps(b, 2).await;
     let all = a.events_since(m);
@@ -304,7 +338,9 @@ async fn sc_charged_creeper_blast_drops_zombie_head(b: &Backend) {
     let all_dmg: Vec<(u64, i64, i32)> = all
         .iter()
         .filter_map(|e| match &e.pkt {
-            Cb::DamageEvent { id, source_type, .. } => Some((e.tick, *id as i64, *source_type)),
+            Cb::DamageEvent {
+                id, source_type, ..
+            } => Some((e.tick, *id as i64, *source_type)),
             _ => None,
         })
         .collect();
@@ -316,7 +352,9 @@ async fn sc_charged_creeper_blast_drops_zombie_head(b: &Backend) {
     };
     let decode_errors = a.st().decode_errors.clone();
     assert!(
-        all_dmg.iter().any(|(_, id, st)| *id == zombie as i64 && *st == exp_ty),
+        all_dmg
+            .iter()
+            .any(|(_, id, st)| *id == zombie as i64 && *st == exp_ty),
         "vanilla: the zombie takes explosion damage (LivingEntity.hurtServer \
          -> broadcastDamageEvent); synced minecraft:player_explosion \
          position = {exp_ty} (registry len {:?}); DamageEvents (tick, \
@@ -335,7 +373,8 @@ async fn sc_charged_creeper_blast_drops_zombie_head(b: &Backend) {
     for (_, id, pos, _) in added(&all, item_kind) {
         let d = item_data(&all, id);
         let near_zombie =
-            (pos[0] - zpos[0]).powi(2) + (pos[1] - zpos[1]).powi(2) + (pos[2] - zpos[2]).powi(2) < 4.0;
+            (pos[0] - zpos[0]).powi(2) + (pos[1] - zpos[1]).powi(2) + (pos[2] - zpos[2]).powi(2)
+                < 4.0;
         match d {
             Some((name, count)) if name == "zombie_head" && near_zombie => {
                 assert!(head.is_none(), "exactly one zombie_head");
@@ -422,7 +461,8 @@ async fn sc_lightning_converts_pig_to_zombified_piglin_without_damage(b: &Backen
         "vanilla: SINGLE conversions discard the source (Mob.java:1357-1359)"
     );
     assert!(
-        !all.iter().any(|e| matches!(&e.pkt, Cb::DamageEvent { id, .. } if *id == pig)),
+        !all.iter()
+            .any(|e| matches!(&e.pkt, Cb::DamageEvent { id, .. } if *id == pig)),
         "vanilla: `Pig.thunderHit` never calls `super.thunderHit` on the \
          convert path — the pig takes no lightning damage (Pig.java:224-232):\n{}",
         fmt_events(&all)
@@ -473,7 +513,9 @@ async fn sc_peaceful_lightning_pig_takes_damage_without_converting(b: &Backend) 
     let t_dmg = ev
         .iter()
         .find_map(|e| match &e.pkt {
-            Cb::DamageEvent { id, source_type, .. } if *id == pig && *source_type == ty => Some(e.tick),
+            Cb::DamageEvent {
+                id, source_type, ..
+            } if *id == pig && *source_type == ty => Some(e.tick),
             _ => None,
         })
         .expect("the lightning DamageEvent");
@@ -524,7 +566,9 @@ async fn sc_lightning_converts_villager_to_witch_without_damage(b: &Backend) {
 
     let witch_kind = vanilla::entity_type("witch");
     let ev = await_event(b, &a, m, 20, "the WITCH AddEntity", |ev| {
-        added(ev, witch_kind).iter().any(|(_, id, _, _)| *id != villager)
+        added(ev, witch_kind)
+            .iter()
+            .any(|(_, id, _, _)| *id != villager)
     })
     .await;
     let (t_w, _witch, wpos, _) = added(&ev, witch_kind)
@@ -549,7 +593,8 @@ async fn sc_lightning_converts_villager_to_witch_without_damage(b: &Backend) {
         "vanilla: SINGLE conversions discard the source (Mob.java:1357-1359)"
     );
     assert!(
-        !all.iter().any(|e| matches!(&e.pkt, Cb::DamageEvent { id, .. } if *id == villager)),
+        !all.iter()
+            .any(|e| matches!(&e.pkt, Cb::DamageEvent { id, .. } if *id == villager)),
         "vanilla: `Villager.thunderHit` never calls `super.thunderHit` on \
          the convert path (Villager.java:803-807):\n{}",
         fmt_events(&all)
@@ -642,7 +687,9 @@ async fn sc_zombie_drowns_into_drowned(b: &Backend) {
     // Conversion: 300 more ticks -> DROWNED + LevelEvent 1040.
     let drowned_kind = vanilla::entity_type("drowned");
     let done = await_event_bulk(b, &a, mark_b, 400, 50, "the DROWNED AddEntity", |ev| {
-        added(ev, drowned_kind).iter().any(|(_, id, _, _)| *id != zb)
+        added(ev, drowned_kind)
+            .iter()
+            .any(|(_, id, _, _)| *id != zb)
     })
     .await;
     let _ = done;
@@ -675,7 +722,9 @@ async fn sc_zombie_drowns_into_drowned(b: &Backend) {
     // inside the sealed 3x3 footprint (x 1..3, z -1..1), at the water level.
     let p1040 = e1040[0].1;
     assert!(
-        (1..=3).contains(&p1040[0]) && (63..=64).contains(&p1040[1]) && (-1..=1).contains(&p1040[2]),
+        (1..=3).contains(&p1040[0])
+            && (63..=64).contains(&p1040[1])
+            && (-1..=1).contains(&p1040[2]),
         "vanilla: 1040 fires at the drowned's block position — inside the \
          sealed pool footprint (x 1..3, z -1..1, y 63..64) \
          (ConversionTracker.doConversion); got {p1040:?}"
@@ -899,7 +948,10 @@ async fn sc_golden_apple_weakness_cures_zombie_villager(b: &Backend) {
         Some(true),
         "vanilla: `startConverting` sets DATA_CONVERTING (index 19, ZombieVillager.java:203)"
     );
-    await_event(b, &a, m2, 6, "EntityEvent 16 (cure start)", |ev| has_event(ev, zv, 16)).await;
+    await_event(b, &a, m2, 6, "EntityEvent 16 (cure start)", |ev| {
+        has_event(ev, zv, 16)
+    })
+    .await;
     let ev2 = a.events_since(m2);
     // `startConverting`'s removeEffect(WEAKNESS) + addEffect(STRENGTH)
     // change the synced effect state: the next index-10 update must differ
@@ -911,12 +963,10 @@ async fn sc_golden_apple_weakness_cures_zombie_villager(b: &Backend) {
     let p_after: Vec<MetaValue> = ev2
         .iter()
         .filter_map(|e| match &e.pkt {
-            Cb::EntityData { id, values } if *id == zv => {
-                values
-                    .iter()
-                    .find(|(k, _)| *k == IDX_EFFECT_PARTICLES)
-                    .map(|(_, v)| v.clone())
-            }
+            Cb::EntityData { id, values } if *id == zv => values
+                .iter()
+                .find(|(k, _)| *k == IDX_EFFECT_PARTICLES)
+                .map(|(_, v)| v.clone()),
             _ => None,
         })
         .collect();
@@ -932,7 +982,9 @@ async fn sc_golden_apple_weakness_cures_zombie_villager(b: &Backend) {
     // The wait: 3600-6000 ticks at a flat 1/tick.
     let villager_kind = vanilla::entity_type("villager");
     await_event_bulk(b, &a, m2, 6100, 100, "the cured VILLAGER AddEntity", |ev| {
-        added(ev, villager_kind).iter().any(|(_, id, _, _)| *id != zv)
+        added(ev, villager_kind)
+            .iter()
+            .any(|(_, id, _, _)| *id != zv)
     })
     .await;
     let all = a.events_since(m2);
@@ -949,7 +1001,8 @@ async fn sc_golden_apple_weakness_cures_zombie_villager(b: &Backend) {
          (ZombieVillager.java:266-268): {e1027:?}"
     );
     assert_eq!(
-        e1027[0].1, [2, 64, 0],
+        e1027[0].1,
+        [2, 64, 0],
         "vanilla: 1027 fires at the ZV's block position — the pen column"
     );
     let (_, _vil_id, vil_pos, _) = added(&all, villager_kind)

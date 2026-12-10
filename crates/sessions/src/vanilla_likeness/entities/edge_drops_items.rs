@@ -64,7 +64,14 @@ fn stone(count: i32, extra: &str) -> String {
 async fn cow_pen(b: &Backend) -> (Client, [f64; 3]) {
     let a = rig(b).await;
     for y in [64, 65] {
-        for p in [[-1, y, 0], [-1, y, 1], [1, y, 0], [1, y, 1], [0, y, -1], [0, y, 2]] {
+        for p in [
+            [-1, y, 0],
+            [-1, y, 1],
+            [1, y, 0],
+            [1, y, 1],
+            [0, y, -1],
+            [0, y, 2],
+        ] {
             b.set_block(p, "stone", &[]).await;
         }
     }
@@ -108,14 +115,20 @@ async fn mob_loot_spawn(b: &Backend) {
     step(b, 1).await;
     let ev = a.events_since(m);
     for (_, id, pos, vel) in &items {
-        assert_eq!(*pos, cow, "loot item {id} position (vanilla: the cow's position)");
+        assert_eq!(
+            *pos, cow,
+            "loot item {id} position (vanilla: the cow's position)"
+        );
         assert!(
             (vel[1] - 0.2).abs() <= LP && vel[0].abs() <= 0.1 + LP && vel[2].abs() <= 0.1 + LP,
             "loot item {id} velocity {vel:?}: vanilla (U[-0.1,0.1), 0.2, U[-0.1,0.1))"
         );
         let what = item_data(&ev, *id);
         assert!(
-            matches!(what.as_ref().map(|w| w.0.as_str()), Some("beef" | "leather")),
+            matches!(
+                what.as_ref().map(|w| w.0.as_str()),
+                Some("beef" | "leather")
+            ),
             "loot item {id} DATA_ITEM {what:?}: vanilla beef or leather"
         );
     }
@@ -254,7 +267,10 @@ async fn pickup_area(b: &Backend, pos: [f64; 3], inside: bool) {
         })
         .await;
         assert_eq!(
-            takes_of(&ev, id).iter().map(|t| (t.2, t.3)).collect::<Vec<_>>(),
+            takes_of(&ev, id)
+                .iter()
+                .map(|t| (t.2, t.3))
+                .collect::<Vec<_>>(),
             vec![(me, 1)],
             "TakeItemEntity (collector, amount) for item at {pos:?}"
         );
@@ -288,7 +304,10 @@ async fn pickup_game_mode(b: &Backend, mode: &str, picks: bool) {
     let m = a.mark();
     let (_, id, _, _) = summon(b, &a, "item", SPAWN, &stone(1, "")).await;
     if picks {
-        wait(b, &a, m, 3, "creative pickup", |ev| !takes_of(ev, id).is_empty()).await;
+        wait(b, &a, m, 3, "creative pickup", |ev| {
+            !takes_of(ev, id).is_empty()
+        })
+        .await;
     } else {
         step(b, 20).await;
         let ev = a.events_since(m);
@@ -325,8 +344,10 @@ async fn pickup_game_mode(b: &Backend, mode: &str, picks: bool) {
 ///   shrunk, an exactly fitting item left behind.
 async fn partial_pickup(b: &Backend, count: i32) {
     let a = rig(b).await;
-    let mut slots: Vec<(usize, &str, i32)> =
-        (0..36).filter(|i| *i != 9).map(|i| (i, "dirt", 64)).collect();
+    let mut slots: Vec<(usize, &str, i32)> = (0..36)
+        .filter(|i| *i != 9)
+        .map(|i| (i, "dirt", 64))
+        .collect();
     slots.push((9, "stone", 62));
     inventory(b, &a, OP, &slots).await;
     let me = a.st().entity;
@@ -337,12 +358,18 @@ async fn partial_pickup(b: &Backend, count: i32) {
         step(b, 1).await;
         let ev2 = a.events_since(m);
         assert_eq!(
-            takes_of(&ev2, id).iter().map(|t| (t.2, t.3)).collect::<Vec<_>>(),
+            takes_of(&ev2, id)
+                .iter()
+                .map(|t| (t.2, t.3))
+                .collect::<Vec<_>>(),
             vec![(me, 2)],
             "TakeItemEntity (collector, amount) for an exactly fitting item:\n{}",
             fmt_events(&ev)
         );
-        assert!(removed_at(&ev2, id).is_some(), "an exactly fitting item is removed");
+        assert!(
+            removed_at(&ev2, id).is_some(),
+            "an exactly fitting item is removed"
+        );
     } else {
         step(b, 3).await;
         let ev = a.events_since(m);
@@ -358,19 +385,38 @@ async fn partial_pickup(b: &Backend, count: i32) {
         );
         b.refresh_inventory(&a).await;
         let s9 = slot(&a, 9);
-        assert_eq!((s9.name(), s9.count), ("stone", 64), "main slot 9 after the partial pickup");
+        assert_eq!(
+            (s9.name(), s9.count),
+            ("stone", 64),
+            "main slot 9 after the partial pickup"
+        );
         let m2 = a.mark();
-        cmd(b, &a, &format!("clear {OP}"), "commands.clear.success.single").await;
-        let ev = wait(b, &a, m2, 3, "remainder pickup", |ev| !takes_of(ev, id).is_empty()).await;
+        cmd(
+            b,
+            &a,
+            &format!("clear {OP}"),
+            "commands.clear.success.single",
+        )
+        .await;
+        let ev = wait(b, &a, m2, 3, "remainder pickup", |ev| {
+            !takes_of(ev, id).is_empty()
+        })
+        .await;
         step(b, 1).await;
         let ev2 = a.events_since(m2);
         assert_eq!(
-            takes_of(&ev2, id).iter().map(|t| (t.2, t.3)).collect::<Vec<_>>(),
+            takes_of(&ev2, id)
+                .iter()
+                .map(|t| (t.2, t.3))
+                .collect::<Vec<_>>(),
             vec![(me, count - 2)],
             "TakeItemEntity for the remainder after making room:\n{}",
             fmt_events(&ev)
         );
-        assert!(removed_at(&ev2, id).is_some(), "the remainder entity is removed");
+        assert!(
+            removed_at(&ev2, id).is_some(),
+            "the remainder entity is removed"
+        );
     }
     a.assert_healthy();
 }

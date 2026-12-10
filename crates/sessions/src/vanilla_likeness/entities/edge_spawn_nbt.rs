@@ -159,14 +159,23 @@ async fn invulnerable_mob_rejects_survival_hits_only(b: &Backend) {
     b.quiet().await;
     b.tick(3).await;
     let ev = c.events_since(m);
-    let health: Vec<MetaValue> = data_values(&ev, cow.id, 9).into_iter().map(|v| v.1).collect();
+    let health: Vec<MetaValue> = data_values(&ev, cow.id, 9)
+        .into_iter()
+        .map(|v| v.1)
+        .collect();
     assert!(
         damage_ticks(&ev, cow.id).len() == 1 && health == vec![MetaValue::Float(9.0)],
         "creative punch bypasses Invulnerable: one DamageEvent, health 9.0; got health {health:?}\n{}",
         fmt_events(&ev)
     );
     let m = c.mark();
-    ok(b, &c, "kill @e[type=minecraft:cow]", "commands.kill.success.single").await;
+    ok(
+        b,
+        &c,
+        "kill @e[type=minecraft:cow]",
+        "commands.kill.success.single",
+    )
+    .await;
     b.tick(1).await;
     let ev = c.events_since(m);
     assert!(
@@ -195,7 +204,9 @@ async fn noai_mob_never_moves(b: &Backend) {
     let syncs: Vec<[f64; 3]> = ev
         .iter()
         .filter_map(|e| match e.pkt {
-            crate::vanilla_likeness::harness::packets::Cb::EntityPositionSync { id, pos, .. }
+            crate::vanilla_likeness::harness::packets::Cb::EntityPositionSync {
+                id, pos, ..
+            }
             | crate::vanilla_likeness::harness::packets::Cb::TeleportEntity { id, pos, .. }
                 if id == still.id =>
             {
@@ -273,7 +284,11 @@ async fn health_and_attribute_tags(b: &Backend) {
             }
         }
     }
-    assert!(wrong.is_empty(), "health / attribute rows:\n{}", wrong.join("\n"));
+    assert!(
+        wrong.is_empty(),
+        "health / attribute rows:\n{}",
+        wrong.join("\n")
+    );
     c.assert_healthy();
 }
 
@@ -482,7 +497,11 @@ async fn age_and_baby_tags(b: &Backend) {
     let t = Some(MetaValue::Bool(true));
     let flipped = |i: usize| later(i).iter().any(|(_, v)| *v == MetaValue::Bool(false));
     if baby(0) != t || flipped(0) {
-        wrong.push(format!("Age -24000: baby true, unchanged; got {:?} then {:?}", baby(0), later(0)));
+        wrong.push(format!(
+            "Age -24000: baby true, unchanged; got {:?} then {:?}",
+            baby(0),
+            later(0)
+        ));
     }
     for i in [1, 2] {
         if !data_values(&ev, ids[i].0, 16).is_empty() {
@@ -591,7 +610,10 @@ async fn registry_variant_tags(b: &Backend) {
             "wolf",
             23,
             "pale",
-            &["pale", "spotted", "snowy", "black", "ashen", "rusty", "woods", "chestnut", "striped"],
+            &[
+                "pale", "spotted", "snowy", "black", "ashen", "rusty", "woods", "chestnut",
+                "striped",
+            ],
         ),
         (
             "cat",
@@ -688,19 +710,27 @@ async fn int_variant_tags(b: &Backend) {
     ];
     let mut wrong = Vec::new();
     for (i, (kind, tag, index, want)) in rows.iter().enumerate() {
-        let pos = [-12.5 + 3.0 * (i % 9) as f64, 64.0, 6.5 + 4.0 * (i / 9) as f64];
+        let pos = [
+            -12.5 + 3.0 * (i % 9) as f64,
+            64.0,
+            6.5 + 4.0 * (i / 9) as f64,
+        ];
         let s = summon(b, &c, kind, pos, &format!("{{NoAI:1b,{tag}}}")).await;
         b.quiet().await;
         let got = match pairing_value(&c.events_since(0), s.id, *index) {
             Some(MetaValue::Int(v)) => Some(v),
             None => None,
             other => {
-                wrong.push(format!("{kind} {tag}: index {index} must be an INT; got {other:?}"));
+                wrong.push(format!(
+                    "{kind} {tag}: index {index} must be an INT; got {other:?}"
+                ));
                 continue;
             }
         };
         if got != *want {
-            wrong.push(format!("{kind} {tag}: index {index} = {want:?}; got {got:?}"));
+            wrong.push(format!(
+                "{kind} {tag}: index {index} = {want:?}; got {got:?}"
+            ));
         }
     }
     assert!(wrong.is_empty(), "int variant rows:\n{}", wrong.join("\n"));

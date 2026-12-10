@@ -123,8 +123,11 @@ async fn wait_biting(s: &Server, a: &Client, hook: i32, mark: usize, max: u64) -
 async fn wait_at_rest(s: &Server, a: &Client, hook: i32) -> u64 {
     let last = std::cell::Cell::new(None::<[f64; 3]>);
     let stable = std::cell::Cell::new(0u32);
-    s.until(a, 80, "hook at rest (position unchanged 6 ticks)", |st| {
-        match st.entities.get(&hook).map(|e| e.pos) {
+    s.until(
+        a,
+        80,
+        "hook at rest (position unchanged 6 ticks)",
+        |st| match st.entities.get(&hook).map(|e| e.pos) {
             Some(p) => {
                 if last
                     .get()
@@ -138,8 +141,8 @@ async fn wait_at_rest(s: &Server, a: &Client, hook: i32) -> u64 {
                 stable.get() >= 6
             }
             None => false,
-        }
-    })
+        },
+    )
     .await;
     s.now().saturating_sub(5)
 }
@@ -294,9 +297,7 @@ async fn water_bobber_bites_in_window_with_splash_and_clears_nibble() {
             volume,
             pitch,
             ..
-        } if *sound == splash_id
-            || inline.as_deref() == Some("entity.fishing_bobber.splash") =>
-        {
+        } if *sound == splash_id || inline.as_deref() == Some("entity.fishing_bobber.splash") => {
             Some((*source, *volume, *pitch, e.tick))
         }
         _ => None,
@@ -308,8 +309,14 @@ async fn water_bobber_bites_in_window_with_splash_and_clears_nibble() {
             fmt_events(&events)
         )
     });
-    assert_eq!(source, 6, "splash source must be NEUTRAL (SoundSource ordinal 6)");
-    assert_eq!(volume, 0.25, "splash volume must be 0.25F (FishingHook.java:359)");
+    assert_eq!(
+        source, 6,
+        "splash source must be NEUTRAL (SoundSource ordinal 6)"
+    );
+    assert_eq!(
+        volume, 0.25,
+        "splash volume must be 0.25F (FishingHook.java:359)"
+    );
     // Pitch = 1.0 + (nextFloat - nextFloat) * 0.4 with each nextFloat in
     // [0,1): the real range is open (0.6, 1.4); binary32 rounding at the
     // boundary can land exactly on an endpoint.
@@ -404,7 +411,9 @@ async fn retrieving_biting_bobber_wears_rod_by_one_and_spawns_loot_and_orb() {
     s.tick(5).await;
     let events = a.events_since(retrieve_mark);
     assert!(
-        events.iter().any(|e| matches!(&e.pkt, Cb::RemoveEntities { ids } if ids.contains(&hook))),
+        events
+            .iter()
+            .any(|e| matches!(&e.pkt, Cb::RemoveEntities { ids } if ids.contains(&hook))),
         "retrieval removes the hook:\n{}",
         fmt_events(&events)
     );
@@ -454,10 +463,7 @@ async fn retrieving_biting_bobber_wears_rod_by_one_and_spawns_loot_and_orb() {
     // synced metadata rather than assuming it arrived with AddEntity.
     let orb = orbs[0];
     s.until(&a, 20, "experience_orb value synced", |st| {
-        st.entities
-            .get(&orb)
-            .and_then(|e| e.meta.get(&8))
-            .is_some()
+        st.entities.get(&orb).and_then(|e| e.meta.get(&8)).is_some()
     })
     .await;
     let value = {
@@ -507,7 +513,10 @@ async fn bobber_is_discarded_when_angler_moves_past_32_blocks() {
         s.tick(1).await;
     }
     let events = a.events_since(mark);
-    if let Some(e) = events.iter().find(|e| matches!(e.pkt, Cb::PlayerPosition { .. })) {
+    if let Some(e) = events
+        .iter()
+        .find(|e| matches!(e.pkt, Cb::PlayerPosition { .. }))
+    {
         panic!(
             "setup rejected: the server sent a position correction (teleport \
              {:?}) at tick {}, so the angler never got 32 blocks from the \

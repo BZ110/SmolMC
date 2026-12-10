@@ -16,7 +16,16 @@ const PIG_SEL: &str = "@e[type=minecraft:pig,limit=1]";
 /// (running in real time while frozen) does not let a scenario control.
 fn moves(ev: &[Event], id: i32) -> Vec<Cb> {
     ev.iter()
-        .filter(|e| !matches!(e.pkt, Cb::MoveEntity { delta: Some([0, 0, 0]), rot: None, .. }))
+        .filter(|e| {
+            !matches!(
+                e.pkt,
+                Cb::MoveEntity {
+                    delta: Some([0, 0, 0]),
+                    rot: None,
+                    ..
+                }
+            )
+        })
         .filter(|e| {
             matches!(e.pkt,
                 Cb::MoveEntity { id: i, .. } | Cb::EntityPositionSync { id: i, .. }
@@ -46,9 +55,14 @@ async fn primed_pig(bk: &Backend, op: &Client) -> i32 {
         "commands.teleport.success.location.single",
     )
     .await;
-    let ev = wait(bk, op, mark, 10, "first movement packet after the priming tp", |ev| {
-        !moves(ev, id).is_empty()
-    })
+    let ev = wait(
+        bk,
+        op,
+        mark,
+        10,
+        "first movement packet after the priming tp",
+        |ev| !moves(ev, id).is_empty(),
+    )
     .await;
     match &moves(&ev, id)[0] {
         Cb::EntityPositionSync { pos, on_ground, .. } => assert_eq!(
@@ -87,9 +101,17 @@ async fn teleport_move_selection(bk: &Backend) {
     let tp = "commands.teleport.success.location.single";
     let mark = op.mark();
     cmd(bk, &op, &format!("tp {PIG_SEL} 4.5 64.0 0.5"), tp).await;
-    let ev = wait(bk, &op, mark, 10, "pig movement after +1 tp", |ev| !moves(ev, id).is_empty()).await;
+    let ev = wait(bk, &op, mark, 10, "pig movement after +1 tp", |ev| {
+        !moves(ev, id).is_empty()
+    })
+    .await;
     match &moves(&ev, id)[0] {
-        Cb::MoveEntity { delta, rot, on_ground, .. } => assert_eq!(
+        Cb::MoveEntity {
+            delta,
+            rot,
+            on_ground,
+            ..
+        } => assert_eq!(
             (*delta, *rot, *on_ground),
             (Some([4096, 0, 0]), None, true),
             "Pos delta for a 1-block teleport:\n{}",
@@ -99,7 +121,10 @@ async fn teleport_move_selection(bk: &Backend) {
     }
     let mark = op.mark();
     cmd(bk, &op, &format!("tp {PIG_SEL} 13.5 64.0 0.5"), tp).await;
-    let ev = wait(bk, &op, mark, 10, "pig movement after +9 tp", |ev| !moves(ev, id).is_empty()).await;
+    let ev = wait(bk, &op, mark, 10, "pig movement after +9 tp", |ev| {
+        !moves(ev, id).is_empty()
+    })
+    .await;
     match &moves(&ev, id)[0] {
         Cb::EntityPositionSync { pos, on_ground, .. } => assert_eq!(
             (*pos, *on_ground),
@@ -107,11 +132,15 @@ async fn teleport_move_selection(bk: &Backend) {
             "position sync beyond the short delta range:\n{}",
             quiet(&ev)
         ),
-        other => panic!("expected EntityPositionSync, got {other:?}:\n{}", quiet(&ev)),
+        other => panic!(
+            "expected EntityPositionSync, got {other:?}:\n{}",
+            quiet(&ev)
+        ),
     }
     let all = op.events_since(0);
     assert!(
-        !all.iter().any(|e| matches!(e.pkt, Cb::TeleportEntity { id: i, .. } if i == id)),
+        !all.iter()
+            .any(|e| matches!(e.pkt, Cb::TeleportEntity { id: i, .. } if i == id)),
         "a bystander never receives TeleportEntity for a teleported mob"
     );
     op.assert_healthy();
@@ -139,18 +168,22 @@ async fn teleport_rotation_head(bk: &Backend) {
     )
     .await;
     let ev = wait(bk, &op, mark, 10, "RotateHead for the pig", |ev| {
-        ev.iter().any(|e| matches!(e.pkt, Cb::RotateHead { id: i, .. } if i == id))
+        ev.iter()
+            .any(|e| matches!(e.pkt, Cb::RotateHead { id: i, .. } if i == id))
     })
     .await;
-    let rot = ev.iter().position(|e| {
-        matches!(e.pkt, Cb::MoveEntity { id: i, rot: Some(_), .. } if i == id)
-    });
+    let rot = ev
+        .iter()
+        .position(|e| matches!(e.pkt, Cb::MoveEntity { id: i, rot: Some(_), .. } if i == id));
     let head = ev
         .iter()
         .position(|e| matches!(e.pkt, Cb::RotateHead { id: i, .. } if i == id))
         .unwrap();
     let Some(r) = rot else {
-        panic!("no rotation-carrying MoveEntity for the pig:\n{}", quiet(&ev));
+        panic!(
+            "no rotation-carrying MoveEntity for the pig:\n{}",
+            quiet(&ev)
+        );
     };
     match ev[r].pkt {
         Cb::MoveEntity { delta, rot, .. } => {
@@ -162,7 +195,11 @@ async fn teleport_rotation_head(bk: &Backend) {
         }
         _ => unreachable!(),
     }
-    assert!(r < head, "RotateHead follows the move packet:\n{}", quiet(&ev));
+    assert!(
+        r < head,
+        "RotateHead follows the move packet:\n{}",
+        quiet(&ev)
+    );
     assert!(
         matches!(ev[head].pkt, Cb::RotateHead { yaw: 64, .. }),
         "RotateHead yaw packDegrees(90) = 64:\n{}",
@@ -194,7 +231,13 @@ async fn kill_events(bk: &Backend) {
         .registry_index("minecraft:damage_type", "minecraft:generic_kill")
         .expect("generic_kill damage type");
     let mark = op.mark();
-    cmd(bk, &op, "kill @e[type=minecraft:pig]", "commands.kill.success.single").await;
+    cmd(
+        bk,
+        &op,
+        "kill @e[type=minecraft:pig]",
+        "commands.kill.success.single",
+    )
+    .await;
     let ev = wait(bk, &op, mark, 10, "pig death data", |ev| {
         data_packets(ev, pig).iter().flatten().any(|(k, _)| *k == 6)
     })
@@ -208,7 +251,11 @@ async fn kill_events(bk: &Backend) {
     let (Some(d), Some(x)) = (dmg, death) else {
         panic!("DamageEvent and EntityEvent 3 for the pig:\n{}", quiet(&ev));
     };
-    assert!(d < x, "DamageEvent precedes the death event:\n{}", quiet(&ev));
+    assert!(
+        d < x,
+        "DamageEvent precedes the death event:\n{}",
+        quiet(&ev)
+    );
     assert!(
         matches!(ev[d].pkt, Cb::DamageEvent { source_type, cause: -1, direct: -1, pos: None, .. } if source_type == kill_type),
         "generic_kill DamageEvent without source entities: {:?}",
@@ -221,14 +268,23 @@ async fn kill_events(bk: &Backend) {
         "first data after death carries DYING pose and health 0: {first:?}"
     );
     let mark = op.mark();
-    cmd(bk, &op, "kill @e[type=minecraft:tnt]", "commands.kill.success.single").await;
+    cmd(
+        bk,
+        &op,
+        "kill @e[type=minecraft:tnt]",
+        "commands.kill.success.single",
+    )
+    .await;
     let ev = wait(bk, &op, mark, 10, "tnt removal", |ev| {
-        ev.iter().any(|e| matches!(&e.pkt, Cb::RemoveEntities { ids } if ids.contains(&tnt)))
+        ev.iter()
+            .any(|e| matches!(&e.pkt, Cb::RemoveEntities { ids } if ids.contains(&tnt)))
     })
     .await;
     assert!(
         entity_events(&ev, tnt).is_empty()
-            && !ev.iter().any(|e| matches!(e.pkt, Cb::DamageEvent { id, .. } if id == tnt)),
+            && !ev
+                .iter()
+                .any(|e| matches!(e.pkt, Cb::DamageEvent { id, .. } if id == tnt)),
         "killing a non-living entity sends no death or damage event:\n{}",
         quiet(&ev)
     );
@@ -269,14 +325,22 @@ async fn taming_events(bk: &Backend) {
             .into_iter()
             .filter(|e| *e == 6 || *e == 7)
             .collect();
-        assert_eq!(got.len(), 1, "exactly one taming event per bone: {got:?}\n{}", quiet(&ev));
+        assert_eq!(
+            got.len(),
+            1,
+            "exactly one taming event per bone: {got:?}\n{}",
+            quiet(&ev)
+        );
         seen.push(got[0]);
         if got[0] == 7 {
             break;
         }
     }
     assert_eq!(seen.last(), Some(&7), "hearts within 40 bones: {seen:?}");
-    assert!(seen[..seen.len() - 1].iter().all(|e| *e == 6), "smoke before hearts: {seen:?}");
+    assert!(
+        seen[..seen.len() - 1].iter().all(|e| *e == 6),
+        "smoke before hearts: {seen:?}"
+    );
     let mark = op.mark();
     op.send(out::interact(wolf, 0, [0.0, 0.5, 0.0], false));
     bk.quiet().await;
@@ -329,7 +393,9 @@ async fn passengers_sync(bk: &Backend) {
         .iter()
         .enumerate()
         .find_map(|(i, e)| match e.pkt {
-            Cb::AddEntity { id, kind, .. } if kind == vanilla::entity_type("chicken") => Some((i, id)),
+            Cb::AddEntity { id, kind, .. } if kind == vanilla::entity_type("chicken") => {
+                Some((i, id))
+            }
             _ => None,
         })
         .unwrap();
@@ -340,22 +406,49 @@ async fn passengers_sync(bk: &Backend) {
         .collect();
     assert_eq!(
         sets.iter().map(|(_, p)| p.clone()).collect::<Vec<_>>(),
-        vec![(pig, vec![chicken]), (pig, vec![chicken]), (pig, vec![chicken])],
+        vec![
+            (pig, vec![chicken]),
+            (pig, vec![chicken]),
+            (pig, vec![chicken])
+        ],
         "SetPassengers: vehicle pairing, passenger pairing, first sendChanges:\n{}",
         quiet(&ev)
     );
-    assert!(sets[0].0 < chick_at, "the vehicle's pairing names the passenger first");
+    assert!(
+        sets[0].0 < chick_at,
+        "the vehicle's pairing names the passenger first"
+    );
     let chick_sel = "@e[type=minecraft:chicken,limit=1]";
     let mark = op.mark();
-    cmd(bk, &op, &format!("ride {chick_sel} dismount"), "commands.ride.dismount.success").await;
+    cmd(
+        bk,
+        &op,
+        &format!("ride {chick_sel} dismount"),
+        "commands.ride.dismount.success",
+    )
+    .await;
     bk.tick(1).await;
     bk.quiet().await;
-    assert_eq!(passengers(&op.events_since(mark)), vec![(pig, vec![])], "dismount");
+    assert_eq!(
+        passengers(&op.events_since(mark)),
+        vec![(pig, vec![])],
+        "dismount"
+    );
     let mark = op.mark();
-    cmd(bk, &op, &format!("ride {chick_sel} mount {PIG_SEL}"), "commands.ride.mount.success").await;
+    cmd(
+        bk,
+        &op,
+        &format!("ride {chick_sel} mount {PIG_SEL}"),
+        "commands.ride.mount.success",
+    )
+    .await;
     bk.tick(1).await;
     bk.quiet().await;
-    assert_eq!(passengers(&op.events_since(mark)), vec![(pig, vec![chicken])], "mount");
+    assert_eq!(
+        passengers(&op.events_since(mark)),
+        vec![(pig, vec![chicken])],
+        "mount"
+    );
     op.assert_healthy();
 }
 
@@ -382,16 +475,24 @@ async fn lead_links(bk: &Backend) {
     let me = op.entity();
     let mark = w.mark();
     op.send(out::interact(pig, 0, [0.0, 0.5, 0.0], false));
-    let ev = wait(bk, &w, mark, 10, "SetEntityLink(pig, operator)", |ev| !links(ev).is_empty()).await;
+    let ev = wait(bk, &w, mark, 10, "SetEntityLink(pig, operator)", |ev| {
+        !links(ev).is_empty()
+    })
+    .await;
     assert_eq!(links(&ev), vec![(pig, me)], "leash link:\n{}", quiet(&ev));
     let mark = w.mark();
     op.send(out::interact(pig, 0, [0.0, 0.5, 0.0], false));
-    let ev = wait(bk, &w, mark, 10, "SetEntityLink(pig, 0)", |ev| !links(ev).is_empty()).await;
+    let ev = wait(bk, &w, mark, 10, "SetEntityLink(pig, 0)", |ev| {
+        !links(ev).is_empty()
+    })
+    .await;
     bk.quiet().await;
     let ev2 = w.events_since(mark);
     assert_eq!(links(&ev2), vec![(pig, 0)], "unleash:\n{}", quiet(&ev));
     assert!(
-        ev2.iter().any(|e| matches!(e.pkt, Cb::AddEntity { kind, .. } if kind == vanilla::entity_type("item"))),
+        ev2.iter().any(
+            |e| matches!(e.pkt, Cb::AddEntity { kind, .. } if kind == vanilla::entity_type("item"))
+        ),
         "dropLeash drops the lead item:\n{}",
         quiet(&ev2)
     );

@@ -73,7 +73,9 @@ fn orbs(ev: &[Event]) -> Vec<(u64, i32, [f64; 3], i32)> {
 fn check_split(values: &[i32], amount: i32) -> Result<(), String> {
     let want = split(amount);
     if values.windows(2).any(|w| w[0] < w[1]) {
-        return Err(format!("orb values {values:?} not in award order (vanilla {want:?})"));
+        return Err(format!(
+            "orb values {values:?} not in award order (vanilla {want:?})"
+        ));
     }
     let mut distinct = want.clone();
     distinct.dedup();
@@ -81,11 +83,15 @@ fn check_split(values: &[i32], amount: i32) -> Result<(), String> {
         let got = values.iter().filter(|x| **x == v).count();
         let max = want.iter().filter(|x| **x == v).count();
         if got == 0 || got > max {
-            return Err(format!("orb values {values:?}: value {v} seen {got} times, vanilla 1..={max} ({want:?})"));
+            return Err(format!(
+                "orb values {values:?}: value {v} seen {got} times, vanilla 1..={max} ({want:?})"
+            ));
         }
     }
     if values.iter().any(|v| !want.contains(v)) {
-        return Err(format!("orb values {values:?} outside vanilla split {want:?}"));
+        return Err(format!(
+            "orb values {values:?} outside vanilla split {want:?}"
+        ));
     }
     Ok(())
 }
@@ -115,7 +121,10 @@ async fn furnace_row(b: &Backend, a: &Client, amount: i32) -> Result<(), String>
     cmd(
         b,
         a,
-        &format!("setblock {} {} {} minecraft:air destroy", FURNACE[0], FURNACE[1], FURNACE[2]),
+        &format!(
+            "setblock {} {} {} minecraft:air destroy",
+            FURNACE[0], FURNACE[1], FURNACE[2]
+        ),
         "commands.setblock.success",
     )
     .await;
@@ -123,10 +132,15 @@ async fn furnace_row(b: &Backend, a: &Client, amount: i32) -> Result<(), String>
     let got = orbs(&ev);
     let centre = [2.5, 64.5, 0.5];
     if let Some(o) = got.iter().find(|o| o.2 != centre) {
-        return Err(format!("amount {amount}: orb {} at {:?}, vanilla the block centre {centre:?}", o.1, o.2));
+        return Err(format!(
+            "amount {amount}: orb {} at {:?}, vanilla the block centre {centre:?}",
+            o.1, o.2
+        ));
     }
     if got.iter().any(|o| o.0 != got[0].0) {
-        return Err(format!("amount {amount}: orbs paired over several ticks {got:?}"));
+        return Err(format!(
+            "amount {amount}: orbs paired over several ticks {got:?}"
+        ));
     }
     let values: Vec<i32> = got.iter().map(|o| o.3).collect();
     check_split(&values, amount).map_err(|e| format!("amount {amount}: {e}"))?;
@@ -165,7 +179,8 @@ async fn furnace_split(b: &Backend, amount: i32) {
 }
 
 const SPLIT_ROWS: [i32; 22] = [
-    1, 2, 3, 6, 7, 16, 17, 36, 37, 72, 73, 148, 149, 306, 307, 616, 617, 1236, 1237, 2476, 2477, 4925,
+    1, 2, 3, 6, 7, 16, 17, 36, 37, 72, 73, 148, 149, 306, 307, 616, 617, 1236, 1237, 2476, 2477,
+    4925,
 ];
 
 macro_rules! split_rows {
@@ -247,7 +262,14 @@ async fn smelting(b: &Backend) {
     .await;
     inventory(b, &a, OP, &[(0, "raw_gold", 3), (1, "coal", 1)]).await;
     let m = a.mark();
-    a.send(out::use_item_on(0, [0, 64, 2], 2, [0.5, 0.5, 0.0], false, 1));
+    a.send(out::use_item_on(
+        0,
+        [0, 64, 2],
+        2,
+        [0.5, 0.5, 0.0],
+        false,
+        1,
+    ));
     let ev = wait(b, &a, m, 5, "furnace menu", |ev| {
         ev.iter().any(|e| matches!(e.pkt, Cb::OpenScreen { .. }))
     })
@@ -262,7 +284,15 @@ async fn smelting(b: &Backend) {
     b.quiet().await;
     for s in [30i16, 31] {
         let state = a.st().window_state;
-        a.send(out::container_click(window, state, s, 0, out::QUICK_MOVE, &[], None));
+        a.send(out::container_click(
+            window,
+            state,
+            s,
+            0,
+            out::QUICK_MOVE,
+            &[],
+            None,
+        ));
         b.quiet().await;
     }
     b.tick_bulk(610).await;
@@ -275,7 +305,15 @@ async fn smelting(b: &Backend) {
     );
     let m2 = a.mark();
     let state = a.st().window_state;
-    a.send(out::container_click(window, state, 2, 0, out::QUICK_MOVE, &[], None));
+    a.send(out::container_click(
+        window,
+        state,
+        2,
+        0,
+        out::QUICK_MOVE,
+        &[],
+        None,
+    ));
     let ev = wait(b, &a, m2, 10, "orb collected", |ev| {
         last_xp(ev).is_some_and(|x| x.2 == 3)
     })
@@ -289,7 +327,10 @@ async fn smelting(b: &Backend) {
     );
     let me = a.st().entity;
     assert_eq!(
-        takes_of(&ev, got[0].1).iter().map(|t| (t.2, t.3)).collect::<Vec<_>>(),
+        takes_of(&ev, got[0].1)
+            .iter()
+            .map(|t| (t.2, t.3))
+            .collect::<Vec<_>>(),
         vec![(me, 1)]
     );
     assert_eq!(last_xp(&ev), Some((3.0 / 7.0, 0, 3)), "SetExperience");
@@ -312,7 +353,14 @@ async fn smelting(b: &Backend) {
 async fn breeding(b: &Backend, mob_drops: bool) {
     let a = rig(b).await;
     for y in [64, 65] {
-        for p in [[0, y, 2], [1, y, 2], [0, y, 4], [1, y, 4], [-1, y, 3], [2, y, 3]] {
+        for p in [
+            [0, y, 2],
+            [1, y, 2],
+            [0, y, 4],
+            [1, y, 4],
+            [-1, y, 3],
+            [2, y, 3],
+        ] {
             b.set_block(p, "stone", &[]).await;
         }
     }
@@ -350,13 +398,19 @@ async fn breeding(b: &Backend, mob_drops: bool) {
     if mob_drops {
         assert_eq!(got.len(), 1, "breeding orbs:\n{}", fmt_events(&ev));
         let (_, _, p, v) = got[0];
-        assert!((1..=7).contains(&v), "breeding orb value {v}: vanilla 1..=7");
+        assert!(
+            (1..=7).contains(&v),
+            "breeding orb value {v}: vanilla 1..=7"
+        );
         assert!(
             p[1] == 64.0 && (0.0..=2.0).contains(&p[0]) && (3.0..=4.0).contains(&p[2]),
             "breeding orb at {p:?}: vanilla a parent's position in the pen"
         );
     } else {
-        assert!(got.is_empty(), "mob_drops false: breeding spawned orbs {got:?}");
+        assert!(
+            got.is_empty(),
+            "mob_drops false: breeding spawned orbs {got:?}"
+        );
     }
     a.assert_healthy();
 }
@@ -428,15 +482,18 @@ async fn mining(
     match xp {
         None => assert!(got.is_empty(), "no XP expected, orbs {got:?}"),
         Some((lo, hi)) => {
-            assert!(!got.is_empty(), "no orb from mining {block}:\n{}", fmt_events(&ev));
+            assert!(
+                !got.is_empty(),
+                "no orb from mining {block}:\n{}",
+                fmt_events(&ev)
+            );
             for o in &got {
                 assert_eq!(o.2, [2.5, 64.5, 0.5], "orb {} position (block centre)", o.1);
             }
             let ids: Vec<i32> = got.iter().map(|o| o.1).collect();
             let ev = wait(b, &a, m, 60, "orbs collected", |ev| {
                 ids.iter().all(|id| removed_at(ev, *id).is_some())
-                    && last_xp(ev)
-                        .is_some_and(|x| (lo..=hi).contains(&(x.2 - before)))
+                    && last_xp(ev).is_some_and(|x| (lo..=hi).contains(&(x.2 - before)))
             })
             .await;
             let total = last_xp(&ev).map_or(0, |x| x.2) - before;

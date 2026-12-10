@@ -7,8 +7,8 @@
 use super::edge_ai_support::*;
 use super::edge_spawn_support::*;
 use crate::vanilla_likeness::harness::backend::Backend;
-use crate::vanilla_likeness::harness::packets::out;
 use crate::vanilla_likeness::harness::fmt_events;
+use crate::vanilla_likeness::harness::packets::out;
 
 /// VANILLA: `world/entity/Mob.java`:
 ///   `baseTick`: `if (this.isAlive() && this.random.nextInt(1000) <

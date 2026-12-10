@@ -268,7 +268,14 @@ async fn item_fall_path(b: &Backend) {
 /// LIMITS: the item's x/z stay constant, so only y is compared.
 async fn item_rises_in_water(b: &Backend) {
     let w = watcher(b).await;
-    fill(b, &w, [SITE[0], 61, SITE[2]], [SITE[0], 63, SITE[2]], "water").await;
+    fill(
+        b,
+        &w,
+        [SITE[0], 61, SITE[2]],
+        [SITE[0], 63, SITE[2]],
+        "water",
+    )
+    .await;
     b.tick_bulk(1).await;
     let mark = w.mark();
     let id = summon(
@@ -507,9 +514,10 @@ async fn tp_cow(b: &Backend, x: f64, want: Via) {
         .into_iter()
         .filter(|r| r.seq >= mark && r.moved && r.via != Via::Add)
         .collect();
-    let first = reports.first().copied().unwrap_or_else(|| {
-        panic!("no position report for the teleported cow:\n{}", quiet(&ev))
-    });
+    let first = reports
+        .first()
+        .copied()
+        .unwrap_or_else(|| panic!("no position report for the teleported cow:\n{}", quiet(&ev)));
     assert_eq!(
         (first.via, first.pos),
         (want, [x, 64.0, 3.5]),

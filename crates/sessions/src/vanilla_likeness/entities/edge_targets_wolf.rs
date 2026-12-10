@@ -78,7 +78,9 @@ async fn scenario_owner_retaliation_los(b: &Backend) {
     // only kind + position. The full scenario below (the owner-hurt LOS
     // gate) runs unchanged on stock.
     if !b.is_stock() {
-        panic!("MISSING FUNCTIONALITY: cannot summon wolf (vanilla `/summon minecraft:wolf ... {{Owner NBT}}`, SummonCommand.createEntity -> EntityType.loadEntityRecursive; SmolMC replies commands.summon.failed — MobKind has no wolf; the owner-retaliation LOS gate is untestable on SmolMC until wolf spawning exists)");
+        panic!(
+            "MISSING FUNCTIONALITY: cannot summon wolf (vanilla `/summon minecraft:wolf ... {{Owner NBT}}`, SummonCommand.createEntity -> EntityType.loadEntityRecursive; SmolMC replies commands.summon.failed — MobKind has no wolf; the owner-retaliation LOS gate is untestable on SmolMC until wolf spawning exists)"
+        );
     }
     let owner = setup(b, Env::NIGHT_SURVIVAL).await;
     let owner_id = owner.entity();

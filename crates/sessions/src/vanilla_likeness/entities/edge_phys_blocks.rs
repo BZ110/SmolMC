@@ -79,7 +79,12 @@ async fn falls(b: &Backend, block: &str, props: &[(&str, &str)], check_path: boo
     let placed = block_updates(&ev, top)
         .into_iter()
         .find(|u| u.1 == state)
-        .unwrap_or_else(|| panic!("PRECONDITION: /setblock {spec} sent no BlockUpdate:\n{}", quiet(&ev)));
+        .unwrap_or_else(|| {
+            panic!(
+                "PRECONDITION: /setblock {spec} sent no BlockUpdate:\n{}",
+                quiet(&ev)
+            )
+        });
     let add = adds_of(&ev, "falling_block");
     assert_eq!(
         add.len(),
@@ -94,7 +99,9 @@ async fn falls(b: &Backend, block: &str, props: &[(&str, &str)], check_path: boo
         "{block}: falling_block AddEntity (delay after placement, pos, motion, data)"
     );
     assert!(
-        block_updates(&ev, top).iter().any(|u| u.0 == t_add && u.1 == vanilla::state("air", &[])),
+        block_updates(&ev, top)
+            .iter()
+            .any(|u| u.0 == t_add && u.1 == vanilla::state("air", &[])),
         "{block}: the source block becomes air when it starts falling:\n{}",
         quiet(&ev)
     );
@@ -126,7 +133,9 @@ async fn falls(b: &Backend, block: &str, props: &[(&str, &str)], check_path: boo
         vec![state]
     };
     assert!(
-        landed.first().is_some_and(|u| u.0 == t_rm && allowed.contains(&u.1)),
+        landed
+            .first()
+            .is_some_and(|u| u.0 == t_rm && allowed.contains(&u.1)),
         "{block}: BlockUpdate placing the landed block at (6, 64, 3) in the removal tick {t_rm} \
          (allowed states {allowed:?}): {landed:?}"
     );
@@ -230,7 +239,10 @@ async fn anvil_on(b: &Backend, kind: &str, top: i32, max_health: f32) {
     let blocks = (fd - 1.0).ceil() as i32;
     let dmg = ((blocks as f32 * 2.0_f32).floor() as i32).min(40);
     assert_eq!(
-        hits(&w, &ev, id).into_iter().map(|h| h.1).collect::<Vec<_>>(),
+        hits(&w, &ev, id)
+            .into_iter()
+            .map(|h| h.1)
+            .collect::<Vec<_>>(),
         vec!["falling_anvil".to_string()],
         "{kind} under an anvil from y {top} (fall {fd}):\n{}",
         quiet(&ev)
@@ -256,7 +268,10 @@ async fn anvil_golem_cap(b: &Backend) {
 
 /// Fuse values (PrimedTnt data 8) sent for `id`, in order.
 fn fuses(ev: &[Event], id: i32) -> Vec<i32> {
-    meta_ints(ev, id, META_FUSE).into_iter().map(|f| f.1).collect()
+    meta_ints(ev, id, META_FUSE)
+        .into_iter()
+        .map(|f| f.1)
+        .collect()
 }
 
 /// VANILLA: PrimedTnt (module docs). `/summon minecraft:tnt 12.5 64 3.5
@@ -306,7 +321,10 @@ async fn tnt_fuse(b: &Backend, nbt: &str, fuse: i32) {
             .into_iter()
             .map(|(t, c)| (t - t0, c))
             .collect::<Vec<_>>(),
-        vec![(fuse as u64, [12.5, 64.0 + f64::from(0.98_f32) * 0.0625, 3.5])],
+        vec![(
+            fuse as u64,
+            [12.5, 64.0 + f64::from(0.98_f32) * 0.0625, 3.5]
+        )],
         "TNT {nbt} explosion (relative tick, centre)"
     );
     w.assert_healthy();
@@ -334,7 +352,8 @@ async fn tnt_fuse_2(b: &Backend) {
 ///   centred on its block, a non-default fuse.
 async fn tnt_ignite(b: &Backend) {
     let w = watcher(b).await;
-    b.set_hotbar0(&w, WATCHER, Some(("flint_and_steel", 1))).await;
+    b.set_hotbar0(&w, WATCHER, Some(("flint_and_steel", 1)))
+        .await;
     setblock(b, &w, [4, 64, 0], "tnt").await;
     b.tick_bulk(1).await;
     let mark = w.mark();
@@ -357,7 +376,11 @@ async fn tnt_ignite(b: &Backend) {
         vel[1] == vy && (h - 0.02).abs() <= 2.0 / 32766.0,
         "ignition motion {vel:?}: y must be {vy}, horizontal length 0.02 (got {h})"
     );
-    assert_eq!(fuses(&ev, id), (1..80).rev().collect::<Vec<_>>(), "fuse values");
+    assert_eq!(
+        fuses(&ev, id),
+        (1..80).rev().collect::<Vec<_>>(),
+        "fuse values"
+    );
     assert_eq!(
         removed_at(&ev, id).map(|t| t - t0),
         Some(80),

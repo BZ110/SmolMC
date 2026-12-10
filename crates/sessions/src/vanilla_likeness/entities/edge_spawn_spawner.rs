@@ -34,7 +34,12 @@ fn stand_data(pos: [f64; 3]) -> String {
 /// Places a spawner with the operator's `/setblock` and returns the reply
 /// tick (the spawner's first `serverTick` is the next tick) and the mark
 /// before the command.
-async fn place(b: &Backend, c: &crate::vanilla_likeness::harness::Client, at: [i32; 3], fields: &str) -> (u64, usize) {
+async fn place(
+    b: &Backend,
+    c: &crate::vanilla_likeness::harness::Client,
+    at: [i32; 3],
+    fields: &str,
+) -> (u64, usize) {
     let m = c.mark();
     let cmd = spawner_cmd(at, fields);
     ok(b, c, &cmd, "commands.setblock.success").await;
@@ -156,7 +161,8 @@ async fn spawner_default_delay_lower_bound(b: &Backend) {
 ///   range off by the 0.5 centre offset.
 async fn spawner_activation_range_boundary(b: &Backend) {
     let c = setup(b, Env::NIGHT_CREATIVE).await;
-    b.move_player(&c, OP, [0.51, 64.0, 0.5], Some((0.0, 0.0))).await;
+    b.move_player(&c, OP, [0.51, 64.0, 0.5], Some((0.0, 0.0)))
+        .await;
     let far = [-16, 64, 0];
     let near = [16, 64, 0];
     let (_, m) = place(

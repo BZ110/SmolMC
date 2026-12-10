@@ -148,9 +148,9 @@ async fn sc_feeding_a_calf_with_400_ticks_left_advances_exactly_40(b: &Backend) 
         .find_map(|e| match &e.pkt {
             Cb::EntityData { id, values }
                 if *id == calf
-                    && values.iter().any(|(k, v)| {
-                        *k == IDX_BABY && matches!(v, MetaValue::Bool(false))
-                    }) =>
+                    && values
+                        .iter()
+                        .any(|(k, v)| *k == IDX_BABY && matches!(v, MetaValue::Bool(false))) =>
             {
                 Some(e.tick)
             }
@@ -205,7 +205,8 @@ async fn sc_feeding_below_200_ticks_left_adds_nothing_and_the_timer_does_not_res
     steps(b, 40).await; // ~t0+55
     let happy = count_particles(&a.events_since(m1), "happy_villager");
     assert_eq!(
-        happy, 10,
+        happy,
+        10,
         "vanilla: `forcedAgeTimer` is only (re)set at 0 (AgeableMob.java:130-132); \
          feed 1's timer 40 emits at 40,36,...,4 → exactly 10 HAPPY_VILLAGER \
          particles; a reset on feed 2 would emit 13+; got {happy} in [t0, t0+55]:\n{}",
@@ -232,9 +233,9 @@ async fn sc_feeding_below_200_ticks_left_adds_nothing_and_the_timer_does_not_res
         .find_map(|e| match &e.pkt {
             Cb::EntityData { id, values }
                 if *id == calf
-                    && values.iter().any(|(k, v)| {
-                        *k == IDX_BABY && matches!(v, MetaValue::Bool(false))
-                    }) =>
+                    && values
+                        .iter()
+                        .any(|(k, v)| *k == IDX_BABY && matches!(v, MetaValue::Bool(false))) =>
             {
                 Some(e.tick)
             }
@@ -328,7 +329,11 @@ async fn sc_golden_dandelion_lock_window_and_unlock(b: &Backend) {
     let m1 = a.mark();
     poke(b, &a, calf).await;
     steps(b, 4).await;
-    assert_eq!(slot(&a, 36).count, 3, "vanilla: locking consumes 1 dandelion (AgeableMob.java:91)");
+    assert_eq!(
+        slot(&a, 36).count,
+        3,
+        "vanilla: locking consumes 1 dandelion (AgeableMob.java:91)"
+    );
     assert_eq!(
         meta_bool(&a, calf, IDX_AGE_LOCKED),
         Some(true),
@@ -336,16 +341,38 @@ async fn sc_golden_dandelion_lock_window_and_unlock(b: &Backend) {
     );
     let ev1 = a.events_since(m1);
     let uses = sounds_named(&ev1, "item.golden_dandelion.use");
-    assert_eq!(uses.len(), 1, "vanilla: exactly one GOLDEN_DANDELION_USE sound (AgeableMob.java:98):\n{}", fmt_events(&ev1));
+    assert_eq!(
+        uses.len(),
+        1,
+        "vanilla: exactly one GOLDEN_DANDELION_USE sound (AgeableMob.java:98):\n{}",
+        fmt_events(&ev1)
+    );
     match uses[0].1 {
-        Cb::Sound { source, pos, volume, pitch, .. } => {
-            assert_eq!(source, SRC_PLAYERS, "the USE sound travels at SoundSource.PLAYERS (7)");
-            assert_eq!((volume, pitch), (1.0, 1.0), "volume 1.0, pitch 1.0 (AgeableMob.java:98)");
+        Cb::Sound {
+            source,
+            pos,
+            volume,
+            pitch,
+            ..
+        } => {
+            assert_eq!(
+                source, SRC_PLAYERS,
+                "the USE sound travels at SoundSource.PLAYERS (7)"
+            );
+            assert_eq!(
+                (volume, pitch),
+                (1.0, 1.0),
+                "volume 1.0, pitch 1.0 (AgeableMob.java:98)"
+            );
             // `playSound(null, mob.blockPosition(), ...)` sends the block
             // CENTRE (Level.java:364-365) and `ClientboundSoundPacket`
             // encodes `(int)(v * 8)` fixed point — the calf's block (2, 64,
             // 1) centre (2.5, 64.5, 1.5) encodes as (20, 516, 12).
-            assert_eq!(pos, [20, 516, 12], "the sound is at the calf's block position (AgeableMob.java:98)");
+            assert_eq!(
+                pos,
+                [20, 516, 12],
+                "the sound is at the calf's block position (AgeableMob.java:98)"
+            );
         }
         _ => unreachable!(),
     }
@@ -355,7 +382,11 @@ async fn sc_golden_dandelion_lock_window_and_unlock(b: &Backend) {
     let m2 = a.mark();
     poke(b, &a, calf).await;
     steps(b, 4).await;
-    assert_eq!(slot(&a, 36).count, 3, "vanilla: `canUseGoldenDandelion` requires `ageLockParticleTimer == 0` (AgeableMob.java:80); the in-cooldown dandelion must not be consumed");
+    assert_eq!(
+        slot(&a, 36).count,
+        3,
+        "vanilla: `canUseGoldenDandelion` requires `ageLockParticleTimer == 0` (AgeableMob.java:80); the in-cooldown dandelion must not be consumed"
+    );
     assert_eq!(
         meta_bool(&a, calf, IDX_AGE_LOCKED),
         Some(true),
@@ -381,7 +412,11 @@ async fn sc_golden_dandelion_lock_window_and_unlock(b: &Backend) {
     let m3 = a.mark();
     poke(b, &a, calf).await;
     steps(b, 4).await;
-    assert_eq!(slot(&a, 36).count, 2, "vanilla: the post-cooldown dandelion is consumed (AgeableMob.java:91)");
+    assert_eq!(
+        slot(&a, 36).count,
+        2,
+        "vanilla: the post-cooldown dandelion is consumed (AgeableMob.java:91)"
+    );
     assert_eq!(
         meta_bool(&a, calf, IDX_AGE_LOCKED),
         Some(false),
@@ -394,9 +429,19 @@ async fn sc_golden_dandelion_lock_window_and_unlock(b: &Backend) {
     );
     let ev3 = a.events_since(m3);
     let unuses = sounds_named(&ev3, "item.golden_dandelion.unuse");
-    assert_eq!(unuses.len(), 1, "vanilla: exactly one GOLDEN_DANDELION_UNUSE sound (AgeableMob.java:98):\n{}", fmt_events(&ev3));
+    assert_eq!(
+        unuses.len(),
+        1,
+        "vanilla: exactly one GOLDEN_DANDELION_UNUSE sound (AgeableMob.java:98):\n{}",
+        fmt_events(&ev3)
+    );
     match unuses[0].1 {
-        Cb::Sound { source, volume, pitch, .. } => {
+        Cb::Sound {
+            source,
+            volume,
+            pitch,
+            ..
+        } => {
             assert_eq!(source, SRC_PLAYERS);
             assert_eq!((volume, pitch), (1.0, 1.0));
         }

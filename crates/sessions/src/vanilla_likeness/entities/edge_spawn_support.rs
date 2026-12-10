@@ -117,9 +117,14 @@ pub(super) async fn setup(b: &Backend, env: Env) -> Client {
             let entity = c.entity();
             let mark = c.mark();
             s.op(OP).await;
-            wait_events(b, &c, mark, 10, "operator gate (EntityEvent 28, Commands)", |ev| {
-                operator_gate_reached(ev, entity)
-            })
+            wait_events(
+                b,
+                &c,
+                mark,
+                10,
+                "operator gate (EntityEvent 28, Commands)",
+                |ev| operator_gate_reached(ev, entity),
+            )
             .await;
             if env.creative {
                 s.gamemode("creative", OP).await;
@@ -210,7 +215,10 @@ pub(super) async fn step_until(
 pub(super) fn msgs(ev: &[Event]) -> Vec<Text> {
     ev.iter()
         .filter_map(|e| match &e.pkt {
-            Cb::SystemChat { text, overlay: false } => Some(text.clone()),
+            Cb::SystemChat {
+                text,
+                overlay: false,
+            } => Some(text.clone()),
             _ => None,
         })
         .collect()
@@ -220,7 +228,10 @@ pub(super) fn msgs(ev: &[Event]) -> Vec<Text> {
 pub(super) fn msgs_at(ev: &[Event]) -> Vec<(u64, Text)> {
     ev.iter()
         .filter_map(|e| match &e.pkt {
-            Cb::SystemChat { text, overlay: false } => Some((e.tick, text.clone())),
+            Cb::SystemChat {
+                text,
+                overlay: false,
+            } => Some((e.tick, text.clone())),
             _ => None,
         })
         .collect()
@@ -398,7 +409,11 @@ pub(super) async fn parse_fail(b: &Backend, c: &Client, cmd: &str, key: &str) ->
         .filter(|p| p.get("color").and_then(Nbt::as_str) != Some("red"))
         .map(|p| match p {
             Nbt::String(s) => s.clone(),
-            n => n.get("text").and_then(Nbt::as_str).unwrap_or("").to_string(),
+            n => n
+                .get("text")
+                .and_then(Nbt::as_str)
+                .unwrap_or("")
+                .to_string(),
         })
         .collect();
     (texts[0].clone(), before)
@@ -437,21 +452,32 @@ pub(super) struct Summoned {
 /// `/summon minecraft:<kind> <pos> [nbt]` must reply
 /// `commands.summon.success` and pair the new entity (AddEntity of `kind`
 /// at exactly `pos`: `SummonCommand.createEntity` → `snapTo(pos)`).
-pub(super) async fn summon(b: &Backend, c: &Client, kind: &str, pos: [f64; 3], nbt: &str) -> Summoned {
+pub(super) async fn summon(
+    b: &Backend,
+    c: &Client,
+    kind: &str,
+    pos: [f64; 3],
+    nbt: &str,
+) -> Summoned {
     let cmd = summon_cmd(kind, pos, nbt);
     let mark = c.mark();
     let (feedback, _) = ok(b, c, &cmd, "commands.summon.success").await;
     let want = vanilla::entity_type(kind);
     let ev = wait_events(b, c, mark, 5, &format!("AddEntity of /{cmd}"), |ev| {
-        ev.iter()
-            .any(|e| matches!(e.pkt, Cb::AddEntity { kind: k, pos: p, .. } if k == want && p == pos))
+        ev.iter().any(
+            |e| matches!(e.pkt, Cb::AddEntity { kind: k, pos: p, .. } if k == want && p == pos),
+        )
     })
     .await;
     let (id, uuid, tick) = ev
         .iter()
         .find_map(|e| match e.pkt {
             Cb::AddEntity {
-                id, kind: k, pos: p, uuid, ..
+                id,
+                kind: k,
+                pos: p,
+                uuid,
+                ..
             } if k == want && p == pos => Some((id, uuid, e.tick)),
             _ => None,
         })
@@ -489,14 +515,9 @@ pub(super) async fn summon_batch(
     let want = vanilla::entity_type(kind);
     let n = positions.len();
     let need = |p: &[f64; 3]| positions.iter().filter(|q| *q == p).count();
-    let ev = wait_events(
-        b,
-        c,
-        mark,
-        20,
-        &format!("{n} AddEntity of {kind}"),
-        |ev| msgs(ev).len() >= n,
-    )
+    let ev = wait_events(b, c, mark, 20, &format!("{n} AddEntity of {kind}"), |ev| {
+        msgs(ev).len() >= n
+    })
     .await;
     b.quiet().await;
     let ev = {
@@ -531,11 +552,9 @@ pub(super) async fn summon_batch(
             let id = ev
                 .iter()
                 .find_map(|e| match e.pkt {
-                    Cb::AddEntity { id, kind: k, pos, .. }
-                        if k == want && pos == *p && !used.contains(&id) =>
-                    {
-                        Some(id)
-                    }
+                    Cb::AddEntity {
+                        id, kind: k, pos, ..
+                    } if k == want && pos == *p && !used.contains(&id) => Some(id),
                     _ => None,
                 })
                 .unwrap();
@@ -695,7 +714,10 @@ pub(super) fn pairing_attributes(ev: &[Event], id: i32) -> Vec<AttributeSnapshot
         .unwrap_or_default()
 }
 
-pub(super) fn attribute<'a>(snaps: &'a [AttributeSnapshot], name: &str) -> Option<&'a AttributeSnapshot> {
+pub(super) fn attribute<'a>(
+    snaps: &'a [AttributeSnapshot],
+    name: &str,
+) -> Option<&'a AttributeSnapshot> {
     let want = vanilla::attribute(name);
     snaps.iter().find(|s| s.attribute == want)
 }
@@ -726,9 +748,12 @@ pub(super) fn sound_count(ev: &[Event], name: &str) -> usize {
     let inline = format!("minecraft:{name}");
     ev.iter()
         .filter(|e| match &e.pkt {
-            Cb::Sound { sound, inline: i, .. } | Cb::SoundEntity { sound, inline: i, .. } => {
-                i.as_deref().map_or(*sound == id, |n| n == inline)
+            Cb::Sound {
+                sound, inline: i, ..
             }
+            | Cb::SoundEntity {
+                sound, inline: i, ..
+            } => i.as_deref().map_or(*sound == id, |n| n == inline),
             _ => false,
         })
         .count()
@@ -738,7 +763,9 @@ pub(super) fn sound_count(ev: &[Event], name: &str) -> usize {
 pub(super) fn level_events(ev: &[Event], kind: i32) -> Vec<(u64, [i32; 3], i32)> {
     ev.iter()
         .filter_map(|e| match e.pkt {
-            Cb::LevelEvent { kind: k, pos, data, .. } if k == kind => Some((e.tick, pos, data)),
+            Cb::LevelEvent {
+                kind: k, pos, data, ..
+            } if k == kind => Some((e.tick, pos, data)),
             _ => None,
         })
         .collect()
@@ -748,7 +775,12 @@ pub(super) fn level_events(ev: &[Event], kind: i32) -> Vec<(u64, [i32; 3], i32)>
 pub(super) fn block_events(ev: &[Event], pos: [i32; 3]) -> Vec<(u64, u8, u8, i32)> {
     ev.iter()
         .filter_map(|e| match e.pkt {
-            Cb::BlockEvent { pos: p, b0, b1, block } if p == pos => Some((e.tick, b0, b1, block)),
+            Cb::BlockEvent {
+                pos: p,
+                b0,
+                b1,
+                block,
+            } if p == pos => Some((e.tick, b0, b1, block)),
             _ => None,
         })
         .collect()
@@ -912,9 +944,10 @@ pub(super) const NOT_IN_PEACEFUL: &[&str] = &[
     "zombified_piglin",
 ];
 
-
 pub(super) fn is_not_in_peaceful_type(kind: i32) -> bool {
-    NOT_IN_PEACEFUL.iter().any(|m| vanilla::entity_type(m) == kind)
+    NOT_IN_PEACEFUL
+        .iter()
+        .any(|m| vanilla::entity_type(m) == kind)
 }
 
 pub(super) fn is_monster_type(kind: i32) -> bool {

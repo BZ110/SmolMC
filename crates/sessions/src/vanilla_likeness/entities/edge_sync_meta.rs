@@ -46,7 +46,12 @@ async fn pairing_default_skipping(bk: &Backend) {
             Some(vec![(9, MetaValue::Float(10.0)), (15, MetaValue::Byte(1))]),
         ),
         ("tnt", "{}", [3.5, 64.0, 4.5], None),
-        ("tnt", "{fuse:40s}", [3.5, 64.0, 7.5], Some(vec![(8, MetaValue::Int(40))])),
+        (
+            "tnt",
+            "{fuse:40s}",
+            [3.5, 64.0, 7.5],
+            Some(vec![(8, MetaValue::Int(40))]),
+        ),
         (
             "armor_stand",
             "{Invisible:1b,NoGravity:1b}",
@@ -97,8 +102,17 @@ async fn base_fields_from_nbt(bk: &Backend) {
     let data = pairing_data(&ev, id)
         .unwrap_or_else(|| panic!("pig pairing has no SetEntityData:\n{}", quiet(&ev)));
     let idx: Vec<u8> = data.iter().map(|(k, _)| *k).collect();
-    assert_eq!(idx, [0, 2, 3, 4, 5, 7, 9, 15], "indices in id order:\n{}", quiet(&ev));
-    assert_eq!(opt_text(&data[1].1), Some(Some("Bob".into())), "custom name");
+    assert_eq!(
+        idx,
+        [0, 2, 3, 4, 5, 7, 9, 15],
+        "indices in id order:\n{}",
+        quiet(&ev)
+    );
+    assert_eq!(
+        opt_text(&data[1].1),
+        Some(Some("Bob".into())),
+        "custom name"
+    );
     let rest: Vec<_> = data.iter().filter(|(k, _)| *k != 2).cloned().collect();
     assert_eq!(
         rest,
@@ -132,7 +146,15 @@ async fn fire_flag_and_frost_decay(bk: &Backend) {
     let op = op_join(bk, OP).await;
     let fire3 = summon(bk, &op, &op, "pig", PIG, "{NoAI:1b,Fire:3s}").await;
     let fire1 = summon(bk, &op, &op, "pig", [3.5, 64.0, 4.5], "{NoAI:1b,Fire:1s}").await;
-    let frost = summon(bk, &op, &op, "pig", [3.5, 64.0, -3.5], "{NoAI:1b,TicksFrozen:5}").await;
+    let frost = summon(
+        bk,
+        &op,
+        &op,
+        "pig",
+        [3.5, 64.0, -3.5],
+        "{NoAI:1b,TicksFrozen:5}",
+    )
+    .await;
     let flags = |d: &[Vec<(u8, MetaValue)>]| -> Vec<MetaValue> {
         d.iter()
             .flat_map(|v| v.iter().filter(|(k, _)| *k == 0).map(|(_, x)| x.clone()))
@@ -192,7 +214,10 @@ async fn data_merge_deltas(bk: &Backend) {
     let d = data_packets(&ev, id);
     assert_eq!(d.len(), 1, "one packet for the name:\n{}", quiet(&ev));
     assert_eq!(d[0].len(), 1, "only index 2:\n{}", quiet(&ev));
-    assert_eq!((d[0][0].0, opt_text(&d[0][0].1)), (2, Some(Some("Alice".into()))));
+    assert_eq!(
+        (d[0][0].0, opt_text(&d[0][0].1)),
+        (2, Some(Some("Alice".into())))
+    );
     let ev = cmd(
         bk,
         &op,
@@ -213,8 +238,18 @@ async fn data_merge_deltas(bk: &Backend) {
         "glowing bit:\n{}",
         quiet(&ev)
     );
-    let ev = cmd(bk, &op, &merge("{Glowing:1b}"), "commands.data.merge.failed").await;
-    assert_eq!(data_packets(&ev, id), Vec::<Vec<_>>::new(), "unchanged merge");
+    let ev = cmd(
+        bk,
+        &op,
+        &merge("{Glowing:1b}"),
+        "commands.data.merge.failed",
+    )
+    .await;
+    assert_eq!(
+        data_packets(&ev, id),
+        Vec::<Vec<_>>::new(),
+        "unchanged merge"
+    );
     let ev = cmd(bk, &op, &merge("{CustomName:\"Alice\",Glowing:0b}"), ok).await;
     assert_eq!(
         data_packets(&ev, id),
@@ -291,14 +326,26 @@ async fn effect_glowing_invisibility_mob(bk: &Backend) {
         bk.quiet().await;
         let got = data_packets(&op.events_since(before), id);
         if i < 4 {
-            assert_eq!(got, vec![want], "data from `/{command}` through the next tick");
+            assert_eq!(
+                got,
+                vec![want],
+                "data from `/{command}` through the next tick"
+            );
             continue;
         }
-        assert_eq!(got.len(), 1, "one packet after a visible invisibility: {got:?}");
+        assert_eq!(
+            got.len(),
+            1,
+            "one packet after a visible invisibility: {got:?}"
+        );
         let g = &got[0];
         assert_eq!(g.len(), 3, "flags, particles, ambience: {got:?}");
         assert_eq!(g[0], (0, MetaValue::Byte(0x20)), "{got:?}");
-        assert_eq!(g[2], (11, MetaValue::Bool(false)), "a visible effect is not ambient: {got:?}");
+        assert_eq!(
+            g[2],
+            (11, MetaValue::Bool(false)),
+            "a visible effect is not ambient: {got:?}"
+        );
         match &g[1] {
             (10, MetaValue::Particles(p)) => {
                 assert_eq!(p.len(), 1, "{got:?}");
@@ -338,7 +385,9 @@ async fn effect_glowing_player(bk: &Backend) {
         let ev = c.events_since(mark);
         let d = data_packets(&ev, me);
         assert!(
-            d.iter().flatten().any(|(k, v)| *k == 0 && matches!(v, MetaValue::Byte(x) if x & 0x40 != 0)),
+            d.iter()
+                .flatten()
+                .any(|(k, v)| *k == 0 && matches!(v, MetaValue::Byte(x) if x & 0x40 != 0)),
             "{who}: SetEntityData for the operator with glowing bit 0x40:\n{}",
             quiet(&ev)
         );

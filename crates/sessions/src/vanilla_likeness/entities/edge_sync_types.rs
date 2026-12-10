@@ -62,15 +62,27 @@ async fn type_accessors(bk: &Backend) {
         ("cow", "Age:0", base10.clone()),
         ("cow", "Age:1", base10.clone()),
         ("zombie", "IsBaby:1b", with(&mob20, &[(16, yes())])),
-        ("cow", "variant:\"minecraft:cold\"", with(&base10, &[(18, cold_cow)])),
+        (
+            "cow",
+            "variant:\"minecraft:cold\"",
+            with(&base10, &[(18, cold_cow)]),
+        ),
         ("cow", "variant:\"minecraft:temperate\"", base10.clone()),
-        ("pig", "variant:\"minecraft:warm\"", with(&base10, &[(19, warm_pig)])),
+        (
+            "pig",
+            "variant:\"minecraft:warm\"",
+            with(&base10, &[(19, warm_pig)]),
+        ),
         (
             "chicken",
             "variant:\"minecraft:cold\"",
             with(&vec![(9u8, f(4.0)), (15, byte(1))], &[(18, cold_chicken)]),
         ),
-        ("sheep", "Color:14b,Sheared:1b", with(&sheep, &[(18, byte(30))])),
+        (
+            "sheep",
+            "Color:14b,Sheared:1b",
+            with(&sheep, &[(18, byte(30))]),
+        ),
         ("sheep", "Color:15b", with(&sheep, &[(18, byte(15))])),
         ("sheep", "Sheared:1b", with(&sheep, &[(18, byte(16))])),
         ("sheep", "Color:0b", sheep.clone()),
@@ -79,7 +91,11 @@ async fn type_accessors(bk: &Backend) {
     ];
     let mut failures = Vec::new();
     for (i, (kind, nbt, want)) in rows.iter().enumerate() {
-        let pos = [3.5 + 3.0 * (i % 5) as f64, 64.0, -6.5 + 4.0 * (i / 5) as f64];
+        let pos = [
+            3.5 + 3.0 * (i % 5) as f64,
+            64.0,
+            -6.5 + 4.0 * (i / 5) as f64,
+        ];
         let mark = op.mark();
         let id = summon(bk, &op, &op, kind, pos, &format!("{{NoAI:1b,{nbt}}}")).await;
         let ev = op.events_since(mark);
@@ -88,7 +104,11 @@ async fn type_accessors(bk: &Backend) {
             failures.push(format!("{kind} {{{nbt}}}: expected {want:?}, got {got:?}"));
         }
     }
-    assert!(failures.is_empty(), "pairing metadata rows:\n{}", failures.join("\n"));
+    assert!(
+        failures.is_empty(),
+        "pairing metadata rows:\n{}",
+        failures.join("\n")
+    );
     op.assert_healthy();
 }
 
@@ -101,7 +121,15 @@ async fn type_accessors(bk: &Backend) {
 ///   bit, extra fields resent.
 async fn creeper_swell_and_sheep_merge(bk: &Backend) {
     let op = op_join(bk, OP).await;
-    let creeper = summon(bk, &op, &op, "creeper", [4.5, 64.0, 3.5], "{NoAI:1b,ignited:1b}").await;
+    let creeper = summon(
+        bk,
+        &op,
+        &op,
+        "creeper",
+        [4.5, 64.0, 3.5],
+        "{NoAI:1b,ignited:1b}",
+    )
+    .await;
     let sheep = summon(
         bk,
         &op,
@@ -224,8 +252,20 @@ async fn equipment_change_detection(bk: &Backend) {
     let rep = "commands.item.entity.replace.success.single.known_item";
     let zs = "@e[type=minecraft:zombie,limit=1]";
     let mark = op.mark();
-    cmd(bk, &op, &format!("item replace entity {zs} armor.head with minecraft:leather_helmet"), rep).await;
-    cmd(bk, &op, &format!("item replace entity {zs} weapon.mainhand with minecraft:stone_sword"), rep).await;
+    cmd(
+        bk,
+        &op,
+        &format!("item replace entity {zs} armor.head with minecraft:leather_helmet"),
+        rep,
+    )
+    .await;
+    cmd(
+        bk,
+        &op,
+        &format!("item replace entity {zs} weapon.mainhand with minecraft:stone_sword"),
+        rep,
+    )
+    .await;
     cmd(
         bk,
         &op,
@@ -238,7 +278,10 @@ async fn equipment_change_detection(bk: &Backend) {
     let ev = op.events_since(mark);
     assert_eq!(
         equipment_packets(&ev, z),
-        vec![vec![(0, "stone_sword".to_string(), 1), (5, "leather_helmet".into(), 1)]],
+        vec![vec![
+            (0, "stone_sword".to_string(), 1),
+            (5, "leather_helmet".into(), 1)
+        ]],
         "one packet in slot order after the tick:\n{}",
         quiet(&ev)
     );
@@ -258,7 +301,13 @@ async fn equipment_change_detection(bk: &Backend) {
         quiet(&ev)
     );
     let mark = op.mark();
-    cmd(bk, &op, &format!("item replace entity {zs} weapon.mainhand with minecraft:air"), rep).await;
+    cmd(
+        bk,
+        &op,
+        &format!("item replace entity {zs} weapon.mainhand with minecraft:air"),
+        rep,
+    )
+    .await;
     bk.tick(1).await;
     bk.quiet().await;
     let ev = op.events_since(mark);
@@ -287,9 +336,16 @@ fn attribute_updates(ev: &[Event], id: i32, attr: &str) -> Vec<(f64, Vec<(String
 
 /// Waits for and returns the attributes of the first UpdateAttributes for
 /// `id` after `mark`.
-async fn next_attributes(bk: &Backend, c: &Client, mark: usize, id: i32, what: &str) -> Vec<AttributeSnapshot> {
+async fn next_attributes(
+    bk: &Backend,
+    c: &Client,
+    mark: usize,
+    id: i32,
+    what: &str,
+) -> Vec<AttributeSnapshot> {
     let ev = wait(bk, c, mark, 10, what, |ev| {
-        ev.iter().any(|e| matches!(e.pkt, Cb::UpdateAttributes { id: i, .. } if i == id))
+        ev.iter()
+            .any(|e| matches!(e.pkt, Cb::UpdateAttributes { id: i, .. } if i == id))
     })
     .await;
     ev.iter()
@@ -323,14 +379,30 @@ async fn speed_modifiers(bk: &Backend) {
     let op = op_join(bk, OP).await;
     let base = 0.23000000417232513;
     let baby_m = ("minecraft:baby".to_string(), 0.5, 1);
-    let speed_m = ("minecraft:effect.speed".to_string(), 0.20000000298023224 * 2.0, 2);
-    let slow_m = ("minecraft:effect.slowness".to_string(), -0.15000000596046448, 2);
+    let speed_m = (
+        "minecraft:effect.speed".to_string(),
+        0.20000000298023224 * 2.0,
+        2,
+    );
+    let slow_m = (
+        "minecraft:effect.slowness".to_string(),
+        -0.15000000596046448,
+        2,
+    );
     for (nbt, want) in [
         ("{NoAI:1b,IsBaby:1b}", vec![baby_m.clone()]),
         ("{NoAI:1b}", vec![]),
     ] {
         let mark = op.mark();
-        let id = summon(bk, &op, &op, "zombie", [4.5, 64.0, -2.5 + 5.0 * want.len() as f64], nbt).await;
+        let id = summon(
+            bk,
+            &op,
+            &op,
+            "zombie",
+            [4.5, 64.0, -2.5 + 5.0 * want.len() as f64],
+            nbt,
+        )
+        .await;
         let ev = op.events_since(mark);
         let pair = pairing(&ev, id);
         assert_eq!(
@@ -345,7 +417,9 @@ async fn speed_modifiers(bk: &Backend) {
         let ev = op.st().events.clone();
         ev.iter()
             .filter_map(|e| match e.pkt {
-                Cb::AddEntity { id, kind, .. } if kind == vanilla::entity_type("zombie") => Some(id),
+                Cb::AddEntity { id, kind, .. } if kind == vanilla::entity_type("zombie") => {
+                    Some(id)
+                }
                 _ => None,
             })
             .next()
@@ -353,15 +427,30 @@ async fn speed_modifiers(bk: &Backend) {
     };
     let give = "commands.effect.give.success.single";
     let steps = [
-        (format!("effect give {baby} minecraft:speed 30 1 true"), give, vec![baby_m.clone(), speed_m.clone()]),
-        (format!("effect give {baby} minecraft:slowness 30 0 true"), give, vec![baby_m.clone(), speed_m, slow_m.clone()]),
-        (format!("effect clear {baby} minecraft:speed"), "commands.effect.clear.specific.success.single", vec![baby_m, slow_m]),
+        (
+            format!("effect give {baby} minecraft:speed 30 1 true"),
+            give,
+            vec![baby_m.clone(), speed_m.clone()],
+        ),
+        (
+            format!("effect give {baby} minecraft:slowness 30 0 true"),
+            give,
+            vec![baby_m.clone(), speed_m, slow_m.clone()],
+        ),
+        (
+            format!("effect clear {baby} minecraft:speed"),
+            "commands.effect.clear.specific.success.single",
+            vec![baby_m, slow_m],
+        ),
     ];
     for (command, key, want) in steps {
         let mark = op.mark();
         cmd(bk, &op, &command, key).await;
         let got = next_attributes(bk, &op, mark, id, &command).await;
-        let shown: Vec<_> = got.iter().map(|a| (attr_name(a.attribute), a.base, a.modifiers.clone())).collect();
+        let shown: Vec<_> = got
+            .iter()
+            .map(|a| (attr_name(a.attribute), a.base, a.modifiers.clone()))
+            .collect();
         assert_eq!(
             shown,
             vec![("movement_speed", base, want)],
@@ -381,5 +470,8 @@ sync_cases! {
 
 /// Attribute registry name for a wire id (`BuiltInRegistries.ATTRIBUTE`).
 fn attr_name(id: i32) -> &'static str {
-    vanilla::ATTRIBUTES.get(id as usize).copied().unwrap_or("<invalid attribute>")
+    vanilla::ATTRIBUTES
+        .get(id as usize)
+        .copied()
+        .unwrap_or("<invalid attribute>")
 }

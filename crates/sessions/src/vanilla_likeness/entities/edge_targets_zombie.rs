@@ -476,4 +476,3 @@ dual! {
     zombie_does_not_acquire_a_player_it_cannot_see_until_los_returns => scenario_los_gate();
     zombie_cannot_melee_a_player_two_blocks_above_its_attack_box => scenario_attack_box_vertical();
 }
-

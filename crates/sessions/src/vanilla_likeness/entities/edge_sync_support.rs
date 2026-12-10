@@ -39,9 +39,14 @@ pub(super) async fn op_join(b: &Backend, name: &str) -> Client {
             let entity = c.entity();
             let mark = c.mark();
             s.op(name).await;
-            wait(b, &c, mark, 10, "operator gate (EntityEvent 28, Commands)", |ev| {
-                operator_gate_reached(ev, entity)
-            })
+            wait(
+                b,
+                &c,
+                mark,
+                10,
+                "operator gate (EntityEvent 28, Commands)",
+                |ev| operator_gate_reached(ev, entity),
+            )
             .await;
         }
     }
@@ -376,7 +381,10 @@ pub(super) fn lp_roundtrip(v: [f64; 3]) -> [f64; 3] {
 /// `Holder` written by `ByteBufCodecs.holderRegistry` (variant serializers).
 pub(super) fn holder(c: &Client, registry: &str, entry: &str) -> i32 {
     c.st()
-        .registry_index(&format!("minecraft:{registry}"), &format!("minecraft:{entry}"))
+        .registry_index(
+            &format!("minecraft:{registry}"),
+            &format!("minecraft:{entry}"),
+        )
         .unwrap_or_else(|| panic!("registry minecraft:{registry} lacks minecraft:{entry}"))
 }
 /// Entry at synchronised index `i` of `registry` (without namespace).
@@ -470,6 +478,9 @@ mod tests {
         // Zero components survive exactly (pack(0) = 16383 -> 0.0).
         assert_eq!(lp_roundtrip([0.5, 0.0, 0.0])[1], 0.0);
         // 18021 * 2 / 32766 - 1 for 0.1 at scale 1.
-        assert_eq!(lp_roundtrip([0.1, 0.0, 0.0])[0], 18021.0 * 2.0 / 32766.0 - 1.0);
+        assert_eq!(
+            lp_roundtrip([0.1, 0.0, 0.0])[0],
+            18021.0 * 2.0 / 32766.0 - 1.0
+        );
     }
 }
