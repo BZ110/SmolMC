@@ -1,18 +1,26 @@
 # Session state (live)
 
-**Last updated:** 2026-12-09 09:15 EST (America/Toronto), after the c2 merge (`bd33b6e`, `0ad48a4`, `0911a25`, `b50d820`, `7e94823`) on top of w1, w2, c1, `5b05fb5` and `8649c81`; local, not pushed
+**Last updated:** 2026-12-10 04:55 EST (America/Toronto), after the entities
+E2E wave-1 recovery commit `a13d6fa` and the wave-2 launch (scout, edge_ai,
+edge_breed authors, ENT-batch validator running as child sessions). Local, not pushed.
 
 ## Current goal
 
-Objective: implement as much World parity as possible in SmolMC
-production code; #1 optimization, #2 green vanilla-likeness tests.
-Performance comes first: compact storage, O(1) lookups, no per-tick or
-per-packet allocation, no global locks in hot paths, no new per-world
-threads. Within that, turn World (and Combat) vanilla-likeness tests green.
-The earlier goals (combat and World vanilla-likeness test coverage from
-`unz/` with stock witnesses) are COMPLETE and pushed (`31e983f`, `3f09af1`,
-`7ecf851`). The current method: parallel production command-family agents
-in isolated copies, whose patches the main session merges one at a time.
+Objective (2026-12-10): resume vanilla-likeness development with the
+primary objective of exhaustively expanding the Entities test suite. End to
+end. Recover uncommitted entity tests before expanding, use unz/ as the
+absolute source of truth, parallel subagents for research/authoring/
+independent validation, rigorous source tracing + stock differential +
+mutation evidence, never derive expectations from SmolMC or weaken assertions,
+and continue immediately to the next uncovered family after each batch.
+This is the Entities slice of OUTSTANDING T7; it is test-only (EXPAND mode):
+failures are defect reports, production is not touched.
+
+Earlier goal (superseded as primary, still live for its lane): "implement as
+much World parity as possible in SmolMC production code; #1 optimization,
+#2 green vanilla-likeness tests." The perf-patch integration lane
+(`scratchpad/integ/`) is paused while Entities is primary; its `series/`
+directory is still empty.
 
 ## Done
 
@@ -44,7 +52,41 @@ Push state (verified 20:18): `origin/main` = `c9561fe`, so `d99f024` and
 in progress at 20:18. Check with `gh run list --workflow ci.yml --limit 5`.
 
 ## In flight
-- 2026-12-09: c2 merged (bd33b6e..7e94823, docs 6daaaf3): World 693, Combat 1,785, workspace 284/0. Integration agent now in /tmp/vl-work/integ (not main, entity agents are running): stage 0 = /item fix (ctx.entities("targets") vs vanilla arg name "target", ItemCommands.java:64; blocks ~167 combat tests), then perf patches in agent7 order; output format-patch series to scratchpad/integ/series/, applied to main by the coordinator with git am.
+- 2026-12-10: **Entities E2E recovery + wave 2 (current primary).** Recovered
+  both unfinished authoring waves into the worktree and committed as `a13d6fa`
+  (35 files, +14,306): the ENT batch (`fishing_deep`, `lifecycle_deep`,
+  `loot_xp_matrix`, `projectile_matrix`; byte-identical to the deleted ENT-*
+  copies, ENT-LIFE report preserved at `scratchpad/entities/`) and the wave-1
+  edge batches (23 `edge_*` files + 4 area docs from `/tmp/vl-work/ent-edge_*`;
+  docs placeholders filled from logs, marked reconstructed). One setup fix:
+  edge_drops' `/item replace` helper expected
+  `commands.item.entity.set.success.single`; vanilla replies
+  `commands.item.entity.replace.success.single.known_item`
+  (`EntityItemAccessor.java:73,85-86`) — unblocks its 10 stock witnesses for a
+  **pending rerun**. Integrated entities shard baseline: **719 registered, 99
+  passed, 410 failed, 210 ignored** (`scratchpad/recovered-entities-run1.log`),
+  0 lost passes / 0 new failures outside the new modules vs the 292-test wave-1
+  run. Wave-2 children running: vl-scout (entity source inventory →
+  `scratchpad/entities/SCOUT_INVENTORY.md`), vl-author `edge_ai`
+  (session [redacted-session]), vl-author `edge_breed`
+  ([redacted-session]), vl-validator ENT batch source-only audit
+  ([redacted-session] → `scratchpad/entities/VALIDATION_ENT_BATCH.md`).
+  Queued next: `edge_ride` (vehicles/mounts/leash), validators for the new
+  batches, edge_drops stock rerun, then the scout's ranked slices (villagers/
+  trading, raids, bosses, metadata/attributes per the user priority list).
+  ENT-* and ENTITIES copies deleted (112 GB freed); ent-edge_* copies kept
+  until their docs are integrated.
+- 2026-12-10 **memory constraint (operational):** the session's resident
+  32 GiB Splash model holds ~35 GB wired, so machine baseline usage is
+  ~48-56 GB and `buildgate.sh` (admits below 48,128 MB) can never admit a job.
+  Manual protocol in force instead: one heavy cargo job at a time via the
+  lock dir `scratchpad/entities/build.lock` (mkdir-based; stale > 2 h may be
+  cleared), `memused.sh` check before each build (wait if > 50,000 MB),
+  `CARGO_BUILD_JOBS=2 nice -n 10`, `--test-threads=4` (SmolMC) / 2 (stock),
+  and the total must stay at or below the user's 56 GB limit. `memwatch.sh`
+  is not running (it only acts on buildgate slots). Restart it if buildgate
+  becomes usable again.
+- 2026-12-09: c2 merged (bd33b6e..7e94823, docs 6daaaf3): World 693, Combat 1,785, workspace 284/0. Integration agent now in /tmp/vl-work/integ (not main, entity agents are running): stage 0 = /item fix (ctx.entities("targets") vs vanilla arg name "target", ItemCommands.java:64; blocks ~167 combat tests), then perf patches in agent7 order; output format-patch series to scratchpad/integ/series/, applied to main by the coordinator with git am. (series/ still empty 2026-12-10; lane paused while Entities E2E is primary.)
 - 2026-12-09: Proceeding autonomously: Decision: started Entities E2E authoring early, in parallel with the c2 merge (test-only, isolated copies, staged at scratchpad/entities/staging, merged into main only AFTER the production push so the run/push step is unaffected). Brief: scratchpad/entities/ENTITIES_EDGE_BRIEF.md. Wave 1 slices running: edge_drops (items/XP orbs), edge_spawn (summon/spawners/despawn), edge_phys (physics/hazards), edge_sync (wire format). Queued wave 2: edge_ai (mob behaviour), edge_ride (vehicles/riding/leash), edge_breed (breeding/taming/villagers).
 
 - 2026-12-09: c2 MERGED (maintainer-approved merge, recorded in `7e94823`; see the Done table and Numbers log; logs and pass lists in scratchpad/merge-c2/logs). Next: perf patch integration in the agreed order, then the user plan (full run, README + push, Entities E2E).
@@ -351,3 +393,4 @@ this checkout), **agent** (a subagent's isolated copy), or **README**
 | 2026-12-09 | `c47cbc7` (w1 merged, on `4801712`) | Workspace CI step + World / Combat shards | 279 / 688 / 1,207 | 279 / 1,053 / 2,668 | main. fmt, clippy `-D warnings` clean. Workspace: 279 passed, 0 failed, 13 ignored. Shards `--test-threads=4`, `target/vl-check`, World with the three weather skips, test by test against the post-w2 lists: World +42, 0 lost (`edge_move_speed` 12, `edge_move_wrongly` 9, `edge_move_teleport` 6, 3 each `edge_chunks_batch`, `edge_chunks_view`, 2 each `edge_chunks_track`, `edge_move_float`, `movement`, `movement_deep`, 1 `commands_deep`; same count as w1 measured on its base, 589 → 631); Combat identical (1,207, 0 lost, 0 new) |
 | 2026-12-09 | `0ad48a4` (c2 stage 2) | Workspace CI step + World / Combat shards | 281 / 692 / 1,456 | 281 / 1,053 / 2,668 | main (c2 merge). Shards `--test-threads=4`, `target/vl-check`, World with the three weather skips. Against w1 (`merge-w2/logs/w1-*.pass`): World +4, Combat +249, 0 lost. Stage 1 gate (`bd33b6e`): 279 passed, 0 failed |
 | 2026-12-09 | `7e94823` (c2 stage 5, final) | Workspace CI step + World / Combat shards | 284 / 693 / 1,785 | 284 / 1,053 / 2,668 | main (c2 merge). fmt and clippy `-D warnings` clean at every stage; workspace 279 / 281 / 283 / 283 / 284 passed, 0 failed, 13 ignored at stages 1-5 (stage 3's first run failed `m1d_probe::server_ui_slash_commands_and_bridge_1_5` once under load, a w1 float kick; 3 of 3 alone and the full rerun passed). Against w1: World +5 (`edge_move_command::fall_flying_with_levitation_does_not_start`, `edge_move_float::slow_falling_does_not_exempt_from_float_kick`, `edge_move_wrongly::weaving_cobweb_shortfall_above_limit_reverted`, `edge_waudit_cmd_entities::effect_multiple_and_failure_keys`, `protocol_edge::attacking_self_entity_id_disconnects_with_invalid_entity`), 0 lost; Combat +583, lost only the 5 user-approved `weapons_catalog::{wooden,stone,copper,iron,golden}_spear::full_charge_melee_damage` (the diamond and netherite rows passed at stage 2 and fail again after stage 3, the same contradiction). `/item replace entity <name>` still answers `argument.entity.notfound.entity` (167 occurrences): `commands/combat.rs::item` reads `ctx.entities("targets")`, but vanilla 26.3 names that argument `target` (`ItemCommands.TARGET_PROVIDERS = ArgProvider.buildList("target", ...)`, `EntityItemAccessor.PROVIDER`), so the lookup finds no argument. Not fixed (production defect for a later lane) |
+| 2026-12-10 | `a13d6fa` (entities E2E recovery) | entities shard | 99 | 719 | main (coordinator), `target/vl-check`, `--test-threads=4`, log `scratchpad/recovered-entities-run1.log`. 719 registered (292 wave-1 + 427 recovered edge_*), 99 passed, 410 failed, 210 ignored (opt-in stock witnesses). Against the 2026-12-10 03:13 wave-1 full run (292 tests, 75 passed): 0 lost passes, 0 new failures outside the new modules; the 203 new failures are all `edge_*` first-failure defect reports (edge_drops 5/101/82, edge_spawn 8/36/43, edge_phys 10/43/52, edge_sync 1/23/23 pass/fail/ignored). The build predates the edge_drops support-key fix (a `/item replace` feedback key), which cannot change SmolMC-side results (the setup fails earlier at `argument.entity.notfound.entity`); the stock rerun of the 10 unblocked witnesses is pending. Run under the manual memory protocol (buildgate unadmittable while the 32 GiB model is resident); `CARGO_BUILD_JOBS=2` |

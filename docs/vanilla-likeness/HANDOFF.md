@@ -1,6 +1,67 @@
 # vanilla-likeness HANDOFF (resume here)
 
-Last updated 2026-12-08.
+Last updated 2026-12-10.
+
+## Entities E2E recovery and wave 2, 2026-12-10
+
+Objective: exhaustively expand the Entities test suite end to end
+(test-only, EXPAND mode; failures are defect reports; production untouched).
+This is the Entities slice of OUTSTANDING T7.
+
+- **Recovery.** Both unfinished authoring waves were recovered into the
+  worktree and committed as `a13d6fa` (35 files, +14,306 lines):
+  - ENT batch: `fishing_deep.rs`, `lifecycle_deep.rs`, `loot_xp_matrix.rs`,
+    `projectile_matrix.rs` — byte-identical to the ENT-FISH/-LIFE/-LOOT/-PROJ
+    isolated copies (verified by diff before the copies were deleted, freeing
+    112 GB). The ENT-LIFE agent report is preserved at
+    `scratchpad/entities/ENT-LIFE-final-report.md`. This batch has no stock
+    witnesses yet and no area docs except `entities-loot_xp_matrix.md`.
+  - Wave-1 edge batches: 23 `edge_drops/edge_spawn/edge_phys/edge_sync` files
+    plus their four area docs, recovered from `/tmp/vl-work/ent-edge_*`. The
+    drops and spawn docs had unfilled placeholders; they are now filled from
+    the authoring logs and marked as coordinator-reconstructed.
+- **Setup fix with the recovery.** The edge_drops inventory helper expected
+  `/item replace ... with <known item>` to reply
+  `commands.item.entity.set.success.single`; vanilla replies
+  `commands.item.entity.replace.success.single.known_item`
+  (`unz/net/minecraft/server/commands/item/EntityItemAccessor.java:73,85-86`;
+  the edge_spawn and edge_sync agents had recorded the same key). The helper
+  now expects the vanilla key, unblocking edge_drops' 10 stock witnesses for
+  a rerun that is still pending. The same wrong key had caused edge_spawn's
+  first-run `name_tag_makes_a_mob_persistent` stock failure (fixed by its
+  author, confirmed green on rerun).
+- **Baseline run.** Integrated entities shard on the recovered tree
+  (`scratchpad/recovered-entities-run1.log`, `target/vl-check`,
+  `--test-threads=4`): **719 registered, 99 passed, 410 failed, 210 ignored**.
+  Against the 2026-12-10 03:13 wave-1 full run (292 tests, 75 passed): 0 lost
+  passes and 0 new failures outside the new modules — the 203 new failures are
+  all `edge_*` first-failure defect reports. Per slice (pass/fail/ignored):
+  edge_drops 5/101/82, edge_spawn 8/36/43, edge_phys 10/43/52, edge_sync
+  1/23/23. Dominant SmolMC defect families blocking the new scenarios:
+  `/summon` of non-MobKind types and of `minecraft:item` with NBT, mob
+  selectors (`argument.entity.notfound.entity`), summon NBT ignored, no XP
+  orbs, no fall damage, no breeding, spawners inert.
+- **Wave 2 (running as child sessions at 04:45).** vl-scout: full entity
+  source inventory vs coverage → `scratchpad/entities/SCOUT_INVENTORY.md`
+  (drives waves 3+). vl-author `edge_ai` (mob AI/goals/targeting) and
+  vl-author `edge_breed` (breeding/taming/growth/transformations), each in
+  `/tmp/vl-work/ent-edge_<slice>` with mandatory stock witnesses.
+  vl-validator: source-only adversarial audit of the ENT batch →
+  `scratchpad/entities/VALIDATION_ENT_BATCH.md`. Queued next: `edge_ride`
+  (vehicles/mounts/leash), validators for the wave-2 batches, the edge_drops
+  stock rerun, then the scout's ranked families (villagers/trading, raids,
+  bosses, metadata/attributes, cross-mechanic negatives).
+- **Memory constraint (operational).** The session's resident 32 GiB Splash
+  model holds ~35 GB wired, so machine baseline usage is ~48-56 GB and
+  `buildgate.sh` (admits below 48,128 MB) can never admit a job. Manual
+  protocol in force: one heavy cargo job at a time via
+  `scratchpad/entities/build.lock`, `memused.sh` check before each build
+  (wait if > 50,000 MB), `CARGO_BUILD_JOBS=2 nice -n 10`, `--test-threads=4`
+  (SmolMC) / 2 (stock). Total memory must stay at or below the user's 56 GB.
+- **Not done / pending.** edge_drops stock rerun (10 witnesses); independent
+  validation of every recovered batch (all remain **Awaiting validation**);
+  stock witnesses for the ENT batch; wave-2 results; the perf/integration
+  lane (`scratchpad/integ/series/` empty) is paused, not abandoned.
 
 ## Production command families and server.properties, 2026-12-08
 
