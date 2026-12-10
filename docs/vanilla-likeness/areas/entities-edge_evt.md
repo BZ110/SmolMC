@@ -5,7 +5,7 @@ Module: `crates/sessions/src/vanilla_likeness/entities/edge_evt_*.rs`
 `edge_evt_smolmc.rs`, `edge_evt_stock.rs`)
 Run: `CARGO_TARGET_DIR=$PWD/target scripts/vanilla_likeness/test.sh vanilla_likeness::entities::edge_evt -- --test-threads=4`
 Stock witnesses: `VL_REFERENCE_ROOT=<repo> ... vanilla_likeness::entities::edge_evt -- --ignored --test-threads=2`
-Status of every behavioural test: **awaiting independent validation**.
+Status of every behavioural test: **gate-1 validated — ACCEPT (2026-12-10)**; the source review re-derived every expectation from `unz/` independently (gates 2/3/4 rest on author-run logs, cross-checked consistent with the snapshot structure).
 
 This is the scout's top-ranked P1 catalog gap (SCOUT_INVENTORY A7 + §3
 recommendation #2): the SYSTEMATIC EntityEvent code matrix. It answers open
@@ -64,26 +64,26 @@ code 0 (non-catalog). Emission sites: 80 literal + 17 indirect.
 
 | Code | Trigger | Test (stock twin `stock_<name>`) | Status |
 | --- | --- | --- | --- |
-| 3 (snowball site) | `Snowball.onHit` -> 3 + discard (`Snowball.java:66-73`); the egg site is covered by `projectiles_deep.rs`, the snowball site was not asserted anywhere | `snowball_impact_emits_event_3_then_discards` | awaiting validation — SmolMC red = ENT-edge_evt-01; stock twin green |
-| 4/5 negative | zombie melee lands (DamageEvent positive) but NO code 4 (zombie is not one of the seven 26.3 sites) and NO code 5 (dead code) | `zombie_melee_emits_no_start_or_stop_attacking` | awaiting validation |
-| 2 negative | plain sword hit lands (DamageEvent positive) but NO code 2 (only `KineticWeapon.java:111` emits it; the positive spear row is `combat/pvp_kinetic.rs`) | `plain_sword_hit_emits_no_kinetic_hit` | awaiting validation |
-| 4/5 negative | creeper explosion (Explode packet positive) emits no EntityEvent 4/5 | `creeper_explosion_emits_no_entity_event` | awaiting validation |
+| 3 (snowball site) | `Snowball.onHit` -> 3 + discard (`Snowball.java:66-73`); the egg site is covered by `projectiles_deep.rs`, the snowball site was not asserted anywhere | `snowball_impact_emits_event_3_then_discards` | gate-1 validated — SmolMC red = ENT-edge_evt-01; stock twin green |
+| 4/5 negative | zombie melee lands (DamageEvent positive) but NO code 4 (zombie is not one of the seven 26.3 sites) and NO code 5 (dead code) | `zombie_melee_emits_no_start_or_stop_attacking` | gate-1 validated |
+| 2 negative | plain sword hit lands (DamageEvent positive) but NO code 2 (only `KineticWeapon.java:111` emits it; the positive spear row is `combat/pvp_kinetic.rs`) | `plain_sword_hit_emits_no_kinetic_hit` | gate-1 validated |
+| 4/5 negative | creeper explosion (Explode packet positive) emits no EntityEvent 4/5 | `creeper_explosion_emits_no_entity_event` | gate-1 validated |
 
 ### Stock-first rows (`edge_evt_stock.rs`; SmolMC side = documented setup mask)
 
 | Code(s) | Trigger | Test | Status |
 | --- | --- | --- | --- |
-| 32 | armor stand wobble; `>5`-tick break threshold (`ArmorStand.java:350`) | `armor_stand_wobbles_and_breaks_at_the_5_tick_threshold` | awaiting validation |
-| 13 | villager hurt by a player (`Villager.java:616`) | `villager_hurt_by_player_emits_angry_13` | awaiting validation |
-| 16 | zombie villager cure start (`ZombieVillager.java:206`; effect swap observed via the ENTITY_EFFECT particle entity-data flip — 26.3 sends no effect packets to trackers, trap 10; duration 3600..6000 + amplifier 0 stay cited source facts) | `zombie_villager_cure_emits_converting_16` | awaiting validation |
-| 8 + 56 | wolf rain oscillation: every wet tick (8, 56) in that order; the oscillation starts ~22 ticks after `/weather rain` (rainLevel > 0.2 wet gate, trap 14); after clear: <=1 final 8 (isWet latch), zero 56 (`Wolf.java:297,320`) | `wolf_in_rain_oscillates_shake_8_and_cancel_56` | awaiting validation |
-| 19 | squid tentacle sync; first wrap entity tick 32..63, gaps 31..63 (`Squid.java:131`, tentacleSpeed in (0.1,0.2]) | `squid_tentacle_sync_19_period_32_to_63` | awaiting validation |
-| 1 | rabbit hop (`Rabbit.java:186`; deterministic survival-punch panic chain — the stroll goal is flaky in 26.3, trap 12) | `rabbit_hop_emits_jump_1` | awaiting validation |
-| 70 | TNT minecart prime on a powered activator rail (`MinecartTNT.java:172` via `NewMinecartBehavior.java:269`; in 26.3 the activator rail is a `PoweredRailBlock` instance, `Blocks.java:1031`) | `tnt_minecart_on_powered_activator_rail_primes_70` | awaiting validation |
-| 17 | firework rocket explosion after NBT `LifeTime` (`FireworkRocketEntity.java:191`, `readAdditionalSaveData:302-309`) | `firework_rocket_explodes_after_lifetime_17` | awaiting validation |
-| 40/41 | ocelot trust feeding, one event per feed, no further 40/41 after 41 (the 18 love fall-through on post-trust feeds is legitimate, trap 11); watcher re-aimed to (0,0) for the `TemptGoal` pRot quirk; bounded RNG (2/3)^30 < 5e-6 (`Ocelot.java:180,183`) | `ocelot_feeding_emits_trust_40_or_41` | awaiting validation |
-| 54 | AI cow dropped 2 blocks onto a 3x3 honey patch (`HoneyBlock.java:45-56` via `Entity.checkFallDamage:1673-1690`; NoAI cows never fall — trap 9; players are client-authoritative — trap 13) | `falling_onto_honey_emits_landing_54` | awaiting validation |
-| 52/51/50 | leather armor break order FEET(65) < LEGS(75) < CHEST(80) via `ArmorType.unitDurability` x LEATHER 5; `/damage ... minecraft:player_attack` (generic bypasses armor) | `leather_armor_breaks_in_durability_order_52_51_50` | awaiting validation |
+| 32 | armor stand wobble; `>5`-tick break threshold (`ArmorStand.java:350`) | `armor_stand_wobbles_and_breaks_at_the_5_tick_threshold` | gate-1 validated |
+| 13 | villager hurt by a player (`Villager.java:616`) | `villager_hurt_by_player_emits_angry_13` | gate-1 validated |
+| 16 | zombie villager cure start (`ZombieVillager.java:206`; effect swap observed via the ENTITY_EFFECT particle entity-data flip — 26.3 sends no effect packets to trackers, trap 10; duration 3600..6000 + amplifier 0 stay cited source facts) | `zombie_villager_cure_emits_converting_16` | gate-1 validated |
+| 8 + 56 | wolf rain oscillation: every wet tick (8, 56) in that order; the oscillation starts ~22 ticks after `/weather rain` (rainLevel > 0.2 wet gate, trap 14); after clear: <=1 final 8 (isWet latch), zero 56 (`Wolf.java:297,320`) | `wolf_in_rain_oscillates_shake_8_and_cancel_56` | gate-1 validated |
+| 19 | squid tentacle sync; first wrap entity tick 32..63, gaps 31..63 (`Squid.java:131`, tentacleSpeed in (0.1,0.2]) | `squid_tentacle_sync_19_period_32_to_63` | gate-1 validated |
+| 1 | rabbit hop (`Rabbit.java:186`; deterministic survival-punch panic chain — the stroll goal is flaky in 26.3, trap 12) | `rabbit_hop_emits_jump_1` | gate-1 validated |
+| 70 | TNT minecart prime on a powered activator rail (`MinecartTNT.java:172` via `NewMinecartBehavior.java:269`; in 26.3 the activator rail is a `PoweredRailBlock` instance, `Blocks.java:1031`) | `tnt_minecart_on_powered_activator_rail_primes_70` | gate-1 validated |
+| 17 | firework rocket explosion after NBT `LifeTime` (`FireworkRocketEntity.java:191`, `readAdditionalSaveData:302-309`) | `firework_rocket_explodes_after_lifetime_17` | gate-1 validated |
+| 40/41 | ocelot trust feeding, one event per feed, no further 40/41 after 41 (the 18 love fall-through on post-trust feeds is legitimate, trap 11); watcher re-aimed to (0,0) for the `TemptGoal` pRot quirk; bounded RNG (2/3)^30 < 5e-6 (`Ocelot.java:180,183`) | `ocelot_feeding_emits_trust_40_or_41` | gate-1 validated |
+| 54 | AI cow dropped 2 blocks onto a 3x3 honey patch (`HoneyBlock.java:45-56` via `Entity.checkFallDamage:1673-1690`; NoAI cows never fall — trap 9; players are client-authoritative — trap 13) | `falling_onto_honey_emits_landing_54` | gate-1 validated |
+| 52/51/50 | leather armor break order FEET(65) < LEGS(75) < CHEST(80) via `ArmorType.unitDurability` x LEATHER 5; `/damage ... minecraft:player_attack` (generic bypasses armor) | `leather_armor_breaks_in_durability_order_52_51_50` | gate-1 validated |
 
 ### Covered by other slices (cross-references, NOT re-asserted)
 
@@ -303,11 +303,11 @@ and fixed from `unz/`.
 
 ## STATUS
 
-Every behavioural test in this slice is **awaiting independent validation**.
+Every behavioural test in this slice is **gate-1 validated — ACCEPT (2026-12-10)** (source review; gates 2/3/4 author-run, cross-checked consistent).
 The catalog anchors (6 plain tests) pass on the read-only `unz/` tree; the
 stock witnesses pass against live vanilla 26.3 (above); the SmolMC-side
 results are recorded in `edge_evt_smol4.log` (9 passed / 12 failed / 15
 ignored: the 12 reds = 2 behavioral defect rows ENT-edge_evt-01/02 + 10
-stock-first setup masks). Nothing here is integrated: the parent owns
-integration. Mutation/negative controls: see the slice report (throwaway
+stock-first setup masks). Integrated by the coordinator
+(`4935258`; gate-1 corrections `8e62370`) and registered in `entities/mod.rs`. Mutation/negative controls: see the slice report (throwaway
 copy `/tmp/vl-work/ent-edge_evt-mut`).
