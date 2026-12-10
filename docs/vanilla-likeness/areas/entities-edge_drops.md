@@ -80,17 +80,46 @@ setup gates, so the behaviour assertions below them never ran):
   (`unz/net/minecraft/server/commands/item/EntityItemAccessor.java:73,85-86`;
   the edge_spawn and edge_sync agents recorded the same key independently).
 - Coordinator fix 2026-12-10: the helper now expects the vanilla key (comment in
-  `edge_drops_support.rs`). This unblocks the 10 witnesses
+  `edge_drops_support.rs`). This unblocked the 10 witnesses
   (`stock_partial_fit_*`, `stock_exactly_fitting_*`, `stock_breeding_*` x2,
   `stock_diamond_ore_*` x2, `stock_sculk_*` x3, `stock_smelting_*`).
-- **Pending:** the stock rerun of those 10 witnesses has NOT been executed yet
-  (queued behind the wave-2 build lock). Until it runs, those 10 rows are
-  stock-unverified; the other 72 witnesses passed in `edge_drops_stock1.log`
-  and were not touched by the fix.
+- Closeout rerun 1 (`edge_drops_stock_rerun.log`): **77/82** — the key fix
+  greened 5 of the 10; the remaining 5 were exactly the mining-XP witnesses
+  (2 diamond + 3 sculk), all failing on advancement-toast noise: handing out
+  the tool fires `chat.type.advancement.*` packets the harness did not
+  classify as noise. Coordinator fix: `is_noise` skips
+  `chat.type.advancement.*`.
+- Closeout rerun 2 (`edge_drops_stock_rerun2.log`, verify job 2026-12-10):
+  **81/82** — the toast fix greened the 4 non-hoe mining witnesses;
+  `stock_sculk_mined_with_hoe_drops_one_xp_at_block_centre` then failed with
+  a NEW, source-explained measurement bug: "mining sculk gave 101 XP,
+  vanilla 1..=1". Root cause: the witness measured the ABSOLUTE
+  `SetExperience` total, but granting a netherite tool synchronously fires
+  the `obtain_netherite_hoe` advancement
+  (`advancements/triggers/InventoryChangeTrigger.java` via
+  `server/level/ServerPlayer.java:383` `slotChanged`), whose
+  `rewards.experience: 100`
+  (`data/minecraft/advancement/husbandry/obtain_netherite_hoe.json`) lands
+  in the same connection before the block is mined: 100 (reward) + 1 (orb)
+  = 101. The block-XP contract itself is right (`SculkBlock.java:21`
+  `super(ConstantInt.of(1), ...)` → exactly 1 XP). SmolMC has no
+  advancements, so its twin was unaffected.
+- Coordinator fix 2026-12-10 (`edge_drops_xpsrc.rs` `mining()`): measure the
+  player's XP GAIN DELTA over a setup baseline (the `furnace_row` pattern
+  already used in this file): baseline after the tool grant, the
+  orbs-collected wait now also requires the expected delta to have arrived
+  (removes any SetExperience/RemoveEntities ordering doubt), assertion on
+  `after - before`. Doc block updated with the advancement citation.
+  Rerun: `edge_drops_xpsrc_fix_smol.log` + `edge_drops_xpsrc_fix_stock.log`
+  (pending at time of writing).
 
 ### STATUS
 
 Recovered from `/tmp/vl-work/ent-edge_drops` into the main worktree 2026-12-10
 (files byte-identical except the support-key fix above). Registered in
-`entities/mod.rs`. SmolMC side: 5/101/82 as above. Stock side: 72/82 green on
-the recorded runs, 10 unblocked-but-unrerun. **Awaiting independent validation.**
+`entities/mod.rs`. SmolMC side: 5/101/82 as above (setup gates ENT-edge_drops-01..04).
+Stock side: **81/82 green** on `edge_drops_stock_rerun2.log`; the 1 remaining
+failure is the measurement bug fixed above, rerun pending. Independent
+validation: the ENT batch (this slice's `lifecycle_deep`/`loot_xp_matrix`
+companions) was source-accepted by a fresh validator session on 2026-12-10;
+the edge_drops stock closeout is part of that record.

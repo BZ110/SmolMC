@@ -78,26 +78,47 @@ in progress at 20:18. Check with `gh run list --workflow ci.yml --limit 5`.
   (stock-first vehicles/mounts, scout rows F1/F2/F4;
   [redacted-session]), vl-validator ENT batch source-only audit
   ([redacted-session] → `scratchpad/entities/VALIDATION_ENT_BATCH.md`).
-  In progress: edge_drops stock closeout **DONE 05:10: 77/82 passed**; the 5
-  remaining failures (mining-XP setups) were an advancement-toast setup bug —
-  stock fires `chat.type.advancement.challenge` for the netherite-hoe give and
-  the reply matcher mistook it for the command feedback; `is_noise` now skips
-  `chat.type.advancement.*` and the rerun is queued in
-  `ent_correction_verify.sh`. **ENT validator DONE 06:40:** lifecycle_deep
-  8/8 and loot_xp_matrix 16/16 source-accepted; fishing_deep T1 and the
-  projectile_matrix melee test REJECTED (wrong vanilla expectations — bobber
-  dry-ground persistence per the onGround oscillation; attacking a plain arrow
-  disconnects per handleAttack/redirectable_projectile tag, matching the
-  established `combat/edge_melee_validation::arrow_target` contract). Both
-  corrected and committed as `9eccc06` after I re-verified the citations in
-  `unz/` myself; the validator confirmed the melee "ok" was a false pass
-  fossilizing CMB-27/CMB-edge_melee-11. The validator also confirmed three
-  REAL SmolMC discrepancies the candidates detect (arrow water inertia 0.99
-  in water, embedded-arrow pickup lockout +1 tick, missing lava↔arrow
-  ignition) and the bite-window blocker (bobber rests ~0.15 above the 8/9
-  water surface ⇒ `blockPosition()` = air). Re-audit of the corrections is
-  running in the same validator session; fresh verification runs
-  (`ent_verify_*.log`) are queued behind the build lock. Queued next: validators for the wave-2 batches,
+   In flight: edge_drops stock closeout history — rerun1 **77/82** (the 5
+   mining-XP witnesses failed on advancement-toast noise: stock fires
+   `chat.type.advancement.challenge` for the netherite-hoe give; `is_noise`
+   now skips `chat.type.advancement.*`), verify-job rerun2 **81/82**
+   (`edge_drops_stock_rerun2.log`): 4 mining witnesses greened;
+   `stock_sculk_mined_with_hoe_drops_one_xp_at_block_centre` failed with a
+   NEW source-explained measurement bug — "mining sculk gave 101 XP, vanilla
+   1..=1": the witness measured the ABSOLUTE `SetExperience` total, but
+   granting a netherite tool synchronously fires `obtain_netherite_hoe`
+   (`InventoryChangeTrigger` via `ServerPlayer.java:383` `slotChanged`;
+   `rewards.experience: 100` in
+   `data/minecraft/advancement/husbandry/obtain_netherite_hoe.json`) = 100 +
+   the 1-XP orb (`SculkBlock.java:21` `ConstantInt.of(1)`). SmolMC has no
+   advancements so its twin was unaffected. Coordinator fix in
+   `mining()`: XP GAIN DELTA over a setup baseline (the `furnace_row`
+   pattern already in the file) + the orbs-collected wait now also requires
+   the expected delta; rerun queued (`edge_drops_xpsrc_fix_{smol,stock}.log`,
+   job `edge_drops_xpsrc_fix.sh`). **ENT verify job DONE 09:39:**
+   fishing_deep 1 pass / 3 fail — the corrected T1 fails EXACTLY as the
+   validator predicted ("RemoveEntities arrived at Some(1201)" = SmolMC's
+   monotonic counter vs vanilla {0,1} life oscillation — designed
+   discrepancy report), loot_xp_matrix 7/9 and projectile_matrix 4/5 match
+   the area docs, and the corrected melee test now correctly reports the
+   CMB-27 defect instead of a false pass. Control: the established
+   `combat::edge_melee_validation::attacking_stuck_arrow_disconnects`
+   (= `arrow_target` contract) is red at its disconnect assertion on current
+   SmolMC — independent confirmation that the corrected projectile_matrix
+   test aligns with the suite. **ENT validator DONE 06:40:** lifecycle_deep
+   8/8 and loot_xp_matrix 16/16 source-accepted; fishing_deep T1 and the
+   projectile_matrix melee test REJECTED (wrong vanilla expectations — bobber
+   dry-ground persistence per the onGround oscillation; attacking a plain arrow
+   disconnects per handleAttack/redirectable_projectile tag, matching the
+   established `combat/edge_melee_validation::arrow_target` contract). Both
+   corrected and committed as `9eccc06` after I re-verified the citations in
+   `unz/` myself; the validator confirmed the melee "ok" was a false pass
+   fossilizing CMB-27/CMB-edge_melee-11. The validator also confirmed three
+   REAL SmolMC discrepancies the candidates detect (arrow water inertia 0.99
+   in water, embedded-arrow pickup lockout +1 tick, missing lava↔arrow
+   ignition) and the bite-window blocker (bobber rests ~0.15 above the 8/9
+   water surface ⇒ `blockPosition()` = air). Re-audit of the corrections
+   ACCEPT ("CORRECTED → re-audited", ledger `885b000`). Queued next: validators for the wave-2 batches,
   ENT-batch stock witnesses (the ENT-* files have none — a gap against the
   brief; to be authored after the validator returns), then the scout's ranked
   slices (`edge_sync2`, `edge_evt`, `edge_targets`, `edge_persist`, then P2:
