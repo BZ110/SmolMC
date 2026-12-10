@@ -524,9 +524,45 @@ coordinator addendum).
   above the 8/9 water surface so `blockPosition()` is air and vanilla
   `isInWater` is false.
 - Remaining LOW items after the re-audit: the two unused-variable warnings
-  are fixed; the EXPECT/LIMITS wording corrections are applied. Stock
-  differential and mutation gates for the whole batch remain pending
-  (`ent_verify_*.log` runs queued behind the build lock).
+  are fixed; the EXPECT/LIMITS wording corrections are applied.
+
+### Gate-2 execution verification, 2026-12-10 (job done 09:39; validator addendum E1/E2)
+
+The corrections verification job (`scratchpad/entities/ent_verify_*.log`,
+`--test-threads=1`) confirms the re-audit predictions exactly, and the fresh
+validator re-confirmed (addendum E1/E2, saved verbatim at
+`scratchpad/entities/VALIDATION_ENT_BATCH.md`) that **nothing changes the
+verdicts**:
+
+- `fishing_deep` 1/4: the corrected T1
+  `bobber_on_dry_ground_is_never_discarded_by_the_1200_life_rule` FAILS with
+  the predicted signature ("rest tick 23, RemoveEntities arrived at
+  Some(1201), tracked=false" — SmolMC's monotonic counter vs vanilla's {0,1}
+  `life` oscillation). Designed discrepancy report, not a regression; T4
+  green, T2/T3 unchanged (bite-gap).
+- `loot_xp_matrix` 7/16 and `projectile_matrix` 4/9 match the area docs; the
+  corrected melee test
+  `melee_attack_on_embedded_arrow_disconnects_with_invalid_entity_attacked`
+  is correctly RED (F-2 false pass resolved).
+- Control: the established
+  `combat::edge_melee_validation::attacking_stuck_arrow_disconnects`
+  (`arrow_target` contract) is red at the same disconnect assertion —
+  independent confirmation the corrected test aligns with the suite. Its
+  stock wrapper is `#[ignore]`d (scaffolded, not run by default) — see the
+  E3 ranking item 2.
+- `edge_drops` stock closeout does NOT touch the ENT verdicts: the
+  `mining()` XP-delta measurement fix (`41ea2b2`) is edge_drops-only
+  (zero `mining|sculk` matches across the four ENT files). With it,
+  `edge_drops` is fully stock-verified **82/82 witnesses green** (rerun2 81
+  + the fixed sculk witness re-verified 9/9 rc=0).
+
+Gate-3 (stock witnesses) and gate-4 (mutation) remain pending. The validator
+ranked them (addendum E3/E4): E3 is a 4-tier stock-witness priority list
+starting with the two differential pairs (fishing T1, melee disconnect) and
+E4 gives mutation kill-proofs + 7 deliberate targets. The ENT-batch
+stock-witness authoring pass will launch from the E3 ranking when a child
+slot frees.
 
 Nothing in this section is Approved contract: the corrected tests are
-"CORRECTED -> re-audited" (source gate) and still await gates 2-4.
+"CORRECTED -> re-audited" (source gate 1) and gate-2 is now execution-verified,
+but gates 3-4 (stock differential witnesses + mutation) are still open.
