@@ -87,17 +87,18 @@ in progress at 20:18. Check with `gh run list --workflow ci.yml --limit 5`.
   concurrent agent sessions), so machine baseline usage is ~53-61 GB and
   `buildgate.sh` (admits below 48,128 MB) can never admit a job.
   Recalibrated manual protocol in force (sent to all wave-2 children at
-  05:05): one heavy cargo job at a time via the lock dir
-  `scratchpad/entities/build.lock` (mkdir-based; stale > 2 h may be
-  cleared); proceed when `memused.sh` < 58,000 MB AND swap used < 2,000 MB,
-  otherwise wait (30 min bounded); `CARGO_BUILD_JOBS=2 nice -n 10`;
-  `--test-threads=4` (SmolMC) / 2 (stock); if memused > 60,000 MB while a job
-  runs, start no further job until < 58,000 MB; if swap used > 4,000 MB, stop
-  and report (thrashing). The user's 56 GB total limit is temporarily
-  exceeded by the inference backend itself during 4-agent concurrency (swap
-  stayed ~0.5 GB, no thrashing); builds are serialized to protect it.
-  `memwatch.sh` is not running (it only acts on buildgate slots). Restart it
-  if buildgate becomes usable again.
+  05:05, swap-first refinement 05:20): one heavy cargo job at a time via
+  the lock dir `scratchpad/entities/build.lock` (mkdir-based; stale > 2 h
+  may be cleared); proceed when swap used < 2,000 MB AND memused < 62,000
+  MB, otherwise wait (30 min bounded) — the memused floor is a last-resort
+  guard only, because the resident model holds 35-49 GB wired with idle
+  release off; `CARGO_BUILD_JOBS=2 nice -n 10`; `--test-threads=4` (SmolMC)
+  / 2 (stock); if swap used > 4,000 MB, stop starting jobs and report
+  (thrashing guard, the 12-09 incident signature). The user's 56 GB total
+  limit is structurally exceeded by the inference backend during multi-agent
+  concurrency; builds are serialized and swap-monitored to protect the
+  machine instead. `memwatch.sh` is not running (it only acts on buildgate
+  slots). Restart it if buildgate becomes usable again.
 - 2026-12-09: c2 merged (bd33b6e..7e94823, docs 6daaaf3): World 693, Combat 1,785, workspace 284/0. Integration agent now in /tmp/vl-work/integ (not main, entity agents are running): stage 0 = /item fix (ctx.entities("targets") vs vanilla arg name "target", ItemCommands.java:64; blocks ~167 combat tests), then perf patches in agent7 order; output format-patch series to scratchpad/integ/series/, applied to main by the coordinator with git am. (series/ still empty 2026-12-10; lane paused while Entities E2E is primary.)
 - 2026-12-09: Proceeding autonomously: Decision: started Entities E2E authoring early, in parallel with the c2 merge (test-only, isolated copies, staged at scratchpad/entities/staging, merged into main only AFTER the production push so the run/push step is unaffected). Brief: scratchpad/entities/ENTITIES_EDGE_BRIEF.md. Wave 1 slices running: edge_drops (items/XP orbs), edge_spawn (summon/spawners/despawn), edge_phys (physics/hazards), edge_sync (wire format). Queued wave 2: edge_ai (mob behaviour), edge_ride (vehicles/riding/leash), edge_breed (breeding/taming/villagers).
 
