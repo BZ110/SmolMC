@@ -110,6 +110,18 @@ in progress at 20:18. Check with `gh run list --workflow ci.yml --limit 5`.
   spawn although `/summon` replied success), and both tests hit exactly 64
   observed AddEntity packets. Vanilla `/summon` has no global cap. Recorded
   in areas/entities-edge_spawn.md.
+  Session suspension note (08:32): the first verify-job window expired
+  during a ~1.5 h session suspension and aborted; the stale lock from the
+  dead edge_ai build job was legitimately taken over by edge_breed (active
+  test process at 08:32). Verify job restarted with a 3-hour window
+  (pid 32888); edge_ai notified to retry (its slice code is final: 5 files
+  + doc, first shard run 2/10/11 at 05:59). **Wave 3 launched 08:35:**
+  vl-author `edge_sync2` (per-type cadence/tracking/metadata/attribute
+  matrices, scout rows H1-H3, stock-first for non-spawnable types;
+  session [redacted-session]) — children at the 4 cap:
+  edge_ai, edge_breed, edge_ride, edge_sync2. edge_ride progress: 3 files
+  + builds + 2 stock runs + a stock push diagnostic (08:23). edge_breed
+  progress: 6 files + area doc, SmolMC shard running at 08:32.
   ENT-* and ENTITIES copies deleted (112 GB freed); ent-edge_* copies kept
   until their docs are integrated.
 - 2026-12-10 **memory constraint (operational):** the session's resident
