@@ -47,3 +47,6 @@ mod edge_sync_events;
 mod edge_sync_meta;
 mod edge_sync_support;
 mod edge_sync_types;
+mod edge_sync2_cadence;
+mod edge_sync2_rows;
+mod edge_sync2_support;
