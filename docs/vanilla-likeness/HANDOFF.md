@@ -1,6 +1,50 @@
 # vanilla-likeness HANDOFF (resume here)
 
-Last updated 2026-12-10.
+Last updated 2026-12-10 (~10:20).
+
+## Entities wave 3 checkpoint, 2026-12-10 (~10:20)
+
+- **ENT batch gate-2 DONE.** The corrections verification job (09:39,
+  `scratchpad/entities/ent_verify_*.log`) confirmed the validator's
+  predictions exactly: the corrected fishing T1 fails with the designed
+  discrepancy signature ("RemoveEntities arrived at Some(1201)"), the
+  corrected projectile melee test is now correctly red (CMB-27 report, no
+  longer a false pass), and the established
+  `combat::edge_melee_validation::attacking_stuck_arrow_disconnects`
+  (=`arrow_target` contract) is independently red on the same defect.
+  Validator session pinged for the gate-2 record + gate-3/4 scoping.
+- **edge_drops fully stock-verified: 82/82 witnesses green.** Closeout
+  history: rerun1 77/82 (advancement-toast noise) → `is_noise` fix → rerun2
+  81/82 → the one failure root-caused in `unz/`: granting a netherite tool
+  fires `obtain_netherite_hoe` (`rewards.experience: 100`,
+  `InventoryChangeTrigger` via `ServerPlayer.java:383`) and the witness
+  measured the ABSOLUTE SetExperience total (100 + 1 orb = 101). Fix
+  (`41ea2b2`): `mining()` measures the XP GAIN DELTA over a setup baseline
+  (the file's `furnace_row` pattern). Verified: stock module 9/9 rc=0;
+  SmolMC pass list identical to run1 (0 lost).
+- **edge_sync2 INTEGRATED (`40a1fec`).** 161-row generated EntityTypes
+  cadence/tracking matrix (derive script + anchor test over 14 rows, all 8
+  MobCategories), 60-tick position-refresh witness: stock 1/1 green (author
+  run), SmolMC side a documented NoAI setup mask; author's mutant control
+  killed. Integration run reproduces 1/1/1 exactly (`edge_sync2_integ.log`).
+  H2 metadata-accessor / H3 attribute matrices flagged for follow-up.
+- **Wave 3 children (4 at cap):** edge_sync2 DONE; `edge_evt` (EntityEvent
+  code catalog, scout A7/recommendation #2, session
+  [redacted-session]) LAUNCHED ~10:09; edge_ai (code final,
+  build job retrying for the lock), edge_breed (6 files + doc, iterating),
+  edge_ride (resumed after a mid-work session death; 3 files, stock
+  iteration) still running.
+- **Commits this checkpoint:** `82203b9` (SOURCE_COVERAGE), `b424785`
+  (state), `8717a26` (spawn-06 MAX_MOBS resolution), `9eccc06` (ENT
+  corrections), `885b000` (re-audit ledger), `c88f8f2`/`0976aaa`/`e0bb53f`
+  (state/Numbers), `41ea2b2` (xpsrc delta fix), `40a1fec` (edge_sync2).
+  All local; origin/main still `e237634` (unpushed).
+- **Next:** integrate edge_ai/edge_breed/edge_ride as they return (review →
+  register → run → 0-lost compare → commit → fresh validator each); ENT-batch
+  stock-witness authoring (gate-3) + mutation runs (gate-4) when a slot
+  frees; edge_sync2 H2/H3; then scout P2 (`edge_proj`, `edge_fish2`,
+  `edge_loot2`, `edge_conv`) and P3 (`edge_trade`, `edge_raid`, `edge_tame`,
+  `edge_natspawn`). Do not stop at batch completion.
 
 ## Entities E2E recovery and wave 2, 2026-12-10
 
