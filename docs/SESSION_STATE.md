@@ -104,9 +104,12 @@ in progress at 20:18. Check with `gh run list --workflow ci.yml --limit 5`.
   `edge_proj`, `edge_fish2`, `edge_loot2`, `edge_conv`; P3/wave 4:
   `edge_trade`, `edge_raid`, `edge_tame`, `edge_natspawn` per the user
   priority list).
-  Open investigate item: ENT-edge_spawn-06 — an observer saw only 64 of 100
-  AddEntity packets for cows summoned around it (harness view distance vs
-  SmolMC tracking; needs a dedicated experiment).
+  Resolved 2026-12-10: ENT-edge_spawn-06 is a DISCREPANCY, not a tracking
+  artifact — SmolMC caps each world at `MAX_MOBS = 64` mobs
+  (`replication/mobs.rs:22,426-428`; summons past the cap silently do not
+  spawn although `/summon` replied success), and both tests hit exactly 64
+  observed AddEntity packets. Vanilla `/summon` has no global cap. Recorded
+  in areas/entities-edge_spawn.md.
   ENT-* and ENTITIES copies deleted (112 GB freed); ent-edge_* copies kept
   until their docs are integrated.
 - 2026-12-10 **memory constraint (operational):** the session's resident
