@@ -797,8 +797,9 @@ async fn burning_arrow_entering_water_loses_on_fire_flag() {
 ///   different key.
 /// LIMITS: the player stands at z=2.0 — inside the 3.0-block attack range
 ///   check but outside both the vanilla touch pickup area (Player.java:465)
-///   and the 1.2-block arrow pickup radius, so no confounding pickup can
-///   occur; single-backend observation (the combat shard's dual-backend
+///   and SmolMC's observed 1.2-block arrow pickup radius (an implementation
+///   value, not a vanilla one), so no confounding pickup can occur;
+///   single-backend observation (the combat shard's dual-backend
 ///   `arrow_target` carries the stock-side evidence for this contract).
 #[tokio::test(start_paused = true)]
 async fn melee_attack_on_embedded_arrow_disconnects_with_invalid_entity_attacked() {

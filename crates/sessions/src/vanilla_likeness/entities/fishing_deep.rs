@@ -160,14 +160,16 @@ async fn wait_at_rest(s: &Server, a: &Client, hook: i32) -> u64 {
 ///   the ground again and the cycle repeats. `life` therefore oscillates in
 ///   {0, 1} and never reaches 1200; the reachable discard paths are the
 ///   `shouldStopFishing` gates (rod in either hand, `distanceToSqr <=
-///   1024.0D`, owner alive — `FishingHook.java:260-274`), covered by the
-///   32-block test below and by the retrieve tests.
+///   1024.0D`, `FishingHook.java:260-274`; plus the owner-null discard at
+///   `:161-162` and `owner.canInteractWithLevel()` at `:261`), covered by
+///   the 32-block test below and by the retrieve tests.
 /// PATH: ServerLevel tick -> FishingHook.tick -> life reset -> move ->
 ///   onGround oscillation; no discard while `shouldStopFishing` passes.
 /// EXPECT: a bobber cast onto dry ground (pitch 80), never retrieved, with
 ///   the angler staying put holding the rod, is still tracked and unremoved
-///   across the whole grounded window [rest+1180, rest+1300] — past the
-///   1200 boundary a naive life rule would reach.
+///   across the whole grounded window — the `RemoveEntities` scan starts at
+///   the cast and ends at rest+1300, past the 1200 boundary a naive life
+///   rule would reach (the cast-start scan is broader than the window alone).
 /// WHY: vanilla never discards a dry-ground bobber via the life rule
 ///   (oscillation above). CORRECTION 2026-12-10: independent validation
 ///   finding F-1 (`scratchpad/entities/VALIDATION_ENT_BATCH.md`)

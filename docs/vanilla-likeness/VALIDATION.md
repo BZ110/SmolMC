@@ -467,3 +467,66 @@ All newly authored cases remain Awaiting independent validation. See newest HAND
 - The bundled reference verified the specific combat statistics registry
   IDs and the spear damage window calculation. This is separate from the
   full gameplay witnesses and from independent reviewer approval.
+
+## Entities ENT-batch validation and corrections, 2026-12-10 (re-audit round)
+
+Fresh non-author `vl-validator` session (source-only, no cargo) audited the
+four recovered ENT-batch files (`fishing_deep.rs`, `lifecycle_deep.rs`,
+`loot_xp_matrix.rs`, `projectile_matrix.rs`, 37 tests) against `unz/` with
+expectations reconstructed before reading any author claim. Full report:
+`scratchpad/entities/VALIDATION_ENT_BATCH.md` (saved verbatim, with a
+coordinator addendum).
+
+- `lifecycle_deep.rs` 8/8 and `loot_xp_matrix.rs` 16/16: source-ACCEPTED.
+  Every SmolMC failure is an honest setup mask (summon NBT ignored, MobKind
+  limited to six species, no XP orbs, no fall damage, no breeding). Stock and
+  mutation gates remain pending; the batch has no embedded stock witnesses
+  (follow-up task queued).
+- Two CRITICAL REJECTs, both re-verified by the coordinator directly in
+  `unz/` before acting, both corrected and re-audited by the same validator
+  session (verdict ACCEPT for both corrections; files downgraded from REJECT
+  to NEEDS-EVIDENCE pending execution):
+  1. `fishing_deep.rs` T1 expected a dry-ground bobber to be discarded at
+     1200 life ticks. Vanilla never discards it: the life check reads
+     `onGround` before `move()` (`FishingHook.java:164-172,246`), and the
+     authoritative zero-delta move clears `onGround` every other tick
+     (`Entity.java:826-836,730-734,3968-3982`), so `life` oscillates in
+     {0,1}. Corroborated by the live-stock observation in REFERENCE.md
+     finding #3. Corrected to `bobber_on_dry_ground_is_never_discarded_by_the_1200_life_rule`
+     (persistence over a cast-to-rest+1300 scan window). Validator ruling:
+     no embedded stock witness required (observed reference behavior plus
+     source-level implication; a direct port is a future upgrade, not a
+     gate-3 blocker). On current SmolMC the corrected test FAILS by design
+     (monotonic counter removes at cast+1200 — a DISCREPANCY report).
+  2. `projectile_matrix.rs` melee test asserted attacks on an embedded plain
+     arrow are silently ignored and the client stays healthy. Vanilla
+     disconnects: `handleAttack` breaks out of the attack block for a
+     non-`redirectable_projectile` arrow and falls through to
+     `disconnect(multiplayer.disconnect.invalid_entity_attacked)`
+     (`ServerGamePacketListenerImpl.java:2091-2119`; the tag lists only
+     fireball/wind_charge/breeze_wind_charge), matching the established
+     dual-backend contract `combat/edge_melee_validation.rs::arrow_target`.
+     The old SmolMC "ok" was a false pass fossilizing the documented
+     CMB-27/CMB-edge_melee-11 bug. Corrected to
+     `melee_attack_on_embedded_arrow_disconnects_with_invalid_entity_attacked`
+     (protocol_edge disconnect-event pattern; no assert_healthy). On current
+     SmolMC it FAILS by design until production disconnects like vanilla.
+- `edge_drops_support.rs::is_noise` advancement-toast filter (found by the
+  2026-12-10 stock closeout rerun, 77/82): re-audited ACCEPT — it cannot
+  mask a command failure (no reply still times out loudly) nor accept a
+  wrong reply (the exact `translate_key` assert is untouched; `commands.*`
+  and `chat.type.advancement.*` namespaces are disjoint).
+- The validator confirmed three REAL SmolMC discrepancies the candidate tests
+  detect: arrow water inertia (0.99 air drag applied inside water for
+  consecutive ticks), embedded-arrow pickup lockout ≥1 tick past vanilla's
+  worst case (embed+10 vs embed+9 bound), and missing lava↔arrow ignition.
+  It also root-caused the bite-window blocker: SmolMC rests the bobber ~0.15
+  above the 8/9 water surface so `blockPosition()` is air and vanilla
+  `isInWater` is false.
+- Remaining LOW items after the re-audit: the two unused-variable warnings
+  are fixed; the EXPECT/LIMITS wording corrections are applied. Stock
+  differential and mutation gates for the whole batch remain pending
+  (`ent_verify_*.log` runs queued behind the build lock).
+
+Nothing in this section is Approved contract: the corrected tests are
+"CORRECTED -> re-audited" (source gate) and still await gates 2-4.

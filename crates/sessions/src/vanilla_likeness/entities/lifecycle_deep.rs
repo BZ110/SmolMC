@@ -839,7 +839,6 @@ async fn cow_summoned_with_fire_nbt_burns_for_8_ticks_of_damage() {
     a.move_to([0.5, 64.0, 0.5], true);
     s.tick(1).await;
 
-    let cow_kind = vanilla::entity_type("cow");
     let on_fire = damage_type_id(&a, "minecraft:on_fire");
     let mark = a.mark();
 
