@@ -1,6 +1,49 @@
 # vanilla-likeness HANDOFF (resume here)
 
-Last updated 2026-12-10 (~10:20).
+Last updated 2026-12-10 (~13:00).
+
+## Entities wave 3 integration checkpoint, 2026-12-10 (~13:00)
+
+- **edge_ai INTEGRATED (`95f43a5`).** 6/5/10 SmolMC + stock 10/10 green. The
+  5 reds are 3 sourced defect groups (ENT-edge_ai-01 invisible-player
+  retaliation skip, mobs.rs:799; -02 no TemptGoal; -03 no ambient sounds,
+  Mob.java:327). T2 trap-9 stepped-move fix reviewed as legitimate (decoy
+  ≤8-block steps; `da < db` invariant preserved). Integration run 6/5/10.
+- **edge_ride INTEGRATED (`c72334c`).** 1/18/18 SmolMC + stock 18/18 green;
+  all 18 reds summon-masked (ENT-edge_ride-01/02). Two mutation controls
+  killed (furnace cap saturates 2.496, `OldMinecartBehavior.moveAlongTrack:166-169`;
+  coast 0.96→0.98). Area-doc "0 stock-ignored" Counts-line discrepancy flagged
+  for the gate-1 validator. Integration run 1/18/18.
+- **edge_breed INTEGRATED (`eb90d32`).** 26 lifecycle scenarios (breeding 6 /
+  growth 4 / tame 6 / transform 7 / interact 3) + support + area doc; dual!
+  stock witnesses (26 `#[ignore]`d). SmolMC **1 pass / 25 fail / 26 ignored**
+  (the pass is the sheep-regrowth scenario; 25 reds = 9 defect groups
+  ENT-edge_breed-01..09); stock 26.3 **26/26** green (`edge_breed_stock4.log`,
+  lineage 15→20→25→26 — every stock failure fixed from unz/, none weakened).
+  Source-derived creeper-witness fixes: blast is `minecraft:player_explosion`
+  (`DamageSources.explosion` 256-257 + `DamageTypes.java:55`), not
+  `minecraft:explosion`; fire-cooldown DamageEvent swallow (`hurtServer`
+  1293-1307) fixed with a y=66 ceiling. Parity-AI windows (`Mob.serverAiStep`
+  Mob.java:784-806 alternates `(tickCount+id)%2`; baby at feed+58..61).
+  `assert_healthy_no_villager_data` = narrow documented exception (VILLAGER_DATA
+  harness-codec gap only). Integration: files byte-identical to the validated
+  copy, mod.rs additive, whole-crate compile clean (33s), run 1/25/26 == smol9,
+  0-lost verified on the shared-infra subset (edge_drops_support/xpsrc/
+  edge_sync_support == recovered-run1.pass). **Awaiting gate-1 + gate-3/4.**
+- **edge_evt** still authoring (EntityEvent code catalog, scout A7).
+- **Staged launch artifacts (ready, memory-gated):**
+  `scratchpad/entities/NEXT_validator_batch_message.md` (gate-1 review of
+  edge_sync2/ai/ride; edge_breed to queue), `NEXT_edge_targets_PROMPT.md`
+  (range-boundary matrix + 16-35 acquisition-band probe, staging-not-main),
+  `NEXT_ent_gate3_stock_PROMPT.md` (ENT gate-3 stock-witness pass, E3-ranked).
+- **Commits this checkpoint:** `95f43a5` (edge_ai), `c72334c` (edge_ride),
+  `eb90d32` (edge_breed), plus state/Numbers. All local; origin/main still
+  `e237634` (**50 unpushed — no push without authorization**).
+- **Next:** launch the gate-1 validator batch (read-only, keeps audit parallel
+  to expansion) + edge_targets + ENT gate-3 under the memory gate; integrate
+  edge_evt as it returns; then gate-4 mutations (E4 M1-M7), edge_persist, and
+  scout P2 (`edge_proj`, `edge_fish2`, `edge_loot2`, `edge_conv`) / P3
+  (`edge_trade`, `edge_raid`, `edge_tame`, `edge_natspawn`). Do not stop.
 
 ## Entities wave 3 checkpoint, 2026-12-10 (~10:20)
 
