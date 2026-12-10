@@ -4,10 +4,14 @@ mod ai;
 mod ai_deep;
 mod attributes_matrix;
 mod fishing;
+mod fishing_deep;
 mod generated_mobs;
 mod lifecycle;
+mod lifecycle_deep;
+mod loot_xp_matrix;
 mod mobs_deep;
 mod pairing;
+mod projectile_matrix;
 mod projectiles;
 mod projectiles_deep;
 mod vehicles_villagers;
@@ -16,3 +20,30 @@ mod xp;
 mod animal_food_matrix;
 
 mod sheep_dye_matrix;
+
+mod edge_drops_items;
+mod edge_drops_life;
+mod edge_drops_merge;
+mod edge_drops_orbs;
+mod edge_drops_support;
+mod edge_drops_xpsrc;
+
+mod edge_spawn_despawn;
+mod edge_spawn_eggs;
+mod edge_spawn_kill;
+mod edge_spawn_natural;
+mod edge_spawn_nbt;
+mod edge_spawn_spawner;
+mod edge_spawn_summon;
+mod edge_spawn_support;
+
+mod edge_phys_blocks;
+mod edge_phys_hazards;
+mod edge_phys_motion;
+mod edge_phys_support;
+
+mod edge_sync_add;
+mod edge_sync_events;
+mod edge_sync_meta;
+mod edge_sync_support;
+mod edge_sync_types;

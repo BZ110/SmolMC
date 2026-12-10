@@ -5,6 +5,46 @@ All cases await independent contract approval. The latest full suite
 (`agent3-full.log`) ran 40 cases under `entities::`, with 31 passes and
 9 failures.
 
+## Entities E2E expansion checkpoint, 2026-12-10
+
+The Entities end-to-end expansion (objective: exhaustively expand the
+Entities suite) recovered two unfinished waves into this worktree:
+
+- **ENT batch** (isolated copies ENT-FISH/-LIFE/-LOOT/-PROJ, recovered 2026-12-10,
+  files byte-identical to the copies): `fishing_deep.rs`, `lifecycle_deep.rs`,
+  `loot_xp_matrix.rs`, `projectile_matrix.rs`. Only
+  [entities-loot_xp_matrix.md](entities-loot_xp_matrix.md) has an area doc; the
+  ENT-LIFE agent report is preserved at
+  `scratchpad/entities/ENT-LIFE-final-report.md`. No stock witnesses were run
+  for this batch. An independent source-only validation is in progress
+  (`scratchpad/entities/VALIDATION_ENT_BATCH.md` when delivered).
+- **Wave-1 edge batches** (isolated copies ent-edge_drops/-spawn/-phys/-sync,
+  recovered 2026-12-10): 23 `edge_*` files plus the four slice docs
+  [entities-edge_drops.md](entities-edge_drops.md),
+  [entities-edge_spawn.md](entities-edge_spawn.md),
+  [entities-edge_phys.md](entities-edge_phys.md),
+  [entities-edge_sync.md](entities-edge_sync.md). The drops and spawn docs had
+  unfilled placeholders; the coordinator filled them from the authoring logs
+  (marked as reconstructed). One setup fix landed with the recovery: the
+  edge_drops inventory helper expected a `/item replace` feedback key vanilla
+  never sends (`EntityItemAccessor.java:73,85-86`); it now expects
+  `commands.item.entity.replace.success.single.known_item`, which unblocks its
+  10 stock witnesses for a rerun that is still pending.
+
+Integrated baseline run 2026-12-10 (`scratchpad/recovered-entities-run1.log`,
+main worktree at `6305978` + the recovered files, `target/vl-check`,
+`--test-threads=4`): **719 registered, 99 passed, 410 failed, 210 ignored**
+(the ignored are opt-in stock witnesses). Against the previous wave-1 full run
+(292 tests, 75 passed): 0 lost passes, 0 new failures outside the new modules
+(the 203 new failures are all `edge_*` first-failure defect reports; pass list
+comparison in `scratchpad/recovered-run1.pass` vs
+`scratchpad/wave1-fail.pass`). Per slice: edge_drops 5/101/82, edge_spawn
+8/36/43, edge_phys 10/43/52, edge_sync 1/23/23 (pass/fail/ignored).
+
+Wave 2 is running: `edge_ai` (mob AI/goals/targeting), `edge_breed`
+(breeding/taming/growth/transformations) authoring, a source inventory scout,
+and the ENT-batch validator. `edge_ride` (vehicles/mounts) is queued next.
+
 | Mechanic | Vanilla source | Checked paths |
 | --- | --- | --- |
 | Mob pairing | `server/commands/SummonCommand.java`, `server/level/ServerEntity.java`, `network/protocol/game/ClientboundAddEntityPacket.java` | Cow, pig, sheep, zombie, skeleton and creeper type, requested coordinates, stationary spawn and data 0 |
