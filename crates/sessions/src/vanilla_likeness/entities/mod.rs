@@ -67,3 +67,9 @@ mod edge_breed_growth;
 mod edge_breed_tame;
 mod edge_breed_transform;
 mod edge_breed_interact;
+
+mod edge_evt_support;
+mod edge_evt_rows;
+mod edge_evt_catalog;
+mod edge_evt_smolmc;
+mod edge_evt_stock;
