@@ -133,8 +133,9 @@ the case is listed under "Not covered".
 
 ## STATUS
 
-SmolMC: 25 tests (24 scenarios + 1 anchor). Stock: 24 witnesses authored; 23
-remain in the module.
+Original authoring: SmolMC 25 tests (24 scenarios + 1 anchor); stock 24
+witnesses. After the ENV removal below, the module registers 47 tests: 23
+scenarios + 1 anchor + 23 stock witnesses.
 
 Coordinator-reconstructed final state, 2026-12-10 (the authoring agent was cut
 off before filling in the numbers):
