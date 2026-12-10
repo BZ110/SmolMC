@@ -78,9 +78,26 @@ in progress at 20:18. Check with `gh run list --workflow ci.yml --limit 5`.
   (stock-first vehicles/mounts, scout rows F1/F2/F4;
   [redacted-session]), vl-validator ENT batch source-only audit
   ([redacted-session] → `scratchpad/entities/VALIDATION_ENT_BATCH.md`).
-  In progress: edge_drops stock rerun (job
-  `scratchpad/entities/stock_closeout.sh`, started 05:10; witnesses were
-  passing when last checked). Queued next: validators for the wave-2 batches,
+  In progress: edge_drops stock closeout **DONE 05:10: 77/82 passed**; the 5
+  remaining failures (mining-XP setups) were an advancement-toast setup bug —
+  stock fires `chat.type.advancement.challenge` for the netherite-hoe give and
+  the reply matcher mistook it for the command feedback; `is_noise` now skips
+  `chat.type.advancement.*` and the rerun is queued in
+  `ent_correction_verify.sh`. **ENT validator DONE 06:40:** lifecycle_deep
+  8/8 and loot_xp_matrix 16/16 source-accepted; fishing_deep T1 and the
+  projectile_matrix melee test REJECTED (wrong vanilla expectations — bobber
+  dry-ground persistence per the onGround oscillation; attacking a plain arrow
+  disconnects per handleAttack/redirectable_projectile tag, matching the
+  established `combat/edge_melee_validation::arrow_target` contract). Both
+  corrected and committed as `9eccc06` after I re-verified the citations in
+  `unz/` myself; the validator confirmed the melee "ok" was a false pass
+  fossilizing CMB-27/CMB-edge_melee-11. The validator also confirmed three
+  REAL SmolMC discrepancies the candidates detect (arrow water inertia 0.99
+  in water, embedded-arrow pickup lockout +1 tick, missing lava↔arrow
+  ignition) and the bite-window blocker (bobber rests ~0.15 above the 8/9
+  water surface ⇒ `blockPosition()` = air). Re-audit of the corrections is
+  running in the same validator session; fresh verification runs
+  (`ent_verify_*.log`) are queued behind the build lock. Queued next: validators for the wave-2 batches,
   ENT-batch stock witnesses (the ENT-* files have none — a gap against the
   brief; to be authored after the validator returns), then the scout's ranked
   slices (`edge_sync2`, `edge_evt`, `edge_targets`, `edge_persist`, then P2:
