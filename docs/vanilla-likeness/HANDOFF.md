@@ -1,6 +1,6 @@
 # vanilla-likeness HANDOFF (resume here)
 
-Last updated 2026-12-10 (~13:00).
+Last updated 2026-12-10 (~16:30).
 
 ## Entities wave 3 integration checkpoint, 2026-12-10 (~13:00)
 
@@ -29,7 +29,8 @@ Last updated 2026-12-10 (~13:00).
   harness-codec gap only). Integration: files byte-identical to the validated
   copy, mod.rs additive, whole-crate compile clean (33s), run 1/25/26 == smol9,
   0-lost verified on the shared-infra subset (edge_drops_support/xpsrc/
-  edge_sync_support == recovered-run1.pass). **Awaiting gate-1 + gate-3/4.**
+  edge_sync_support == recovered-run1.pass). **Gate-1 validated (wave-3
+  batch, FINAL ACCEPT 2026-12-10); awaiting gate-3/4.**
 - **edge_evt** integrated (`4935258`): EntityEvent catalog — 73 codes 0..=72
   (Q4 answered: constants exist past 32 up to BOAT_LAUNCH=72), generated
   drift-guarded rows + 6 anchors + 15 dual scenarios; SmolMC 9/12/15, stock
@@ -37,19 +38,36 @@ Last updated 2026-12-10 (~13:00).
   validator): **ACCEPT conditional on doc correction F-1** (-03 row "five
   families"→six, add code 9 `pvp::finish_using_item`); recommended F-2 (varint
   → raw int entity id comments) + F-3 (ocelot EXPECT aligned to the legitimate
-  18 love fall-through) also applied — all text-only, re-audit pending. F-4
+  18 love fall-through) also applied — all text-only; the text-only re-audit
+  confirmed all three → **gate-1 ACCEPT (full)** (`e84b9cd`). F-4
   (ocelot window-level positive evidence), F-5, F-6, D-2 deferred non-blocking.
+- **edge_targets INTEGRATED (`e453e20`).** Range/distance boundary matrix +
+  acquisition bands (the 16-35 probe edge_ai flagged). 8 scenarios (zombie
+  band-acquire @24.5 / beyond-range @48 + phase-3 re-approach guard / pursuit-
+  target-loss / mustSee LOS gate / attack-box vertical bound; creeper 16;
+  skeleton 16; wolf stock-first owner-retaliation LOS gate). SmolMC **6/3/8**
+  (integration run `edge_targets_integ.log` == smol5; the 3 reds are designed:
+  T1 band ENT-edge_targets-01 — SmolMC under-acquires in (16,35], flat
+  `d2<=256.0` at mobs.rs:898 vs FOLLOW_RANGE 35; T3 pursuit -02; wolf fixture
+  mask -03); stock 8/8 (author `edge_targets_stock1.log`). Backend finding
+  verified at source: `LIBRARY_VIEW_DISTANCE=2` (properties.rs:754) → tracking
+  cap `viewDistance*16 = 32` blocks (world/src/lib.rs:222-229); `sim_tick_mobs`
+  (mobs.rs:780-824) has no sim-distance filter (far mobs still tick). Author
+  trap-9's `min(160,32)` has a spurious 160 term — noted for gate-1. 0-lost
+  98/99 (1 stale rename from prior `9eccc06`). **Awaiting gate-1** (fresh
+  validator to queue).
 - **Staged launch artifacts (ready, memory-gated):**
   `scratchpad/entities/NEXT_validator_batch_message.md` (gate-1 review of
   edge_sync2/ai/ride; edge_breed to queue), `NEXT_edge_targets_PROMPT.md`
   (range-boundary matrix + 16-35 acquisition-band probe, staging-not-main),
   `NEXT_ent_gate3_stock_PROMPT.md` (ENT gate-3 stock-witness pass, E3-ranked).
-- **Commits this checkpoint:** `95f43a5` (edge_ai), `c72334c` (edge_ride),
-  `eb90d32` (edge_breed), plus state/Numbers. All local; origin/main still
-  `e237634` (**50 unpushed — no push without authorization**).
-- **Next:** launch the gate-1 validator batch (read-only, keeps audit parallel
-  to expansion) + edge_targets + ENT gate-3 under the memory gate; integrate
-  edge_evt as it returns; then gate-4 mutations (E4 M1-M7), edge_persist, and
+- **Commits since the ~13:00 checkpoint:** `4935258` (edge_evt) + `8e62370`/
+  `e84b9cd` (edge_evt gate-1 corrections + ACCEPT full), `e453e20`
+  (edge_targets), plus state/Numbers. All local; origin/main still `e237634`
+  (**59 unpushed — no push without authorization**).
+- **Next:** edge_targets gate-1 source review (fresh non-author validator;
+  includes the trap-9 `min(160,…)` correction) + ENT gate-3 stock-witness pass
+  under the memory gate; then gate-4 mutations (E4 M1-M7), edge_persist, and
   scout P2 (`edge_proj`, `edge_fish2`, `edge_loot2`, `edge_conv`) / P3
   (`edge_trade`, `edge_raid`, `edge_tame`, `edge_natspawn`). Do not stop.
 
