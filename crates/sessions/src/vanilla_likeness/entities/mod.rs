@@ -73,3 +73,9 @@ mod edge_evt_rows;
 mod edge_evt_catalog;
 mod edge_evt_smolmc;
 mod edge_evt_stock;
+
+mod edge_targets_support;
+mod edge_targets_zombie;
+mod edge_targets_creeper;
+mod edge_targets_skeleton;
+mod edge_targets_wolf;
