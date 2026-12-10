@@ -66,17 +66,27 @@ in progress at 20:18. Check with `gh run list --workflow ci.yml --limit 5`.
   **pending rerun**. Integrated entities shard baseline: **719 registered, 99
   passed, 410 failed, 210 ignored** (`scratchpad/recovered-entities-run1.log`),
   0 lost passes / 0 new failures outside the new modules vs the 292-test wave-1
-  run. Wave-2 children running: vl-scout (entity source inventory →
-  `scratchpad/entities/SCOUT_INVENTORY.md`), vl-author `edge_ai`
-  (session [redacted-session]), vl-author `edge_breed`
-  ([redacted-session]), vl-validator ENT batch source-only audit
+  run. Wave-2 children: vl-scout **DONE 2026-12-10** — the full inventory is
+  saved at `scratchpad/entities/SCOUT_INVENTORY.md` (spawn-capability table,
+  coverage matrix A-K, top-10 ranked slices, 14 exclusions, duplication map,
+  7 open questions; key facts: SmolMC spawns only the 6 MobKinds + 6 non-mob
+  summonables, `MAX_MOBS=64`, selectors players-only, no `/ride`/`/attribute`,
+  no mob persistence — P1 slices that work with that set are `edge_sync2`,
+  `edge_evt`, `edge_targets`, `edge_breed`, `edge_persist`). vl-author
+  `edge_ai` (session [redacted-session]), vl-author `edge_breed`
+  ([redacted-session]), vl-author `edge_ride` **launched 05:35**
+  (stock-first vehicles/mounts, scout rows F1/F2/F4;
+  [redacted-session]), vl-validator ENT batch source-only audit
   ([redacted-session] → `scratchpad/entities/VALIDATION_ENT_BATCH.md`).
-  Queued next: `edge_ride` (vehicles/mounts/leash), validators for the new
-  batches, edge_drops stock rerun (job `scratchpad/entities/stock_closeout.sh`
-  started 05:10, waits for the lock/memory window), ENT-batch stock witnesses
-  (the ENT-* files have none — a gap against the brief; to be authored after
-  the validator returns), then the scout's ranked slices (villagers/
-  trading, raids, bosses, metadata/attributes per the user priority list).
+  In progress: edge_drops stock rerun (job
+  `scratchpad/entities/stock_closeout.sh`, started 05:10; witnesses were
+  passing when last checked). Queued next: validators for the wave-2 batches,
+  ENT-batch stock witnesses (the ENT-* files have none — a gap against the
+  brief; to be authored after the validator returns), then the scout's ranked
+  slices (`edge_sync2`, `edge_evt`, `edge_targets`, `edge_persist`, then P2:
+  `edge_proj`, `edge_fish2`, `edge_loot2`, `edge_conv`; P3/wave 4:
+  `edge_trade`, `edge_raid`, `edge_tame`, `edge_natspawn` per the user
+  priority list).
   Open investigate item: ENT-edge_spawn-06 — an observer saw only 64 of 100
   AddEntity packets for cows summoned around it (harness view distance vs
   SmolMC tracking; needs a dedicated experiment).
