@@ -72,8 +72,14 @@ in progress at 20:18. Check with `gh run list --workflow ci.yml --limit 5`.
   ([redacted-session]), vl-validator ENT batch source-only audit
   ([redacted-session] → `scratchpad/entities/VALIDATION_ENT_BATCH.md`).
   Queued next: `edge_ride` (vehicles/mounts/leash), validators for the new
-  batches, edge_drops stock rerun, then the scout's ranked slices (villagers/
+  batches, edge_drops stock rerun (job `scratchpad/entities/stock_closeout.sh`
+  started 05:10, waits for the lock/memory window), ENT-batch stock witnesses
+  (the ENT-* files have none — a gap against the brief; to be authored after
+  the validator returns), then the scout's ranked slices (villagers/
   trading, raids, bosses, metadata/attributes per the user priority list).
+  Open investigate item: ENT-edge_spawn-06 — an observer saw only 64 of 100
+  AddEntity packets for cows summoned around it (harness view distance vs
+  SmolMC tracking; needs a dedicated experiment).
   ENT-* and ENTITIES copies deleted (112 GB freed); ent-edge_* copies kept
   until their docs are integrated.
 - 2026-12-10 **memory constraint (operational):** the session's resident

@@ -12,7 +12,7 @@ resolution.
 | Protocol | JOIN-01–05, CONN-01–03 | [Protocol](areas/protocol.md#defects) |
 | World and sessions | WLD-01–15, WLD-edge_{session,move,chunks,env,cmds,dims,social,waudit,wres}-NN | [World](areas/world.md#defects), [edge-case expansion](areas/world.md#edge-case-expansion-2026-12-08-world-complete) |
 | Combat | CMB-01–32, CMB-edge_{melee,enchant,defense,death,mobs,proj,effects,components,death2,mobcfg,targets,proj2,audit,residual}-NN | [Combat](areas/combat.md#defects), [wave 1](areas/combat.md#edge-case-expansion-2026-12-07-seven-slices), [waves 2–3](areas/combat.md#edge-case-expansion-waves-2-and-3-2026-12-08-gap-closure) |
-| Entities | ENT-01–07 | [Entities](areas/entities.md#defects) |
+| Entities | ENT-01–08, LXM-01–05, ENT-edge_{drops,spawn,phys,sync}-NN | [Entities](areas/entities.md#defects), [edge slices](areas/entities-edge_drops.md), [loot/XP](areas/entities-loot_xp_matrix.md) |
 | Survival | SUR-01–06 | [Survival](areas/survival.md#defects) |
 | Items | ITM-01–06 | [Items](areas/items.md#defects) |
 | Crafting | CRF-01–04 | [Crafting](areas/crafting.md#defects) |
