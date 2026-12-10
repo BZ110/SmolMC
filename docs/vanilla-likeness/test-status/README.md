@@ -13,15 +13,15 @@ Percentages use the number of executed tests in the row. Ignored cases, includin
 | Category | Executed | Passed | Re-implementation required (red) | Possibly missing (gray) | Ignored |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Blocks | 3,844 | 1,883 (49.0%) | 1,899 (49.4%) | 62 (1.6%) | 45 |
-| Combat | 2,668 | 885 (33.2%) | 1,675 (62.8%) | 108 (4.0%) | 957 |
+| Combat | 2,668 | 1,784 (66.9%) | 791 (29.6%) | 93 (3.5%) | 957 |
 | Crafting | 2,620 | 117 (4.5%) | 2,502 (95.5%) | 1 (0.0%) | 0 |
-| Entities | 245 | 59 (24.1%) | 120 (49.0%) | 66 (26.9%) | 10 |
-| Items | 1,387 | 1,080 (77.9%) | 307 (22.1%) | 0 (0.0%) | 49 |
-| Protocol | 97 | 26 (26.8%) | 71 (73.2%) | 0 (0.0%) | 30 |
-| Survival | 369 | 105 (28.5%) | 226 (61.2%) | 38 (10.3%) | 0 |
-| World | 1,053 | 589 (55.9%) | 429 (40.7%) | 35 (3.3%) | 591 |
+| Entities | 597 | 123 (20.6%) | 396 (66.3%) | 78 (13.1%) | 288 |
+| Items | 1,387 | 1,095 (78.9%) | 292 (21.1%) | 0 (0.0%) | 49 |
+| Protocol | 97 | 27 (27.8%) | 70 (72.2%) | 0 (0.0%) | 30 |
+| Survival | 369 | 172 (46.6%) | 197 (53.4%) | 0 (0.0%) | 0 |
+| World | 1,056 | 696 (65.9%) | 330 (31.2%) | 30 (2.8%) | 594 |
 | Harness & core | 42 | 42 (100.0%) | 0 (0.0%) | 0 (0.0%) | 6 |
-| **Total** | **12,325** | **4,786 (38.8%)** | **7,229 (58.7%)** | **310 (2.5%)** | **1,688** |
+| **Total** | **12,680** | **5,939 (46.8%)** | **6,477 (51.1%)** | **264 (2.1%)** | **1,969** |
 
 ## Run history
 
@@ -43,6 +43,7 @@ Bars are numbered in run order. Dates use America/Toronto.
 | 10 | 2026-12-08 | Command core and full registries (a3f6b09) | 12,328 | 4,325 (35.1%) | 7,703 (62.5%) | 300 (2.4%) | 1,691 | [TSV](runs/command-core-registries.tsv) |
 | 11 | 2026-12-08 | Game rules and mining timing (fbb5158) | 12,328 | 4,518 (36.6%) | 7,476 (60.6%) | 334 (2.7%) | 1,691 | [TSV](runs/game-rules-mining.tsv) |
 | 12 | 2026-12-08 | Production command families and server.properties (4439b60) | 12,325 | 4,786 (38.8%) | 7,229 (58.7%) | 310 (2.5%) | 1,688 | [TSV](runs/production-families.tsv) |
+| 13 | 2026-12-10 | Main movement, combat and entity coverage (83576f5) | 12,680 | 5,939 (46.8%) | 6,477 (51.1%) | 264 (2.1%) | 1,969 | [TSV](runs/main-83576f5.tsv) |
 
 TSVs use test IDs without the shared `vanilla_likeness::` prefix. Older runs with aggregate evidence have no named results here. Source log names and checksums are in [history.json](history.json). See the [suite handoff](../HANDOFF.md) for the original validation records.
 

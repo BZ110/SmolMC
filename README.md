@@ -17,11 +17,15 @@
 
 **Green** Passed · **Red** Re-implementation required · **Gray** Failed, possible missing functionality
 
-The latest run passed **4,786 of 12,325** executed tests (**38.8%**),
-up from 4,518 (**36.6%**), with no test that passed before failing. World
-rose from **32.8% to 55.9%**, and Combat reached **33.2%**. Three
-180,000-tick weather tests were skipped because they exceed the 600 s
-per-test limit.
+The December 10 main snapshot (`83576f5`) passed **5,939 of 12,680** executed
+tests (**46.8%**), up from **4,786 of 12,325 (38.8%)**. The run accounted
+for all **14,649 registrations**, including **1,969 ignored** cases. All
+three long weather tests skipped in the previous snapshot passed.
+
+Combat rose from **33.2% to 66.9%**, World from **55.9% to 65.9%**, and
+Survival from **28.5% to 46.6%**. Among tests in both snapshots,
+**1,092** previously failing tests passed and **5** previously passing
+tests failed.
 
 [Open run history and individual test results](docs/vanilla-likeness/test-status/README.md)
 

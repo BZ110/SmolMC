@@ -267,5 +267,29 @@
       }
     },
     "results": "runs/production-families.tsv"
+  },
+  {
+    "id": "main-83576f5",
+    "date": "2026-12-10",
+    "label": "Main movement, combat and entity coverage (83576f5)",
+    "passed": 5939,
+    "failed": 6477,
+    "missing": 264,
+    "ignored": 1969,
+    "evidence": {
+      "log": {
+        "path": "target/vl-status/main-83576f5/combined.log",
+        "sha256": "1e20e506ad213a586595922f01936e583e03da45625d625a95aa0e9c8ed6d03c"
+      },
+      "failure_index": {
+        "path": "target/vl-status/main-83576f5/failures.tsv",
+        "sha256": "7652366458acf58e950e75975213236d9bb73fe196a932e3a33d8db1fd6cf565"
+      },
+      "registrations": {
+        "path": "target/vl-status/main-83576f5/tests.txt",
+        "sha256": "183e0d15b3310b2555c9f3dd929a475e730649c6f53788b0cca0b073be734fa2"
+      }
+    },
+    "results": "runs/main-83576f5.tsv"
   }
 ]

@@ -1,6 +1,38 @@
 # vanilla-likeness HANDOFF (resume here)
 
-Last updated 2026-12-10 (~16:30).
+Last updated 2026-12-10 (~18:52 Toronto).
+
+## Full main snapshot, 2026-12-10
+
+The default parity suite at `83576f58b1048277c0d37798251c42b51aa68539`
+finished in 1,579.83 s on macOS arm64 with Rust 1.99.1. It recorded
+**5,939 passed, 6,741 failed, and 1,969 ignored** across 14,649
+registrations. The 12,680 executed tests had a **46.8%** pass rate.
+The [history and named outcomes](test-status/README.md#run-history)
+record 6,477 failures in red and 264 possible missing features in gray.
+Existing ignored cases include opt-in stock witnesses.
+
+All three weather cases omitted from `production-families` passed.
+The runner used one general shard with eight test threads and three
+single-threaded weather shards. The per-test watchdog was 3,600 s for
+this run, and the union accounted for every registration exactly once.
+The locked build used the optimizations in `scripts/vanilla_likeness/test.sh`.
+
+Compared by test ID with `production-families`, 1,092 prior failures
+passed and five prior passes failed. All five failures came from
+`combat::weapons_catalog::<material>_spear::full_charge_melee_damage`
+for copper, gold, iron, stone, and wood. The catalog sends the normal
+attack packet, which vanilla ignores for piercing weapons
+(`unz/net/minecraft/server/network/ServerGamePacketListenerImpl.java`,
+`handleAttack` at 2080–2124). Vanilla handles spears through the
+`STAB` player action at 1468–1487. Keep these cases in the review queue
+for a separate fixture correction.
+
+Local evidence is in `target/vl-status/main-83576f5/`. See
+`environment.txt`, `shards.json`, the four raw logs, `combined.log`,
+`failures.tsv`, `comparison.json`, and `PROGRESS.md` for the pinned
+binary, exact shard filters, runner command, checksums, and validation.
+The public result is `test-status/runs/main-83576f5.tsv`.
 
 ## Entities wave 3 integration checkpoint, 2026-12-10 (~13:00)
 
