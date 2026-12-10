@@ -56,3 +56,7 @@ mod edge_ai_animals;
 mod edge_ai_support;
 mod edge_ai_swell;
 mod edge_ai_targeting;
+
+mod edge_ride_support;
+mod edge_ride_boats;
+mod edge_ride_minecarts;
