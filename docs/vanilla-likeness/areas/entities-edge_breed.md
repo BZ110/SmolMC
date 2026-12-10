@@ -5,8 +5,8 @@ Module: `crates/sessions/src/vanilla_likeness/entities/edge_breed_*.rs`
 `edge_breed_tame.rs`, `edge_breed_transform.rs`, `edge_breed_interact.rs`)
 Run: `CARGO_TARGET_DIR=$PWD/target scripts/vanilla_likeness/test.sh vanilla_likeness::entities::edge_breed -- --test-threads=4`
 Stock witnesses: `VL_REFERENCE_ROOT=<repo> ... vanilla_likeness::entities::edge_breed -- --ignored --test-threads=2`
-Status of every test: **Awaiting validation** (stock witnesses 26/26 on
-real vanilla 26.3 — see Stock witness results / STATUS below).
+Status of every test: **gate-1 validated — ACCEPT (2026-12-10)**; stock
+witnesses 26/26 on real vanilla 26.3 (see Stock witness results / STATUS below).
 
 Every scenario is written once and runs on both backends through `dual!`:
 the SmolMC test `<file>::<name>` and the stock witness
@@ -353,8 +353,10 @@ Slice `edge_breed`: **26 scenarios, dual pattern complete** (one
   RESOLVED (test-window artifact — trap 16).
 - **Compile**: build16 clean (`Finished test profile in 46.87 s`, zero
   edge_breed warnings).
-- **Independently validated**: pending — gate-1 source review returned
-  ACCEPT-CONDITIONAL (text corrections F2b/F3/F4/F5 applied 2026-12-10;
-  text-only re-audit requested). Stock witnesses green on the reference
-  server; SmolMC deviations classified against unz.
+- **Independently validated**: yes — gate-1 source review **ACCEPT**
+  (2026-12-10); text corrections F2b/F3/F4/F5 applied (`92b8b6b`) and
+  confirmed by text-only re-audit. Stock witnesses 26/26 green on the
+  reference server; SmolMC deviations classified against unz. Mutation runs
+  not performed (F9 optional; the one green test's window proven to have
+  teeth by smol7's wrong +24 window → trap-16 reclass).
 

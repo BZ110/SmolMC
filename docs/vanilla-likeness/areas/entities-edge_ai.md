@@ -5,7 +5,7 @@ Stock witnesses: `VL_REFERENCE_ROOT=$REPO_ROOT CARGO_TARGET_DIR=$PWD/target scri
 The ambient witness is long (up to 1020 server ticks); if it is flaky under
 parallelism, run it alone with `-- --ignored --test-threads=1` and the filter
 `vanilla_likeness::entities::edge_ai_ambient`.
-All cases: Awaiting validation. Expectations come only from `unz/`.
+All cases: **gate-1 validated — ACCEPT (2026-12-10)**. Expectations come only from `unz/`.
 
 Modules (all under `crates/sessions/src/vanilla_likeness/entities/`):
 

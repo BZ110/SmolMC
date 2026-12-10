@@ -4,7 +4,7 @@ Module: `crates/sessions/src/vanilla_likeness/entities/edge_sync2_*.rs`
 (`edge_sync2_support.rs`, `edge_sync2_rows.rs` [generated], `edge_sync2_cadence.rs`)
 Run: `CARGO_TARGET_DIR=$PWD/target scripts/vanilla_likeness/test.sh vanilla_likeness::entities::edge_sync2 -- --test-threads=4`
 Stock witnesses: `VL_REFERENCE_ROOT=<repo> ... vanilla_likeness::entities::edge_sync2 -- --ignored --test-threads=2`
-Status of every test: **awaiting independent validation**.
+Status of every test: **gate-1 validated — ACCEPT (2026-12-10)** (H2 metadata-accessor + H3 attribute matrices remain flagged follow-up coverage gaps).
 
 This is the scout's top-ranked P1 gap (SCOUT_INVENTORY H1/H2/H3): the SYSTEMATIC
 per-type replication matrices. It extends the `edge_sync` wire-format slice
@@ -170,4 +170,4 @@ The `dual!` pattern pairs each SmolMC test with an
   and verified byte-identical (sha256 `e59dc0d5...cb7e1f88` before and after). The
   baseline (pristine) anchor pass is the SmolMC run above, so mutant-killed +
   baseline-pass is a complete control.
-- **Awaiting independent validation.**
+- **Gate-1 validated — ACCEPT (2026-12-10).** H2/H3 remain flagged follow-up coverage gaps.
