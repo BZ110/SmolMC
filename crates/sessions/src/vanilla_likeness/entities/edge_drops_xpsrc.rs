@@ -368,13 +368,22 @@ async fn breeding(b: &Backend, mob_drops: bool) {
 const ORE: [i32; 3] = [2, 64, 0];
 
 /// VANILLA: module docs (`tryDropExperience`, `popExperience`, silk touch,
-///   correct tool, block_drops).
+///   correct tool, block_drops). The measured amount is the player's total
+///   XP GAIN DELTA, not the absolute total: a netherite tool also grants the
+///   `obtain_netherite_hoe` advancement, whose 100-XP reward
+///   (`data/minecraft/advancement/husbandry/obtain_netherite_hoe.json`
+///   `rewards.experience`, fired synchronously by
+///   `advancements/triggers/InventoryChangeTrigger.java` through
+///   `server/level/ServerPlayer.java:383` `slotChanged`) lands in the same
+///   connection while the tool is handed out, so on stock the absolute total
+///   is reward + drop.
 /// SETUP: `block` at (2, 64, 0); the player at (0.5, 64, 0.5) holds `tool`
 ///   (an item argument); optional `gamerule block_drops false`; START_DESTROY,
 ///   then (unless instant) STOP_DESTROY after `wait_ticks` ticks.
 /// EXPECT: the block becomes air; `xp = Some((lo, hi))` → orbs paired at
 ///   the block centre (2.5, 64.5, 0.5) whose values follow the split of the
-///   collected total, which lies in lo..=hi; `None` → no orb within 10
+///   XP total the player gains from the break (delta over the setup
+///   baseline, which lies in lo..=hi); `None` → no orb within 10
 ///   ticks of the break.
 /// DETECTS: no mining XP, XP with Silk Touch, XP with the wrong tool or
 ///   with block drops off, orbs at the block corner, unsplit ore XP.
@@ -391,6 +400,12 @@ async fn mining(
         cmd(b, &a, "gamerule block_drops false", "commands.gamerule.set").await;
     }
     inventory(b, &a, OP, &[(0, tool, 1)]).await;
+    // Baseline before the action (same pattern as `furnace_row`): the tool
+    // grant above fires `obtain_netherite_hoe` (rewards.experience = 100)
+    // synchronously during the `/item replace` tick — before the command
+    // reply `inventory()` awaits — so the client total already carries the
+    // reward when the block is mined.
+    let before = last_xp(&a.events_since(0)).map_or(0, |x| x.2);
     b.set_block(ORE, block, &[]).await;
     let air = vanilla::default_state("air");
     let m = a.mark();
@@ -420,9 +435,11 @@ async fn mining(
             let ids: Vec<i32> = got.iter().map(|o| o.1).collect();
             let ev = wait(b, &a, m, 60, "orbs collected", |ev| {
                 ids.iter().all(|id| removed_at(ev, *id).is_some())
+                    && last_xp(ev)
+                        .is_some_and(|x| (lo..=hi).contains(&(x.2 - before)))
             })
             .await;
-            let total = last_xp(&ev).map_or(0, |x| x.2);
+            let total = last_xp(&ev).map_or(0, |x| x.2) - before;
             assert!(
                 (lo..=hi).contains(&total),
                 "mining {block} gave {total} XP, vanilla {lo}..={hi}"

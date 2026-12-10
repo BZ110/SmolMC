@@ -110,16 +110,25 @@ setup gates, so the behaviour assertions below them never ran):
   orbs-collected wait now also requires the expected delta to have arrived
   (removes any SetExperience/RemoveEntities ordering doubt), assertion on
   `after - before`. Doc block updated with the advancement citation.
-  Rerun: `edge_drops_xpsrc_fix_smol.log` + `edge_drops_xpsrc_fix_stock.log`
-  (pending at time of writing).
+- **Fix verified 2026-12-10** (`edge_drops_xpsrc_fix_{smol,stock}.log`):
+  stock **9/9 green (rc=0)** — the sculk witness now passes (delta isolates
+  the 1-XP orb from the 100-XP advancement reward). SmolMC shard
+  3 passed / 28 failed / 9 ignored with a pass list IDENTICAL to run1
+  (0 lost, 0 new); the sculk-hoe twin still fails at the ENT-edge_drops-04
+  setup gate ("no orb from mining sculk" — the block breaks but the tool is
+  never granted because `/item replace` answers
+  `argument.entity.notfound.entity`), so the delta path is unexercised there
+  until the production defect is fixed. With this, the whole edge_drops
+  slice is stock-verified: **82/82 witnesses green** across
+  `edge_drops_stock_rerun2.log` (81) + the fixed sculk witness.
 
 ### STATUS
 
 Recovered from `/tmp/vl-work/ent-edge_drops` into the main worktree 2026-12-10
 (files byte-identical except the support-key fix above). Registered in
 `entities/mod.rs`. SmolMC side: 5/101/82 as above (setup gates ENT-edge_drops-01..04).
-Stock side: **81/82 green** on `edge_drops_stock_rerun2.log`; the 1 remaining
-failure is the measurement bug fixed above, rerun pending. Independent
+Stock side: **82/82 witnesses green** — `edge_drops_stock_rerun2.log` 81/82 plus
+the fixed sculk witness re-verified in the module rerun (9/9, rc=0). Independent
 validation: the ENT batch (this slice's `lifecycle_deep`/`loot_xp_matrix`
 companions) was source-accepted by a fresh validator session on 2026-12-10;
 the edge_drops stock closeout is part of that record.
