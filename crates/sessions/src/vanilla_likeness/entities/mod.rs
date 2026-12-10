@@ -60,3 +60,10 @@ mod edge_ai_targeting;
 mod edge_ride_support;
 mod edge_ride_boats;
 mod edge_ride_minecarts;
+
+mod edge_breed_support;
+mod edge_breed_breeding;
+mod edge_breed_growth;
+mod edge_breed_tame;
+mod edge_breed_transform;
+mod edge_breed_interact;
