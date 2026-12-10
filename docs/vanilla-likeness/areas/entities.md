@@ -41,6 +41,51 @@ comparison in `scratchpad/recovered-run1.pass` vs
 `scratchpad/wave1-fail.pass`). Per slice: edge_drops 5/101/82, edge_spawn
 8/36/43, edge_phys 10/43/52, edge_sync 1/23/23 (pass/fail/ignored).
 
+### ENT batch independent validation, 2026-12-10
+
+The fresh non-author validator audited the four ENT files source-only against
+`unz/` (full report: `scratchpad/entities/VALIDATION_ENT_BATCH.md`; the
+coordinator re-verified both CRITICAL citations directly in `unz/` before
+acting):
+
+- `lifecycle_deep.rs` (8) and `loot_xp_matrix.rs` (16): **source-accepted**
+  (8/8 and 16/16); every SmolMC failure is an honest setup mask
+  (summon NBT ignored, MobKind limited, no XP orbs, no fall damage, no
+  breeding). They remain Awaiting validation for the stock/mutation gates.
+- `fishing_deep.rs` T1: **REJECTED and corrected** — vanilla never discards a
+  dry-ground bobber: the authoritative zero-delta move clears `onGround`
+  every other tick (`Entity.java:826-836,730-734,3968-3982`), so `life`
+  (`FishingHook.java:164-172`) oscillates in {0,1}; corroborated by the live
+  stock observation in REFERENCE.md finding #3. The test now asserts
+  persistence over [rest+1180, rest+1300] and is renamed
+  `bobber_on_dry_ground_is_never_discarded_by_the_1200_life_rule`; on current
+  SmolMC it is a defect report (monotonic counter removes at cast+1200).
+- `projectile_matrix.rs` melee test: **REJECTED and corrected** — attacking a
+  non-`redirectable_projectile` arrow disconnects with
+  `multiplayer.disconnect.invalid_entity_attacked`
+  (`ServerGamePacketListenerImpl.java:2091-2119`; tag lists only
+  fireball/wind_charge/breeze_wind_charge), matching the established
+  dual-backend contract `combat/edge_melee_validation.rs::arrow_target`. The
+  original test's SmolMC "ok" was a false pass fossilizing the documented
+  CMB-27/CMB-edge_melee-11 "silently ignores" bug. The corrected test
+  `melee_attack_on_embedded_arrow_disconnects_with_invalid_entity_attacked`
+  is a defect report until production disconnects like vanilla.
+- The validator confirmed three REAL SmolMC discrepancies the candidate tests
+  detect: arrow water inertia (0.99 air drag applied inside water), embedded
+  arrow pickup lockout ≥1 tick past vanilla's worst case, and missing
+  lava↔arrow ignition. It also found the bite-window tests are blocked by a
+  SmolMC water-surface/bobber-equilibrium deviation (bobber rests ~0.15 above
+  the 8/9 water surface, `blockPosition()` = air ⇒ vanilla `isInWater` false).
+- Setup fix with the same window: `edge_drops_support.rs::is_noise` now skips
+  `chat.type.advancement.*` toasts — the stock closeout rerun
+  (`scratchpad/entities/edge_drops_stock_rerun.log`: **77/82 passed**) showed
+  netherite-hoe setups firing a `chat.type.advancement.challenge` toast that
+  the reply matcher mistook for the command feedback; the 5 mining-XP stock
+  witnesses are rerunning with the fix (`edge_drops_stock_rerun2.log`).
+- Corrected tests + fresh verification runs are queued behind the build lock
+  (`scratchpad/entities/ent_correction_verify.sh`; logs
+  `ent_verify_*.log`), then go back to the same validator session for re-audit.
+
 Wave 2 is running: `edge_ai` (mob AI/goals/targeting), `edge_breed`
 (breeding/taming/growth/transformations) authoring, a source inventory scout,
 and the ENT-batch validator. `edge_ride` (vehicles/mounts) is queued next.

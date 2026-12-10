@@ -92,3 +92,12 @@ does not target or swell at an invulnerable (creative) player, matching
 - `until()` panics with a generic message plus the last 25 events; precondition
   tests were restructured to `tick(n)` + explicit asserts so failure messages
   carry the vanilla citation (used in the two XP tests and both fall tests).
+## STATUS (updated 2026-12-10)
+
+Independent source-only validation (fresh non-author session; full report in
+`scratchpad/entities/VALIDATION_ENT_BATCH.md`, key citations re-verified by
+the coordinator in `unz/`): **16/16 source-accepted.** The 7 passes and 9
+setup-masked failures match the table above and are stable across runs. The
+module remains gated on the stock differential and mutation gates (no stock
+witnesses are embedded in the file yet — queued as a follow-up task). All
+cases stay **Awaiting validation** until those gates run.

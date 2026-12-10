@@ -757,70 +757,87 @@ async fn burning_arrow_entering_water_loses_on_fire_flag() {
     a.assert_healthy();
 }
 
-/// VANILLA: `world/entity/projectile/Projectile.java` `hurtServer` (450-456):
-///   any damage source only calls `markHurt()` and ALWAYS returns false — a
-///   projectile can never be hurt or killed by an attack. (`AbstractHurtingProjectile.hurtServer`,
-///   hurtingprojectile/AbstractHurtingProjectile.java:133-136, likewise returns
-///   false unconditionally.) Additionally `ServerGamePacketListenerImpl.handleAttack`
-///   (2080-2122) ignores attacks on arrows that are not
-///   `EntityTypeTags.REDIRECTABLE_PROJECTILE` members — the tag
-///   (`unz/data/minecraft/tags/entity_type/redirectable_projectile.json`) lists only
-///   fireball, wind_charge and breeze_wind_charge — so a plain bow arrow is never
-///   attacked at all. Either path must leave the entity untouched.
-/// EXPECT: repeatedly sending `ServerboundAttackPacket` for an embedded arrow
-///   while standing within attack range produces NO `RemoveEntities`, NO
-///   `TakeItem` and no disconnect; the arrow persists.
-/// WHY: vanilla offers two independent guarantees (not-attackable tag, and
-///   hurtServer returning false), so any removal or damage attributable to the
-///   attack packets is a discrepancy regardless of which path SmolMC takes. The
-///   player stands at z=2.0 — inside the 3.0-block attack range check but outside
-///   both the vanilla touch pickup area (Player.java:465) and the implementation's
-///   1.2-block arrow pickup radius, so no confounding pickup can occur.
-/// DETECTS: melee attacks destroying/damaging arrows, or disconnecting the
-///   attacker ("invalid_entity_attacked" misclassification).
+/// VANILLA: `ServerGamePacketListenerImpl.handleAttack` (2085-2119): with
+///   the target within attack range (3.0 buffer, `:2091`), not an
+///   ItemEntity/ExperienceOrb/self (`:2093`), and the target an
+///   `AbstractArrow` with `!isAttackable()` (`:2096-2101`), control
+///   `break label49`s out of the attack block and falls through to
+///   `this.disconnect(Component.translatable(
+///   "multiplayer.disconnect.invalid_entity_attacked"))` (`:2117`) — the
+///   player is disconnected; `player.attack` never runs.
+///   `AbstractArrow.isAttackable()` is `is(EntityTypeTags.REDIRECTABLE_PROJECTILE)`
+///   (`AbstractArrow.java:793-796`), and that tag
+///   (`unz/data/minecraft/tags/entity_type/redirectable_projectile.json`)
+///   lists only `fireball`, `wind_charge` and `breeze_wind_charge` — a
+///   plain `minecraft:arrow` is not attackable. The established
+///   dual-backend contract `combat/edge_melee_validation.rs::arrow_target`
+///   asserts the same disconnect key (DETECTS: "arrows treated as
+///   attackable or silently ignored"); this test is the entities-side
+///   counterpart for an arrow embedded in a wall.
+/// PATH: ServerboundAttackPacket -> handleAttack -> range check ->
+///   non-attackable arrow -> break -> disconnect.
+/// EXPECT: a player who attacks an embedded plain arrow within range is
+///   disconnected with exactly
+///   `multiplayer.disconnect.invalid_entity_attacked` on the first attack
+///   packet.
+/// WHY: the vanilla contract IS the disconnect; "the arrow survives" is a
+///   consequence (the attack never executes), but the wire-observable
+///   contract is the disconnect key. CORRECTION 2026-12-10: independent
+///   validation finding F-2 (`scratchpad/entities/VALIDATION_ENT_BATCH.md`)
+///   showed the original test asserted the attack was silently ignored with
+///   the client staying healthy — it misread `break label49` as skipping
+///   the disconnect, and passed on SmolMC only because SmolMC silently
+///   ignores attacks on arrows (documented DISCREPANCY CMB-27 /
+///   CMB-edge_melee-11), fossilizing that bug as expected behavior. The
+///   corrected test is a defect report on current SmolMC until production
+///   disconnects like vanilla.
+/// DETECTS: an implementation that silently ignores attacks on
+///   non-attackable arrows (SmolMC currently does — this test reports it),
+///   that treats a plain arrow as attackable, or that disconnects with a
+///   different key.
+/// LIMITS: the player stands at z=2.0 — inside the 3.0-block attack range
+///   check but outside both the vanilla touch pickup area (Player.java:465)
+///   and the 1.2-block arrow pickup radius, so no confounding pickup can
+///   occur; single-backend observation (the combat shard's dual-backend
+///   `arrow_target` carries the stock-side evidence for this contract).
 #[tokio::test(start_paused = true)]
-async fn melee_attack_on_arrow_never_removes_it() {
+async fn melee_attack_on_embedded_arrow_disconnects_with_invalid_entity_attacked() {
     let s = Server::start(Spec::survival()).await;
     s.service.enable_control().expect("enable_control");
     let a = s.join("ArrowSlayer").await;
     stone_wall_setup(&s, &a).await;
 
-    let mark = a.mark();
     let (arrow_id, _) = shoot_bow(&s, &a, 0.0, 0.0, 20, 1).await;
     let _embed_tick = wait_for_motion_stop(&s, &a, arrow_id, 25).await;
 
     // Stand within attack range but outside every pickup radius.
     walk_to(&s, &a, [0.5, 64.0, 2.0]).await;
-    for seq in 1..=5 {
-        a.send(out::attack(arrow_id));
-        s.tick(1).await;
-        let ev = a.events_since(mark);
-        if let Some(t) = removed_tick(&ev, arrow_id) {
-            panic!(
-                "arrow #{arrow_id} was removed at tick {t} after attack packet #{seq}: \
-                 vanilla Projectile.hurtServer always returns false (markHurt only, \
-                 Projectile.java:450-456) and handleAttack ignores non-redirectable arrows \
-                 (ServerGamePacketListenerImpl.java:2080-2122):\n{}",
-                fmt_events(&ev)
-            );
-        }
-        if let Some(e) = ev.iter().find(|e| {
-            matches!(&e.pkt, Cb::TakeItem { item, .. } if *item == arrow_id)
-        }) {
-            panic!(
-                "attack packet #{seq} caused a TakeItem for the arrow at tick {}: vanilla \
-                 never picks up an attacked projectile:\n{}",
-                e.tick,
-                fmt_events(&ev)
-            );
-        }
-    }
-    // The arrow must still be tracked after all five attacks.
-    let alive = a.st().entities.contains_key(&arrow_id);
+
+    let mark = a.mark();
+    a.send(out::attack(arrow_id));
+    s.tick(3).await;
+    let ev = a.events_since(mark);
+    let dc = ev.iter().find_map(|e| match &e.pkt {
+        Cb::Disconnect { reason } => Some(reason.plain()),
+        _ => None,
+    });
+    let disconnected_with_key = dc
+        .as_ref()
+        .map(|r| r.contains("multiplayer.disconnect.invalid_entity_attacked"))
+        .unwrap_or(false);
     assert!(
-        alive,
-        "embedded arrow #{arrow_id} must survive melee attack packets (vanilla: \
-         Projectile.hurtServer returns false always, Projectile.java:450-456)"
+        disconnected_with_key,
+        "attacking a non-redirectable embedded arrow must disconnect with \
+         multiplayer.disconnect.invalid_entity_attacked \
+         (ServerGamePacketListenerImpl.java:2096-2117); got {} \
+         (no or a different disconnect means the attack was silently \
+         ignored — CMB-27/CMB-edge_melee-11 DISCREPANCY):\n{}",
+        match &dc {
+            Some(r) => format!("disconnect {r:?}"),
+            None => "no Disconnect event".to_string(),
+        },
+        fmt_events(&ev)
     );
-    a.assert_healthy();
+    // Intentional disconnect: a healthy connected client is NOT required
+    // here (AUTHORING: assert the exact expected disconnect).
 }

@@ -130,7 +130,16 @@ pub(super) async fn place(b: &Backend, c: &Client, name: &str, pos: [f64; 3]) {
 
 fn is_noise(t: &Text) -> bool {
     match t.translate_key() {
-        Some(k) => k == "chat.type.admin" || k.starts_with("multiplayer.player."),
+        // `chat.type.advancement.*` toasts are not command replies: on stock
+        // 26.3 a `/item replace ... with minecraft:netherite_hoe` fires the
+        // husbandry challenge toast (`chat.type.advancement.challenge`,
+        // observed in edge_drops_stock_rerun.log 2026-12-10), which the
+        // matcher used to mistake for the command feedback.
+        Some(k) => {
+            k == "chat.type.admin"
+                || k.starts_with("multiplayer.player.")
+                || k.starts_with("chat.type.advancement.")
+        }
         None => false,
     }
 }

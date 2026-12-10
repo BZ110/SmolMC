@@ -146,25 +146,47 @@ async fn wait_at_rest(s: &Server, a: &Client, hook: i32) -> u64 {
 
 /// VANILLA: `FishingHook.java` `tick` (lines 164-172): while `onGround()`,
 ///   `life` increments once per tick and the hook is discarded at
-///   `life >= 1200`; any airborne tick resets `life = 0`. The discard only
-///   happens while `shouldStopFishing(owner)` (lines 260-274) keeps passing:
-///   a rod in either hand and `distanceToSqr <= 1024.0D` (32 blocks).
-/// PATH: ServerLevel tick -> FishingHook.tick -> discard -> RemoveEntities.
-/// EXPECT: a bobber cast onto dry ground (pitch 80) that is never retrieved
-///   stays tracked for at least 1180 ticks after coming to rest and is
-///   removed by 1225 ticks after rest.
-/// WHY: `life` reaches 1200 on the 1200th grounded server tick; rest is
-///   detected from unchanged synced positions (the `on_ground` flag has never
-///   been observed set for the bobber — ENT-07), so removal lands within
-///   [rest+1198, rest+1202] plus packet granularity. The still-tracked probe
-///   at +1180 proves no early despawn (e.g. an off-by-one or a wall-clock
-///   based lifetime).
-/// DETECTS: early despawn, never despawning, or despawn driven by something
-///   other than the grounded tick counter.
+///   `life >= 1200`; a non-grounded tick resets `life = 0`. A bobber
+///   resting on DRY ground never accumulates `life`, though: the life check
+///   reads `onGround` before this tick's `move()` (line 246), and on the
+///   server the authoritative move gate (`Entity.java:826-836`:
+///   `movedVertically || isLocalInstanceAuthoritative()`; a bobber has no
+///   controlling passenger, so it is authoritative, `Entity.java:3968-3982`)
+///   evaluates `verticalCollision = delta.y != movement.y` even for a zero
+///   delta. A resting bobber's delta is zero (FLYING zeroing,
+///   `FishingHook.java:249-251`), so `0 != 0` is false and
+///   `setOnGroundWithMovement(false)` (`Entity.java:730-734`) clears
+///   `onGround` on the next tick — after which gravity pulls it down onto
+///   the ground again and the cycle repeats. `life` therefore oscillates in
+///   {0, 1} and never reaches 1200; the reachable discard paths are the
+///   `shouldStopFishing` gates (rod in either hand, `distanceToSqr <=
+///   1024.0D`, owner alive — `FishingHook.java:260-274`), covered by the
+///   32-block test below and by the retrieve tests.
+/// PATH: ServerLevel tick -> FishingHook.tick -> life reset -> move ->
+///   onGround oscillation; no discard while `shouldStopFishing` passes.
+/// EXPECT: a bobber cast onto dry ground (pitch 80), never retrieved, with
+///   the angler staying put holding the rod, is still tracked and unremoved
+///   across the whole grounded window [rest+1180, rest+1300] — past the
+///   1200 boundary a naive life rule would reach.
+/// WHY: vanilla never discards a dry-ground bobber via the life rule
+///   (oscillation above). CORRECTION 2026-12-10: independent validation
+///   finding F-1 (`scratchpad/entities/VALIDATION_ENT_BATCH.md`)
+///   reconstructed this from `unz/`; it is corroborated by the live-stock
+///   26.3 observation in `docs/vanilla-likeness/REFERENCE.md` finding #3
+///   (onGround oscillates true/false every tick on dry ground). The
+///   original expectation (removal within [rest+1198, rest+1225]) misread
+///   the onGround lifecycle; the original run is preserved in
+///   `scratchpad/recovered-entities-run1.log`.
+/// DETECTS: an implementation that counts grounded life monotonically
+///   without the authoritative-move onGround oscillation (SmolMC currently
+///   does exactly that — it removes the hook at cast+1200, a DISCREPANCY
+///   this test reports), early despawn, or a discard driven by anything
+///   other than the `shouldStopFishing` gates.
 /// LIMITS: the angler stays put holding the rod, so the distance gate and
-///   hand checks of `shouldStopFishing` cannot fire; dry terrain only.
+///   hand checks of `shouldStopFishing` cannot fire; dry terrain only; the
+///   1300-tick window is a bounded sample of the persistent property.
 #[tokio::test(start_paused = true)]
-async fn bobber_on_ground_is_discarded_at_1200_life_ticks() {
+async fn bobber_on_dry_ground_is_never_discarded_by_the_1200_life_rule() {
     let s = Server::start(Spec::survival()).await;
     let a = s.join("DryFisher").await;
     s.fixture_inventory(&a, &[(36, "fishing_rod", 1)]).await;
@@ -173,45 +195,32 @@ async fn bobber_on_ground_is_discarded_at_1200_life_ticks() {
     let landing = wait_at_rest(&s, &a, hook).await;
 
     // Still tracked deep into the grounded window: at server tick
-    // landing+1180 the vanilla `life` counter is below 1200.
+    // landing+1180 a naive life rule is below 1200 and vanilla's
+    // oscillating `life` is at most 1.
     let now = s.now();
-    s.tick(landing + 1180 - now).await;
-    let tracked = {
-        let st = a.st();
-        st.entities.contains_key(&hook)
-    };
-    let early_removal = a.events_since(cast_mark).iter().find_map(|e| match &e.pkt {
-        Cb::RemoveEntities { ids } if ids.contains(&hook) => Some(e.tick),
-        _ => None,
-    });
-    assert!(
-        tracked,
-        "bobber must still be tracked 1180 ticks after coming to rest \
-         (vanilla life < 1200): hook #{hook}, rest tick {landing}, \
-         RemoveEntities arrived at {early_removal:?}"
-    );
+    s.tick((landing + 1180).saturating_sub(now)).await;
+    // Past the 1200 boundary: vanilla still never discards.
+    s.tick(120).await;
 
-    let mark = a.mark();
-    s.tick(45).await;
     let events = a.events_since(cast_mark);
     let removed_at = events.iter().find_map(|e| match &e.pkt {
         Cb::RemoveEntities { ids } if ids.contains(&hook) => Some(e.tick),
         _ => None,
     });
-    let gone = !{
+    let tracked = {
         let st = a.st();
         st.entities.contains_key(&hook)
     };
     assert!(
-        removed_at.is_some() && gone,
-        "bobber must be discarded by 1225 ticks after rest (vanilla \
-         life >= 1200 at the 1200th grounded tick):\n{}",
+        removed_at.is_none() && tracked,
+        "a dry-ground bobber must never be discarded by the 1200-life rule \
+         (vanilla `life` oscillates in {{0,1}}: the authoritative zero-delta \
+         move clears onGround every other tick, Entity.java:826-836; \
+         FishingHook.java:164-172): hook #{hook}, rest tick {landing}, \
+         RemoveEntities arrived at {removed_at:?}, tracked={tracked} \
+         (a monotonic grounded-life counter removes at cast+1200 — \
+         DISCREPANCY):\n{}",
         fmt_events(&events)
-    );
-    assert!(
-        removed_at.unwrap() <= landing + 1225,
-        "removal at {} is later than rest+1225 (rest {landing})",
-        removed_at.unwrap()
     );
     a.assert_healthy();
 }
