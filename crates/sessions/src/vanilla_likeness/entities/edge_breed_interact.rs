@@ -1,7 +1,7 @@
 //! Interactions end to end (slice `edge_breed`, wave 2): the sheep wool
 //! regrowth chain (EatBlockGoal 1/500 per adult tick -> EntityEvent 10 ->
 //! 18-tick eating animation -> grass below turns to dirt with LevelEvent
-//! 2001 under `doMobLoot` -> `Sheep.ate()` clears the sheared bit) and the
+//! 2001 under `mobGriefing` -> `Sheep.ate()` clears the sheared bit) and the
 //! cow milking interaction (bucket on an adult -> milk bucket swap + the
 //! COW_MILK sound that the acting player NEVER receives, because
 //! `Player.playSound` excludes the actor from the broadcast).
@@ -23,9 +23,9 @@
 //!   `Goal.adjustedTickDelay` 48-53 halves unless
 //!   `requiresUpdateEveryTick` (29-31, default false); broadcasts EntityEvent
 //!   **10**), `tick` 57-80 (decrement; at `adjustedTickDelay(4)` = 2 — i.e.
-//!   18 ticks after start — eat: edible block -> destroy under `doMobLoot`;
+//!   18 ticks after start — eat: edible block -> destroy under `mobGriefing`;
 //!   else grass below -> `levelEvent(**2001**, below, grass id)` + grass ->
-//!   dirt under `doMobLoot`; `mob.ate()` runs UNCONDITIONALLY in both
+//!   dirt under `mobGriefing`; `mob.ate()` runs UNCONDITIONALLY in both
 //!   branches).
 //! - `world/entity/animal/sheep/Sheep.java`: `registerGoals` 75-89
 //!   (EatBlockGoal at priority 5), `DATA_WOOL_ID` 64 (index 18; bits 0-3
@@ -102,7 +102,7 @@ async fn pen4(b: &Backend, cz: i32) {
 ///   tick; `start` 35-40 broadcasts EntityEvent 10 and arms the 20-tick
 ///   animation; `tick` 57-80 eats when the counter hits 2 — 18 decrements
 ///   at one per TWO real ticks = ~34-36 real ticks later: grass below
-///   becomes dirt with LevelEvent **2001** (under `doMobLoot`, on by
+///   becomes dirt with LevelEvent **2001** (under `mobGriefing`, on by
 ///   default) and `Sheep.ate()` 294-301 clears the sheared bit (0x10) of
 ///   `DATA_WOOL` (index 18). Shearing first (`Sheep.mobInteract` 144-166 +
 ///   `shear` 168-182) makes the regrowth observable: the sheared bit sets,

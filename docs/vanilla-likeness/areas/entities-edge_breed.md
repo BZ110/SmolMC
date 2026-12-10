@@ -5,7 +5,7 @@ Module: `crates/sessions/src/vanilla_likeness/entities/edge_breed_*.rs`
 `edge_breed_tame.rs`, `edge_breed_transform.rs`, `edge_breed_interact.rs`)
 Run: `CARGO_TARGET_DIR=$PWD/target scripts/vanilla_likeness/test.sh vanilla_likeness::entities::edge_breed -- --test-threads=4`
 Stock witnesses: `VL_REFERENCE_ROOT=<repo> ... vanilla_likeness::entities::edge_breed -- --ignored --test-threads=2`
-Status of every test: **independently validated** (stock witnesses 26/26 on
+Status of every test: **Awaiting validation** (stock witnesses 26/26 on
 real vanilla 26.3 — see Stock witness results / STATUS below).
 
 Every scenario is written once and runs on both backends through `dual!`:
@@ -45,7 +45,7 @@ windows. All paths below are relative to `unz/net/minecraft/` and
 | Zombie drowning → drowned | `world/entity/monster/zombie/Zombie.java:103-109,330-336`, `ConversionTracker.java` (600 affliction + 300 conversion, eye-in-water gate, LevelEvent 1040) | `transform::zombie_drowns_into_drowned` | shallow-water control (650 ticks, no conversion — the eye gate); sealed 3x3 pool: index 18 true by ~+660, drowned + zombie removed + one 1040 inside the pool footprint (x 1..3, z -1..1, y 63..64 — the zombie wanders while converting) by ~+1000 |
 | Zombie kill → zombie villager (HARD) | `Zombie.java:386-400,224-237` (HARD deterministic, LevelEvent 1026 at the zombie) | `transform::zombie_kill_on_hard_converts_villager` | enclosed pen (no player LOS → no chase); ZV within 2.0 of the villager in 400 ticks; villager removed; zombie survives; exactly one 1026 inside the pen |
 | Golden apple + weakness cure | `world/entity/monster/zombie/ZombieVillager.java:167-270` (CONSUME-without-consume refusal, startConverting: flag 19 + event 16 + WEAKNESS removal + STRENGTH(time, 0), flat 1/tick in `tick()` — NOT parity-gated, finishConversion: villager + NAUSEA 200 + LevelEvent 1027) | `transform::golden_apple_weakness_cures_zombie_villager` | apple without weakness: refused (no consume/flag/16); with weakness: consume + flag 19 + 16 + index-10 effect-particle sync CHANGES (26.3 wire truth — traps 11/12; effect packets are player-only, so the strength duration and the cured villager's nausea are not wire-observable); ceilinged pen (trap 18 — an open-air ZV burns to death before the cure lands); 3600-6000 bulk wait → ZV removed, villager in the pen + one 1027 at [2,64,0] |
-| Sheep wool regrowth | `world/entity/ai/goal/EatBlockGoal.java:25-80` (1/500 per FULL tick ≈ 1/1000 per real tick — parity, trap 16; EntityEvent 10; anim 20→2 = ~34-36 real ticks; LevelEvent 2001 + grass→dirt under doMobLoot, `ate()` unconditional), `world/entity/animal/sheep/Sheep.java:144-182,294-301` | `interact::sheep_regrow_wool_after_eating_grass` | 3 sheep in one 4x1 pen (stationary operator — trap 10), sheared (bit 0x10 + SHEEP_SHEAR + `_wool` drop each); ≤2800 ticks → first EntityEvent 10 (P(miss) ≈ 2e-4); ~34-36 ticks later: eater's bit cleared + one 2001 at a pen floor block (x 1..4, y 63) within +28..+42 — PASSES on both backends (smol8; ENT-edge_breed-07 reclassified) |
+| Sheep wool regrowth | `world/entity/ai/goal/EatBlockGoal.java:25-80` (1/500 per FULL tick ≈ 1/1000 per real tick — parity, trap 16; EntityEvent 10; anim 20→2 = ~34-36 real ticks; LevelEvent 2001 + grass→dirt under mobGriefing, `ate()` unconditional), `world/entity/animal/sheep/Sheep.java:144-182,294-301` | `interact::sheep_regrow_wool_after_eating_grass` | 3 sheep in one 4x1 pen (stationary operator — trap 10), sheared (bit 0x10 + SHEEP_SHEAR + `_wool` drop each); ≤2800 ticks → first EntityEvent 10 (P(miss) ≈ 2e-4); ~34-36 ticks later: eater's bit cleared + one 2001 at a pen floor block (x 1..4, y 63) within +28..+42 — PASSES on both backends (smol8; ENT-edge_breed-07 reclassified) |
 | Milking: adult only | `world/entity/animal/cow/AbstractCow.java:93-105`, `ItemUtils.java:20-32`, `Player.java:401-403` + `PlayerList.java:670-685` (actor exclusion) | `interact::bucket_milk_only_the_adult_cow` | adult: slot 36 → milk_bucket ×1 + NO COW_MILK to the actor; baby (Age gate): bucket untouched + no milk; wheat trigger on the same baby (consume + 10 HAPPY_VILLAGER) proves reachability |
 | Interact gate: distance only | `server/network/ServerGamePacketListenerImpl.java:2126-2137` (`isWithinEntityInteractionRange(bounds, 3.0)` — no LOS) | `interact::shear_through_a_solid_wall` | sheep behind a 1-thick wall, 2.65 blocks: vanilla shears (bit + sound); the SmolMC failure IS the defect report (see below) |
 
@@ -59,7 +59,7 @@ The class is the first failure class; later assertions of a test are reached
 only once that is fixed.
 
 SmolMC run 2026-12-10 (`scratchpad/entities/edge_breed_smol8.log`,
-`--test-threads=4`): **26 registered — 1 passed, 25 failed** (the pass is
+`--test-threads=4`): **52 registered tests (26 scenarios, dual pattern); SmolMC side: 26 run — 1 passed, 25 failed; 26 stock witnesses ignored** (the pass is
 `interact::sheep_regrow_wool_after_eating_grass` — ENT-edge_breed-07 was
 reclassified as a test-window artifact once the parity trap (16) was found;
 the design-failing `shear_through_a_solid_wall` is the defect report for
@@ -99,7 +99,7 @@ pair immediately).
    wall` pins the vanilla contract.
 2. **`ClientboundSoundPacket` positions are `(int)(v * 8)` fixed point**
    (`LOCATION_ACCURACY = 8.0F`, the packet ctor; `ClientboundSoundPacket.java`
-   14,26-28). The harness exposes the raw ints: a sound at (2.5, 64.0, 0.5)
+   14,27-29). The harness exposes the raw ints: a sound at (2.5, 64.0, 0.5)
    arrives as `[20, 512, 4]`; a block-centre sound (`playSound(null,
    blockPosition, ...)` → Level.java:364-365 adds 0.5) at block (2, 64, 1)
    arrives as `[20, 516, 12]`. Existing slices match sounds by id only.
@@ -353,6 +353,8 @@ Slice `edge_breed`: **26 scenarios, dual pattern complete** (one
   RESOLVED (test-window artifact — trap 16).
 - **Compile**: build16 clean (`Finished test profile in 46.87 s`, zero
   edge_breed warnings).
-- **Independently validated**: yes — stock witnesses green on the reference
+- **Independently validated**: pending — gate-1 source review returned
+  ACCEPT-CONDITIONAL (text corrections F2b/F3/F4/F5 applied 2026-12-10;
+  text-only re-audit requested). Stock witnesses green on the reference
   server; SmolMC deviations classified against unz.
 

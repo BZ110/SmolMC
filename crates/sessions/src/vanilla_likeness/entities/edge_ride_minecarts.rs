@@ -993,7 +993,7 @@ async fn hopper_minecart_item_suck(b: &Backend, powered: bool) {
 ///   that stops or follows the rider fails the increasing check); the rider's
 ///   floor is the exact ground height 64.0. PLAIN rails are used (not powered)
 ///   so no `haltTrack` section can stop the cart: an UNPOWERED `powered_rail`
-///   sets `haltTrack = !powerTrack` (`OldMinecartBehavior:137`) and halves or
+///   sets `haltTrack = !powerTrack` (`OldMinecartBehavior:120-123`) and halves or
 ///   zeroes the velocity, which would mask the dismount contract. The 60-block
 ///   line absorbs the cart's real-time travel while ridden (players keep
 ///   ticking under `tick freeze`).
@@ -1009,7 +1009,7 @@ async fn dismount_while_moving_minecart_keeps_moving(b: &Backend) {
     let watch = extra_watcher(b, "Lookout", [0.5, 64.0, 8.5]).await;
     // Plain rails over a long line: the cart coasts on its initial momentum.
     // Plain (not powered) rails avoid the `haltTrack` stop an unpowered
-    // `powered_rail` would impose (`OldMinecartBehavior:137`), and 60 blocks
+    // `powered_rail` would impose (`OldMinecartBehavior:120-123`), and 60 blocks
     // absorb the cart's real-time travel while ridden.
     for x in 2..=60 {
         setblock(b, &w, [x, 64, 0], "rail[shape=east_west]").await;

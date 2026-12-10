@@ -29,7 +29,7 @@
 //!   metadata swell 16 / powered 17 / ignited 18 (Creeper.java:48-50).
 //! - `world/entity/LivingEntity.java`: `die` 1581-1606 (`sourceEntity
 //!   .killedEntity(...)`), `shouldDropLoot` 592-594 (`!isBaby &&
-//!   doMobLoot`), `hurtServer` (damage cooldown: a repeat hit `<= lastHurt`
+//!   mobDrops`), `hurtServer` (damage cooldown: a repeat hit `<= lastHurt`
 //!   inside 20 ticks is dropped; `broadcastDamageEvent` on a full hit).
 //! - `unz/data/minecraft/loot_table/charged_creeper/root.json` +
 //!   `zombie.json` (victim zombie -> `zombie_head` x1 unconditional).
@@ -229,7 +229,7 @@ async fn sc_charged_creeper_blast_drops_zombie_head(b: &Backend) {
             // `ClientboundSoundPacket` carries the position as `(int)(v * 8)`
             // fixed point (`LOCATION_ACCURACY = 8.0F`, the packet ctor) — the
             // creeper at (2.5, 64.0, 0.5) encodes as (20, 512, 4).
-            assert_eq!(pos, [20, 512, 4], "the sound is at the creeper (Creeper.java:1604-1607)");
+            assert_eq!(pos, [20, 512, 4], "the sound is at the creeper (ClientboundSoundPacket.java:14,27-29)");
         }
         _ => unreachable!(),
     }
