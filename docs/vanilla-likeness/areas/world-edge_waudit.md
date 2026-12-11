@@ -19,7 +19,7 @@ Complete. The slice has:
 - 8 SmolMC-only unit anchors or self-checks,
 - in 35 new files under `world/` (5 support modules, 30 scenario modules).
 
-The `world::edge_waudit` shard compiles in `/tmp/vl-work/world-audit`, refreshed from main on 2026-12-08 including main's in-progress harness changes, with no warnings.
+The `world::edge_waudit` shard compiles in `${VL_WORK_DIR:-/tmp/vl-work}/world-audit`, refreshed from main on 2026-12-08 including main's in-progress harness changes, with no warnings.
 
 - **SmolMC:** 146 tests; 9 pass, 137 fail.
   - The passes are the 8 anchors plus `edge_waudit_env_sleep::leave_bed_while_awake_ignored`.
@@ -543,7 +543,7 @@ Out of World scope with no test anywhere (hand-off): SignUpdate/OpenSignEditor, 
 
 ## 8. Stock witness results
 
-Every stock witness passes against unmodified vanilla 26.3 (`VL_REFERENCE_ROOT=$REPO_ROOT`, `--ignored --test-threads=2`, long ones alone). Each sub-slice was authored and run in its own copy (`/tmp/vl-work/world-audit-{1..6}`), then merged into `/tmp/vl-work/world-audit` (refreshed from main, including main's in-progress additive harness changes).
+Every stock witness passes against unmodified vanilla 26.3 (`VL_REFERENCE_ROOT=$REPO_ROOT`, `--ignored --test-threads=2`, long ones alone). Each sub-slice was authored and run in its own copy (`${VL_WORK_DIR:-/tmp/vl-work}/world-audit-{1..6}`), then merged into `${VL_WORK_DIR:-/tmp/vl-work}/world-audit` (refreshed from main, including main's in-progress additive harness changes).
 
 | Sub-slice | Witnesses | Result |
 | --- | --- | --- |

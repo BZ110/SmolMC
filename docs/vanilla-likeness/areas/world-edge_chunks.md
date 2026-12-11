@@ -5,7 +5,7 @@ Run: `CARGO_TARGET_DIR=$PWD/target scripts/vanilla_likeness/test.sh vanilla_like
 Stock witnesses: `VL_REFERENCE_ROOT=$REPO_ROOT ... vanilla_likeness::world::edge_chunks_ -- --ignored --test-threads=2`
 Every test here is **awaiting independent validation**.
 
-Snapshot: isolated copy `/tmp/vl-work/world-chunks`, 2026-12-08.
+Snapshot: isolated copy `${VL_WORK_DIR:-/tmp/vl-work}/world-chunks`, 2026-12-08.
 
 ## STATUS (2026-12-08)
 
@@ -34,7 +34,7 @@ No existing test or shared harness file was edited.
 
 | Mechanic | Vanilla source | Tests | Boundaries |
 | --- | --- | --- | --- |
-| Advertised distances | `DedicatedServerProperties` (view/simulation 10), `PlayerList.placeNewPlayer` | `login_advertises_dedicated_default_view_and_simulation_distance` | default 10/10 |
+| Advertised distances | `DedicatedServerProperties` (view/simulation 10), `PlayerList.placeNewPlayer` | `login_advertiautomated non-author review session_default_view_and_simulation_distance` | default 10/10 |
 | Tracking set | `ChunkMap.getPlayerViewDistance`, `ChunkTrackingView.isWithinDistance` (buffer 2) | `initial_tracked_chunks_equal_cylindrical_view_set` | corner (9,5) in, (9,6) out at vd 8; 329 / 49 chunks |
 | Center and forgets | `ChunkMap.move`/`updateChunkTracking`/`applyChunkTrackingView`, `ChunkTrackingView.difference` | `chunk_center_moves_exactly_at_x_16_...`, `vertical_section_crossing_...`, `far_teleport_...` | x 15.999 vs 16.0; section-only change; intersecting vs disjoint squares; center before forgets; x-major order |
 | Client view request | `handleClientInformation`, `ChunkMap.tick` | `client_view_requests_clamp_...` | requests 1→2 and 2 (lower clamp); sv+1 and sv (upper clamp); sv-1; no SetChunkCacheRadius |
@@ -100,7 +100,7 @@ Repro for every row:
 
 | ID | Class | Tests | Vanilla expectation (source) | Observed SmolMC |
 | --- | --- | --- | --- | --- |
-| WLD-edge_chunks-01 | POLICY | `login_advertises_dedicated_default_view_and_simulation_distance` | Login view 10 and simulation 10 (`DedicatedServerProperties`) | (2, 2) |
+| WLD-edge_chunks-01 | POLICY | `login_advertiautomated non-author review session_default_view_and_simulation_distance` | Login view 10 and simulation 10 (`DedicatedServerProperties`) | (2, 2) |
 | WLD-edge_chunks-02 | DISCREPANCY | `initial_tracked_chunks_equal_cylindrical_view_set`, `chunk_center_moves_exactly_at_x_16_and_forgets_follow_center` | vd 2 tracks the 7x7 `isWithinDistance` set; a one-chunk shift forgets column x = -3 (7 chunks), center first (`ChunkTrackingView`, `applyChunkTrackingView`) | 25-chunk 5x5 square; forgets (-2, -2..2) |
 | WLD-edge_chunks-03 | DISCREPANCY / MISSING | all 13 `edge_chunks_batch::*` | Batch sizes from `PlayerChunkSender` (rate clamp 0.01..64, NaN→0.01, floor of the quota, window 10, outstanding ≥ 0, pending drops without Forget) | No batch after an unsolicited ack plus movement; the connection closes (EOF) after an ack followed by Play `ClientInformation` (rates 63.5/64/65/1000) |
 | WLD-edge_chunks-04 | DISCREPANCY | `block_palette_widens_...`, `live_palette_keeps_...`, `chunk_heightmaps_...`, `chunk_lists_placed_chest_and_furnace_...`, `leaves_roof_...`, `bottom_slab_...`, `top_slab_...` | A late joiner's chunk packet serialises the live chunk (`ClientboundLevelChunkPacketData(LevelChunk)`) | The chunk packet carries the base terrain. Edits arrive afterwards as BlockUpdates, so palettes, heightmaps, block entities and light in the packet lack them (e.g. the glass state is 0 in the packet) |

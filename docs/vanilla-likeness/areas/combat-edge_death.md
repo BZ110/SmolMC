@@ -104,7 +104,7 @@ show_death_messages false for PvP, scoreboard and deaths/kills stats
 (`combat/pvp_*`); respawn fields, load invulnerability 59/60, corpse removal
 at 20 ticks (`combat/death.rs`).
 
-## Results on the authoring snapshot (isolated copy `/tmp/vl-work/combat-death`, 2026-12-07)
+## Results on the authoring snapshot (isolated copy `${VL_WORK_DIR:-/tmp/vl-work}/combat-death`, 2026-12-07)
 
 SmolMC: **267 tests, 8 pass, 259 fail.** 231 of the failures stop at the
 operator gate (PRM-01, `/damage`, `/gamerule`, `/experience`, `/enchant`,

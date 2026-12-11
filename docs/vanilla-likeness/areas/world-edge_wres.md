@@ -25,7 +25,7 @@ Complete.
   a fixture or option gate (no operator levels, no `server.properties`, no management server); the
   others are behaviour defects (section 3).
 - **Stock:** all 59 witnesses pass against unmodified vanilla 26.3 in the merged copy
-  `/tmp/vl-work/world-residual` with the harness patch applied (section 8).
+  `${VL_WORK_DIR:-/tmp/vl-work}/world-residual` with the harness patch applied (section 8).
 - **Matrix:** no row of world-edge_waudit.md is NEEDS HARNESS or NOT AUTHORED any more. Every
   former such row is AUTHORED or NOT COVERABLE with an exact reason (section 6).
 - Wave-1 leftovers closed: edge_dims restart witnesses, edge_cmds level 1–3 trees, edge_move
@@ -153,8 +153,8 @@ Not authored, outside every matrix row, recorded for completeness:
 
 ## 8. Stock witness results
 
-Each sub-slice was authored in its own copy (`/tmp/vl-work/world-residual-{1..6}`) and witnessed
-there, then merged into `/tmp/vl-work/world-residual` (main of 2026-12-08 plus both harness
+Each sub-slice was authored in its own copy (`${VL_WORK_DIR:-/tmp/vl-work}/world-residual-{1..6}`) and witnessed
+there, then merged into `${VL_WORK_DIR:-/tmp/vl-work}/world-residual` (main of 2026-12-08 plus both harness
 opt-ins) and re-run there.
 
 | Sub-slice | Witnesses | Result in its copy | Merged copy |

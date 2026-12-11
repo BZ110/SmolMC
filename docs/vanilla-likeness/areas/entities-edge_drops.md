@@ -124,7 +124,7 @@ setup gates, so the behaviour assertions below them never ran):
 
 ### STATUS
 
-Recovered from `/tmp/vl-work/ent-edge_drops` into the main worktree 2026-12-10
+Recovered from `${VL_WORK_DIR:-/tmp/vl-work}/ent-edge_drops` into the main worktree 2026-12-10
 (files byte-identical except the support-key fix above). Registered in
 `entities/mod.rs`. SmolMC side: 5/101/82 as above (setup gates ENT-edge_drops-01..04).
 Stock side: **82/82 witnesses green** — `edge_drops_stock_rerun2.log` 81/82 plus

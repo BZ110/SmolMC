@@ -49,11 +49,11 @@ negative cases (the mechanic must NOT fire).
 
 ## Isolation workflow
 1. `cd $REPO_ROOT && scripts/vanilla_likeness/isolated_copy.sh <COPY>`
-   (COPY is given in your slice) -> /tmp/vl-work/<COPY>. Work only there.
+   (COPY is given in your slice) -> ${VL_WORK_DIR:-/tmp/vl-work}/<COPY>. Work only there.
    To save build time you may first clone the main target dir:
-   `cp -cR $REPO_ROOT/target/vanilla-likeness-opt /tmp/vl-work/<COPY>/target 2>/dev/null || true`
+   `cp -cR $REPO_ROOT/target/vanilla-likeness-opt ${VL_WORK_DIR:-/tmp/vl-work}/<COPY>/target 2>/dev/null || true`
    (APFS clone, instant).
-2. Env: `cd /tmp/vl-work/<COPY> && eval "$($REPO_ROOT/scripts/vanilla_likeness/isolated_copy.sh --env)"`
+2. Env: `cd ${VL_WORK_DIR:-/tmp/vl-work}/<COPY> && eval "$($REPO_ROOT/scripts/vanilla_likeness/isolated_copy.sh --env)"`
    (run the MAIN checkout's script so CARGO_HOME/RUSTUP_HOME resolve; it sets
    CARGO_TARGET_DIR=$PWD/target). Then
    `CARGO_TARGET_DIR=$PWD/target scripts/vanilla_likeness/test.sh vanilla_likeness::combat::<your_prefix> -q 2>&1 | tail -60`
@@ -78,7 +78,7 @@ negative cases (the mechanic must NOT fire).
    source, observed SmolMC value, repro filter), open questions, not-yet-covered
    (with the reason), stock witness results.
 6. Copy back ONLY your new files:
-   `rsync -a /tmp/vl-work/<COPY>/crates/sessions/src/vanilla_likeness/combat/<PREFIX>_*.rs $REPO_ROOT/crates/sessions/src/vanilla_likeness/combat/`
+   `rsync -a ${VL_WORK_DIR:-/tmp/vl-work}/<COPY>/crates/sessions/src/vanilla_likeness/combat/<PREFIX>_*.rs $REPO_ROOT/crates/sessions/src/vanilla_likeness/combat/`
    and the doc to `$REPO_ROOT/docs/vanilla-likeness/areas/`.
    Do not touch main's combat/mod.rs.
 

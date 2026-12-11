@@ -89,7 +89,7 @@ vanishing (`vanishing_curse_kept_with_keep_inventory`), XP levels 0/1/3/14/15/30
 - Second-hit stock witness: players are not frozen; the witness unfreezes the game at
   10 TPS and measures the gap from game times read at tick boundaries.
 
-## Results on the authoring snapshot (copy `/tmp/vl-work/combat-death2`)
+## Results on the authoring snapshot (copy `${VL_WORK_DIR:-/tmp/vl-work}/combat-death2`)
 
 SmolMC: **40 tests (39 scenarios + self-check), 2 pass, 38 fail.** Pass:
 `effects_not_removed_while_dead`, `edge_death2_formula_self_check`.

@@ -2,7 +2,7 @@
 
 Slice: `edge_persist` (P1, scout inventory row A4 — **Persistence, save/load
 round-trip**). Mode: EXPAND/AUDIT (tests only; no production, no shared
-harness, no existing-test edits). Copy: `/tmp/vl-work/ent-persist` (created
+harness, no existing-test edits). Copy: `${VL_WORK_DIR:-/tmp/vl-work}/ent-persist` (created
 from main checkout `6dc8c5e9dca5cf7ee4d37847d23be915cf67847f` via
 `scripts/vanilla_likeness/isolated_copy.sh ent-persist`). All tests are
 **gate-1 validated — ACCEPT (2026-12-10)** and integrated on main (`e1b66be`).
@@ -118,7 +118,7 @@ from the entities side with the full save/load trace and the field matrix.
 - **Stock witnesses**: 10/10 pass (`edge_persist_stock3.log`,
   `--test-threads=2`, `EXIT=0`, 86.96 s) — see "Stock witness results".
 - **Mutation/negative controls** (throwaway copy
-  `/tmp/vl-work/ent-persist-mut`, driver
+  `${VL_WORK_DIR:-/tmp/vl-work}/ent-persist-mut`, driver
   `scratchpad/entities/edge_persist_mutations.py`, logs in
   `scratchpad/entities/mut_edge_persist/`): all three mutants **FAIL
   exactly at the intended assertion** and the copy was reverted

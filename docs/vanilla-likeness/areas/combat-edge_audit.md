@@ -27,7 +27,7 @@ Status vocabulary used in the matrix:
 - **W2** `<slice>::<test>`: covered by a concurrent wave-2 slice; every
   reference was checked against that slice's test names: `edge_targets`,
   `edge_components`, `edge_death2`, `edge_mobcfg` (in main) and
-  `edge_proj2` (only in the copy `/tmp/vl-work/combat-proj2` when this was
+  `edge_proj2` (only in the copy `${VL_WORK_DIR:-/tmp/vl-work}/combat-proj2` when this was
   written).
 - **AUTHORED** `<edge_audit_*::test>`: authored in this slice.
 - **NOT COVERABLE**: the reason is an RNG outcome vanilla does not bound or
@@ -61,7 +61,7 @@ Status vocabulary used in the matrix:
 | `getHurtSound` = `effects().sound()` per DamageEffects | AUTHORED `edge_audit_sounds::*` (all six effects) |
 | `getDeathSound`, `playSound` excludes self, `getVoicePitch` 1.0 | COVERED `combat::death::lethal_hit_plays_death_not_hurt_sound`, `combat::feedback::victim_does_not_receive_own_hurt_sound`; per-type AUTHORED `edge_audit_sounds::lethal_*` |
 | `isInvulnerableTo` gamerules (drowning/fall/fire/freeze damage) | COVERED `combat::edge_death_rules::*_damage_rule` |
-| `hurtServer` creative gate vs `bypasses_invulnerability` | COVERED `combat::validation::creative_victim_takes_no_damage`, `combat::damage_matrix::void_out_of_world_bypasses_creative_resistance_and_totem`; AUTHORED `edge_audit_states::creative_player_rejects_generic_damage`, `creative_player_takes_generic_kill` |
+| `hurtServer` creative gate vs `bypasautomated non-author review session | COVERED `combat::validation::creative_victim_takes_no_damage`, `combat::damage_matrix::void_out_of_world_bypasautomated non-author review session_resistance_and_totem`; AUTHORED `edge_audit_states::creative_player_rejects_generic_damage`, `creative_player_takes_generic_kill` |
 | `hurtServer` difficulty scaling (mob causes) | COVERED `combat::edge_mobs_*` |
 | `hurtServer` difficulty scaling (`always` types, entity-less and player-caused `generic`) | AUTHORED `edge_audit_scaling::*` |
 | `hurtServer` `damage == 0` returns false (no feedback) | COVERED `combat::edge_proj_throwables` (snowball/egg); PEACEFUL AUTHORED `edge_audit_scaling::explosion_damage_at_peaceful_is_rejected` |
@@ -95,13 +95,13 @@ Status vocabulary used in the matrix:
 | `hurtServer` `FREEZE_HURTS_EXTRA_TYPES` ×5 | AUTHORED `edge_audit_hazards::{strider,blaze}_in_powder_snow_takes_five_freeze` (+ control `pig_in_powder_snow_takes_one_freeze`) |
 | `hurtServer` `DAMAGES_HELMET` ×0.75 + helmet wear | COVERED `combat::edge_defense_wear::falling_anvil_*`; `falling_block` / `falling_stalactite` AUTHORED `edge_audit_events::falling_{block,stalactite}_damage_wears_and_softens_helmet` |
 | `hurtServer` NaN/Infinite → `Float.MAX_VALUE` | AUTHORED `edge_audit_events::infinite_hard_explosion_{clamped_then_zeroed_by_resistance_five, lethal_through_resistance_four}`: HARD scaling of `Float.MAX_VALUE` gives +Infinity; clamped, Resistance V makes it `MAX × 0 = 0` (survives); unclamped it would be `Inf × 0 = NaN` |
-| `hurtServer` cooldown window: equal/lower rejected, difference hit, `bypasses_cooldown` | COVERED `combat::cooldown`, `combat::edge_melee_window`, `combat::edge_defense_wear::in_window_difference_hit_*`; difference hit silent AUTHORED `edge_audit_sounds::difference_hit_in_cooldown_sends_no_event_or_sound` |
+| `hurtServer` cooldown window: equal/lower rejected, difference hit, `bypasautomated non-author review session | COVERED `combat::cooldown`, `combat::edge_melee_window`, `combat::edge_defense_wear::in_window_difference_hit_*`; difference hit silent AUTHORED `edge_audit_sounds::difference_hit_in_cooldown_sends_no_event_or_sound` |
 | `hurtServer` `broadcastDamageEvent` / `onBlocked` | COVERED `combat::feedback`, `combat::shield` |
 | `hurtServer` `markHurt` / `NO_IMPACT` / `NO_KNOCKBACK` | W2 `edge_components_env::{generic_by_entity_is_no_knockback_motion_is_resting, drown_by_entity_is_no_impact_sends_no_motion, mob_attack_by_entity_knocks_back_from_the_attacker, positionless_mob_attack_knockback_has_fixed_magnitude}` |
 | `hurtServer` death branch: death sound + `playSecondaryHurtSound` | AUTHORED `edge_audit_sounds::lethal_*` |
 | `hurtServer` `effect.onMobHurt` (Infested) | NOT COVERABLE: 10 % roll (`InfestedMobEffect.onMobHurt`); see combat-edge_effects |
 | `hurtServer` criteria / DAMAGE_BLOCKED_BY_SHIELD stat | COVERED `combat::pvp_scoreboard`, `combat::pvp_statistics` |
-| `dealDefaultKnockback` (projectile direction, source position) | COVERED `combat::knockback`, `combat::edge_melee_knockback`; projectiles W2 `edge_proj2_punch::*` (Punch 0/1/2) in `/tmp/vl-work/combat-proj2` |
+| `dealDefaultKnockback` (projectile direction, source position) | COVERED `combat::knockback`, `combat::edge_melee_knockback`; projectiles W2 `edge_proj2_punch::*` (Punch 0/1/2) in `${VL_WORK_DIR:-/tmp/vl-work}/combat-proj2` |
 | `playSecondaryHurtSound` (thorns) | AUTHORED `edge_audit_sounds::thorns_*`, `lethal_thorns_*`; thorns damage COVERED `combat::edge_defense_enchant` |
 | `checkTotemDeathProtection` | COVERED `combat::edge_defense_totem`, `combat::enchantments_totem`; W2 `edge_components_resist::*death_protection*`, `totem_without_death_protection_component_dies` |
 | `die`, `dropAllDeathLoot`, `dropExperience`, `tickDeath` | COVERED `combat::death`, `combat::mobs`, `combat::edge_death_*` |
@@ -172,7 +172,7 @@ six values). Behavioural coverage of each type's live source:
 | Damage type | Live source | Status |
 | --- | --- | --- |
 | `player_attack` | melee | COVERED (whole combat shard) |
-| `arrow`, `trident`, `thrown`, `fireworks`, `wind_charge`, `ender_pearl`, `fireball`, `unattributed_fireball`, `wither_skull` | projectiles | COVERED `combat::edge_proj_*`, `combat::pvp_*`; W2 `edge_proj2_{punch,trident,modes,team}::*` (in `/tmp/vl-work/combat-proj2`), `edge_mobcfg_hostiles::{drowned_trident_*, *small_fireball_easy, wither_kill_*}`; `ender_pearl` during a dimension change AUTHORED |
+| `arrow`, `trident`, `thrown`, `fireworks`, `wind_charge`, `ender_pearl`, `fireball`, `unattributed_fireball`, `wither_skull` | projectiles | COVERED `combat::edge_proj_*`, `combat::pvp_*`; W2 `edge_proj2_{punch,trident,modes,team}::*` (in `${VL_WORK_DIR:-/tmp/vl-work}/combat-proj2`), `edge_mobcfg_hostiles::{drowned_trident_*, *small_fireball_easy, wither_kill_*}`; `ender_pearl` during a dimension change AUTHORED |
 | `mob_attack` | mob melee | COVERED `combat::edge_mobs_zombie`, W2 `edge_mobcfg_weapons::*`; horse/nautilus armor rows AUTHORED |
 | `mob_projectile`, `spit`, `sting`, `mob_attack_no_aggro`, `sonic_boom`, `dry_out` | shulker bullet, llama spit, bee, panda, warden, axolotl/dolphin out of water | NOT AUTHORED as live sources (section 5); JSON fields covered as above, `sonic_boom` scaling AUTHORED, `sonic_boom` witch resistance via the tag row |
 | `explosion`, `player_explosion` | TNT/creeper/crystal | COVERED `combat::edge_mobs_explosions`, `combat::damage_types_deep::tnt_*`, W2 `edge_mobcfg_creeper::*`, `edge_targets_special::end_crystal_*`; scaling AUTHORED |
@@ -202,9 +202,9 @@ six values). Behavioural coverage of each type's live source:
 
 | Tag | Status |
 | --- | --- |
-| `bypasses_armor`, `bypasses_effects`, `bypasses_resistance`, `bypasses_enchantments` | COVERED `combat::edge_defense_tags`, `combat::edge_defense_enchant`, `combat::damage_matrix` |
-| `bypasses_invulnerability` | COVERED `combat::damage_matrix::void_*`; `generic_kill` AUTHORED |
-| `bypasses_cooldown` | empty in 26.3; COVERED `combat::edge_melee_window` |
+| `bypasses_armor`, `bypasses_effects`, `bypasautomated non-author review session, `bypasautomated non-author review session | COVERED `combat::edge_defense_tags`, `combat::edge_defense_enchant`, `combat::damage_matrix` |
+| `bypasautomated non-author review session | COVERED `combat::damage_matrix::void_*`; `generic_kill` AUTHORED |
+| `bypasautomated non-author review session | empty in 26.3; COVERED `combat::edge_melee_window` |
 | `bypasses_shield` | COVERED `combat::edge_defense_shield::raised_shield_does_not_block_magma`; W2 `edge_components_env::falling_anvil_from_straight_above_bypasses_raised_shield` |
 | `is_fire` | COVERED `combat::edge_defense_tags` |
 | `is_fall`, `is_drowning`, `is_freezing` | COVERED `combat::edge_death_rules` (gamerules) |
@@ -248,7 +248,7 @@ six values). Behavioural coverage of each type's live source:
 | `protection`, `fire_protection`, `feather_falling`, `thorns` | COVERED `combat::edge_defense_enchant`, `combat::damage_types_deep` |
 | `blast_protection`, `projectile_protection` | W2 `edge_components_resist::{blast_protection_iv_reduces_command_explosion, projectile_protection_iv_reduces_command_arrow}` |
 | `power`, `flame`, `infinity`, `multishot`, `piercing`, `quick_charge` | COVERED `combat::edge_proj_power`, `combat::pvp_*` |
-| `punch`, `loyalty`, `channeling` | W2 `edge_proj2_{punch,loyalty,trident}::*` (in `/tmp/vl-work/combat-proj2`) |
+| `punch`, `loyalty`, `channeling` | W2 `edge_proj2_{punch,loyalty,trident}::*` (in `${VL_WORK_DIR:-/tmp/vl-work}/combat-proj2`) |
 | `impaling` | COVERED `combat::edge_proj_trident::impaling_five_does_not_boost_damage_to_players`, `combat::edge_enchant_damage` |
 | `riptide` | COVERED `combat::pvp_riptide` |
 | `breach`, `density`, `wind_burst` | COVERED `combat::pvp_mace_tiers`; Density IV W2 `edge_mobcfg_sweep::density_four_at_two_blocks` |
@@ -393,7 +393,7 @@ offsets), `getHurtDir`/client animations, `dragon_breath` as a live source
 
 All 151 stock witnesses pass against unmodified vanilla 26.3
 (`VL_REFERENCE_ROOT=$REPO_ROOT`, `--ignored
---test-threads=2`, copy `/tmp/vl-work/combat-audit`, 2026-12-08).
+--test-threads=2`, copy `${VL_WORK_DIR:-/tmp/vl-work}/combat-audit`, 2026-12-08).
 
 | Module | Witnesses | Result |
 | --- | --- | --- |

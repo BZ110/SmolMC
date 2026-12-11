@@ -176,7 +176,7 @@ the dimension question are covered here.
 ## 6. Stock witness results
 
 `VL_REFERENCE_ROOT=$REPO_ROOT`, `--ignored
---test-threads=2`, copy `/tmp/vl-work/combat-residual`, 2026-12-08.
+--test-threads=2`, copy `${VL_WORK_DIR:-/tmp/vl-work}/combat-residual`, 2026-12-08.
 
 | Module | Witnesses | Result |
 | --- | --- | --- |

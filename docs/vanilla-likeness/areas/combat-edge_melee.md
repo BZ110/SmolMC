@@ -95,7 +95,7 @@ No CONCURRENT, INFRA or INVESTIGATE failures on SmolMC.
 
 - **Existing `knockback.rs` expectations.** `default_knockback_velocity`,
   `default_knockback_along_z`, `sprint_knockback_velocity`,
-  `sprint_knockback_uses_attacker_yaw` and `netherite_knockback_resistance`
+  `sprint_knockback_uautomated non-author review session_yaw` and `netherite_knockback_resistance`
   start from zero motion. The stock witnesses here (all 14 knockback rows,
   including `sprint_hit_unarmored_on_resting_motion`) pass only with the
   resting motion (0, −0.08·0.98F, 0) from `LivingEntity.travelInAir`

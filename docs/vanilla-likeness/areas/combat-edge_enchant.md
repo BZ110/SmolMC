@@ -88,7 +88,7 @@ Status of every test: **awaiting independent validation**.
 Mace enchantments (Breach I-IV, Density I/II/III/V, Wind Burst I-III) are
 already covered by `pvp_mace.rs` and `pvp_mace_tiers.rs` and are not duplicated.
 
-## SmolMC result (isolated copy `/tmp/vl-work/combat-enchant`, 2026-12-07)
+## SmolMC result (isolated copy `${VL_WORK_DIR:-/tmp/vl-work}/combat-enchant`, 2026-12-07)
 
 **195 SmolMC tests: 0 pass, 195 fail. 26 stock witnesses (ignored by default).**
 

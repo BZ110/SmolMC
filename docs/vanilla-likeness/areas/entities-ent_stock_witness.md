@@ -14,7 +14,7 @@ the authoring copy's `entities/mod.rs` only — integration is the parent's):
 
 Cross-reference: [entities.md](entities.md) (ENT batch background); the E3
 ranking this pass executed is §E3 of
-`$SCRATCHPAD/entities/VALIDATION_ENT_BATCH.md`.
+local operational log (`entities/VALIDATION_ENT_BATCH.md`).
 
 ## Status
 

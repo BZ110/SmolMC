@@ -311,7 +311,7 @@ land their positives; pedestal zombie A still never hits the operator (the
 vertical attack-box bound is untouched by the mutation). The KILLED-by (T2) +
 non-discriminator (T4) evidence below is re-confirmed by this run.
 
-Mutation control (throwaway copy `/tmp/vl-work/ent-edge_targets-mut`; the
+Mutation control (throwaway copy `${VL_WORK_DIR:-/tmp/vl-work}/ent-edge_targets-mut`; the
 working copy and main are unmutated — verified): SmolMC's flat acquisition
 bound `d2 <= 256.0` -> `d2 <= 64.0` (16 -> 8 blocks,
 `crates/sessions/src/replication/mobs.rs`), zombie tests re-run

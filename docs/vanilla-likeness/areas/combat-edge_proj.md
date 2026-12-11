@@ -5,7 +5,7 @@ Run: `scripts/vanilla_likeness/test.sh vanilla_likeness::combat::edge_proj`
 Stock witnesses: `VL_REFERENCE_ROOT=<repo> scripts/vanilla_likeness/test.sh vanilla_likeness::combat::edge_proj -- --ignored --test-threads=2`
 Status of every test: **awaiting independent validation**.
 
-Snapshot: isolated copy `/tmp/vl-work/combat-proj`, 2026-12-07.
+Snapshot: isolated copy `${VL_WORK_DIR:-/tmp/vl-work}/combat-proj`, 2026-12-07.
 SmolMC: **34 tests (33 scenarios + 1 pure port self-check): 1 pass, 33 fail.**
 Stock 26.3: **33 witnesses, every one passed in at least one of two full runs; the only failures were `INFRA:` catch-up-tick guard trips (ENV)** (see "Stock witness results").
 

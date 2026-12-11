@@ -146,7 +146,7 @@ SmolMC passes: Fire Resistance in a fire block (ignited, no damage).
   prototypes are covered by `pvp_spear*`/`pvp_kinetic*` without a patch).
   They need further codecs in `harness/packets.rs`; `swing_animation` has
   no server-side effect visible in a packet beyond the item itself.
-- `bypasses_enchantments` (only `sonic_boom`, a Warden attack).
+- `bypasautomated non-author review session (only `sonic_boom`, a Warden attack).
 - `explosion_knockback_resistance` from Blast Protection: `/damage
   explosion` is `no_knockback`; a real explosion's knockback depends on
   TNT drift (random).

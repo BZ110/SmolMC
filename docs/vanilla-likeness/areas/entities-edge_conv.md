@@ -2,7 +2,7 @@
 
 Slice: `edge_conv` (P2, scout inventory row D5 — **Transformations: the
 `convertCommon` COPY-RULES**). Mode: EXPAND/AUDIT (tests only; no production,
-no shared harness, no existing-test edits). Copy: `/tmp/vl-work/ent-conv`
+no shared harness, no existing-test edits). Copy: `${VL_WORK_DIR:-/tmp/vl-work}/ent-conv`
 (created from the main checkout via `scripts/vanilla_likeness/isolated_copy.sh
 ent-conv`). All tests are **gate-1 validated — ACCEPT (2026-12-11)** and integrated on main (`84a55b7`).
 
@@ -482,7 +482,7 @@ expected-red set.
 ### Mutation run 1 — 2026-12-11 (throwaway clone, rc=0 — CONTROL FOUND A REAL BUG)
 
 Log: `scratchpad/entities/edge_conv_mutation.log`. Clone:
-`/tmp/vl-work/ent-conv-mut` (source-only clone, target symlinked to the
+`${VL_WORK_DIR:-/tmp/vl-work}/ent-conv-mut` (source-only clone, target symlinked to the
 copy's cache; discarded after). Mutation: flip S2's `witch_eq.is_empty()`
 negative to `!witch_eq.is_empty()` (expect the witch to HAVE equipment), run
 `stock_baby_villager...` alone on vanilla.
@@ -518,7 +518,7 @@ shared target cache kept only the rebuilt artifacts of the fixed source).
 
 ## STATUS
 
-Authored in the isolated copy `/tmp/vl-work/ent-conv`.
+Authored in the isolated copy `${VL_WORK_DIR:-/tmp/vl-work}/ent-conv`.
 **gate-1 validated — ACCEPT (2026-12-11); integrated on main (`84a55b7`).**
 All four gates carry empirical evidence: **gate-1** fresh non-author validator
 ACCEPT (blocking list EMPTY; 9 areas + the S2 corrected-contract determinism,

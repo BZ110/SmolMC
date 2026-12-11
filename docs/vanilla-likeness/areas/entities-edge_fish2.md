@@ -1,7 +1,7 @@
 # Entities edge slice `edge_fish2` — fishing loot categories, enchantment bounds, bobber limit
 
 Slice: **E4** (scout row E4, Entities end-to-end expansion P2). Author: fresh
-`vl-author` subagent, isolated copy `/tmp/vl-work/ent-fish2` (rsync of the main
+`vl-author` subagent, isolated copy `${VL_WORK_DIR:-/tmp/vl-work}/ent-fish2` (rsync of the main
 checkout at copy time 2026-12-10; per the slice brief no git was run against
 the main checkout, so the snapshot identity is the copy + its logs). All tests
 are **gate-1 validated — ACCEPT (2026-12-10)** and integrated on main
@@ -318,7 +318,7 @@ enchanted_book wire transform.
 
 ## Mutation / negative controls
 
-Run in the throwaway copy `/tmp/vl-work/ent-fish2-mut` (rsync of the authoring
+Run in the throwaway copy `${VL_WORK_DIR:-/tmp/vl-work}/ent-fish2-mut` (rsync of the authoring
 copy; production `replication/entities.rs` verified byte-identical to main
 before AND after the round). Script:
 `scratchpad/entities/edge_fish2_mutate.sh`; summary `edge_fish2_mut_summary.log`.
@@ -339,13 +339,13 @@ pristine.
 
 ## Runs and logs
 
-All runs from `/tmp/vl-work/ent-fish2` with
+All runs from `${VL_WORK_DIR:-/tmp/vl-work}/ent-fish2` with
 `CARGO_TARGET_DIR=$PWD/target/vanilla-likeness-opt` (APFS clone of the main
 `target/vanilla-likeness-opt` cache), `CARGO_BUILD_JOBS=2`, `nice -n 10`,
 under the slice build lock
-`$SCRATCHPAD/entities/build.lock`
+local operational log (`entities/build.lock`)
 (released at the end). Logs in
-`$SCRATCHPAD/entities/`:
+local operational log (`entities/`):
 
 - `edge_fish2_build0.log` — first compile: 4 errors (format-string braces,
   missing `dual` imports), fixed.

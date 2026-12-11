@@ -310,4 +310,4 @@ results are recorded in `edge_evt_smol4.log` (9 passed / 12 failed / 15
 ignored: the 12 reds = 2 behavioral defect rows ENT-edge_evt-01/02 + 10
 stock-first setup masks). Integrated by the coordinator
 (`4935258`; gate-1 corrections `8e62370`) and registered in `entities/mod.rs`. Mutation/negative controls: see the slice report (throwaway
-copy `/tmp/vl-work/ent-edge_evt-mut`).
+copy `${VL_WORK_DIR:-/tmp/vl-work}/ent-edge_evt-mut`).

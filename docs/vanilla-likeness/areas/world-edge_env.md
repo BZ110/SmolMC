@@ -7,7 +7,7 @@ Run: `CARGO_TARGET_DIR=$PWD/target scripts/vanilla_likeness/test.sh vanilla_like
 Stock witnesses: `VL_REFERENCE_ROOT=<repo> ... vanilla_likeness::world::edge_env -- --ignored --test-threads=2`
 Status of every test: **awaiting independent validation**.
 
-Snapshot: isolated copy `/tmp/vl-work/world-env`, 2026-12-08. Deepens
+Snapshot: isolated copy `${VL_WORK_DIR:-/tmp/vl-work}/world-env`, 2026-12-08. Deepens
 `world/weather.rs`, `weather_deep.rs`, `world_border.rs`, the time rows of
 `session.rs` / `commands_matrix.rs` / `commands_deep.rs` /
 `gamerules_modes.rs`, `survival/beds.rs` and the sleep rows of
@@ -140,7 +140,7 @@ since the client renders Integer/Long/Float/Double with `String.valueOf`).
 | Weather timers + ramps | `ServerLevel.advanceWeatherCycle`, `MinecraftServer.setWeatherParameters` | `weather_rain_100_ramps_then_flips_to_thunder`, `weather_thunder_30_ends_both_levels_together`, `weather_clear_20_then_storm_starts_on_tick_21`, `weather_rain_1s_equals_20_ticks` | every tick's packets vs model, flip ticks, order |
 | `/weather` arguments | `WeatherCommand`, `TimeArgument` | `weather_duration_units_bounds_and_infinite` | 0, 0.02s, 0.03s (1 tick), 1s, `infinite`, bad unit |
 | `advance_weather` | `GameRules.ADVANCE_WEATHER` | `weather_advance_weather_false_freezes_timers` | duration never expires |
-| Join weather sync | `PlayerList.sendLevelInfo` | `weather_join_mid_ramp_uses_threshold_and_scaled_thunder` | below 0.2, scaled thunder |
+| Join weather sync | `PlayerList.sendLevelInfo` | `weather_join_mid_ramp_uautomated non-author review session_and_scaled_thunder` | below 0.2, scaled thunder |
 | Lightning (negative) | `ServerLevel.tickThunder` | `weather_plain_rain_never_spawns_lightning` | rain without thunder |
 | Sleep range | `ServerPlayer.isReachableBedBlock` | `sleep_range_dx_3_0_sleeps`, `sleep_range_dx_3_1_too_far` | dx 3.0 / 3.1, no spawn on too far |
 | Obstruction | `ServerPlayer.bedBlocked`, `Player.freeAt` | `sleep_stone_above_{head,foot}_obstructed`, `sleep_glass_above_head_sleeps` | both halves, non-suffocating block |

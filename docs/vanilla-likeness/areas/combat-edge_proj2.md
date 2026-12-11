@@ -5,7 +5,7 @@ Run: `scripts/vanilla_likeness/test.sh vanilla_likeness::combat::edge_proj2`
 Stock witnesses: `VL_REFERENCE_ROOT=<repo> scripts/vanilla_likeness/test.sh vanilla_likeness::combat::edge_proj2 -- --ignored --test-threads=2`
 Status of every test: **awaiting independent validation**.
 
-Snapshot: isolated copy `/tmp/vl-work/combat-proj2`, 2026-12-07/08. Closes
+Snapshot: isolated copy `${VL_WORK_DIR:-/tmp/vl-work}/combat-proj2`, 2026-12-07/08. Closes
 the "not yet covered" list and open questions of `combat-edge_proj.md`.
 
 ## STATUS (final, 2026-12-08)
@@ -151,9 +151,9 @@ Repro: `scripts/vanilla_likeness/test.sh vanilla_likeness::combat::<module>::<te
 
 | ID | Class | Test(s) | Vanilla expectation (source) | Observed (SmolMC) |
 | --- | --- | --- | --- | --- |
-| CMB-edge_proj2-01 | MISSING (CMB-01) | `edge_proj2_loyalty::*` (9), `edge_proj2_trident::*` (10), `edge_proj2_modes::wind_charge_{cannot_hurt_creative_target, passes_spectator_target}`, `edge_proj2_team::wind_charge_{spares_ally_without_friendly_fire, hurts_ally_with_friendly_fire}` (23) | `trident`, `wind_charge` exist (`world/item/Items.java`) | `implementation cannot represent item trident x1` / `wind_charge x1` |
+| CMB-edge_proj2-01 | MISSING (CMB-01) | `edge_proj2_loyalty::*` (9), `edge_proj2_trident::*` (10), `edge_proj2_modes::wind_charge_{cannot_hurt_creative_target, pasautomated non-author review session_target}`, `edge_proj2_team::wind_charge_{spares_ally_without_friendly_fire, hurts_ally_with_friendly_fire}` (23) | `trident`, `wind_charge` exist (`world/item/Items.java`) | `implementation cannot represent item trident x1` / `wind_charge x1` |
 | CMB-edge_proj2-02 | MISSING (PRM-01) | `edge_proj2_pickup::{skeleton_arrow_cannot_be_picked_up, dispensed_arrow_can_be_picked_up}`, `edge_proj2_potions::*` (5), `edge_proj2_punch::{punch_one_arrow_knockback, punch_two_arrow_knockback, shield_blocks_punch_arrow_without_knockback, plain_arrow_knockback_on_airborne_player, punch_one_knockback_on_airborne_player, punch_two_knockback_on_airborne_player}`, `edge_proj2_team::{snowball,egg,ender_pearl,fishing_hook}_*_ally_without_friendly_fire`, `edge_proj2_team::crossbow_rocket_*` (3) (20) | `/summon`, `/give` with components, `/enchant`/`/item`, `/team`, `/tp` need operator (`PlayerList.op`) | `cannot grant operator status` |
-| CMB-edge_proj2-03 | MISSING | `edge_proj2_modes::{snowball,egg,ender_pearl,fishing_hook}_passes_spectator_target` (4) | spectator game mode (`GameType.SPECTATOR`, `/gamemode spectator`) | fixture `set_game_mode: InvalidRequest` (spectator unsupported) |
+| CMB-edge_proj2-03 | MISSING | `edge_proj2_modes::{snowball,egg,ender_pearl,fishing_hook}_pasautomated non-author review session_target` (4) | spectator game mode (`GameType.SPECTATOR`, `/gamemode spectator`) | fixture `set_game_mode: InvalidRequest` (spectator unsupported) |
 | CMB-edge_proj2-04 | DISCREPANCY | `edge_proj2_modes::{snowball_breaks_on_creative_target, egg_breaks_on_creative_target}` | creative players are pickable: the projectile breaks with entity event 3 and is removed; `Player.hurtServer` returns false for `abilities.invulnerable`, so no DamageEvent (`Snowball/ThrownEgg.onHit`, `Entity.canBeHitByProjectile`) | no entity event 3 (same root as CMB-edge_proj-09); masked by it: the dump shows a DamageEvent and HurtAnimation for the creative target |
 | CMB-edge_proj2-05 | DISCREPANCY | `edge_proj2_punch::plain_arrow_knockback_after_one_travel_step` | first SetEntityMotion after one victim travel step: (0.2184, 0.27518, ~0) (`LivingEntity.knockback` then `travelInAir`, sent by the next `ServerEntity.sendChanges`) | (0.39999, 0.36074, 0): the raw knockback, sent before the victim's travel step |
 | CMB-edge_proj2-06 | DISCREPANCY | `edge_proj2_pickup::arrow_pickup_waits_exactly_seven_shake_ticks` | the full-draw arrow lodges in the x 8 wall on its 3rd tick (IN_GROUND, `AbstractArrow.onHitBlock`) | never reported in ground within 12 ticks (PRECONDITION; same root as CMB-edge_proj-06) |

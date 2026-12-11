@@ -8,7 +8,7 @@ Stock witnesses: `VL_REFERENCE_ROOT=<repo> scripts/vanilla_likeness/test.sh vani
 Status of every test: **awaiting independent validation**.
 
 Result on the snapshot used for authoring (isolated copy
-`/tmp/vl-work/combat-mobs`, 2026-12-07): **42 SmolMC tests, 8 pass, 34
+`${VL_WORK_DIR:-/tmp/vl-work}/combat-mobs`, 2026-12-07): **42 SmolMC tests, 8 pass, 34
 fail** (identical failure set in three consecutive runs); **38 stock witnesses, 38 pass**. 24 of the 34 SmolMC failures
 are fixture failures (MISSING): 21 cannot change the difficulty (no
 operator grant) and 3 cannot summon a configured mob (NoAI/ignited/held item).

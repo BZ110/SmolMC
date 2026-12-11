@@ -4,7 +4,7 @@ Module: `crates/sessions/src/vanilla_likeness/combat/`
 Run: `cargo test -p smolmc-sessions --features vanilla-likeness vanilla_likeness::combat::`
 Status of every test: **awaiting independent validation**.
 
-Result on the snapshot used for authoring (isolated copy `/tmp/vl-work/combat`,
+Result on the snapshot used for authoring (isolated copy `${VL_WORK_DIR:-/tmp/vl-work}/combat`,
 taken 2026-12-06): **313 tests, 182 pass, 131 fail**. The failure set was
 identical across three consecutive full runs (no ENV-class flakiness seen).
 80 of the 131 failures are fixture panics for items SmolMC cannot represent
@@ -212,7 +212,7 @@ arithmetic ports against hand-derived values.
 - `scripts/vanilla_likeness/isolated_copy.sh --env`, when run inside the copy,
   prints `CARGO_HOME`/`RUSTUP_HOME` under the copy's own `.tools`. The copy
   excludes `.tools`, so those paths do not exist. I used the main checkout's
-  `.tools` paths with `CARGO_TARGET_DIR=/tmp/vl-work/combat/target`. Request:
+  `.tools` paths with `CARGO_TARGET_DIR=${VL_WORK_DIR:-/tmp/vl-work}/combat/target`. Request:
   resolve `--env` against the original checkout (for example by following the
   `unz` symlink).
 - `fixture_game_mode` returns `Disabled` for creative/adventure and
@@ -329,7 +329,7 @@ than 80% of a period after a reply. Later runs passed with no guard trips.
 | --- | --- | --- | --- | --- |
 | CMB-01 (extended) | MISSING | 51 cases: all `pvp_quick_charge`, `pvp_kinetic_motion`, `pvp_mace_tiers`; 11 `pvp_trident`; `pvp_ammo::{plain_rocket_explodes_harmlessly, infinity_consumes_spectral_arrow, spectral_arrow_applies_glowing}` | crossbow, trident, mace, wooden_spear and spectral_arrow are in `Items.java` | `implementation cannot represent item <name>` |
 | PRM-01 (extended) | MISSING | 19 cases: 6 `pvp_ammo` component items, 2 `pvp_trident` worn items, 7 `pvp_death_routing`, 4 `pvp_scoreboard` | console and operator commands | `cannot grant operator status` |
-| CMB-26 (extended) | MISSING | `pvp_ammo::arrow_passes_spectator` | `GameType.SPECTATOR` | `set_game_mode: InvalidRequest` |
+| CMB-26 (extended) | MISSING | `pvp_ammo::arrow_pasautomated non-author review session | `GameType.SPECTATOR` | `set_game_mode: InvalidRequest` |
 | CMB-29 | DISCREPANCY | `pvp_ammo::arrow_cannot_damage_creative_player` | `Player.hurtServer` returns false while `abilities.invulnerable` (creative): health 20 | 13 health: the arrow dealt 7 damage |
 | CMB-30 | DISCREPANCY | `pvp_ammo::creative_shooter_keeps_ammo_and_durability` | `ItemStack.processDurabilityChange` is 0 when `hasInfiniteMaterials()`: bow damage 0 | bow damage 1 |
 | CMB-31 | DISCREPANCY | `pvp_ammo::arrow_hits_adventure_player` | DamageEvent for `damageSources().arrow(arrow, owner)`: direct = arrow entity | direct = shooter (`(0, 1, 1)` instead of `(0, 1, 1500000001)`). This may duplicate a ledger entry for `pvp_projectiles`. |
@@ -414,7 +414,7 @@ These came from `unz/` traces and, where noted, from stock witnesses. They are
 open questions for independent review, as AUTHORING.md requires.
 
 - `knockback::{default_knockback_velocity, default_knockback_along_z,
-  sprint_knockback_velocity, sprint_knockback_uses_attacker_yaw,
+  sprint_knockback_velocity, sprint_knockback_uautomated non-author review session_yaw,
   netherite_knockback_resistance}` start from zero motion. Stock passes only
   with the resting motion (0, −0.08·0.98F, 0), because server players run
   travel physics. `airborne_victim_gets_no_vertical_knockback` is probably

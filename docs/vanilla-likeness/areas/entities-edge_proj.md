@@ -2,7 +2,7 @@
 
 Slice: **edge_proj** (entities E-family; coordinator task 2026-12-11). Mode:
 EXPAND/AUDIT (tests only; no production, no shared-harness, no existing-test
-edits). Copy: `/tmp/vl-work/ent-proj` (created from the main checkout via
+edits). Copy: `${VL_WORK_DIR:-/tmp/vl-work}/ent-proj` (created from the main checkout via
 `scripts/vanilla_likeness/isolated_copy.sh ent-proj`; per the slice brief no
 git was run against the main checkout, so the snapshot identity is the copy +
 its logs). All tests are **Awaiting validation** (STATUS below owns the flip).
@@ -428,7 +428,7 @@ of the ENT-08 repro.
    with a vanilla path is a product question.
 3. **`isPickable` semantics** for `canHitEntity` (spectator/creative targets
    of a fireball): the arrow-side equivalent is covered by
-   `combat/pvp_ammo::arrow_passes_spectator` (and its CMB-26 mask); the
+   `combat/pvp_ammo::arrow_pasautomated non-author review session (and its CMB-26 mask); the
    fireball-specific fixture (spectator target) was not built — the branch
    is source-traced (Entity.java:2178-2180) but unasserted.
 4. **`noPhysics` exemption** (AbstractHurtingProjectile:139): no controllable
@@ -518,7 +518,7 @@ Final witness table (run 4):
 
 ## Mutation / negative controls
 
-Executed 2026-12-11 in the throwaway copy `/tmp/vl-work/ent-proj-mut`
+Executed 2026-12-11 in the throwaway copy `${VL_WORK_DIR:-/tmp/vl-work}/ent-proj-mut`
 (rsync of the working copy + APFS-cloned target; each mutation applied to
 `replication/entities.rs`, targeted test run, then reverted and `cmp`-verified
 against the working copy AND main — `M1/M2/M3-REVERTED-CMP-OK`,
@@ -533,7 +533,7 @@ against the working copy AND main — `M1/M2/M3-REVERTED-CMP-OK`,
 
 ## Runs and logs
 
-All under `$SCRATCHPAD/entities/`:
+All under local operational log (`entities/`):
 
 | Log | Content | Exit |
 |---|---|---|
@@ -567,7 +567,7 @@ sentinel release); stock runs used `--test-threads=2` throughout.
 ## STATUS
 
 **Gate-1 validated — ACCEPT (2026-12-11).** Fresh non-author re-audit
-([redacted-session]) returned blocking-EMPTY: F1 (support stone [0,64,3] + S5c +
+(automated non-author review session) returned blocking-EMPTY: F1 (support stone [0,64,3] + S5c +
 W2b) + F2 (S8 CONSUME-branch parity control) resolved source-correctly;
 ENT-12 flaky flight witness fixed via server-side ground-truth sampling
 (strictly stronger, not weakened); non-blocking F3-F11 applied; regression
@@ -584,7 +584,7 @@ corrected 26.3 analysis) and stay red until a production owner acts on them —
 they are NOT weakened, ignored or skipped (no `#[ignore]` on any SmolMC-side
 test). No production file, no existing test contract and no shared harness
 file was edited (EXPAND mode); the mutation controls ran in the throwaway
-copy `/tmp/vl-work/ent-proj-mut` and every mutation was reverted
+copy `${VL_WORK_DIR:-/tmp/vl-work}/ent-proj-mut` and every mutation was reverted
 (`cmp`-verified against the working copy and main). The only shared-tree
 writes are the three `edge_proj_*` files + this doc, delivered to
 `scratchpad/entities/staging/`.

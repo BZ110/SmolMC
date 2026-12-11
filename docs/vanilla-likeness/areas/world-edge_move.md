@@ -5,7 +5,7 @@ Run: `CARGO_TARGET_DIR=$PWD/target scripts/vanilla_likeness/test.sh vanilla_like
 Stock witnesses: `VL_REFERENCE_ROOT=$REPO_ROOT ... vanilla_likeness::world::edge_move -- --ignored --test-threads=2`
 Status of every test: **awaiting independent validation**.
 
-Snapshot: isolated copy `/tmp/vl-work/world-move`, 2026-12-08.
+Snapshot: isolated copy `${VL_WORK_DIR:-/tmp/vl-work}/world-move`, 2026-12-08.
 
 ## STATUS
 

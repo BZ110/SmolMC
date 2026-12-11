@@ -9,7 +9,7 @@ Status of every test: **awaiting independent validation**.
 
 ## STATUS (final, 2026-12-08)
 
-- Copy `/tmp/vl-work/combat-mobcfg`: the full combat shard compiles with
+- Copy `${VL_WORK_DIR:-/tmp/vl-work}/combat-mobcfg`: the full combat shard compiles with
   main's current `combat/mod.rs` (the six `edge_mobcfg_*` lines are already
   registered in main, unchanged file names).
 - SmolMC tests: **73** run (71 SmolMC scenarios + 2 formula anchor tests):

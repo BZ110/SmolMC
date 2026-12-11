@@ -48,14 +48,14 @@ Stock vanilla 26.3 (42 witnesses, `--test-threads=2`): **42 pass, 0 fail** (fina
 | Shield vs explosion and position-less sources | `ServerExplosion.hurtEntities`, `PrimedTnt.explode`, `DamageSources.explosion`, `applyItemBlocking` (angle π without a source position) | `shield::raised_shield_blocks_tnt_in_front`, `shield::raised_shield_does_not_block_tnt_behind`, `shield::raised_shield_does_not_block_magma` | front blocked (no DamageEvent, wear > 0, armor 0), behind `player_explosion`, magma unblocked |
 | Shield disable gate on the attacker's active item | `LivingEntity.getSecondsToDisableBlocking` (`weaponItem == getActiveItem()`), `Player.blockUsingItem` | `components::axe_does_not_disable_shield_while_attacker_uses_its_own_shield` | axe holder raising its own shield never disables; blocked 9.0 wears 10 |
 | Totem lethality boundary and pipeline order | `LivingEntity.hurtServer` → `isDeadOrDying` (`<= 0`) → `checkTotemDeathProtection`; `DeathProtection.TOTEM_OF_UNDYING`; `RegenerationMobEffect`; `ServerPlayer.doTick` order | `totem::exactly_lethal_hit_pops_totem_and_first_health_is_two`, `totem::hit_leaving_one_ulp_does_not_pop_totem`, `totem::armored_damage_{equal_to,one_ulp_below}_health_*`, `totem::blocked_lethal_sized_hit_keeps_totem`, `totem::equal_hit_after_totem_pop_is_rejected_by_window` | health exactly 0 vs one ulp above; after armor; blocked; first SetHealth 2.0; window kept after the pop |
-| Protection-family EPF and conditions | `getDamageAfterMagicAbsorb`, `EnchantmentHelper.getDamageProtection` / `runIterationOnItem` (`matchingSlot`), `CombatRules.getDamageAfterMagicAbsorb`; `enchantment/{protection,fire_protection,blast_protection,projectile_protection,feather_falling}.json` | `enchant::protection_{i,ii,iii,iv}_melee`, `enchant::{fire,blast,projectile}_protection_iv_ignored_for_melee`, `enchant::protection_on_held_chestplate_is_ignored`, `enchant::feather_falling_{i,ii,iii}_fall`, `enchant::epf_{19_just_below_cap,20_at_cap,28_capped_at_20}_fall`, `enchant::fire_protection_iv_reduces_lava_after_armor`, `enchant::protection_does_not_reduce_out_of_world` | every Protection level; FF I-III (IV exists); EPF 19/20/28 around the cap; armor before EPF; slot `armor` only; `bypasses_invulnerability` condition |
+| Protection-family EPF and conditions | `getDamageAfterMagicAbsorb`, `EnchantmentHelper.getDamageProtection` / `runIterationOnItem` (`matchingSlot`), `CombatRules.getDamageAfterMagicAbsorb`; `enchantment/{protection,fire_protection,blast_protection,projectile_protection,feather_falling}.json` | `enchant::protection_{i,ii,iii,iv}_melee`, `enchant::{fire,blast,projectile}_protection_iv_ignored_for_melee`, `enchant::protection_on_held_chestplate_is_ignored`, `enchant::feather_falling_{i,ii,iii}_fall`, `enchant::epf_{19_just_below_cap,20_at_cap,28_capped_at_20}_fall`, `enchant::fire_protection_iv_reduces_lava_after_armor`, `enchant::protection_does_not_reduce_out_of_world` | every Protection level; FF I-III (IV exists); EPF 19/20/28 around the cap; armor before EPF; slot `armor` only; `bypasautomated non-author review session condition |
 | Thorns | `enchantment/thorns.json`, `EnchantmentHelper.doPostAttackEffectsWithItemSource`, `DamageEntity`, `LivingEntity.playSecondaryHurtSound` | `enchant::thorns_never_reflects_thorns`, `enchant::thorns_on_held_item_procs_and_wears_two_per_proc` | no thorns from thorns; cause/direct = wearer; exact wear 20 + 2·procs and procs; held item (slot `any`) procs; loss in [1, 5); one `enchant.thorns.hit` per proc |
 
 Tag pairs (has / lacks) exercised: `bypasses_armor` (fall, magic, wither,
 in_wall / hot_floor, lava, cactus, falling_anvil, player_attack);
 `bypasses_effects` (starve, existing `survival::effects` / fall, magic);
-`bypasses_resistance` (out_of_world, existing / fall, magic);
-`bypasses_invulnerability` (out_of_world with Protection / player_attack
+`bypasautomated non-author review session (out_of_world, existing / fall, magic);
+`bypasautomated non-author review session (out_of_world with Protection / player_attack
 with Protection); `bypasses_shield` (hot_floor / player_explosion);
 `damages_helmet` (falling_anvil / player_attack); `is_fire` (hot_floor, lava
 / cactus); `is_fall` (fall with Feather Falling / player_attack);
@@ -151,7 +151,7 @@ Absorption on a fall.
   does not decode `weapon` or `blocks_attacks`, so the stock precondition
   read the slots as empty (INFRA). Request: decode `Weapon.STREAM_CODEC`
   (VarInt, float) and `BlocksAttacks.STREAM_CODEC`.
-- `bypasses_enchantments` (only `sonic_boom`, a Warden attack).
+- `bypasautomated non-author review session (only `sonic_boom`, a Warden attack).
 - `bypasses_shield` with a positioned source (`falling_anvil` from above,
   `indirect_magic` from a splash potion): splash throws are inaccurate
   (random), anvils need a raised shield exactly at the 90° vertical case.

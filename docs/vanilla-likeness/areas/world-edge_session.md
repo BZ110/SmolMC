@@ -5,7 +5,7 @@ Run: `CARGO_TARGET_DIR=$PWD/target scripts/vanilla_likeness/test.sh vanilla_like
 Stock witnesses: `VL_REFERENCE_ROOT=$REPO_ROOT CARGO_TARGET_DIR=$PWD/target scripts/vanilla_likeness/test.sh vanilla_likeness::world::edge_session -- --ignored --test-threads=2`
 Status of every test: **awaiting independent validation**.
 
-Snapshot: isolated copy `/tmp/vl-work/world-session`, 2026-12-08.
+Snapshot: isolated copy `${VL_WORK_DIR:-/tmp/vl-work}/world-session`, 2026-12-08.
 
 ## STATUS (final, 2026-12-08)
 

@@ -5,7 +5,7 @@ Run: `CARGO_TARGET_DIR=$PWD/target scripts/vanilla_likeness/test.sh vanilla_like
 Stock witnesses: `VL_REFERENCE_ROOT=$REPO_ROOT CARGO_TARGET_DIR=$PWD/target scripts/vanilla_likeness/test.sh vanilla_likeness::world::edge_cmds -- --ignored --test-threads=2`
 Status of every test: **awaiting independent validation**.
 
-Snapshot: isolated copy `/tmp/vl-work/world-cmds`, 2026-12-08. Slice brief:
+Snapshot: isolated copy `${VL_WORK_DIR:-/tmp/vl-work}/world-cmds`, 2026-12-08. Slice brief:
 `docs/vanilla-likeness/WORLD_EDGE_BRIEF.md` (COPY=world-cmds, PREFIX=edge_cmds).
 Deduplicated against `world/commands.rs`, `commands_deep.rs`,
 `commands_matrix.rs`, `gamerules_catalog.rs`, `gamerules_modes.rs`,
@@ -227,7 +227,7 @@ Repro for every row: `CARGO_TARGET_DIR=$PWD/target scripts/vanilla_likeness/test
 ## Stock witness results
 
 All on unmodified vanilla 26.3 (`smolmc-flat`), 2026-12-08. Final full run
-(`--test-threads=2`, 634 s, `/tmp/vl-work/world-cmds/stock-final.log`):
+(`--test-threads=2`, 634 s, `${VL_WORK_DIR:-/tmp/vl-work}/world-cmds/stock-final.log`):
 39/43 pass. Of the 4 failures, 3 were `ENV`: the stock operator gate
 (EntityEvent 28 + Commands) arrived after the 40-quiet-period budget on a
 host shared with other agents' stock servers (the dump at panic time

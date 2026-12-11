@@ -122,7 +122,7 @@ WindChargedMobEffect, WeavingMobEffect}.java`,
 ## Defects
 
 Repro for any row: `scripts/vanilla_likeness/test.sh vanilla_likeness::combat::<test> -- --nocapture`.
-Observed values are from the isolated copy `/tmp/vl-work/combat-effects`
+Observed values are from the isolated copy `${VL_WORK_DIR:-/tmp/vl-work}/combat-effects`
 (snapshot of 2026-12-07).
 
 Result on the snapshot: **77 SmolMC tests: 15 pass, 62 fail**; 10 stock
