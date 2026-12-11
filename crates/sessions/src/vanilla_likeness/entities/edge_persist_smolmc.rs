@@ -92,8 +92,8 @@ async fn rig_control_placed_block_persists_across_smolmc_restart() {
 ///   entity again (its pre-restart AddEntity is positive evidence the summon
 ///   happened in this same scenario).
 /// WHY: the cow's `Pos` and `UUID` are saved verbatim
-///   (`Entity.java:2244-2247,2260`) and restored verbatim
-///   (`Entity.java:2333-2340,2352`), so a correct implementation must re-add
+///   (`Entity.java:2244-2247,2261`) and restored verbatim
+///   (`Entity.java:2333-2340,2348-2351`), so a correct implementation must re-add
 ///   it; on current SmolMC `world_save/` has no entity section, so the cow
 ///   is gone and the bounded wait below is the defect report.
 /// DETECTS: total loss of mobs across a SmolMC save/restart (defect

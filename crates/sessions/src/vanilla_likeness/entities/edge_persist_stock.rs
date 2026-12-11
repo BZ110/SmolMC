@@ -52,7 +52,7 @@ const POS: [f64; 3] = [8.5, 64.0, 0.5];
 ///   (8.5, 64.0, 0.5) with index-9 metadata exactly `Float(7.5)`.
 /// WHY: 7.5 is stored and read back verbatim as a float tag; AddEntity
 ///   coordinates are doubles; the cow is NoAI (`Mob.java:438-439,459`) so it
-///   cannot move; its UUID persists (`Entity.java:2260,2352`).
+///   cannot move; its UUID persists (`Entity.java:2261,2348-2351`).
 /// DETECTS: health reset to max (10.0) or to the tracked default (1.0),
 ///   position reset to spawn, entity loss, re-pairing without the saved NBT.
 /// LIMITS: `finalizeSpawn` is skipped for NBT summons
@@ -429,7 +429,7 @@ async fn stock_sheared_flag_survives_a_same_world_restart() {
 /// `UUIDUtil.CODEC` (`EntityReference.java:104-106`), i.e. the `[I;a,b,c,d]`
 /// int-array form (`UUIDUtil.java:24,68-77`). The owner reference is synched
 /// at index 19 (OPTIONAL_LIVING_ENTITY_REFERENCE,
-/// `TamableAnimal.java:42`, harness `MetaValue::OptUuid`), and the tame/sit
+/// `TamableAnimal.java:43`, harness `MetaValue::OptUuid`), and the tame/sit
 /// bits live in the index-18 flags byte (tame = bit 4,
 /// `TamableAnimal.java:122-137`; sitting = bit 1, `:151-166`). Wolf max
 /// health 8.0 (`animal/wolf/Wolf.java:205-207`).
@@ -696,7 +696,7 @@ async fn stock_cow_passenger_relation_survives_a_same_world_restart() {
 /// `activeEffects` with `effectsDirty = true`, `:1120-1122`).
 /// PATH: console
 ///   `effect give @e[type=minecraft:cow,limit=1] minecraft:glowing 149 0 true`
-///   (149 s = 2980 ticks, `EffectCommands.java:59-60,93-94`) → the next
+///   (149 s = 2980 ticks, `EffectCommands.java:63-64,93-94`) → the next
 ///   `ServerEntity.sendChanges` runs `updateDataBeforeSync` → flag 6 set →
 ///   dirty → sent (`ServerEntity.java:100-147`) → `stop` saves the effect →
 ///   restart → load restores it (`effectsDirty`) → first `sendChanges` after

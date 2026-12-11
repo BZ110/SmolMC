@@ -51,7 +51,7 @@
 //! | 9 | `LivingEntity.DATA_HEALTH_ID` (FLOAT) | `LivingEntity.java:185` |
 //! | 16 | `AgeableMob.DATA_BABY_ID` (BOOLEAN) | `AgeableMob.java:30` |
 //! | 18 | `TamableAnimal.DATA_FLAGS_ID` (BYTE) / `Sheep.DATA_WOOL_ID` (BYTE) | `TamableAnimal.java:42` / `Sheep.java:64` |
-//! | 19 | `TamableAnimal.DATA_OWNERUUID_ID` (OPTIONAL_LIVING_ENTITY_REFERENCE) | `TamableAnimal.java:42` |
+//! | 19 | `TamableAnimal.DATA_OWNERUUID_ID` (OPTIONAL_LIVING_ENTITY_REFERENCE) | `TamableAnimal.java:43` |
 //!
 //! (Entity declares eight accessors `Entity.java:257-271`; LivingEntity
 //! declares `DATA_HEALTH_ID` second, `LivingEntity.java:184-190`; Mob adds
@@ -311,7 +311,7 @@ pub(super) const META_TAME_FLAGS: u8 = 18;
 /// `DyeColor` id (`Sheep.setColor`, `Sheep.java:227-231`), bit 4 = sheared
 /// (`Sheep.java:255-265`).
 pub(super) const META_WOOL: u8 = 18;
-/// `TamableAnimal.DATA_OWNERUUID_ID` (`TamableAnimal.java:42`),
+/// `TamableAnimal.DATA_OWNERUUID_ID` (`TamableAnimal.java:43`),
 /// OPTIONAL_LIVING_ENTITY_REFERENCE: the owner UUID
 /// (`TamableAnimal.readAdditionalSaveData`, `TamableAnimal.java:69-79`).
 pub(super) const META_OWNER_UUID: u8 = 19;
@@ -369,7 +369,7 @@ pub(super) fn opt_uuid_meta(
 
 /// One AddEntity packet's identity, for matching the same entity across a
 /// restart (its UUID persists: `Entity.saveWithoutId` stores `UUID`,
-/// `Entity.java:2260`, and `Entity.load` restores it, `Entity.java:2352`).
+/// `Entity.java:2261`, and `Entity.load` restores it, `Entity.java:2348-2351`).
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Added {
     pub id: i32,
