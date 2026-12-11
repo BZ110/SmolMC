@@ -82,3 +82,8 @@ mod edge_targets_zombie;
 
 mod ent_stock_witness;
 mod ent_stock_witness_arrows;
+
+mod edge_fish2_enchant;
+mod edge_fish2_limit;
+mod edge_fish2_loot;
+mod edge_fish2_support;
