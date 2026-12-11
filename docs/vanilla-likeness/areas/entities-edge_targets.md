@@ -23,22 +23,22 @@ Melee damage/cadence are owned by `combat` (`edge_mobs_zombie`,
 | Mob | Acquisition / target-loss bound | Source | Notes |
 | --- | --- | --- | --- |
 | zombie | **35.0** (exact for an `"{}"` summon) | `world/entity/monster/zombie/Zombie.java:136` (`createAttributes` adds `FOLLOW_RANGE 35.0`) | retention: `TargetGoal.canContinueToUse` `distanceToSqr <= followDistance^2` (raw attribute, `ai/goal/target/TargetGoal.java:60-66`) + mustSee LOS memory `reducedTickDelay(60)=30` |
-| creeper | **16.0** | `world/entity/monster/Creeper.java:79-81` (adds only `MOVEMENT_SPEED 0.25` to `Monster.createMonsterAttributes()` = `Mob.createMobAttributes().add(ATTACK_DAMAGE)`, `monster/Monster.java:116-118`); base 16.0 = `world/entity/Mob.java:174-175` | swell start band `distanceToSqr < 9.0` (`ai/goal/SwellGoal.java:20-24`); abort `> 49.0` (lines 39-52, covered SmolMC-only by `ai_deep`) |
-| skeleton | **16.0** | `monster/skeleton/AbstractSkeleton.java:96-97` (adds only `MOVEMENT_SPEED 0.25`) | bow goal attackRadius 15 strafe band (`AbstractSkeleton.java:59`, `ai/goal/RangedBowAttackGoal.java`) — 1 block inside the acquisition bound, NOT wire-probed (see Not covered) |
+| creeper | **16.0** | `world/entity/monster/Creeper.java:79-81` (adds only `MOVEMENT_SPEED 0.25` to `Monster.createMonsterAttributes()` = `Mob.createMobAttributes().add(ATTACK_DAMAGE)`, `monster/Monster.java:116-118`); base 16.0 = `world/entity/Mob.java:174-175` | swell start band `distanceToSqr < 9.0` (`ai/goal/SwellGoal.java:20-24`); abort `> 49.0` (lines 42-55, covered SmolMC-only by `ai_deep`) |
+| skeleton | **16.0** | `monster/skeleton/AbstractSkeleton.java:96-97` (adds only `MOVEMENT_SPEED 0.25`) | bow goal attackRadius 15 strafe band (`AbstractSkeleton.java:58`, `ai/goal/RangedBowAttackGoal.java`) — 1 block inside the acquisition bound, NOT wire-probed (see Not covered) |
 | cow/pig/sheep | n/a — no hostile target goals | their goal lists (`animal/cow/AbstractCow.java`, `animal/pig/Pig.java`, `animal/sheep/Sheep.java`) contain no `NearestAttackableTargetGoal`/`HurtByTargetGoal`; the only range-gated AI is `TemptGoal` (TEMPT_RANGE 10) and `PanicGoal` — both covered by `edge_ai` (ENT-edge_ai-02, panic rows) | |
-| wolf (stock-first) | owner retaliation: **unbounded range, LOS required** | `ai/goal/target/OwnerHurtByTargetGoal.java:26-45` uses `TargetingConditions.DEFAULT` = `forCombat()` (`ai/targeting/TargetingConditions.java:13`): range stays -1 (check skipped, lines 74-82), `checkLineOfSight` stays true (lines 89-95); owner damage-source freshness 100 ticks (`LivingEntity.java:1553-1555`) | not spawnable on SmolMC (`replication/mobs.rs:43-64` — `MobKind` has no wolf): setup-masked |
+| wolf (stock-first) | owner retaliation: **unbounded range, LOS required** | `ai/goal/target/OwnerHurtByTargetGoal.java:23-45` uses `TargetingConditions.DEFAULT` = `forCombat()` (`ai/targeting/TargetingConditions.java:12`): range stays -1 (check skipped, lines 79-87), `checkLineOfSight` stays true (lines 89-95); owner damage-source freshness 100 ticks (`LivingEntity.java:1553-1555`) | not spawnable on SmolMC (`replication/mobs.rs:43-64` — `MobKind` has no wolf): setup-masked |
 
 Shared mechanics:
 
 - **Acquisition roll**: `NearestAttackableTargetGoal.canUse` rolls
   `random.nextInt(reducedTickDelay(10)=5) != 0 -> skip`
-  (`ai/goal/target/NearestAttackableTargetGoal.java:31,47-55`) and
+  (`ai/goal/target/NearestAttackableTargetGoal.java:43-51`) and
   `GoalSelector.tick` (`ai/goal/GoalSelector.java:114`) evaluates `canUse`
   for every not-running goal EVERY tick — acquisition probability 1/5 per
   tick (~5 ticks expected): a bounded geometric wait, the only RNG in the
   positive paths.
 - **Range metric**: `TargetingConditions.test`
-  (`ai/targeting/TargetingConditions.java:74-82`):
+  (`ai/targeting/TargetingConditions.java:79-87`):
   `visibilityDistance = max(range * getVisibilityPercent (=1.0 for a visible
   survival player), 2.0)`; fails when
   `targeter.distanceToSqr(target.getX/Y/Z) > visibilityDistance^2`.
@@ -46,12 +46,15 @@ Shared mechanics:
   mob.getZ())` (`NearestAttackableTargetGoal.findTarget`,
   `server/level/ServerEntityGetter.java:79-98`).
 - **Summon exactness**: `/summon <kind> <pos> <nbt>` passes `finalize=false`
-  (`server/commands/SummonCommand.java:44-46`) → `finalizeSpawn` never runs →
+  (`server/commands/SummonCommand.java:46`) → `finalizeSpawn` never runs →
   no `RANDOM_SPAWN_BONUS` (`Mob.java:1184-1193`, `triangle(0, 0.11485)`
   `ADD_MULTIPLIED_BASE`): bounds are EXACTLY the base values. Without an NBT
-  argument the bound is `base * (1 + [0, 0.11485])` (zombie: [35, 39.01975)).
+  argument the bound is `base * (1 + m)` with `m = triangle(0, 0.11485)` —
+  symmetric about zero and OPEN (`RandomSource.java:62-64`), so `m ∈
+  (-0.11485, +0.11485)` and the zombie bound is the OPEN interval
+  **(30.98025, 39.01975)** — NOT `[35, 39.01975)`.
 - **Melee reach**: `Mob.isWithinMeleeAttackRange`
-  (`world/entity/Mob.java:1459-1476`): no `ATTACK_RANGE` component →
+  (`world/entity/Mob.java:1459-1475`): no `ATTACK_RANGE` component →
   `maxRange = DEFAULT_ATTACK_REACH = sqrt(2.0399999618530273) -
   0.6000000238418579 ≈ 0.8282856485` (`Mob.java:117`); the attack box is the
   mob AABB inflated by `(R, 0, R)` — **no vertical expansion**
@@ -69,18 +72,18 @@ Shared mechanics:
 
 | Boundary | Row geometry | Tests (SmolMC name; stock witness `stock::<name>`) | Status |
 | --- | --- | --- | --- |
-| Zombie acquisition, 16-35 band | zombie 24.5 (inside vanilla 35, outside SmolMC 16), window 300 | `zombie_acquires_player_in_the_sixteen_to_thirty_five_band_and_melee_attackes` | red on SmolMC — defect report ENT-edge_targets-01 |
+| Zombie acquisition, 16-35 band | zombie coordinate 24.5 = gap 24.0 (inside vanilla 35, outside SmolMC 16), window 300 | `zombie_acquires_player_in_the_sixteen_to_thirty_five_band_and_melee_attackes` | red on SmolMC — defect report ENT-edge_targets-01 |
 | Zombie acquisition, beyond bound | control 8.5 (hits ≤ 150) + far 48.0 (player steps -30.5, far zombie +17.5; > 39.01975 ceiling), far window 60, phase-3 re-approach persistence guard | `zombie_does_not_acquire_player_beyond_its_follow_range` | green on SmolMC |
-| Zombie pursuit/target-loss | first hit at 8.5 → player steps to 20.5 → second hit ≤ 220 (inside 35) → run west to zombie_x-38 → no third hit ≤ 80 | `zombie_keeps_its_target_within_thirty_five_and_drops_it_beyond` | red on SmolMC — defect report ENT-edge_targets-02 |
-| Sight (mustSee) acquisition gate | player sealed in the 3-high glass pen at 8.5 from the zombie: no damage ≤ 100; unseal → damage ≤ 200 | `zombie_does_not_acquire_a_player_it_cannot_see_until_los_returns` | green on SmolMC |
-| Melee attack-box vertical bound | player on a 2-block pedestal (feet +2.0) vs zombie at the base (attack box top +1.95, 0.05 gap); control pair on the same plane 2.0 apart | `zombie_cannot_melee_a_player_two_blocks_above_its_attack_box` | green on SmolMC |
-| Creeper acquisition | phase 1: creeper 27.5, no radius-3 `Explode` ≤ 120; phase 2: player steps to observed creeper_x-8 → `Explode` ≤ 250 + removal | `creeper_acquires_only_within_its_sixteen_block_follow_range` | green on SmolMC |
-| Skeleton acquisition | phase 1: bow skeleton 27.5, no arrow AddEntity ≤ 60; phase 2: player steps to observed skeleton_x-8 → arrow AddEntity ≤ 200 | `skeleton_acquires_only_within_its_sixteen_block_follow_range` | green on SmolMC |
+| Zombie pursuit/target-loss | first hit at gap 8.0 (coordinate 8.5) → player steps to coordinate 20.5 (gap 20.0) → second hit ≤ 220 (inside 35) → run west to zombie_x-38 → no third hit ≤ 80 | `zombie_keeps_its_target_within_thirty_five_and_drops_it_beyond` | red on SmolMC — defect report ENT-edge_targets-02 |
+| Sight (mustSee) acquisition gate | player sealed in the 3-high glass pen at gap 8.0 from the zombie (coordinate 8.5): no damage ≤ 100; unseal → damage ≤ 200 | `zombie_does_not_acquire_a_player_it_cannot_see_until_los_returns` | green on SmolMC |
+| Melee attack-box vertical bound | player on a 2-block pedestal (feet +2.0) vs zombie at the base (attack box top +1.95, 0.05 gap); same-plane control pair 2.0 apart AND a mirror one-block control pair (zombie C ON a 1-block pedestal, player 3 at its base — C's attack box y [feet, feet+1.95] overlaps player 3's y [feet-1, feet+0.8] by 0.8; mirror because the player-on-top form needs a floating-player window between step and block placement; player 3 steps FIRST while the eastward lane is clear — see T5 LIMITS) | `zombie_cannot_melee_a_player_two_blocks_above_its_attack_box` | green on SmolMC |
+| Creeper acquisition | phase 1: creeper coordinate 27.5 (gap 27.0), no radius-3 `Explode` ≤ 120; phase 2: player steps to observed creeper_x-8 → `Explode` ≤ 250 + removal | `creeper_acquires_only_within_its_sixteen_block_follow_range` | green on SmolMC |
+| Skeleton acquisition | phase 1: bow skeleton coordinate 27.5 (gap 27.0), no arrow AddEntity ≤ 40; phase 2: player steps to observed skeleton_x-8 → arrow AddEntity ≤ 200 | `skeleton_acquires_only_within_its_sixteen_block_follow_range` | green on SmolMC |
 | Owner retaliation LOS gate | wall between wolf (-2.5) and striker (3.5), owner at 0.5: punch registers, no bite ≤ 60 (blocked); wall removed (damage source ~60-68 old ≤ 100) → bite ≤ 150 | `wolf_owner_retaliation_requires_line_of_sight_to_the_attacker` | red (setup mask) on SmolMC — ENT-edge_targets-03 |
 | Support arithmetic | reach constant, band margins, UUID NBT | `edge_targets_support::edge_targets_support_self_check` (plain test) | green on SmolMC |
 
 The 16-35 acquisition-band finding (scout §6 open question): the band test
-expects the vanilla behaviour (a zombie 24.5 blocks away acquires and attacks,
+expects the vanilla behaviour (a zombie 24.0 blocks away — coordinate 24.5 — acquires and attacks,
 FOLLOW_RANGE 35 exact for an `"{}"` summon). SmolMC's flat acquisition bound
 `d2 <= 256.0` (`replication/mobs.rs:898`, the `Mob.createMobAttributes`
 default) under-acquires every valid vanilla target in (16, 35] — the test is
@@ -96,17 +99,18 @@ only once that is fixed.
 
 | ID | Class | Tests | Vanilla expectation (source) | Observed on SmolMC |
 | --- | --- | --- | --- | --- |
-| ENT-edge_targets-01 | DISCREPANCY | `edge_targets_zombie::zombie_acquires_player_in_the_sixteen_to_thirty_five_band_and_melee_attackes` | A zombie 24.5 blocks away acquires and melee-attacks: FOLLOW_RANGE 35.0 for an `"{}"` summon (`world/entity/monster/zombie/Zombie.java:136`; `SummonCommand.java:44-46` finalize=false — no spawn bonus), acquisition roll 1/5 per tick (`ai/goal/target/NearestAttackableTargetGoal.java:31,47-55` + `ai/goal/GoalSelector.java:114`), range test `distanceToSqr <= 35^2` (`ai/goal/target/TargetingConditions.java:74-82`); 24.5^2 = 600.25 <= 1225 | No acquisition within 300 ticks: the flat acquisition bound `d2 <= 256.0` (16 blocks, `replication/mobs.rs:898` — the `Mob.createMobAttributes` default) rejects 600.25 > 256. The per-mob FOLLOW_RANGE override (zombie 35) is not modeled. The machinery is live (the attack-box test's control at 2.0 hits), only the bound is wrong |
-| ENT-edge_targets-02 | DISCREPANCY | `edge_targets_zombie::zombie_keeps_its_target_within_thirty_five_and_drops_it_beyond` | A held target is kept while `distanceToSqr <= followDistance^2` = 35^2 and (mustSee) LOS memory lasts 30 ticks (`ai/goal/target/TargetGoal.java:36-70` `canContinueToUse`; `stop` clears the target, :78-82): a player at 20.5 (420.25 <= 1225) keeps the target and takes a second hit within 220 ticks | No second hit within 220 ticks at 20.5: SmolMC re-evaluates acquisition per sim tick with no retention state (the same flat `d2 <= 256.0`, `replication/mobs.rs:898`), so the zombie drops the target at 16 and never re-engages |
-| ENT-edge_targets-03 | MISSING | `edge_targets_wolf::wolf_owner_retaliation_requires_line_of_sight_to_the_attacker` (setup mask) | Owner retaliation with the LOS gate: `OwnerHurtByTargetGoal.canUse` (`world/entity/ai/goal/target/OwnerHurtByTargetGoal.java:26-45`) — owner damage source fresh (<= 100 ticks, `LivingEntity.java:1553-1555`), `TargetingConditions.DEFAULT` range -1 (unbounded) but `checkLineOfSight` required (`ai/targeting/TargetingConditions.java:89-95`) | Setup mask: `/summon minecraft:wolf` replies `commands.summon.failed` — `MobKind` (`replication/mobs.rs:43-64`) has no wolf (same root cause as CMB-edge_mobs-07 (extended) in the combat slice); the LOS gate is untestable on SmolMC until wolf spawning exists. The stock witness validates the full scenario |
+| ENT-edge_targets-01 | DISCREPANCY | `edge_targets_zombie::zombie_acquires_player_in_the_sixteen_to_thirty_five_band_and_melee_attackes` | A zombie 24.0 blocks away (coordinate 24.5) acquires and melee-attacks: FOLLOW_RANGE 35.0 for an `"{}"` summon (`world/entity/monster/zombie/Zombie.java:136`; `SummonCommand.java:46` finalize=false — no spawn bonus), acquisition roll 1/5 per tick (`ai/goal/target/NearestAttackableTargetGoal.java:43-51` + `ai/goal/GoalSelector.java:114`), range test `distanceToSqr <= 35^2` (`ai/targeting/TargetingConditions.java:79-87`); 24.0^2 = 576.0 <= 1225 | No acquisition within 300 ticks: the flat acquisition bound `d2 <= 256.0` (16 blocks, `replication/mobs.rs:898` — the `Mob.createMobAttributes` default) rejects 576.0 > 256. The per-mob FOLLOW_RANGE override (zombie 35) is not modeled. The machinery is live (the attack-box test's control at 2.0 hits), only the bound is wrong |
+| ENT-edge_targets-02 | DISCREPANCY | `edge_targets_zombie::zombie_keeps_its_target_within_thirty_five_and_drops_it_beyond` | A held target is kept while `distanceToSqr <= followDistance^2` = 35^2 and (mustSee) LOS memory lasts 30 ticks (`ai/goal/target/TargetGoal.java:40-76` `canContinueToUse`; `stop` clears the target, :89-93): a player at gap 20.0 (coordinate 20.5; 400.0 <= 1225) keeps the target and takes a second hit within 220 ticks | No second hit within 220 ticks at gap 20.0: SmolMC re-evaluates acquisition per sim tick with no retention state (the same flat `d2 <= 256.0`, `replication/mobs.rs:898`), so the zombie drops the target at 16 and never re-engages |
+| ENT-edge_targets-03 | MISSING | `edge_targets_wolf::wolf_owner_retaliation_requires_line_of_sight_to_the_attacker` (setup mask) | Owner retaliation with the LOS gate: `OwnerHurtByTargetGoal.canUse` (`world/entity/ai/goal/target/OwnerHurtByTargetGoal.java:23-45`) — owner damage source fresh (<= 100 ticks, `LivingEntity.java:1553-1555`), `TargetingConditions.DEFAULT` range -1 (unbounded) but `checkLineOfSight` required (`ai/targeting/TargetingConditions.java:89-95`) | Setup mask: `/summon minecraft:wolf` replies `commands.summon.failed` — `MobKind` (`replication/mobs.rs:43-64`) has no wolf (same root cause as CMB-edge_mobs-07 (extended) in the combat slice); the LOS gate is untestable on SmolMC until wolf spawning exists. The stock witness validates the full scenario |
 
 ## Traps found while tracing
 
 1. **`/summon` with an NBT argument skips `finalizeSpawn`.**
    `SummonCommand.register` passes `finalize=false` for the pos+nbt overload
-   (`SummonCommand.java:44-46`) — so an `"{}"`-summoned zombie's FOLLOW_RANGE
+   (`SummonCommand.java:46`) — so an `"{}"`-summoned zombie's FOLLOW_RANGE
    is EXACTLY 35 (no RANDOM_SPAWN_BONUS), while a pos-only summon gets
-   `35 * (1 + triangle(0, 0.11485))` ∈ [35, 39.01975)
+   `35 * (1 + triangle(0, 0.11485))` ∈ (30.98025, 39.01975) OPEN
+   (`RandomSource.java:62-64` — symmetric about zero)
    (`Mob.finalizeSpawn:1184-1193`). Every row in this slice summons with an
    NBT argument and the far rows keep a margin over BOTH the base and the
    bonus ceiling.
@@ -119,7 +123,8 @@ only once that is fixed.
    AddEntity — the far-zombie row at 40.5 timed out in `summon()`), and a mob
    that wanders off the edge falls into the void and despawns. Every placement
    in this slice stays inside the box with drift margin; the zombie far row
-   summons at +17.5 (14.5 blocks of east drift margin) and steps the player to
+   summons at coordinate +17.5 (13.5 blocks of east drift margin to the last
+   block column x=31; world edge x=32) and steps the player to
    -30.5 (gap 48 > 39.01975); the phase-2 approaches step to the observed mob
    position - 8 (west side). Stock worlds are infinite, so the same geometry
    is backend-independent.
@@ -133,12 +138,17 @@ only once that is fixed.
    `RandomStrollGoal` can carry a mob a full 10 blocks per burst
    (`DefaultRandomPos.getPos(mob, 10, 7)`), 1/60 per tick. The far rows keep
    margins (zombie far: 48, 8.98 over the 39.01975 bonus ceiling;
-   creeper/skeleton 27.5: 11.5 over the bound) and the windows are set BELOW
-   the worst-case innocent signal for EVERY seed (creeper ≥ ~141 ticks to
-   detonate vs window 120; skeleton ≥ ~68 to shoot vs window 60; zombie far:
-   a drifted-into-range acquisition plus pathing needs ≥ ~200 ticks vs the
-   60-tick negative window ending ~123 ticks after the summon) so no seed can
-   false-fail — the residual class is a masked defect, never a flaky red.
+   creeper/skeleton gap 27.0 (coordinates 27.5): 11.0 over the bound) and the
+   windows are set BELOW
+   the worst-case innocent signal: creeper ≥ ~161 ticks to detonate (close
+   27→3 ≈ 96 at 0.25 + 30 fuse) vs window 120 — a hard bound; skeleton's
+   earliest innocent arrow is ~62-90 (burst duration not precisely bounded
+   from unz) vs window 40 — safe for every realistic seed, residual is the
+   disclosed bounded-RNG flake class; zombie far: a drifted-into-range
+   acquisition plus pathing needs ≥ ~200 ticks vs the 60-tick negative
+   window ending ~123 ticks after the summon. The windows cannot false-fail
+   on a realistic seed; the residual flake class is disclosed, never a
+   masked defect.
 5. **The phase-2 step target is the OBSERVED mob position - 8** (west side,
    in-world — trap 2), not a fixed coordinate, so phase 2's
    inside-the-bound gap is 8 ± sync staleness regardless of phase-1 drift
@@ -155,16 +165,27 @@ only once that is fixed.
    (`replication/mobs.rs` `sim_tick_mobs`: 1000 ms attack cooldown = 20
    virtual ticks, 1 s bow draw = 20 ticks, `swell_ticks >= 30`): the bounded
    tick windows of this slice map 1:1 onto virtual ticks on both backends.
-9. **The SmolMC harness backend tracks mobs only 32 blocks from the player.**
+9. **The SmolMC harness backend tracks mobs only within a 32-block Chebyshev
+   chunk window** (a per-axis chunk square intersected with a 32-block cap —
+   not a Euclidean circle).
    The library (embedded + test-harness) default is `LIBRARY_VIEW_DISTANCE = 2`
    (`crates/sessions/src/properties.rs:754` — "the library keeps SmolMC's
    accepted M1-M4B arena radius"; only the server binary reads
    `server.properties`, default 10). The client's viewDistance 8 request is
    clamped to the server value (vanilla `ChunkMap.getPlayerViewDistance`
    `[2, serverViewDistance]`, applied at `lib.rs` `play()` →
-   `player.set_view_distance`), so the entity tracking range is
-   `min(clientTrackingRange*16, viewDistance*16)` = `min(160, 32)` = 32 for
-   every SmolMC mob. Measured directly (throwaway probe): mobs at 12-30 blocks
+   `player.set_view_distance`). SmolMC's mob-tracking gate applies NO
+   per-type range term: it is the per-axis CHUNK test `tracks()`
+   (`crates/world/src/lib.rs:222-229`: |dx| and |dz| chunk distances each
+   <= viewDistance chunks — a Chebyshev 5x5-chunk square at view distance 2)
+   intersected with the distance cap `viewDistance*16 = 32` (`TrackedEntity
+   .updatePlayer`). Vanilla's per-type term would be 128 for these mobs —
+   `clientTrackingRange(8)*16` (`EntityTypes.java:349` zombie, `:199`
+   creeper, `:309` skeleton; `ChunkMap.java:1609` `visibleRange =
+   min(getEffectiveRange, playerViewDistance*16)`) — not the 160 once
+   written here (160 is WOLF, `EntityTypes.java:347`, unspawnable); the
+   conclusion is unchanged: `viewDistance*16 = 32` dominates.
+   Measured directly (throwaway probe): mobs at 12-30 blocks
    pair and stay paired; at 43-61 they get `RemoveEntities` one tick after the
    player steps out to 38+; re-approaching to ≤ 32 re-pairs them (a fresh
    AddEntity). Two consequences keep far-window negatives honest: (a) an
@@ -173,8 +194,10 @@ only once that is fixed.
    victim's DamageEvent (`apply_damage` targets the player, not gated on the
    mob's viewer set), so an over-acquiring far mob is still observable. The
    zombie far row therefore asserts persistence through a phase-3 re-approach
-   instead of continuous tracking (stock, at view-distance 10 → range 128,
-   tracks the same mob throughout — one identical assertion for both backends).
+   instead of continuous tracking (stock: server view-distance 10, client
+   request 8 → visibleRange = min(128, 128) = 128, `ChunkMap.java:1609` —
+   tracks the same mob throughout; one identical assertion for both
+   backends).
    Note the sibling `attributes_matrix.rs`
    `client_tracking_range_boundary_pairs_inside_and_untracks_outside` test is
    red on SmolMC for an unrelated reason (`bat` is not a spawnable `MobKind` —
@@ -184,12 +207,12 @@ only once that is fixed.
 ## Open questions
 
 - **The strict 15-block strafe band** of `RangedBowAttackGoal` (attackRadius
-  15, `AbstractSkeleton.java:59`) sits 1 block inside the 16 acquisition
+  15, `AbstractSkeleton.java:58`) sits 1 block inside the 16 acquisition
   bound: a skeleton acquired at 15-16 strafes immediately, one acquired below
   15 closes at most 1 block first — no wire-stable separation exists, so no
   row probes it (see Not covered).
 - **HurtByTargetGoal retention memory**: `start` sets `unseenMemoryTicks =
-  300` → 150 ticks without LOS (`HurtByTargetGoal.java:78`), versus 30 for
+  300` → 150 ticks without LOS (`HurtByTargetGoal.java:72`), versus 30 for
   the natural goal — but for the spawnable six the punch distance (≤ 6.0) is
   already inside every natural acquisition bound, so the natural goal holds
   the target first and the 150-vs-30 memory is not wire-separable within a
@@ -221,7 +244,8 @@ only once that is fixed.
   on SmolMC — ENT-edge_sync-09).
 - **Melee-reach horizontal exactness** (first-hit distance ≈ 1.4283 axis
   threshold): not wire-separable — the first hit lands within one tick of
-  movement past the threshold (0.23 stock / 0.13 SmolMC) and position sync
+  movement past the threshold (~0.23 stock — window-sizing assumption, not
+  unz-derived displacement / 0.13 SmolMC) and position sync
   granularity blurs it; the vertical bound (attack-box y) IS asserted (the
    attack-box test). Combat covers damage/cadence at close range.
 - **`OwnerHurtTargetGoal`** (wolf targets whoever hurt its OWNER): the same
@@ -241,7 +265,8 @@ only once that is fixed.
 - `edge_ai_targeting::chasing_zombie_head_yaw_tracks_the_target` — head-yaw.
 - `edge_ai_swell::creeper_swell_requires_line_of_sight_to_the_player` — the
   swell LOS gate (creeper + Explode signal at 2.0 blocks); this slice's LOS
-  row is the zombie ACQUISITION gate (mustSee) at 8.5 blocks with the damage
+  row is the zombie ACQUISITION gate (mustSee) at gap 8.0 (coordinate 8.5)
+  with the damage
   signal.
 - `edge_ai_animals` — Tempt/Panic range behaviour.
 - `combat::edge_mobs_*` — melee damage, cadence, arrow lattice, blast damage.
@@ -276,9 +301,13 @@ bound `d2 <= 256.0` -> `d2 <= 64.0` (16 -> 8 blocks,
   (control pair d^2 = 4 <= 64 still acquires and hits; the vertical attack-box
   bound is untouched by the mutation) — no collateral damage.
 - **Not a discriminator**: the LOS-gate test still passes on the mutant —
-  wander drift (<= 0.08/tick, bursts <= 10) can carry its 8.5-block zombie
-  inside the mutated bound within the 300-tick window; that test pins the LOS
-  gate, not the distance bound.
+  its zombie summons at coordinate 8.5 (HOME x=0.5 ⇒ gap 8.0, d²=64.0
+  EXACTLY) and the mutant filter `d2 <= 64.0` is INCLUSIVE, so 64.0 ≤ 64.0
+  holds from tick 0 (no wander drift needed; the sealed phase blocks
+  acquisition by LOS regardless, and the unseal phase re-acquires inside the
+  mutated bound). Knife edge: a STRICT `d2 < 64.0` mutant would flip this row
+  red. T4's windows are `tick_bulk(100)` + `step_until(…, 200)`, not a single
+  300-tick window. The test pins the LOS gate, not the distance bound.
 - T1 band / T3 pursuit are baseline-red and excluded as mutant evidence (a
   baseline red cannot establish a kill by merely failing again).
 

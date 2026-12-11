@@ -18,16 +18,18 @@ use crate::vanilla_likeness::harness::packets::Cb;
 ///   (`world/entity/monster/Monster.java:116-118` =
 ///   `Mob.createMobAttributes().add(ATTACK_DAMAGE)`), so the creeper's
 ///   FOLLOW_RANGE is the base 16.0 (`world/entity/Mob.java:174-175`). The
-///   `"{}"` summon passes `finalize=false` (`SummonCommand.java:44-46`): no
+///   `"{}"` summon passes `finalize=false` (`SummonCommand.java:46`): no
 ///   RANDOM_SPAWN_BONUS, bound EXACTLY 16. Acquisition:
 ///   `Creeper.java:75` `NearestAttackableTargetGoal<>(this, Player.class,
 ///   true)` -> `TargetingConditions.forCombat().range(16)` (mustSee; sight is
 ///   clear on flat ground); roll 1/5 per tick — `GoalSelector.tick`
-///   evaluates `canUse` every tick (`NearestAttackableTargetGoal.java:47-55`).
+///   evaluates `canUse` every tick (`NearestAttackableTargetGoal.java:43-51`).
 ///   `SwellGoal.canUse` (`ai/goal/SwellGoal.java:20-24`) needs a live target
 ///   within `distanceToSqr < 9.0`; `Creeper.tick` runs the fuse to
-///   `explodeCreeper` (radius `DEFAULT_EXPLOSION_RADIUS` 3, `Creeper.java:54`).
-/// PATH: phase 1 — creeper at 27.5 (bound 16 + margin 11.5), player at HOME:
+///   `explodeCreeper` (radius = the instance field `explosionRadius`,
+///   default 3, `Creeper.java:58`, NBT default `:122`, applied at `:241-244`).
+/// PATH: phase 1 — creeper at coordinate 27.5 (gap 27.0; bound 16 + margin
+///   11.0), player at HOME:
 ///   120 ticks; a targetless creeper only strolls
 ///   (`WaterAvoidingRandomStrollGoal`, `Creeper.java:72`, 1/60 per tick,
 ///   `RandomStrollGoal.canUse`), so the worst realistic drift stays outside
@@ -42,8 +44,9 @@ use crate::vanilla_likeness::harness::packets::Cb;
 ///   250 ticks of phase 2 and the creeper removed.
 /// WHY: phase 1's worst-case innocent detonation needs two early stroll
 ///   bursts, each carrying the creeper a full 10 blocks toward the player
-///   (`DefaultRandomPos.getPos(mob, 10, 7)`), to reach 7.5 by ~tick 115, then
-///   ~18 to close to 3 and 30 of fuse: >= ~163 ticks > 120, and two aligned
+///   (`DefaultRandomPos.getPos(mob, 10, 7)`), to reach 7.0 (27.0 - 20) by
+///   ~tick 115, then ~16 to close to 3 and 30 of fuse: >= ~161 ticks > 120,
+///   and two aligned
 ///   full-length strolls are far outside a typical seed (one burst expected
 ///   per 60 ticks). Phase 2's budget from the mark: acquisition roll <= ~150
 ///   worst (P(0.8^29) ~ 1.6e-3) + closing 8 -> 3 (20 ticks at 0.25; ~42 at
@@ -51,11 +54,18 @@ use crate::vanilla_likeness::harness::packets::Cb;
 ///   target makes phase 2 independent of phase-1 drift. The player stands
 ///   ~3 blocks from the detonation and takes blast damage (EASY); the
 ///   assertions are the Explode packet and the removal, not health.
-/// DETECTS: a backend that acquires beyond FOLLOW_RANGE 16 and detonates in
-///   phase 1 (gross over-acquisition); a backend that never acquires (no
-///   phase-2 explosion); a wrong blast radius.
+/// DETECTS: a backend whose swell/blast triggers WITHOUT the 3-block closing
+///   (an immediate detonation at gap 27.0 — a broken swell-band
+///   implementation; `SwellGoal.canUse` needs `distanceToSqr < 9.0`,
+///   `SwellGoal.java:20-24`); a backend that never acquires (no phase-2
+///   explosion); a wrong blast radius. NOT DETECTED: a moderately inflated
+///   acquisition bound — even after acquiring, the creeper must close
+///   27.0 -> 3 (~96 ticks at 0.25) plus the 30-tick fuse (~131 ticks total)
+///   versus the 120-tick window, so its detonation lands OUTSIDE phase 1
+///   whatever the bound value; the real 16-vs-35 defect is hunted by the
+///   zombie band test (T1).
 /// LIMITS: pre-acquisition stroll is bounded-RNG — the phase-1 window (120)
-///   is deliberately shorter than the worst-case innocent detonation (~163),
+///   is deliberately shorter than the worst-case innocent detonation (~161),
 ///   so a backend with a moderately inflated bound would typically detonate
 ///   after the window and is NOT caught by this row (the zombie band test
 ///   covers the real 16-vs-35 defect); the explosion centre y is not asserted
@@ -73,8 +83,8 @@ async fn scenario_acquisition_band(b: &Backend) {
     assert!(
         !ev1.iter()
             .any(|e| matches!(&e.pkt, Cb::Explode { radius, .. } if (*radius - 3.0).abs() < 0.01)),
-        "a creeper 27.5 blocks away is beyond the creeper FOLLOW_RANGE 16: \
-         it must not acquire, swell or explode:\n{}",
+        "a creeper 27.0 blocks away (coordinate 27.5) is beyond the creeper \
+         FOLLOW_RANGE 16: it must not acquire, swell or explode:\n{}",
         fmt_events(&ev1)
     );
     assert!(

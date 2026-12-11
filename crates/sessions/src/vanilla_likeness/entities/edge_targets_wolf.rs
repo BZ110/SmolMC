@@ -15,23 +15,23 @@ use crate::vanilla_likeness::harness::backend::Backend;
 use crate::vanilla_likeness::harness::fmt_events;
 use crate::vanilla_likeness::harness::packets::out;
 
-/// VANILLA: `world/entity/ai/goal/target/OwnerHurtByTargetGoal.java:26-45`
+/// VANILLA: `world/entity/ai/goal/target/OwnerHurtByTargetGoal.java:23-45`
 ///   `canUse`: a tame, non-sitting wolf whose owner has a
 ///   `getLastDamageSource(100)` (age <= 100 game ticks,
 ///   `LivingEntity.java:1553-1555`: `gameTime - lastDamageStamp > timeout ->
 ///   null`) that is not `#minecraft:no_wolf_retaliation`, then
 ///   `canAttack(owner.getLastHurtByMob(), TargetingConditions.DEFAULT)`.
-///   `TargetingConditions.DEFAULT` (`ai/targeting/TargetingConditions.java:13`)
+///   `TargetingConditions.DEFAULT` (`ai/targeting/TargetingConditions.java:12`)
 ///   is `forCombat()` with range left at -1 — the range check at lines 74-82
 ///   is SKIPPED (retaliation is unbounded in distance) — but
 ///   `checkLineOfSight` stays TRUE: lines 89-95 require
 ///   `mob.getSensing().hasLineOfSight(target)` — an eye-to-eye COLLIDER
-///   raycast, clear only on MISS (`LivingEntity.java:3556-3568`). A full-cube
+///   raycast, clear only on MISS (`LivingEntity.java:3556-3569`). A full-cube
 ///   block in the ray blocks it. `start` sets the wolf's target to the
 ///   attacker; `Wolf.registerGoals` (`world/entity/animal/wolf/Wolf.java:133`)
 ///   gives it `MeleeAttackGoal(this, 1.0D, true)` (speed 1.0 x 0.30 MOVEMENT
 ///   SPEED, `Wolf.java:206-208`) and the bite lands inside the melee reach
-///   (`Mob.isWithinMeleeAttackRange`, `Mob.java:1459-1476`).
+///   (`Mob.isWithinMeleeAttackRange`, `Mob.java:1459-1475`).
 ///   The `Owner` NBT makes the summoned wolf tame
 ///   (`TamableAnimal.readAdditionalSaveData`; the same fixture pattern as
 ///   `combat::edge_mobcfg_hostiles::wolf_defends_owner`); the player's punch
@@ -83,6 +83,14 @@ async fn scenario_owner_retaliation_los(b: &Backend) {
         );
     }
     let owner = setup(b, Env::NIGHT_SURVIVAL).await;
+    // F-10: EASY is load-bearing for the bite's damage scale; asserted on the
+    // stock side (the SmolMC side is fixture-masked above, so it never
+    // reaches here).
+    assert_eq!(
+        owner.observed_difficulty(),
+        Some(1),
+        "PRECONDITION: a joining player receives ChangeDifficulty(EASY = 1)"
+    );
     let owner_id = owner.entity();
     let striker = b.join("Striker").await;
     let striker_id = striker.entity();

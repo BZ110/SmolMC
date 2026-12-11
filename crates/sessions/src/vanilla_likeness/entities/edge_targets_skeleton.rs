@@ -17,7 +17,7 @@ use crate::vanilla_likeness::harness::fmt_events;
 ///   `createAttributes` adds only `MOVEMENT_SPEED 0.25` to
 ///   `Monster.createMonsterAttributes()`, so the skeleton's FOLLOW_RANGE is
 ///   the base 16.0 (`world/entity/Mob.java:174-175`); the `"{}"`/equipment
-///   summon passes `finalize=false` (`SummonCommand.java:44-46`): no
+///   summon passes `finalize=false` (`SummonCommand.java:46`): no
 ///   RANDOM_SPAWN_BONUS, bound EXACTLY 16. Acquisition:
 ///   `AbstractSkeleton.java:91` `NearestAttackableTargetGoal<>(this,
 ///   Player.class, true)` -> `forCombat().range(16)`, roll 1/5 per eligible
@@ -25,10 +25,10 @@ use crate::vanilla_likeness::harness::fmt_events;
 ///   (`equipment:{mainhand:{id:"minecraft:bow"}}` — loaded through
 ///   `onEquipItem` -> `reassessWeaponGoal`, `AbstractSkeleton.java:206-213`,
 ///   which swaps the melee goal for `RangedBowAttackGoal`, prio 4, built with
-///   attackRadius 15 / minAttackInterval 20 at `AbstractSkeleton.java:59`,
+///   attackRadius 15 / minAttackInterval 20 at `AbstractSkeleton.java:58`,
 ///   re-set to `getAttackInterval()` = 40 off HARD,
-///   `AbstractSkeleton.java:141-166`).
-///   `RangedBowAttackGoal.tick` (`ai/goal/RangedBowAttackGoal.java:130-142`):
+///   `AbstractSkeleton.java:141-160`).
+///   `RangedBowAttackGoal.tick` (`ai/goal/RangedBowAttackGoal.java:143-145`):
 ///   with a target and LOS, `--attackTime <= 0 && seeTime >= -60` starts the
 ///   bow draw immediately (attackTime begins at -1) and the arrow is fired
 ///   after a >= 20-tick draw (`performRangedAttack`,
@@ -38,35 +38,44 @@ use crate::vanilla_likeness::harness::fmt_events;
 ///   `RangedAttackMob.java:10-12`). Arrows track from
 ///   `clientTrackingRange(4)` x 16 = 64 blocks (`EntityTypes.java:161`,
 ///   `ChunkMap.java:1281`).
-/// PATH: phase 1 — bow skeleton at 27.5 (bound 16 + margin 11.5), player at
-///   HOME: 60 ticks; a targetless skeleton never starts the bow goal
+/// PATH: phase 1 — bow skeleton at coordinate 27.5 (gap 27.0; bound 16 +
+///   margin 11.0), player at HOME: 40 ticks; a targetless skeleton never
+///   starts the bow goal
 ///   (`canUse` needs a target), so no arrow can exist. Phase 2 — the player
 ///   steps to the skeleton's OBSERVED position - 8 (west side, keeping the
 ///   player inside the finite SmolMC world x ∈ [-32, 31]; gap 8, strictly
 ///   inside 16 for every seed): acquisition -> first bow goal tick starts the
 ///   draw -> arrow AddEntity within ~21 ticks of acquisition.
-/// EXPECT: (1) no arrow AddEntity in the 60-tick phase-1 window and the
+/// EXPECT: (1) no arrow AddEntity in the 40-tick phase-1 window and the
 ///   skeleton still tracked; (2) an arrow AddEntity within 200 ticks of
 ///   phase 2.
 /// WHY: phase 1's worst-case innocent arrow needs two stroll bursts (burst 1
-///   moves <= 10 blocks — `DefaultRandomPos.getPos(mob, 10, 7)` — so 27.5
-///   stays > 16 after it; burst 2 then carries the skeleton inside the bound):
-///   even with both bursts triggering at the earliest possible ticks, the
-///   arrow cannot spawn before ~tick 68 (arrive ~41 + 6 to cross the bound +
-///   1/5-per-tick roll + >= 20 draw), so window 60 is safe for EVERY seed —
-///   and an inflated-bound backend (which acquires at 27.5 within ~5 ticks)
-///   would fire its first arrow at ~tick 25, well inside the window. Phase
+///   moves <= 10 blocks — `DefaultRandomPos.getPos(mob, 10, 7)` — so the
+///   27.0 gap stays > 16 after it; burst 2 then carries the skeleton inside
+///   the bound): even with both bursts triggering at the earliest possible
+///   ticks, the arrow cannot spawn before ~tick 62-90 (arrive ~41 + 6 to
+///   cross the bound + 1/5-per-tick roll + >= 20 draw; the burst duration is
+///   not precisely bounded from unz), so window 40 keeps a ~22-50-tick
+///   margin below the earliest innocent arrow — safe for every realistic
+///   seed; the residual is the disclosed bounded-RNG flake class (a
+///   pathological earliest-rolls alignment), not an "every seed" guarantee —
+///   and an inflated-bound backend (which acquires at 27.0 within ~5 ticks)
+///   would fire its first arrow at ~tick 25-30, still inside 40. Phase
 ///   2's budget: acquisition ~5 expected (1/5 roll per tick —
 ///   `GoalSelector.tick` evaluates `canUse` every tick) + >= 20 draw + flight
 ///   into the 64-block arrow tracking range <= ~200. A mid-step acquisition
 ///   only produces an extra (uncounted, pre-mark) arrow; the 60-tick EASY
 ///   cadence guarantees further arrows inside the window.
 /// DETECTS: a backend that acquires beyond FOLLOW_RANGE 16 and shoots in
-///   phase 1 (an inflated bound would fire within ~25+21 ticks of the window
-///   start — inside 60); a backend that never acquires or never shoots.
-/// LIMITS: pre-acquisition stroll is bounded-RNG — the phase-1 window (60) is
-///   deliberately below the worst-case innocent arrow (~68, itself a
-///   earliest-rolls alignment); the 15-block strafe band is NOT probed — it
+///   phase 1 (an inflated bound would acquire within ~5 ticks and fire its
+///   first arrow within ~25-30 ticks of the window start — inside 40); a
+///   backend that never acquires or never shoots.
+/// LIMITS: pre-acquisition stroll is bounded-RNG — the phase-1 window (40) is
+///   deliberately below the earliest innocent arrow (~62-90, itself an
+///   earliest-rolls alignment with the burst duration not precisely bounded
+///   from unz): every realistic seed is safe, and the residual is the
+///   disclosed bounded-RNG flake class; the 15-block strafe band is NOT
+///   probed — it
 ///   sits 1 block inside the 16 acquisition bound, so no wire-stable
 ///   separation exists (a skeleton acquired at 15-16 strafes at once, one
 ///   acquired below 15 closes <= 1 block first); arrow HIT is not asserted
@@ -85,11 +94,12 @@ async fn scenario_acquisition_band(b: &Backend) {
     )
     .await;
     let m1 = c.mark();
-    b.tick_bulk(60).await;
+    b.tick_bulk(40).await;
     let ev1 = c.events_since(m1);
     assert!(
         adds_of(&ev1, "arrow").is_empty(),
-        "a skeleton 27.5 blocks away is beyond the skeleton FOLLOW_RANGE 16: \
+        "a skeleton 27.0 blocks away (coordinate 27.5) is beyond the skeleton \
+         FOLLOW_RANGE 16: \
          it must not acquire and shoot:\n{}",
         fmt_events(&ev1)
     );
