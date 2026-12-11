@@ -79,3 +79,6 @@ mod edge_targets_skeleton;
 mod edge_targets_support;
 mod edge_targets_wolf;
 mod edge_targets_zombie;
+
+mod ent_stock_witness;
+mod ent_stock_witness_arrows;
