@@ -5,6 +5,12 @@
 ## Mandatory reading order
 README → 00_PRODUCT_THESIS → 01_REFERENCE_ARCHIVE_AUDIT → 02_ARCHITECTURE → 03_PROTOCOL_777 → 04_MINIMUM_SERVER → 05_WORLD_INSTANCES → 07_FEATURES_AND_ZERO_IDLE → 09_JAVA_API_AND_BRIDGE → 12_VALIDATION → 13_ROADMAP → 16_CAPABILITY_CATALOG → 18_SOURCES → 21_SECURITY_AND_TRUST → 22_AI_BUILD_HANDOFF.
 
+## Local operational state and AI-assisted validation
+- Keep live operational state (active session queues, temporary worktree paths, local resource limits, and private operational notes) in the Git-ignored `.agent-state/` directory (primarily `.agent-state/SESSION_STATE.md`), never in tracked files.
+- On a fresh clone where `.agent-state/` is absent, initialize it from `docs/templates/SESSION_STATE.template.md` and consult `docs/SESSION_STATE.md` and `docs/vanilla-likeness/HANDOFF.md` for public engineering history.
+- For vanilla-likeness parity development, follow `docs/vanilla-likeness/AGENT_DEBRIEF.md` and `docs/vanilla-likeness/AUTHORING.md`.
+- AI-based non-author validation in fresh sessions provides **automated review** (complemented by unmodified stock 26.3 differential tests and mutation testing); always label it as automated review, not independent human review.
+
 ## Grounding rules
 - Target protocol exactly 777 (MC 26.3) initially. No speculative packet IDs, fields, order, or NBT formats. Verify against maintained protocol documentation and, if authorized to inspect, the user-owned reference archive.
 - Treat all API examples as **illustrative**, not compiling code or promised signatures.

@@ -1,17 +1,17 @@
 # Independent Vanilla Parity Validation Ledger
 
-All validations in this document were performed by independent `research` sub-agents auditing test modules strictly against vanilla Minecraft 26.3 source and data in `unz/net/minecraft/**` and `unz/data/minecraft/**` (and wire codecs in `harness/`), without reading SmolMC production mechanics.
+All validations in this document were performed via **automated independent review**—fresh, non-author AI validation sessions auditing test modules strictly against vanilla Minecraft 26.3 source and data in `unz/net/minecraft/**` and `unz/data/minecraft/**` (and wire codecs in `harness/`), without reading SmolMC production mechanics. This is automated non-author review complemented by unmodified stock 26.3 differential witnesses and mutation testing, not independent human review.
 
 Tests newly added after a validator's audit remain **Awaiting validation** until reviewed by an independent sub-agent not involved in authoring them.
 
 ## Wave A Independent Validation Round (2026-12-06)
 
 ### Auditors
-- `Validator-World-Protocol` (`[redacted-conversation]`)
-- `Validator-Combat` (`[redacted-conversation]`)
-- `Validator-Survival` (`[redacted-conversation]`)
-- `Validator-Items-Crafting` (`[redacted-conversation]`)
-- `Validator-Blocks-Entities` (`[redacted-conversation]`)
+- `Validator-World-Protocol` (automated non-author review session)
+- `Validator-Combat` (automated non-author review session)
+- `Validator-Survival` (automated non-author review session)
+- `Validator-Items-Crafting` (automated non-author review session)
+- `Validator-Blocks-Entities` (automated non-author review session)
 
 ### Cross-Cutting Harness Note
 - **Flat-world surface Y**: Vanilla `FlatLevelGeneratorSettings.getDefault` + `FlatLevelSource` + `overworld.json` (`min_y: -64`) puts flat bedrock at `y = -64` and `grass_block` surface at `y = -61` (`spawn y = -60.0`), verified by `world::generation::flat_default_layers_match_vanilla_y_levels_and_plains_biome`. Pre-existing `Spec::survival()` fixtures across `combat`, `survival`, `blocks`, `items`, `crafting`, and earlier `world` modules operate on the server-provided spawn height (`y = 64.0`, ground `y = 63`) via `client.position()` or fixture coordinates; tests where dynamic `client.position()` is sufficient were updated to avoid hardcoding `64.0`, while `[2, 64, 0]` / `y = 63` terrain assumptions remain explicitly tracked under `WLD-10` / `Spec::survival()`.
@@ -46,8 +46,8 @@ Tests newly added after a validator's audit remain **Awaiting validation** until
 ## Wave B Independent Validation Round & Wave A Re-Audit (2026-12-06)
 
 ### Auditors
-- `Validator-WaveB-Blocks-Entities` (`[redacted-conversation]`)
-- `Validator-WaveB-World-Combat-Items` (`[redacted-conversation]`)
+- `Validator-WaveB-Blocks-Entities` (automated non-author review session)
+- `Validator-WaveB-World-Combat-Items` (automated non-author review session)
 
 ### Wave A Re-Audit Verdicts (after fixes applied)
 - `protocol/join.rs`, `world/chunks.rs`, `world/movement.rs`, `world/commands.rs`, `world/protocol_edge.rs`, `survival/air.rs`, `survival/food.rs`, `items/hands.rs`, `items/containers.rs`, and `entities/ai.rs`: **APPROVED**.
@@ -344,7 +344,7 @@ Executed on macOS arm64 with native OpenJDK 25.0.5 (`/opt/homebrew/opt/openjdk@2
      - `LeverBlock.useWithoutItem` (`LeverBlock.java:71`) passes `(Player) null` to `pull()`, so BOTH actor and observer hear `block.lever.click`. Corrected `blocks::redstone::lever_toggles_with_sound_and_strongly_powers_attached_block` (Candidate). Re-verified all 9 other actor-sound sites in `unz/`.
      - `ServerPlayer.drop` (`ServerPlayer.java:2261-2263`) calls `setRemoteSlot()`, suppressing `ContainerSlot` back to the dropper; `items::hands::drop_does_not_swing_for_self` (approved contract, strengthened 22:07) needs `refresh(&s, &a).await;` before asserting `slot36.count == 9` on vanilla. Flagged for user authorization (not silently edited).
      - `FishingHook.onGround()` oscillates `true/false` every tick on dry ground (`FishingHook.java:242-251` + `Entity.java:832-835`) while `EntityTypes.FISHING_BOBBER` syncs every 5 ticks; confirmed `entities/fishing.rs` is race-free under virtual-clock `until`+`settle`.
-3. **Passing-test mutation audit (8/8 killed in isolated APFS copy `/tmp/vl-work/mut-audit-20261206`, removed after run):**
+3. **Passing-test mutation audit (8/8 killed in an isolated APFS copy, removed after run):**
    - `mut-audit-20261206-fluids-delay.log` (`fluids.rs:65` `250ms -> 200ms`): killed `water_bucket_source_spreads_sideways_after_five_ticks`, control `lava_bucket_spreads_sideways_after_thirty_ticks_in_overworld` passed.
    - `mut-audit-20261206-armor-toughness.log` (`inventory.rs:535` `toughness / 4. -> / 8.`): killed `piece_diamond_chestplate`, control `piece_iron_chestplate` passed.
    - `mut-audit-20261206-shield-cooldown.log` (`combat.rs:218` `100 -> 60`): killed `axe_disables_shield_for_100_ticks`, control `shield_blocks_frontal_hit_after_delay` passed.
@@ -474,7 +474,7 @@ Fresh non-author `vl-validator` session (source-only, no cargo) audited the
 four recovered ENT-batch files (`fishing_deep.rs`, `lifecycle_deep.rs`,
 `loot_xp_matrix.rs`, `projectile_matrix.rs`, 37 tests) against `unz/` with
 expectations reconstructed before reading any author claim. Full report:
-`scratchpad/entities/VALIDATION_ENT_BATCH.md` (saved verbatim, with a
+the local entities validation ledger (`VALIDATION_ENT_BATCH.md`) (saved verbatim, with a
 coordinator addendum).
 
 - `lifecycle_deep.rs` 8/8 and `loot_xp_matrix.rs` 16/16: source-ACCEPTED.
@@ -528,10 +528,10 @@ coordinator addendum).
 
 ### Gate-2 execution verification, 2026-12-10 (job done 09:39; validator addendum E1/E2)
 
-The corrections verification job (`scratchpad/entities/ent_verify_*.log`,
+The corrections verification job (the local verification logs (`ent_verify_*.log`),
 `--test-threads=1`) confirms the re-audit predictions exactly, and the fresh
 validator re-confirmed (addendum E1/E2, saved verbatim at
-`scratchpad/entities/VALIDATION_ENT_BATCH.md`) that **nothing changes the
+the local entities validation ledger (`VALIDATION_ENT_BATCH.md`)) that **nothing changes the
 verdicts**:
 
 - `fishing_deep` 1/4: the corrected T1

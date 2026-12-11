@@ -22,7 +22,7 @@ Last updated 2026-12-11 (~03:30 Toronto).
   3 mutation controls M1/M2/M3). Coordinator mechanical verification PASS (3 .rs
   cmp-identical + SHA-match; area doc staging-only canonical 50c11c2e…/523; logs
   dev 2/11/10 + stock 10/10 + M1/M2/M3; main untouched). **gate-1 validator
-  LAUNCHED** (fresh non-author, `[redacted-session]`) — KEY checks:
+  LAUNCHED** (fresh non-author, automated session) — KEY checks:
   recurrence + inertia constants (`getInertia()` not found by coordinator grep —
   trace it), SmallFireball 5.0/fireball, the owner-removal DEAD-CODE claim, the 11
   reds genuine, the 10 stock witnesses, corrections 2/3/4/5, mutation validity,
@@ -32,7 +32,7 @@ Last updated 2026-12-11 (~03:30 Toronto).
   the next P2 family (edge_loot2 I1 / H3 attributes) into the freed slot. Queue
   unchanged: ENT gate-3 stretch tiers, N-4 → combat slice, acquisition-metric
   DISCREPANCY → fidelity slice, edge_evt F-4/F-5/F-6/D-2.
-- Detail: `scratchpad/entities/VALIDATION_ENT_BATCH.md` (~810 lines). 14 unpushed
+- Detail: local operational log (`entities/VALIDATION_ENT_BATCH.md`) (~810 lines). 14 unpushed
   local commits (origin/main `e1985e9`; coordinator has NOT pushed).
 
 ## Entities checkpoint, 2026-12-11 (~03:15)
@@ -78,7 +78,7 @@ Last updated 2026-12-11 (~03:30 Toronto).
   next P2 family (edge_loot2 I1 / H3 attributes) into the freed slot. Remaining
   queue unchanged: ENT gate-3 stretch tiers, N-4 → combat slice, acquisition-metric
   DISCREPANCY → fidelity slice, edge_evt F-4/F-5/F-6/D-2.
-- Detail: `scratchpad/entities/VALIDATION_ENT_BATCH.md` (804 lines). 14 unpushed
+- Detail: local operational log (`entities/VALIDATION_ENT_BATCH.md`) (804 lines). 14 unpushed
   local commits (origin/main `e1985e9`; coordinator has NOT pushed).
 
 ## Entities checkpoint, 2026-12-11 (~00:40)
@@ -101,7 +101,7 @@ Last updated 2026-12-11 (~03:30 Toronto).
   polish only). edge_persist = gate-1 ACCEPT + gate-2 1/1/10 + gate-3 stock 10/10 +
   gate-4 mutation 3/3 + O-1 polish.
 - **edge_proj (P2, E-family) LAUNCHED** (fresh vl-author, isolated copy
-  `/tmp/vl-work/ent-proj`, staging-only): hurting-projectile ENTITY mechanics —
+  `${VL_WORK_DIR:-/tmp/vl-work}/ent-proj`, staging-only): hurting-projectile ENTITY mechanics —
   **A** SmallFireball via FireCharge throw (`ThrowableKind::FireCharge` →
   `ENTITY_SMALL_FIREBALL`=121, `replication/entities.rs:81`; existing test covers
   block-placement only): `AbstractHurtingProjectile` tick recurrence
@@ -126,7 +126,7 @@ Last updated 2026-12-11 (~03:30 Toronto).
   same. Then remaining P2: edge_loot2 (I1), H3 attributes; P3
   (edge_trade/edge_raid/edge_tame/edge_natspawn) held. Queue: ENT gate-3 stretch
   tiers, N-4 → combat slice, acquisition-metric DISCREPANCY → fidelity slice.
-- Detail: `scratchpad/entities/VALIDATION_ENT_BATCH.md` (714 lines) +
+- Detail: local operational log (`entities/VALIDATION_ENT_BATCH.md`) (714 lines) +
   `docs/SESSION_STATE.md` "Numbers log". 13 unpushed local commits (origin/main
   `e1985e9` via a concurrent push; coordinator has NOT pushed).
 
@@ -157,7 +157,7 @@ Last updated 2026-12-11 (~03:30 Toronto).
   branch family (remaining P2: edge_proj E1/E2, edge_cart F1/F2, edge_loot2 I1,
   H3 attributes). Queue: ENT gate-3 stretch tiers, N-4 → combat slice,
   acquisition-metric DISCREPANCY → fidelity slice.
-- Detail: `scratchpad/entities/VALIDATION_ENT_BATCH.md` + `docs/SESSION_STATE.md`
+- Detail: local operational log (`entities/VALIDATION_ENT_BATCH.md`) + `docs/SESSION_STATE.md`
   "Numbers log" ~23:45. 11 unpushed local commits (origin/main `e1985e9` via a
   concurrent push; coordinator has NOT pushed).
 
@@ -204,7 +204,7 @@ Last updated 2026-12-11 (~03:30 Toronto).
   gate-2 main-side run + commit); if REJECT, route findings to the author. Then
   launch edge_conv (D5) into the freed slot. Queue: ENT gate-3 stretch tiers,
   N-4 → combat slice, acquisition-metric DISCREPANCY → fidelity slice.
-- Detail: `scratchpad/entities/VALIDATION_ENT_BATCH.md` + `docs/SESSION_STATE.md`
+- Detail: local operational log (`entities/VALIDATION_ENT_BATCH.md`) + `docs/SESSION_STATE.md`
   "Numbers log" ~23:24. 9 unpushed local commits (origin/main `e1985e9` via a
   concurrent push; coordinator has NOT pushed).
 
@@ -244,7 +244,7 @@ Last updated 2026-12-11 (~03:30 Toronto).
   pick the next uncovered branch family (do not stop at batch completion). Queue
   deferred: ENT gate-3 stretch tiers, edge_targets gate-3 stretch tiers, N-4 →
   combat slice, acquisition-metric DISCREPANCY → fidelity slice.
-- Detail: `scratchpad/entities/VALIDATION_ENT_BATCH.md` + `docs/SESSION_STATE.md`
+- Detail: local operational log (`entities/VALIDATION_ENT_BATCH.md`) + `docs/SESSION_STATE.md`
   "Numbers log" ~20:42. 7 unpushed local commits (origin/main `e1985e9` via a
   concurrent push; coordinator has NOT pushed).
 
@@ -275,7 +275,7 @@ Last updated 2026-12-11 (~03:30 Toronto).
 - **Next:** gate-4 mutation re-run, then the P1 expansion slice **edge_persist**
   (A4 entity persistence — SmolMC has none, valid MISSING; verify harness
   save/load tractability before launching).
-- Detail: `scratchpad/entities/VALIDATION_ENT_BATCH.md` + `docs/SESSION_STATE.md`
+- Detail: local operational log (`entities/VALIDATION_ENT_BATCH.md`) + `docs/SESSION_STATE.md`
   "In flight" ~20:20. 5 unpushed local commits (origin/main `e1985e9` via a
   concurrent push; coordinator has not pushed).
 
@@ -312,7 +312,7 @@ Last updated 2026-12-11 (~03:30 Toronto).
 - **Deferred.** edge_targets mutation re-run (gate-4, recommended — mut1
   predates the T5 rewrite); ENT gate-3 stretch tiers; expansion slices
   (edge_persist P1, etc.) held for a freed heavy slot.
-- Ledger: `scratchpad/entities/VALIDATION_ENT_BATCH.md` (integration-wave
+- Ledger: local operational log (`entities/VALIDATION_ENT_BATCH.md`) (integration-wave
   addendum). Full detail in `docs/SESSION_STATE.md` "In flight" ~19:40.
 
 ## Full main snapshot, 2026-12-10
@@ -402,7 +402,7 @@ The public result is `test-status/runs/main-83576f5.tsv`.
   98/99 (1 stale rename from prior `9eccc06`). **Awaiting gate-1** (fresh
   validator to queue).
 - **Staged launch artifacts (ready, memory-gated):**
-  `scratchpad/entities/NEXT_validator_batch_message.md` (gate-1 review of
+  local operational log (`entities/NEXT_validator_batch_message.md`) (gate-1 review of
   edge_sync2/ai/ride; edge_breed to queue), `NEXT_edge_targets_PROMPT.md`
   (range-boundary matrix + 16-35 acquisition-band probe, staging-not-main),
   `NEXT_ent_gate3_stock_PROMPT.md` (ENT gate-3 stock-witness pass, E3-ranked).
@@ -419,7 +419,7 @@ The public result is `test-status/runs/main-83576f5.tsv`.
 ## Entities wave 3 checkpoint, 2026-12-10 (~10:20)
 
 - **ENT batch gate-2 DONE.** The corrections verification job (09:39,
-  `scratchpad/entities/ent_verify_*.log`) confirmed the validator's
+  local operational log (`entities/ent_verify_*.log`)) confirmed the validator's
   predictions exactly: the corrected fishing T1 fails with the designed
   discrepancy signature ("RemoveEntities arrived at Some(1201)"), the
   corrected projectile melee test is now correctly red (CMB-27 report, no
@@ -444,7 +444,7 @@ The public result is `test-status/runs/main-83576f5.tsv`.
   H2 metadata-accessor / H3 attribute matrices flagged for follow-up.
 - **Wave 3 children (4 at cap):** edge_sync2 DONE; `edge_evt` (EntityEvent
   code catalog, scout A7/recommendation #2, session
-  [redacted-session]) LAUNCHED ~10:09; edge_ai (code final,
+  automated session) LAUNCHED ~10:09; edge_ai (code final,
   build job retrying for the lock), edge_breed (6 files + doc, iterating),
   edge_ride (resumed after a mid-work session death; 3 files, stock
   iteration) still running.
@@ -472,10 +472,10 @@ This is the Entities slice of OUTSTANDING T7.
     `projectile_matrix.rs` — byte-identical to the ENT-FISH/-LIFE/-LOOT/-PROJ
     isolated copies (verified by diff before the copies were deleted, freeing
     112 GB). The ENT-LIFE agent report is preserved at
-    `scratchpad/entities/ENT-LIFE-final-report.md`. This batch has no stock
+    local operational log (`entities/ENT-LIFE-final-report.md`). This batch has no stock
     witnesses yet and no area docs except `entities-loot_xp_matrix.md`.
   - Wave-1 edge batches: 23 `edge_drops/edge_spawn/edge_phys/edge_sync` files
-    plus their four area docs, recovered from `/tmp/vl-work/ent-edge_*`. The
+    plus their four area docs, recovered from `${VL_WORK_DIR:-/tmp/vl-work}/ent-edge_*`. The
     drops and spawn docs had unfilled placeholders; they are now filled from
     the authoring logs and marked as coordinator-reconstructed.
 - **Setup fix with the recovery.** The edge_drops inventory helper expected
@@ -489,7 +489,7 @@ This is the Entities slice of OUTSTANDING T7.
   first-run `name_tag_makes_a_mob_persistent` stock failure (fixed by its
   author, confirmed green on rerun).
 - **Baseline run.** Integrated entities shard on the recovered tree
-  (`scratchpad/recovered-entities-run1.log`, `target/vl-check`,
+  (local operational log (`recovered-entities-run1.log`), `target/vl-check`,
   `--test-threads=4`): **719 registered, 99 passed, 410 failed, 210 ignored**.
   Against the 2026-12-10 03:13 wave-1 full run (292 tests, 75 passed): 0 lost
   passes and 0 new failures outside the new modules — the 203 new failures are
@@ -500,12 +500,12 @@ This is the Entities slice of OUTSTANDING T7.
   selectors (`argument.entity.notfound.entity`), summon NBT ignored, no XP
   orbs, no fall damage, no breeding, spawners inert.
 - **Wave 2 (running as child sessions at 04:45).** vl-scout: full entity
-  source inventory vs coverage → `scratchpad/entities/SCOUT_INVENTORY.md`
+  source inventory vs coverage → local operational log (`entities/SCOUT_INVENTORY.md`)
   (drives waves 3+). vl-author `edge_ai` (mob AI/goals/targeting) and
   vl-author `edge_breed` (breeding/taming/growth/transformations), each in
-  `/tmp/vl-work/ent-edge_<slice>` with mandatory stock witnesses.
+  `${VL_WORK_DIR:-/tmp/vl-work}/ent-edge_<slice>` with mandatory stock witnesses.
   vl-validator: source-only adversarial audit of the ENT batch →
-  `scratchpad/entities/VALIDATION_ENT_BATCH.md`. Queued next: `edge_ride`
+  local operational log (`entities/VALIDATION_ENT_BATCH.md`). Queued next: `edge_ride`
   (vehicles/mounts/leash), validators for the wave-2 batches, the edge_drops
   stock rerun, then the scout's ranked families (villagers/trading, raids,
   bosses, metadata/attributes, cross-mechanic negatives).
@@ -513,13 +513,13 @@ This is the Entities slice of OUTSTANDING T7.
   model holds ~35 GB wired, so machine baseline usage is ~48-56 GB and
   `buildgate.sh` (admits below 48,128 MB) can never admit a job. Manual
   protocol in force: one heavy cargo job at a time via
-  `scratchpad/entities/build.lock`, `memused.sh` check before each build
+  local operational log (`entities/build.lock`), `memused.sh` check before each build
   (wait if > 50,000 MB), `CARGO_BUILD_JOBS=2 nice -n 10`, `--test-threads=4`
   (SmolMC) / 2 (stock). Total memory must stay at or below the user's 56 GB.
 - **Not done / pending.** edge_drops stock rerun (10 witnesses); independent
   validation of every recovered batch (all remain **Awaiting validation**);
   stock witnesses for the ENT batch; wave-2 results; the perf/integration
-  lane (`scratchpad/integ/series/` empty) is paused, not abandoned.
+  lane (local operational log (`integ/series/`) empty) is paused, not abandoned.
 
 ## Production command families and server.properties, 2026-12-08
 
@@ -750,7 +750,7 @@ and new defect groups are in [areas/combat.md](areas/combat.md#edge-case-expansi
 ## Combat edge-case expansion checkpoint, 2026-12-07 (latest)
 
 Seven parallel slices, each authored in an isolated copy under
-`/tmp/vl-work/combat-<slice>` from `unz/` only, added 798 SmolMC cases and
+`${VL_WORK_DIR:-/tmp/vl-work}/combat-<slice>` from `unz/` only, added 798 SmolMC cases and
 341 stock vanilla 26.3 witnesses to `combat::edge_*`. No production code,
 shared harness file or existing test was edited. Main's `combat/mod.rs`
 registers the new modules at the end of the file.
@@ -832,8 +832,8 @@ and `end_exact` fall back to the virtual clock on SmolMC.
 
 ### How this was run
 
-Isolated copy `/tmp/vl-work/pvp` (`scripts/vanilla_likeness/isolated_copy.sh pvp`),
-with the main checkout's `.tools`, `CARGO_TARGET_DIR=/tmp/vl-work/pvp/target`,
+Isolated copy `${VL_WORK_DIR:-/tmp/vl-work}/pvp` (`scripts/vanilla_likeness/isolated_copy.sh pvp`),
+with the main checkout's `.tools`, `CARGO_TARGET_DIR=${VL_WORK_DIR:-/tmp/vl-work}/pvp/target`,
 `VL_REFERENCE_ROOT=$REPO_ROOT` and
 `VL_JAVA=/opt/homebrew/opt/openjdk@25/bin/java`:
 
@@ -941,7 +941,7 @@ copied back. No production source was changed. Nothing is committed.
   item components; the final probe creates the vanilla registry lookup.
 - Mutation evidence is in `mutation-*.log`. Both exact cooldown baselines
   passed. Changing the damage eligibility boundary from 10 ticks to 9 in
-  `/tmp/vl-work/pvp-cooldown.XIOa7s` made the 9-tick case fail at health
+  `${VL_WORK_DIR:-/tmp/vl-work}/pvp-cooldown.XIOa7s` made the 9-tick case fail at health
   18 instead of 19. The 10-tick control still passed. The isolated source
   was restored and the main production file remained byte-identical.
 - Build and rerun using the commands below. Use one stock worker. Tests
@@ -1823,7 +1823,7 @@ Baseline comparison before new edits (`macos-full-current.log`: `1,852 / 3,876 /
   The surrounding tracked production diffs belong to the preexisting
   workspace. The three Codex auditors used the main tree and their test
   changes are present. The offhand mutation copy is restored. The original
-  `/tmp/vl-work/` and Kiro backups remain available.
+  `${VL_WORK_DIR:-/tmp/vl-work}/` and Kiro backups remain available.
 - The first integrated recovery run executed 5,712 tests in 152.93 seconds
   with 1,844 passes, 3,868 failures, and zero ignored. See
   `target/vl-recovered/logs/antigravity-resume-full.log` and its failure TSV.
@@ -1928,12 +1928,12 @@ java -Xmx512m -cp "$(cat /tmp/vl-reports/cp.txt)" target/vl-recovered/reference-
 ## Antigravity continuation checkpoint, 2026-12-06
 
 - Recovered the assignment, follow-ups and stop point from Antigravity
-  conversation `<conversation-id>`. The local transcript
+  an earlier automated continuation session. The local transcript
   and tool logs are under `~/.gemini/antigravity/brain/<conversation-id>/`
   in `.system_generated/logs/`. The follow-up at step 616 renews broad
   source coverage, independent review and isolated mutation testing. The
   last edit at step 1118 settled movement before starting the drowning
-  interval measurement. The nine original `/tmp/vl-work/` area copies and
+  interval measurement. The nine original `${VL_WORK_DIR:-/tmp/vl-work}/` area copies and
   the Codex mutation copy remain untouched. The Cycle 3 worker outputs
   recovered so far are present in the main working tree.
 - Cycle 3 added 100 tests across crafting, world border and multiplayer,
@@ -1958,7 +1958,7 @@ java -Xmx512m -cp "$(cat /tmp/vl-reports/cp.txt)" target/vl-recovered/reference-
   `antigravity-resume-fishing.log`. The other two probes reached sound
   playback and the ground-state gate and failed. An additional launch
   probe was wired after that focused run.
-- The isolated offhand mutation in `/tmp/vl-work/antigravity-fishing-mutation.scY1F5`
+- The isolated offhand mutation in `${VL_WORK_DIR:-/tmp/vl-work}/antigravity-fishing-mutation.scY1F5`
   dropped the `inventory.off()` check from `sim_tick_bobbers`. The offhand
   retention test failed while the no-rod control passed. The copy's
   production source was restored and compared with the live source.
@@ -2032,7 +2032,7 @@ java -Xmx512m -cp "$(cat /tmp/vl-reports/cp.txt)" target/vl-recovered/reference-
 - The generated IDs, recipe and block files reproduced byte-for-byte
   using the supplied archive and existing 26.3 reports. Command output in
   `target/vl-recovered/logs/generator-recheck.log`.
-- Two mutation experiments used `/tmp/vl-work/resume-mutation.yIBCBZ` with
+- Two mutation experiments used `${VL_WORK_DIR:-/tmp/vl-work}/resume-mutation.yIBCBZ` with
   its own build directory. A one-point cow health change failed the metadata
   test while the spawn-field control stayed green. Reversing top/bottom slab
   placement failed both adjacent side-boundary tests. Mutation artifacts and
@@ -2108,7 +2108,7 @@ java -Xmx512m -cp "$(cat /tmp/vl-reports/cp.txt)" target/vl-recovered/reference-
      `double_chest_opens_generic_9x6_with_90_slots`,
      `contested_ground_item_pickup_has_exactly_one_winner` (PASSED),
      `two_players_viewing_same_furnace_see_shared_smelting_progress`.
-4. **Independent mutation validation (isolated copy `/tmp/vl-work/mutation-agent3`, removed after run)**:
+4. **Independent mutation validation (isolated copy `${VL_WORK_DIR:-/tmp/vl-work}/mutation-agent3`, removed after run)**:
    - `agent3-mutation-mining.log` (`gameplay.rs:146` `30. -> 20.`):
      `stone__diamond_pickaxe::stop_after_n_minus_1_ticks_rejected` FAILED, control
      `torch__hand::start_destroys_instantly` PASSED (`30. -> 25.` kept 3*p=0.64 < 0.70, hence cross-boundary divisor `20.` used).
@@ -2139,8 +2139,8 @@ java -Xmx512m -cp "$(cat /tmp/vl-reports/cp.txt)" target/vl-recovered/reference-
    - `world` + `protocol`: `world/movement_deep.rs` (`16`: `0/16`), `world/lighting_deep.rs` (`10`: `0/10`), `world/gamerules_modes.rs` (`16`: `2/16`), `world/commands_deep.rs` (`15`: `0/15`), `world/persistence_deep.rs` (`10`: `7/10`), `protocol/state_transitions.rs` (`11`: `5/11`).
    - `combat` + `items`: `scripts/vanilla_likeness/damage_derive.py` -> `combat/generated_damage_types.rs` (`51` damage types, `36` tags), `combat/damage_matrix.rs` (`17`: `8/17`), `items/durability_components.rs` (`13`: `4/13`).
 3. **Wave C expanded isolated adversarial mutations (`8` new + `4` Cycle 1 = `12/12` killed cleanly)**:
-   - Batch 1 (`/tmp/vl-work/mut-batch1`, removed): `agent3-mut2-fall.log`, `agent3-mut2-exhaustion.log`, `agent3-mut2-reach.log`, `agent3-mut2-take_item.log` — all 4 killed targets while controls stayed green.
-   - Batch 2 (`/tmp/vl-work/mut-batch2`, removed): `agent3-mut2-chest_event.log`, `agent3-mut2-mob_death_event.log`, `agent3-mut2-equipment.log`, `agent3-mut2-inventory.log` — all 4 killed targets while controls stayed green.
+   - Batch 1 (`${VL_WORK_DIR:-/tmp/vl-work}/mut-batch1`, removed): `agent3-mut2-fall.log`, `agent3-mut2-exhaustion.log`, `agent3-mut2-reach.log`, `agent3-mut2-take_item.log` — all 4 killed targets while controls stayed green.
+   - Batch 2 (`${VL_WORK_DIR:-/tmp/vl-work}/mut-batch2`, removed): `agent3-mut2-chest_event.log`, `agent3-mut2-mob_death_event.log`, `agent3-mut2-equipment.log`, `agent3-mut2-inventory.log` — all 4 killed targets while controls stayed green.
 4. **Cycle 2 full suite (`target/vl-recovered/logs/agent3-cycle2-full.log`, `169.75s`)**:
    - `1,830 passed; 3,772 failed; 0 ignored; 126 filtered out` (`blocks` 1085/1921, `combat` 191/330, `crafting` 110/2510, `entities` 45/89, `items` 236/298, `protocol` 16/40, `survival` 92/270, `world` 39/128, `harness_selftest` 14/14, `harness` 1/1, `vanilla` 1/1). Zero timeouts, zero deadlock guards, zero non-owned file edits.
    - Continuing immediately into Cycle 3 (`crafting/{book,menus,semantics,wire}.rs`, `world/{world_border,multiplayer_races}.rs`, `blocks/hoppers_dispensers.rs`, `entities/vehicles_villagers.rs`, `combat/enchantments_totem.rs`, `survival/effects_matrix.rs`).
@@ -2240,7 +2240,7 @@ combat and protocol failures are assertion failures in their own modules.
   entities created only a 1-test probe stub (not integrated), and loose
   analysis files (`baseline_cat.json`, `derive_report.json`,
   `gen_check.rs`, `si-*.log`, `*.log.gz`).
-- `/tmp/vl-work/<name>/` are isolated working copies. `isolated_copy.sh`
+- `${VL_WORK_DIR:-/tmp/vl-work}/<name>/` are isolated working copies. `isolated_copy.sh`
   REFRESHES them with `rsync --delete`. Back up any area work in them before
   re-running it.
 
@@ -2296,7 +2296,7 @@ inventories now exist and need further expansion.
 
 Sub-agents get `docs/vanilla-likeness/AGENT_BRIEF.md` (rules + isolation
 workflow) as a context file and one area each. They work in
-`/tmp/vl-work/<area>`, then rsync back ONLY their area dir, doc and scripts.
+`${VL_WORK_DIR:-/tmp/vl-work}/<area>`, then rsync back ONLY their area dir, doc and scripts.
 The suite owner then adds `mod <area>;` to `vanilla_likeness/mod.rs`
 (alphabetical), builds, runs, and updates this file.
 

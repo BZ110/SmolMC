@@ -29,7 +29,7 @@ On 2026-12-05, the follow-up batch implemented both recommended tracks:
    fixed-baseline Alpine arm64 QEMU soak (`.tools/m4b-soak-fixed-baseline/`,
    currently at 200 clean rounds with `slow_viewers=0`, still running toward 8h).
 2. **Survival (craftable independent furnaces + burning block light + `SMOLWS05`)**:
-   Accepted by the user in stock 26.3 on `127.0.0.1:25577`.
+   Accepted by the maintainer in stock 26.3 on `127.0.0.1:25577`.
 3. **Survival follow-up batch (craftable independent chests + floor/wall torches + core tools/weapons + `SMOLWS06`)**:
    Added up to 64 independent crafted chests (`Chests`, exclusive leases, lid animations/sounds, atomic breaks, `--storage-chest` anchor protection, `SMOLWS06` while keeping V1–V5 reads and V2–V5 anchor writes), floor/wall torches (`emission = 14`, zero-cost instant break, atomic neighbor support-pop, `empty_block` clear + startup relight), and wooden/stone/iron axes, shovels, and swords (`18` recipes with mirror matching, `mineable/axe` + `mineable/shovel`). Verified by 171 workspace tests (without Java), 5 Java bridge tests, official 26.3 codecs + 442 mining mechanics vectors, and V1–V5 process checks. Pending: user stock-client check on `127.0.0.1:25578` and 8-hour Linux soak completion.
 
@@ -59,9 +59,8 @@ sent and light-update latency. Decide the container cap and checkpoint layout
 before implementation. Keep furnace lighting and container tests runnable
 without Java.
 
-Use a separate local playtest port and send a macOS notification when a stock
-client check needs the user. The user prefers several scoped improvements in
-one batch. [Current roadmap](13_ROADMAP.md)
+Use a separate local playtest port when a stock-client check requires
+maintainer verification. [Current roadmap](13_ROADMAP.md)
 
 ## Current authority
 
