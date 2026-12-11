@@ -1,6 +1,42 @@
 # vanilla-likeness HANDOFF (resume here)
 
-Last updated 2026-12-10 (~18:52 Toronto).
+Last updated 2026-12-10 (~19:40 Toronto).
+
+## Entities integration wave checkpoint, 2026-12-10 (~19:40)
+
+- **edge_targets gate-1 corrections integrated (`61869d2`).** All F-1..F-13
+  applied by the fix-cycle author (unz-re-verified) and integrated by the
+  coordinator with a rustfmt reconciliation against the concurrent `83576f5`
+  CI format pass (the author's copy predated it): copy staged->main + `rustfmt
+  --edition 2024` (rustfmt 1.11.0 verified as 83576f5's source); `git diff`
+  shows corrections only, zero rewrap-revert. SmolMC shard **6/3/8** == author
+  fix4 (`edge_targets_integ_fix.log`); the 3 reds are the designed defects
+  (T1 ENT-edge_targets-01 band, T3 ENT-edge_targets-02 pursuit, wolf MobKind
+  mask); **T5 now passes**; the movecheck "vertical-landing defect candidate"
+  is **RESOLVED — not a SmolMC defect** (terrain-blocked move rubber-band is
+  faithful; stock `tp` bypasses collision; T5 LIMITS documents the asymmetry).
+  Area-doc status remains "Awaiting validation" (re-audit pending).
+- **ENT gate-3 witnesses integrated (`488e7aa`) + fmt fix (`b8c38f4`).** 6
+  stock-only `#[ignore]`d witnesses (`ent_stock_witness.rs` ×2 +
+  `ent_stock_witness_arrows.rs` ×4) pin committed ENT-batch contracts; SmolMC
+  side 0/0/6 by design, stock 6/6 (author `ent_stock_stock6.log`, EXIT=0,
+  75.55s). Witness files were not rustfmt-clean as delivered; normalized in
+  `b8c38f4` (every hunk verified formatting-only).
+- **Concurrent repo events (verified non-destructive).** `83576f5` (rustfmt
+  format pass; post-reformat suite health confirmed via the published
+  `main-83576f5` run) + `e1985e9` (results publish); **origin/main advanced
+  e237634->e1985e9 by a concurrent push** (the 61 prior local commits are now
+  published). The coordinator has NOT pushed; HEAD `b8c38f4`, 3 unpushed.
+- **In flight (background).** Validator gate-1 re-audit of the corrected bytes
+  (fresh non-author session, evidence A-D + E) + edge_targets **stock re-run
+  (gate-3, REQUIRED** — F-7 added a stock assertion + F-6/F-7 changed T5 stock
+  timing, so the pre-fix 8/8 is stale for T5; running in the preserved copy
+  under build.lock).
+- **Deferred.** edge_targets mutation re-run (gate-4, recommended — mut1
+  predates the T5 rewrite); ENT gate-3 stretch tiers; expansion slices
+  (edge_persist P1, etc.) held for a freed heavy slot.
+- Ledger: `scratchpad/entities/VALIDATION_ENT_BATCH.md` (integration-wave
+  addendum). Full detail in `docs/SESSION_STATE.md` "In flight" ~19:40.
 
 ## Full main snapshot, 2026-12-10
 
