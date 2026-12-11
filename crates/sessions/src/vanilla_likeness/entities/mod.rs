@@ -91,3 +91,6 @@ mod edge_fish2_support;
 mod edge_persist_smolmc;
 mod edge_persist_stock;
 mod edge_persist_support;
+
+mod edge_conv_scenarios;
+mod edge_conv_support;
