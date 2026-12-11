@@ -566,13 +566,19 @@ sentinel release); stock runs used `--test-threads=2` throughout.
 
 ## STATUS
 
-**Awaiting validation.** All 14 SmolMC-side tests (3 parity controls +
-11 designed reds after the F1/F2 fix round) + 11 stock witnesses (the
-original 10 GREEN on gate-3 run 4; the fuel-less twin added in the fix
-round; W1 re-engineered to server-side ground-truth sampling in the
-ENT-edge_proj-12 fix round — flake characterized 2/8 runs, fix validated
-4/4 solo + full suite 11/11) are new;
-every new case begins Awaiting validation (AUTHORING §5). The designed reds
+**Gate-1 validated — ACCEPT (2026-12-11).** Fresh non-author re-audit
+([redacted-session]) returned blocking-EMPTY: F1 (support stone [0,64,3] + S5c +
+W2b) + F2 (S8 CONSUME-branch parity control) resolved source-correctly;
+ENT-12 flaky flight witness fixed via server-side ground-truth sampling
+(strictly stronger, not weakened); non-blocking F3-F11 applied; regression
+scan clean. Residuals R1-R7 (LOW/INFO doc+evidence) routed to a polish
+follow-up. All 14 SmolMC-side tests (3 parity controls + 11 designed reds
+after the F1/F2 fix round) + 11 stock witnesses (the original 10 GREEN on
+gate-3 run 4; the fuel-less twin added in the fix round; W1 re-engineered
+to server-side ground-truth sampling in the ENT-edge_proj-12 fix round —
+flake characterized 2/8 runs, fix validated 4/4 solo + full suite 11/11)
+are new and have completed the Awaiting-validation → gate-1 lifecycle
+(AUTHORING §5). The designed reds
 are defect reports (ENT-edge_proj-01..04, 06..10; 05 RETRACTED with the
 corrected 26.3 analysis) and stay red until a production owner acts on them —
 they are NOT weakened, ignored or skipped (no `#[ignore]` on any SmolMC-side
