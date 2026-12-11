@@ -27,6 +27,11 @@ Survival from **28.5% to 46.6%**. Among tests in both snapshots,
 **1,092** previously failing tests passed and **5** previously passing
 tests failed.
 
+Since that snapshot, the entity suite has added coverage for fishing loot,
+entity persistence, conversions, projectile behavior, and targeting, alongside
+additional stock-server witnesses. The chart reflects the December 10
+full run and will incorporate the new tests in the next full snapshot.
+
 [Open run history and individual test results](docs/vanilla-likeness/test-status/README.md)
 
 ## Release performance
