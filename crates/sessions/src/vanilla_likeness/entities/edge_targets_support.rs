@@ -147,11 +147,12 @@ pub(super) const OWNER_DAMAGE_SOURCE_TIMEOUT: i64 = 100;
 
 /// Hurt-by retaliation (`world/entity/ai/goal/target/HurtByTargetGoal.java`):
 /// `HURT_BY_TARGETING = forCombat().ignoreLineOfSight().ignoreInvisibilityTesting()`
-/// with NO range (lines 24-25) — acquisition is unbounded, but the trigger
+/// with NO range (`HurtByTargetGoal.java:21` — `forCombat()` leaves the
+/// range at -1) — acquisition is unbounded, but the trigger
 /// itself needs the player's punch reach (<= 6.0, edge_ai ENT-edge_ai-01 doc);
 /// `start` sets `unseenMemoryTicks = 300` (line 72) so retention keeps the
 /// target for `reducedTickDelay(300) = 150` ticks without LOS and within
-/// `FOLLOW_RANGE` (`TargetGoal.canContinueToUse`, lines 55-66). For the
+/// `FOLLOW_RANGE` (`TargetGoal.canContinueToUse`, lines 40-76). For the
 /// spawnable six, this range dimension is only wire-separable through the
 /// pursuit band (the punch distance <= 6.0 is already inside every natural
 /// acquisition bound), which `edge_targets_zombie`'s pursuit test covers.

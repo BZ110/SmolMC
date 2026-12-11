@@ -22,7 +22,7 @@ Melee damage/cadence are owned by `combat` (`edge_mobs_zombie`,
 
 | Mob | Acquisition / target-loss bound | Source | Notes |
 | --- | --- | --- | --- |
-| zombie | **35.0** (exact for an `"{}"` summon) | `world/entity/monster/zombie/Zombie.java:136` (`createAttributes` adds `FOLLOW_RANGE 35.0`) | retention: `TargetGoal.canContinueToUse` `distanceToSqr <= followDistance^2` (raw attribute, `ai/goal/target/TargetGoal.java:60-66`) + mustSee LOS memory `reducedTickDelay(60)=30` |
+| zombie | **35.0** (exact for an `"{}"` summon) | `world/entity/monster/zombie/Zombie.java:136` (`createAttributes` adds `FOLLOW_RANGE 35.0`) | retention: `TargetGoal.canContinueToUse` `distanceToSqr <= followDistance^2` (raw attribute, `ai/goal/target/TargetGoal.java:40-76`) + mustSee LOS memory `reducedTickDelay(60)=30` |
 | creeper | **16.0** | `world/entity/monster/Creeper.java:79-81` (adds only `MOVEMENT_SPEED 0.25` to `Monster.createMonsterAttributes()` = `Mob.createMobAttributes().add(ATTACK_DAMAGE)`, `monster/Monster.java:116-118`); base 16.0 = `world/entity/Mob.java:174-175` | swell start band `distanceToSqr < 9.0` (`ai/goal/SwellGoal.java:20-24`); abort `> 49.0` (lines 42-55, covered SmolMC-only by `ai_deep`) |
 | skeleton | **16.0** | `monster/skeleton/AbstractSkeleton.java:96-97` (adds only `MOVEMENT_SPEED 0.25`) | bow goal attackRadius 15 strafe band (`AbstractSkeleton.java:58`, `ai/goal/RangedBowAttackGoal.java`) — 1 block inside the acquisition bound, NOT wire-probed (see Not covered) |
 | cow/pig/sheep | n/a — no hostile target goals | their goal lists (`animal/cow/AbstractCow.java`, `animal/pig/Pig.java`, `animal/sheep/Sheep.java`) contain no `NearestAttackableTargetGoal`/`HurtByTargetGoal`; the only range-gated AI is `TemptGoal` (TEMPT_RANGE 10) and `PanicGoal` — both covered by `edge_ai` (ENT-edge_ai-02, panic rows) | |
@@ -166,25 +166,29 @@ only once that is fixed.
    virtual ticks, 1 s bow draw = 20 ticks, `swell_ticks >= 30`): the bounded
    tick windows of this slice map 1:1 onto virtual ticks on both backends.
 9. **The SmolMC harness backend tracks mobs only within a 32-block Chebyshev
-   chunk window** (a per-axis chunk square intersected with a 32-block cap —
-   not a Euclidean circle).
+   chunk window intersected with a 32-block horizontal distance cap** (the
+   intersection is neither a pure chunk square nor a pure circle).
    The library (embedded + test-harness) default is `LIBRARY_VIEW_DISTANCE = 2`
    (`crates/sessions/src/properties.rs:754` — "the library keeps SmolMC's
    accepted M1-M4B arena radius"; only the server binary reads
    `server.properties`, default 10). The client's viewDistance 8 request is
    clamped to the server value (vanilla `ChunkMap.getPlayerViewDistance`
    `[2, serverViewDistance]`, applied at `lib.rs` `play()` →
-   `player.set_view_distance`). SmolMC's mob-tracking gate applies NO
-   per-type range term: it is the per-axis CHUNK test `tracks()`
-   (`crates/world/src/lib.rs:222-229`: |dx| and |dz| chunk distances each
-   <= viewDistance chunks — a Chebyshev 5x5-chunk square at view distance 2)
-   intersected with the distance cap `viewDistance*16 = 32` (`TrackedEntity
-   .updatePlayer`). Vanilla's per-type term would be 128 for these mobs —
-   `clientTrackingRange(8)*16` (`EntityTypes.java:349` zombie, `:199`
-   creeper, `:309` skeleton; `ChunkMap.java:1609` `visibleRange =
-   min(getEffectiveRange, playerViewDistance*16)`) — not the 160 once
-   written here (160 is WOLF, `EntityTypes.java:347`, unspawnable); the
-   conclusion is unchanged: `viewDistance*16 = 32` dominates.
+   `player.set_view_distance`). SmolMC's mob-tracking gate is
+   `Replica::tracks_entity` (`crates/sessions/src/replication.rs:81-93`):
+   the per-axis CHUNK test `view.tracks(chunk)` (`crates/world/src/lib.rs:222-229`:
+   |dx| and |dz| chunk distances each <= viewDistance chunks — a Chebyshev
+   5x5-chunk square at view distance 2) INTERSECTED with a horizontal
+   distance cap `min(MOB_TRACKING_CHUNKS*16, viewDistance*16)`.
+   `MOB_TRACKING_CHUNKS = 10` (`replication.rs:71`, uniform for all mobs —
+   the constant's doc comment notes vanilla monsters are 8), so 160 IS a
+   real SmolMC term — but at view distance 2 the `viewDistance*16 = 32`
+   term dominates (min(160, 32) = 32). Vanilla's per-type comparison:
+   `clientTrackingRange(8)*16 = 128` for these mobs (`EntityTypes.java:349`
+   zombie, `:199` creeper, `:309` skeleton; `ChunkMap.java:1609`
+   `visibleRange = min(getEffectiveRange, playerViewDistance*16)`);
+   vanilla's 160 is WOLF (`EntityTypes.java:347`, unspawnable). Conclusion
+   unchanged: `viewDistance*16 = 32` dominates.
    Measured directly (throwaway probe): mobs at 12-30 blocks
    pair and stay paired; at 43-61 they get `RemoveEntities` one tick after the
    player steps out to 38+; re-approaching to ≤ 32 re-pairs them (a fresh
@@ -275,16 +279,33 @@ only once that is fixed.
 
 ## Stock witness results
 
-8 stock witnesses, all passing (`edge_targets_stock1.log`, 275.30 s,
-`--test-threads=2`, EXIT=0). Each SmolMC scenario runs identically against
-vanilla 26.3 and passes, confirming every expectation and setup is
-vanilla-correct — in particular the two defect reports (band acquisition
-ENT-edge_targets-01, pursuit retention ENT-edge_targets-02) and the wolf
-LOS-gate mask (ENT-edge_targets-03), and the redesigned far row (48-block gap
-+ phase-3 re-approach guard), which on stock keeps the far zombie tracked
-throughout (stock server view-distance 10 -> tracking range 128 >= 48).
+8 stock witnesses, all passing (`edge_targets_stock_fix2.log`, 273.30 s,
+`--test-threads=2`, EXIT=0 — the post-rework re-run; the first
+post-correction run `edge_targets_stock_fix1.log` was 7/8, T5's stock
+witness failing under the mirror construction — root cause and rework are
+recorded in STATUS). Each SmolMC scenario runs identically against vanilla
+26.3 and passes, confirming every expectation and setup is vanilla-correct —
+in particular the two defect reports (band acquisition ENT-edge_targets-01,
+pursuit retention ENT-edge_targets-02) and the wolf LOS-gate mask
+(ENT-edge_targets-03), the redesigned far row (48-block gap + phase-3
+re-approach guard), which on stock keeps the far zombie tracked throughout
+(stock server view-distance 10 -> tracking range 128 >= 48), and the
+reworked T5 one-block-up control pair (zombie C at the base of a 1-block
+pedestal, player 3 on top) — confirmed by this run; the nearest-target
+metric is backend-symmetric for it (see T5 LIMITS).
 
 ## Negative / mutation validation evidence
+
+**STALENESS NOTE — gate-4 PENDING**: `edge_targets_mut1.log` predates the
+T5 rewrite (F-6 windows 60/60, the F-7 one-block-up control pair, the
+three-leg route). The KILLED-by evidence below (T2 control, d²=72.25 > 64)
+is unaffected — T2's code path is unchanged by the rewrite. The Companion
+PASS bullet is analytic until the gate-4 re-run: the T5 control pairs are
+d² = 4.0 (same-plane) and d² = 2.0 (one-block-up), both <= 64, so all
+three zombies still acquire and land their positives under the mutant, and
+the vertical attack-box bound is untouched by the mutation. Re-run procedure:
+`rm -rf /tmp/vl-work/ent-edge_targets-mut` first (the script only creates
+the copy when absent), then `edge_targets_mutate.sh`.
 
 Mutation control (throwaway copy `/tmp/vl-work/ent-edge_targets-mut`; the
 working copy and main are unmutated — verified): SmolMC's flat acquisition
@@ -297,9 +318,11 @@ bound `d2 <= 256.0` -> `d2 <= 64.0` (16 -> 8 blocks,
   8.5 blocks away" not reached within 150 ticks — 8.5^2 = 72.25 > 64 removes
   the positive control). Valid kill evidence: a baseline-passing test fails on
   the mutant.
-- **Companion PASS**: `zombie_cannot_melee_a_player_two_blocks_above_its_attack_box`
-  (control pair d^2 = 4 <= 64 still acquires and hits; the vertical attack-box
-  bound is untouched by the mutation) — no collateral damage.
+- **Companion PASS** (pre-rewrite run; analytic under the staleness note):
+  `zombie_cannot_melee_a_player_two_blocks_above_its_attack_box`
+  (control pairs d² = 4.0 same-plane and d² = 2.0 one-block-up, both <= 64,
+  still acquire and hit; the vertical attack-box bound is untouched by the
+  mutation) — no collateral damage.
 - **Not a discriminator**: the LOS-gate test still passes on the mutant —
   its zombie summons at coordinate 8.5 (HOME x=0.5 ⇒ gap 8.0, d²=64.0
   EXACTLY) and the mutant filter `d2 <= 64.0` is INCLUSIVE, so 64.0 ≤ 64.0
@@ -314,7 +337,8 @@ bound `d2 <= 256.0` -> `d2 <= 64.0` (16 -> 8 blocks,
 ## STATUS
 
 SmolMC: 9 registered tests (8 scenarios + 1 self-check) — **6 passed,
-3 failed** (`edge_targets_smol5.log`, 4.95 s, EXIT=101).
+3 failed** (`edge_targets_smol_fix5.log`, 4.96 s, EXIT=101 — the 3 designed
+reds; the reworked T5 is green).
 Passed: `edge_targets_support_self_check`,
 `zombie_does_not_acquire_player_beyond_its_follow_range`,
 `zombie_does_not_acquire_a_player_it_cannot_see_until_los_returns`,
@@ -322,13 +346,28 @@ Passed: `edge_targets_support_self_check`,
 `creeper_acquires_only_within_its_sixteen_block_follow_range`,
 `skeleton_acquires_only_within_its_sixteen_block_follow_range`.
 Failed (defect reports; every expectation stock-confirmed vanilla-correct —
-8/8 stock witnesses pass, `edge_targets_stock1.log`):
+see the stock line below):
 `zombie_acquires_player_in_the_sixteen_to_thirty_five_band_and_melee_attackes`
 (ENT-edge_targets-01; first-failure class: acquisition timeout at 300 ticks),
 `zombie_keeps_its_target_within_thirty_five_and_drops_it_beyond`
 (ENT-edge_targets-02; first-failure class: second-hit timeout at 220 ticks),
 `wolf_owner_retaliation_requires_line_of_sight_to_the_attacker`
 (ENT-edge_targets-03; MISSING FUNCTIONALITY fixture panic — setup mask).
-Stock: 8 witnesses — **8 passed** (`edge_targets_stock1.log`, 275.30 s,
-`--test-threads=2`).
+Stock: 8 witnesses — **8 passed** (`edge_targets_stock_fix2.log`, 273.30 s,
+`--test-threads=2`, EXIT=0 — the post-rework re-run). Gate-3 history: the
+first post-correction stock run (`edge_targets_stock_fix1.log`) was 7/8 —
+T5's stock witness failed because the F-7 MIRROR construction (zombie C on
+the pedestal) was backend-asymmetric: stock's nearest-player search ranks by
+`distanceToSqr` from the attacker's EYE (`getEyeY`,
+`NearestAttackableTargetGoal.findTarget`; `ServerEntityGetter.java:79-92`)
+to the target's FEET, so C-on-pedestal (eyes y=66.66) ranked the elevated
+operator's feet (d² = 4.43) ahead of the ground player's feet (d² = 8.06)
+and targeted the unreachable operator; SmolMC's acquisition is feet→feet
+(`replication/mobs.rs:892-898`), which masked the flaw. The rework restores
+the gate-1 validator's original player-UP construction (C at the base,
+player 3 on a 1-block pedestal — the intended target is nearest under BOTH
+metrics: stock d² = 1.43 vs 4.12; SmolMC d² = 2 vs 8) with a three-leg
+collision-clean route (see T5 LIMITS); the re-run is 8/8. Gate-4 (mutation
+re-run against the rewritten T5): **PENDING** — see the staleness note
+above.
 All tests remain **Awaiting validation**.

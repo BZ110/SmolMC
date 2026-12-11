@@ -22,7 +22,7 @@ use crate::vanilla_likeness::harness::packets::out;
 ///   null`) that is not `#minecraft:no_wolf_retaliation`, then
 ///   `canAttack(owner.getLastHurtByMob(), TargetingConditions.DEFAULT)`.
 ///   `TargetingConditions.DEFAULT` (`ai/targeting/TargetingConditions.java:12`)
-///   is `forCombat()` with range left at -1 — the range check at lines 74-82
+///   is `forCombat()` with range left at -1 — the range check at lines 79-87
 ///   is SKIPPED (retaliation is unbounded in distance) — but
 ///   `checkLineOfSight` stays TRUE: lines 89-95 require
 ///   `mob.getSensing().hasLineOfSight(target)` — an eye-to-eye COLLIDER

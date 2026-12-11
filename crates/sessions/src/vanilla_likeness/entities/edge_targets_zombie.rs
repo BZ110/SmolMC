@@ -44,7 +44,7 @@ use crate::vanilla_likeness::harness::fmt_events;
 /// EXPECT: a zombie 24.0 blocks from a visible survival player (summon
 ///   coordinate 24.5, HOME x=0.5; inside the vanilla bound 35, outside
 ///   SmolMC's flat acquisition bound `d2 <= 256.0` = 16 blocks,
-///   `replication/mobs.rs:898`) melee-damages the player within 250 ticks,
+///   `replication/mobs.rs:898`) melee-damages the player within 300 ticks,
 ///   and the player's health drops.
 /// WHY: the 24.0 gap is mid-band: 11.0 inside the vanilla bound (a single pre-
 /// acquisition stroll burst moves <= 10 blocks, `RandomStrollGoal`
@@ -464,40 +464,36 @@ async fn scenario_los_gate(b: &Backend) {
 ///   never intersect, so `MeleeAttackGoal.canPerformAttack`
 ///   (`ai/goal/MeleeAttackGoal.java`, isWithinMeleeAttackRange conjunct) can
 ///   never pass, however close the zombie stands horizontally (per-axis gap
-///   1.0 < 0.6 + R ~ 1.4283 here). A ONE-block vertical offset DOES overlap
-///   (the arithmetic is direction-symmetric): a player one block BELOW the
-///   zombie has box [feet-1, feet+0.8] vs the attack box [feet, feet+1.95]
-///   -> overlap [feet, feet+0.8] (0.8) — so the same backend CAN melee a
-///   target with a one-block vertical offset. Positive evidence in the same
-///   scenario: a control zombie and a control player on the SAME plane (2.0
-///   apart), AND a mirror one-block control pair (zombie C ON a 1-block
-///   pedestal, player 3 on the ground at its base) — both melee-damage their
-///   players within the window, so zombie A's silence is the 2-block vertical
-///   gap, not a vertical acquisition gate.
-/// PATH: player 3 steps east to (6.5,64,0.5) FIRST (the eastward lane from
-///   spawn is only clear before the pedestals exist — see LIMITS) ->
-///   2-block stone pedestal at (3,64,0),(3,65,0) -> the operator stands on
-///   top (feet y=66) -> zombie A at (2.5,64,0.5) (pedestal base, adjacent,
+///   1.0 < 0.6 + R ~ 1.4283 here). A player ONE block up overlaps: box
+///   [feet+1, feet+2.8] vs attack box [feet, feet+1.95] -> overlap
+///   [feet+1, feet+1.95] (0.95) — so the same backend CAN melee a target one
+///   block up. Positive evidence in the same scenario: a control zombie and a
+///   control player on the SAME plane (2.0 apart), AND a one-block-up control
+///   pair (zombie C at the base of a 1-block pedestal, player 3 on top) — both
+///   melee-damage their players within the window, so zombie A's silence is
+///   the 2-block vertical gap, not a vertical acquisition gate.
+/// PATH: 2-block stone pedestal at (3,64,0),(3,65,0) -> the operator stands
+///   on top (feet y=66) -> zombie A at (2.5,64,0.5) (pedestal base, adjacent,
 ///   3D gap sqrt(1+4) ~ 2.24, inside every acquisition bound, LOS clear over
 ///   the pedestal top) -> zombie B at (-4.5,64,0.5) with the second player at
 ///   (-2.5,64,0.5) (same-plane control, gap 2.0) -> 1-block pedestal at
-///   (5,64,0) with zombie C ON TOP (5.5,65,0.5, feet y=65) (mirror one-block
-///   control: C's attack box y [feet,feet+1.95] overlaps player 3's box
-///   y [feet-1,feet+0.8] by 0.8, 3D gap sqrt(2) ~ 1.41) -> windows run.
+///   (6,64,0); player 3 climbs it via a three-leg route (north to z=2.5,
+///   east, up-and-south onto the pedestal — the direct eastward lane is
+///   blocked, see LIMITS) and stands on top (feet y=65) with zombie C at the
+///   base (5.5,64,0.5) (one-block-up control, 3D gap sqrt(2) ~ 1.41, boxes
+///   overlap [feet+1,feet+1.95] = 0.95) -> windows run.
 /// EXPECT: within the windows, zombie B melee-damages the second player AND
 ///   zombie C melee-damages player 3 (positives: the same backend melee-hits
-///   a same-plane target AND a target with a one-block vertical offset),
-///   while zombie A produces NO DamageEvent for the operator and stays
-///   tracked (negative).
+///   a same-plane target AND a target one block up), while zombie A produces
+///   NO DamageEvent for the operator and stays tracked (negative).
 /// WHY: zombie A acquires the operator (canBeSeenAsEnemy, distanceToSqr 5 <=
 ///   35^2/16^2, LOS clear) but its attack can never satisfy the vertical
 ///   bound; the pedestal is 2 high so no path exists (a 1-block step is the
 ///   navigation maximum) and the zombie cannot jump up unaided. Zombie C's
-///   mirror one-block positive is the per-subject evidence: the SAME backend
-///   melee-hits a target with a one-block vertical offset (C's attack box
-///   overlaps player 3's by 0.8), so zombie A's silence is the 2-block
-///   vertical gap — not a backend that refuses acquisition on any vertical
-///   offset. Windows: 60-tick step_until
+///   one-block-up positive is the per-subject evidence: the SAME backend
+///   melee-hits a target one block up (boxes overlap [feet+1,feet+1.95] =
+///   0.95), so zombie A's silence is the 2-block vertical gap — not a backend
+///   that refuses acquisition on any vertical offset. Windows: 60-tick step_until
 ///   per control positive + a 60-tick bulk — the control zombies keep hitting
 ///   their players every 20 ticks (EASY 2.5/hit, 20 HP + regen), so the bulk
 ///   is kept short: each damaged player sees <= ~5 hits while zombie A still
@@ -505,7 +501,7 @@ async fn scenario_los_gate(b: &Backend) {
 /// DETECTS: a melee-reach implementation that ignores the vertical axis
 ///   (attacks a target 2 blocks above); one with an unbounded sphere; a
 ///   backend that refuses acquisition on ANY vertical offset (zombie C's
-///   mirror one-block positive rules this out — per-subject evidence for the
+///   one-block-up positive rules this out — per-subject evidence for the
 ///   negative); the same-plane control pair also proves the negative is not a
 ///   dead-mob artifact.
 /// LIMITS: zombie A's target retention does not imply an attack attempt —
@@ -517,19 +513,27 @@ async fn scenario_los_gate(b: &Backend) {
 ///   a rejected move rubber-bands it back — this is how the blocked lane was
 ///   caught), so the precondition proves the server accepted the placement;
 ///   the closing-speed figure (~3 ticks for the control pair) is a
-///   window-sizing assumption. Step ORDER: player 3 steps FIRST, before any
-///   blocks exist — once the operator's 2-block pedestal (3,64,0)+(3,65,0)
-///   stands in the eastward lane from spawn, SmolMC's movecheck faithfully
-///   rejects every eastward step at y <= 65.8 (observed: rubber-band back to
-///   spawn [0.5,64,0.5]; the X-sweep clips the pedestal face at x=2.7 —
-///   `collision::resolve` axes order [Y,X,Z], `crates/world/src/collision.rs`;
-///   stock's `tp` bypasses collision — backend asymmetry the step order
-///   hides). The one-block positive uses the MIRROR construction (zombie C on
-///   the pedestal, player 3 on the ground) because the player-on-top form
-///   needs a floating-player window between step and block placement (gravity
-///   semantics between move packets are not established from the harness);
-///   the mirror uses only proven primitives (flat step + summon) and the
-///   per-axis arithmetic is symmetric (gap 1.0 < 1.4283, overlap 0.8).
+///   window-sizing assumption. ROUTE: the direct eastward lane from spawn is
+///   blocked at y <= 65.8 — once the operator's 2-block pedestal
+///   (3,64,0)+(3,65,0) stands in it, SmolMC's movecheck faithfully rejects
+///   every ground-level or rise-over eastward step (observed: rubber-band
+///   back to spawn [0.5,64,0.5]; the X-sweep clips the pedestal face at
+///   x=2.7 — `collision::resolve` axes order [Y, dominant horizontal, Z],
+///   `crates/world/src/collision.rs`; a rise-over step clips the pedestal's
+///   UPPER block instead; stock's `tp` bypasses collision — backend asymmetry
+///   the route hides), so player 3 takes the three-leg route (north, east
+///   along the clear z=2.5 lane, up-and-south onto the pedestal — Y resolves
+///   FIRST, every intermediate point grounded). TARGETING METRIC (why the
+///   control pair is player-UP, not a zombie-UP mirror): stock's nearest-
+///   player search measures from the ATTACKER'S EYE (`getEyeY`,
+///   `NearestAttackableTargetGoal.findTarget`) to the target's FEET
+///   (`getNearestEntity`, `ServerEntityGetter.java:79-92`) — a zombie ON a
+///   pedestal (eyes y=66.66) would rank the elevated OPERATOR's feet
+///   (d^2 = 4.43) ahead of the ground player's feet (d^2 = 8.06) and target
+///   the unreachable operator; with C at the base (eyes y=65.66) the
+///   one-block-up player's feet win under BOTH metrics (stock d^2 = 1.43 vs
+///   operator 4.12; SmolMC feet-to-feet d^2 = 2 vs operator 8) — the
+///   construction is backend-symmetric by design.
 async fn scenario_attack_box_vertical(b: &Backend) {
     let c = setup(b, Env::NIGHT_SURVIVAL).await;
     // F-10: EASY is load-bearing for the damage-scale arguments below
@@ -542,31 +546,32 @@ async fn scenario_attack_box_vertical(b: &Backend) {
     let me = c.entity();
     let other = b.join("Second").await;
     let third = b.join("Third").await;
-    // Player 3 steps FIRST, before any blocks exist: the eastward lane from
-    // spawn is only clear then. Once the operator's 2-block pedestal
-    // (3,64,0)+(3,65,0) stands in it, SmolMC's movecheck faithfully rejects
-    // every ground-level or rise-over eastward step (observed: the move
-    // rubber-bands the player back to spawn [0.5,64,0.5] — the X-sweep clips
-    // the pedestal face at x=2.7, `collision::resolve` axes order [Y, X, Z],
-    // `crates/world/src/collision.rs`); the operator's own y=66 landing
-    // clears the blocks because Y resolves FIRST (the risen box passes above
-    // them). Stock's `tp` bypasses collision — a backend asymmetry the step
-    // order hides. The mirror one-block control pair (zombie C ON the
-    // 1-block pedestal, player 3 on the ground at its base) replaces the
-    // player-on-pedestal form to avoid a floating-player window between
-    // step and block placement (gravity semantics between move packets are
-    // not established from the harness); the per-axis arithmetic is
-    // symmetric (gap 1.0 < 0.6 + R = 1.4283; C's attack box y [65,66.95]
-    // overlaps player 3's box y [64,65.8] by 0.8).
-    step_player(b, &third, "Third", [6.5, 64.0, 0.5]).await;
     // Pedestals: the 2-block one carries the operator (feet y = 66); the
-    // 1-block one at (5,64,0) carries ZOMBIE C (feet y = 65).
+    // 1-block one at (6,64,0) carries PLAYER 3 (feet y = 65) for the
+    // one-block-up control pair (F-7 per-subject positive: zombie C at the
+    // base, player 3 at +1.0 — the attack boxes overlap [feet+1, feet+1.95]
+    // = 0.95, `Mob.isWithinMeleeAttackRange`).
     blocks(b, &[[3, 64, 0], [3, 65, 0]], "stone").await;
-    blocks(b, &[[5, 64, 0]], "stone").await;
+    blocks(b, &[[6, 64, 0]], "stone").await;
     step_player(b, &c, OP, [3.5, 66.0, 0.5]).await;
-    // Control pair on the flat ground (gap 2.0); player 3 is already at its
-    // post east of the 1-block pedestal.
+    // Control pair on the flat ground (gap 2.0).
     step_player(b, &other, "Second", [-2.5, 64.0, 0.5]).await;
+    // Player 3 climbs the 1-block pedestal via a THREE-LEG route around the
+    // operator's pedestal: the direct eastward lane from spawn is blocked at
+    // y <= 65.8 — SmolMC's movecheck faithfully rejects terrain-blocked
+    // moves (observed: the move rubber-bands the player back to spawn
+    // [0.5,64,0.5]; the X-sweep clips the pedestal face at x=2.7 —
+    // `collision::resolve` axes order [Y, dominant-X, Z],
+    // `crates/world/src/collision.rs`; stock's `tp` bypasses collision). A
+    // rise-over step clips the pedestal's UPPER block instead. The legs:
+    // north clear of the pedestals (z 0.5 -> 2.5), east along the clear
+    // z=2.5 lane, then up-and-south onto the pedestal (Y resolves FIRST, so
+    // the risen box passes above the block before the z-sweep; the landing
+    // is exact contact, not intersection). Every intermediate point is
+    // grounded — no floating-player window.
+    step_player(b, &third, "Third", [0.5, 64.0, 2.5]).await;
+    step_player(b, &third, "Third", [6.5, 64.0, 2.5]).await;
+    step_player(b, &third, "Third", [6.5, 65.0, 0.5]).await;
     // Post-step observed-position preconditions (F-5 stale-guard discipline):
     // the client state carries the server-confirmed position (a rejected move
     // rubber-bands it back — this is how the blocked eastward lane was
@@ -586,21 +591,21 @@ async fn scenario_attack_box_vertical(b: &Backend) {
         other.position()
     );
     assert!(
-        placed(third.position(), [6.5, 64.0, 0.5]),
-        "PRECONDITION: player 3 stands at its post east of the 1-block pedestal: observed {:?}",
+        placed(third.position(), [6.5, 65.0, 0.5]),
+        "PRECONDITION: player 3 stands on the 1-block pedestal: observed {:?}",
         third.position()
     );
     let z_hi = summon(b, &c, "zombie", [2.5, 64.0, 0.5], "{}").await; // A: 2 below the operator
     let z_lo = summon(b, &c, "zombie", [-4.5, 64.0, 0.5], "{}").await; // B: same-plane control
-    let z_up = summon(b, &c, "zombie", [5.5, 65.0, 0.5], "{}").await; // C: on the pedestal, 1 ABOVE player 3
+    let z_up = summon(b, &c, "zombie", [5.5, 64.0, 0.5], "{}").await; // C: at the base, 1 BELOW player 3
     let m_hi = c.mark();
     let m_lo = other.mark();
     let m_third = third.mark();
     // Positives first: the control zombie hits the same-plane player, and
-    // zombie C (standing ONE block above) hits the player at its base
-    // (per-subject evidence that this backend melee-hits a target with a
-    // one-block vertical offset). The ids are hoisted: `entity()` locks the
-    // client state and must never run inside a wait predicate — edge_ai trap 6.
+    // zombie C hits the player standing ONE block above it (per-subject
+    // evidence that this backend melee-hits an elevated target). The ids are
+    // hoisted: `entity()` locks the client state and must never run inside a
+    // wait predicate — edge_ai trap 6.
     let other_id = other.entity();
     let third_id = third.entity();
     step_until(
@@ -617,7 +622,7 @@ async fn scenario_attack_box_vertical(b: &Backend) {
         &third,
         m_third,
         60,
-        "zombie C (standing 1 block above) melee-attacks the player at its base",
+        "zombie C melee-attacks the player standing 1 block above it",
         |ev| !damage_from(ev, third_id, z_up.id).is_empty(),
     )
     .await;
@@ -634,9 +639,8 @@ async fn scenario_attack_box_vertical(b: &Backend) {
          attack box has NO vertical expansion (Mob.getAttackBoundingBox \
          inflates by (R, 0, R)) and the zombie box (height 1.95) never \
          reaches the player box [feet+2, feet+3.8] (0.05 gap) — while \
-         zombie C DOES hit a player 1 block BELOW it (C's attack box \
-         y [feet, feet+1.95] overlaps the player box y [feet-1, feet+0.8] \
-         by 0.8):\n{}",
+         zombie C DOES hit a player 1 block UP (boxes overlap \
+         [feet+1, feet+1.95] — 0.95):\n{}",
         fmt_events(&ev_hi)
     );
     assert!(
