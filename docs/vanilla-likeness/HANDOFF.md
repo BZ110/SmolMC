@@ -1,6 +1,53 @@
 # vanilla-likeness HANDOFF (resume here)
 
-Last updated 2026-12-10 (~20:45 Toronto).
+Last updated 2026-12-10 (~23:25 Toronto).
+
+## Entities checkpoint, 2026-12-10 (~23:25)
+
+- **edge_fish2 (E4 fishing loot) INTEGRATED + COMMITTED (`a709b0a`, local, NOT
+  pushed).** All four gates carry empirical evidence: gate-1 fresh non-author
+  validator ACCEPT (8 areas re-derived from `unz/`); gate-2 SmolMC 3/7/10 on main
+  (`edge_fish2_integ.log`, compile clean — the 7 reds are ENT-edge_fish2-01 clean
+  bounded DATA_BITTING defect reports, 6 @ `edge_fish2_support.rs:397` + 1 @
+  `edge_drops_support.rs:258`); gate-3 stock 10/10 (`stock4` EXIT=0 451.72s) +
+  limit exact-match 3/3 (`stock5`); gate-4 mutation 3/3 killed full specificity
+  (mutA never-retrieve / mutB no-despawn / mutC held_rod; restores
+  RESTORED-CMP-OK, production pristine). Author delivered un-fmt'd; coordinator
+  rustfmt --edition 2024 (1.11.0) with `rustfmt(staged)==main` byte-identity
+  verified (formatting-only). gate-1 doc findings F-1/F-2/F-3 + 3 sibling doc
+  claims routed to the author DOC-ONLY, delivered + verified doc-only (`diff -u`:
+  0 changed lines outside `///`). Area-doc status flipped to gate-1 validated —
+  ACCEPT. Bobber limit RESOLVED: 1 hook/angler via `Player.fishing`, second use
+  retrieves (`FishingRodItem.use:27-48`); no vanilla global cap (SmolMC
+  `MAX_BOBBERS=32` has no counterpart). 4 new test files + mod.rs append-only
+  (4 mods, alphabetized per rustfmt).
+- **edge_persist (A4 persistence) DELIVERED; coordinator gates 2/3/4 VERIFIED;
+  gate-1 IN FLIGHT.** Staging byte-identical to working copy + SHA-256 matches the
+  report. gate-3 `stock3` **10/10 EXIT=0** (baby-flag / passenger-relation /
+  health / glowing / fire-ticks / sheared / sheep-color / tamed-wolf-owner /
+  wither-cadence persistence across same-world restart). gate-2 `smol3` **1/1/10**
+  — control `rig_control_placed_block_persists...` PASS (restart mechanism WORKS)
+  vs cow red `cow_persists...` FAIL at `edge_persist_support.rs:283` — a VALID
+  control/red differential isolating ENT-edge_persist-01 (no mob persistence;
+  `world_save/` = item_section + level_rules only). gate-4 mutation **3/3 killed
+  at intended assertions** (M1 health @ stock.rs:113, M2 wither-cadence @ :999,
+  M3 wolf-owner @ :555); staged stock.rs cmp-IDENTICAL to `.pristine` (no residue).
+  Author's fixes evidence-backed (nothing weakened): S7 snapTo cascade (command
+  pos wins over passenger NBT Pos, `SummonCommand.java:62-64`), trap-13
+  deadlock-mask elimination (unmasked S9's true bug), trap-2 window model
+  (unattended restart window cannot tick entities — level 33 outside tick range),
+  trap-14 packet-drain. NO harness patch needed (SmolMC restart uses existing
+  public APIs). gate-1 delegated to a fresh validator (9 areas; KEY checks: does
+  the control genuinely exercise restart, was the S7 fix toward-vanilla not a
+  weakening). **Integration HELD** until gate-1 ACCEPT.
+- **Next:** on the edge_persist gate-1 verdict — if ACCEPT, integrate (copy → main
+  + append the 3 mod lines AFTER edge_fish2's per the author's note + rustfmt +
+  gate-2 main-side run + commit); if REJECT, route findings to the author. Then
+  launch edge_conv (D5) into the freed slot. Queue: ENT gate-3 stretch tiers,
+  N-4 → combat slice, acquisition-metric DISCREPANCY → fidelity slice.
+- Detail: `scratchpad/entities/VALIDATION_ENT_BATCH.md` + `docs/SESSION_STATE.md`
+  "Numbers log" ~23:24. 9 unpushed local commits (origin/main `e1985e9` via a
+  concurrent push; coordinator has NOT pushed).
 
 ## Entities checkpoint, 2026-12-10 (~20:45)
 

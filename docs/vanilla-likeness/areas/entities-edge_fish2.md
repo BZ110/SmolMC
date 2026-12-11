@@ -4,8 +4,9 @@ Slice: **E4** (scout row E4, Entities end-to-end expansion P2). Author: fresh
 `vl-author` subagent, isolated copy `/tmp/vl-work/ent-fish2` (rsync of the main
 checkout at copy time 2026-12-10; per the slice brief no git was run against
 the main checkout, so the snapshot identity is the copy + its logs). All tests
-are **Awaiting validation**. Delivered to
-`scratchpad/entities/staging/` (tests + this doc); nothing was edited in main.
+are **gate-1 validated — ACCEPT (2026-12-10)** and integrated on main
+(`a709b0a`). The author delivered to `scratchpad/entities/staging/` (tests +
+this doc) and edited nothing in main; the coordinator integrated + registered.
 
 Files (all new; registered by appending to the copy's `entities/mod.rs`):
 
@@ -395,7 +396,16 @@ under the slice build lock
 
 ## STATUS
 
-**Awaiting validation** — authored, source-traced, compiled and executed in
-the isolated copy; stock witnesses and mutation controls recorded below; no
-independent audit yet. No production file, no existing test, no shared
-harness file and no main-checkout file was edited.
+**gate-1 validated — ACCEPT (2026-12-10); integrated on main (`a709b0a`).**
+All four gates carry empirical evidence: gate-1 fresh non-author validator
+ACCEPT (8 areas independently re-derived from `unz/`); gate-2 SmolMC 3/7/10 on
+main (`edge_fish2_integ.log`, compile clean — the 7 reds are ENT-edge_fish2-01
+clean bounded DATA_BITTING defect reports, 6 @ `edge_fish2_support.rs:397` +
+1 @ `edge_drops_support.rs:258`); gate-3 stock 10/10 (`edge_fish2_stock4.log`
+EXIT=0 451.72s) + limit exact-match 3/3 (`stock5`); gate-4 mutation 3/3 killed
+full specificity (restores RESTORED-CMP-OK, production pristine). gate-1 doc
+findings F-1/F-2/F-3 + 3 sibling doc claims routed to the author DOC-ONLY,
+delivered + verified doc-only (`diff -u`: 0 changed lines outside `///`).
+rustfmt(staged)==main byte-identity verified (formatting-only). The 3 designed
+reds remain defect reports — NOT weakened. No production file, no existing
+test, no shared harness file was edited (EXPAND mode).
