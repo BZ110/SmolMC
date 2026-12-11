@@ -1,6 +1,37 @@
 # vanilla-likeness HANDOFF (resume here)
 
-Last updated 2026-12-10 (~23:25 Toronto).
+Last updated 2026-12-10 (~23:55 Toronto).
+
+## Entities checkpoint, 2026-12-10 (~23:55)
+
+- **edge_persist (A4 persistence) INTEGRATED + COMMITTED (`e1b66be`, local, NOT
+  pushed).** All four gates carry empirical evidence: gate-1 fresh non-author
+  validator ACCEPT (9 areas re-derived from `unz/`; KEY checks — the control
+  genuinely exercises restart via REAL APIs `Server::start_with_save` /
+  `WorldSave::checkpoint` / `Server::shutdown` so the control/red differential is
+  valid, and the S7 snapTo fix moved toward-vanilla with live stock proof);
+  gate-2 SmolMC 1/1/10 on main (`edge_persist_integ.log`, compile clean — control
+  block-persistence PASS, cow red = clean ENT-edge_persist-01 MISSING defect at
+  `edge_persist_support.rs:283`); gate-3 stock 10/10 (`stock3` EXIT=0 86.96s);
+  gate-4 mutation 3/3 killed at intended assertions (staged stock.rs cmp-IDENTICAL
+  to `.pristine`, no residue). Author delivered un-fmt'd; coordinator rustfmt
+  --edition 2024 with `rustfmt(staged)==main` byte-identity verified. Area-doc
+  status flipped to gate-1 validated — ACCEPT.
+- **O-1 (non-blocking citation-drift ±1-4 lines polish) ROUTED to the edge_persist
+  author DOC-ONLY** (validator: "no fixes required before integration"; methods
+  correct, no expected-value dependency). O-2 needs no fix (harmless/documented).
+  The O-1 fix lands as a polish commit when delivered (area-doc Q4 = targeted edit
+  preserving the status flip; .rs citations = copy + rustfmt + verify doc-only).
+- **edge_conv (D5 transformation copy-rules) author SCOPING** (stock-first,
+  explicitly de-duplicated against edge_breed_transform's conversion-event coverage).
+- **Next:** apply the edge_persist O-1 polish when it lands (verify doc-only). Then
+  edge_conv delivery → verify + gate-1 + integrate. Then pick the next uncovered
+  branch family (remaining P2: edge_proj E1/E2, edge_cart F1/F2, edge_loot2 I1,
+  H3 attributes). Queue: ENT gate-3 stretch tiers, N-4 → combat slice,
+  acquisition-metric DISCREPANCY → fidelity slice.
+- Detail: `scratchpad/entities/VALIDATION_ENT_BATCH.md` + `docs/SESSION_STATE.md`
+  "Numbers log" ~23:45. 11 unpushed local commits (origin/main `e1985e9` via a
+  concurrent push; coordinator has NOT pushed).
 
 ## Entities checkpoint, 2026-12-10 (~23:25)
 

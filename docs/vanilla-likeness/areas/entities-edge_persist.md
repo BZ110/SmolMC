@@ -5,7 +5,7 @@ round-trip**). Mode: EXPAND/AUDIT (tests only; no production, no shared
 harness, no existing-test edits). Copy: `/tmp/vl-work/ent-persist` (created
 from main checkout `6dc8c5e9dca5cf7ee4d37847d23be915cf67847f` via
 `scripts/vanilla_likeness/isolated_copy.sh ent-persist`). All tests are
-**Awaiting validation**.
+**gate-1 validated — ACCEPT (2026-12-10)** and integrated on main (`e1b66be`).
 
 ## Scope
 
@@ -332,12 +332,26 @@ read a half-applied state.
 
 ## STATUS
 
-**Awaiting validation.** All 12 tests (2 SmolMC + 10 stock) are authored in
-the isolated copy `/tmp/vl-work/ent-persist` (base `6dc8c5e`) and registered
-in the COPY's `entities/mod.rs`; the copy compiles (`--features
-vanilla-likeness` via `scripts/vanilla_likeness/test.sh`) and the runs
-above are executed evidence, not claims. The 3 new files + this doc are
-staged for the coordinator at
-`scratchpad/entities/staging/` (byte-verified); the coordinator alone
-integrates into the main checkout. No production, shared-harness, existing-
-test, or main-index file was edited anywhere; no harness patch was needed.
+**gate-1 validated — ACCEPT (2026-12-10); integrated on main (`e1b66be`).**
+All four gates carry empirical evidence: gate-1 fresh non-author validator
+ACCEPT (9 areas independently re-derived from `unz/` — ENT-edge_persist-01
+persistence path, the control/red differential via REAL restart APIs
+`Server::start_with_save`/`WorldSave::checkpoint`/`Server::shutdown`, the S7
+snapTo fix toward-vanilla with live stock proof, the window/tick-range model,
+trap-13 deadlock-mask elimination, the 10 stock witnesses, doc-block
+discipline, mutation 3/3, not-covered reasons); gate-2 SmolMC 1 passed /
+1 failed / 10 ignored on main (`edge_persist_integ.log`, EXIT=101, compile
+clean — control `rig_control_placed_block_persists...` PASS proves the restart
+mechanism works, the cow red `cow_persists...` FAIL at `edge_persist_support.rs:283`
+is the clean ENT-edge_persist-01 MISSING defect report — a valid control/red
+differential); gate-3 stock 10/10 (`edge_persist_stock3.log` EXIT=0 86.96s);
+gate-4 mutation 3/3 killed at intended assertions (staged stock.rs cmp-IDENTICAL
+to `.pristine`, no residue). Author delivered un-fmt'd; coordinator rustfmt
+--edition 2024 (1.11.0) with `rustfmt(staged)==main` byte-identity verified
+(formatting-only). The cow red remains the designed defect report — NOT
+weakened. Two NON-BLOCKING polish observations (validator: no fixes required
+before integration): O-1 doc-comment citation line-drift ±1-4 (routed to the
+author DOC-ONLY as a follow-up; methods correct, no expected-value dependency),
+O-2 control's trivially-true `window_ticks==0` assert (documented/harmless, no
+fix). No production, shared-harness, existing-test, or main-index file was
+edited anywhere; no harness patch was needed (EXPAND mode).
