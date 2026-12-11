@@ -33,9 +33,9 @@
 //!   `harness/stock.rs` `step`/`step_bulk` and
 //!   `docs/vanilla-likeness/REFERENCE.md` "Time model".
 
+use crate::vanilla_likeness::harness::fmt_events;
 use crate::vanilla_likeness::harness::packets::{Cb, out};
 use crate::vanilla_likeness::harness::stock::Stock;
-use crate::vanilla_likeness::harness::fmt_events;
 use crate::vanilla_likeness::vanilla;
 
 /// VANILLA: `world/entity/projectile/FishingHook.java` `tick` (164-172):
@@ -349,10 +349,9 @@ async fn stock_melee_attack_on_embedded_arrow_disconnects_invalid_entity_attacke
         }
     };
     let eye = [0.5f64, 65.62f64, 0.5f64]; // 64.0 + standing eye 1.62
-    let dist = (gap(eye[0], at[0]).powi(2)
-        + gap(eye[1], at[1]).powi(2)
-        + gap(eye[2], at[2]).powi(2))
-        .sqrt();
+    let dist =
+        (gap(eye[0], at[0]).powi(2) + gap(eye[1], at[1]).powi(2) + gap(eye[2], at[2]).powi(2))
+            .sqrt();
     assert!(
         dist < 6.0,
         "PRECONDITION: embedded arrow at {at:?} is {dist} from the standing \
@@ -388,4 +387,3 @@ async fn stock_melee_attack_on_embedded_arrow_disconnects_invalid_entity_attacke
     // Intentional disconnect: the client is gone; asserting a healthy
     // connected client afterwards is wrong (AUTHORING).
 }
-

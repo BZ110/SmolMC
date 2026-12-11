@@ -40,9 +40,9 @@
 //!   `harness/stock.rs` and `docs/vanilla-likeness/REFERENCE.md` "Time
 //!   model".
 
+use crate::vanilla_likeness::harness::fmt_events;
 use crate::vanilla_likeness::harness::packets::{Cb, MetaValue, out};
 use crate::vanilla_likeness::harness::stock::Stock;
-use crate::vanilla_likeness::harness::fmt_events;
 use crate::vanilla_likeness::vanilla;
 
 // ---------------------------------------------------------------------------
@@ -126,9 +126,7 @@ async fn arrow_landing_z(name: &str, with_water: bool) -> (i32, f64) {
             "Replaced ",
         )
         .await;
-    stock
-        .tp(name, [0.5, 64.0, 9.5], Some((0.0, 0.0)))
-        .await;
+    stock.tp(name, [0.5, 64.0, 9.5], Some((0.0, 0.0))).await;
     stock.step(1).await;
     if with_water {
         for z in 10..=30 {
@@ -380,9 +378,7 @@ async fn stock_embedded_arrow_pickup_waits_out_the_seven_tick_shake_time() {
             stock.setblock([x, y, 4], "minecraft:stone").await;
         }
     }
-    stock
-        .tp("Shaker", [0.5, 64.0, 0.5], Some((0.0, 0.0)))
-        .await;
+    stock.tp("Shaker", [0.5, 64.0, 0.5], Some((0.0, 0.0))).await;
     stock.step(1).await;
 
     let mark = a.mark();
@@ -402,9 +398,7 @@ async fn stock_embedded_arrow_pickup_waits_out_the_seven_tick_shake_time() {
         let ev = a.events_since(mark);
         if arrow_id.is_none() {
             arrow_id = ev.iter().find_map(|e| match e.pkt {
-                Cb::AddEntity { id, kind, .. } if kind == vanilla::entity_type("arrow") => {
-                    Some(id)
-                }
+                Cb::AddEntity { id, kind, .. } if kind == vanilla::entity_type("arrow") => Some(id),
                 _ => None,
             });
         }
@@ -425,8 +419,7 @@ async fn stock_embedded_arrow_pickup_waits_out_the_seven_tick_shake_time() {
             }
         }
     }
-    let arrow_id = arrow_id
-        .expect("PRECONDITION: arrow fired within 25 ticks of the release");
+    let arrow_id = arrow_id.expect("PRECONDITION: arrow fired within 25 ticks of the release");
     let embed = embed.unwrap_or_else(|| {
         panic!(
             "PRECONDITION: IN_GROUND (entity-data idx 10) true for arrow \
@@ -441,9 +434,7 @@ async fn stock_embedded_arrow_pickup_waits_out_the_seven_tick_shake_time() {
     // verify positive trigger evidence: the arrow is inside the vanilla
     // touch area (player box 0.6x1.8x0.6 inflated by (1.0,0.5,1.0),
     // Player.java:465; arrow box 0.5^3, EntityTypes.java:161).
-    stock
-        .tp("Shaker", [0.5, 64.0, 3.5], Some((0.0, 0.0)))
-        .await;
+    stock.tp("Shaker", [0.5, 64.0, 3.5], Some((0.0, 0.0))).await;
     stock.step(1).await;
     let (ppos, apos) = {
         let st = a.st();
@@ -655,9 +646,7 @@ async fn stock_burning_arrow_entering_water_loses_the_on_fire_flag() {
         let ev = a.events_since(mark);
         if arrow_id.is_none() {
             arrow_id = ev.iter().find_map(|e| match e.pkt {
-                Cb::AddEntity { id, kind, .. } if kind == vanilla::entity_type("arrow") => {
-                    Some(id)
-                }
+                Cb::AddEntity { id, kind, .. } if kind == vanilla::entity_type("arrow") => Some(id),
                 _ => None,
             });
         }
@@ -678,8 +667,7 @@ async fn stock_burning_arrow_entering_water_loses_the_on_fire_flag() {
             }
         }
     }
-    let arrow_id =
-        arrow_id.expect("PRECONDITION: arrow fired within 15 ticks of the release");
+    let arrow_id = arrow_id.expect("PRECONDITION: arrow fired within 15 ticks of the release");
     let lit = lit.unwrap_or_else(|| {
         panic!(
             "PRECONDITION: arrow #{arrow_id} must gain FLAG_ONFIRE (entity-data \
