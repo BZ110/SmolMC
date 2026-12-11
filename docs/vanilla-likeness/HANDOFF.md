@@ -1,6 +1,37 @@
 # vanilla-likeness HANDOFF (resume here)
 
-Last updated 2026-12-10 (~19:40 Toronto).
+Last updated 2026-12-10 (~20:20 Toronto).
+
+## Entities checkpoint, 2026-12-10 (~20:20)
+
+- **edge_targets gate-1 re-audit: ACCEPT** (fresh non-author validator; gate-1
+  only). All F-1..F-13 addressed; the movecheck "vertical-landing defect
+  candidate" CONFIRMED not a defect (traced `collision.rs`/`movecheck.rs`:
+  faithful vanilla inbound validation). **Validator self-corrected F-4**
+  (coordinator verified vs `replication.rs`): SmolMC's mob-tracking gate
+  `Replica::tracks_entity` has a real uniform `MOB_TRACKING_CHUNKS=10`→160
+  term; the earlier "no 160 cap" framing was wrong (area-doc trap 9 fixed, N-1).
+- **The REQUIRED stock re-run caught a gate-3 defect, now fixed + integrated
+  (`968c28d`).** T5's stock witness failed (7/8): vanilla ranks mob targets by
+  **EYE→FEET** distance (`NearestAttackableTargetGoal.findTarget`→`getEyeY()`;
+  `ServerEntityGetter.getNearestEntity`→`distanceToSqr`), so zombie C on the
+  pedestal targeted the unreachable operator over p3; SmolMC is **feet→feet**
+  (`replication/mobs.rs:890-899`), masking it. Rework = validator's player-UP
+  construction (C at base, p3 on the pedestal — nearest under BOTH metrics).
+  Main-side verified: compile clean, shard **6/3/8** (designed reds intact, T5
+  green), stock **8/8**. N-1..N-6 doc fixes + a stale-doc catch all landed.
+- **Gate status:** gate-1 ACCEPT · gate-2 6/3/8 · gate-3 stock 8/8 · **gate-4
+  mutation re-run PENDING** (mut1.log predates the T5 rewrite). Area-doc status
+  stays "Awaiting validation" until gate-4.
+- **Candidate DISCREPANCIES recorded (not fixed — EXPAND mode):** SmolMC
+  acquisition feet→feet vs vanilla eye→feet (future fidelity slice); N-4 SmolMC
+  EASY zombie damage 1.5 vs vanilla 2.5 (route to COMBAT).
+- **Next:** gate-4 mutation re-run, then the P1 expansion slice **edge_persist**
+  (A4 entity persistence — SmolMC has none, valid MISSING; verify harness
+  save/load tractability before launching).
+- Detail: `scratchpad/entities/VALIDATION_ENT_BATCH.md` + `docs/SESSION_STATE.md`
+  "In flight" ~20:20. 5 unpushed local commits (origin/main `e1985e9` via a
+  concurrent push; coordinator has not pushed).
 
 ## Entities integration wave checkpoint, 2026-12-10 (~19:40)
 
