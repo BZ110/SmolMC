@@ -36,8 +36,12 @@ account.
    target protocol 777 and distinguish stock-client observations, reference
    behavior and automated fixtures. For performance, publish the workload,
    hardware, timings, units and a comparable baseline.
-4. Keep credentials, account details, private saves, raw logs and proprietary
-   code or assets out of commits and issues. Send vulnerability reports
-   [privately](SECURITY.md).
+4. Keep credentials, account details, personal filesystem paths, private agent
+   state (`.agent-state/`), private saves, raw logs and proprietary code or
+   assets out of commits and issues. Run
+   `python3 scripts/check_repo_hygiene.py --staged` before committing, and see
+   [docs/DATA_PROVENANCE.md](docs/DATA_PROVENANCE.md) for derived-dataset
+   rules. Send vulnerability reports [privately](SECURITY.md).
 
-[Engineering guidelines](AGENTS.md) · [Testing record](docs/TESTED.md)
+[Engineering guidelines](AGENTS.md) · [Testing record](docs/TESTED.md) ·
+[Data provenance](docs/DATA_PROVENANCE.md)

@@ -186,12 +186,23 @@ Command-line options override it. The
 [server properties reference](docs/SERVER_PROPERTIES.md) lists every key,
 its default, and whether SmolMC honours it.
 
-## Testing and contributions
+## Testing, methodology, and contributions
 
 User testing covered stock-client login, flight, instance isolation, PvP,
 imported terrain and the M4B interaction fixes. The M4B record also includes
 Rust checks on macOS and Alpine Linux, Java integrations and independent
 reference checks. [Testing record and measurement scope](docs/TESTED.md)
+
+SmolMC is developed with an evidence-driven, AI-assisted engineering workflow:
+parity expectations are derived from local 26.3 reference inputs rather than
+SmolMC's own behavior, new test slices undergo **automated non-author review**
+(fresh non-author AI sessions, distinct from independent human review),
+nontrivial contracts are cross-checked differentially against an unmodified
+stock 26.3 server, and passing assertions are audited with isolated mutation
+tests. Rejected validations and corrections remain recorded in the public
+[validation ledger](docs/vanilla-likeness/VALIDATION.md). See the
+[data provenance guide](docs/DATA_PROVENANCE.md) for how derived protocol and
+game tables are generated and classified.
 
 Send reproducible bugs and scoped proposals through
 [GitHub Issues](https://github.com/BZ110/SmolMC/issues/new/choose). Report

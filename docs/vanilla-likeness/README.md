@@ -165,5 +165,13 @@ production-code panic during session teardown.
 
 ## Status
 
-All tests are newly authored and **awaiting independent validation**. None
-is an approved contract yet. See COVERAGE.md for what is and is not covered.
+Validation status is tracked per module and slice in
+[VALIDATION.md](VALIDATION.md) and the per-area reports under [areas/](areas/).
+Newly authored tests begin as **Awaiting validation** until they pass four
+separate gates: source-grounded **automated non-author review** (fresh AI
+validation session, not independent human review), SmolMC execution, unmodified
+stock 26.3 differential witnesses where stock-reachable, and isolated mutation
+checks. See [COVERAGE.md](COVERAGE.md) for coverage scope,
+[DEFECTS.md](DEFECTS.md) for tracked discrepancies, and
+[test-status/README.md](test-status/README.md) for published pass-rate
+snapshots.
