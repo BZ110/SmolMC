@@ -5,7 +5,12 @@ Module: `crates/sessions/src/vanilla_likeness/entities/edge_targets_*.rs`
 `edge_targets_skeleton.rs`, `edge_targets_wolf.rs`)
 Run (SmolMC): `CARGO_TARGET_DIR=$PWD/target scripts/vanilla_likeness/test.sh vanilla_likeness::entities::edge_targets -- --test-threads=4`
 Stock witnesses: `VL_REFERENCE_ROOT=$REPO_ROOT CARGO_TARGET_DIR=$PWD/target scripts/vanilla_likeness/test.sh vanilla_likeness::entities::edge_targets -- --ignored --test-threads=2`
-Status of every test: **awaiting independent validation**.
+Status of every behavioural test: **gate-1 validated — ACCEPT (2026-12-10)**;
+the fresh non-author validator's re-audit re-derived every correction from
+`unz/` independently. Gates 2/3/4 coordinator-verified: gate-2 SmolMC 6/3/8 on
+main (`edge_targets_integ_rework.log`), gate-3 stock 8/8
+(`edge_targets_stock_fix2.log`), gate-4 mutation killed-by T2 + T5/T4 companion
+confirmed (`edge_targets_mut1.log`, post-rework).
 
 This slice owns the QUANTITATIVE range/distance dimension of mob targeting on
 the spawnable set (scout row C6): acquisition bounds, pursuit/target-loss
@@ -296,16 +301,15 @@ metric is backend-symmetric for it (see T5 LIMITS).
 
 ## Negative / mutation validation evidence
 
-**STALENESS NOTE — gate-4 PENDING**: `edge_targets_mut1.log` predates the
-T5 rewrite (F-6 windows 60/60, the F-7 one-block-up control pair, the
-three-leg route). The KILLED-by evidence below (T2 control, d²=72.25 > 64)
-is unaffected — T2's code path is unchanged by the rewrite. The Companion
-PASS bullet is analytic until the gate-4 re-run: the T5 control pairs are
-d² = 4.0 (same-plane) and d² = 2.0 (one-block-up), both <= 64, so all
-three zombies still acquire and land their positives under the mutant, and
-the vertical attack-box bound is untouched by the mutation. Re-run procedure:
-`rm -rf /tmp/vl-work/ent-edge_targets-mut` first (the script only creates
-the copy when absent), then `edge_targets_mutate.sh`.
+**GATE-4 CONFIRMED (post-rework re-run)**: `edge_targets_mut1.log` is now the
+post-rework run (the pre-rework original is preserved as
+`edge_targets_mut1_prework.log`). The T5 Companion PASS below is now EMPIRICAL
+(no longer analytic): under the mutant `d2 <= 64.0`, the same-plane control
+pair (d²=4.0) AND the reworked one-block-up pair (zombie C at the base, player
+3 on the pedestal, d²=2.0) are both <= 64, so zombies B and C still acquire +
+land their positives; pedestal zombie A still never hits the operator (the
+vertical attack-box bound is untouched by the mutation). The KILLED-by (T2) +
+non-discriminator (T4) evidence below is re-confirmed by this run.
 
 Mutation control (throwaway copy `/tmp/vl-work/ent-edge_targets-mut`; the
 working copy and main are unmutated — verified): SmolMC's flat acquisition
@@ -368,6 +372,9 @@ the gate-1 validator's original player-UP construction (C at the base,
 player 3 on a 1-block pedestal — the intended target is nearest under BOTH
 metrics: stock d² = 1.43 vs 4.12; SmolMC d² = 2 vs 8) with a three-leg
 collision-clean route (see T5 LIMITS); the re-run is 8/8. Gate-4 (mutation
-re-run against the rewritten T5): **PENDING** — see the staleness note
-above.
-All tests remain **Awaiting validation**.
+re-run against the rewritten T5): **confirmed** — the post-rework mutation run
+(`edge_targets_mut1.log`) killed T2 (killed-by, d²=72.25 > 64), confirmed the
+T5 companion PASS empirically (both control pairs ≤ 64), and left T4 as a
+non-discriminator (d²=64.0 exactly, inclusive `<=`); main `mobs.rs` clean.
+All behavioural tests are **gate-1 validated — ACCEPT (2026-12-10)** with all
+four gates carrying empirical evidence.
