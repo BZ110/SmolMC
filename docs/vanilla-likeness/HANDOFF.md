@@ -1,6 +1,55 @@
 # vanilla-likeness HANDOFF (resume here)
 
-Last updated 2026-12-10 (~23:55 Toronto).
+Last updated 2026-12-11 (~00:40 Toronto).
+
+## Entities checkpoint, 2026-12-11 (~00:40)
+
+- **edge_persist FULLY CLOSED.** O-1 citation-drift polish DELIVERED by the author
+  (two DOC-ONLY rounds), coordinator-verified, and committed as `5f1dafa` (local,
+  13 unpushed): 3 .rs files (16/16 changed lines are `///`/`//!` doc comments;
+  assert counts 1/6/56 and line counts 446/145/1105 unchanged vs HEAD;
+  `rustfmt(staged)==main` byte-identity verified) + area-doc 3 TARGETED edits
+  (Q4 `Entity.java:2384-2386`→`:2381-2383`; coverage-table owner row
+  index 18→`:42`/19→`:43`; glowing row `EffectCommands.java:59-60`→`:63-64`).
+  STATUS section byte-identical (the `38c5c73` flip preserved); intro line 8
+  identical; zero drifted citations remain (grep across all 4 files). All corrected
+  citations independently re-verified against `unz/` by the coordinator
+  (`Entity.java:2261` UUID save, `:2348-2351` restore, `:2381-2383`
+  repositionEntityAfterLoad; `TamableAnimal.java:43` DATA_OWNERUUID_ID — `:42` is
+  DATA_FLAGS_ID; `EffectCommands.java:63-64` 5-arg hideParticles form). Author's
+  Fix-2 proposal (S9 PATH citation, a `.rs` line) correctly STOPPED-and-REPORTED
+  under the no-.rs constraint; coordinator DROPPED it (no drift at S9; optional
+  polish only). edge_persist = gate-1 ACCEPT + gate-2 1/1/10 + gate-3 stock 10/10 +
+  gate-4 mutation 3/3 + O-1 polish.
+- **edge_proj (P2, E-family) LAUNCHED** (fresh vl-author, isolated copy
+  `/tmp/vl-work/ent-proj`, staging-only): hurting-projectile ENTITY mechanics —
+  **A** SmallFireball via FireCharge throw (`ThrowableKind::FireCharge` →
+  `ENTITY_SMALL_FIREBALL`=121, `replication/entities.rs:81`; existing test covers
+  block-placement only): `AbstractHurtingProjectile` tick recurrence
+  (`INITAL_ACCELERATION_POWER`=0.1 :23, `applyInertia` :102-121 air/water,
+  owner-removed discard :73-75, `rotateTowardsMovement` 0.2 :85,
+  `shouldBurn`→`igniteForSeconds(1.0)` :91-93, `hitTargetOrDeflectSelf` :95-97),
+  `SmallFireball.onHitEntity` 5.0F fireball damage (:35-55), `canHitEntity`
+  owner-exemption (:138), `onHitBlock` (:57). KEY OPEN QUESTION: SmolMC has no
+  fireball-specific tick code beyond the :790 fire-placement — if the spawned
+  entity is dead-on-arrival, A becomes a source-backed RED slice. **B** residual
+  throwable branches (Snowball has NO `onHit` override — verify; ThrownEnderpearl
+  0.0-damage registration :97-99 if uncovered). **C** mask-catalog reds + stock
+  witnesses (4): SpectralArrow (crossbow exists, no spectral spawn), ghast
+  Fireball (`ENTITY_FIREBALL`=53 in `pvp.rs:387`, no spawn path), EyeOfEnder,
+  FireworkRocketEntity. HARD LIMITS: no overlap with combat `edge_proj*`
+  (guard/window/trident/loyalty/punch), bow draw, arrow water/lava/pickup,
+  bobbers, XP orbs — dedup grep required. Memory-gated + build.lock-disciplined
+  (concurrent with edge_conv author).
+- **edge_conv (D5) author still scoping** (stock-first, de-duplicated against
+  `edge_breed_transform`).
+- **Next:** edge_conv delivery → verify + gate-1 + integrate; edge_proj delivery →
+  same. Then remaining P2: edge_loot2 (I1), H3 attributes; P3
+  (edge_trade/edge_raid/edge_tame/edge_natspawn) held. Queue: ENT gate-3 stretch
+  tiers, N-4 → combat slice, acquisition-metric DISCREPANCY → fidelity slice.
+- Detail: `scratchpad/entities/VALIDATION_ENT_BATCH.md` (714 lines) +
+  `docs/SESSION_STATE.md` "Numbers log". 13 unpushed local commits (origin/main
+  `e1985e9` via a concurrent push; coordinator has NOT pushed).
 
 ## Entities checkpoint, 2026-12-10 (~23:55)
 
