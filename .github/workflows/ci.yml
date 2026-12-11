@@ -26,6 +26,8 @@ jobs:
           persist-credentials: false
       - name: Install pinned Rust toolchain
         run: rustup toolchain install --no-self-update
+      - name: Check repository hygiene
+        run: python3 scripts/check_repo_hygiene.py
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Lint workspace

@@ -7,6 +7,13 @@ __pycache__/
 .pytest_cache/
 .venv/
 
+# Private agent operational state and local scratchpads
+/.agent-state/
+/scratchpad/
+/.claude/
+/.codex/
+/.opencode/
+
 # Private reference inputs, game saves and local tools
 /.tools/
 /unz/
@@ -37,6 +44,10 @@ session.lock
 !.env.*.example
 *.pem
 *.key
+*.p12
+*.pfx
+*.jks
+credentials.json
 
 # Editor and operating-system files
 .DS_Store
