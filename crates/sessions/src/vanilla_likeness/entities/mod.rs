@@ -94,3 +94,7 @@ mod edge_persist_support;
 
 mod edge_conv_scenarios;
 mod edge_conv_support;
+
+mod edge_proj_smolmc;
+mod edge_proj_stock;
+mod edge_proj_support;
