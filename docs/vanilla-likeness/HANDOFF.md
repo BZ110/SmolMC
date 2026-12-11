@@ -1,6 +1,46 @@
 # vanilla-likeness HANDOFF (resume here)
 
-Last updated 2026-12-10 (~20:20 Toronto).
+Last updated 2026-12-10 (~20:45 Toronto).
+
+## Entities checkpoint, 2026-12-10 (~20:45)
+
+- **edge_targets gate-4 mutation re-run: CONFIRMED — all four gates now carry
+  empirical evidence.** The vl-author re-ran the mutant `d2 <= 256.0 → d2 <=
+  64.0` (`replication/mobs.rs:898`) against the REWORKED T5 (throwaway freshness
+  verified pre-run: player-UP markers ×1/×2, mutation ×1; original mut1.log
+  preserved as `edge_targets_mut1_prework.log`). Result `2 passed; 3 failed; 5
+  ignored`, EXIT=101. Coordinator verified every verdict against the log:
+  **(a)** T2 killed-by (control zombie d²=72.25 > 64 never acquires; baseline-
+  pass → mutant-fail = valid kill, §8.4); **(b)** T5 companion PASS **empirical**
+  (the deferred analytic confirmation — same-plane d²=4.0 AND one-block-up d²=2.0
+  both ≤ 64, pedestal A's vertical silence untouched); **(c)** T4 non-discriminator
+  (d²=64.0 exactly, inclusive `<=`); **(d)** main `mobs.rs` CLEAN (line 898 still
+  `d2 <= 256.0`, matches HEAD; throwaway mutated-unmerged, `rm -rf`'d after).
+  T1/T3 baseline-red excluded. Memory gate 60461/697M, lock held+released.
+- **edge_targets PROMOTED to gate-1 validated — ACCEPT (`a16ddb4`, doc-only).**
+  Area-doc status flipped: header L8 → "gate-1 validated — ACCEPT (2026-12-10)",
+  mutation STALENESS NOTE → "GATE-4 CONFIRMED (post-rework re-run)", STATUS tail
+  → "All behavioural tests are gate-1 validated — ACCEPT with all four gates
+  carrying empirical evidence". Gate tally: gate-1 re-audit ACCEPT · gate-2
+  SmolMC 6/3/8 (`edge_targets_integ_rework.log`) · gate-3 stock 8/8
+  (`edge_targets_stock_fix2.log`) · gate-4 mut1 post-rework (`edge_targets_mut1.log`).
+  The 3 reds remain the designed defect reports (T1 ENT-edge_targets-01 band,
+  T3 ENT-edge_targets-02 pursuit, wolf MobKind mask) — NOT weakened.
+- **edge_persist (P1, scout row A4) authoring LAUNCHED** (fresh vl-author,
+  background, staging-only). Feasibility verified against source: stock restart IS
+  supported (`harness/stock.rs:451`) → stock witnesses are the feasible load-bearing
+  evidence; **SmolMC has NO mob persistence** (`world_save/` = item_section +
+  level_rules only, no entity section) → a valid MISSING defect report; harness
+  restart is stock-only (0 in mod.rs/backend.rs) → SmolMC-side behavioral
+  save/reload round-trip needs a saved harness patch (author to design stock-first).
+- **Next:** on the edge_persist report — verify staged bytes + counts, integrate
+  if clean (register mod.rs additive), else route defects back to the author. Then
+  pick the next uncovered branch family (do not stop at batch completion). Queue
+  deferred: ENT gate-3 stretch tiers, edge_targets gate-3 stretch tiers, N-4 →
+  combat slice, acquisition-metric DISCREPANCY → fidelity slice.
+- Detail: `scratchpad/entities/VALIDATION_ENT_BATCH.md` + `docs/SESSION_STATE.md`
+  "Numbers log" ~20:42. 7 unpushed local commits (origin/main `e1985e9` via a
+  concurrent push; coordinator has NOT pushed).
 
 ## Entities checkpoint, 2026-12-10 (~20:20)
 
