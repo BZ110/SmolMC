@@ -4,7 +4,7 @@ Slice: `edge_conv` (P2, scout inventory row D5 — **Transformations: the
 `convertCommon` COPY-RULES**). Mode: EXPAND/AUDIT (tests only; no production,
 no shared harness, no existing-test edits). Copy: `/tmp/vl-work/ent-conv`
 (created from the main checkout via `scripts/vanilla_likeness/isolated_copy.sh
-ent-conv`). All tests are **Awaiting validation**.
+ent-conv`). All tests are **gate-1 validated — ACCEPT (2026-12-11)** and integrated on main (`84a55b7`).
 
 ## Scope
 
@@ -518,10 +518,27 @@ shared target cache kept only the rebuilt artifacts of the fixed source).
 
 ## STATUS
 
-Authored in the isolated copy `/tmp/vl-work/ent-conv`. **Awaiting validation**
-(gate-1 source review done by the author during tracing; SmolMC execution and
-the stock differential have been run — see Run results / Stock witness
-results; independent review and integration are the coordinator's).
+Authored in the isolated copy `/tmp/vl-work/ent-conv`.
+**gate-1 validated — ACCEPT (2026-12-11); integrated on main (`84a55b7`).**
+All four gates carry empirical evidence: **gate-1** fresh non-author validator
+ACCEPT (blocking list EMPTY; 9 areas + the S2 corrected-contract determinism,
+the index-16/17 sentinel safety, the weakness-particle FF 48 4D 48 bytes and a
+chased-and-cleared expiry hazard independently re-derived from `unz/`), then a
+targeted **re-review PASS** after two DOC-ONLY polish rounds (F1–F9, then the
+F7 residual re-basing the deltaMovement/onGround NOT-covered reason on the
+AddEntity-`vel` wire surface + the expected-value/damping problem) — both
+coordinator-verified chain-exact (reverse-apply → old-SHA match) and doc-only;
+**gate-2** SmolMC 0/7/7 on main (`edge_conv_integ.log`, rc=101, binds the run
+logs to the polished/integrated bytes — all 7 reds fail at their intended
+setup-masked preconditions: `/summon` drops mob NBT + villager/slime/mooshroom/
+oak_boat are not MobKinds + no `/ride` + no lead-use); **gate-3** stock 7/7
+rc=0 117.96s (run 5, the contract carriers for the masked types); **gate-4**
+mutation run 2 KILL (rc=101) on the S2 contract-volatile line (author throwaway
+clone, validator-reviewed; the mutated assert is byte-identical post-polish, so
+the kill binds to the integrated bytes; run 1's surviving mutant is what exposed
+the original non-determinism → the contract fix). Defects ENT-edge_conv-01..07
+(all MISSING, all setup-masked). 30-row copy-rule matrix (18 covered
+stock-verified + 12 source-traced not-covered); 16 traps.
 
 Final evidence (logs under `scratchpad/entities/`):
 

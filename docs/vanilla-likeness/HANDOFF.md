@@ -1,6 +1,85 @@
 # vanilla-likeness HANDOFF (resume here)
 
-Last updated 2026-12-11 (~00:40 Toronto).
+Last updated 2026-12-11 (~03:30 Toronto).
+
+## Entities checkpoint, 2026-12-11 (~03:30)
+
+- **edge_conv (D5 conversion copy-rules) INTEGRATED + COMMITTED (`84a55b7`, local,
+  NOT pushed).** gate-2 main-side **0/7 rc=101 1.75s** (`edge_conv_integ.log`,
+  lock+memory-gated, trap-released) reproduces author run 5 and BINDS the run logs
+  to the polished/integrated bytes; all 7 reds at their intended setup-masked
+  preconditions, 7 stock witnesses `ignored`. All four gates empirical: gate-1 fresh
+  non-author validator ACCEPT (blocking EMPTY) + re-review PASS after two DOC-ONLY
+  polish rounds (chain-exact verified, assert-macros 65=65 byte-identical); gate-3
+  stock 7/7 rc=0 117.96s; gate-4 mutation run 2 KILL on the S2 contract-volatile
+  line. Area-doc STATUS flipped to **gate-1 validated — ACCEPT** in the bookkeeping
+  commit (per the e1b66be→38c5c73 sequencing). Defects ENT-edge_conv-01..07 (all
+  MISSING, setup-masked). mod.rs additive (+3, rustfmt-stable). 14 registered.
+- **edge_proj (P2, fireball family) DELIVERED** (23 tests = 13 SmolMC [2 GREEN
+  parity controls + 11 designed reds] + 10 stock witnesses 10/10 rc=0 85.43s;
+  defects ENT-edge_proj-01..10 with -05 RETRACTED; 5 major source-driven mid-session
+  corrections incl. the owner-removal-dead-code finding + rocket lifetime [20,31];
+  3 mutation controls M1/M2/M3). Coordinator mechanical verification PASS (3 .rs
+  cmp-identical + SHA-match; area doc staging-only canonical 50c11c2e…/523; logs
+  dev 2/11/10 + stock 10/10 + M1/M2/M3; main untouched). **gate-1 validator
+  LAUNCHED** (fresh non-author, `[redacted-session]`) — KEY checks:
+  recurrence + inertia constants (`getInertia()` not found by coordinator grep —
+  trace it), SmallFireball 5.0/fireball, the owner-removal DEAD-CODE claim, the 11
+  reds genuine, the 10 stock witnesses, corrections 2/3/4/5, mutation validity,
+  non-overlap vs combat `edge_proj*` + entities projectile modules.
+- **Next:** edge_proj gate-1 result → on ACCEPT integrate (copy→main + mod.rs block
+  + rustfmt + gate-2 main-side + commit + STATUS flip + bookkeeping). Then launch
+  the next P2 family (edge_loot2 I1 / H3 attributes) into the freed slot. Queue
+  unchanged: ENT gate-3 stretch tiers, N-4 → combat slice, acquisition-metric
+  DISCREPANCY → fidelity slice, edge_evt F-4/F-5/F-6/D-2.
+- Detail: `scratchpad/entities/VALIDATION_ENT_BATCH.md` (~810 lines). 14 unpushed
+  local commits (origin/main `e1985e9`; coordinator has NOT pushed).
+
+## Entities checkpoint, 2026-12-11 (~03:15)
+
+- **edge_conv (D5 conversion copy-rules) — gate-1 ACCEPT + INTEGRATION STAGED in
+  main working tree, gate-2/commit DEFERRED on `build.lock`** (held by the
+  edge_proj author; the coordinator will not fight the lock or poll). All four
+  gates carry evidence: gate-1 fresh non-author validator **ACCEPT, blocking
+  EMPTY** (9 areas re-derived from `unz/`, incl. the S2 corrected-contract
+  determinism, index-16/17 sentinel safety, weakness-particle FF 48 4D 48 bytes,
+  and a chased-and-cleared expiry hazard); a targeted **re-review PASS** after the
+  F1–F9 polish (support hash independently recomputed, scenarios 65=65 assert
+  lines context-identical, S5 window qualifier source-accurate vs LightningBolt's
+  two-scan life); gate-2 author-side SmolMC 0/7 rc=101 + stock 7/7 rc=0 117.96s
+  (run 5); gate-4 author mutation run 2 **rc=101 KILL** on the S2 contract-volatile
+  line (throwaway clone, validator-reviewed; the mutated assert is byte-identical
+  post-polish so the kill binds to the integrated bytes — edge_targets precedent
+  allows author-run gate-4, no redundant coordinator mutation). Two DOC-ONLY
+  polish rounds landed (F1–F9, then the F7 residual: the deltaMovement/onGround
+  NOT-covered reason re-based on the AddEntity-`vel` wire surface + the
+  expected-value/damping problem, + the F9 `noLootTable()` cosmetic) — both
+  coordinator-verified chain-exact (reverse-apply → old-SHA match) and doc-only.
+  **Staged in main:** support `da33d579…`/195 + scenarios `227bafa4…`/1250 +
+  area-doc `de222aa2…`/539 copied; mod.rs new block appended (93→96, PURELY
+  additive, rustfmt-stable); `rustfmt(staged)==main` byte-identity verified ×2;
+  area-doc STATUS still "Awaiting validation" (flip deferred to a separate
+  bookkeeping commit per the edge_persist `e1b66be`→`38c5c73` sequencing, since
+  the flip references the integration-commit hash).
+  **Remaining sequence when the lock frees:** (1) gate-2 main-side run
+  (`test.sh vanilla_likeness::entities::edge_conv -- --test-threads=4`, expect
+  0/7 rc=101 + 7 ignored — binds logs to the polished bytes); (2) integration
+  commit (BZ110, local); (3) STATUS flip → "gate-1 validated — ACCEPT (2026-12-11);
+  integrated on main (`<hash>`)" (intro L7 + STATUS section) + HANDOFF +
+  SESSION_STATE bookkeeping commit; (4) release lock. 7 defects ENT-edge_conv-01..07
+  (all MISSING, all setup-masked — `/summon` drops NBT / villager·slime·mooshroom·
+  boat not MobKinds / no `/ride` / no lead-use; stock witnesses carry the contract).
+- **edge_proj (P2, fireball family) author ACTIVE** (holds the lock; scoping/
+  building). Scope: A SmallFireball entity mechanics via FireCharge throw
+  (`AbstractHurtingProjectile` recurrence + `SmallFireball.onHitEntity` 5.0
+  fireball damage), B residual throwable branches, C 4-type mask catalog
+  (SpectralArrow / ghast Fireball / EyeOfEnder / FireworkRocket).
+- **Next:** complete edge_conv integration when the lock frees; then launch the
+  next P2 family (edge_loot2 I1 / H3 attributes) into the freed slot. Remaining
+  queue unchanged: ENT gate-3 stretch tiers, N-4 → combat slice, acquisition-metric
+  DISCREPANCY → fidelity slice, edge_evt F-4/F-5/F-6/D-2.
+- Detail: `scratchpad/entities/VALIDATION_ENT_BATCH.md` (804 lines). 14 unpushed
+  local commits (origin/main `e1985e9`; coordinator has NOT pushed).
 
 ## Entities checkpoint, 2026-12-11 (~00:40)
 
