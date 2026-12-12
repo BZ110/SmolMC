@@ -1,10 +1,10 @@
 # Entities edge slice 2: zombie door breaking (`edge_ai_goals2`)
 
-**STATUS: Awaited validation — authored 2026-12-11 by the EXPAND/AUDIT subagent; results below are provisional until the parent integrates.**
+**STATUS: gate-1 validated — ACCEPT (automated review, 2026-12-11: full re-audit + corrected-snapshot re-audit, blocking EMPTY after BL fixes). Integrated in `7e25847`. Four-gate record: gate-1 source ACCEPT; gate-2 integrated-tree confirmation 4/7/10 rc=101 == smol6; gate-3 stock D-series + documented 2/5 drift class (ruling: fail-loudly design accepted, no fixture mandated); gate-4 mutations M1/M1b/M3/M4b/M5 genuine kills.**
 
 Run: `scripts/vanilla_likeness/test.sh vanilla_likeness::entities::edge_ai_goals2`.
 Stock witnesses: `VL_REFERENCE_ROOT=<repo-root> CARGO_TARGET_DIR=$PWD/target/vl-check scripts/vanilla_likeness/test.sh vanilla_likeness::entities::edge_ai_goals2 -- --ignored --test-threads=1` (the exact-sequence witness is long: up to ~1400 stepped ticks; run it alone).
-All cases: **Awaiting validation.** Expectations come only from `unz/` (per-test citations) and the datagen-derived state tables (`scripts/vanilla_likeness/derive.py`).
+All cases: **gate-1 validated — ACCEPT (2026-12-11).** Expectations come only from `unz/` (per-test citations) and the datagen-derived state tables (`scripts/vanilla_likeness/derive.py`).
 
 Modules (all under `crates/sessions/src/vanilla_likeness/entities/`):
 
