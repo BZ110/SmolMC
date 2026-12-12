@@ -7,7 +7,8 @@ no production, no shared-harness, no existing-test edits). Built in an
 isolated copy created with `scripts/vanilla_likeness/isolated_copy.sh`
 from the main HEAD at slice start (five integrated slices since the last
 cycle: goals2/proj3/tame2/attr/loot2); `unz/` is the symlinked read-only
-source of truth. All tests are **Awaiting validation** (gate-1 pending).
+source of truth. All tests are **gate-1 validated — ACCEPT_WITH_RESIDUALS →
+fix round → INTEGRATE-READY (automated review, 2026-12-12)**; see STATUS below.
 
 Files (all new; registered by appending to the COPY's `entities/mod.rs`):
 
@@ -527,11 +528,24 @@ Final stock round (2026-12-12, `edge_breed2_stock2.log`; earlier rounds
 
 Slice `edge_breed2`: **8 scenarios, dual pattern** (one `#[tokio::test]`
 SmolMC test + one ignored stock witness each, same body — 16 tests
-registered, verified via the test binary `--list`). All tests remain
-**Awaiting validation**; the slice is delivered to STAGING ONLY (tests +
-area doc + the additive `mod` registration block as a patch) — no
-production edits, no existing-test-contract edits, no main-checkout
-edits, no shared-harness edits.
+registered, verified via the test binary `--list`). **gate-1 validated —
+ACCEPT_WITH_RESIDUALS (automated review, 2026-12-12; fresh non-author
+validator, independent source reconstruction) → fix round (R-1/R-2/R-3/R-4)
+→ targeted re-audit INTEGRATE-READY. Integrated in `a8378c6`; all 8
+scenarios promoted to Approved contract (S2's promotion gate discharged by
+the R-1 fix + re-audit). Four-gate record: gate-1 source ACCEPT (two
+rounds); gate-2 integrated-tree slice 0/8/8 rc=101 == fix_smol shard
+exactly + entities 144/565/428 == loot2-era + breed2 exactly (0 regressions);
+gate-3 stock 8/8 (210.94s) + fix-round S2 witness re-run 35.82s; gate-4
+mutations 16/16 KILLED + RESTORED-CMP-OK (round 1 INVALID — filter bug,
+archived; round 2 full-path filters + NO-TEST-MATCH guard) + M7' successor
+kill (got 49). INFO residuals (no action): I-1 archived false-alarm line
+(disclosed artifact), I-2 h1 bound looser than necessary (by design,
+contract-preserving). Trap 11: passive-regen-style per-tick aiStep rolls
+make exact-float health pins in multi-tick windows non-guaranteed. Tests +
+area doc + the additive `mod` registration block were delivered to STAGING
+ONLY by the parent's coordination — no production edits, no existing-test-
+contract edits, no shared-harness edits.**
 
 Final round (2026-12-12; every run on fresh log names, no log ever
 overwritten):
