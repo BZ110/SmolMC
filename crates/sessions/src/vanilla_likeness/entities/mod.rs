@@ -2,6 +2,12 @@
 
 mod ai;
 mod ai_deep;
+mod attr_base_matrix;
+mod attr_base_negatives;
+mod attr_base_rows;
+mod attr_base_support;
+mod attr_ops_identity;
+mod attr_ops_order;
 mod attributes_matrix;
 mod fishing;
 mod fishing_deep;
