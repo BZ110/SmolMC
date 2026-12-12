@@ -6,8 +6,9 @@ production, no shared-harness, no existing-test edits). Copy:
 `/tmp/vl-work/ent-tame2` (created from the main checkout via
 `scripts/vanilla_likeness/isolated_copy.sh ent-tame2`; per the slice brief
 no git was run against the main checkout, so the snapshot identity is the
-copy + its logs). All tests are **Awaiting validation** (STATUS below owns
-the flip).
+copy + its logs). All tests are **gate-1 validated — ACCEPT (automated
+review, 2026-12-11)**; integrated in `8477841` with the four-gate record
+in the STATUS section below.
 
 Files (all new; registered by appending to the COPY's `entities/mod.rs`):
 
@@ -1160,20 +1161,25 @@ audit, not a drive-by.
 
 ## STATUS
 
-All 15 dual cases (15 SmolMC + 15 stock witnesses) are **Awaiting
-validation** (authored 2026-12-11; r5 = the post-scoped-REJECT fix
-cycle — B-1..B-7 + R-1..R-8 dispositioned in the ledger section; all
-tests remain Awaiting validation — self-reviewed + stock-differentially
-executed + mutation-tested in this session; independent adversarial
-review is the coordinator's next gate, and corrections are not
-self-approving). Delivered to **STAGING ONLY**
-(`scratchpad/entities/staging/`, manifest `edge_tame2_r5_staging.txt`;
-the r4 manifest `edge_tame2_staging.txt` is preserved); the coordinator
-integrates the four files + the additive `mod.rs` block (blank line +
-`mod edge_tame2_support; mod edge_tame2_horse; mod edge_tame2_llama;`
-appended after whatever tail main carries at integration time — as of
-this delivery main's tail also carries the CONCURRENT edge_ai_goals2
-session's block, neither touching the other) into main.
+All 15 dual cases (15 SmolMC + 15 stock witnesses) are **gate-1
+validated — ACCEPT (automated review, 2026-12-11)**; integrated in
+`8477841`. Four-gate record: gate-1 source ACCEPT (fresh non-author
+validator; r4 full re-audit REJECT B-1..B-7 → r5 fix cycle → delta
+re-audit ACCEPT_WITH_RESIDUALS blocking EMPTY; LOW-1..4 comment/
+assert-message folds applied at integration with strip-diff code-identity
+proof); gate-2 integrated-tree 0/15/15 rc=101 uniform ENT-edge_tame2-01
+mask; gate-3 stock 15/15 349.80s + individual re-runs; gate-4 mutations
+17/17 anchors + 7/7 fresh kills + validated carry reasoning. Equine
+breeding recorded as named unowned gap G22 (coverage ledger). Prior
+disposition: r5 = the post-scoped-REJECT fix cycle — B-1..B-7 + R-1..R-8
+dispositioned in the ledger section. Staging provenance:
+`scratchpad/entities/staging/` (manifest `edge_tame2_r5_staging.txt`; the
+r4 manifest `edge_tame2_staging.txt` preserved); the coordinator
+integrated the four files + the additive `mod.rs` block (blank line +
+`mod edge_tame2_support; mod edge_tame2_horse; mod edge_tame2_llama;`)
+appended after the live tail in `8477841` — at integration the tail
+already carried the committed edge_ai_goals2 + edge_proj3 blocks; the
+three additive blocks coexist without touching each other.
 
 Final r5 round (2026-12-11, `edge_tame2_r5_session.log` +
 `edge_tame2_r5_indiv.log` + `edge_tame2_r5_mutations.log`; pre-edit
