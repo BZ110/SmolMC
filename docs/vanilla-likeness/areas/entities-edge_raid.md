@@ -4,7 +4,7 @@ Module: `crates/sessions/src/vanilla_likeness/entities/` (files `edge_raid_suppo
 `edge_raid_omen.rs`, `edge_raid_bottle.rs`, `edge_raid_bossbar.rs`, `edge_raid_waves.rs`,
 `edge_raid_persist.rs`)
 Run: `cargo test -p smolmc-sessions --features vanilla-likeness vanilla_likeness::entities::edge_raid`
-Status of every test: **Awaiting validation** (automated review only; no independent human review claimed).
+Status of every test: **gate-1 validated — ACCEPT_WITH_RESIDUALS blocking EMPTY, fix round, INTEGRATED in `d9ef2b3` (automated review, 2026-12-12)**; see STATUS below.
 
 Coverage-ledger slot: Tier 2 #1 (G4 raid family), interactions M108–M121.
 
@@ -919,8 +919,39 @@ patch is accepted, the authoring-copy stock suite re-runs unchanged.
 
 ## STATUS
 
-**Awaiting validation** (all review is automated; the parent owns
-integration). State of the slice at delivery + the gate-1 fix round:
+**gate-1 validated — ACCEPT_WITH_RESIDUALS (automated review, 2026-12-12;
+fresh non-author validator: "the slice's source work is exceptional"; the
+CME two-tick contract fully holds with the derivation↔observation tie-out;
+all 7 harness wire formats independently re-derived; mutation evidence
+audited 19/19; recovery provenance GOOD) → fix round (F1 root cause
+ESTABLISHED: the ~5-tick drink completion is a FROZEN-SERVER PROBE ARTIFACT
+— the entity loop is not runs-gated and isEntityFrozen excludes players,
+TickRateManager:72-74 — NOT a vanilla divergence; the witness's anchored
+design VALIDATED; F2 refined: 7 emission attempts all missing,
+capture-artifact weakened not excluded, OQ-5 tracks) → INTEGRATED in
+`d9ef2b3`. Four-gate record: gate-1 source ACCEPT (blocking EMPTY; residuals
+F1-F6 resolved/ruled); gate-2 integrated-tree slice 1/17/18 rc=101 ==
+shard4/5 EXACTLY (closes F6) + entities 145/590/454 == sounds-era + raid
+EXACTLY — ZERO discrepancies, 0 regressions; gate-3 stock 18/18 (omen 6/6 +
+bottle 3/3 authoring; 9 long witnesses green under the harness patch);
+gate-4 mutations 19/19 KILLED (guard line + running-1-test + observed-value
+kills + RESTORED-CMP-OK; 1 INVALID archived honestly). HARNESS PATCH
+integrated EXPLICITLY (packets.rs, 7 additive codecs; disclosure: 2/7
+empirically necessary — tooltip_display + rarity; 5/7 preventive-grounded
+COMMON_ITEM_COMPONENTS members; zero existing-behavior change). F2
+PARITY-BAR RULING (coordinator, suite owner): the drink-sound strict
+negative accepted as an INTERIM DIFFERENTIAL BAR conditioned on (a) Defects
+row ENT-edge_raid-05 tracking, (b) unz REMAINS THE CONTRACT OF RECORD —
+observation-overrides-source never generalizes silently, (c) the
+capture-artifact caveat stands (OQ-5), (d) bottle-family Approved-contract
+promotion DEFERRED until OQ-5 resolves. Coordinator comment-only follow-up:
+bottle.rs:178-181 stale "source-exact 32/33" comment REPLACED with the
+mechanism-accurate text (comment-stripped equivalence proven; f6c34c61 →
+cb387ee4 — the note below saying it is "reported, not patched" is superseded
+by this integration; light-re-audit class per the validator's fold precedent).
+The delivery-time narrative below is accurate at its run times:
+
+**State of the slice at delivery + the gate-1 fix round**:
 
 - **Bytes**: 6 slice files + `entities/mod.rs` registration + this area
   doc, revisions 1-13; rustfmt-clean (edition 2024); gated compile green
