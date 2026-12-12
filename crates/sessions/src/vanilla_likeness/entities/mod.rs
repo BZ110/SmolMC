@@ -105,3 +105,7 @@ mod edge_proj3_support;
 mod edge_ai_goals2_break;
 mod edge_ai_goals2_gates;
 mod edge_ai_goals2_support;
+
+mod edge_tame2_support;
+mod edge_tame2_horse;
+mod edge_tame2_llama;
