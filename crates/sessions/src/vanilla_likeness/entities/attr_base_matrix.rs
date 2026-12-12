@@ -59,7 +59,7 @@
 //! - Cube mobs (slime, magma_cube, sulfur_cube):
 //!   `AbstractCubeMob.readAdditionalSaveData` (:110-114) ->
 //!   `setSize(Size+1 = 1, false)` (:80-92) -> `setCubeMobHealth(1)`
-//!   (:95-97): MAX_HEALTH base := 1.0 — **but sulfur_cube OVERRIDES
+//!   (:94-96): MAX_HEALTH base := 1.0 — **but sulfur_cube OVERRIDES
 //!   `setCubeMobHealth` (SulfurCube.java:973): := 4 * size = 4.0 (observed)**;
 //!   MOVEMENT_SPEED base := `(double)(0.2F + 0.1F * 1.0F)` =
 //!   0.30000001192092896 (:87); the `updateHealth=false` flag skips
@@ -855,7 +855,7 @@ chunk_witnesses! {
 /// - movement_speed := (double)(0.2F + 0.1F * 1.0F) = 0.30000001192092896
 ///   (AbstractCubeMob.java:87);
 /// - max_health := slime/magma_cube (double)(1 * 1) = 1.0
-///   (setCubeMobHealth AbstractCubeMob.java:95-97) but sulfur_cube
+///   (setCubeMobHealth AbstractCubeMob.java:94-96) but sulfur_cube
 ///   OVERRIDES it: (double)(4 * 1) = 4.0 (SulfurCube.java:973 — observed);
 /// - armor := magma_cube only, (double)(1 * 3) = 3.0 (MagmaCube.java:65);
 /// - attack_damage := slime/magma_cube only, (double)1 = 1.0
@@ -920,7 +920,8 @@ fn load_time_base_console(id: &str, attr: &str, rows_console: &str) -> String {
 ///   selectors scan loaded); species are summoned frozen so the readback
 ///   sees load-time state, and randomised `finalizeSpawn` rolls (horses,
 ///   pandas, zombie horses) are skipped deterministically (`SummonCommand`
-///   NBT path passes `finalize=false`, :45-46 (NBT branch passes finalize=false; the finalizeSpawn gate is :70-74); `AbstractHorse.finalizeSpawn`
+///   NBT path passes `finalize=false` (:45-46; the finalizeSpawn gate is
+///   :70-74); `AbstractHorse.finalizeSpawn`
 ///   :1077-1084 -> `randomizeAttributes` never runs).
 async fn supplier_base_get_chunk(b: &Backend, k: usize) {
     let w = watcher(b).await;
@@ -1153,13 +1154,13 @@ fn assert_exact_pack(what: &str, line: &str, rows: &[(&str, &str)]) {
 /// damage, no split, no interaction: a plain `/summon ... {Size:1}` reaches
 /// `setSize(2, false)` directly (validator B-1 — the "via damage" framing
 /// in the earlier omission note was inaccurate; the tag path is the cheap
-/// one). `setSize:80-92` (:82 `Mth.clamp(size, 1, 127)` -> actualSize 2):
-/// - `setCubeMobHealth(2)` (:87 -> :94-96): MAX_HEALTH base :=
+/// one). `setSize:80-92` (:81 `Mth.clamp(size, 1, 127)` -> actualSize 2):
+/// - `setCubeMobHealth(2)` (:86 -> :94-96): MAX_HEALTH base :=
 ///   `(double)(actualSize * actualSize)` = 4.0; **sulfur_cube overrides**
-///   `setCubeMobHealth` (SulfurCube.java:972-975): `(double)(4 *
+///   `setCubeMobHealth` (SulfurCube.java:972-974): `(double)(4 *
 ///   actualSize)` = 8.0 — the formulas diverge at size>1 (coincide only at
 ///   actualSize 4: 4² = 4·4 = 16).
-/// - MOVEMENT_SPEED base := `(double)(0.2F + 0.1F * (float)2)` (:88) =
+/// - MOVEMENT_SPEED base := `(double)(0.2F + 0.1F * (float)2)` (:87) =
 ///   **(double)0.4F = 0.4000000059604645** — Java FLOAT arithmetic first
 ///   (0.1F·2.0F = 0.2F exact, 0.2F + 0.2F = 0.4F exact — float32-verified),
 ///   THEN widen to double.
@@ -1170,7 +1171,7 @@ fn assert_exact_pack(what: &str, line: &str, rows: &[(&str, &str)]) {
 ///   UNCLAMPED `size` PARAM (the others use `actualSize` — identical here,
 ///   they diverge only beyond the clamp bound 127).
 /// - **Health at load, NOT a first-tick transition** (corrects the B-1
-///   spec's timing model — probe-verified): `updateHealth=false` (:89-91)
+///   spec's timing model — probe-verified): `updateHealth=false` (:88-90)
 ///   skips setHealth, BUT `LivingEntity.readAdditionalSaveData:817` :837
 ///   runs `setHealth(input.getFloatOr("Health", this.getMaxHealth()))` — and
 ///   `AbstractCubeMob.readAdditionalSaveData` :111-112 calls setSize BEFORE

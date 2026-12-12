@@ -7,7 +7,7 @@ re-running reproduces byte-identical `attr_base_rows.rs`).
 Run (SmolMC side): `CARGO_TARGET_DIR=$PWD/target/vl-check VL_REFERENCE_ROOT=<repo>
 scripts/vanilla_likeness/test.sh vanilla_likeness::entities::attr_`
 Run (stock witnesses): same filter `-- --ignored --test-threads=2`.
-Status of every test: **gate-1 validated — ACCEPT_WITH_RESIDUALS (automated review, 2026-12-11; cycle-1 REJECT B-1 → cycle-2 fix → delta re-audit blocking EMPTY). Integrated in `3782afe`; four-gate record: gate-1 source ACCEPT; gate-2 integrated-tree slice 1/14/39 rc=101 == run-#5 (uniform ENT…9×ATTR-01+5×ATTR-02); gate-3 stock #5 39/39 exit=0 + targeted re-runs; gate-4 mutations 6/6 cumulative incl. M5/M6 attribution verified. Residuals R-a..R-f routed to a comment-only polish round (delivered; targeted hunk re-audit pending before fold). Flake note: first entities run showed one latent parallel-scheduling flake in the pre-existing lifecycle::mob_death_drops… test (green isolated + authoritative re-run; 0 regressions) — follow-up recorded.**
+Status of every test: **gate-1 validated — ACCEPT_WITH_RESIDUALS (automated review, 2026-12-11; cycle-1 REJECT B-1 → cycle-2 fix → delta re-audit blocking EMPTY). Integrated in `3782afe`; polish folded in the follow-up commit (comment/doc-only, targeted hunk re-audit FOLD-BLOCKED→B-1' fixed→folded). Four-gate record: gate-1 source ACCEPT; gate-2 integrated-tree slice 1/14/39 rc=101 == run-#5 (uniform 9×ATTR-01+5×ATTR-02); gate-3 stock #5 39/39 exit=0 + targeted re-runs; gate-4 mutations 6/6 cumulative incl. M5/M6 attribution verified. Flake note: first entities run showed one latent parallel-scheduling flake in the pre-existing lifecycle::mob_death_drops… test (green isolated + authoritative re-run; 0 regressions) — follow-up recorded.**
 
 This slice closes the SCOUT_INVENTORY **H3** gap explicitly excluded from
 `edge_sync2` (see `entities-edge_sync2.md` "Not yet covered"): the per-type
@@ -110,7 +110,7 @@ modifier id/uniqueness + transient/permanent contract.
       `[movement_speed 0.30000001192092896]` packets).
     - cube mobs: `AbstractCubeMob.readAdditionalSaveData` (:110-114) →
       `setSize(1, false)` (:80-92): MAX_HEALTH base := 1.0
-      (`setCubeMobHealth` :95-97) — **sulfur_cube overrides
+      (`setCubeMobHealth` :94-96) — **sulfur_cube overrides
       `setCubeMobHealth` (SulfurCube.java:973): := 4 × size = 4.0 (observed
       run #2)**; MOVEMENT_SPEED base := (double)(0.2F + 0.1F) =
       0.30000001192092896 (:87); `updateHealth=false` keeps the EntityData
@@ -139,11 +139,11 @@ modifier id/uniqueness + transient/permanent contract.
     `setSize(getIntOr("Size",0)+1, false)` = `setSize(2,false)` (the tag is
     written by `addAdditionalSaveData:103-107` :105 — deterministic, no
     damage/split/interaction; the earlier "via damage" omission framing was
-    inaccurate): `setSize:80-92` (:82 clamp [1,127] → actualSize 2):
+    inaccurate): `setSize:80-92` (:81 clamp [1,127] → actualSize 2):
     MAX_HEALTH := (double)(2·2) = 4.0 (:94-96) — sulfur override
-    `SulfurCube.setCubeMobHealth:972-975` := (double)(4·2) = 8.0 (the
+    `SulfurCube.setCubeMobHealth:972-974` := (double)(4·2) = 8.0 (the
     formulas diverge at size>1; coincide only at actualSize 4: 16=16);
-    MOVEMENT_SPEED := (double)(0.2F + 0.1F·(float)2) (:88) = (double)0.4F =
+    MOVEMENT_SPEED := (double)(0.2F + 0.1F·(float)2) (:87) = (double)0.4F =
     **0.4000000059604645** (Java FLOAT arithmetic first — 0.1F·2.0F = 0.2F
     exact, 0.2F+0.2F = 0.4F exact — float32-verified — THEN widen);
     `Slime.setSize:120-126` :124 ATTACK_DAMAGE := (double)2 = 2.0 (non-
@@ -151,7 +151,7 @@ modifier id/uniqueness + transient/permanent contract.
     ARMOR := (double)(size·3) = 6.0 (syncable; NOTE :65 uses the UNCLAMPED
     `size` param — diverges from `actualSize` only beyond the clamp bound).
     **Health at load, NOT a first-tick transition** (probe-verified —
-    corrects the B-1 spec's timing model): `updateHealth=false` (:89-91)
+    corrects the B-1 spec's timing model): `updateHealth=false` (:88-90)
     skips setHealth, BUT `LivingEntity.readAdditionalSaveData:817` :837
     `setHealth(getFloatOr("Health", getMaxHealth()))` runs AFTER setSize
     (`AbstractCubeMob.readAdditionalSaveData` :111-112 orders setSize
@@ -229,7 +229,7 @@ modifier id/uniqueness + transient/permanent contract.
 | Same id on two attributes allowed (per-instance map) | AttributeInstance:26 | `stock_witness_same_modifier_id_on_two_attributes` | max_health 11.0 + armor 2.0 |
 | NBT `attributes` tag applies as permanent (pre-pairing materialisation) | LivingEntity:817-825 + AttributeInstance.apply:211-224 | `nbt_attributes_tag_applies_permanent_modifiers` (dual) + `stock_witness_nbt_attributes_value_and_pack` | wire row (0.25, [p1 op1, t1 op2]); value 0.75; pack contains both |
 | Transient modifier syncs but is not packed | Zombie:76-77,188-199 + AttributeInstance.pack:207-209 | `transient_modifier_syncs_but_is_not_packed` (dual) + `stock_witness_transient_modifier_not_packed` | wire [baby, custom:perm]; pack has custom:perm, no minecraft:baby |
-| Cube mobs at Size:1 NBT (in-game size 2): load-time bases + pack + wire + load-time health | AbstractCubeMob:80-96,110-114 + Slime:120-126 + MagmaCube:60-67 + SulfurCube:972-975 + LivingEntity:837,1241-1243 | `stock_witness_cube_size1_attributes` (stock-only, B-1) | movement_speed (double)0.4F = 0.4000000059604645; slime/magma max_health 4.0, sulfur 8.0 (the :973 override diverges); magma armor 6.0 (unclamped `size` param, :65); slime/magma attack_damage 2.0 (non-syncable — pack/base-get only; sulfur -> no-attribute line); pre-tick Health == the size-2 max (load-time via :837 default resolving post-setSize — NOT a first-tick transition; probe-verified); explicit {Health:20.0f,Size:1} clamps to 4.0f at load (setHealth:1242); wire = the 2-packet class at the size-2 bases; post-tick Health stable |
+| Cube mobs at Size:1 NBT (in-game size 2): load-time bases + pack + wire + load-time health | AbstractCubeMob:80-96,110-114 + Slime:120-126 + MagmaCube:60-67 + SulfurCube:972-974 + LivingEntity:837,1241-1243 | `stock_witness_cube_size1_attributes` (stock-only, B-1) | movement_speed (double)0.4F = 0.4000000059604645; slime/magma max_health 4.0, sulfur 8.0 (the :973 override diverges); magma armor 6.0 (unclamped `size` param, :65); slime/magma attack_damage 2.0 (non-syncable — pack/base-get only; sulfur -> no-attribute line); pre-tick Health == the size-2 max (load-time via :837 default resolving post-setSize — NOT a first-tick transition; probe-verified); explicit {Health:20.0f,Size:1} clamps to 4.0f at load (setHealth:1242); wire = the 2-packet class at the size-2 bases; post-tick Health stable |
 | Zoglin baby attack_damage load-time override (+ adult control) | Zoglin:304-307,230-236 (:233 literal 0.5) + createAttributes:142-144 (supplier 6.0) | `stock_witness_zoglin_baby_attack_damage` (stock-only, R-5) | baby: pre-tick pack == exactly [attack_damage 0.5d]; base get 0.5 (instance) / max_health 40.0 (supplier); wire stays 1-packet [movement_speed 0.30000001192092896] (0.5 never syncs, Attributes.java:14); post-tick pack gains movement_speed. Adult (IsBaby:0b): pack EMPTY, base get 6.0 (setBaby:232 gates on `baby`) |
 
 ## SmolMC classification (as authored; execution results appended below)
@@ -289,6 +289,31 @@ modifier id/uniqueness + transient/permanent contract.
   load; the other 80 species materialise only MOVEMENT_SPEED via the
   ungated first-aiStep `removeFrost`. The chunk witnesses now assert the
   full per-species packet sequence (`expected_pairing_packets`).
+- EXPLICIT EXCLUSIONS (validator cycle-2 residuals R-e — pre-existing scope
+  decisions, recorded not authored; AUTHORING requires uncovered surfaces to
+  be explicit):
+  (i) The split path `setSize(halfSize, true)` — the `updateHealth=true`
+      branch (`AbstractCubeMob:88-90` -> `setHealth(getMaxHealth())`) is
+      exercised by NO witness: every load-path witness uses `false`
+      (`readAdditionalSaveData:111`). The callers exist
+      (`AbstractCubeMob.setUpSplitCube:214-216` :215 `setSize(halfSize,
+      true)`; `AbstractCubeMob:340`; deterministic sulfur resets
+      `SulfurCube:742,744` `setSize(1/2, true)`) — a witness is possible
+      but out of this slice's summon-only surface.
+  (ii) Sulfur-cube archetype transient modifiers: `SulfurCube:456
+      addOrUpdateTransientModifier` (inside `collectEquipmentChanges:393-463`;
+      BODY-equipment trigger, e.g. `equipItem` :579) — the MECHANISM is covered
+      by the frozen zombie transient-modifier witness
+      (`transient_modifier_syncs_but_is_not_packed`), the TRIGGER (equipment
+      attachment on sulfur cube) is uncovered.
+  (iii) Out-of-range `Size` tag divergence of the UNCLAMPED `MagmaCube:65`
+      param (`ARMOR := (double)(size * 3)` uses the raw param, the others
+      use `Mth.clamp(size,1,127)`-ed `actualSize` — `AbstractCubeMob:81`):
+      noted in the B-1 witness doc but UNASSERTED (would need a Size tag
+      beyond the clamp bound 127).
+  Shear verified attribute-free and therefore correctly out of scope:
+  `SulfurCube.shear:674-682` touches only equipment slot/spawn/sound/
+  pickupTimer — no attribute calls.
 - `sortKeys` in `TextComponentTagVisitor` depends on logging debug level
   (`LOGGER.isDebugEnabled()`); the data-get assertions therefore use
   order-independent substrings for compound keys (list order is asserted).
@@ -609,7 +634,7 @@ defects. Fixes delivered this cycle:
   damage/split needed — the earlier "via damage" omission framing was
   inaccurate and is corrected): movement_speed (double)0.4F =
   0.4000000059604645 (float arithmetic then widen, float32-verified);
-  slime/magma max_health 4.0; sulfur 8.0 (SulfurCube:972-975 override —
+  slime/magma max_health 4.0; sulfur 8.0 (SulfurCube:972-974 override —
   formulas diverge at size>1, coincide at actualSize 4); magma armor 6.0
   (MagmaCube:65 — UNCLAMPED `size` param, noted); slime/magma attack_damage
   2.0 (non-syncable — pack/base-get only; sulfur → no-attribute line,

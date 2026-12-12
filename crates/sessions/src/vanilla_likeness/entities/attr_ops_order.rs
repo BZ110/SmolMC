@@ -468,10 +468,13 @@ async fn stock_witness_op_order_full_combination_value() {
 ///   to the nearest bound.
 /// DETECTS: clamping applied to the stored base (wire/base get), clamping
 ///   skipped on `get`, off-by-one at the bounds, min/max swapped.
-/// LIMITS: stock-only; NaN cannot be injected through `/attribute` (brigadier
-///   double parsing accepts "NaN"? — NOT asserted here: unreachable through
-///   the verified command path, recorded as an open question in the area doc);
-///   fresh named cows.
+/// LIMITS: stock-only; NaN cannot be injected through `/attribute` —
+///   PROBED 2026-12-11 (validator A-1, log `attr_probe_b1a1b.log`):
+///   `base set NaN` is rejected at the command parser (observed
+///   "System chat: Expected double") and the base stays untouched, so
+///   `RangedAttribute.sanitizeValue` NaN→min (RangedAttribute.java:32-34)
+///   is unreachable through the command surface (resolved — no longer an
+///   open question); fresh named cows.
 #[tokio::test]
 #[ignore = "requires stock vanilla 26.3"]
 async fn stock_witness_clamp_value_and_raw_base() {
