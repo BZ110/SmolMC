@@ -63,6 +63,11 @@ mod edge_ai_support;
 mod edge_ai_swell;
 mod edge_ai_targeting;
 
+mod edge_sounds_support;
+mod edge_sounds_matrix;
+mod edge_sounds_variants;
+mod edge_sounds_cadence;
+
 mod edge_ride_boats;
 mod edge_ride_minecarts;
 mod edge_ride_support;
