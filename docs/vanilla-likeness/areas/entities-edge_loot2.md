@@ -7,7 +7,8 @@ no shared harness, no existing-test edits). Copy: isolated working copy
 (created from the pre-integration main via
 `scripts/vanilla_likeness/isolated_copy.sh ent-loot2`, `unz/` symlinked
 read-only, build cache an APFS clone of the main
-`target/vanilla-likeness-opt`). All tests are **Awaiting validation**.
+`target/vanilla-likeness-opt`). All tests are **gate-1 validated —
+ACCEPT_WITH_RESIDUALS (automated review)**; see STATUS below.
 
 ## Scope
 
@@ -531,4 +532,17 @@ touched; clone deleted after the runs — log
 
 ## STATUS
 
-**Awaiting validation.** (flip owned by the coordinator)
+**gate-1 validated — ACCEPT_WITH_RESIDUALS (automated review, 2026-12-11/12; NB
+polish round REJECT on a coordinator-disproven B-1 → fix round → fresh delta
+re-audit blocking EMPTY → R-1 doc fix CONFINED). Integrated in `75069f1`;
+four-gate record: gate-1 source ACCEPT (two delta re-audits); gate-2
+integrated-tree slice 9/9/10 rc=101 == fix_dev shard + entities authoritative
+re-run 144/557/420 (failure delta = exactly the 9 designed reds, 0 regressions
+vs the Dec-10 baseline); gate-3 stock FULL 10-witness suite 10/10 1042.06s +
+cow dual 142.26s on the current bytes; gate-4 mutations M1/M2/M3 (carry-over
+ruled — subjects byte-identical). Residuals R-2..R-6 tracked non-blocking
+(NB-C guard deferred-but-tracked with the SmolMC-branch asymmetry clause).
+Flake note: the pre-existing lifecycle::mob_death_drops… test failed the first
+entities run (second occurrence, also isolated — wall-clock hurt-window
+interaction, defect report to the test-quality backlog); green in the
+authoritative re-run. Not an edge_loot2 regression.**
