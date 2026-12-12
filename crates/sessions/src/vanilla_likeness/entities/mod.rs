@@ -130,3 +130,10 @@ mod edge_breed2_support;
 mod edge_breed2_breeding;
 mod edge_breed2_cross;
 mod edge_breed2_gates;
+
+mod edge_raid_bossbar;
+mod edge_raid_bottle;
+mod edge_raid_omen;
+mod edge_raid_persist;
+mod edge_raid_support;
+mod edge_raid_waves;

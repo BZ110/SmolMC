@@ -125,6 +125,38 @@ pub enum Component {
     AttributeModifiers(Vec<AttributeModifierEntry>),
     /// A plain `ByteBufCodecs.FLOAT` component (`minimum_attack_charge`).
     Float(f32),
+    /// `TooltipDisplay.STREAM_CODEC` (`world/item/component/
+    /// TooltipDisplay.java:20`): BOOL `hide_tooltip` + a collection of
+    /// hidden `DataComponentType` ids (VarInt count + VarInt ids —
+    /// `ByteBufCodecs.registry(DATA_COMPONENT_TYPE)`,
+    /// `core/component/DataComponentType.java:20-22`).
+    TooltipDisplay {
+        hide_tooltip: bool,
+        hidden_components: Vec<i32>,
+    },
+    /// `Rarity.STREAM_CODEC` (`world/item/Rarity.java:14,20-22`): VAR_INT
+    /// id (0 COMMON, 1 UNCOMMON, 2 RARE, 3 EPIC).
+    Rarity(i32),
+    /// `ItemLore.STREAM_CODEC` (`world/item/component/ItemLore.java:26`):
+    /// `ByteBufCodecs.list(256)` of ComponentSerialization.
+    Lore(Vec<Text>),
+    /// `UseEffects.STREAM_CODEC` (`world/item/component/UseEffects.java:15`):
+    /// BOOL canSprint + BOOL interactVibrations + FLOAT speedMultiplier.
+    UseEffects {
+        can_sprint: bool,
+        interact_vibrations: bool,
+        speed_multiplier: f32,
+    },
+    /// `SoundEvent.STREAM_CODEC` (`break_sound`,
+    /// `core/component/DataComponents.java:366-368`).
+    BreakSound(SoundRef),
+    /// `SwingAnimation.STREAM_CODEC` (`world/item/component/
+    /// SwingAnimation.java:17`): VAR_INT type id (NONE 0, WHACK 1, STAB 2 —
+    /// `world/item/SwingAnimationType.java:14,18`) + VAR_INT duration.
+    SwingAnimation {
+        animation_type: i32,
+        duration: i32,
+    },
 }
 
 /// `ItemAttributeModifiers.Entry.STREAM_CODEC`
@@ -613,6 +645,59 @@ fn read_component(r: &mut Rd<'_>, ty: i32, depth: usize) -> R<Component> {
                     .map(|_| read_consume_effect(r))
                     .collect::<R<Vec<_>>>()?,
             )
+        }
+        // `world/item/component/TooltipDisplay.java:20`: BOOL hide_tooltip
+        // + `ByteBufCodecs.collection` of `DataComponentType.STREAM_CODEC`
+        // ids (VarInt count + VarInt ids each).
+        "tooltip_display" => {
+            let hide = r.bool()?;
+            let n = r.varint()?;
+            if !(0..=256).contains(&n) {
+                return Err(DecodeError(format!(
+                    "tooltip_display hidden_components count {n}"
+                )));
+            }
+            let mut hidden = Vec::with_capacity(n as usize);
+            for _ in 0..n {
+                hidden.push(r.varint()?);
+            }
+            Component::TooltipDisplay {
+                hide_tooltip: hide,
+                hidden_components: hidden,
+            }
+        }
+        // `world/item/Rarity.java:20-22`: VAR_INT id.
+        "rarity" => Component::Rarity(r.varint()?),
+        // `world/item/component/ItemLore.java:26`: list(256) of
+        // ComponentSerialization (the harness models it as NBT — `r.text()`).
+        "lore" => {
+            let n = r.varint()?;
+            if !(0..=256).contains(&n) {
+                return Err(DecodeError(format!("lore line count {n}")));
+            }
+            let mut lines = Vec::with_capacity(n as usize);
+            for _ in 0..n {
+                lines.push(r.text()?);
+            }
+            Component::Lore(lines)
+        }
+        // `world/item/component/UseEffects.java:15`: BOOL, BOOL, FLOAT.
+        "use_effects" => Component::UseEffects {
+            can_sprint: r.bool()?,
+            interact_vibrations: r.bool()?,
+            speed_multiplier: r.f32()?,
+        },
+        // `core/component/DataComponents.java:366-368`: SoundEvent holder.
+        "break_sound" => Component::BreakSound(read_sound_ref(r)?),
+        // `world/item/component/SwingAnimation.java:17` (attack_animation,
+        // interact_animation — DataComponents.java:237-242).
+        "attack_animation" | "interact_animation" => {
+            let animation_type = r.varint()?;
+            let duration = r.varint()?;
+            Component::SwingAnimation {
+                animation_type,
+                duration,
+            }
         }
         other => {
             return Err(DecodeError(format!(
