@@ -5,8 +5,13 @@ Mode: tests only — no production edits, no shared-harness edits, no existing
 test-contract edits. Copy: `/tmp/vl-work/ent-proj3` (created from the main
 checkout `0155dc529ffc5bfb2801935ad9aa5fb2e3e619f7` via
 `scripts/vanilla_likeness/isolated_copy.sh ent-proj3`). All tests are
-**Awaiting validation** (this doc's STATUS owns no flips; the parent
-integrates).
+**gate-1 validated — ACCEPT (automated review, 2026-12-11)**; four-gate
+record: gate-1 source ACCEPT (fresh non-author validator, independent unz
+reconstruction); gate-2 smolmc2 + integrated-tree confirmation 1 passed /
+11 failed / 14 ignored rc=101 == smolmc2 exactly; gate-3 consolidated stock
+run on final staged bytes 14/14 PASS EXIT=0 356.89s; gate-4 E2 mutation
+minimum set 13/13 KILL (incl. implementation mutant M13). Integrated in
+`7eb0cfa`; 0 regression candidates vs the newest full baseline.
 
 Files (all new; registered by appending to the COPY's `entities/mod.rs`):
 
