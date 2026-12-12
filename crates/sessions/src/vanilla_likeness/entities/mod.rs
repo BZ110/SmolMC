@@ -98,6 +98,9 @@ mod edge_conv_support;
 mod edge_proj_smolmc;
 mod edge_proj_stock;
 mod edge_proj_support;
+mod edge_proj3_smolmc;
+mod edge_proj3_stock;
+mod edge_proj3_support;
 
 mod edge_ai_goals2_break;
 mod edge_ai_goals2_gates;
