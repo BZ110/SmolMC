@@ -7,7 +7,7 @@ re-running reproduces byte-identical `attr_base_rows.rs`).
 Run (SmolMC side): `CARGO_TARGET_DIR=$PWD/target/vl-check VL_REFERENCE_ROOT=<repo>
 scripts/vanilla_likeness/test.sh vanilla_likeness::entities::attr_`
 Run (stock witnesses): same filter `-- --ignored --test-threads=2`.
-Status of every test: **Awaiting validation** (gate-1 self-review only).
+Status of every test: **gate-1 validated — ACCEPT_WITH_RESIDUALS (automated review, 2026-12-11; cycle-1 REJECT B-1 → cycle-2 fix → delta re-audit blocking EMPTY). Integrated in `3782afe`; four-gate record: gate-1 source ACCEPT; gate-2 integrated-tree slice 1/14/39 rc=101 == run-#5 (uniform ENT…9×ATTR-01+5×ATTR-02); gate-3 stock #5 39/39 exit=0 + targeted re-runs; gate-4 mutations 6/6 cumulative incl. M5/M6 attribution verified. Residuals R-a..R-f routed to a comment-only polish round (delivered; targeted hunk re-audit pending before fold). Flake note: first entities run showed one latent parallel-scheduling flake in the pre-existing lifecycle::mob_death_drops… test (green isolated + authoritative re-run; 0 regressions) — follow-up recorded.**
 
 This slice closes the SCOUT_INVENTORY **H3** gap explicitly excluded from
 `edge_sync2` (see `entities-edge_sync2.md` "Not yet covered"): the per-type
