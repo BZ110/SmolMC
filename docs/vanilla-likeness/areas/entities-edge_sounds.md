@@ -6,7 +6,9 @@ invariant"). Mode: EXPAND/AUDIT (tests only; no production, no shared
 harness, no existing-test edits). Copy: isolated working copy created from
 main via `scripts/vanilla_likeness/isolated_copy.sh ent-sounds`, `unz/`
 symlinked read-only, build cache an APFS clone of a recent compatible
-target. All tests are **Awaiting validation** until the gates below close.
+target. All tests are **gate-1 validated — two-round review + fix round +
+fold + light re-audit: FOLD ACCEPTED (automated review, 2026-12-12)**; see
+STATUS below.
 
 ## Scope
 
@@ -598,7 +600,30 @@ exactly its own delta, no foreign-family rows; MA's dump positions exact).
 
 ## STATUS
 
-**Awaiting validation** — authored, self-reviewed against `unz/`, compiled
+**gate-1 validated (automated review, 2026-12-12 — round 1 REJECT on B1 [pig
+eat sound: unjustified omission, false TamableAnimal premise — coordinator
+verified the finding true against unz/ before routing] → fix round [B1 option
+(a) + R1-R11] → targeted re-audit ACCEPT_WITH_RESIDUALS blocking EMPTY,
+integration sanctioned conditional on the M1-M5 fold + P1/P2 → fold [comment/
+doc-only, THREE-route class proof] → light re-audit: FOLD ACCEPTED —
+integrate unconditional. Integrated in `53838e1`. The probe-first workflow
+corrected the reviewer's own baby-shape proposal ({Age:-1,AgeLocked:1b} is
+source-impossible for eat — canAgeUp gate; the delivered {Age:-24000} rig
+ruled source-true, concession explicit). Four-gate record: gate-1 source
+ACCEPT (above); gate-2 integrated-tree slice 0/8/8 rc=101 == smol3 exactly +
+entities 144/573/436 == breed2-era + sounds exactly — ZERO discrepancies, 0
+regressions; gate-3 stock 8/8 (stock1 4/4 + stock2b 2/2 + stock3 1/1 + T8
+1/1, all rc=0); gate-4 mutations 6/6 kills + MG repair + MH stub controls
+(the MH design-review catch — sim_mob_sound vs the player-excluding
+livestock_sound — confirmed end-to-end). Required honesty items (recorded
+in the validation ledger): R8 closed in the FIX-ROUND doc at the "Partially
+overlapping" scope item — reviewer P1 WITHDRAWN as a search-pattern error
+(`overlaps` vs `overlapping`), NOT a line shift and NOT closed by the fold;
+R10 closed as a process note only — `sounds_mutate.sh:232` `>` remains
+unfixed (non-blocking scratch tool); M6-M10 deferred — executable-touching
+ones (M6/M7/M8) require a full re-audit + reruns of sounds_stock_t8b +
+sounds_smol3, doc ones (M9/M10) a light re-audit. Narrative below is
+accurate at its run times: authored, self-reviewed against `unz/`, compiled
 and run in the isolated copy. Stock witnesses: 8/8 green on live vanilla
 26.3 (`sounds_stock1/2b/3/t8b.log`; the fix-round run re-verified T1/T2/T3
 after the R2/R3 changes); SmolMC shard: 0/8/8 with every failure a designed
