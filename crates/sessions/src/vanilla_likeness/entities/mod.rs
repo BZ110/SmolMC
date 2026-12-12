@@ -120,3 +120,8 @@ mod edge_loot2_matrix;
 mod edge_loot2_rows;
 mod edge_loot2_scenarios;
 mod edge_loot2_support;
+
+mod edge_breed2_support;
+mod edge_breed2_breeding;
+mod edge_breed2_cross;
+mod edge_breed2_gates;
