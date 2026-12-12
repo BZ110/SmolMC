@@ -115,3 +115,8 @@ mod edge_ai_goals2_support;
 mod edge_tame2_support;
 mod edge_tame2_horse;
 mod edge_tame2_llama;
+
+mod edge_loot2_matrix;
+mod edge_loot2_rows;
+mod edge_loot2_scenarios;
+mod edge_loot2_support;
