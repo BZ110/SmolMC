@@ -145,3 +145,9 @@ mod edge_raid_waves;
 mod edge_patrol_captain;
 mod edge_patrol_group;
 mod edge_patrol_support;
+
+mod edge_drops2_equipment;
+mod edge_drops2_griefing;
+mod edge_drops2_hazards;
+mod edge_drops2_smelt;
+mod edge_drops2_support;
