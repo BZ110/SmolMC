@@ -13,7 +13,7 @@ bytes, and the copy was NOT refreshed over unrecovered work). Staging:
 `scratchpad/entities/staging/edge_tax_equine/` (manifest
 `edge_tax_equine_staging.sha`, patch
 `edge_tax_equine_registration.patch`). All tests are
-**Awaiting validation** (gate-1 pending).
+**gate-1 validated — INTEGRATED in `a9f70b4` (automated review, 2026-12-13; fresh non-author sessions; NOT independent human review).**
 
 Files (all new; registered by APPENDING to the copy's
 `entities/mod.rs` — rustfmt-alphabetical block):
@@ -832,16 +832,24 @@ ordinal constant — the shared builder takes the raw action ordinal).
 
 ## STATUS
 
-**Awaiting validation — micro-correction round applied, parent
-verification pending.** Gate-1 (automated review, fresh non-author
+**Gate-1 validated — INTEGRATED in `a9f70b4` (automated review, 2026-12-13; fresh non-author sessions; NOT independent human review).** Gate-1 (automated review, fresh non-author
 session) returned ACCEPT_WITH_RESIDUALS (blocking set EMPTY); C-1..C-9
 were applied in revision 7 and the re-audit of the corrected bytes
 returned **GATE-1 VALIDATED** (RA-1..RA-6 all ACCEPT — automated
 review). The re-audit's two non-blocking residuals (R-1 stale Mule
 citations in chested.rs ×3; R-2 the STATUS bullet citing the pre-fix
 confirmation run) were ruled FIX by the coordinator and applied in
-revision 8 (C-10/C-11). The slice stays "Awaiting validation" until the
-parent verifies the micro-round. All 29 registered tests
+revision 8 (C-10/C-11). The micro-round was coordinator-verified (spec-match to the validator's pre-specified
+C-10/C-11; honest label: coordinator-verification, not an independent re-audit) and
+**gate-2 passed EXACT**: compile rc=0 on the integrated tree, slice **1 passed /
+14 failed / 14 ignored** rc=101 (the support unit test + 14 uniform
+`commands.summon.failed` setup masks + 14 ignored stock witnesses), entities
+namespace **162 / 652 / 530 == predicted exactly** (no inherited flip;
+`zombie_and_skeleton` + `lifecycle mob_death` still ok). Gate-3 stock 14/14 green
+(stock8 final bytes 255.01s + chested confirmation 3/3 61.67s). Gate-4 mutations
+18/18 KILLED (round-1 INVALID from the corrupted cc-1.10.0 registry archived not
+counted; needles verified against rustc's generated format; MUT restored
+byte-identical). The full correction arc C-1..C-11 + the four gates are complete. All 29 registered tests
 (14 dual scenarios × 2 backends + 1 support unit test):
 
 - **Stock witnesses: 14/14 GREEN** (round 8 — the EXACT post-C-1..C-9
