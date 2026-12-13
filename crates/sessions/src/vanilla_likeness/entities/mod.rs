@@ -75,6 +75,10 @@ mod edge_sounds_variants;
 mod edge_ride_boats;
 mod edge_ride_minecarts;
 mod edge_ride_support;
+mod edge_ride2_boats;
+mod edge_ride2_carts;
+mod edge_ride2_rails;
+mod edge_ride2_support;
 
 mod edge_breed_breeding;
 mod edge_breed_growth;
