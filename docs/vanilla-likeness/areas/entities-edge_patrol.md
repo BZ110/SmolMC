@@ -3,7 +3,7 @@
 Module: `crates/sessions/src/vanilla_likeness/entities/` (files `edge_patrol_support.rs`,
 `edge_patrol_captain.rs`, `edge_patrol_group.rs`)
 Run: `cargo test -p smolmc-sessions --features vanilla-likeness vanilla_likeness::entities::edge_patrol`
-Status of every test: **Awaiting validation** (see STATUS below).
+Status of every test: **gate-1 validated — ACCEPT_WITH_RESIDUALS blocking EMPTY, INTEGRATED in `d012ddc` (automated review, 2026-12-12)**; see STATUS below.
 
 Coverage-ledger slot: Tier 2 #2 (G5 patrol family), M81-M82 — the family after G4
 raid (`edge_raid` integrated `d9ef2b3` + `d14cc30`).
@@ -594,7 +594,33 @@ NEW harness gap (blocker + proposal pattern), not patched in the copy.
 
 ## STATUS
 
-**Awaiting validation** — authored in the isolated copy
+**gate-1 validated — ACCEPT_WITH_RESIDUALS (automated review, 2026-12-12;
+fresh non-author validator: every expectation independently re-derived from
+`unz/`; HEIGHTMAP_Y=64 CONFIRMED source-true through the full tag chain;
+the G1→G6 trail every-fix-grounded none-weakened; the G2 read window NOT
+weakened; all captain contracts verified; yRot radians helper source-exact;
+m08 INVALID governance compliant; exclusions complete; shard class correct;
+boundaries clean) → coordinator polish (R1/R2/R3 comment+doc corrections,
+comment-stripped equivalence proven; R5 dedup ruling recorded) → INTEGRATED
+in `d012ddc` + mod.rs rustfmt-hygiene `9aac113`.** Four-gate record:
+gate-1 source ACCEPT (blocking EMPTY; residuals R1-R8 all LOW/INFO — R2
+optional radians mutant tracked, R6/R7/R8 recorded, R4 bookkeeping
+variances confirmed); gate-2 integrated-tree slice 0/8/8 rc=101 ==
+patrol_smol2 EXACTLY + entities 144/599/462 vs expected 145/598/462 — the
+one flip = the KNOWN lifecycle flake
+(`lifecycle::mob_death_drops_within_vanilla_loot_table_bounds`, exact
+signature match: 8.16096 + attack.weak + "did not die after 4 hits";
+single-test re-run CONFIRMED recovery, 1/1 ok exit 0 → effective surface
+145/598/462, ZERO patrol regressions); gate-3 stock 8/8 GREEN on final bytes
+(captain 5/5 + group 3/3, same dep-hash binary); gate-4 mutations 15/15
+KILLED 0 SURVIVED + 1 INVALID archived (all 15 panic bodies verified
+mutant-specific by the validator). Pre-existing tracked residual surfaced by
+the recheck: `edge_raid_bottle.rs:362` unused-variable warning (G4 slice,
+warning-only, no byte change warranted — fix in a future hygiene pass).
+
+The delivery-time narrative below is accurate at its run times:
+
+**State of the slice at delivery** — authored in the isolated copy
 `${VL_WORK_DIR:-/tmp/vl-work}/ent-patrol` (from main `d14cc30`), self-reviewed
 against `unz/`, staged to the entities `staging/` area with a hash manifest.
 All review labels: automated review. No independent human review performed or
