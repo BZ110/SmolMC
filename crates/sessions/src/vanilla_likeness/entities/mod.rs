@@ -137,3 +137,7 @@ mod edge_raid_omen;
 mod edge_raid_persist;
 mod edge_raid_support;
 mod edge_raid_waves;
+
+mod edge_patrol_captain;
+mod edge_patrol_group;
+mod edge_patrol_support;
