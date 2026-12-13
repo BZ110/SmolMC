@@ -63,10 +63,10 @@ mod edge_ai_support;
 mod edge_ai_swell;
 mod edge_ai_targeting;
 
-mod edge_sounds_support;
-mod edge_sounds_matrix;
-mod edge_sounds_variants;
 mod edge_sounds_cadence;
+mod edge_sounds_matrix;
+mod edge_sounds_support;
+mod edge_sounds_variants;
 
 mod edge_ride_boats;
 mod edge_ride_minecarts;
@@ -106,30 +106,30 @@ mod edge_persist_support;
 mod edge_conv_scenarios;
 mod edge_conv_support;
 
-mod edge_proj_smolmc;
-mod edge_proj_stock;
-mod edge_proj_support;
 mod edge_proj3_smolmc;
 mod edge_proj3_stock;
 mod edge_proj3_support;
+mod edge_proj_smolmc;
+mod edge_proj_stock;
+mod edge_proj_support;
 
 mod edge_ai_goals2_break;
 mod edge_ai_goals2_gates;
 mod edge_ai_goals2_support;
 
-mod edge_tame2_support;
 mod edge_tame2_horse;
 mod edge_tame2_llama;
+mod edge_tame2_support;
 
 mod edge_loot2_matrix;
 mod edge_loot2_rows;
 mod edge_loot2_scenarios;
 mod edge_loot2_support;
 
-mod edge_breed2_support;
 mod edge_breed2_breeding;
 mod edge_breed2_cross;
 mod edge_breed2_gates;
+mod edge_breed2_support;
 
 mod edge_raid_bossbar;
 mod edge_raid_bottle;
