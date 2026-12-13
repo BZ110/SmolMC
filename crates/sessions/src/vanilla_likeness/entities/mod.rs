@@ -43,6 +43,10 @@ mod edge_spawn_spawner;
 mod edge_spawn_summon;
 mod edge_spawn_support;
 
+mod edge_natspawn_animals;
+mod edge_natspawn_caps;
+mod edge_natspawn_support;
+
 mod edge_phys_blocks;
 mod edge_phys_hazards;
 mod edge_phys_motion;
