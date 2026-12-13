@@ -6,7 +6,7 @@ Mode: EXPAND/AUDIT (tests only; no production, no shared harness, no
 existing-test edits). Copy: isolated working copy
 (`scripts/vanilla_likeness/isolated_copy.sh ent-drops2`, `unz/` symlinked
 read-only, build cache an APFS clone of the main
-`target/vanilla-likeness-opt`). All tests are **Awaiting validation**.
+`target/vanilla-likeness-opt`). All tests are **gate-1 validated — INTEGRATED in `a8c08e3` (automated review, 2026-12-13)**; see STATUS below.
 
 ## Scope
 
@@ -481,6 +481,30 @@ bytes.
 
 ## STATUS
 
-**Awaiting validation** — every case in this slice is new; none has been
-independently audited. Stock witnesses and the SmolMC shard results are
-recorded above as executed-evidence, not as approval.
+**gate-1 validated — INTEGRATED in `a8c08e3` (automated review, 2026-12-13).**
+Four-gate record: gate-1 source ACCEPT_WITH_RESIDUALS blocking EMPTY (validator
+reconstructed all five families' contracts from `unz/` FIRST, then verified
+every log claim against actual bytes; fire arithmetic independently derived —
+h=12→tick 7 via the re-ignition cadence doubling; D17 TNT-vs-creeper
+asymmetry source-true with blast geometry verified vs
+`ExplosionDamageCalculator:30-37`; D14 armor registry chain + damage band
+re-derived; E2 statistics exact P(X≥13)=1.3458e-4; D18 plain-zombie failure
+derived — `canPickUpLoot` defaults FALSE; **the 2 reachable reds ruled TRUE
+parity failures** — ENT-edge_drops2-04/-05 defect rows; the production-fix-
+cycle question deferred to the suite owner/user, not authorized within
+tests-only EXPAND mode); gate-2 integrated-tree slice 3/14/17 rc=101 ==
+smol3 EXACTLY + entities 149/617/484 == expected EXACTLY (no inherited
+flips, zero regressions); gate-3 stock 17/17 GREEN on final staged bytes
+(the two expectation corrections are source-truth corrections, never
+weakenings); gate-4 mutations 6/6 KILLED (judge inspected directly —
+ran≠1→INVALID unconditional; post-phase diff EMPTY). Coordinator corrections
+R1-R4 (doc-comment-only, hash-disclosed in the staging manifest): R1
+TNT_EXPLOSION_DROP_DECAY default FALSE (`GameRules.java:81`) → DESTROY
+default mapping; R2 trap-7 P(X=0) 1.41%; R3 damage-band cite operative
+semantics; R4 holdInOffHand class-prefixed — comment-stripped equivalence
+vs the mut-copy pre-amendment bytes PROVEN. Registration: mod.rs 147→153
+(+6 EOF). Base c91d35d.
+
+The delivery-time narrative below is accurate at its run times: every case
+in this slice was new at authoring; stock witnesses and the SmolMC shard
+results were recorded above as executed-evidence, not as approval.
