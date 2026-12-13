@@ -72,13 +72,13 @@ mod edge_sounds_matrix;
 mod edge_sounds_support;
 mod edge_sounds_variants;
 
-mod edge_ride_boats;
-mod edge_ride_minecarts;
-mod edge_ride_support;
 mod edge_ride2_boats;
 mod edge_ride2_carts;
 mod edge_ride2_rails;
 mod edge_ride2_support;
+mod edge_ride_boats;
+mod edge_ride_minecarts;
+mod edge_ride_support;
 
 mod edge_breed_breeding;
 mod edge_breed_growth;
@@ -155,3 +155,8 @@ mod edge_drops2_griefing;
 mod edge_drops2_hazards;
 mod edge_drops2_smelt;
 mod edge_drops2_support;
+
+mod edge_mobcombat_home;
+mod edge_mobcombat_ignite;
+mod edge_mobcombat_reinforce;
+mod edge_mobcombat_support;
