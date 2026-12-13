@@ -160,3 +160,8 @@ mod edge_mobcombat_home;
 mod edge_mobcombat_ignite;
 mod edge_mobcombat_reinforce;
 mod edge_mobcombat_support;
+
+mod edge_tax_equine_chested;
+mod edge_tax_equine_horse;
+mod edge_tax_equine_llama;
+mod edge_tax_equine_support;
