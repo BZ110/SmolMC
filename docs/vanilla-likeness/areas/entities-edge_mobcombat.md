@@ -3,7 +3,7 @@
 Module: `crates/sessions/src/vanilla_likeness/entities/` (`edge_mobcombat_support.rs`,
 `edge_mobcombat_ignite.rs`, `edge_mobcombat_reinforce.rs`, `edge_mobcombat_home.rs`)
 Run: `cargo test -p smolmc-sessions --features vanilla-likeness vanilla_likeness::entities::edge_mobcombat`
-Status of every test: **awaiting validation** (no test in this slice is an Approved contract).
+Status of every test: **gate-1 validated — INTEGRATED in `fcff318` (automated review, 2026-12-13; fresh non-author sessions; NOT independent human review).** Four-gate record: gate-1 source **ACCEPT_WITH_RESIDUALS, blocking EMPTY** — the F19/F2/F4/F18 contracts were independently re-derived from `unz/` and matched (DifficultyInstance.java:40-59 fresh-world eff = base·0.75 → 2.25/1.5/0.75; Zombie.java:297-309 ignite `(int)`-truncation → 4s/2s/0s + Entity.java:685-694 `igniteForSeconds(0.0)` no-op; Zombie.java:246-294 reinforce integral-coordinate gate + Attributes.java:43 base **0.0**; Mob.java:1305-1336 + TargetGoal.canAttack:95-119 dead-code-for-zombies → home-free acquisition) → coordinator corrections applied, each verified against the artifacts first: **C1** stock1 "6/4/4"→"3/4/5" (A=3 `stock1.log:595` / B=4 `:59` / C=5 `:1109`; the "6" belongs to the separate smol3 setup-mask run) ×3 + citation note, **C2** `replication/gamerules.rs`→`gamerules.rs` ×3, **RES-1** ENT-02 confounded-positive-row disclosure, **RES-2** ENT-01 SmolMC-leg P(miss)≈1.1% disclosure → **gate-2** integrated tree: compile rc=0 on the FINAL post-rustfmt bytes (closes the validator's P1 — the staged bytes were unexecuted at gate-1) + slice **11 passed / 3 failed / 14 ignored** rc=101 (reds = ENT-edge_mobcombat-01 ×2 ignite + -02 ×1 reinforce positive, designed MISSING) + entities namespace **161 / 638 / 516 == predicted EXACTLY** (no inherited flip; `ai::zombie_and_skeleton_burn_in_direct_daylight` still ok) → **gate-3** stock 14/14 green (pre-fmt bytes; rustfmt neutrality validator-verified hunk-by-hunk) → **gate-4** mutations 6/7 KILLED + m01 quasi-equivalent (bound() HARD=65 is source-derived; the mutant 65→30 sits below the latest legitimate event and would false-fail correct vanilla; no source-derived tighter bound can kill it) + 1 INVALID (the NO-TEST-RUN guard caught a filter-prefix bug). The counts above are observed run results; the delivery-time narrative is accurate at its run times.
 Mode: EXPAND/TESTS-ONLY. No production file, no existing test, no shared harness and no
 main-checkout file was touched; registration lives in the copy's `entities/mod.rs` only.
 
@@ -166,7 +166,7 @@ The coverage-ledger Tier-3 family **G12** (launched after `edge_ride2` closed, b
 ## Defects
 
 Confirmed by the SmolMC shard (run `mobcombat_smol3`, 2026-12-13; all tests
-remain **Awaiting validation** — automated review only):
+remain **gate-1 validated** — automated review only):
 
 - **ENT-edge_mobcombat-01 (MISSING) — F2 zombie ignite-on-hit absent on
   SmolMC.** `burning_zombie_melee_hit_ignites_the_player_on_hard` /
@@ -442,7 +442,7 @@ F2 family comes from m02 (KILLED) plus the episode-count assertions
 
 Append-only logs in `scratchpad/entities/mobcombat_*.log` (working copy
 `${VL_WORK_DIR:-/tmp/vl-work}/ent-mobcombat`, base main `72d9a8e`). All results
-remain **Awaiting validation** (automated review).
+remain **gate-1 validated** (automated review).
 
 ### SmolMC shard — intermediate run `mobcombat_smol3` (rc=101: 8 passed / 6 failed /
 ### 14 ignored; 6.56 s, `--test-threads=4`)
