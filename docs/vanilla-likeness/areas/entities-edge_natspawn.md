@@ -3,7 +3,7 @@
 Module: `crates/sessions/src/vanilla_likeness/entities/` (files `edge_natspawn_support.rs`,
 `edge_natspawn_caps.rs`, `edge_natspawn_animals.rs`)
 Run: `cargo test -p smolmc-sessions --features vanilla-likeness vanilla_likeness::entities::edge_natspawn`
-Status of every test: **awaiting independent validation**.
+Status of every test: **gate-1 validated — fix round R1/R2/R3 CLOSED by re-audit, INTEGRATED in `4074e3e` (automated review, 2026-12-13)**; see STATUS below.
 
 Coverage-ledger slot: Tier 2 #3 (G7 natural-spawn completions), M78-M80 — the
 family after G5 patrol (`edge_patrol`).
@@ -577,9 +577,29 @@ probes need stock; fixed by `#[ignore]`, then re-run clean).
 
 ## STATUS
 
-**Awaiting validation.** All 5 dual scenarios + the self-check are
-stock-first; the SmolMC twins are designed-red under mask ENT-edge_natspawn-01
-(SmolMC has no natural-spawn pipeline — investigation above). Stock witness
-results, the mutation kill table and the final hashes are appended at report
-time. Parent (main session) integrates; this slice touches no production,
-existing-test, harness or main-index surface.
+**gate-1 validated — fix round closed, INTEGRATED in `4074e3e` (automated
+review, 2026-12-13).** Four-gate record: gate-1 source ACCEPT_WITH_RESIDUALS
+blocking EMPTY (validator independently reconstructed the whole contract from
+`unz/` before weighing the claims; water-creature skip ruled
+JUSTIFIED-UNTESTABLE with the decisive plains-biome-empty gate; m07 control +
+flake governance HONEST; self-check LEGITIMATE; dedup RESPECTED) → fix round
+(R1 C1/C2 over-determination disclosed in DETECTS/WHY + the vanilla-side
+mutant run documented-impossible; R2 scaling-factor exclusion-side-only
+noted as a tracked limitation; R3 four citations fixed each verified; C2
+DETECTS consistency amendment validator-ruled CORRECT) → re-audit (same
+session): R1/R2/R3 CLOSED, upgraded to CLEARED FOR INTEGRATION → gate-2
+integrated-tree slice 1/5/5 rc=101 == smol3 EXACTLY + entities 146/603/467 ==
+expected EXACTLY (no inherited flips, zero regressions); gate-3 stock 5/5
+twins GREEN (stock2 7/1 — the red is the documented probe op-gate flake,
+retry-cleared; probes not staged); gate-4 mutations 6/6 KILLED + m07 control
+(the G5-R7 driver fix: kill-grep needle never echoed; all panic bodies
+mutant-specific at the exact staged lines). Coordinator bookkeeping N1-N3
+applied post-re-audit (rev-4 trail, T1 in both survivor enumerations, R1
+cross-reference notes — comment-stripped equivalence vs the mut-copy rev-3
+bytes PROVEN for the whole chain). Tracked optional items: N2/N3 completed;
+the brightness-8 torch-ring scenario remains a marginal tracked idea
+(validator: gate existence already witnessed at brightness 0). All 5 dual
+scenarios + the self-check are stock-first; the SmolMC twins are designed-red
+under mask ENT-edge_natspawn-01 (SmolMC has no natural-spawn pipeline —
+investigation above, absence grep independently re-verified). This slice
+touches no production, existing-test, harness or main-index surface.
