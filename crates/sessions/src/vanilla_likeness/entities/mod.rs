@@ -165,3 +165,9 @@ mod edge_tax_equine_chested;
 mod edge_tax_equine_horse;
 mod edge_tax_equine_llama;
 mod edge_tax_equine_support;
+
+mod edge_tax_small_animals_bee;
+mod edge_tax_small_animals_cat;
+mod edge_tax_small_animals_fox;
+mod edge_tax_small_animals_rabbit;
+mod edge_tax_small_animals_support;
