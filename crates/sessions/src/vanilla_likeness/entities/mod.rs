@@ -161,10 +161,23 @@ mod edge_mobcombat_ignite;
 mod edge_mobcombat_reinforce;
 mod edge_mobcombat_support;
 
+mod edge_bucket2;
+mod edge_interact_support;
+mod edge_shear2;
+
+mod edge_tax_amphibian_axolotl;
+mod edge_tax_amphibian_frog;
+mod edge_tax_amphibian_support;
+mod edge_tax_amphibian_tadpole;
+
 mod edge_tax_equine_chested;
 mod edge_tax_equine_horse;
 mod edge_tax_equine_llama;
 mod edge_tax_equine_support;
+
+mod edge_tax_monsters_melee_creaking;
+mod edge_tax_monsters_melee_support;
+mod edge_tax_monsters_melee_warden;
 
 mod edge_tax_small_animals_bee;
 mod edge_tax_small_animals_cat;

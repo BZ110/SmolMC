@@ -391,8 +391,27 @@ fn read_component(r: &mut Rd<'_>, ty: i32, depth: usize) -> R<Component> {
         },
         "enchantment_glint_override" => Component::Bool(r.bool()?),
         "custom_name" | "item_name" => Component::Text(r.text()?),
-        // `world/item/component/CustomData.java:23`: ByteBufCodecs.COMPOUND_TAG.
+        // `CUSTOM_DATA` (DataComponents.java:117-119) falls back to
+        // `ByteBufCodecs.fromCodecWithRegistries(CustomData.CODEC)` (`tagCodec`,
+        // permitting general NBT/SNBT); `BUCKET_ENTITY_DATA` (:300-302) calls
+        // `.networkSynchronized(CustomData.STREAM_CODEC)` (`CustomData.java:23`:
+        // `ByteBufCodecs.COMPOUND_TAG`, strictly compound root).
         "custom_data" => Component::Nbt(r.nbt()?),
+        "bucket_entity_data" => match r.nbt()? {
+            tag @ Nbt::Compound(_) => Component::Nbt(tag),
+            _ => return Err(DecodeError("expected bucket entity compound".into())),
+        },
+        // `axolotl/variant` (DataComponents.java:450-452, id 111) via
+        // Axolotl.Variant.STREAM_CODEC = ByteBufCodecs.idMapper (VarInt.read,
+        // ByteBufCodecs.java:670-676). Present on axolotl_bucket.
+        // Salmon.Variant, TropicalFish.Pattern and DyeColor also use idMapper
+        // (animal/fish/{Salmon:164,TropicalFish:245}, item/DyeColor:45).
+        // A tropical pattern uses its packed id, not its enum ordinal.
+        "axolotl/variant"
+        | "salmon/size"
+        | "tropical_fish/pattern"
+        | "tropical_fish/base_color"
+        | "tropical_fish/pattern_color" => Component::VarInt(r.varint()?),
         // DyedItemColor.STREAM_CODEC wraps a single ByteBufCodecs.INT.
         "dyed_color" => Component::DyedColor(r.i32()?),
         // `world/item/enchantment/ItemEnchantments.java:39` + `Enchantment.java:67`
@@ -812,6 +831,12 @@ pub fn read_vibration(r: &mut Rd<'_>) -> R<Vibration> {
         arrival_ticks: r.varint()?,
     })
 }
+/// core/particles/TrailParticleOption.java:16. Vec3.STREAM_CODEC
+/// (world/phys/Vec3.java:27-37) uses three doubles, not LpVec3.
+pub fn read_trail(r: &mut Rd<'_>) -> R<([f64; 3], i32, i32)> {
+    Ok((r.vec3()?, r.i32()?, r.varint()?))
+}
+
 pub fn read_particle(r: &mut Rd<'_>) -> R<Particle> {
     let kind = r.varint()?;
     let name = vanilla::PARTICLE_TYPES
@@ -843,7 +868,12 @@ pub fn read_particle(r: &mut Rd<'_>) -> R<Particle> {
             read_vibration(r)?;
             p.data = start[..start.len() - r.remaining()].to_vec();
         }
-        "trail" | "geyser" | "geyser_base" | "geyser_poof" | "geyser_plume" => {
+        "trail" => {
+            let start = r.peek_rest();
+            read_trail(r)?;
+            p.data = start[..start.len() - r.remaining()].to_vec();
+        }
+        "geyser" | "geyser_base" | "geyser_poof" | "geyser_plume" => {
             return Err(DecodeError(format!(
                 "harness has no codec for particle options {name}"
             )));
