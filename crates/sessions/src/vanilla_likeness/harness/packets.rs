@@ -157,6 +157,26 @@ pub enum Component {
         animation_type: i32,
         duration: i32,
     },
+    /// `SuspiciousStewEffects.STREAM_CODEC` (`world/item/component/
+    /// SuspiciousStewEffects.java:30,70`): list of `(mob_effect_id, duration)`.
+    SuspiciousStewEffects(Vec<(i32, i32)>),
+    /// `InstrumentComponent.STREAM_CODEC` (`world/item/component/
+    /// InstrumentComponent.java:20`, `world/item/Instrument.java:21-23`).
+    Instrument(InstrumentRef),
+}
+
+/// `Instrument.STREAM_CODEC` (`world/item/Instrument.java:21-23`):
+/// `ByteBufCodecs.holder(Registries.INSTRUMENT, DIRECT_STREAM_CODEC)`.
+#[derive(Clone, Debug, PartialEq)]
+pub enum InstrumentRef {
+    Registry(i32),
+    Inline {
+        sound: SoundRef,
+        use_duration: f32,
+        range: f32,
+        durability_damage: i32,
+        description: Text,
+    },
 }
 
 /// `ItemAttributeModifiers.Entry.STREAM_CODEC`
@@ -718,6 +738,38 @@ fn read_component(r: &mut Rd<'_>, ty: i32, depth: usize) -> R<Component> {
                 duration,
             }
         }
+        // `world/item/component/SuspiciousStewEffects.java:30,70`:
+        // `ByteBufCodecs.list()` of `(MobEffect.STREAM_CODEC, VAR_INT)`.
+        "suspicious_stew_effects" => {
+            let n = r.varint()?;
+            if !(0..=256).contains(&n) {
+                return Err(DecodeError(format!("suspicious_stew_effects count {n}")));
+            }
+            let mut effects = Vec::with_capacity(n as usize);
+            for _ in 0..n {
+                effects.push((r.varint()?, r.varint()?));
+            }
+            Component::SuspiciousStewEffects(effects)
+        }
+        // `world/item/component/InstrumentComponent.java:20`,
+        // `world/item/Instrument.java:21-23`: `ByteBufCodecs.holder`.
+        "instrument" => {
+            let id_plus_1 = r.varint()?;
+            if id_plus_1 < 0 {
+                return Err(DecodeError(format!("negative instrument id {id_plus_1}")));
+            }
+            if id_plus_1 == 0 {
+                Component::Instrument(InstrumentRef::Inline {
+                    sound: read_sound_ref(r)?,
+                    use_duration: r.f32()?,
+                    range: r.f32()?,
+                    durability_damage: r.varint()?,
+                    description: r.text()?,
+                })
+            } else {
+                Component::Instrument(InstrumentRef::Registry(id_plus_1 - 1))
+            }
+        }
         other => {
             return Err(DecodeError(format!(
                 "harness has no codec for data component {other} ({ty})"
@@ -906,6 +958,8 @@ pub enum MetaValue {
     Pose(i32),
     OptUnsignedInt(i32),
     Holder(i32),
+    Vec3f([f32; 3]),
+    Quat([f32; 4]),
 }
 fn read_meta(r: &mut Rd<'_>, serializer: i32) -> R<MetaValue> {
     let name = vanilla::ENTITY_DATA_SERIALIZERS
@@ -942,6 +996,14 @@ fn read_meta(r: &mut Rd<'_>, serializer: i32) -> R<MetaValue> {
         "OPTIONAL_BLOCK_STATE" => MetaValue::OptBlockState(r.varint()?),
         "POSE" => MetaValue::Pose(r.varint()?),
         "OPTIONAL_UNSIGNED_INT" => MetaValue::OptUnsignedInt(r.varint()?),
+        // `Sniffer.State.STREAM_CODEC` (`Sniffer.java:481`),
+        // `Armadillo.ArmadilloState.STREAM_CODEC` (`Armadillo.java:433`),
+        // `DyeColor.STREAM_CODEC` (`DyeColor.java:45`): `ByteBufCodecs.idMapper` VarInt.
+        "SNIFFER_STATE" | "ARMADILLO_STATE" | "DYE_COLOR" => MetaValue::Int(r.varint()?),
+        // `EntityDataSerializers.java:130-131`, `ByteBufCodecs.java:202-219`,
+        // `FriendlyByteBuf.java:370,388`: 3x f32 / 4x f32 BE.
+        "VECTOR3" => MetaValue::Vec3f([r.f32()?, r.f32()?, r.f32()?]),
+        "QUATERNION" => MetaValue::Quat([r.f32()?, r.f32()?, r.f32()?, r.f32()?]),
         n if n.ends_with("_VARIANT") => MetaValue::Holder(r.varint()?),
         other => {
             return Err(DecodeError(format!(
@@ -1235,6 +1297,11 @@ pub enum Cb {
     },
     SetActionBarText {
         text: Text,
+    },
+    MountScreenOpen {
+        container_id: i32,
+        columns: i32,
+        entity_id: i32,
     },
     SetDisplayObjective {
         slot: i32,
@@ -1714,6 +1781,11 @@ pub fn decode_with(id: i32, r: &mut Rd<'_>, layout: ChunkLayout) -> R<Cb> {
             window: r.varint()?,
             menu: r.varint()?,
             title: r.text()?,
+        },
+        cb::MOUNT_SCREEN_OPEN => Cb::MountScreenOpen {
+            container_id: r.varint()?,
+            columns: r.varint()?,
+            entity_id: r.i32()?,
         },
         cb::PLAYER_ABILITIES => Cb::PlayerAbilities {
             flags: r.u8()?,
@@ -2262,4 +2334,164 @@ pub mod out {
 /// Raw NBT helper for diagnostics.
 pub fn nbt_debug(n: &Nbt) -> String {
     format!("{n:?}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn meta_ser(name: &str) -> i32 {
+        vanilla::ENTITY_DATA_SERIALIZERS
+            .iter()
+            .position(|&s| s == name)
+            .unwrap_or_else(|| panic!("unknown ENTITY_DATA_SERIALIZERS entry `{name}`"))
+            as i32
+    }
+
+    fn comp_ty(name: &str) -> i32 {
+        vanilla::DATA_COMPONENT_TYPES
+            .iter()
+            .position(|&s| s == name)
+            .unwrap_or_else(|| panic!("unknown DATA_COMPONENT_TYPES entry `{name}`")) as i32
+    }
+
+    #[test]
+    fn component_suspicious_stew_effects_roundtrip_and_limit() {
+        let ty = comp_ty("suspicious_stew_effects");
+        let mut w = Wr::default();
+        w.varint(2).varint(3).varint(160).varint(18).varint(100);
+        let bytes = w.finish();
+        let mut r = Rd::new(&bytes);
+        let c = read_component(&mut r, ty, 0).expect("valid suspicious_stew_effects");
+        r.finish().expect("no trailing bytes");
+        assert_eq!(
+            c,
+            Component::SuspiciousStewEffects(vec![(3, 160), (18, 100)])
+        );
+
+        let mut w_empty = Wr::default();
+        w_empty.varint(0);
+        let eb = w_empty.finish();
+        let mut er = Rd::new(&eb);
+        assert_eq!(
+            read_component(&mut er, ty, 0).unwrap(),
+            Component::SuspiciousStewEffects(vec![])
+        );
+        er.finish().unwrap();
+
+        let mut w_too_many = Wr::default();
+        w_too_many.varint(257);
+        let tb = w_too_many.finish();
+        let mut tr = Rd::new(&tb);
+        assert!(read_component(&mut tr, ty, 0).is_err());
+    }
+
+    #[test]
+    fn component_instrument_registry_inline_and_negative_reject() {
+        let ty = comp_ty("instrument");
+
+        // Registry entry (id_plus_1 == 4 -> Registry(3)).
+        let mut w_reg = Wr::default();
+        w_reg.varint(4);
+        let rb = w_reg.finish();
+        let mut rr = Rd::new(&rb);
+        assert_eq!(
+            read_component(&mut rr, ty, 0).unwrap(),
+            Component::Instrument(InstrumentRef::Registry(3))
+        );
+        rr.finish().unwrap();
+
+        // Inline Instrument (id_plus_1 == 0): Holder<SoundEvent>(id_plus_1=0, ident, optional range=None),
+        // use_duration f32, range f32, durability_damage VarInt, description NBT Text.
+        let mut w_in = Wr::default();
+        w_in.varint(0)
+            .varint(0)
+            .string("minecraft:item.goat_horn.sound.0")
+            .bool(false)
+            .f32(7.0)
+            .f32(256.0)
+            .varint(1)
+            .u8(8) // TAG_String root Text
+            .i16(4)
+            .raw(b"horn");
+        let ib = w_in.finish();
+        let mut ir = Rd::new(&ib);
+        let parsed = read_component(&mut ir, ty, 0).expect("valid inline instrument");
+        ir.finish().unwrap();
+        assert_eq!(
+            parsed,
+            Component::Instrument(InstrumentRef::Inline {
+                sound: SoundRef::Inline {
+                    location: "minecraft:item.goat_horn.sound.0".to_string(),
+                    fixed_range: None,
+                },
+                use_duration: 7.0,
+                range: 256.0,
+                durability_damage: 1,
+                description: Text(Nbt::String("horn".to_string())),
+            })
+        );
+
+        let mut w_neg = Wr::default();
+        w_neg.varint(-1);
+        let nb = w_neg.finish();
+        let mut nr = Rd::new(&nb);
+        assert!(read_component(&mut nr, ty, 0).is_err());
+    }
+
+    #[test]
+    fn meta_new_phase2_serializers() {
+        let mut w = Wr::default();
+        w.varint(4) // SNIFFER_STATE
+            .varint(1) // ARMADILLO_STATE
+            .varint(14) // DYE_COLOR (red)
+            .f32(1.5)
+            .f32(-2.25)
+            .f32(0.5) // VECTOR3
+            .f32(0.0)
+            .f32(0.707)
+            .f32(0.0)
+            .f32(0.707); // QUATERNION
+        let b = w.finish();
+        let mut r = Rd::new(&b);
+        assert_eq!(
+            read_meta(&mut r, meta_ser("SNIFFER_STATE")).unwrap(),
+            MetaValue::Int(4)
+        );
+        assert_eq!(
+            read_meta(&mut r, meta_ser("ARMADILLO_STATE")).unwrap(),
+            MetaValue::Int(1)
+        );
+        assert_eq!(
+            read_meta(&mut r, meta_ser("DYE_COLOR")).unwrap(),
+            MetaValue::Int(14)
+        );
+        assert_eq!(
+            read_meta(&mut r, meta_ser("VECTOR3")).unwrap(),
+            MetaValue::Vec3f([1.5, -2.25, 0.5])
+        );
+        assert_eq!(
+            read_meta(&mut r, meta_ser("QUATERNION")).unwrap(),
+            MetaValue::Quat([0.0, 0.707, 0.0, 0.707])
+        );
+        r.finish().unwrap();
+    }
+
+    #[test]
+    fn cb_mount_screen_open_roundtrip() {
+        let mut w = Wr::default();
+        w.varint(2).varint(5).i32(4242);
+        let bytes = w.finish();
+        let mut r = Rd::new(&bytes);
+        let pkt = decode(cb::MOUNT_SCREEN_OPEN, &mut r).expect("valid mount_screen_open packet");
+        r.finish().expect("no trailing bytes");
+        assert_eq!(
+            pkt,
+            Cb::MountScreenOpen {
+                container_id: 2,
+                columns: 5,
+                entity_id: 4242,
+            }
+        );
+    }
 }

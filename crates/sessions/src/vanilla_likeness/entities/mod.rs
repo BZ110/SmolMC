@@ -163,6 +163,10 @@ mod edge_mobcombat_support;
 
 mod edge_bucket2;
 mod edge_interact_support;
+mod edge_leash_knots;
+mod edge_leash_matrix;
+mod edge_leash_physics;
+mod edge_leash_support;
 mod edge_shear2;
 
 mod edge_tax_amphibian_axolotl;
