@@ -177,6 +177,12 @@ mod edge_tax_amphibian_frog;
 mod edge_tax_amphibian_support;
 mod edge_tax_amphibian_tadpole;
 
+mod edge_tax_aquatic_fish_puffer;
+mod edge_tax_aquatic_nautilus;
+mod edge_tax_aquatic_squid_dolphin;
+mod edge_tax_aquatic_support;
+mod edge_tax_aquatic_turtle;
+
 mod edge_tax_equine_chested;
 mod edge_tax_equine_horse;
 mod edge_tax_equine_llama;
