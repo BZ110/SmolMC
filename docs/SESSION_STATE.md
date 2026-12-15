@@ -1,5 +1,19 @@
 # Engineering Milestone & Test-Run Log
 
+## 2026-12-15 · edge_tax_livestock_* taxonomy suite (11 dual scenarios)
+
+Committed `c3be9fa` on `0b28c2a` (local, NOT pushed; entities namespace `1,463 -> 1,485`
+registrations: `11` SmolMC scenarios + `11` opt-in stock witnesses). Mooshroom, Sheep
+extras, Chicken, Camel, CamelHusk, Sniffer, Goat, Strider, Pig saddle/boost. Live
+unmodified Stock 26.3 `11/11 PASS` (rc=0, 451.07s); live SmolMC `0/11/11` (rc=101:
+9 summon masks for types absent from `MobKind` + ENT-livestock-01 pig saddle-equipment
+and ENT-livestock-02 sheep-breeding behavioral reds, both stock-witness-validated);
+Gate-1 automated non-author review ACCEPT across three bounded group reviews (no
+blocking findings); Gate-4 `8/8` harness-decoder mutations killed with green
+companions (GA-M4 and SmolMC-side mutants recorded not-performed per the mutation
+rules). See [HANDOFF.md](vanilla-likeness/HANDOFF.md) and the
+[area doc](vanilla-likeness/areas/entities-edge_tax_livestock.md).
+
 ## 2026-12-15 · Entity expansion wave 1 (amphibians, Warden/Creaking, fish buckets, snow golem/bogged shearing)
 
 Integrated on `32c9cce` with Rust 1.99.1 on macOS arm64 (entities namespace `1,375 -> 1,463` registrations: `6` offline checks + `41` SmolMC scenarios + `41` opt-in stock witnesses). All four slices passed live unmodified Stock 26.3 (`41/41`), live SmolMC (`6 passed; 41 failed` uniform `MISSING` setup masks; `41 ignored`), Gate-1 automated non-author reviews (`ACCEPT_WITH_RESIDUALS`, blocking set EMPTY), and Gate-4 mutation sensitivity checks. See [HANDOFF.md](vanilla-likeness/HANDOFF.md) and [VALIDATION.md](vanilla-likeness/VALIDATION.md).

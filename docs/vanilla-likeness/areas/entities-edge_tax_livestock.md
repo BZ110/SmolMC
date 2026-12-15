@@ -1,6 +1,9 @@
 # Area Validation: `entities::edge_tax_livestock_*`
 
-- **Status:** In Progress (gates 1-4 complete; STATUS flip pending bookkeeping commit)
+- **Status:** gate-1 validated — ACCEPT (2026-12-15, automated non-author review across
+  three bounded group reviews); integrated on main (`c3be9fa`, local, NOT pushed).
+  Gates 2/3/4 carry empirical evidence below; the 11 SmolMC reds are the documented
+  defect reports (2 behavioral MISSING + 9 setup masks), not weakened.
 - **Scope:** Vanilla 26.3 behavioral & wire taxonomy coverage for Mooshroom, Sheep extras, Chicken, Camel, 26.3 CamelHusk, Sniffer, Goat, Strider, and Pig saddle/boost (`11` dual scenarios = `22` test registrations: 11 SmolMC + 11 opt-in stock witnesses).
 
 ## Vanilla Source Citations (`unz/`)

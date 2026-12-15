@@ -1,5 +1,35 @@
 # vanilla-likeness HANDOFF (resume here)
 
+## edge_tax_livestock_* integrated, 2026-12-15
+
+Based on `0b28c2a`, committed `c3be9fa` (local, NOT pushed). **Gate-1 validated —
+ACCEPT (automated non-author review across three bounded group reviews; NOT independent
+human review)** for `edge_tax_livestock_*` (11 dual scenarios = 22 registrations:
+Mooshroom, Sheep extras, Chicken, Camel, CamelHusk, Sniffer, Goat, Strider, Pig
+saddle/boost; entities namespace `1,463 -> 1,485`).
+
+| Filter under `vanilla_likeness::entities::` | SmolMC | Stock 26.3 | Gate-1 & Mutation | Area doc |
+|---|---:|---:|---|---|
+| `edge_tax_livestock_camel_sniffer::` | `0/4/4` (4 summon masks) | `4/4 PASS` | APPROVE; GA-M1/GA-M2'/GA-M3 killed | [Livestock](areas/entities-edge_tax_livestock.md) |
+| `edge_tax_livestock_goat_strider_pig::` | `0/4/4` (3 masks + pig equip red) | `4/4 PASS` | APPROVE; M-A/M-C/M-B' killed | same |
+| `edge_tax_livestock_mooshroom_sheep_chicken::` | `0/3/3` (2 masks + sheep breed red) | `3/3 PASS` | APPROVE; C-M1/C-M2 killed | same |
+
+Gate-2 `0/11/11 rc=101` (9 `commands.summon.failed` masks — types absent from
+`MobKind` — + ENT-livestock-01 pig saddle-equipment event never sent, ENT-livestock-02
+sheep breeding absent; both stock-witness-validated). Gate-3 stock `11/11 rc=0`
+451.07s (rerun-2; first attempt SIGTERM'd at 10/11 preserved). Gate-4: 8/8
+harness-decoder mutations killed with green companions (scoped EntityEvent reruns
+replaced the invalid whole-decoder attempts — the operator gate rides EntityEvent 28);
+GA-M4 + SmolMC-side mutants recorded not-performed per §8.4. rustfmt-normalized at
+integration with the pinned toolchain rustfmt (idempotent, assert-occurrence parity
+31/33/44/1, compile clean, gate-2 reproduced on the integrated bytes `shard-7n_dqdgj`).
+Recovery confirmed the original ENT batch (`fishing_deep`, `lifecycle_deep`,
+`loot_xp_matrix`, `projectile_matrix`) present + registered — nothing recreated.
+
+Next: remaining uncovered entity families (scout re-inventory: remaining `edge_tax_*`
+types incl. bosses wither/dragon, villager/trade depth, metadata/replication deep,
+armor stands/allay/armadillo); ENT-batch stock witnesses still a known gap.
+
 ## Entity expansion wave integrated, 2026-12-15
 
 Based on `32c9cce`. **Gate-1 validated — `ACCEPT_WITH_RESIDUALS` (blocking set EMPTY; automated non-author review, NOT independent human review)** across all four slices (`edge_bucket2`, `edge_shear2`, `edge_tax_amphibian`, `edge_tax_monsters_melee`). Adds 41 dual scenarios (41 SmolMC + 41 opt-in stock witnesses) and 6 offline boundary/lattice checks (`+88` registrations; entities namespace `1,375 -> 1,463`). Harness `packets.rs` decodes `bucket_entity_data`, `axolotl/variant`, `salmon/size`, `tropical_fish/*`, and `trail` particles.
