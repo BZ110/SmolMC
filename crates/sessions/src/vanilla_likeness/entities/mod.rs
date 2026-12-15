@@ -107,6 +107,9 @@ mod edge_fish2_limit;
 mod edge_fish2_loot;
 mod edge_fish2_support;
 
+mod edge_persist2_smolmc;
+mod edge_persist2_stock;
+mod edge_persist2_support;
 mod edge_persist_smolmc;
 mod edge_persist_stock;
 mod edge_persist_support;
