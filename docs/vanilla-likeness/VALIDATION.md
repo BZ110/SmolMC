@@ -1,5 +1,14 @@
 # Independent Vanilla Parity Validation Ledger
 
+## Entity expansion wave on 32c9cce, 2026-12-15
+
+**Gate-1 validated — `ACCEPT_WITH_RESIDUALS` (blocking set EMPTY; automated non-author review, NOT independent human review).** Covers `edge_bucket2`, `edge_shear2`, `edge_tax_amphibian`, and `edge_tax_monsters_melee` (41 dual scenario pairs + 6 offline checks = 88 tests).
+
+- **Gate-1 (automated non-author review):** Fresh non-author validators verified `edge_bucket2` + `edge_shear2` + `edge_interact_support` + `harness/packets.rs` codecs (`ACCEPT_WITH_RESIDUALS`), `edge_tax_amphibian` (`ACCEPT_WITH_RESIDUALS`), and `edge_tax_monsters_melee` (`REJECT` on W-1 dead `post.len() >= 2` conditional -> fixed and re-audited to `ACCEPT_WITH_RESIDUALS`, blocking EMPTY).
+- **Gate-2 (SmolMC):** `6 passed; 41 failed; 41 ignored` (`rc=101`, 5.47s). The 6 passes are the offline decoder/arithmetic/lattice/table checks; all 41 live scenarios fail uniformly with `MISSING` setup masks (`commands.summon.failed`, `sculk_shrieker` state timeout, or `creaking_heart` state timeout).
+- **Gate-3 (Live unmodified Stock 26.3):** `41/41 PASSED` across initial runs (`edge_bucket2` 6/6, `edge_shear2` 6/6, `edge_tax_amphibian` 16/17 -> `F3` fixed + 1/1 re-verified, `edge_tax_monsters_melee` 11/12 -> `W6`/`W1`/`C2`/`W4` fixes all verified passing on live stock).
+- **Gate-4 (Mutations):** Targeted throwaway mutations killed (`rc=101`, target failed while companion stayed green): `edge_shear2` bogged rolls `2 -> 1` (vs snow golem), `edge_bucket2` released pufferfish `None -> Some(2)` (vs cod), `edge_tax_amphibian` tadpole `t_add` `t0+1 -> t0+2` (vs frog fall), `edge_tax_monsters_melee` creaking `crumble_counts` `[100,10] -> [100,9]` (vs warden melee), plus prior decoder mutations on `read_trail` and animal variant IDs.
+
 All validations in this document were performed via **automated independent review**—fresh, non-author AI validation sessions auditing test modules strictly against vanilla Minecraft 26.3 source and data in `unz/net/minecraft/**` and `unz/data/minecraft/**` (and wire codecs in `harness/`), without reading SmolMC production mechanics. This is automated non-author review complemented by unmodified stock 26.3 differential witnesses and mutation testing, not independent human review.
 
 Tests newly added after a validator's audit remain **Awaiting validation** until reviewed by an independent sub-agent not involved in authoring them.

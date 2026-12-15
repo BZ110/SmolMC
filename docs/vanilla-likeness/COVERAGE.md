@@ -1,5 +1,7 @@
 # Vanilla 26.3 coverage inventory
 
+The [2026-12-15 entity expansion wave](HANDOFF.md) integrates gate-1 validated (`ACCEPT_WITH_RESIDUALS`, automated non-author review) and live-stock-verified (`41/41`) suites for amphibians (axolotl/frog/tadpole), Warden and Creaking, fish bucket transfers (M46), and snow golem/bogged shearing (M43/M44). The entries below retain their historical status.
+
 Expectations are traced to the supplied `unz/` sources and data. The
 validation ledger records independently reviewed versions and pending
 rechecks. A passing test records one exercised path. A failure can prevent

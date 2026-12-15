@@ -1,6 +1,19 @@
 # vanilla-likeness HANDOFF (resume here)
 
-Last updated 2026-12-11 (~03:30 Toronto).
+## Entity expansion wave integrated, 2026-12-15
+
+Based on `32c9cce`. **Gate-1 validated — `ACCEPT_WITH_RESIDUALS` (blocking set EMPTY; automated non-author review, NOT independent human review)** across all four slices (`edge_bucket2`, `edge_shear2`, `edge_tax_amphibian`, `edge_tax_monsters_melee`). Adds 41 dual scenarios (41 SmolMC + 41 opt-in stock witnesses) and 6 offline boundary/lattice checks (`+88` registrations; entities namespace `1,375 -> 1,463`). Harness `packets.rs` decodes `bucket_entity_data`, `axolotl/variant`, `salmon/size`, `tropical_fish/*`, and `trail` particles.
+
+| Filter under `vanilla_likeness::entities::` | SmolMC | Stock 26.3 | Gate-1 & Mutation | Area doc |
+|---|---:|---:|---|---|
+| `edge_bucket2::` | `1/6/6` (offline + 6 summon masks) | `6/6 PASS` | `ACCEPT_WITH_RESIDUALS`; mut killed (`PuffState`) | [Fish buckets](areas/entities-edge_bucket2.md) |
+| `edge_shear2::` | `0/6/6` (6 summon masks) | `6/6 PASS` | `ACCEPT_WITH_RESIDUALS`; mut killed (bogged rolls `2->1`) | [Snow golem & bogged](areas/entities-edge_shear2.md) |
+| `edge_tax_amphibian_` | `2/17/17` (2 offline + 17 summon masks) | `17/17 PASS` | `ACCEPT_WITH_RESIDUALS`; mut killed (`T1` `t0+1->t0+2`) | [Amphibians](areas/entities-edge_tax_amphibian.md) |
+| `edge_tax_monsters_melee_` | `3/12/12` (3 offline + 12 MISSING masks) | `12/12 PASS` | `ACCEPT_WITH_RESIDUALS` (re-audit after W-1 fix); mut killed (`C6` crumbles) | [Warden & Creaking](areas/entities-edge_tax_monsters_melee.md) |
+
+Key live-stock fixes applied before integration: `F-3` `TONGUE_WINDOW_PHASE2 = 300` (Phase-1 `RandomStroll` `WALK_TARGET` persistence across `/tp`), `W-6` `EMERGING` exit accepting `STANDING | SNIFFING | ROARING` (`Brain.tick` `startEachNonRunningBehavior` order), `W-4` `time_set(18000)` (preventing daytime zombie sunburn), `W-1` unconditional 40-tick/20-tick decay boundary awaits + `voicePitch`, `C-2` sound vol/pitch checks, and `edge_bucket2` `source: 6` check.
+
+Next: continue expanding uncovered entity families (`edge_leash_*`, `edge_persist2_*`, `edge_tax_aquatic_*`, `edge_tax_livestock_*`, and remaining entity types/tags).
 
 ## Entities checkpoint, 2026-12-11 (~03:30)
 

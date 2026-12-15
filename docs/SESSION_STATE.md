@@ -1,5 +1,9 @@
 # Engineering Milestone & Test-Run Log
 
+## 2026-12-15 · Entity expansion wave 1 (amphibians, Warden/Creaking, fish buckets, snow golem/bogged shearing)
+
+Integrated on `32c9cce` with Rust 1.99.1 on macOS arm64 (entities namespace `1,375 -> 1,463` registrations: `6` offline checks + `41` SmolMC scenarios + `41` opt-in stock witnesses). All four slices passed live unmodified Stock 26.3 (`41/41`), live SmolMC (`6 passed; 41 failed` uniform `MISSING` setup masks; `41 ignored`), Gate-1 automated non-author reviews (`ACCEPT_WITH_RESIDUALS`, blocking set EMPTY), and Gate-4 mutation sensitivity checks. See [HANDOFF.md](vanilla-likeness/HANDOFF.md) and [VALIDATION.md](vanilla-likeness/VALIDATION.md).
+
 > **Live operational state has moved to `.agent-state/SESSION_STATE.md` (Git-ignored).**
 > On a fresh clone, initialize local operational state from
 > [`docs/templates/SESSION_STATE.template.md`](templates/SESSION_STATE.template.md).
