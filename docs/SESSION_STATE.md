@@ -1,5 +1,18 @@
 # Engineering Milestone & Test-Run Log
 
+## 2026-12-15 · edge_npc_trader_* wandering trader lifecycle (17 tests)
+
+Committed `ea0df51` on `d747a8a` (local, NOT pushed; entities namespace `1,533 ->
+1,550` registrations: 8 dual×2 + 1 stock-only). Wandering trader: summon pairing +
+never-despawn default, DespawnDelay NBT countdown (exact T+5, frozen while trading,
+restart round-trip T+60), spawn-egg interact rejection, far-away no-despawn,
+merchant offers packet (9 offers + fresh-field invariants + area-local 0x35
+decoder), full trade with XP orb 3+nextInt(4), unpaid-click negative. Live
+unmodified Stock 26.3 `9/9 PASS` (rc=0, 403.84s); live SmolMC `0/8/9` (uniform
+ENT-TRD-01 summon mask); Gate-1 automated non-author review ACCEPT 9/9 contracts
+(NOT independent human review); mutations M1/M2 killed with green companions.
+Natural-spawn/llama/wander/baby/offer-content exclusions source-backed.
+
 ## 2026-12-15 · edge_tax_boss_dragon_* minimal fight slice (13 dual scenarios)
 
 Committed `1fe17ef` on `92028aa` (local, NOT pushed; entities namespace `1,507 ->

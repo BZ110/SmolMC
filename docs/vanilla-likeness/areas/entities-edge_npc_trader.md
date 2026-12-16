@@ -2,7 +2,13 @@
 
 Module: `crates/sessions/src/vanilla_likeness/entities/edge_npc_trader_*.rs`
 Run: `cargo test -p smolmc-sessions --features vanilla-likeness vanilla_likeness::entities::edge_npc_trader_`
-Status of every test: **awaiting independent validation**.
+Status of every test: **gate-1 validated — ACCEPT (2026-12-15, automated non-author
+review; NOT independent human review); integrated on main (`ea0df51`, local, NOT
+pushed).** The 8 SmolMC reds are the uniform ENT-TRD-01 `commands.summon.failed`
+setup mask (trader absent from `MobKind`), not weakened. LOW backlog findings
+(recorded, not integrated blockers): payment-consumed assertion `.unwrap_or(true)`
+mitigated vacuity (orb+cursor assertions carry it); lifecycle doc "130 blocks"
+vs actual 129.0 geometry; postrevert log lacks embedded hashes.
 
 ## Scope and mode
 

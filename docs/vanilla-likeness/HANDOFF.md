@@ -1,5 +1,23 @@
 # vanilla-likeness HANDOFF (resume here)
 
+## edge_npc_trader_* integrated, 2026-12-15
+
+Based on `d747a8a`, committed `ea0df51` (local, NOT pushed). **Gate-1 validated —
+ACCEPT (automated non-author review; NOT independent human review)** for
+`edge_npc_trader_*` (17 tests = 8 dual×2 + 1 stock-only; entities namespace
+`1,533 -> 1,550`): summon pairing + never-despawn default, DespawnDelay NBT
+countdown (exact T+5, frozen while trading, restart round-trip T+60), spawn-egg
+interact rejection, far-away no-despawn, merchant offers packet (9 offers +
+fresh-field invariants + area-local 0x35 decoder), full trade with XP orb
+3+nextInt(4), unpaid-click negative. Feasibility-trace-first; natural spawn /
+llama / wander-target / baby / offer-content exclusions source-backed (the
+llama-on-interact hypothesis was DISPROVED from `registerGoals`). Gate-2 `0/8/9
+rc=101` (uniform ENT-TRD-01 mask); Gate-3 stock `9/9 rc=0` 403.84s; mutations M1
+(T+5→T+4) + M2 (9→10 offers) killed with green companions (expectation-constant
+form, labeled per the mutation rules). Three LOW findings recorded in the area doc.
+
+Next: villager trade depth (scout rank 4), then armor stand (5).
+
 ## edge_tax_boss_dragon_* integrated, 2026-12-15
 
 Based on `92028aa`, committed `1fe17ef` (local, NOT pushed). **Gate-1 validated —
