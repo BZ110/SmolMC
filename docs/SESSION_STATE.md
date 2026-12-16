@@ -1,5 +1,18 @@
 # Engineering Milestone & Test-Run Log
 
+## 2026-12-16 · edge_npc_villager_trade_* trade depth suite (3 dual scenarios)
+
+Committed `9af1b9a` on `fd99b87` (local, NOT pushed; entities namespace `1,550 ->
+1,556` registrations: 3 dual×2). Offers matrix (L1-L5 + farmer L3 + clamp + Xp
+restore + L6/nitwit negatives), level-up flow (Xp:1 defeats vanilla
+ResetProfession; orb [8,11]; REGENERATION via index-10 effect particles; event
+14), player-attack event 13. Live unmodified Stock 26.3 `3/3 PASS` (rc=0,
+57.22s); live SmolMC `0/3/3` (uniform summon mask); Gate-1 automated non-author
+review ACCEPT 3/3 (NOT independent human review); mutation re-run pinned to the
+integrated bytes. **Harness patch with disclosure**: `harness/packets.rs`
++13 lines — VILLAGER_DATA read_meta arm (suite-owner approved; validator
+re-verified; level-only exposure disclosed). See [HANDOFF.md](vanilla-likeness/HANDOFF.md).
+
 ## 2026-12-15 · edge_npc_trader_* wandering trader lifecycle (17 tests)
 
 Committed `ea0df51` on `d747a8a` (local, NOT pushed; entities namespace `1,533 ->

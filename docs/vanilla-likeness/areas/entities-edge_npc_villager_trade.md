@@ -1,9 +1,13 @@
 # entities-edge_npc_villager_trade — villager trade depth
 
-Status (2026-12-16): **Awaiting validation** (all new cases; no independent
-review performed by this author). EXPAND mode: test-only, production
-untouched. Slice base: main `fd99b87`, isolated copy
-`/tmp/vl-work/ent-villager`.
+Status (2026-12-16): **gate-1 validated — ACCEPT (automated non-author review;
+NOT independent human review); integrated on main (`9af1b9a`, local, NOT
+pushed).** The 3 SmolMC reds are the uniform `commands.summon.failed` MISSING
+mask (villager absent from `MobKind`), not weakened. Mutation sensitivity
+re-run pinned to the integrated bytes (expectation-constant form, labeled).
+EXPAND mode: test-only, production untouched. Harness patch (VILLAGER_DATA
+arm) rides with disclosure; `assert_healthy_no_villager_data` narrowing is a
+follow-up.
 
 ## Scope and files
 

@@ -1,5 +1,24 @@
 # vanilla-likeness HANDOFF (resume here)
 
+## edge_npc_villager_trade_* integrated, 2026-12-16
+
+Based on `fd99b87`, committed `9af1b9a` (local, NOT pushed). **Gate-1 validated —
+ACCEPT (automated non-author review; NOT independent human review)** for
+`edge_npc_villager_trade_*` (3 dual scenarios = 6 registrations): offers matrix
+(L1-L5 + farmer L3 + level clamp + Xp restore + L6/nitwit no-trade negatives),
+level-up flow (Xp:1 defeats vanilla `ResetProfession`; accumulated thresholds
+10/11; orb [8,11]; REGENERATION via index-10 effect particles; event 14),
+player-attack event 13. Restock excluded source-backed. **Harness patch rides
+with disclosure** (d9ef2b3 precedent): `harness/packets.rs` +13 lines —
+VILLAGER_DATA read_meta arm (suite-owner approved; validator re-verified;
+level-only exposure disclosed). Gate-2 `0/3/3 rc=101` (uniform mask); Gate-3
+stock `3/3 rc=0` 57.22s; mutation re-run pinned to integrated bytes (L5
+offers 2→3: target FAILED at the intended assert, revert hash-identical,
+companion green). ENT-VTG-02 root-caused to vanilla `ResetProfession`
+(`ResetProfession.java:15-30`) and fixed test-side.
+
+Next: armor stand (scout rank 5), then armadillo (6).
+
 ## edge_npc_trader_* integrated, 2026-12-15
 
 Based on `d747a8a`, committed `ea0df51` (local, NOT pushed). **Gate-1 validated —
