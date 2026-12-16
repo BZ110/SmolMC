@@ -1,5 +1,23 @@
 # vanilla-likeness HANDOFF (resume here)
 
+## edge_tax_golem_* integrated, 2026-12-16
+
+Based on `12c3839`, committed `aba8a73` (local, NOT pushed). **Gate-1 validated —
+ACCEPT (automated non-author review; NOT independent human review)** for
+`edge_tax_golem_*` (7 dual scenarios + 1 self-check = 15 registrations): snow
+volley/water-drown (throttle model)/trail+griefing/shear, iron heal
+lattice (PASS-before-consume) + crackiness exact 0.25 boundary (strict <),
+copper wax/scrape/re-wax -1→-2→-1→-2 (events 3003/3004). Drown-row reviewer
+contradiction resolved on reproduced evidence (per-call await_event windows;
+docblock corrected comment-only; finding WITHDRAWN). Gate-2 `1/7/7 rc=101`
+(self-check green); Gate-3 stock `7/7 rc=0` 138.45s; mutation
+expectation-constant form killed. Harness patch (copper state read_meta arms)
+rides as a recorded PROPOSAL (not applied) for the de-oxidation follow-up.
+Also this session: allay support LivingEntity index comment corrected
+(`7f84137` — health is 9, not 13).
+
+Next: enderman (scout rank 9), then shulker+guardian (10).
+
 ## edge_tax_land_allay_* integrated, 2026-12-16
 
 Based on `55f682f`, committed `e118710` (local, NOT pushed). **Gate-1 validated —

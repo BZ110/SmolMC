@@ -1,5 +1,18 @@
 # Engineering Milestone & Test-Run Log
 
+## 2026-12-16 · edge_tax_golem_* golem suite (7 dual + self-check)
+
+Committed `aba8a73` on `12c3839` (local, NOT pushed; entities namespace `1,594 ->
+1,609` registrations: 7 dual×2 + 1 self-check). Snow volley/water-drown
+(throttle model)/trail+griefing/shear, iron heal lattice + crackiness exact
+boundary, copper wax/scrape/re-wax state machine. Drown-row review cycle
+resolved on reproduced evidence (docblock corrected comment-only; finding
+withdrawn). Live unmodified Stock 26.3 `7/7 PASS` (rc=0, 138.45s); live
+SmolMC `1/7/7` (self-check green); Gate-1 automated non-author review ACCEPT
+(NOT independent human review); mutation expectation-constant form killed.
+Copper harness patch rides as a recorded proposal (not applied). See
+[HANDOFF.md](vanilla-likeness/HANDOFF.md).
+
 ## 2026-12-16 · edge_tax_land_allay_* allay suite (6 dual + self-check)
 
 Committed `e118710` on `55f682f` (local, NOT pushed; entities namespace `1,581 ->

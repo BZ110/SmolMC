@@ -6,9 +6,11 @@ shared-harness application, no existing-test edits). Copy:
 `/tmp/vl-work/ent-golem` (fresh rsync of main HEAD `12c3839`; `unz` symlinked
 read-only; NOT refreshed over unrecovered work). Staging: `staging/` in the
 copy (manifest `staging/MANIFEST.sha256`, sha256). All tests are
-**Awaiting validation** at delivery (gate results below; NOT independent
-human review). The 8 SmolMC reds are the uniform `commands.summon.failed` D1
-setup mask (golems absent from `MobKind` + the summon roster), not weakened;
+**gate-1 validated — ACCEPT (2026-12-16, automated non-author review; NOT
+independent human review); integrated on main (`aba8a73`, local, NOT
+pushed)** (gate results below). The 7 SmolMC reds are the uniform
+`commands.summon.failed` D1 setup mask (golems absent from `MobKind` + the
+summon roster), not weakened;
 the unit self-check leg passes (pure local constants).
 
 Files (all new; registered by inserting an alphabetical block in the copy's
@@ -231,8 +233,12 @@ bytes, APFS-cloned target, deleted after the gate; logs preserved under
 
 ## Status
 
-All 7 rows **Awaiting validation** — gates 1-4 executed (compile clean,
+All 7 rows **gate-1 validated — ACCEPT (automated non-author review; NOT
+independent human review); integrated on main (`aba8a73`)** — gates 1-4
+executed (compile clean,
 SmolMC uniform summon mask, stock 7/7 green, expected-constant mutation
-killed + reverted with hash match). No independent non-author review has
-been performed by this author; automated stock differential + mutation
-evidence above only.
+killed + reverted with hash match). The drown row's reviewer cadence
+contradiction was resolved on reproduced evidence (per-call window
+semantics; docblock corrected comment-only) and WITHDRAWN; the
+WEATHERING_COPPER_STATE/COPPER_GOLEM_STATE harness patch rides as a
+recorded proposal (not applied) for the de-oxidation follow-up.
