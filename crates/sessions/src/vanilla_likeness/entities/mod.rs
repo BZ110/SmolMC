@@ -204,6 +204,10 @@ mod edge_tax_boss_wither_combat;
 mod edge_tax_boss_wither_loot;
 mod edge_tax_boss_wither_support;
 
+mod edge_tax_decoration_armorstand_equipment;
+mod edge_tax_decoration_armorstand_flags;
+mod edge_tax_decoration_armorstand_support;
+
 mod edge_tax_equine_chested;
 mod edge_tax_equine_horse;
 mod edge_tax_equine_llama;
