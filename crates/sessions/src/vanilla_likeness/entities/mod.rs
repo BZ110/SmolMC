@@ -47,6 +47,12 @@ mod edge_natspawn_animals;
 mod edge_natspawn_caps;
 mod edge_natspawn_support;
 
+mod edge_npc_trader_lifecycle;
+mod edge_npc_trader_persist;
+mod edge_npc_trader_support;
+mod edge_npc_trader_trade;
+mod edge_npc_trader_wire;
+
 mod edge_phys_blocks;
 mod edge_phys_hazards;
 mod edge_phys_motion;
