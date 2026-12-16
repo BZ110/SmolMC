@@ -1,5 +1,32 @@
 # vanilla-likeness HANDOFF (resume here)
 
+## ent_stock_witness3 (tier-2 ENT-batch residuals) integrated, 2026-12-16
+
+Based on `32b96b5`, committed `6cdf8fe` (local, NOT pushed). **Gate-1 validated —
+ACCEPT (automated non-author review; NOT independent human review)** for 13
+additive stock witnesses pinning the tier-2 ENT-batch residuals (7 loot rows,
+cod named-despawn, orb 6000t discard, zombie cooldown cadence, fire-NBT burn,
+dandelion age-lock, penned-zombie 5000t persistence); row-14 (projectile flow
+helpers) excluded with verified indirect coverage. Mid-slice gate-1
+ACCEPT_WITH_RESIDUALS: F1 (Medium — W10 suppression negatives range-vacuous;
+out-of-range attacks silently dropped at `ServerGamePacketListenerImpl.java:2091`
+mimic suppression) fixed additively (tracked-position precondition per
+suppressed attack; counterexample CLOSED at re-audit — verdict ACCEPT);
+round-2 shard failure (random sheep spawn color) fixed source-backed
+(`{Color:0}` NBT skips finalizeSpawn; negative index-18 gate — white is the
+non-broadcast default); F3/F4 citation fixes folded doc-only; F2 (inherited
+W11 tolerance) recorded follow-up. Gate-3 full shard 13/13 rc=0 1099.17s on
+final bytes; Gate-4 mutation expectation-constant form KILLED twice (anchor
+shifts 1124→1168→1252 tracked honestly; revert hash verified); gate-2
+0/0/13 ignored by design (registration verified post-integration via the
+runner registry). Harness maintenance alongside: `32b96b5` (rsync/tools-root)
++ `e302c85` (tick-sprint lesson); the author's repeated out-of-scope edits to
+integrated main-checkout docs (shulker G4 relabel ×2) reverted + scope
+correction issued and acknowledged.
+
+Next: breeze (scout remainder rank 1), then the remainder list + final
+source-backed re-inventory.
+
 ## edge_tax_monsters_blaze_* integrated, 2026-12-16
 
 Based on `069765c`, committed `ba104db` (local, NOT pushed). **Gate-1 validated —

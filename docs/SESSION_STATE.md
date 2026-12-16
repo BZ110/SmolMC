@@ -1,5 +1,19 @@
 # Engineering Milestone & Test-Run Log
 
+## 2026-12-16 · ent_stock_witness3 — tier-2 ENT-batch stock witnesses (13)
+
+Committed `6cdf8fe` on `32b96b5` (local, NOT pushed; 13 additive stock
+witnesses — ENT namespace witness count 15 → 28). 7 loot rows (pig/sheep/
+chicken/zombie/skeleton/creeper/spider), cod named-despawn (tracking-remove
+semantics), XP-orb 6000t discard, zombie damage-cooldown cadence, fire-NBT
+8-hit burn, golden-dandelion age-lock, penned-zombie 5000t persistence.
+Gate-1 automated non-author review ACCEPT after a bounded re-audit (F1
+range-vacuity counterexample closed; NOT independent human review); live
+SmolMC 0/0/13 ignored by design; live unmodified Stock 26.3 13/13 rc=0
+1099.17s; Gate-4 mutation expectation-constant form KILLED (assertion-level,
+revert hash verified). Row-14 excluded with verified indirect coverage.
+See [HANDOFF.md](vanilla-likeness/HANDOFF.md).
+
 ## 2026-12-16 · edge_tax_monsters_blaze_* blaze suite (8 dual scenarios + self-check)
 
 Committed `ba104db` on `069765c` (local, NOT pushed; entities namespace `1,646 ->
