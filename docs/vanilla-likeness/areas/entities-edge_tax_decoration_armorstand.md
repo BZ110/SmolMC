@@ -1,7 +1,13 @@
 # Area: `entities::edge_tax_decoration_armorstand_*` — armor stand flags, equipment, break drops
 
-Status of every test: **Awaiting validation** (authored by a scoped vl-author
-worker; gate results below; NOT independently approved).
+Status of every test: **gate-1 validated — ACCEPT (2026-12-16, automated
+non-author review; NOT independent human review); integrated on main
+(`0721dbc`, local, NOT pushed).** The 5 SmolMC reds are the uniform D1
+`commands.summon.failed` MISSING mask (armor stand absent from both summon
+rosters — trace-verified), not weakened. Pose-via-data-merge exclusion
+rationale corrected at integration (validator finding); three citation
+drifts folded comment-only. Mutation M1 (expectation-constant form, labeled)
+killed.
 
 Module: `crates/sessions/src/vanilla_likeness/entities/`
 Run: `cargo test -p smolmc-sessions --features vanilla-likeness vanilla_likeness::entities::edge_tax_decoration_armorstand_`

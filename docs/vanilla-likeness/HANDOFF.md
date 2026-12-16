@@ -1,5 +1,23 @@
 # vanilla-likeness HANDOFF (resume here)
 
+## edge_tax_decoration_armorstand_* integrated, 2026-12-16
+
+Based on `74b15d4`, committed `0721dbc` (local, NOT pushed). **Gate-1 validated —
+ACCEPT (automated non-author review; NOT independent human review)** for
+`edge_tax_decoration_armorstand_*` (5 dual scenarios = 10 registrations):
+flag-merge cycle (DATA_CLIENT_FLAGS 15 via class-tree derivation; cumulative
+bit rows; unchanged-merge negative), marker no-gravity with falling control,
+`/item replace` equip (wire slot ordinal; BODY rejection), survival-break
+drops (popResource bands + toss velocity + named stand item), explosion-break
+drops (no stand item). SmolMC summonability trace-verified (absent from both
+rosters → uniform D1 masks). Gate-2 `0/5/5 rc=101` (uniform masks); Gate-3
+stock `5/5 rc=0` 49.03s; mutation M1 expectation-constant form killed
+(15→8: behavioral kill @flags.rs:78, byte-exact revert). Validator findings
+folded: pose-exclusion rationale corrected (poses ARE runtime-settable via
+`/data merge` — follow-up coverage queued), three citation drifts comment-only.
+
+Next: armadillo (scout rank 6), then allay (7).
+
 ## edge_npc_villager_trade_* integrated, 2026-12-16
 
 Based on `fd99b87`, committed `9af1b9a` (local, NOT pushed). **Gate-1 validated —

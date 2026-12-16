@@ -1,5 +1,18 @@
 # Engineering Milestone & Test-Run Log
 
+## 2026-12-16 · edge_tax_decoration_armorstand_* armor stand suite (5 dual scenarios)
+
+Committed `0721dbc` on `74b15d4` (local, NOT pushed; entities namespace `1,556 ->
+1,566` registrations: 5 dual×2). Flag-merge cycle (DATA_CLIENT_FLAGS 15 via
+class-tree derivation), marker no-gravity with falling control, `/item replace`
+equip (wire slot ordinal; BODY rejection), survival-break drops (popResource
+bands + toss velocity + named stand item), explosion-break drops. SmolMC
+summonability trace-verified (absent from both rosters → uniform D1 masks).
+Live unmodified Stock 26.3 `5/5 PASS` (rc=0, 49.03s); live SmolMC `0/5/5`
+(uniform masks); Gate-1 automated non-author review ACCEPT 5/5 (NOT independent
+human review); mutation M1 expectation-constant form killed. See
+[HANDOFF.md](vanilla-likeness/HANDOFF.md).
+
 ## 2026-12-16 · edge_npc_villager_trade_* trade depth suite (3 dual scenarios)
 
 Committed `9af1b9a` on `fd99b87` (local, NOT pushed; entities namespace `1,550 ->
