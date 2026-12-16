@@ -1,5 +1,19 @@
 # Engineering Milestone & Test-Run Log
 
+## 2026-12-16 · edge_tax_monsters_blaze_* blaze suite (8 dual scenarios + self-check)
+
+Committed `ba104db` on `069765c` (local, NOT pushed; entities namespace `1,646 ->
+1,663` registrations: 8 dual×2 + 1 self-check). Flags wire 16 + charged bit,
+charge cycle 60/6/6/6 + 3-fireball volley + levelEvent 1018, melee d²<4
+(normal-difficulty pin; 14.0 health row), hover asymptote 458/4096, slow-fall
+terminal −468/4096, water-sensitivity cooldown cadence, rod p=1/2 + 7+3 XP,
+positional sounds. Gate-1 automated non-author review ACCEPT_WITH_RESIDUALS
+(residuals closed; NOT independent human review); live SmolMC `1/8/8` rc=101
+(uniform D1 summon masks); live unmodified Stock 26.3 `8/8 rc=0` 195.82s;
+Gate-4 mutation expectation-constant form KILLED (assertion-level) + companion
+green. Doc-only fold-ins for validator nits #1-#2 (diff-verified); nit #3
+(pitch band) recorded as follow-up. See [HANDOFF.md](vanilla-likeness/HANDOFF.md).
+
 ## 2026-12-16 · edge_tax_monsters_ranged_shulker_guardian_* shulker+guardian suite (9 dual scenarios)
 
 Committed `db14552` on `d49ab9a` (local, NOT pushed; entities namespace `1,627 ->

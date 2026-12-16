@@ -1,5 +1,29 @@
 # vanilla-likeness HANDOFF (resume here)
 
+## edge_tax_monsters_blaze_* integrated, 2026-12-16
+
+Based on `069765c`, committed `ba104db` (local, NOT pushed). **Gate-1 validated —
+ACCEPT_WITH_RESIDUALS (automated non-author review; NOT independent human
+review)** for `edge_tax_monsters_blaze_*` (8 dual scenarios + 1 self-check =
+17 registrations): flags wire index 16 (class-tree re-derivation; SILENT=4),
+charge cycle 60/6/6/6 exact intervals (decrement-before-check) with 3
+SmallFireballs + 3× levelEvent 1018 + charged 1→0 wire, melee d²<4 with
+`/difficulty normal` pin (14.0 = op health 20.0−6.0; EASY-scaled 16.0
+rejected), hover asymptote 458/4096 (fixed point re-derived), slow-fall
+terminal wire delta −468/4096 (diag −467 within 1/4096 slack), water
+sensitivity 1.0/cooldown-hit (empty `bypasses_cooldown` tag), rod p=1/2 +
+7+3 XP split + /kill negatives, positional sounds. Gate-2 `1/8/8 rc=101`
+reproduced on integrated bytes (`shard-8796bhbo`; uniform D1 masks); Gate-3
+stock `8/8 rc=0` 195.82s (lineage 3/8→8/8, traps 7-17); Gate-4 mutation
+expectation-constant form KILLED (`Bool(true)` vs `Bool(false)`, core.rs:204)
++ companion PASS + hash invariant (run-1 rsync-bug narrative honest).
+Doc-only fold-ins (validator nits #1-#2: S5 asymptote −468/4096, melee +20 /
+first fireball hit+80; diff-verified ///+message-only, assert parity 45/45+11/11,
+rustfmt clean); nit #3 (pitch band) recorded as follow-up.
+
+Next: ENT-batch witness residuals (tier-2, scoped), then the remainder list
+(breeze first) + final source-backed re-inventory.
+
 ## edge_tax_monsters_ranged_shulker_guardian_* integrated, 2026-12-16
 
 Based on `d49ab9a`, committed `db14552` (local, NOT pushed). **Gate-1 validated —
