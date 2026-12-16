@@ -237,6 +237,9 @@ mod edge_tax_monsters_melee_warden;
 mod edge_tax_monsters_ranged_enderman_core;
 mod edge_tax_monsters_ranged_enderman_support;
 
+mod edge_tax_monsters_ranged_shulker_guardian_core;
+mod edge_tax_monsters_ranged_shulker_guardian_support;
+
 mod edge_tax_small_animals_bee;
 mod edge_tax_small_animals_cat;
 mod edge_tax_small_animals_fox;
