@@ -1,6 +1,9 @@
 # Area: `entities::edge_tax_boss_wither_*` — Wither boss lifecycle
 
-**Status: Awaiting validation** (authored, self-reviewed, not yet independently audited).
+**Status: gate-1 validated — ACCEPT (2026-12-15, automated non-author review incl.
+changed-rows re-audit; NOT independent human review); integrated on main (`1566d74`,
+local, NOT pushed).** The 11 SmolMC reds are the documented defect reports
+(W1 summon masks + W2 placement reds), not weakened.
 
 Mode: EXPAND (test-only). Production untouched; all failures are defect reports.
 Delivered inside the isolated authoring copy; staged under `staging/` with a sha256 manifest.

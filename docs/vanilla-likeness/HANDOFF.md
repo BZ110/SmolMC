@@ -1,5 +1,29 @@
 # vanilla-likeness HANDOFF (resume here)
 
+## edge_tax_boss_wither_* integrated, 2026-12-15
+
+Based on `44b3109`, committed `1566d74` (local, NOT pushed). **Gate-1 validated —
+ACCEPT (automated non-author review incl. a changed-rows re-audit after an E1-refutation
+fix cycle; NOT independent human review)** for `edge_tax_boss_wither_*` (11 dual
+scenarios = 22 registrations: boss-bar lifecycle, 220-tick spawn-charge ritual via the
+placement path, skull volley, powered-ignores-arrows, nether-star loot, XP split;
+entities namespace `1,485 -> 1,507`).
+
+Key corrections from the fix cycle: the 7.0F explosion is the **spawn-charge** event
+(`WitherBoss.java:260-265`), not death; the ritual trio is stock-reachable through
+`useItemOn → BlockItem.useOn → place → setPlacedBy → checkSpawn` (the author's original
+exclusion was refuted and the trio restored, with strict-air flank geometry
+`WitherSkullBlock.java:84` and the `onTickingStart` tick-flush model
+`ServerLevel.java:2052-2055`); blue-wither arrow immunity is COVERED (aiming primitives
+exist). Gate-2 `0/11/11 rc=101` (8× W1 summon masks + 3× W2 placement reds — SmolMC acks
+the ritual placements without materializing the skulls or spawning); Gate-3 stock `11/11
+rc=0` 278.65s; Gate-4 M1 (bar color) + M2 (ramp denominator) killed with green
+companions.
+
+Next: ENT-batch stock witnesses (fishing_deep/lifecycle_deep/loot_xp_matrix/
+projectile_matrix — 37 tests, known gap), then dragon/trader/villager-trade author waves
+per `.agent-state/SCOUT_ENTITIES_REMAINING.md`.
+
 ## edge_tax_livestock_* integrated, 2026-12-15
 
 Based on `0b28c2a`, committed `c3be9fa` (local, NOT pushed). **Gate-1 validated —

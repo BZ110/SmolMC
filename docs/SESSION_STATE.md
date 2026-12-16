@@ -1,5 +1,21 @@
 # Engineering Milestone & Test-Run Log
 
+## 2026-12-15 · edge_tax_boss_wither_* boss lifecycle suite (11 dual scenarios)
+
+Committed `1566d74` on `44b3109` (local, NOT pushed; entities namespace `1,485 -> 1,507`
+registrations: `11` SmolMC scenarios + `11` opt-in stock witnesses). Wither boss:
+boss-bar ADD/progress/REMOVE lifecycle, the 220-tick spawn-charge ritual through the
+placement path (`use_item_on` skull-on-soul-sand → `setPlacedBy` → `checkSpawn`),
+progress ramp `k/220` exact, invulnerability gate, 7.0F charge-end explosion, skull
+volley geometry, powered-ignores-arrows immunity, nether-star custom loot, XP split
+37/7/3/3. Live unmodified Stock 26.3 `11/11 PASS` (rc=0, 278.65s); live SmolMC
+`0/11/11` (rc=101: 8× W1 summon masks + 3× W2 placement reds — SmolMC acks the ritual
+without materializing skulls or spawning); Gate-1 automated non-author review ACCEPT
+(incl. changed-rows re-audit after an E1-refutation fix cycle); Gate-4 mutations M1
+(bar color) + M2 (ramp denominator) killed with green companions. See
+[HANDOFF.md](vanilla-likeness/HANDOFF.md) and the
+[area doc](vanilla-likeness/areas/entities-edge_tax_boss_wither.md).
+
 ## 2026-12-15 · edge_tax_livestock_* taxonomy suite (11 dual scenarios)
 
 Committed `c3be9fa` on `0b28c2a` (local, NOT pushed; entities namespace `1,463 -> 1,485`
