@@ -1,5 +1,16 @@
 # Engineering Milestone & Test-Run Log
 
+## 2026-12-16 · edge_tax_land_allay_* allay suite (6 dual + self-check)
+
+Committed `e118710` on `55f682f` (local, NOT pushed; entities namespace `1,581 ->
+1,594` registrations: 6 dual×2 + 1 self-check). Hand-off tier (give/take/
+busy-no-op/sound-exclusion) + dance tier (DATA_DANCING index 16; amethyst
+duplicate with twin + event 18 + chime + 6000t cooldown ordering negative).
+Delivery loop excluded source-backed. Live unmodified Stock 26.3 `6/6 PASS`
+(rc=0, 93.49s); live SmolMC `1/6/6` (self-check green); Gate-1 automated
+non-author review ACCEPT (NOT independent human review); mutations M1
+(re-run pinned to final bytes) + M2 killed. See [HANDOFF.md](vanilla-likeness/HANDOFF.md).
+
 ## 2026-12-16 · edge_tax_land_armadillo_* armadillo suite (7 dual + unit self-check)
 
 Committed `cffd847` on `ab36328` (local, NOT pushed; entities namespace `1,566 ->

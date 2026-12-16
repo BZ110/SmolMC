@@ -11,9 +11,11 @@ summon roster). Mode: EXPAND/TESTS-ONLY (no production, no shared-harness, no
 existing-test edits). Copy: `/tmp/vl-work/ent-allay` (fresh rsync of main
 HEAD `55f682f`; `unz` symlinked read-only; NOT refreshed over unrecovered
 work). Staging: `scratchpad/entities/staging/` in the copy (manifest
-`staging/MANIFEST.txt`, sha256). All tests are **Awaiting validation**
-(gate-1..4 executed below; NOT independently audited, NOT integrated). The
-6 SmolMC reds are the uniform `commands.summon.failed` D1 setup mask (allay
+`staging/MANIFEST.txt`, sha256). All tests are **gate-1 validated — ACCEPT
+(2026-12-16, automated non-author review; NOT independent human review);
+integrated on main (`e118710`, local, NOT pushed)** (gate-1..4 executed
+below). The 6 SmolMC reds are the uniform `commands.summon.failed` D1 setup
+mask (allay
 absent from `MobKind` + the summon roster), not weakened; the unit self-check
 leg passes (pure local arithmetic).
 

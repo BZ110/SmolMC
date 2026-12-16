@@ -1,5 +1,23 @@
 # vanilla-likeness HANDOFF (resume here)
 
+## edge_tax_land_allay_* integrated, 2026-12-16
+
+Based on `55f682f`, committed `e118710` (local, NOT pushed). **Gate-1 validated —
+ACCEPT (automated non-author review; NOT independent human review)** for
+`edge_tax_land_allay_*` (6 dual scenarios + 1 self-check = 13 registrations):
+hand-off tier (give copyWithCount(1) into MAINHAND; take + empty hand;
+busy-hand no-op; give sound excludes the actor → observer-only 2.0/1.0) +
+dance tier (JUKEBOX_PLAY 20-tick cadence → DATA_DANCING index 16; amethyst
+duplicate → twin + EntityEvent 18 + chime + DATA_CAN_DUPLICATE 17 false on
+both + 6000t cooldown ordering negative). Delivery loop excluded
+source-backed (flight pathfinding + 60t pickup cooldown + RNG throw pitch).
+Gate-2 `1/6/6 rc=101` (self-check green); Gate-3 stock `6/6 rc=0` 93.49s;
+mutations M1 (re-run pinned to final bytes @interact.rs:90) + M2 (chime
+volume; shared support file untouched) killed. Index 16/17 class-tree
+derivation independently verified.
+
+Next: golems (scout rank 8), then enderman (9).
+
 ## edge_tax_land_armadillo_* integrated, 2026-12-16
 
 Based on `ab36328`, committed `cffd847` (local, NOT pushed). **Gate-1 validated —
