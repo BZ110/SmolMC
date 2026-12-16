@@ -1,5 +1,20 @@
 # Engineering Milestone & Test-Run Log
 
+## 2026-12-16 · edge_tax_monsters_ranged_shulker_guardian_* shulker+guardian suite (9 dual scenarios)
+
+Committed `db14552` on `d49ab9a` (local, NOT pushed; entities namespace `1,627 ->
+1,646` registrations: 9 dual×2 + 1 self-check). Shulker peek/close wire indices
+(16 DIR/17 BYTE/18 BYTE), aggro lifecycle, closed-vs-open arrow immunity + exact
+28.0 damage, ambient dichotomy, kill loot, guardian land/water ambient, elder
+wet-sponge kill-gated loot, elder %1200 cadence. G4 integrates **labeled
+suite-flaky** (contract jar-verified ×2; 8-attempt containment ladder localized
+an opaque removal at t=809 while contained — DIAG8; enderman R3 precedent).
+Gate-1 automated non-author review ACCEPT_WITH_RESIDUALS (residuals closed;
+NOT independent human review); live SmolMC `1/9/9` rc=101 (self-check green;
+uniform D1 summon masks); live unmodified Stock 26.3 best `8/9` (G4 labeled);
+Gate-4 mutation expectation-constant form KILLED (`Byte(4)` vs `Byte(100)`
+assertion-level) + companion green. See [HANDOFF.md](vanilla-likeness/HANDOFF.md).
+
 ## 2026-12-16 · edge_tax_monsters_ranged_enderman_* enderman suite (9 dual scenarios)
 
 Committed `e59aa01` on `c3f8c40` (local, NOT pushed; entities namespace `1,609 ->

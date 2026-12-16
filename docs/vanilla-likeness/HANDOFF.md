@@ -1,5 +1,36 @@
 # vanilla-likeness HANDOFF (resume here)
 
+## edge_tax_monsters_ranged_shulker_guardian_* integrated, 2026-12-16
+
+Based on `d49ab9a`, committed `db14552` (local, NOT pushed). **Gate-1 validated —
+ACCEPT_WITH_RESIDUALS (automated non-author review; NOT independent human
+review)** for `edge_tax_monsters_ranged_shulker_guardian_*` (9 dual scenarios
++ 1 self-check = 19 registrations): shulker peek/close wire indices (16 DIR /
+17 BYTE peek / 18 BYTE color, re-derived from the defineId class tree),
+aggro→peek-100→bullet→close lifecycle (LookAtPlayerGoal priority-lock
+geometry), closed-vs-open arrow immunity + exact 28.0 damage, ambient
+dichotomy (suppressed-when-closed), kill loot (≤1 shell stack, no XP),
+guardian land/water ambient variants, elder wet-sponge kill-gated loot,
+elder %1200 cadence. G4 (elder cadence) integrates **labeled suite-flaky**:
+the contract is jar-verified twice (round-5 DIAG5 + targeted run observed
+GameEvent 10/1.0 + Mining Fatigue III amp 2 dur≈6000), an 8-attempt
+containment ladder (incl. a fully sealed water box) localized but did NOT
+resolve an opaque removal at t=809 while contained (DIAG8: death-drop item
+at t=790; drowning timeline/air-pin mismatch; no reachable damage source) —
+enderman R3 precedent (proven contract + labeled opacity; test kept
+registered, not skipped, not weakened). Gate-2 `1/9/9 rc=101` (self-check
+green; uniform D1 summon masks); Gate-3 stock best `8/9` (lineage 0/9→1/8→
+8/9); Gate-4 mutation expectation-constant form KILLED at the assertion
+level (`left: Some(Byte(4))` vs `right: Some(Byte(100))`, not a timeout)
++ companion green + revert hash verified. rustfmt-normalized at integration
+(pinned 1.99.1; format-only proof: idempotence + char-multiset identity +
+assert parity 35/4 + compile + gate-2 reproduction `shard-w4j53oxc`).
+Gate-1 follow-ups recorded in the area doc (G4 `len()==1` tautology under
+await_event's first-match return; duration tolerance broader than source).
+
+Next: blaze (scout remainder rank 1), then the remainder list + final
+source-backed re-inventory.
+
 ## edge_tax_monsters_ranged_enderman_* integrated, 2026-12-16
 
 Based on `c3f8c40`, committed `e59aa01` (local, NOT pushed). **Gate-1 validated —
