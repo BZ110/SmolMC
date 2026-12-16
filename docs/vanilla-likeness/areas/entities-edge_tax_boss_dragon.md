@@ -1,9 +1,12 @@
 # Area: `entities::edge_tax_boss_dragon_*` — Ender Dragon minimal fight slice
 
-Status of every test: **Awaiting validation** (EXPAND mode; test-only;
-production untouched; failures are defect reports). Delivered inside the
-isolated authoring copy `/tmp/vl-work/ent-dragon` (fresh rsync of main HEAD
-`92028aa`); staged under `staging/` with a sha256 manifest.
+Status of every test: **gate-1 validated — ACCEPT (2026-12-15, automated non-author
+review; NOT independent human review); integrated on main (`1fe17ef`, local, NOT
+pushed).** The 13 SmolMC reds are the uniform D1 `commands.summon.failed` setup mask
+(defect row: dragon absent from `MobKind`), not weakened. Mutation M1 (PHASE_TAKEOFF
+4→5) is an expectation-constant control (expected-value sensitivity / non-vacuity):
+SmolMC cannot summon the dragon, so no production-phase mutant was formable — labeled
+per the validation rules.
 
 Module: `crates/sessions/src/vanilla_likeness/entities/`
 Run: `cargo test -p smolmc-sessions --features vanilla-likeness vanilla_likeness::entities::edge_tax_boss_dragon_`

@@ -1,5 +1,22 @@
 # vanilla-likeness HANDOFF (resume here)
 
+## edge_tax_boss_dragon_* integrated, 2026-12-15
+
+Based on `92028aa`, committed `1fe17ef` (local, NOT pushed). **Gate-1 validated —
+ACCEPT (automated non-author review; NOT independent human review)** for
+`edge_tax_boss_dragon_*` (13 dual scenarios = 26 registrations; entities namespace
+`1,507 -> 1,533`). Feasibility-trace-first slice: the overworld-reachable dragon
+contracts (`dragonFight == null` path) — pairing, player/explosion-only damage gate
+with body scaling `d/4+min(d,1)`, sitting threshold `>50.0` → TAKEOFF, lethal-
+while-sitting death sequence (EntityEvent 3 + LevelEvent 1028 + XP 500 player
+total), DYING immunity, `/kill` removal, no boss bar, effect immunity, crystal
+heal/out-of-range/destruction-explosion. End-only fight logic and RNG-phase branches
+excluded source-backed. Gate-2 `0/13/13 rc=101` (uniform D1 summon mask); Gate-3
+stock `13/13 rc=0` 203.98s; mutation M1 (expectation-constant control, labeled per
+the mutation rules) killed with a green companion.
+
+Next: wandering trader (scout rank 3), then villager trade depth.
+
 ## ENT-batch stock witnesses 2 integrated, 2026-12-15
 
 Committed `99c40af` on `b439fe4` (local, NOT pushed). Nine opt-in stock witnesses

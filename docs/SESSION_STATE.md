@@ -1,5 +1,18 @@
 # Engineering Milestone & Test-Run Log
 
+## 2026-12-15 · edge_tax_boss_dragon_* minimal fight slice (13 dual scenarios)
+
+Committed `1fe17ef` on `92028aa` (local, NOT pushed; entities namespace `1,507 ->
+1,533` registrations: `13` SmolMC scenarios + `13` opt-in stock witnesses).
+Overworld-reachable ender dragon contracts via the `dragonFight == null` path:
+pairing, damage gate + body scaling, sitting threshold, death sequence with XP 500
+player total, DYING immunity, `/kill` removal, effect immunity, crystal heal /
+out-of-range / destruction-explosion. Live unmodified Stock 26.3 `13/13 PASS`
+(rc=0, 203.98s); live SmolMC `0/13/13` (uniform D1 summon mask); Gate-1 automated
+non-author review ACCEPT 13/13 incl. feasibility re-derivation (NOT independent
+human review); mutation M1 expectation-control killed with green companion. End-only
+fight logic excluded source-backed. See [HANDOFF.md](vanilla-likeness/HANDOFF.md).
+
 ## 2026-12-15 · ENT-batch stock witnesses 2 (9 opt-in witnesses)
 
 Committed `99c40af` on `b439fe4` (local, NOT pushed; +9 opt-in stock witnesses in
