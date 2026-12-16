@@ -1005,6 +1005,19 @@ fn read_meta(r: &mut Rd<'_>, serializer: i32) -> R<MetaValue> {
         "VECTOR3" => MetaValue::Vec3f([r.f32()?, r.f32()?, r.f32()?]),
         "QUATERNION" => MetaValue::Quat([r.f32()?, r.f32()?, r.f32()?, r.f32()?]),
         n if n.ends_with("_VARIANT") => MetaValue::Holder(r.varint()?),
+        // `VillagerData.STREAM_CODEC` (`world/entity/npc/villager/
+        // VillagerData.java:34`): `ByteBufCodecs.holderRegistry(VILLAGER_TYPE)`
+        // + `holderRegistry(VILLAGER_PROFESSION)` (each one VarInt registry id,
+        // `network/codec/ByteBufCodecs.java:720-722`; same single-VarInt shape
+        // as the `*_VARIANT` holders above) + VAR_INT level. Exposes the level
+        // as Int; the type/profession ids are consumed only. Needed by
+        // `entities::edge_npc_villager_trade_*` (villagers summoned with
+        // explicit `VillagerData` NBT pair a non-default VILLAGER_DATA value).
+        "VILLAGER_DATA" => {
+            let _type = r.varint()?;
+            let _profession = r.varint()?;
+            MetaValue::Int(r.varint()?)
+        }
         other => {
             return Err(DecodeError(format!(
                 "harness has no codec for entity data {other}"

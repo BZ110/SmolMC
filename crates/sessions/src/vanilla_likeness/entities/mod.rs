@@ -53,6 +53,11 @@ mod edge_npc_trader_support;
 mod edge_npc_trader_trade;
 mod edge_npc_trader_wire;
 
+mod edge_npc_villager_trade_flow;
+mod edge_npc_villager_trade_offers;
+mod edge_npc_villager_trade_support;
+mod edge_npc_villager_trade_wire;
+
 mod edge_phys_blocks;
 mod edge_phys_hazards;
 mod edge_phys_motion;
