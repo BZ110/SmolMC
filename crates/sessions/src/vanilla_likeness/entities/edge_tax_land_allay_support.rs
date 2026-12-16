@@ -31,8 +31,8 @@
 //!   CUSTOM_NAME_VISIBLE 3, SILENT 4, NO_GRAVITY 5, POSE 6, TICKS_FROZEN 7
 //!   — `Entity.java:257-271`).
 //! - LivingEntity 8-14 (static-field order, `LivingEntity.java:184-190`,
-//!   `defineSynchedData` `:326-332`: flags 8, particles 9, ambience 10,
-//!   arrow 11, stinger 12, health 13, sleeping 14).
+//!   `defineSynchedData` `:326-332`: flags 8, health 9, particles 10,
+//!   ambience 11, arrow 12, stinger 13, sleeping 14).
 //! - Mob 15 (`Mob.DATA_MOB_FLAGS_ID`, `Mob.java:103,308-310`).
 //! - `PathfinderMob` defines NO synched data (grep-verified — the allay
 //!   extends `PathfinderMob`, `Allay.java:73`).
