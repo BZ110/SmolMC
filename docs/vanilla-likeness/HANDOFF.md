@@ -1,5 +1,24 @@
 # vanilla-likeness HANDOFF (resume here)
 
+## edge_tax_land_armadillo_* integrated, 2026-12-16
+
+Based on `ab36328`, committed `cffd847` (local, NOT pushed). **Gate-1 validated —
+ACCEPT (automated non-author review; NOT independent human review)** for
+`edge_tax_land_armadillo_*` (7 dual scenarios + 1 unit self-check = 15
+registrations): state NBT/wire pairing (ARMADILLO_STATE index 18
+independently recomputed), first-tick unroll, exact-tick shed + baby
+negative, attack→roll→SCARED@T+12 (tick-order derivation) + HURT_REDUCED +
+idle control, brush ×2, baby rejection, empty death loot. Peek/EntityEvent 64
+excluded source-backed (≥150-tick refreshed danger unreachable: scared hits
+deal 0 dmg, damage cooldown blocks refreshes, /damage refresh kills first).
+SmolMC summonability trace-verified absent → uniform D1 masks. Gate-2
+`1/7/7 rc=101` (unit self-check passes); Gate-3 stock `7/7 rc=0` 81.42s;
+mutation expectation-constant form killed (t0+12→t0+13: FAILED @state.rs:423,
+revert hash-verified, companion green). Six validator drift fixes folded
+doc/comment-only.
+
+Next: allay (scout rank 7), then golems (8).
+
 ## edge_tax_decoration_armorstand_* integrated, 2026-12-16
 
 Based on `74b15d4`, committed `0721dbc` (local, NOT pushed). **Gate-1 validated —

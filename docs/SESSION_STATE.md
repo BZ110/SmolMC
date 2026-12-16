@@ -1,5 +1,17 @@
 # Engineering Milestone & Test-Run Log
 
+## 2026-12-16 · edge_tax_land_armadillo_* armadillo suite (7 dual + unit self-check)
+
+Committed `cffd847` on `ab36328` (local, NOT pushed; entities namespace `1,566 ->
+1,581` registrations: 7 dual×2 + 1 unit self-check). State NBT/wire pairing
+(index 18), first-tick unroll, exact-tick shed + baby negative, attack→roll→
+SCARED@T+12 + HURT_REDUCED + control, brush ×2, baby rejection, empty death
+loot. Peek excluded source-backed (refreshed-danger unreachability chain). Live
+unmodified Stock 26.3 `7/7 PASS` (rc=0, 81.42s); live SmolMC `1/7/7` (unit
+self-check green; 7 uniform masks); Gate-1 automated non-author review ACCEPT
+(NOT independent human review); mutation expectation-constant form killed. See
+[HANDOFF.md](vanilla-likeness/HANDOFF.md).
+
 ## 2026-12-16 · edge_tax_decoration_armorstand_* armor stand suite (5 dual scenarios)
 
 Committed `0721dbc` on `74b15d4` (local, NOT pushed; entities namespace `1,556 ->

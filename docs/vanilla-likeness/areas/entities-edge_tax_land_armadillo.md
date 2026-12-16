@@ -10,7 +10,11 @@ shared-harness, no existing-test edits). Copy: `/tmp/vl-work/ent-armadillo`
 (fresh rsync of main HEAD `ab36328`; `unz` symlinked read-only; the copy was
 NOT refreshed over unrecovered work). Staging:
 `staging/` in the copy (manifest `staging/MANIFEST.txt`, sha256). All tests
-are **Awaiting validation** (parent alone integrates).
+are **gate-1 validated — ACCEPT (2026-12-16, automated non-author review;
+NOT independent human review); integrated on main (`cffd847`, local, NOT
+pushed).** The 7 SmolMC reds are the uniform `commands.summon.failed` D1
+setup mask (armadillo absent from `MobKind` + the summon roster), not
+weakened; the unit self-check leg passes (pure local arithmetic).
 
 Files (all new; registered by inserting an alphabetical block in the copy's
 `entities/mod.rs` between the equine and livestock blocks):
@@ -97,7 +101,7 @@ registered tests.
 | ENT-edge_tax_land_armadillo-01 | MISSING (setup mask) | all 7 SmolMC legs | `/summon minecraft:armadillo` → `commands.summon.success` (SummonCommand; EntityTypes.ARMADILLO) | SmolMC replies `commands.summon.failed` (MobKind has no armadillo — replication/mobs.rs:43-50; handlers.rs:854-877) | `armadillo --test-threads=2` on the copy's test binary |
 
 (Stock-witness results and any further defect rows are appended by the gate
-runs below — Awaiting validation.)
+runs below — gate-1 validated, see the status line above.)
 
 ## Gate results
 
