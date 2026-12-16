@@ -10,7 +10,16 @@
 set -eu
 src=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 if [ "${1:-}" = "--env" ]; then
-  echo "export CARGO_HOME=$src/.tools/cargo RUSTUP_HOME=$src/.tools/rustup PATH=$src/.tools/cargo/bin:\$PATH CARGO_TARGET_DIR=\$PWD/target"
+  tools_root=$src
+  # Copies omit .tools but link unz to the original checkout. Resolve that
+  # link to find the existing Cargo and rustup caches without copying them.
+  if { [ ! -d "$tools_root/.tools/cargo" ] || [ ! -d "$tools_root/.tools/rustup" ]; } && [ -d "$src/unz" ]; then
+    reference=$(CDPATH= cd -P -- "$src/unz/.." && pwd)
+    if [ -d "$reference/.tools/cargo" ] && [ -d "$reference/.tools/rustup" ]; then
+      tools_root=$reference
+    fi
+  fi
+  echo "export CARGO_HOME=$tools_root/.tools/cargo RUSTUP_HOME=$tools_root/.tools/rustup PATH=$tools_root/.tools/cargo/bin:\$PATH CARGO_TARGET_DIR=\$PWD/target"
   exit 0
 fi
 name=${1:?name required}
