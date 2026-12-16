@@ -1,0 +1,32 @@
+Proposed minimal patch for the SHARED harness (NOT applied by the author;
+suite-owner review required). Discovered by the `edge_tax_golem` slice:
+`CopperGolem.DATA_WEATHER_STATE` (index 16) and `COPPER_GOLEM_STATE` (index
+17) use the custom serializers `WEATHERING_COPPER_STATE` /
+`COPPER_GOLEM_STATE` (`unz/net/minecraft/world/entity/animal/golem/
+CopperGolem.java:77-78,161-165`). Both enums are `ByteBufCodecs.idMapper`
+VarInts (`unz/net/minecraft/world/level/block/WeatheringCopper.java:84`;
+`unz/net/minecraft/world/entity/animal/golem/CopperGolemState.java:20`), and
+both names are already in the serializer registry
+(`crates/sessions/src/vanilla_likeness/generated/ids.rs:7413-7414`), but
+`read_meta` (`crates/sessions/src/vanilla_likeness/harness/packets.rs:964-1026`)
+has no match arm, so any `SetEntityData` carrying them fails with
+`harness has no codec for entity data WEATHERING_COPPER_STATE` (recorded in
+`decode_errors`; `assert_healthy` fails). This blocks the copper
+lightning-de-oxidation row (`CopperGolem.thunderHit:459-473` forces
+`entityData.set(DATA_WEATHER_STATE, previous(), true)` → sync).
+
+--- a/crates/sessions/src/vanilla_likeness/harness/packets.rs
++++ b/crates/sessions/src/vanilla_likeness/harness/packets.rs
+@@
+         // `Sniffer.State.STREAM_CODEC` (`Sniffer.java:481`),
+         // `Armadillo.ArmadilloState.STREAM_CODEC` (`Armadillo.java:433`),
+         // `DyeColor.STREAM_CODEC` (`DyeColor.java:45`): `ByteBufCodecs.idMapper` VarInt.
+         "SNIFFER_STATE" | "ARMADILLO_STATE" | "DYE_COLOR" => MetaValue::Int(r.varint()?),
++        // `CopperGolemState.STREAM_CODEC` (`CopperGolemState.java:20`) and
++        // `WeatheringCopper.WeatherState.STREAM_CODEC` (`WeatheringCopper.java:84`):
++        // `ByteBufCodecs.idMapper` VarInt (same single-VarInt shape as the
++        // `*_STATE` ids above).
++        "COPPER_GOLEM_STATE" | "WEATHERING_COPPER_STATE" => MetaValue::Int(r.varint()?),
+         // `EntityDataSerializers.java:130-131`, `ByteBufCodecs.java:202-219`,
+         // `FriendlyByteBuf.java:370,388`: 3x f32 / 4x f32 BE.
+         "VECTOR3" => MetaValue::Vec3f([r.f32()?, r.f32()?, r.f32()?]),

@@ -213,6 +213,11 @@ mod edge_tax_equine_horse;
 mod edge_tax_equine_llama;
 mod edge_tax_equine_support;
 
+mod edge_tax_golem_copper;
+mod edge_tax_golem_iron;
+mod edge_tax_golem_snow;
+mod edge_tax_golem_support;
+
 mod edge_tax_land_allay_interact;
 mod edge_tax_land_allay_support;
 
