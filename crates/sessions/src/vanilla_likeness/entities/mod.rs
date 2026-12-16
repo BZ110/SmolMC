@@ -230,6 +230,9 @@ mod edge_tax_livestock_goat_strider_pig;
 mod edge_tax_livestock_mooshroom_sheep_chicken;
 mod edge_tax_livestock_support;
 
+mod edge_tax_monsters_blaze_core;
+mod edge_tax_monsters_blaze_support;
+
 mod edge_tax_monsters_melee_creaking;
 mod edge_tax_monsters_melee_support;
 mod edge_tax_monsters_melee_warden;
