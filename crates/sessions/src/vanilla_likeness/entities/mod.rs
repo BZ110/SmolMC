@@ -100,6 +100,7 @@ mod edge_targets_wolf;
 mod edge_targets_zombie;
 
 mod ent_stock_witness;
+mod ent_stock_witness2;
 mod ent_stock_witness_arrows;
 
 mod edge_fish2_enchant;
