@@ -183,6 +183,11 @@ mod edge_tax_aquatic_squid_dolphin;
 mod edge_tax_aquatic_support;
 mod edge_tax_aquatic_turtle;
 
+mod edge_tax_boss_wither_bar;
+mod edge_tax_boss_wither_combat;
+mod edge_tax_boss_wither_loot;
+mod edge_tax_boss_wither_support;
+
 mod edge_tax_equine_chested;
 mod edge_tax_equine_horse;
 mod edge_tax_equine_llama;
