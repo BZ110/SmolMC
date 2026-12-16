@@ -6,8 +6,13 @@ EXPAND/TESTS-ONLY (no production, no shared-harness application, no
 existing-test edits). Copy: `/tmp/vl-work/ent-enderman` (fresh rsync of main
 HEAD `c3f8c40`; `unz` symlinked read-only; NOT refreshed over unrecovered
 work). Staging: `staging/entities/` in the copy (manifest
-`staging/entities/MANIFEST.txt`, sha256). All tests are **Awaiting
-validation** (gate results below; no independent approval claimed). The
+`staging/entities/MANIFEST.txt`, sha256). All tests are **gate-1 validated —
+ACCEPT (2026-12-16, automated non-author review; NOT independent human
+review); integrated on main (`e59aa01`, local, NOT pushed)** — after a
+REJECT-fix cycle (R7 bound re-derived + assertion-inversion sensitivity; R4
+numeric item identity; R3 reclassified as an UNRESOLVED ORACLE GAP; R5/R6
+wording corrected; MEDIUM P≤0.001 claim removed at re-audit) (gate results
+below). The
 SmolMC reds are the uniform `commands.summon.failed` D1 setup mask —
 the blocker for THESE 9 rows is their `/summon` precondition (the existing
 `mobs_deep.rs:1493` rows fail earlier on the `fixture_mob` path with the

@@ -1,5 +1,26 @@
 # vanilla-likeness HANDOFF (resume here)
 
+## edge_tax_monsters_ranged_enderman_* integrated, 2026-12-16
+
+Based on `c3f8c40`, committed `e59aa01` (local, NOT pushed). **Gate-1 validated —
+ACCEPT (automated non-author review; NOT independent human review)** for
+`edge_tax_monsters_ranged_enderman_*` (9 dual scenarios = 18 registrations)
+AFTER a full REJECT-fix cycle: R7 towards-teleport bound re-derived (the
+8.2 bound permitted positions behind the operator; corrected ≤ 8.95 at the
+displacement tick from the displacement formula + fixture geometry;
+assertion-inversion sensitivity — immediate fail "got 3.7947", label
+disclosed); R4 drop identity name-match → NUMERIC registry id (dirt 55;
+grass 54 rejected via self-check control; a real match-pattern bug killed);
+R3 exact block-id reclassified as an UNRESOLVED ORACLE GAP (explicitly not
+approved coverage); R5 cadence "unreachable" → "no GUARANTEED cadence;
+impossibility NOT established"; R6 teleport branch exercised (3 bounded
+triggers; disp 9.7558 in bounds) with the unjustified P≤0.001 claim removed
+at re-audit. Gate-2 `1/9/9 rc=101` (self-check green); Gate-3 stock `9/9
+rc=0` 192.80s; IDX_CREEPY timeout mutant retained/relabeled (assertion-level
+sensitivity unproven — honest).
+
+Next: shulker+guardian (scout rank 10), then the remainder list.
+
 ## edge_tax_golem_* integrated, 2026-12-16
 
 Based on `12c3839`, committed `aba8a73` (local, NOT pushed). **Gate-1 validated —

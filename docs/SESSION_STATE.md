@@ -1,5 +1,18 @@
 # Engineering Milestone & Test-Run Log
 
+## 2026-12-16 · edge_tax_monsters_ranged_enderman_* enderman suite (9 dual scenarios)
+
+Committed `e59aa01` on `c3f8c40` (local, NOT pushed; entities namespace `1,609 ->
+1,627` registrations: 9 dual×2). Anger CREEPY≤STARED_AT ordering, creative
+calm, carried-block wire 16 (exact id = UNRESOLVED ORACLE GAP), kill drops
+(numeric item identity 55 vs grass 54), drown first hit + conditional flee,
+generic-damage teleport bounds (branch exercised), towards-teleport ≤ 8.95
+(re-derived), ambient dichotomy. Integrated after a full REJECT-fix cycle +
+corrected re-audit (automated non-author review, NOT independent human
+review). Live unmodified Stock 26.3 `9/9 PASS` (rc=0, 192.80s); live SmolMC
+`1/9/9` (self-check green); R7 assertion-inversion sensitivity killed. See
+[HANDOFF.md](vanilla-likeness/HANDOFF.md).
+
 ## 2026-12-16 · edge_tax_golem_* golem suite (7 dual + self-check)
 
 Committed `aba8a73` on `12c3839` (local, NOT pushed; entities namespace `1,594 ->
