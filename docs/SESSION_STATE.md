@@ -1,5 +1,15 @@
 # Engineering Milestone & Test-Run Log
 
+## 2026-12-15 · ENT-batch stock witnesses 2 (9 opt-in witnesses)
+
+Committed `99c40af` on `b439fe4` (local, NOT pushed; +9 opt-in stock witnesses in
+`ent_stock_witness2.rs`). Pins bobber 32-block discard, water-bobber bite state
+machine, nibble-retrieve wear/loot/orb, cow loot bounds, zombie XP greedy split,
+baby age→adult flip, fall-kill gated-loot negatives, wheat-feeding particles.
+Live unmodified Stock 26.3 `9/9 PASS` (rc=0, 223.77s); W2 window tightened to
+source-exact and re-verified (80.35s); mutation W1 killed; fresh non-author review
+ACCEPT 9/9 (automated, NOT independent human review). ENT files untouched.
+
 ## 2026-12-15 · edge_tax_boss_wither_* boss lifecycle suite (11 dual scenarios)
 
 Committed `1566d74` on `44b3109` (local, NOT pushed; entities namespace `1,485 -> 1,507`

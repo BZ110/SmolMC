@@ -1,5 +1,23 @@
 # vanilla-likeness HANDOFF (resume here)
 
+## ENT-batch stock witnesses 2 integrated, 2026-12-15
+
+Committed `99c40af` on `b439fe4` (local, NOT pushed). Nine opt-in stock witnesses
+(`ent_stock_witness2.rs`, additive registration) pin the remaining high-value
+deterministic ENT-batch contracts: bobber 32-block discard, water-bobber bite state
+machine (lure/hooked/nibble windows + splash + DATA_BITING idx 9), nibble-retrieve
+wear-1 + loot + orb 1..6, cow leather/beef bounds, zombie XP greedy split, baby age
+-100 → adult within 102 ticks, fall-kill player-gated loot/XP negatives (zombie/
+spider), wheat feeding 10 happy-villager particles. Fresh non-author review ACCEPT
+9/9 (automated, NOT human); stock 9/9 rc=0 223.77s; W2 nibble-clear tightened to
+source-exact `bite+20..=40` and re-verified on stock; mutation W1 killed (tp inside
+the 32-block gate). Four omissions documented with reasons (24000-tick BABY_START_AGE
+wall window; throwable per-tick recurrence — `updateInterval(10)`; remaining loot
+species rows; creeper-disc/spider-eye probabilistic). ENT files untouched.
+
+Next: ender dragon minimal fight slice (scout rank 2), then wandering trader,
+villager trade depth.
+
 ## edge_tax_boss_wither_* integrated, 2026-12-15
 
 Based on `44b3109`, committed `1566d74` (local, NOT pushed). **Gate-1 validated —
