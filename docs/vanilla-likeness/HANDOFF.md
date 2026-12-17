@@ -1,5 +1,32 @@
 # vanilla-likeness HANDOFF (resume here)
 
+## edge_tax_monsters_breeze_* integrated, 2026-12-17
+
+Based on `04fd57c`, committed `8fe9f2b` (local, NOT pushed). **Gate-1 validated —
+ACCEPT (automated non-author review; NOT independent human review)** for
+`edge_tax_monsters_breeze_*` (7 dual scenarios + 1 self-check = 15
+registrations) after a fix round + bounded re-audit: shoot cycle INHALE@t_s /
+charge AddEntity y=65.185 @ t_s+16 / SHOOT @ t_f / pose 16→0 @ t_s+21 (ttl
+semantics re-derived), wind-charge impact 1.0 + op health 19.0 + Cb::Explode
+radius 3.0 with no-explosion-entity-damage contrast, long-jump invariants,
+fall contract REVERSED source-backed (breeze ∈ `fall_damage_immune.json:20` →
+sound gate >3.0 only, NO damage at any height), snowball deflect pair-relation
+motion law + DEFLECT SoundEntity, XP 7+3 two orbs + /kill negative. Fix round
+resolved D-1 (stale floor(fall−3) prose + B5 fn rename — assertion-neutral),
+D-2 (band derivation: NORMAL=2 → uncertainty −3 → σ=0.0517 → |v|⊂(0.62,0.78)),
+D-3 (false mobGriefing claim), unused binding. Gate-2 `1/7/7 rc=101`
+reproduced on integrated bytes (`shard-g6r5jhi2`; uniform D1 masks); Gate-3
+stock 7/7 rc=0 212.92s round-11 final bytes; Gate-4 mutation expectation-
+constant KILLED twice (revert hash verified coordinator-side). rustfmt-normalized
+at integration (import-order nit; format-only proof: idempotence + assert
+parity 48/48 + compile + gate-2). Open: O-1 wind_charge wire-id 48-live vs
+49-static harness gap (generated/ids.rs registry request in area doc); Q1
+explosion block outcome (Block.java truncated); Q2 ambient unobservable
+(playLocalSound empty).
+
+Next: piglin wave (map persisted `.agent-state/SCOUT_PIGLIN_MAP.md`), then
+hoglin/zoglin, the remainder list, and the final source-backed re-inventory.
+
 ## ent_stock_witness3 (tier-2 ENT-batch residuals) integrated, 2026-12-16
 
 Based on `32b96b5`, committed `6cdf8fe` (local, NOT pushed). **Gate-1 validated —

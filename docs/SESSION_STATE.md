@@ -1,5 +1,18 @@
 # Engineering Milestone & Test-Run Log
 
+## 2026-12-17 · edge_tax_monsters_breeze_* breeze suite (7 dual scenarios + self-check)
+
+Committed `8fe9f2b` on `04fd57c` (local, NOT pushed; entities namespace `1,663 ->
+1,678` registrations: 7 dual×2 + 1 self-check). Shoot cycle exact cadence,
+wind-charge impact + explosion contrast, long-jump invariants, fall contract
+reversed source-backed (fall_damage_immune → sound gate >3.0, no damage),
+snowball deflect pair-relation, XP 7+3. Gate-1 automated non-author review
+ACCEPT after fix round + bounded re-audit (B5 rename assertion-neutral; NOT
+independent human review); live SmolMC `1/7/7` rc=101 (uniform D1 masks);
+live unmodified Stock 26.3 `7/7 rc=0` 212.92s; Gate-4 mutation expectation-
+constant KILLED + revert hash verified. O-1 wind_charge registry gap recorded.
+See [HANDOFF.md](vanilla-likeness/HANDOFF.md).
+
 ## 2026-12-16 · ent_stock_witness3 — tier-2 ENT-batch stock witnesses (13)
 
 Committed `6cdf8fe` on `32b96b5` (local, NOT pushed; 13 additive stock
