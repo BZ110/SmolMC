@@ -241,6 +241,9 @@ mod edge_tax_monsters_melee_creaking;
 mod edge_tax_monsters_melee_support;
 mod edge_tax_monsters_melee_warden;
 
+mod edge_tax_monsters_piglin_core;
+mod edge_tax_monsters_piglin_support;
+
 mod edge_tax_monsters_ranged_enderman_core;
 mod edge_tax_monsters_ranged_enderman_support;
 
