@@ -1,5 +1,30 @@
 # vanilla-likeness HANDOFF (resume here)
 
+## edge_tax_monsters_hoglin_* wave-2 integrated, 2026-12-17
+
+Based on `c63bda1` (+ 19 concurrent production changes carried untouched),
+committed `cabb59b` (local, NOT pushed). **Gate-1 validated — ACCEPT_WITH_
+RESIDUALS (automated non-author review; NOT independent human review)** for
+`edge_tax_monsters_hoglin_*` WAVE 2/2 (13 dual scenarios + self-check = 27
+registrations): hoglin melee adult dmg 3..8 / baby 0.5 + event-4 + attack
+sound + throw (union band [0.18,1.12]×vy[0,0.5] + kb-only exclusion, trap
+#29) + interval Δ 41/16 exact; hoglin→zoglin zombification strict >300
+(NAUSEA leg excluded, wave-1 oracle gap); repellent pacify with the R12
+25t LOS-wall hold against stale sensor memories (trap #28); wire pairing
+under NON-DEFAULT-value semantics (R7, wave-1 P8 precedent); H12 corrected
+contract — `Monster.shouldDropExperience :121` overrides base !isBaby() →
+baby zoglins DO drop (round-7 red was real vanilla); orb-absorption law
+(sum 5 ⟺ [3,1,1]; sum 4 ⟺ [3,1], trap #30); blaze victims (ARMOR 0 → raw
+exact damage; zombie ARMOR 2.0 CombatRules scaling documented); op-west +
+`by @s` kill form. Gate-2 `1/13/13 rc=101` reproduced on integrated bytes
+(`shard-jgjct22t`; 13 uniform D1 masks @ edge_spawn_support.rs:356);
+Gate-3 stock 13/13 rc=0 301.03s round-8; Gate-4 M1+M2 assertion-level
+kills + byte-invariance verified. Doc-only fold-ins at integration (F1
+stale throw-band header/coverage row, F2 stale baby-zero-orbs comment, F3
+mutate.sh witness name, R1 trap-#29 flake note; assert parity 126/126,
+rustfmt clean). Piglin family COMPLETE (waves 1+2); next: witch, then the
+remainder list + final source-backed re-inventory.
+
 ## edge_tax_monsters_piglin_* wave-1 integrated, 2026-12-17
 
 Based on `0bd2045` (+ 19 concurrent production changes carried untouched),

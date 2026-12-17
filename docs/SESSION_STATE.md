@@ -1,5 +1,18 @@
 # Engineering Milestone & Test-Run Log
 
+## 2026-12-17 · edge_tax_monsters_hoglin_* hoglin wave-2 suite (13 dual scenarios + self-check)
+
+Committed `cabb59b` on `c63bda1` (local, NOT pushed; entities namespace `1,701 ->
+1,728` registrations: 13 dual×2 + 1 self-check). Melee throw contract (dmg
+3..8/0.5, union band + kb-only exclusion), interval Δ 41/16 exact, zombification
+strict >300, repellent pacify (25t LOS-wall hold vs stale sensor memories),
+wire pairing non-default-value semantics, H12 `Monster.java:121` baby-XP
+correction, orb-absorption laws. Gate-1 automated non-author review
+ACCEPT_WITH_RESIDUALS — all 13 rows independently re-derived and matched
+(NOT independent human review); live SmolMC `1/13/13` rc=101 (uniform D1
+masks); live unmodified Stock 26.3 `13/13 rc=0` 301.03s; Gate-4 M1+M2
+assertion-level kills + byte-invariance. See [HANDOFF.md](vanilla-likeness/HANDOFF.md).
+
 ## 2026-12-17 · edge_tax_monsters_piglin_* piglin wave-1 suite (11 dual scenarios + self-check)
 
 Committed `7b13ef6` on `0bd2045` (local, NOT pushed; entities namespace `1,678 ->
