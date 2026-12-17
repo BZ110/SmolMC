@@ -1,5 +1,18 @@
 # Engineering Milestone & Test-Run Log
 
+## 2026-12-17 · edge_tax_monsters_witch_* witch suite (6 dual scenarios + self-check)
+
+Committed `0e4fcbc` on `65d41cd` (local, NOT pushed; entities namespace `1,728 ->
+1,741` registrations: 6 dual×2 + 1 self-check). Heal-drink T0+33 exact +
+HEALING id 24 sole-branch, poison splash id 28, Raider-ignore retaliation
+(timestamp-guard honest fix), kill matrix + /kill-still-drops contrast,
+fire-branch drink {11,24} invariant under NoAI. Gate-1 automated non-author
+review ACCEPT_WITH_RESIDUALS after two fix rounds + re-audit round 2
+(assert-site enumeration diff-proof; NOT independent human review); live
+SmolMC `1/6/6` rc=101 (uniform D1 masks); live unmodified Stock 26.3
+`6/6 rc=0` 153.37s hash-pinned; Gate-4 M1-M4 all caught on N-round bytes.
+See [HANDOFF.md](vanilla-likeness/HANDOFF.md).
+
 ## 2026-12-17 · edge_tax_monsters_hoglin_* hoglin wave-2 suite (13 dual scenarios + self-check)
 
 Committed `cabb59b` on `c63bda1` (local, NOT pushed; entities namespace `1,701 ->

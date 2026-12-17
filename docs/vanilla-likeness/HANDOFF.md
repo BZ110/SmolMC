@@ -1,5 +1,32 @@
 # vanilla-likeness HANDOFF (resume here)
 
+## edge_tax_monsters_witch_* integrated, 2026-12-17
+
+Based on `65d41cd` (+ 19 concurrent production changes carried untouched),
+committed `0e4fcbc` (local, NOT pushed). **Gate-1 validated — ACCEPT_WITH_
+RESIDUALS (automated non-author review; NOT independent human review)** for
+`edge_tax_monsters_witch_*` (6 dual scenarios W1-W6 + self-check = 13
+registrations): wire pairing {9}=26.0 non-default semantics (Witch→Raider
+chain, IS_CELEBRATING=16/USING_ITEM=17), heal-drink T0+33 EXACT
+(consumeTicks 32 + post-decrement; equipment diff T+1 per
+detectEquipmentUpdates-before-aiStep; HEALING id 24 sole eligible branch),
+poison splash throw (POISON id 28, effects=custom-effects-count not
+asserted), Raider-ignore retaliation (HurtByTargetGoal timestamp guard —
+steps(5) honest fix), kill matrix (XP {3,1,1} + no-condition loot + /kill
+negative still drops), fire-branch drink under NoAI ({11,24} bounded
+invariant; effect application passenger-only-unobservable). Two fix rounds
+(F1-F10 + M3/M4; N1-N3/OQ1): falsified round-1 "effects==1" wording
+deleted, drink-TYPE assertions added (false "no registry" premise),
+equipment-tick tightening, swiftness id 13 (not 16), OP_W4 rename,
+EDIT_INVENTORY diff-proof (prior bytes unrecoverable — assert-site
+enumeration cross-checked at re-audit round 2, 30 sites). Gate-2
+`1/6/6 rc=101` reproduced on integrated bytes (`shard-m5mln5yd`; uniform
+D1 masks); Gate-3 stock 6/6 rc=0 153.37s hash-pinned N-round; Gate-4
+M1-M4 ALL CAUGHT on N-round bytes + baseline regeneration. Doc-only
+fold-ins at integration (R-5 probe round-2 label; rustfmt clean; assert
+parity 38/38+28/28). Next: illager wave-1 (spellcasters cluster) from
+`.agent-state/SCOUT_ILLAGER_MAP.md`.
+
 ## edge_tax_monsters_hoglin_* wave-2 integrated, 2026-12-17
 
 Based on `c63bda1` (+ 19 concurrent production changes carried untouched),
