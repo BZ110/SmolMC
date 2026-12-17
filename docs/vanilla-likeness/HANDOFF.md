@@ -1,5 +1,36 @@
 # vanilla-likeness HANDOFF (resume here)
 
+## edge_tax_monsters_piglin_* wave-1 integrated, 2026-12-17
+
+Based on `0bd2045` (+ 19 concurrent production changes carried untouched),
+committed `7b13ef6` (local, NOT pushed). **Gate-1 validated — ACCEPT
+(automated non-author review; NOT independent human review)** for
+`edge_tax_monsters_piglin_*` WAVE 1/2 (11 dual scenarios + self-check = 23
+registrations): barter (loot-table roll, not ingot — corrected mid-slice;
+19-entry/weight-469 table membership+ranges), ADMIRING_DISABLED 400 silent
+vanish, zombification strict->300 boundary (tick-diff==1, AddEntity-first,
+NAUSEA leg excluded source-backed — never tracker-broadcast to mobs),
+peaceful create-gate rewrite (ZOMBIFIED_PIGLIN .notInPeaceful → convertTo
+returns null → survives silent), LOS-agnostic retaliation + wire-15 bit 4,
+guarded gold-block anger (sealed shell; ANGRY_AT is LOS-ignoring so the seal
+cannot mask the hook; survival mining form — creative path recorded gap),
+repellent (1,0,1) scan box, wire 16/17/18/19, Fibonacci XP ladders 5→{3,1,1}
+/ 20→{17,3}, lethal-branch sound contract. Two fix rounds (F1-F6 + R1-R5):
+mod placement after melee (validator caught the parent brief error), P6
+anti-vacuity BlockUpdate, mutations on final bytes, self-contained mutate.sh,
+citation sweeps (hurtServer vs actuallyHurt), zero-warning claim made true,
+tee'd full mutation pipeline, EDIT_INVENTORY diff-proof (prior bytes
+unrecoverable — 62/62 assert-site cross-check judged SUFFICIENT at closing
+re-audit). Gate-2 `1/11/11 rc=101` reproduced on integrated bytes
+(`shard-1mztzkgo`; uniform D1 masks); Gate-3 stock 11/11 rc=0 278.54s
+round-7 final bytes; Gate-4 M1+M2 assertion-level kills + revert/hash.
+Doc-only fold-ins at integration (nausea_of enumeration, PiglinBrute.java
+:34,45-46 anchors, wall-span comment; assert parity 62/62+19/19, rustfmt
+clean). Wave 2 (hoglin/zoglin) queued; map `.agent-state/SCOUT_PIGLIN_MAP.md`.
+
+Next: hoglin/zoglin wave 2, then the remainder list + final source-backed
+re-inventory.
+
 ## edge_tax_monsters_breeze_* integrated, 2026-12-17
 
 Based on `04fd57c`, committed `8fe9f2b` (local, NOT pushed). **Gate-1 validated —

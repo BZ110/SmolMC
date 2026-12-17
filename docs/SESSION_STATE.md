@@ -1,5 +1,17 @@
 # Engineering Milestone & Test-Run Log
 
+## 2026-12-17 · edge_tax_monsters_piglin_* piglin wave-1 suite (11 dual scenarios + self-check)
+
+Committed `7b13ef6` on `0bd2045` (local, NOT pushed; entities namespace `1,678 ->
+1,701` registrations: 11 dual×2 + 1 self-check). Barter loot-roll contract,
+zombification strict->300 boundary + peaceful create-gate mechanism,
+LOS-agnostic anger, guarded-block hostility, repellent scan box, wire 16-19,
+Fibonacci XP ladders. Gate-1 automated non-author review ACCEPT after two fix
+rounds + closing re-audit (EDIT_INVENTORY diff-proof judged sufficient; NOT
+independent human review); live SmolMC `1/11/11` rc=101 (uniform D1 masks);
+live unmodified Stock 26.3 `11/11 rc=0` 278.54s; Gate-4 M1+M2 assertion-level
+kills + revert/hash verified. See [HANDOFF.md](vanilla-likeness/HANDOFF.md).
+
 ## 2026-12-17 · edge_tax_monsters_breeze_* breeze suite (7 dual scenarios + self-check)
 
 Committed `8fe9f2b` on `04fd57c` (local, NOT pushed; entities namespace `1,663 ->
