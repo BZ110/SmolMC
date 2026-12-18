@@ -1,5 +1,18 @@
 # Engineering Milestone & Test-Run Log
 
+## 2026-12-18 · edge_tax_illagers_* wave-1 spellcasters (evoker 9 + illusioner 4 + vex 2 dual scenarios + self-check)
+
+Committed `cc9de9e` on `58d3124` (local, NOT pushed; entities namespace
+`1,741 -> 1,772` registrations: 15 dual×2 + 1 self-check). Parity-gated
+CAST law (+18/+38), fang lifecycle w+23, spell serialization (EV2b),
+wool idx 18, vex starve cadence, ≥8-vex gate, IL/VX contracts. Outage-
+recovery slice: round-1 gate-1 REJECT (EV4 vacuous negative — half-replay
+cell swap) → round-14 fix + D25 replay audit + R1-R11 doc fold (comment-
+only proof). Gate-1 automated non-author re-audit ACCEPT_WITH_RESIDUALS
+(NOT independent human review); live SmolMC `1/15/15` rc=101 (uniform D1
+masks); live unmodified Stock 26.3 `15/15 rc=0` threads=1 on final bytes;
+Gate-4 M1-M4 killed with controls. See [HANDOFF.md](vanilla-likeness/HANDOFF.md).
+
 ## 2026-12-17 · edge_tax_monsters_witch_* witch suite (6 dual scenarios + self-check)
 
 Committed `0e4fcbc` on `65d41cd` (local, NOT pushed; entities namespace `1,728 ->

@@ -1,5 +1,35 @@
 # vanilla-likeness HANDOFF (resume here)
 
+## edge_tax_illagers_* wave-1 spellcasters integrated, 2026-12-18
+
+Based on `58d3124`, committed `cc9de9e` (local, NOT pushed). **Gate-1
+validated — ACCEPT_WITH_RESIDUALS (automated non-author review; NOT
+independent human review)** for `edge_tax_illagers_*` ILLAGER FAMILY WAVE
+1/3 (evoker 9 + illusioner 4 + vex 2 dual scenarios + self-check = 31
+registrations): parity-gated CAST law (Mob.serverAiStep odd-parity
+goal-tick gate + SpellcasterUseSpellGoal warmup/counter — CAST = T_s +
+2(w_adj−1), +18 warmup-10 / +38 wololo), fang lifecycle (Event-4 @ w+1,
+discard @ w+23 — NOT the scout's w+31; 13-close 5+8 vs 16-LINE pattern),
+EV2b spell SERIALIZATION (isCastingSpell self-check supersedes the
+"co-firing quirk" — tombstoned), wololo wool idx 18 (AgeableMob chain)
+BLUE 11 → RED 14, vex 3-per-cast + limited-life starve cadence (death-
+span rem−20 = row + h×20), ≥8-vex summon-gate invariant, IL mirror idx-0
+bit-5 flip / blindness HARD-only / bow pitch band, VX charge-flag idx 16
+bit 0 (probe-proven anchor; VEX_CHARGE wire-absent) + copy-owner. Slice
+SURVIVED AN OUTAGE (author copy deleted by storage cleanup; bytes
+reconstructed via session-DB edit-history replay) — gate-1 round-1 REJECT
+caught the half-replay signature (EV4 vacuous negative: op cell OP_FANGS
+14.0 > FOLLOW_RANGE 12.0 → target drops → window-truncation pass);
+round-14 fix + D25 systematic replay audit (behavioral inversion only at
+EV4; doc-only inversions EV2/EV7/IL1×3/VX1×2 fixed) + R1-R11 doc fold
+(coordinator-side, comment-only proof). Gate-2 `1/15/15 rc=101`
+reproduced on integrated bytes (uniform ENT-edge_illager-01 masks);
+Gate-3 stock 15/15 rc=0 threads=1 ALL on final bytes (evoker stock14c;
+illusioner/vex re-run post-fix); Gate-4 M1-M4 killed (M4 +100 id-anchor
+form — the +1 was empirically harmless: consecutive cast-loop ids).
+Next: illager wave-2 (ravager cluster) — briefs ready (SCOUT_ILLAGER_MAP
++ SCOUT_ILLAGER_WAVE2/WAVE3 memos).
+
 ## edge_tax_monsters_witch_* integrated, 2026-12-17
 
 Based on `65d41cd` (+ 19 concurrent production changes carried untouched),
