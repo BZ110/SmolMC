@@ -53,6 +53,7 @@ fn dir_angles(v: [f64; 3]) -> (u8, u8) {
 #[derive(Default)]
 pub(super) struct SimEntities {
     pub arrows: HashMap<i32, Arrow>,
+    pub rockets: HashMap<i32, Rocket>,
     pub falling: HashMap<i32, FallingBlock>,
     pub tnts: HashMap<i32, PrimedTnt>,
     pub throwables: HashMap<i32, Throwable>,
@@ -121,11 +122,50 @@ pub(super) struct Arrow {
     /// `ThrownTrident`: fixed 8.0 `minecraft:trident` damage (no velocity
     /// scaling, no crit bonus, own hit sound).
     trident: bool,
+    /// `TippedArrowItem`/`SpectralArrowItem` payload, applied only when the
+    /// hit deals damage (`AbstractArrow.doPostHurtEffects`).
+    payload: ArrowPayload,
     crit: bool,
     stuck: bool,
     stuck_pos: [i32; 3],
     stuck_at: Instant,
     despawn_at: Instant,
+    viewers: HashSet<i32>,
+}
+
+/// The status payload a carried arrow applies on a damaging hit.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum ArrowPayload {
+    None,
+    /// `TippedArrowItem`: the potion's effects at scale 0.125
+    /// (`getPotionDurationScale`), duration `floor(900 * 0.125) = 112`.
+    Poison(u8),
+    /// `SpectralArrowItem`: `GLOWING` for 200 ticks.
+    Spectral,
+}
+
+/// `SpectralArrowItem.createArrow` spawns the dedicated
+/// `EntityTypes.SPECTRAL_ARROW`; plain and tipped arrows spawn
+/// `EntityTypes.ARROW`.
+fn arrow_entity_type(payload: ArrowPayload) -> i32 {
+    if payload == ArrowPayload::Spectral {
+        pvp::ENTITY_SPECTRAL_ARROW
+    } else {
+        pvp::ENTITY_ARROW
+    }
+}
+
+/// `FireworkRocketEntity`: a `shotAtAngle` crossbow rocket — straight
+/// motion, explodes on contact (`onHitEntity`) or when `life > lifetime`
+/// (the item constructor: `10 * flightCount + nextInt(6) + nextInt(7)`).
+pub(super) struct Rocket {
+    shooter: i32,
+    /// `Fireworks.explosions` count: 0 deals no damage (`dealExplosionDamage`).
+    explosions: usize,
+    life: i32,
+    lifetime: i32,
+    position: [f64; 3],
+    velocity: [f64; 3],
     viewers: HashSet<i32>,
 }
 
@@ -176,6 +216,7 @@ pub(super) struct WorldCtx {
 impl SimEntities {
     pub(super) fn is_empty(&self) -> bool {
         self.arrows.is_empty()
+            && self.rockets.is_empty()
             && self.falling.is_empty()
             && self.tnts.is_empty()
             && self.throwables.is_empty()
@@ -193,6 +234,9 @@ impl SimEntities {
 
     pub(super) fn remove_viewer(&mut self, viewer: i32) {
         for e in self.arrows.values_mut() {
+            e.viewers.remove(&viewer);
+        }
+        for e in self.rockets.values_mut() {
             e.viewers.remove(&viewer);
         }
         for e in self.falling.values_mut() {
@@ -337,6 +381,7 @@ impl InstanceDir {
         damage: f32,
         crit: bool,
         trident: bool,
+        payload: ArrowPayload,
         now: Instant,
     ) -> Option<i32> {
         if self.sim.arrows.len() >= MAX_ARROWS {
@@ -348,6 +393,8 @@ impl InstanceDir {
             id,
             if trident {
                 pvp::ENTITY_TRIDENT
+            } else if payload == ArrowPayload::Spectral {
+                pvp::ENTITY_SPECTRAL_ARROW
             } else {
                 pvp::ENTITY_ARROW
             },
@@ -368,6 +415,7 @@ impl InstanceDir {
                 velocity,
                 damage,
                 trident,
+                payload,
                 crit,
                 stuck: false,
                 stuck_pos: [0; 3],
@@ -377,6 +425,145 @@ impl InstanceDir {
             },
         );
         Some(id)
+    }
+
+    /// `CrossbowItem.createProjectile`: a `FireworkRocketEntity` from the
+    /// loaded rocket — `shotAtAngle` (no upward acceleration), straight
+    /// motion at the shooting power.
+    pub(super) fn sim_spawn_rocket(
+        &mut self,
+        shooter: i32,
+        position: [f64; 3],
+        velocity: [f64; 3],
+        explosions: usize,
+    ) -> Option<i32> {
+        if self.sim.rockets.len() >= MAX_ARROWS {
+            return None;
+        }
+        let Some(id) = alloc_sim_id() else {
+            return None;
+        };
+        let (pitch, yaw) = dir_angles(velocity);
+        let spawn = vec![pvp::spawn_entity(
+            id,
+            pvp::ENTITY_FIREWORK_ROCKET,
+            position,
+            velocity,
+            pitch,
+            yaw,
+            shooter,
+        )];
+        let mut viewers = HashSet::new();
+        self.sim_sync_viewers(id, position, &mut viewers, &spawn, &[]);
+        // The item constructor: `10 * flightCount + nextInt(6) + nextInt(7)`
+        // with `flightCount` 1 (no `flight_duration` in the test item).
+        self.sim.rockets.insert(
+            id,
+            Rocket {
+                shooter,
+                explosions,
+                life: 0,
+                lifetime: 10 + random_below(6) as i32 + random_below(7) as i32,
+                position,
+                velocity,
+                viewers,
+            },
+        );
+        Some(id)
+    }
+
+    /// `FireworkRocketEntity.tick`: straight `shotAtAngle` motion in four
+    /// substeps; a hit on the move vector explodes at the end of the move
+    /// that reaches the target (`onHitEntity`), otherwise the rocket
+    /// explodes once `life > lifetime`. LIMITS: no block-hit explosion
+    /// (`onHitBlock`), no `dealExplosionDamage` LOS clip, players only.
+    fn sim_tick_rockets(&mut self, ctx: &WorldCtx, now: Instant) {
+        let _ = ctx;
+        let ids: Vec<i32> = self.sim.rockets.keys().copied().collect();
+        for id in ids {
+            let Some(mut rocket) = self.sim.rockets.remove(&id) else {
+                continue;
+            };
+            let mut hit = None;
+            for step in 1..=4 {
+                let frac = f64::from(step) / 4.0;
+                let probe = [
+                    rocket.position[0] + rocket.velocity[0] * frac,
+                    rocket.position[1] + rocket.velocity[1] * frac,
+                    rocket.position[2] + rocket.velocity[2] * frac,
+                ];
+                if self.sim_find_arrow_target(rocket.shooter, probe).is_some() {
+                    hit = Some(probe);
+                    break;
+                }
+            }
+            match hit {
+                // `explode`: entity event 17, the damage pass, discard.
+                Some(probe) => {
+                    rocket.position = probe;
+                    self.explode_firework(id, &rocket, probe, now);
+                    self.sim_despawn(id, rocket.viewers);
+                }
+                None => {
+                    rocket.life += 1;
+                    if rocket.life > rocket.lifetime {
+                        self.explode_firework(id, &rocket, rocket.position, now);
+                        self.sim_despawn(id, rocket.viewers);
+                        continue;
+                    }
+                    rocket.position = [
+                        rocket.position[0] + rocket.velocity[0],
+                        rocket.position[1] + rocket.velocity[1],
+                        rocket.position[2] + rocket.velocity[2],
+                    ];
+                    let snap = EntitySnapshot {
+                        position: rocket.position,
+                        rotation: [0.; 2],
+                        on_ground: true,
+                        crouching: false,
+                        sprinting: false,
+                    };
+                    let update = vec![
+                        presence::position(id, snap),
+                        pvp::velocity(id, rocket.velocity),
+                    ];
+                    self.sim_sync_viewers(id, rocket.position, &mut rocket.viewers, &[], &update);
+                    self.sim.rockets.insert(id, rocket);
+                }
+            }
+        }
+    }
+
+    /// `FireworkRocketEntity.explode`: entity event 17, then
+    /// `dealExplosionDamage` — every player within 5 blocks takes
+    /// `(5 + 2 * explosions) * sqrt((5 - d) / 5)` with the shooter as the
+    /// cause and the rocket as the direct entity.
+    fn explode_firework(&mut self, id: i32, rocket: &Rocket, pos: [f64; 3], now: Instant) {
+        let pkt = pvp::entity_event(id, 17);
+        for v in &rocket.viewers {
+            self.critical(*v, gameplay::Delivery::packets(None, vec![pkt.clone()]));
+        }
+        if rocket.explosions == 0 {
+            return;
+        }
+        let amount = 5.0 + 2.0 * rocket.explosions as f32;
+        let targets: Vec<(i32, [f64; 3])> = self
+            .members
+            .iter()
+            .filter_map(|(pid, m)| {
+                let at = m.pending.lock().unwrap().latest.state.position;
+                let d2 =
+                    (at[0] - pos[0]).powi(2) + (at[1] - pos[1]).powi(2) + (at[2] - pos[2]).powi(2);
+                (d2 <= 25.0).then(|| (*pid, at))
+            })
+            .collect();
+        for (target, at) in targets {
+            let d =
+                ((at[0] - pos[0]).powi(2) + (at[1] - pos[1]).powi(2) + (at[2] - pos[2]).powi(2))
+                    .sqrt();
+            let dmg = amount * (((5.0 - d).max(0.0)) / 5.0).sqrt() as f32;
+            self.apply_firework_damage(rocket.shooter, id, target, pos, rocket.velocity, dmg, now);
+        }
     }
 
     pub(super) fn sim_spawn_tnt(
@@ -438,6 +625,7 @@ impl InstanceDir {
         self.sim_tick_falling(&ctx);
         self.sim_process_gravity(&ctx);
         self.sim_tick_arrows(&ctx, now);
+        self.sim_tick_rockets(&ctx, now);
         self.sim_tick_throwables(&ctx, now);
         self.sim_tick_bobbers(&ctx, now);
         self.sim_tick_tnts(&ctx, now);
@@ -1347,6 +1535,28 @@ impl InstanceDir {
             }
             let mut hit_player = None;
             let mut hit_block = None;
+            let mut last_out = arrow.position;
+            let solid = |p: [f64; 3]| -> bool {
+                let bp = [
+                    p[0].floor() as i32,
+                    p[1].floor() as i32,
+                    p[2].floor() as i32,
+                ];
+                let mat = ctx.terrain.block(bp);
+                let rel = [
+                    p[0] - bp[0] as f64,
+                    p[1] - bp[1] as f64,
+                    p[2] - bp[2] as f64,
+                ];
+                mat.info().boxes.iter().any(|b| {
+                    rel[0] >= b[0]
+                        && rel[0] <= b[3]
+                        && rel[1] >= b[1]
+                        && rel[1] <= b[4]
+                        && rel[2] >= b[2]
+                        && rel[2] <= b[5]
+                })
+            };
             for step in 1..=4 {
                 let frac = f64::from(step) / 4.0;
                 let probe = [
@@ -1354,49 +1564,65 @@ impl InstanceDir {
                     arrow.position[1] + arrow.velocity[1] * frac,
                     arrow.position[2] + arrow.velocity[2] * frac,
                 ];
-                if let Some(target) = self
+                let found = self
                     .sim_find_arrow_target(arrow.shooter, probe)
                     .or_else(|| self.sim_find_mob_target(arrow.shooter, probe))
-                {
+                    // `Projectile.canHitEntity` → `Entity.canBeHitByProjectile`
+                    // → `Player.isPickable`: a spectator is never hit, the
+                    // projectile passes through.
+                    .filter(|&t| self.player_hit_by_projectile(t));
+                if let Some(target) = found {
                     hit_player = Some((target, probe));
                     break;
                 }
-                let bp = [
-                    probe[0].floor() as i32,
-                    probe[1].floor() as i32,
-                    probe[2].floor() as i32,
-                ];
-                let mat = ctx.terrain.block(bp);
-                let rel = [
-                    probe[0] - bp[0] as f64,
-                    probe[1] - bp[1] as f64,
-                    probe[2] - bp[2] as f64,
-                ];
-                let inside = mat.info().boxes.iter().any(|b| {
-                    rel[0] >= b[0]
-                        && rel[0] <= b[3]
-                        && rel[1] >= b[1]
-                        && rel[1] <= b[4]
-                        && rel[2] >= b[2]
-                        && rel[2] <= b[5]
-                });
-                if inside {
-                    hit_block = Some((bp, probe));
+                if solid(probe) {
+                    // `Entity.move` collision stops a projectile at the
+                    // block face, not up to one substep inside it: bisect
+                    // between the last outside point and this probe.
+                    let mut lo = last_out;
+                    let mut hi = probe;
+                    for _ in 0..16 {
+                        let mid = [
+                            (lo[0] + hi[0]) / 2.0,
+                            (lo[1] + hi[1]) / 2.0,
+                            (lo[2] + hi[2]) / 2.0,
+                        ];
+                        if solid(mid) {
+                            hi = mid;
+                        } else {
+                            lo = mid;
+                        }
+                    }
+                    let bp = [
+                        probe[0].floor() as i32,
+                        probe[1].floor() as i32,
+                        probe[2].floor() as i32,
+                    ];
+                    hit_block = Some((bp, lo));
                     break;
                 }
+                last_out = probe;
             }
             if let Some((target, probe)) = hit_player {
                 let spd = (arrow.velocity[0].powi(2)
                     + arrow.velocity[1].powi(2)
                     + arrow.velocity[2].powi(2))
                 .sqrt();
-                // `ThrownTrident` deals its fixed base damage; arrows scale.
+                // `ThrownTrident` deals its fixed base damage; arrows scale:
+                // `AbstractArrow.onHitEntity` ceils `|v| * baseDamage` and a
+                // critical arrow adds `random.nextInt(damage / 2 + 2)`.
                 let dmg = if arrow.trident {
                     8.0
                 } else {
-                    (spd * f64::from(arrow.damage) + if arrow.crit { 1.0 } else { 0.0 })
-                        .max(1.0)
-                        .ceil() as f32
+                    let base = (spd * f64::from(arrow.damage))
+                        .clamp(0.0, 2147483647.0)
+                        .ceil();
+                    let mut dmg = base as f32;
+                    if arrow.crit {
+                        let span = (base / 2.0) as i32 + 2;
+                        dmg += random_below(span as u32) as f32;
+                    }
+                    dmg
                 };
                 if self
                     .mobs
@@ -1445,8 +1671,27 @@ impl InstanceDir {
                         arrow.velocity,
                         dmg,
                         arrow.trident,
+                        arrow.payload,
                         now,
                     );
+                    if !blocked
+                        && self.members.get(&target).is_some_and(|m| {
+                            m.game.as_ref().is_some_and(|g| g.lock().unwrap().mode == 1)
+                        })
+                    {
+                        // `hitTargetOrDeflectSelf` →
+                        // `projectileReceivesSideEffectsOnHit` else-branch:
+                        // a creative player reverses the arrow (REVERSE,
+                        // power 0.2 → delta × −0.1); it survives the hit
+                        // and never passes the target.
+                        arrow.velocity = [
+                            arrow.velocity[0] * -0.1,
+                            arrow.velocity[1] * -0.1,
+                            arrow.velocity[2] * -0.1,
+                        ];
+                        self.sim.arrows.insert(id, arrow);
+                        continue;
+                    }
                     if !blocked {
                         self.sim_sound_near(
                             probe,
@@ -1472,7 +1717,7 @@ impl InstanceDir {
                 let (pitch, yaw) = dir_angles([0., 0., 1.]);
                 let spawn = vec![pvp::spawn_entity(
                     id,
-                    pvp::ENTITY_ARROW,
+                    arrow_entity_type(arrow.payload),
                     arrow.position,
                     arrow.velocity,
                     pitch,
@@ -1502,7 +1747,7 @@ impl InstanceDir {
             let (pitch, yaw) = dir_angles(arrow.velocity);
             let spawn = vec![pvp::spawn_entity(
                 id,
-                pvp::ENTITY_ARROW,
+                arrow_entity_type(arrow.payload),
                 arrow.position,
                 arrow.velocity,
                 pitch,
@@ -1523,6 +1768,15 @@ impl InstanceDir {
             self.sim_sync_viewers(id, arrow.position, &mut arrow.viewers, &spawn, &update);
             self.sim.arrows.insert(id, arrow);
         }
+    }
+
+    /// `Entity.canBeHitByProjectile` → `Player.isPickable`: a spectator is
+    /// never hit by a projectile; every other entity is.
+    fn player_hit_by_projectile(&self, target: i32) -> bool {
+        self.members
+            .get(&target)
+            .and_then(|m| m.game.as_ref())
+            .is_none_or(|g| g.lock().unwrap().mode != 3)
     }
 
     fn sim_find_arrow_target(&self, shooter: i32, probe: [f64; 3]) -> Option<i32> {

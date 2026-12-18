@@ -732,6 +732,9 @@ struct InstanceDir {
     /// phase: `tickChildren` handles packets after the entity ticks, so
     /// the hit sees the decayed values and joins their tick's flush.
     pending_vehicle_hits: Vec<mobs::PendingVehHit>,
+    /// Per-victim `LivingEntity.DATA_ARROW_COUNT` (metadata index 12),
+    /// grown by every damaging arrow hit (`AbstractArrow.onHitEntity`).
+    arrow_counts: HashMap<i32, i32>,
     /// `(rider, vehicle)` pairs whose `SetPassengers` waits for the next
     /// world tick's flush: a `/ride` command's success feedback precedes
     /// the packet (the fixture reads it after the feedback mark).
@@ -1214,6 +1217,7 @@ impl InstanceDir {
             mobs: mobs::MobStore::default(),
             veh_pending: HashMap::new(),
             pending_vehicle_hits: Vec::new(),
+            arrow_counts: HashMap::new(),
             ride_sync_pending: Vec::new(),
             ui: ui::UiState::default(),
             day_time: 6000,
@@ -1482,10 +1486,20 @@ impl InstanceDir {
             return;
         };
         let view = *member.state.borrow();
-        let desired = self.members.get(&target).is_some_and(|m| {
-            let target = *m.state.borrow();
-            target.ready && view.tracks_entity(target.state.position, PLAYER_TRACKING_CHUNKS)
-        });
+        // `ServerPlayer.broadcastToPlayer`: a spectator is never sent to a
+        // non-spectator, so a shooter cannot observe a spectator target.
+        let spectator_mode = |id: i32| {
+            self.members
+                .get(&id)
+                .and_then(|m| m.game.as_ref())
+                .is_some_and(|g| g.lock().unwrap().mode == 3)
+        };
+        let spectator_hidden = spectator_mode(target) && !spectator_mode(viewer);
+        let desired = !spectator_hidden
+            && self.members.get(&target).is_some_and(|m| {
+                let target = *m.state.borrow();
+                target.ready && view.tracks_entity(target.state.position, PLAYER_TRACKING_CHUNKS)
+            });
         if member.visible.contains(&target) == desired {
             return;
         }

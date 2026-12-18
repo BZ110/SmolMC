@@ -380,6 +380,11 @@ pub fn swing(id: i32, hand: u8) -> Vec<u8> {
 }
 pub const ENTITY_ARMOR_STAND: i32 = 5;
 pub const ENTITY_ARROW: i32 = 6;
+/// `EntityTypes.FIREWORK_ROCKET` (index 54).
+pub const ENTITY_FIREWORK_ROCKET: i32 = 54;
+/// `EntityTypes.SPECTRAL_ARROW` (index 126): spectral arrows carry their
+/// own entity type (tipped arrows do not — they spawn `ENTITY_ARROW`).
+pub const ENTITY_SPECTRAL_ARROW: i32 = 126;
 /// `EntityTypes.GLOW_ITEM_FRAME` (registry order: index 61).
 pub const ENTITY_GLOW_ITEM_FRAME: i32 = 61;
 /// `EntityTypes.ITEM_FRAME` (index 74).

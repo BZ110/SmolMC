@@ -76,6 +76,8 @@ pub struct DamageTypes {
     /// `minecraft:wind_charge` (`AbstractWindCharge.onHitEntity` direct
     /// hit, 1.0 damage).
     pub wind_charge: i32,
+    /// `minecraft:fireworks` (`FireworkRocketEntity.dealExplosionDamage`).
+    pub fireworks: i32,
     /// `minecraft:cactus` (`CactusBlock.entityInside`).
     pub cactus: i32,
     /// `minecraft:hot_floor` (`MagmaBlock.stepOn`; IS_FIRE class).
@@ -216,6 +218,15 @@ pub(crate) struct DelayedBlock {
     pub retries: u8,
     pub mining: Option<Mining>,
 }
+/// The projectile a charged crossbow holds (`CrossbowItem`'s
+/// `CHARGED_PROJECTILES`): the consumed stack's item id, its potion kind
+/// (sidecar tag), and the `minecraft:fireworks` explosion count.
+#[derive(Clone, Copy)]
+pub struct CrossbowLoad {
+    pub item: i32,
+    pub potion_kind: u8,
+    pub explosions: usize,
+}
 pub struct State {
     pub(crate) delayed_block: Vec<DelayedBlock>,
     pub(crate) account: Option<(crate::inventory::Accounts, [u8; 16])>,
@@ -314,6 +325,9 @@ pub struct State {
     /// fixtures hold a single crossbow, and the fixture drops data-component
     /// patches (vanilla keys `charged` on the stack).
     pub crossbow_charged: bool,
+    /// The projectile a charged crossbow holds (`ChargedProjectiles`): the
+    /// consumed stack's item id, potion kind, and firework explosion count.
+    pub crossbow_loaded: Option<CrossbowLoad>,
     pub dead: bool,
     /// Block position of the last death (`RespawnData`'s last death
     /// location), carried in the Respawn packet; cleared by `reset`.
@@ -498,6 +512,7 @@ impl State {
             fall_tick: 0,
             ender_pearl_cooldown_until: None,
             crossbow_charged: false,
+            crossbow_loaded: None,
             dead: false,
             death_loc: None,
             last_cause: None,

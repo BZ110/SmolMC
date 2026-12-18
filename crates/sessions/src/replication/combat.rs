@@ -1050,11 +1050,23 @@ impl InstanceDir {
         vel: [f64; 3],
         damage: f32,
         trident: bool,
+        payload: super::entities::ArrowPayload,
         now: Instant,
     ) -> bool {
         let Some(shared) = self.members.get(&target).and_then(|m| m.game.clone()) else {
             return false;
         };
+        // `ServerPlayer.hurtServer` → `canHarmPlayer`: while the PvP rule is
+        // off, a player-caused arrow is rejected.
+        if !self.rules.bool(crate::gamerules::Rule::Pvp) && self.members.contains_key(&shooter) {
+            return false;
+        }
+        // `Player.isInvulnerableTo`: a creative player takes no arrow
+        // damage; `hitTargetOrDeflectSelf` still deflects it (the caller
+        // reverses the surviving arrow).
+        if shared.lock().unwrap().mode == 1 {
+            return false;
+        }
         // `arrow` scales `when_caused_by_living_non_player`: a mob's shot.
         let damage = if self.mobs.entities.contains_key(&shooter) {
             self.rules.scale_damage(damage)
@@ -1137,7 +1149,124 @@ impl InstanceDir {
                 old_inv,
             },
         );
+        // `AbstractArrow.doPostHurtEffects`: the payload applies only to a
+        // hit that dealt damage.
+        self.apply_arrow_payload(target, payload, now);
+        // `AbstractArrow.onHitEntity`: the victim's synced arrow count grows.
+        let count = {
+            let n = self.arrow_counts.entry(target).or_insert(0);
+            *n += 1;
+            *n
+        };
+        let pkt = pvp::entity_data_int(target, 12, count);
+        self.critical(target, gameplay::Delivery::packets(None, vec![pkt.clone()]));
+        let observers: Vec<i32> = self
+            .members
+            .iter()
+            .filter(|(mid, m)| **mid != target && m.visible.contains(&target))
+            .map(|(mid, _)| *mid)
+            .collect();
+        for mid in observers {
+            self.critical(mid, gameplay::Delivery::packets(None, vec![pkt.clone()]));
+        }
         false
+    }
+
+    /// `AbstractArrow.doPostHurtEffects`: a tipped arrow applies its
+    /// potion's effects at scale 0.125 (`getPotionDurationScale`), a
+    /// spectral arrow `GLOWING` for 200 ticks.
+    fn apply_arrow_payload(
+        &mut self,
+        target: i32,
+        payload: super::entities::ArrowPayload,
+        now: Instant,
+    ) {
+        match payload {
+            super::entities::ArrowPayload::None => {}
+            super::entities::ArrowPayload::Poison(kind) => {
+                for spec in crate::effects::potion_effects(kind) {
+                    let dur = ((spec.duration_ticks as f32) * 0.125).floor().max(1.0) as i32;
+                    self.apply_potion_effect(target, spec.kind, spec.amplifier, dur, now);
+                }
+            }
+            super::entities::ArrowPayload::Spectral => {
+                self.apply_potion_effect(target, crate::effects::EffectKind::Glowing, 0, 200, now);
+            }
+        }
+    }
+
+    /// `FireworkRocketEntity.dealExplosionDamage` → `target.hurtServer`:
+    /// `minecraft:fireworks` with the shooter as the cause and the rocket
+    /// as the direct entity; no knockback. The PvP rule rejects a
+    /// player-caused hit (`canHarmPlayer`).
+    pub(super) fn apply_firework_damage(
+        &mut self,
+        shooter: i32,
+        rocket_id: i32,
+        target: i32,
+        pos: [f64; 3],
+        vel: [f64; 3],
+        damage: f32,
+        now: Instant,
+    ) {
+        let Some(shared) = self.members.get(&target).and_then(|m| m.game.clone()) else {
+            return;
+        };
+        if !self.rules.bool(crate::gamerules::Rule::Pvp) && self.members.contains_key(&shooter) {
+            return;
+        }
+        let target_pose = self.members[&target].pending.lock().unwrap().latest;
+        let (old_inv, dmg_type, fresh) = {
+            let mut game = shared.lock().unwrap();
+            if !game.item_active {
+                return;
+            }
+            let dmg_type = game.damage_types.fireworks;
+            if self.try_block_shield(
+                &mut game,
+                ShieldHit {
+                    target,
+                    source_pos: [pos[0] - vel[0], pos[1], pos[2] - vel[2]],
+                    target_pose: target_pose.state,
+                    damage,
+                    attacker_is_axe: false,
+                    damage_type: dmg_type,
+                    source: shooter,
+                    packet_phase: false,
+                },
+                now,
+            ) {
+                return;
+            }
+            game.refresh_terrain();
+            game.advance_motion(now);
+            let old_inv = game.inventory.revision;
+            let hit_source = gameplay::HitSource {
+                damage_type: dmg_type,
+                causing: shooter,
+                direct: rocket_id,
+                by_player: self.members.contains_key(&shooter),
+                living: self.members.contains_key(&shooter)
+                    || self.mobs.entities.contains_key(&shooter),
+            };
+            let Some((_, fresh)) = game.hurt_with_armor(damage, now, true, hit_source) else {
+                return;
+            };
+            game.schedule_regen(now);
+            (old_inv, dmg_type, fresh)
+        };
+        self.finish_direct_damage(
+            shared,
+            DirectDamage {
+                target,
+                source: shooter,
+                direct: rocket_id,
+                damage_type: dmg_type,
+                fresh,
+                velocity: None,
+                old_inv,
+            },
+        );
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -3922,26 +4051,6 @@ impl InstanceDir {
                         broadcast.push(pvp::metadata(id, game.health));
                         consumed_sound =
                             Some(("minecraft:entity.player.burp", source.state.position));
-                    } else if active.kind == gameplay::UseKind::Crossbow {
-                        // `CrossbowItem.releaseUsing` load complete: consume one
-                        // arrow (survival only) and mark the held crossbow
-                        // charged; the next use press fires it.
-                        if game.mode != 1
-                            && game.item_config.policy != gameplay::InventoryPolicy::ArenaKit
-                            && let Some(arrow_slot) = game
-                                .inventory
-                                .slots
-                                .iter()
-                                .position(|s| s.id() == pvp::Item::Arrow.id())
-                        {
-                            game.inventory.slots[arrow_slot].take(1);
-                            game.inventory.changed();
-                        }
-                        game.crossbow_charged = true;
-                        own.push(game.inventory_packet());
-                        broadcast.push(game.inventory.equipment(id));
-                        consumed_sound =
-                            Some(("minecraft:item.crossbow.loading_end", source.state.position));
                     }
                 }
                 drop(game);
@@ -5445,11 +5554,11 @@ impl InstanceDir {
                     flags_pkt = Some(pvp::living_flags(id, if hand == 1 { 0x03 } else { 0x01 }));
                 } else if held.id() == pvp::Item::Bow.id()
                     && (game.mode == 1
-                        || game
-                            .inventory
-                            .slots
-                            .iter()
-                            .any(|s| s.id() == pvp::Item::Arrow.id()))
+                        || game.inventory.slots.iter().any(|s| {
+                            s.id() == pvp::Item::Arrow.id()
+                                || s.id() == pvp::Item::TippedArrow.id()
+                                || s.id() == pvp::Item::SpectralArrow.id()
+                        }))
                 {
                     game.active_use = Some(gameplay::ActiveUse {
                         hand,
@@ -5463,17 +5572,45 @@ impl InstanceDir {
                     == smolmc_protocol_777::items::item_id("minecraft:crossbow").unwrap_or(-1)
                     && (game.mode == 1
                         || game.crossbow_charged
-                        || game
-                            .inventory
-                            .slots
-                            .iter()
-                            .any(|s| s.id() == pvp::Item::Arrow.id()))
+                        || game.inventory.slots.iter().any(|s| {
+                            s.id() == pvp::Item::Arrow.id()
+                                || s.id() == pvp::Item::TippedArrow.id()
+                                || s.id() == pvp::Item::SpectralArrow.id()
+                                || s.id() == pvp::Item::FireworkRocket.id()
+                        }))
                 {
                     // `CrossbowItem.releaseUsing`: a charged crossbow fires on
-                    // the next use press; an uncharged one starts the 25-tick
-                    // load (LIMIT: fixture uses 25 ticks, vanilla base is 20).
+                    // the next use press; an uncharged one starts the load.
                     if game.crossbow_charged {
                         game.crossbow_charged = false;
+                        // `CrossbowItem.performShooting`: the loaded stack
+                        // decides the projectile (`ChargedProjectiles`).
+                        let loaded = game.crossbow_loaded.take();
+                        let rocket =
+                            loaded.is_some_and(|l| l.item == pvp::Item::FireworkRocket.id());
+                        let payload = match loaded {
+                            Some(l) if l.item == pvp::Item::TippedArrow.id() => {
+                                super::entities::ArrowPayload::Poison(l.potion_kind)
+                            }
+                            Some(l) if l.item == pvp::Item::SpectralArrow.id() => {
+                                super::entities::ArrowPayload::Spectral
+                            }
+                            _ => super::entities::ArrowPayload::None,
+                        };
+                        // `CrossbowItem.getDurabilityUse`: a rocket costs 3,
+                        // an arrow 1; creative takes no wear.
+                        let wear = if rocket { 3 } else { 1 };
+                        let bow_slot = if hand == 0 {
+                            36 + game.inventory.selected as usize
+                        } else {
+                            45
+                        };
+                        if game.mode != 1
+                            && game.item_config.policy != gameplay::InventoryPolicy::ArenaKit
+                        {
+                            game.inventory.slots[bow_slot].wear(wear);
+                            game.inventory.changed();
+                        }
                         let eye_y = source.state.position[1]
                             + if source.state.crouching { 1.27 } else { 1.62 }
                             - 0.1;
@@ -5481,9 +5618,22 @@ impl InstanceDir {
                         let yr = f64::from(source.state.rotation[0]).to_radians();
                         let pr = f64::from(source.state.rotation[1]).to_radians();
                         let dir = [-yr.sin() * pr.cos(), -pr.sin(), yr.cos() * pr.cos()];
-                        let vel = [dir[0] * 3.0, dir[1] * 3.0, dir[2] * 3.0];
+                        // `CrossbowItem.getShootingPower`: a rocket fires at
+                        // 1.6 (shot at an angle), arrows at the crossbow
+                        // power (LIMIT: 3.0, vanilla 3.15).
+                        let speed = if rocket { 1.6 } else { 3.0 };
+                        let vel = [dir[0] * speed, dir[1] * speed, dir[2] * speed];
                         drop(game);
-                        self.sim_spawn_arrow(id, origin, vel, 2.0, false, false, now);
+                        if rocket {
+                            self.sim_spawn_rocket(
+                                id,
+                                origin,
+                                vel,
+                                loaded.map_or(0, |l| l.explosions),
+                            );
+                        } else {
+                            self.sim_spawn_arrow(id, origin, vel, 2.0, false, false, payload, now);
+                        }
                         self.sound(id, "minecraft:item.crossbow.shoot", origin);
                         self.critical(
                             id,
@@ -5494,14 +5644,20 @@ impl InstanceDir {
                         );
                         return;
                     }
-                    let load_at = now + std::time::Duration::from_millis(1250);
+                    // `CrossbowItem.releaseUsing`: the load completes on
+                    // release, never on a server timer — while the player
+                    // keeps holding, the use (and its flag) persists.
                     game.active_use = Some(gameplay::ActiveUse {
                         hand,
                         item: held,
                         kind: gameplay::UseKind::Crossbow,
                         started: now,
-                        finish_at: Some(load_at),
+                        finish_at: None,
                     });
+                    // `ClientboundPlayerActionPacket`/entity flags: loading
+                    // the crossbow shows the item-in-use flag to viewers,
+                    // like every other use.
+                    flags_pkt = Some(pvp::living_flags(id, if hand == 1 { 0x03 } else { 0x01 }));
                 } else if held.id() == smolmc_protocol_777::items::item_id("minecraft:trident").unwrap_or(-1)
                     // `ItemStack.nextDamageWillBreak`: a trident one use from
                     // breaking never enters use.
@@ -5693,30 +5849,58 @@ impl InstanceDir {
                 let mut arrow_launch = None;
                 let mut trident_launch = None;
                 let mut inv_changed = false;
+                let mut loading_end = false;
                 if let Some(active) = game.active_use.take() {
                     flags_pkt = Some(pvp::living_flags(id, 0));
                     if active.kind == gameplay::UseKind::DrawBow {
                         let t = now.saturating_duration_since(active.started).as_secs_f64();
                         let power = (((t * t + t * 2.0) / 3.0).min(1.0)) as f32;
                         if power >= 0.1 {
-                            let arrow_slot = (game.mode != 1)
-                                .then(|| {
-                                    game.inventory
-                                        .slots
-                                        .iter()
-                                        .position(|s| s.id() == pvp::Item::Arrow.id())
-                                })
-                                .flatten();
-                            if game.mode == 1 || arrow_slot.is_some() {
-                                if let Some(slot) = arrow_slot {
-                                    game.inventory.slots[slot].take(1);
-                                }
+                            // `ProjectileWeaponItem.getProjectile`: any arrow
+                            // the inventory holds.
+                            let ammo_slot = game.inventory.slots.iter().position(|s| {
+                                s.id() == pvp::Item::Arrow.id()
+                                    || s.id() == pvp::Item::TippedArrow.id()
+                                    || s.id() == pvp::Item::SpectralArrow.id()
+                            });
+                            if game.mode == 1 || ammo_slot.is_some() {
                                 let bow_slot = if active.hand == 0 {
                                     36 + game.inventory.selected as usize
                                 } else {
                                     45
                                 };
-                                if game.item_config.policy != gameplay::InventoryPolicy::ArenaKit {
+                                let mut payload = super::entities::ArrowPayload::None;
+                                if let Some(slot) = ammo_slot {
+                                    let ammo = game.inventory.slots[slot];
+                                    payload = if ammo.id() == pvp::Item::TippedArrow.id() {
+                                        super::entities::ArrowPayload::Poison(
+                                            game.inventory.potion_kinds[slot],
+                                        )
+                                    } else if ammo.id() == pvp::Item::SpectralArrow.id() {
+                                        super::entities::ArrowPayload::Spectral
+                                    } else {
+                                        super::entities::ArrowPayload::None
+                                    };
+                                    if game.mode != 1 {
+                                        // `ProjectileWeaponItem.useAmmo`: the
+                                        // Infinity enchantment keeps only
+                                        // plain arrows (`match_tool
+                                        // minecraft:arrow`).
+                                        let infinite = game.inventory.slots[bow_slot]
+                                            .enchantments()
+                                            .iter()
+                                            .any(|(e, _)| *e == 16);
+                                        if !(infinite && ammo.id() == pvp::Item::Arrow.id()) {
+                                            game.inventory.slots[slot].take(1);
+                                        }
+                                    }
+                                }
+                                // `ItemStack.processDurabilityChange`:
+                                // creative keeps its durability.
+                                if game.mode != 1
+                                    && game.item_config.policy
+                                        != gameplay::InventoryPolicy::ArenaKit
+                                {
                                     game.inventory.slots[bow_slot].wear(1);
                                 }
                                 game.inventory.changed();
@@ -5731,7 +5915,7 @@ impl InstanceDir {
                                 let dir = [-yr.sin() * pr.cos(), -pr.sin(), yr.cos() * pr.cos()];
                                 let speed = f64::from(power) * 3.0;
                                 let vel = [dir[0] * speed, dir[1] * speed, dir[2] * speed];
-                                arrow_launch = Some((origin, vel, power >= 1.0));
+                                arrow_launch = Some((origin, vel, power >= 1.0, payload));
                             }
                         }
                     } else if active.kind == gameplay::UseKind::Trident
@@ -5762,6 +5946,44 @@ impl InstanceDir {
                         let dir = [-yr.sin() * pr.cos(), -pr.sin(), yr.cos() * pr.cos()];
                         let vel = [dir[0] * 3.0, dir[1] * 3.0, dir[2] * 3.0];
                         trident_launch = Some((origin, vel));
+                    } else if active.kind == gameplay::UseKind::Crossbow
+                        // `CrossbowItem.releaseUsing`: `getPowerForTime >= 1`
+                        // — an early release never charges (fixture load is
+                        // 25 ticks / 1250 ms; vanilla base 20).
+                        && now.saturating_duration_since(active.started)
+                            >= std::time::Duration::from_millis(1250)
+                    {
+                        // `CrossbowItem.releaseUsing`: the release completes
+                        // the load — consume the held projectile (survival
+                        // only), remember what the crossbow holds
+                        // (`ChargedProjectiles`), and mark it charged; the
+                        // next use press fires it.
+                        if let Some(slot) = game.inventory.slots.iter().position(|s| {
+                            s.id() == pvp::Item::Arrow.id()
+                                || s.id() == pvp::Item::TippedArrow.id()
+                                || s.id() == pvp::Item::SpectralArrow.id()
+                                || s.id() == pvp::Item::FireworkRocket.id()
+                        }) {
+                            let ammo = game.inventory.slots[slot];
+                            game.crossbow_loaded = Some(gameplay::CrossbowLoad {
+                                item: ammo.id(),
+                                potion_kind: game.inventory.potion_kinds[slot],
+                                explosions: ammo
+                                    .patch()
+                                    .and_then(|p| p.firework_explosions())
+                                    .unwrap_or(0)
+                                    .max(0) as usize,
+                            });
+                            if game.mode != 1
+                                && game.item_config.policy != gameplay::InventoryPolicy::ArenaKit
+                            {
+                                game.inventory.slots[slot].take(1);
+                                game.inventory.changed();
+                                inv_changed = true;
+                            }
+                        }
+                        game.crossbow_charged = true;
+                        loading_end = true;
                     }
                 }
                 drop(game);
@@ -5771,9 +5993,18 @@ impl InstanceDir {
                 if inv_changed {
                     self.inventory_sync(id);
                 }
-                if let Some((origin, vel, crit)) = arrow_launch
+                if loading_end {
+                    // `CrossbowItem.releaseUsing`: the charged crossbow
+                    // announces itself with the loading-end sound.
+                    self.sound(
+                        id,
+                        "minecraft:item.crossbow.loading_end",
+                        source.state.position,
+                    );
+                }
+                if let Some((origin, vel, crit, payload)) = arrow_launch
                     && self
-                        .sim_spawn_arrow(id, origin, vel, 2.0, crit, false, now)
+                        .sim_spawn_arrow(id, origin, vel, 2.0, crit, false, payload, now)
                         .is_some()
                 {
                     self.sound(id, "minecraft:entity.arrow.shoot", origin);
@@ -5781,9 +6012,16 @@ impl InstanceDir {
                 if let Some((origin, vel)) = trident_launch {
                     // `TridentItem.releaseUsing` plays the throw sound at the
                     // trident entity (`PLAYERS`, 1, 1).
-                    if let Some(trident_id) =
-                        self.sim_spawn_arrow(id, origin, vel, 8.0, false, true, now)
-                    {
+                    if let Some(trident_id) = self.sim_spawn_arrow(
+                        id,
+                        origin,
+                        vel,
+                        8.0,
+                        false,
+                        true,
+                        super::entities::ArrowPayload::None,
+                        now,
+                    ) {
                         let mut bytes = [0u8; 8];
                         let _ = openssl::rand::rand_bytes(&mut bytes);
                         let seed = i64::from_be_bytes(bytes);

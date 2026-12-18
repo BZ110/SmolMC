@@ -257,6 +257,83 @@ fn sound(t: &Tag) -> Conv<Vec<u8>> {
     Ok(out)
 }
 
+/// `FireworkExplosion.Shape` ids (`FireworkExplosion.java:92`).
+fn firework_shape(t: &Tag) -> Conv<i32> {
+    let name = t.as_str().unwrap_or("");
+    let path = name.strip_prefix("minecraft:").unwrap_or(name);
+    Ok(match path {
+        "small_ball" => 0,
+        "large_ball" => 1,
+        "star" => 2,
+        "creeper" => 3,
+        "burst" => 4,
+        _ => return Err("Unknown firework shape".into()),
+    })
+}
+
+/// `FireworkExplosion.COLOR_LIST_STREAM_CODEC`: a VarInt count then fixed
+/// 4-byte ints.
+fn int_list(t: Option<&Tag>) -> Conv<Vec<u8>> {
+    match t {
+        None => Ok(varint(0)),
+        Some(Tag::List(items)) => {
+            let mut out = varint(items.len() as i32);
+            for it in items {
+                let v = num(it)? as i32;
+                out.extend_from_slice(&v.to_be_bytes());
+            }
+            Ok(out)
+        }
+        Some(_) => Err("Not a list".into()),
+    }
+}
+
+/// `Fireworks.STREAM_CODEC` (`world/item/component/Fireworks.java:25`):
+/// VarInt flight_duration, List<FireworkExplosion> (shape id, colors,
+/// fade_colors, has_trail, has_twinkle).
+fn fireworks(t: &Tag) -> Conv<Vec<u8>> {
+    compound(t)?;
+    let flight = field(t, "flight_duration").map_or(Ok(0u8), |v| {
+        let f = num(v)? as i32;
+        if !(0..=255).contains(&f) {
+            return Err(format!("Value {f} outside of range [0:255]"));
+        }
+        Ok(f as u8)
+    })?;
+    let explosions = match field(t, "explosions") {
+        None => Vec::new(),
+        Some(Tag::List(items)) => {
+            if items.len() > 256 {
+                return Err("List too long".into());
+            }
+            let mut out: Vec<u8> = Vec::new();
+            for it in items {
+                compound(it)?;
+                out.extend(varint(firework_shape(
+                    field(it, "shape").ok_or("No key shape")?,
+                )?));
+                out.extend(int_list(field(it, "colors"))?);
+                out.extend(int_list(field(it, "fade_colors"))?);
+                out.push(match field(it, "has_trail") {
+                    Some(Tag::Byte(b)) => *b as u8,
+                    _ => 0,
+                });
+                out.push(match field(it, "has_twinkle") {
+                    Some(Tag::Byte(b)) => *b as u8,
+                    _ => 0,
+                });
+            }
+            let mut head = varint(items.len() as i32);
+            head.extend(out);
+            head
+        }
+        Some(_) => return Err("Not a list".into()),
+    };
+    let mut out = vec![flight];
+    out.extend(explosions);
+    Ok(out)
+}
+
 fn enchantments(t: &Tag) -> Conv<Vec<u8>> {
     let kv = compound(t)?;
     let mut out = Vec::new();
@@ -402,6 +479,7 @@ fn encode(t: u16, v: &Tag) -> Conv<Option<Vec<u8>>> {
             _ => return Err("Unknown rarity".into()),
         }),
         ty::ENCHANTMENTS | ty::STORED_ENCHANTMENTS => enchantments(v)?,
+        ty::FIREWORKS => fireworks(v)?,
         ty::REPAIR_COST => varint(int_in(v, 0, i32::MAX)?),
         ty::ENCHANTMENT_GLINT_OVERRIDE => match v {
             Tag::Byte(b @ (0 | 1)) => vec![*b as u8],

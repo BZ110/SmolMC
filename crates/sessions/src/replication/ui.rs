@@ -331,7 +331,16 @@ impl InstanceDir {
                         now,
                     ),
                     super::Summoned::Arrow { motion } => self
-                        .sim_spawn_arrow(0, pos, motion, 2.0, false, false, now)
+                        .sim_spawn_arrow(
+                            0,
+                            pos,
+                            motion,
+                            2.0,
+                            false,
+                            false,
+                            super::entities::ArrowPayload::None,
+                            now,
+                        )
                         .is_some(),
                 };
                 let _ = reply.send(ok);

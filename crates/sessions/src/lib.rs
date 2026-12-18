@@ -277,6 +277,7 @@ impl RegistrySet {
         let mut mace_smash_id = None;
         let mut trident_id = None;
         let mut wind_charge_id = None;
+        let mut fireworks_id = None;
         let mut timeline_ids: std::collections::HashMap<String, i32> =
             std::collections::HashMap::new();
         for registry in entries {
@@ -340,6 +341,7 @@ impl RegistrySet {
                 mace_smash_id = find_id("minecraft:mace_smash");
                 trident_id = find_id("minecraft:trident");
                 wind_charge_id = find_id("minecraft:wind_charge");
+                fireworks_id = find_id("minecraft:fireworks");
             }
             if name == "minecraft:world_clock" {
                 clock_id = names
@@ -437,6 +439,7 @@ impl RegistrySet {
             thrown: thrown_damage_id.unwrap_or(player_damage_id),
             trident: trident_id.unwrap_or(player_damage_id),
             wind_charge: wind_charge_id.unwrap_or(player_damage_id),
+            fireworks: fireworks_id.unwrap_or(player_damage_id),
             cactus: cactus_id.unwrap_or(player_damage_id),
             hot_floor: hot_floor_id.unwrap_or(player_damage_id),
             in_wall: in_wall_id.unwrap_or(player_damage_id),
@@ -2000,6 +2003,11 @@ impl Service {
             state.clock_id = self.registries.clock_id;
             state.damage_types = self.registries.damage_types;
             state.rules = gamerules::of(instance);
+            // `configure_pvp`: the arena's PvP flag seeds the world's
+            // `pvp` gamerule (`ServerPlayer.canHarmPlayer` reads it).
+            state
+                .rules
+                .set(gamerules::Rule::Pvp, i32::from(config.enabled));
             Arc::new(Mutex::new(state))
         });
         let damage_type = self.player_damage_type();

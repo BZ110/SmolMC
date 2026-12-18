@@ -429,6 +429,27 @@ impl Item {
         damage: 0,
         patch: 0,
     };
+    /// `Items.SPECTRAL_ARROW` (`SpectralArrowItem`).
+    pub const SpectralArrow: Self = Self {
+        id: 1443,
+        count: 1,
+        damage: 0,
+        patch: 0,
+    };
+    /// `Items.TIPPED_ARROW` (`TippedArrowItem`).
+    pub const TippedArrow: Self = Self {
+        id: 1444,
+        count: 1,
+        damage: 0,
+        patch: 0,
+    };
+    /// `Items.FIREWORK_ROCKET` (`FireworkRocketItem`).
+    pub const FireworkRocket: Self = Self {
+        id: 1393,
+        count: 1,
+        damage: 0,
+        patch: 0,
+    };
     pub const StringItem: Self = Self {
         id: 1062,
         count: 1,

@@ -37,6 +37,8 @@ pub mod ty {
     pub const WEAPON: u16 = 29;
     pub const BLOCKS_ATTACKS: u16 = 37;
     pub const STORED_ENCHANTMENTS: u16 = 45;
+    /// `DataComponents.FIREWORKS` (`TYPE_NAMES` index 71).
+    pub const FIREWORKS: u16 = 71;
     /// Number of registered component types.
     pub const COUNT: u16 = 122;
 }
@@ -246,6 +248,8 @@ pub struct Patch {
     max_stack_size: Option<u8>,
     rarity: Option<u8>,
     unbreakable: bool,
+    /// `minecraft:fireworks`: the explosion count (`Fireworks.explosions`).
+    firework_explosions: Option<i32>,
 }
 
 impl Patch {
@@ -282,6 +286,10 @@ impl Patch {
     }
     pub fn rarity(&self) -> Option<u8> {
         self.rarity
+    }
+    /// `minecraft:fireworks` explosion count, when the patch carries one.
+    pub fn firework_explosions(&self) -> Option<i32> {
+        self.firework_explosions
     }
     pub fn unbreakable(&self) -> bool {
         self.unbreakable
@@ -373,6 +381,14 @@ impl Builder {
             })
         };
         let varint = |ty: u16| read(ty).and_then(|v| Reader::new(v).varint().ok());
+        // `Fireworks.STREAM_CODEC`: VarInt flight_duration, List<explosion>
+        // — gameplay reads the count only.
+        let fireworks = read(ty::FIREWORKS).and_then(|v| {
+            let mut r = Reader::new(v);
+            let _flight = r.varint().ok()?;
+            let n = r.varint().ok()?;
+            Some(n)
+        });
         Patch {
             enchantments: enchants(ty::ENCHANTMENTS),
             stored_enchantments: enchants(ty::STORED_ENCHANTMENTS),
@@ -380,6 +396,7 @@ impl Builder {
             max_stack_size: varint(ty::MAX_STACK_SIZE).map(|v| v as u8),
             rarity: varint(ty::RARITY).map(|v| v as u8),
             unbreakable: read(ty::UNBREAKABLE).is_some(),
+            firework_explosions: fireworks,
             added: self
                 .added
                 .into_iter()
@@ -558,6 +575,21 @@ fn validate(t: u16, r: &mut Reader<'_>) -> Result<(), E> {
                     return Err(E::UnexpectedPacket);
                 }
                 seen |= 1 << id;
+            }
+        }
+        ty::FIREWORKS => {
+            // `Fireworks.STREAM_CODEC`: VarInt flight_duration, then the
+            // explosion list (shape id, two fixed-int color lists, two
+            // booleans).
+            bounded(r, 0, 255)?;
+            for _ in 0..bounded(r, 0, 256)? {
+                bounded(r, 0, 4)?;
+                let n = bounded(r, 0, 1024)?;
+                r.take(n as usize * 4)?;
+                let n = bounded(r, 0, 1024)?;
+                r.take(n as usize * 4)?;
+                r.byte()?;
+                r.byte()?;
             }
         }
         ty::REPAIR_COST => {

@@ -1832,7 +1832,16 @@ impl InstanceDir {
             }
             if let Some(((eye, vel), pitch)) = shoot_arrow.zip(shoot_pitch)
                 && self
-                    .sim_spawn_arrow(id, eye, vel, 2.0, false, false, now)
+                    .sim_spawn_arrow(
+                        id,
+                        eye,
+                        vel,
+                        2.0,
+                        false,
+                        false,
+                        super::entities::ArrowPayload::None,
+                        now,
+                    )
                     .is_some()
             {
                 self.sim_mob_sound(mob_position, "minecraft:entity.skeleton.shoot", true, pitch);
