@@ -43,7 +43,7 @@ harness resolves it at `harness/stock.rs:79-92`),
 `CARGO_BUILD_JOBS=2 nice -n 10`, and `--test-threads=1` for the whole shard
 (the two long-window witnesses — orb 6000t and penned 5000t — make
 threads=1 mandatory for the shard). All logs under the copy's
-`scratchpad/entities/logs/` (round-N naming).
+local log directory (round-N naming).
 
 | Run | Filter | Result | Log |
 |---|---|---|---|

@@ -3,7 +3,7 @@
 Slice: **edge_tax_monsters_ranged_shulker_guardian** (entities E-family;
 entity-type-taxonomy scout rank-10 row "shulker + guardian behavior").
 Mode: EXPAND/TESTS-ONLY (no production, no shared-harness application, no
-existing-test edits). Copy: `scratchpad/entities`-style isolated copy under
+existing-test edits). Copy: local isolated copy under
 the vl-work dir (fresh rsync of main HEAD `d49ab9a`; `unz` symlinked
 read-only; NOT refreshed over unrecovered work). Staging: `staging/entities/`
 in the copy (manifest `staging/entities/MANIFEST.txt`, sha256). All tests
@@ -315,7 +315,7 @@ species).
 Gate evidence (this session): gate-1 compile clean (zero warnings from slice
 files); gate-2 SmolMC `1 passed / 9 failed (uniform D1 summon mask:
 `commands.summon.failed`, `edge_spawn_support.rs:356`) / 9 ignored`, rc=101
-(`scratchpad/entities/logs/gate2-smolmc.log`); gate-3 stock rounds 1-3
+(local log (`gate2-smolmc.log`)); gate-3 stock rounds 1-3
 preserved (`gate3-stock-round1.log`, `gate3-stock-round2.log`,
 `gate3-stock-round3b.log` = 8/9 rc=101); gate-4 mutation RUN on final
 bytes (`mut-baseline.log` PASS → `mut-target.log` KILLED at the S1 wire

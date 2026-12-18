@@ -24,7 +24,7 @@
    - `VL_REFERENCE_ROOT="$PWD" CARGO_TARGET_DIR="$PWD/target/vl-check" scripts/vanilla_likeness/test.sh vanilla_likeness::entities::edge_tax_aquatic_ -- --ignored --test-threads=1`: **`13 passed; 0 failed`** (`599.85s`, `0` decode errors).
    - After `edge_tax_aquatic_fish_puffer.rs` reach fix: `edge_tax_aquatic_fish_puffer::` `--ignored --test-threads=1`: **`3 passed; 0 failed`** (`159.88s`).
 4. **Gate-4 (Throwaway Mutation Validation):**
-   - Isolated APFS copy `/tmp/vl-work/mut-aquatic` (deleted after run): mutated `PUFFER_STING_GAME_EVENT` from `9` to `10` in `edge_tax_aquatic_support.rs`.
+   - Isolated APFS copy `${VL_WORK_DIR:-/tmp/vl-work}/mut-aquatic` (deleted after run): mutated `PUFFER_STING_GAME_EVENT` from `9` to `10` in `edge_tax_aquatic_support.rs`.
    - Target `pufferfish_sting_stock` **FAILED** (`TARGET_RC=101`, `17.52s`); companion `fish_flop_drown_variants_stock` **PASSED** (`COMPANION_RC=0`, `38.82s`).
 
 ## Defects on SmolMC

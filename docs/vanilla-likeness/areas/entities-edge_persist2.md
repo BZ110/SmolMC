@@ -12,7 +12,7 @@
    - `vanilla_likeness::entities::edge_persist2_`: **0 passed**, **1 failed** (`armor_stand_persists_across_smolmc_restart` SETUP missing `/summon armor_stand`, `rc=101`, `0` decode errors), **5 ignored** (`_stock`).
 3. **Gate-3 (Live unmodified Stock 26.3 witnesses):**
    - `edge_persist2_stock::`: **5/5 PASS** (`0` failed).
-4. **Gate-4 (Throwaway mutation in `/tmp/vl-work/mut-persist2`, deleted after verification):**
+4. **Gate-4 (Throwaway mutation in `${VL_WORK_DIR:-/tmp/vl-work}/mut-persist2`, deleted after verification):**
    - Mutated Cushion `DYE_COLOR` expected value `Some(14)` -> `Some(13)` in `persist_displays_interaction_cushion_and_area_effect_cloud`: target failed specifically (`rc=101`, `Some(14) != Some(13)`); companion `persist_decorations_item_frame_glow_frame_painting_and_armor_stand` passed (`1 passed; 0 failed`).
 
 ## Vanilla Source Citations (`unz/net/minecraft/`)

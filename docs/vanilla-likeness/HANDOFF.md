@@ -25,7 +25,7 @@ D1 masks); Gate-3 stock 6/6 rc=0 153.37s hash-pinned N-round; Gate-4
 M1-M4 ALL CAUGHT on N-round bytes + baseline regeneration. Doc-only
 fold-ins at integration (R-5 probe round-2 label; rustfmt clean; assert
 parity 38/38+28/28). Next: illager wave-1 (spellcasters cluster) from
-`.agent-state/SCOUT_ILLAGER_MAP.md`.
+the local illager scout map.
 
 ## edge_tax_monsters_hoglin_* wave-2 integrated, 2026-12-17
 
@@ -78,7 +78,7 @@ re-audit). Gate-2 `1/11/11 rc=101` reproduced on integrated bytes
 round-7 final bytes; Gate-4 M1+M2 assertion-level kills + revert/hash.
 Doc-only fold-ins at integration (nausea_of enumeration, PiglinBrute.java
 :34,45-46 anchors, wall-span comment; assert parity 62/62+19/19, rustfmt
-clean). Wave 2 (hoglin/zoglin) queued; map `.agent-state/SCOUT_PIGLIN_MAP.md`.
+clean). Wave 2 (hoglin/zoglin) queued; map the local piglin scout map.
 
 Next: hoglin/zoglin wave 2, then the remainder list + final source-backed
 re-inventory.
@@ -107,7 +107,7 @@ parity 48/48 + compile + gate-2). Open: O-1 wind_charge wire-id 48-live vs
 explosion block outcome (Block.java truncated); Q2 ambient unobservable
 (playLocalSound empty).
 
-Next: piglin wave (map persisted `.agent-state/SCOUT_PIGLIN_MAP.md`), then
+Next: piglin wave (map persisted in the local piglin scout map), then
 hoglin/zoglin, the remainder list, and the final source-backed re-inventory.
 
 ## ent_stock_witness3 (tier-2 ENT-batch residuals) integrated, 2026-12-16
@@ -380,7 +380,7 @@ companions.
 
 Next: ENT-batch stock witnesses (fishing_deep/lifecycle_deep/loot_xp_matrix/
 projectile_matrix — 37 tests, known gap), then dragon/trader/villager-trade author waves
-per `.agent-state/SCOUT_ENTITIES_REMAINING.md`.
+per the local entities remaining scout map.
 
 ## edge_tax_livestock_* integrated, 2026-12-15
 

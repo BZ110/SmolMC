@@ -93,12 +93,12 @@ stock witness per scenario, identical bodies.
 | `wither_death_drops_nether_star_at_its_position` | exactly one ItemEntity = 1× nether_star at the Wither position (empty loot table) | FAILED — W1 mask | **ok** |
 | `wither_death_splits_50_xp_into_four_orbs` | player-credited kill: 4 orbs {37,7,3,3} + star; console kill: 0 orbs, star present | FAILED — W1 mask | **ok** |
 
-Gate-2 v10 log: `scratchpad/entities/gate2_smolmc_v10.log` — `0 passed; 11 failed; 11 ignored` (rc 101); 8× W1 `commands.summon.failed` + 3× W2-at-placement. Gate-3 v10 log: `scratchpad/entities/gate3_stock_v10.log` — **`11 passed; 0 failed` (rc 0, 279 s, 2 threads)** on the final bytes.
+Gate-2 v10 log: local log/artifact (`gate2_smolmc_v10.log`) — `0 passed; 11 failed; 11 ignored` (rc 101); 8× W1 `commands.summon.failed` + 3× W2-at-placement. Gate-3 v10 log: local log/artifact (`gate3_stock_v10.log`) — **`11 passed; 0 failed` (rc 0, 279 s, 2 threads)** on the final bytes.
 Earlier runs: v1 0/10 (root-cause table below), v2 5/10, v3-v7 7/7 (pre-validator), v8 8/11 (ritual geometry bug), v9 9/11 (C1 reply form + C1b fatality/type-id), v10 11/11.
 
 ## Gate-3 v1 root-causes and authoring fixes (all from `unz/`; no weakening)
 
-Gate-3 run 1 (`scratchpad/entities/gate3_stock.log`, 10/10 failed, rc 101,
+Gate-3 run 1 (local log/artifact (`gate3_stock.log`), 10/10 failed, rc 101,
 124 s) — every failure root-caused and fixed in the test bodies:
 
 | # | Symptom | Root cause (source) | Fix |
@@ -138,7 +138,7 @@ unrunnable red would only add noise). The `commands.damage.invulnerable`
 reply key stays documented (`DamageCommand.java` + the
 `bypasses_invulnerability` tag = out_of_world/generic_kill only).
 
-Gate-3 run 3: `scratchpad/entities/gate3_stock_v3.log` (results recorded in
+Gate-3 run 3: local log/artifact (`gate3_stock_v3.log`) (results recorded in
 the scenario table below once complete).
 
 ## Defect groups + setup-mask catalog (SmolMC side)
@@ -164,7 +164,7 @@ slice and pre-exists this work.
 `stock_wither_summon_adds_purple_progress_bar` (the only leg asserting the
 color); result: **FAILED** — `assertion left == right failed: ADD color
 PURPLE (5): left: Some(5), right: Some(4)` (log
-`scratchpad/entities/mutation_M1.log`, rc 101). Companion control: the
+local log/artifact (`mutation_M1.log`), rc 101). Companion control: the
 UNMUTATED test PASSED in Gate-3 v7 (same body, same server). Sub-copy
 removed; original staging hashes re-verified (`shasum -c` OK) and re-staged.
 
@@ -172,10 +172,10 @@ M2 (charge-ramp denominator, `charge_progress` divisor 220.0 → 219.0) EXECUTED
 after the trio restoration (the re-audit flagged the ramp denominator as the
 meaningful kill class): mutant built in the isolated copy (BUILD_RC=0), target
 `stock_wither_ritual_charge_progress_ramp_exact` FAILED (mutant-specific; full
-signature in `scratchpad/entities/mutation_M2_target_full.log`), companion
+signature in local log/artifact (`mutation_M2_target_full.log`)), companion
 `stock_wither_summon_adds_purple_progress_bar` PASSED (14.25s — it does not use
 `charge_progress`). Source reverted and hash-verified (`25f7a2cc…` == manifest).
-Logs: `scratchpad/entities/mutation_M2.log` (witness rerun; the TARGET_RC=0 line
+Logs: local log/artifact (`mutation_M2.log`) (witness rerun; the TARGET_RC=0 line
 there is a pipeline-tail artifact — the FAILED result line is the evidence).
 
 ## Open questions

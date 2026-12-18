@@ -8,7 +8,7 @@ existing-test edits). Copy: isolated copy `ent-breeze` under the vl-work dir
 (fresh rsync of main HEAD `04fd57c`; `unz` read-only; NOT refreshed over
 unrecovered work). Staging: `staging/entities/` in the copy (manifest
 `staging/entities/MANIFEST.txt`, sha256; `mutate.sh`; build lock
-`scratchpad/entities/build.lock`). All tests are **Awaiting validation**.
+local build lock). All tests are **Awaiting validation**.
 The SmolMC reds are the uniform `commands.summon.failed` D1 setup mask —
 breeze is absent from BOTH summon rosters (`replication/mobs.rs:53-64`
 MobKind = 6 mobs cow/pig/sheep/zombie/skeleton/creeper; `commands/handlers.rs`
@@ -213,7 +213,7 @@ awaiting stock validation.)
 
 - **Form**: EXPECTATION-CONSTANT FLIP (assertion-level kill). The B1 stock
   witness's fresh-health expectation `Some(BREEZE_MAX_HEALTH)` (30.0) was
-  flipped to `Some(29.0)` in the throwaway copy `/tmp/vl-work/ent-breeze-mut`
+  flipped to `Some(29.0)` in the throwaway copy `${VL_WORK_DIR:-/tmp/vl-work}/ent-breeze-mut`
   (root-anchored rsync of the pristine bytes).
 - **Result**: KILLED on the round-5 bytes (rc=101, `left: Some(30.0),
   right: Some(29.0)` at core.rs:229, log
@@ -223,14 +223,12 @@ awaiting stock validation.)
   `left: Some(30.0), right: Some(29.0)`).
 - **Revert**: rsync-back verified; the round-11 throwaway core.rs sha256
   `22ba6806cc594e866ff044d1fec74d431e279d83adfec48d095891d66a8df6bd` matches
-  the pristine pre-mutation hash (`scratchpad/entities/logs/
-  pre-mutation-hash-r11.txt`).
+  the pristine pre-mutation hash (local log (`pre-mutation-hash-r11.txt`)).
 - Automation: `staging/entities/mutate.sh`.
 
 ## Gate evidence
 
-- Gate-2 (SmolMC self-check + uniform masks): `scratchpad/entities/logs/
-  round-2-gate2-smolmc.log` — self-check ok; 7 sc_ FAILED uniformly at the
+- Gate-2 (SmolMC self-check + uniform masks): local log (`round-2-gate2-smolmc.log`) — self-check ok; 7 sc_ FAILED uniformly at the
   summon precondition (`commands.summon.failed`,
   `edge_spawn_support.rs:356`); 7 stock ignored; rc=101. Round-3 re-run on
   the fixed bytes recorded in `round-3-gate2-smolmc.log` (same expected

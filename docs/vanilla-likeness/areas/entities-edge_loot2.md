@@ -505,7 +505,7 @@ setup panic), restore the file, verify `sha256` matches the staged bytes.
 Status: **M1 and M2 EXECUTED and VERIFIED 2026-12-12** in the mutation copy
 (APFS clone, own target; production in main never
 touched; clone deleted after the runs — log
-`scratchpad/entities/edge_loot2_mutations.log`):
+local log/artifact (`edge_loot2_mutations.log`)):
 
 - M1: corrupted zombie `count_min` 0 -> 1 in the clone's rows.rs -> the
   equivalence test went RED with exactly `entities/zombie pool0 entry0: count

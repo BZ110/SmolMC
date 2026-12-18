@@ -7,7 +7,7 @@ existing-test edits). Copy: isolated copy `ent-blaze` under the vl-work dir
 (fresh rsync of main HEAD `069765c`; `unz` symlinked read-only; NOT refreshed
 over unrecovered work). Staging: `staging/entities/` in the copy (manifest
 `staging/entities/MANIFEST.txt`, sha256; `mutate.sh`; build lock
-`scratchpad/entities/build.lock`). All tests are **Awaiting validation**.
+local build lock). All tests are **Awaiting validation**.
 The SmolMC reds are the uniform `commands.summon.failed` D1 setup mask —
 blaze is absent from BOTH summon rosters (`replication/mobs.rs` MobKind = 6
 mobs cow/pig/sheep/zombie/skeleton/creeper; `commands/handlers.rs`
@@ -364,7 +364,7 @@ matches the velocity recursion term-for-term; delta converges to −467).
 **Form: EXPECTATION-CONSTANT (§8.4).** The stock 26.3 jar is read-only and
 blaze cannot be summoned on the SmolMC side (uniform D1 mask), so the
 mutation inverts an expected-value constant in the test file of a THROWAWAY
-isolated copy (`/tmp/vl-work/ent-blaze-mut`, rsync-seeded from the author
+isolated copy (`${VL_WORK_DIR:-/tmp/vl-work}/ent-blaze-mut`, rsync-seeded from the author
 copy, removed after the run — the author copy is never mutated).
 
 - **Target mutation**: S1 silent positive control —
@@ -390,9 +390,9 @@ copy, removed after the run — the author copy is never mutated).
 
 ## Gate evidence
 
-All runs from the isolated copy `/tmp/vl-work/ent-blaze` (base main @
-`069765c`), build lock `scratchpad/entities/build.lock` held throughout.
-Logs preserved under `scratchpad/entities/logs/` (every round, never
+All runs from the isolated copy `${VL_WORK_DIR:-/tmp/vl-work}/ent-blaze` (base main @
+`069765c`), local build lock held throughout.
+Logs preserved under local log directory (every round, never
 overwritten).
 
 - **Gate 2 — SmolMC self-check** (no VL_REFERENCE_ROOT, no `--ignored`):

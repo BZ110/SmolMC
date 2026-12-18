@@ -8,9 +8,9 @@ edge_loot2_rows.rs:88, edge_natspawn_support.rs:268, edge_sync2_rows.rs:63,
 edge_evt_rows.rs:437-467, world/edge_wres_dbg_events.rs:97-136 — different
 surfaces, no assertion overlap). The allay is absent from `MobKind` and the
 summon roster). Mode: EXPAND/TESTS-ONLY (no production, no shared-harness, no
-existing-test edits). Copy: `/tmp/vl-work/ent-allay` (fresh rsync of main
+existing-test edits). Copy: `${VL_WORK_DIR:-/tmp/vl-work}/ent-allay` (fresh rsync of main
 HEAD `55f682f`; `unz` symlinked read-only; NOT refreshed over unrecovered
-work). Staging: `scratchpad/entities/staging/` in the copy (manifest
+work). Staging: local staging directory in the copy (manifest
 `staging/MANIFEST.txt`, sha256). All tests are **gate-1 validated — ACCEPT
 (2026-12-16, automated non-author review; NOT independent human review);
 integrated on main (`e118710`, local, NOT pushed)** (gate-1..4 executed

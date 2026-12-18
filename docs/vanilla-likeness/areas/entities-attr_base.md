@@ -325,15 +325,15 @@ Recorded in the execution log below (separate throwaway copy, reverted).
 ## Execution status (appended as runs complete)
 
 - 2026-12-11 11:20 baseline: main HEAD `0155dc5` (entities tree clean per
-  `git status`); isolated copy `/tmp/vl-work/ent-attr` (rsync ~10:20).
+  `git status`); isolated copy `${VL_WORK_DIR:-/tmp/vl-work}/ent-attr` (rsync ~10:20).
 - 2026-12-11 11:38 `cargo check -p smolmc-sessions --features
   vanilla-likeness --tests` PASS (exit=0, 1m03s on an APFS-cloned warm
   `target/vl-check` from `ent-tame2`; log
-  `scratchpad/entities/attr_check7.log`). First attempt (attr_check6.log)
+  local log/artifact (`attr_check7.log`)). First attempt (attr_check6.log)
   failed with 10 compile errors (dual! name collision, missing lifetime on
   `row_for`, `*i` deref in value-mode `matches!`, format-arg mismatch) —
   all fixed before the passing run; no expectation was changed.
-- Gate evidence: `scratchpad/entities/attr_gate.log`. Directive gate
+- Gate evidence: local log/artifact (`attr_gate.log`). Directive gate
   (memused<62000 AND swap<2000) never passed: swap has been statically
   occupied at 2378-2482MB machine-wide since 10:30 (the parallel
   `edge_tame2` session hit the same wall — its log shows 13+ failed cycles).
@@ -596,7 +596,7 @@ Recorded in the execution log below (separate throwaway copy, reverted).
   - Source untouched check passed (mutant copy differs; mutations lived
     there only); mutant copy deleted by the script.
 - 2026-12-11 17:28-17:35 M4-ONLY control (`attr_mutate_m4only.sh`, dragon
-  arm removed ALONE, throwaway copy `/tmp/vl-work/ent-attr-m4only`, log
+  arm removed ALONE, throwaway copy `${VL_WORK_DIR:-/tmp/vl-work}/ent-attr-m4only`, log
   `attr_mutations3_m4only.log` / `attr_mut3_m4only.log`): exit=101 with
   `PRECONDITION: first UpdateAttributes for ender_dragon #11 not reached
   within 10 ticks (stock=true)` — the failure NAMES ender_dragon
@@ -728,7 +728,7 @@ defects. Fixes delivered this cycle:
   unchanged because the new witnesses are stock-only.
 
 - 2026-12-11 ~21:55 delta mutation controls M5/M6 (`attr_mutate_delta.sh`,
-  throwaway `/tmp/vl-work/ent-attr-m56`, logs `attr_mutations_delta.log` /
+  throwaway `${VL_WORK_DIR:-/tmp/vl-work}/ent-attr-m56`, logs `attr_mutations_delta.log` /
   `attr_mut3_m56.log`): exit=101, 0 passed / 2 failed — BOTH new witnesses
   fail their mutated targets with correct attribution (M5: "pack lacks the
   row movement_speed=0.4d" vs the real `0.4000000059604645d`; M6: "pack

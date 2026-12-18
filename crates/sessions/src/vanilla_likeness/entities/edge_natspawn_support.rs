@@ -46,7 +46,7 @@
 //! stock witness carries the contract. The two SmolMC-only positive-control
 //! tests in `vehicles_villagers.rs` (24-block exclusion zone; dark-night +
 //! glowstone + cap 70) are the pre-existing red evidence for exactly this
-//! surface (they FAIL on SmolMC — `scratchpad/recovered-entities-run1.log`
+//! surface (they FAIL on SmolMC — local run log
 //! lines 734-736); this slice does not re-pin them.
 //!
 //! # Boundaries with other slices (owned contracts, never re-pinned)

@@ -5,11 +5,11 @@ scout gap row "cat variant/collar/gift; fox trust/prey/sleep; bee
 nectar/pollinate/sting; rabbit killer/variant" —
 `COVERAGE_ENTITIES.md` §ENTITY-TYPE TAXONOMY scout). Mode:
 EXPAND/TESTS-ONLY (no production, no shared-harness, no existing-test
-edits). Copy: `/tmp/vl-work/ent-tax-small-animals` (created from the main
+edits). Copy: `${VL_WORK_DIR:-/tmp/vl-work}/ent-tax-small-animals` (created from the main
 checkout via `scripts/vanilla_likeness/isolated_copy.sh
 ent-tax-small-animals` at base `44f12b1`; the copy was NOT refreshed over
 unrecovered work). Staging:
-`scratchpad/entities/staging/edge_tax_small_animals/` (manifest
+local staging directory (manifest
 `edge_tax_small_animals_staging.sha`, patch
 `edge_tax_small_animals_registration.patch`). All tests are
 **Gate-1 validated — INTEGRATED in `de79a81` (automated review, 2026-12-13; fresh non-author sessions; NOT independent human review).** The full arc: gate-1 ACCEPT_WITH_RESIDUALS (blocking EMPTY; contracts independently re-derived from unz/ behind a phase-1 firewall; wire-index system, S-C4 scan math, ByIdMap.ZERO, poison lattice, mask census all verified; dedup grep-verified incl. rabbit among attr_base's 84 masked species) -> fix round r1 (D-1..D-7; the author's unz-first verification escalated three sites to COMPILED message strings — D-3/D-4/D-7 — with conditions proven byte-identical + confirmation re-runs S-C3/S-F3/S-R2 green, found the old D-7 "10-tick" constant itself wrong — `adjustedTickDelay(20)` real, `requiresUpdateEveryTick()` -> no halving — and swept 3 extra bee.rs D-6 sites beyond the validator's list) -> r1 re-audit CORRECTIONS-ACCEPTED (six-point NO: no constant/assertion/logic/scenario changed; bee.rs expansion LEGITIMATE) -> r2 sibling sweep (D-8 + 4 same-defect-family cadence sites, batch-fixed in one round; untouched-list independently verified) -> r2 re-audit VALIDATED (blocking EMPTY) -> R2-F1 packet item (2 missing proof-log hunks; root cause disclosed: per-tuple reverse-apply + per-file overwrite — display-only) -> confirmation CLOSED, GO. **Gate-2 EXACT**: compile rc=0; slice **1 passed / 15 failed / 15 ignored** rc=101 (unit + 15 uniform `commands.summon.failed` SETUP masks + 15 ignored stock); entities namespace **163 / 667 / 545 == predicted exactly** (no inherited flip; `zombie_and_skeleton` + `lifecycle mob_death` still ok). Gate-3 stock 15/15 green (run 3 authoritative 311.48s). Gate-4 mutations 26/26 KILLED (m03 two-round stale-needle episode disclosed/fixed/re-run; coordinator AST anchor verification 26/26, twice independently). See the revision trail at the end.
@@ -587,10 +587,10 @@ line citations the scenarios depend on:
 
 ## Run evidence
 
-All logs under `scratchpad/entities/` (the authoring scratch area; paths
+All logs under local scratch logs (the authoring scratch area; paths
 sanitized out of the staged bytes per the census). Isolated copy:
-`/tmp/vl-work/ent-tax-small-animals` (base `44f12b1`); mutation copy:
-`/tmp/vl-work/ent-tax-small-animals-mut`.
+`${VL_WORK_DIR:-/tmp/vl-work}/ent-tax-small-animals` (base `44f12b1`); mutation copy:
+`${VL_WORK_DIR:-/tmp/vl-work}/ent-tax-small-animals-mut`.
 
 - **Compile + rustfmt**: `smallanimals_gate.log` (gated `cargo check`,
   rc=0 each round); `smallanimals_fmt_proof.log` — `FMT_CLEAN` on all 5
@@ -633,7 +633,7 @@ sanitized out of the staged bytes per the census). Isolated copy:
   authoritative NBT-decode evidence for the S-F1 root cause is the stock
   server world log `smolmc-flat-52263/logs/latest.log` ("Some elements
   are not ints" — the triple-bracket form).
-- **Mutation round** (throwaway copy `/tmp/vl-work/ent-tax-small-animals-mut`,
+- **Mutation round** (throwaway copy `${VL_WORK_DIR:-/tmp/vl-work}/ent-tax-small-animals-mut`,
   baseline integrity pre-verified, judged on the STOCK witness side):
   **26/26 KILLED** (`edge_tax_small_animals_mutations.log`; one mutant
   per assertion family — m01-m07 cat incl. the redesigned S-C4 negative

@@ -13,7 +13,7 @@ vs actual 129.0 geometry; postrevert log lacks embedded hashes.
 ## Scope and mode
 
 EXPAND (test-only). Production untouched; failures are defect reports.
-Isolated copy `/tmp/vl-work/ent-trader` at base revision `d747a8a`
+Isolated copy `${VL_WORK_DIR:-/tmp/vl-work}/ent-trader` at base revision `d747a8a`
 (fresh rsync of main HEAD). Files (copy-local registration in
 `entities/mod.rs`, after `edge_natspawn_support`):
 
@@ -134,7 +134,7 @@ no wandering-trader production to mutate; the uniform `commands.summon.failed`
 mask means there is no SmolMC-side behavior to break). Applied to the
 isolated copy, run against live stock 26.3 (`--ignored --test-threads=1`,
 `VL_REFERENCE_ROOT` = main checkout), then reverted with sha256 verification
-against `scratchpad/entities/MANIFEST.sha256`.
+against local log/artifact (`MANIFEST.sha256`).
 
 | Mutant | Change | Result |
 | --- | --- | --- |
@@ -142,13 +142,13 @@ against `scratchpad/entities/MANIFEST.sha256`.
 | M2 | `trader_offers_packet_carries_trader_contract`: expected offer count 9 → 10 | `stock_trader_offers_contract` FAILED at `assert_offers_for` ("got 9", `support.rs:176`) |
 | Companions | the other 7 stock witnesses on the same mutant build | all `ok` (failures are mutant-specific) |
 
-Log: `scratchpad/entities/gate4-mutation.log` (7 passed; 2 failed; rc=101).
+Log: local log/artifact (`gate4-mutation.log`) (7 passed; 2 failed; rc=101).
 Post-revert: hashes match the manifest
 (`ed62f2b1…`/`7ca2ccb2…`); `gate4-postrevert.log` re-runs M1's target on
 the reverted bytes.
 
 Baseline gate-3 evidence on the same (pre-mutation) bytes:
-`scratchpad/entities/gate3-stock-final.log` — 9 passed; 0 failed; rc=0;
+local log/artifact (`gate3-stock-final.log`) — 9 passed; 0 failed; rc=0;
 403.84 s.
 
 ## Harness issues and requests

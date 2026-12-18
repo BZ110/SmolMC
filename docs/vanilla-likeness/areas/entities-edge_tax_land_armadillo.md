@@ -6,7 +6,7 @@ witness (grep-verified 2026-12-16: no `edge_*armadillo*` files; the only
 `armadillo` hits inside `entities/edge_*` are data/attribute rows —
 edge_loot2_rows.rs:92, edge_sync2_rows.rs:87, attr_base_rows.rs:520,
 edge_natspawn_support.rs:269, edge_evt_rows.rs:1012). Mode: EXPAND/TESTS-ONLY (no production, no
-shared-harness, no existing-test edits). Copy: `/tmp/vl-work/ent-armadillo`
+shared-harness, no existing-test edits). Copy: `${VL_WORK_DIR:-/tmp/vl-work}/ent-armadillo`
 (fresh rsync of main HEAD `ab36328`; `unz` symlinked read-only; the copy was
 NOT refreshed over unrecovered work). Staging:
 `staging/` in the copy (manifest `staging/MANIFEST.txt`, sha256). All tests

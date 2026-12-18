@@ -8,8 +8,7 @@ existing-test edits). Copy: isolated copy `ent-piglin` under the vl-work dir
 (rsync of main HEAD `0bd2045` + the concurrent working-tree changes, carried
 as-is; `unz` read-only symlink; NOT refreshed over unrecovered work).
 Staging: `staging/entities/` in the copy (manifest `staging/entities/
-MANIFEST.txt`, sha256; `mutate.sh`; build lock `scratchpad/entities/
-build.lock`). All tests are **Awaiting validation**.
+MANIFEST.txt`, sha256; `mutate.sh`; local build lock). All tests are **Awaiting validation**.
 The SmolMC reds are the uniform `commands.summon.failed` D1 setup mask —
 piglin is absent from BOTH summon rosters (`replication/mobs.rs:43-64`
 MobKind = 6 mobs cow/pig/sheep/zombie/skeleton/creeper;
@@ -240,7 +239,7 @@ above, NOT as defects.
 ## Negative / mutation validation evidence
 
 Both mutations are EXPECTED-VALUE-ONLY edits applied to a throwaway
-rsync copy (`/tmp/vl-work/ent-piglin-mut`, separate target dir); the
+rsync copy (`${VL_WORK_DIR:-/tmp/vl-work}/ent-piglin-mut`, separate target dir); the
 authoring copy is NEVER mutated. Each mutated witness must go RED on
 stock at the mutated assertion (proving the assertion discriminates),
 then the copy is reverted and the authoring copy's sha256 re-verified.
@@ -268,7 +267,7 @@ P6 redesign, P1/P7/P10/P11 window fixes).
 Gate-2 uniformity (round-3, final pre-format bytes): all 11 `sc_`
 witnesses panic at the single shared D1 site
 (`edge_spawn_support.rs:356`); self-check `ok`; rc=101 preserved
-(`scratchpad/entities/logs/round-3-gate2-smolmc.log`).
+(local log (`round-3-gate2-smolmc.log`)).
 
 **Round-5 re-run on the FINAL staged bytes** (gate-1 residuals fixed:
 mod placement, P6 anti-vacuity, citations — core `eb75f381…`, support
@@ -283,7 +282,7 @@ exact tokens + file:line embedded).
 
 **Round-6 FINAL re-run via mutate.sh with full stdout capture** (after
 the R6 drain fix — final bytes core `1289bcff…`, support `95b6336e…`):
-`scratchpad/entities/logs/round-6-gate4-mutation-full.log` contains the
+local log (`round-6-gate4-mutation-full.log`) contains the
 whole pipeline — baseline hash echo → mutated sites (649/1605) → both
 assertion-level kills (M1 core.rs:648 tick-diff, M2 core.rs:1603 XP;
 0 passed / 2 failed, rc=101) → revert → `shasum -c` OK. The pre-drain
@@ -292,7 +291,7 @@ run (core `a2deea16…`) is preserved as
 
 ## Gate evidence
 
-All logs live in the isolated copy `scratchpad/entities/logs/` (stock
+All logs live in the isolated copy local log directory (stock
 shards: `--ignored --test-threads=1`, `VL_REFERENCE_ROOT=<main-checkout>`,
 one stock job at a time per DEBRIEF). Round lineage (breeze-style
 iteration is normal):

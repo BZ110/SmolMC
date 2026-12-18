@@ -3,7 +3,7 @@
 Slice: **edge_tax_golem** (entities E-family; entity-type-taxonomy scout
 rank-8 row "golem behavior"). Mode: EXPAND/TESTS-ONLY (no production, no
 shared-harness application, no existing-test edits). Copy:
-`/tmp/vl-work/ent-golem` (fresh rsync of main HEAD `12c3839`; `unz` symlinked
+`${VL_WORK_DIR:-/tmp/vl-work}/ent-golem` (fresh rsync of main HEAD `12c3839`; `unz` symlinked
 read-only; NOT refreshed over unrecovered work). Staging: `staging/` in the
 copy (manifest `staging/MANIFEST.sha256`, sha256). All tests are
 **gate-1 validated — ACCEPT (2026-12-16, automated non-author review; NOT
@@ -157,16 +157,16 @@ with it, the lightning de-oxidation row becomes authorable.
 
 ## Gates
 
-- Gate 1 (compile): `scratchpad/entities/logs/compile14.log` rc=0; zero
+- Gate 1 (compile): local log (`compile14.log`) rc=0; zero
   warnings from the four new files (the single remaining warning is the
   pre-existing `edge_raid_bottle.rs:362`).
-- Gate 2 (SmolMC filter run): `scratchpad/entities/logs/gate2-smolmc-run3.log`
+- Gate 2 (SmolMC filter run): local log (`gate2-smolmc-run3.log`)
   — 15 registered, **1 passed** (self-check), **7 failed** (uniform
   `commands.summon.failed` setup mask ×7, GOLEM-01), 7 ignored (stock),
   rc=101.
 - Gate 3 (stock `--ignored --test-threads=1`, `VL_REFERENCE_ROOT` = the
   copy, `.tools` symlinked from main read-only):
-  `scratchpad/entities/logs/gate3-stock-run3.log` — **7 passed / 0 failed /
+  local log (`gate3-stock-run3.log`) — **7 passed / 0 failed /
   0 ignored, rc=0, 138.45 s**. Every witness green against unmodified
   vanilla 26.3 (native JDK 25, macOS arm64).
 - Intermediate gate-3 runs preserved: `gate3-stock.log` (run 1: 2/6 —
@@ -180,7 +180,7 @@ with it, the lightning de-oxidation row becomes authorable.
    counter fed by STATIC FIELD DECLARATION order, not the
    `defineSynchedData` call order): `LivingEntity.java:184-190` declares
    flags, HEALTH, particles, … so flags=8, **HEALTH=9**. Confirmed by the
-   live stock probe (`scratchpad/entities/logs/probe-water.log`: after one
+   live stock probe (local log (`probe-water.log`): after one
    drown tick `EntityData { values: [(9, Float(3.0))] }` for the golem) and
    consistent with the committed entities E2E note "initial float at
    metadata index 9". The committed `edge_tax_land_allay_support.rs`
@@ -208,9 +208,9 @@ with it, the lightning de-oxidation row becomes authorable.
 Form label: **expected-constant** — the only executable form: SmolMC
 production has NO golem path (the SmolMC legs are uniform summon masks, so
 a production mutation is invisible to them) and the stock backend must stay
-unmodified. Throwaway copy `/tmp/vl-work/ent-golem-mut` (rsync of the final
+unmodified. Throwaway copy `${VL_WORK_DIR:-/tmp/vl-work}/ent-golem-mut` (rsync of the final
 bytes, APFS-cloned target, deleted after the gate; logs preserved under
-`scratchpad/entities/logs/`):
+local log directory):
 
 - Baseline (final bytes, hash `88e790d2…`):
   `stock_iron_golem_ingot_heal_lattice` PASS (`mut-baseline.log`,

@@ -108,9 +108,9 @@ from the authoring-time stub; every asserted behavior sits inside the cited span
 - **Gate-2 SmolMC:** `0 passed; 11 failed; 11 ignored`, rc=101 (1.72s).
   9 uniform `commands.summon.failed` setup masks (MobKind = {Cow,Pig,Sheep,Zombie,
   Skeleton,Creeper} only — `replication/mobs.rs:43-51`) + 2 behavioral reds below.
-  Log: `.agent-state/agent/runs/livestock-gates/gate2-smolmc-slice.log`.
+  Log: local gate-run log (`gate2-smolmc-slice.log`).
 - **Gate-3 stock 26.3:** `11 passed; 0 failed`, rc=0, 451.07s, same captured bytes.
-  Log: `.agent-state/agent/runs/livestock-gates/gate3-stock-witnesses-rerun2.log`
+  Log: local gate-run log (`gate3-stock-witnesses-rerun2.log`)
   (first attempt SIGTERM'd at 10/11 preserved, no pass claimed).
 - **Gate-4 mutations (throwaway clone, harness-decoder level; 8 KILLED):**
   - C-M1 SOUND_ENTITY id +1 → mooshroom shear id-mismatch kill; companion green.
@@ -126,7 +126,7 @@ from the authoring-time stub; every asserted behavior sits inside the cited span
     for all 11 red rows; GA-M4 item-name decoder (site not located). Original whole-
     decoder M-B/GA-M2 attempts invalidated (operator gate rides EntityEvent 28 → ENV
     setup panic) and replaced by the scoped reruns above.
-  - Logs: `.agent-state/agent/runs/livestock-gates/` (gate4-AB.log + per-run .out).
+  - Logs: local gate-run logs (gate4-AB.log + per-run .out).
 
 ## Defects
 

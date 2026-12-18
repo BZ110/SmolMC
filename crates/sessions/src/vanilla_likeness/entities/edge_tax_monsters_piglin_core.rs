@@ -726,7 +726,7 @@ async fn piglin_zombification_strict_300_boundary_matrix(b: &Backend) {
 /// isAllowedInPeaceful; PIGLIN is allowed — `EntityTypes.java:289`).
 /// ROUND-1 EVIDENCE: the peaceful witness saw no pair in 12t; a 60t probe
 /// stayed silent (piglin alive + AI-active at t84 —
-/// `scratchpad/entities/logs/probe-p4-60t.log`), while the SAME fixture on
+/// local probe log), while the SAME fixture on
 /// NORMAL converted (`probe-p4-normal60t.log` — only the SILENT assert
 /// failed there, proving the pair fires off-peaceful).
 /// PATH: `/difficulty peaceful` FIRST (no race with the 299-counter), then

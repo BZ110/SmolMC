@@ -39,7 +39,7 @@
 //! inventory): Entity 0-7 (`Entity.java:257,265-271`), LivingEntity 8-14
 //! (flags 8, HEALTH **9**, particles 10, ambience 11, arrow 12, stinger 13,
 //! sleeping 14 — `LivingEntity.java:184-190` static declaration order; the
-//! live stock probe `scratchpad/entities/logs/probe-water.log` confirms
+//! live stock probe (local probe log) confirms
 //! FLOAT health at 9), Mob 15 (`Mob.java:103,308-310`, the single
 //! `DATA_MOB_FLAGS_ID`). `Monster` defines NO synched data (whole-file grep:
 //! `defineSynchedData` absent). Enderman's first define therefore gets

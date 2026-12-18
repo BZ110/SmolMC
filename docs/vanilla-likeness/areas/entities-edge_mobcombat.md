@@ -440,7 +440,7 @@ F2 family comes from m02 (KILLED) plus the episode-count assertions
 
 ## Run results
 
-Append-only logs in `scratchpad/entities/mobcombat_*.log` (working copy
+Append-only logs in local log/artifact (`mobcombat_*.log`) (working copy
 `${VL_WORK_DIR:-/tmp/vl-work}/ent-mobcombat`, base main `72d9a8e`). All results
 remain **gate-1 validated** (automated review).
 

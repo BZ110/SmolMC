@@ -11,8 +11,7 @@ existing-test edits). Copy: isolated copy `ent-hoglin` under the vl-work dir
 changes, carried as-is; `unz` read-only symlink; NOT refreshed over
 unrecovered work).
 Staging: `staging/entities/` in the copy (manifest `staging/entities/
-MANIFEST.txt`, sha256; `mutate.sh`; build lock `scratchpad/entities/
-build.lock`). All tests are **Awaiting validation**.
+MANIFEST.txt`, sha256; `mutate.sh`; local build lock). All tests are **Awaiting validation**.
 The SmolMC reds are the uniform `commands.summon.failed` D1 setup mask —
 hoglin/zoglin are absent from BOTH summon rosters (`replication/mobs.rs`
 MobKind = 6 mobs cow/pig/sheep/zombie/skeleton/creeper;
@@ -575,7 +574,7 @@ fixed — no PRODUCTION defect was observed or claimed:
 
 - **Gate-3 (stock shard, FINAL — round-8)**: 13/13 PASSED, rc=0,
   `--ignored --test-threads=1`, `VL_REFERENCE_ROOT=<main>`, 301.03s —
-  `scratchpad/entities/logs/round-8-gate3-stock.log`. Rounds 4-7 each
+  local log (`round-8-gate3-stock.log`). Rounds 4-7 each
   ended 11/2 with every red root-caused and probe-green BEFORE the final
   shard (probes r5f, r6d, r6e, r7×3, r7b×3, r8×3); the round-7 pair
   (H12 sum-4 = vanilla's own 1/40 merge absorption; H8 pure-push row vs
@@ -585,7 +584,7 @@ fixed — no PRODUCTION defect was observed or claimed:
   (`commands.summon.failed` — hoglin/zoglin absent from BOTH the MobKind
   roster (`replication/mobs.rs`, 6 mobs) and the summon handler roster
   (`commands/handlers.rs` `summed()`)); 13 stock witnesses ignored —
-  `scratchpad/entities/logs/round-8-gate2-smolmc.log`. The D1 mask is the
+  local log (`round-8-gate2-smolmc.log`). The D1 mask is the
   accepted MISSING-FUNCTIONALITY class (wave-1 pattern) — NOT weakened;
   the stock witnesses carry the contract.
 - **Gate-4 (mutation, throwaway copy `ent-hoglin-mut`)**: M1 (support
@@ -600,7 +599,7 @@ fixed — no PRODUCTION defect was observed or claimed:
   witness logs `gate4-mutation-M1.log`, `gate4-mutation-M2.log`.
 - **Staging**: `staging/entities/MANIFEST.txt` (sha256, copy-relative
   paths; `shasum -c` from the copy root OK ×3); build lock
-  `scratchpad/entities/build.lock` (serial discipline — one cargo
+  local build lock (serial discipline — one cargo
   invocation at a time against `target/vanilla-likeness-opt`). No
   production, existing-test, shared-harness, or main-checkout edit; all
   tests remain **Awaiting validation** (parent alone integrates).

@@ -386,7 +386,7 @@ assertions cannot see the missing randomisation.
 ## Run results
 
 SmolMC shard, isolated copy, `--test-threads=4` (logs
-`scratchpad/entities/sounds_smol1.log` — first run —
+local log/artifact (`sounds_smol1.log`) — first run —
 `sounds_smol2.log` — re-run after the T4/T5 fixes, and
 `sounds_smol3.log` — fix-round re-run with T8 added; gate log
 `sounds_gate.log`, runner `sounds_run.sh` — gate-before-lock, documented
@@ -435,7 +435,7 @@ at most 2 threads; T6's long exact-tick witness uses 1.
 
 Run 1 — `edge_sounds_matrix::stock` (4 witnesses, `--ignored
 --test-threads=2`, `VL_REFERENCE_ROOT` = the main checkout's imported 26.3,
-live unmodified vanilla, OpenJDK 25; log `scratchpad/entities/sounds_stock1.log`):
+live unmodified vanilla, OpenJDK 25; log local log/artifact (`sounds_stock1.log`)):
 
 **4 passed, 0 failed (95.07 s).**
 
@@ -447,7 +447,7 @@ live unmodified vanilla, OpenJDK 25; log `scratchpad/entities/sounds_stock1.log`
 | T7 `zombie_step_...` | PASS | the chasing zombie emits `entity.zombie.step` (0.15, 1.0, HOSTILE) inside the chase corridor within 120 ticks |
 
 Run 2 (first attempt) — `edge_sounds_variants::stock` (2 witnesses,
-`--ignored --test-threads=2`, log `scratchpad/entities/sounds_stock2.log`):
+`--ignored --test-threads=2`, log local log/artifact (`sounds_stock2.log`)):
 
 **1 passed, 1 failed (97.53 s), rc=101.**
 
@@ -469,11 +469,11 @@ T5 now summons the baby `{Age:-1,AgeLocked:1b}` and asserts the synched baby
 flag (index 16 = true) as the precondition's positive evidence before any
 baby-sound row. T4 also gained cooldown hygiene (bare-hand hurt punch first,
 then wait out the damage-cooldown window before the Strength sword kills —
-trap 12). Re-run after the fix: log `scratchpad/entities/sounds_stock2b.log`,
+trap 12). Re-run after the fix: log local log/artifact (`sounds_stock2b.log`),
 result recorded below.
 
 Run 3 — `edge_sounds_cadence::stock` (1 long exact-tick witness,
-`--ignored --test-threads=1`, log `scratchpad/entities/sounds_stock3.log`):
+`--ignored --test-threads=1`, log local log/artifact (`sounds_stock3.log`)):
 
 **1 passed, 0 failed (68.08 s), rc=0.** The witness proves on live vanilla
 that after a landed hurt at tick t the mob emits NO ambient inside
@@ -483,7 +483,7 @@ an ambient DOES arrive by t+1081, stepping one tick at a time for 1081
 per-tick observations.
 
 Run 2 re-run (fixed T4/T5) — same filter, log
-`scratchpad/entities/sounds_stock2b.log`: **2 passed, 0 failed (94.32 s),
+local log/artifact (`sounds_stock2b.log`): **2 passed, 0 failed (94.32 s),
 rc=0.** T4 and T5 both green on live vanilla 26.3 with the bare-hand-first
 hurt sequence, the damage-cooldown wait, and the `{Age:-1,AgeLocked:1b}`
 baby. **All 7 stock witnesses are now green** (4 + 2 + 1 across
@@ -494,7 +494,7 @@ mask, not an expectation error.
 Fix-round run 4 — `edge_sounds_matrix::stock` AFTER the B1/R2/R3 changes
 (5 witnesses: T1 with the R3 unattributable-SoundEntity check, T7 with the
 R2 walked-proof gate, and the NEW T8 pig-eat witness; `--ignored
---test-threads=2`, log `scratchpad/entities/sounds_stock_t8b.log`):
+--test-threads=2`, log local log/artifact (`sounds_stock_t8b.log`)):
 
 **5 passed, 0 failed (94.78 s), rc=0.** T8 green on live vanilla: the
 carrot-fed adult emits exactly one oracle-variant eat id (fields exact:
@@ -504,7 +504,7 @@ check stays silent on both backends (no SoundEntity traffic in T1's
 window), and the R2 walked-proof passes (the stock chase walks ≥1.67
 blocks). Pre-fix empirical reproducer for the eat path (the four feed
 shapes, including the AgeLocked-baby no-eat finding): probe log
-`scratchpad/entities/sounds_probe4.log` (1 passed, rc=0; probe file
+local log/artifact (`sounds_probe4.log`) (1 passed, rc=0; probe file
 removed from the deliverable afterwards).
 
 ## Mutation / negative controls (gate-4 prep)
@@ -512,7 +512,7 @@ removed from the deliverable afterwards).
 Throwaway isolated copy (same isolation contract as the deliverable copy,
 separate `CARGO_TARGET_DIR`; NOT the deliverable copy; production files
 there are mutated, run, restored, sha256-verified after every case; logs
-`scratchpad/entities/sounds_mut_<id>.log`, driver `sounds_mutate.sh`, gate
+local log/artifact (`sounds_mut_<id>.log`), driver `sounds_mutate.sh`, gate
 log shared). Kill criterion for the already-red
 tests: the mutation's OWN effect must appear as NEW failure rows on top of
 the smol2 baseline signature (baseline: T2/T3 = single cow-volume row).

@@ -9,7 +9,7 @@ Mode: EXPAND/TESTS-ONLY (no production, no shared-harness application, no
 existing-test edits). Copy: isolated copy `ent-witch` under the vl-work dir
 (rsync of main HEAD `65d41cd` + the 19 concurrent working-tree production
 changes, carried as-is; NOT refreshed over unrecovered work).
-Staging: `.agent-state/agent/runs/witch-gates/` (manifest
+Staging: local gate-run logs (manifest
 `MANIFEST.txt`, sha256 copy-root-relative; `MOD_RS_INSERT.txt`;
 `mutate.sh`; build lock). All tests are **Awaiting validation**.
 The SmolMC reds are the uniform `commands.summon.failed` D1 setup mask —
@@ -357,7 +357,7 @@ files).
 
 ## Gate evidence
 
-All logs under `.agent-state/agent/runs/witch-gates/` (git-ignored).
+All logs under local gate-run logs (git-ignored).
 
 **gate-2 (smolmc, FINAL bytes)** — `round-3-gate2-smolmc.log`:
 `cargo test -p smolmc-sessions --features vanilla-likeness --lib

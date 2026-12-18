@@ -6,7 +6,7 @@
 //! WAVE 1 (piglin + piglin_brute) is INTEGRATED at `7b13ef6` with gate-1
 //! ACCEPT recorded in `docs/vanilla-likeness/areas/entities-edge_tax_monsters_piglin.md`
 //! (main `c63bda1`). This wave covers ONLY `hoglin` + `zoglin`
-//! (`.agent-state/SCOUT_PIGLIN_MAP.md` §1 "Secondary" + §6 candidate rows
+//! (piglin-family scout inventory §1 "Secondary" + §6 candidate rows
 //! 6/7/8-hoglin/3-hoglin); every wave-1 surface (barter, admire, piglin
 //! anger, guarded blocks, piglin zombification, brute) is OUT of scope here.
 //!

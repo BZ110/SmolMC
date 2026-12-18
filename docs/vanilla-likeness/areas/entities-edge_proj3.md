@@ -2,7 +2,7 @@
 
 Slice: **edge_proj3** (entities E-family; EXPAND/AUDIT author, 2026-12-11).
 Mode: tests only — no production edits, no shared-harness edits, no existing
-test-contract edits. Copy: `/tmp/vl-work/ent-proj3` (created from the main
+test-contract edits. Copy: `${VL_WORK_DIR:-/tmp/vl-work}/ent-proj3` (created from the main
 checkout `0155dc529ffc5bfb2801935ad9aa5fb2e3e619f7` via
 `scripts/vanilla_likeness/isolated_copy.sh ent-proj3`). All tests are
 **gate-1 validated — ACCEPT (automated review, 2026-12-11)**; four-gate

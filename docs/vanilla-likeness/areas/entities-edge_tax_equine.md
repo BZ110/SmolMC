@@ -4,13 +4,13 @@ Slice: **edge_tax_equine** (entities E-family; entity-type-taxonomy
 scout gap row "horse taming/jump/variants/chest/temper; llama
 strength/caravan/spit" — `COVERAGE_ENTITIES.md` §ENTITY-TYPE TAXONOMY
 scout). Mode: EXPAND/TESTS-ONLY (no production, no shared-harness, no
-existing-test edits). Copy: `/tmp/vl-work/ent-tax-equine` (created from
+existing-test edits). Copy: `${VL_WORK_DIR:-/tmp/vl-work}/ent-tax-equine` (created from
 the main checkout via `scripts/vanilla_likeness/isolated_copy.sh
 ent-tax-equine` at base `72d9a8e`; main moved to `58a946a` (edge_mobcombat
 integrated) DURING the slice — the slice files are disjoint from
 mobcombat, the registration patch is generated against the LIVE main
 bytes, and the copy was NOT refreshed over unrecovered work). Staging:
-`scratchpad/entities/staging/edge_tax_equine/` (manifest
+local staging directory (manifest
 `edge_tax_equine_staging.sha`, patch
 `edge_tax_equine_registration.patch`). All tests are
 **gate-1 validated — INTEGRATED in `a9f70b4` (automated review, 2026-12-13; fresh non-author sessions; NOT independent human review).**
@@ -540,7 +540,7 @@ bytes.)
 ## Mutation / negative validation
 
 **Methodology** (per the drops2/G5/G7 protocol): throwaway copy
-`/tmp/vl-work/ent-tax-equine-mut` (rsync minus `target/`, byte-synced to
+`${VL_WORK_DIR:-/tmp/vl-work}/ent-tax-equine-mut` (rsync minus `target/`, byte-synced to
 the authoring bytes before each round); 18 mutants — one+ per assertion
 family (`edge_tax_equine_mut_table.py`: m01-m02 temper roll windows,
 m03-m04 H3 jump-sound volume + dead-impulse, m05 unsaddled-gate silence,

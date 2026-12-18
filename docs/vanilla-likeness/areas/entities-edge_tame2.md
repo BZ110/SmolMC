@@ -3,7 +3,7 @@
 Slice: **edge_tame2** (entities E-family; coordinator task 2026-12-11:
 HORSE/LLAMA TAMING + LLAMA FEEDING). Mode: EXPAND/AUDIT (tests only; no
 production, no shared-harness, no existing-test edits). Copy:
-`/tmp/vl-work/ent-tame2` (created from the main checkout via
+`${VL_WORK_DIR:-/tmp/vl-work}/ent-tame2` (created from the main checkout via
 `scripts/vanilla_likeness/isolated_copy.sh ent-tame2`; per the slice brief
 no git was run against the main checkout, so the snapshot identity is the
 copy + its logs). All tests are **gate-1 validated — ACCEPT (automated
@@ -364,7 +364,7 @@ First fixed-baseline round (7 dual cases at the time): stock 3 passed /
    trailing space for an empty `nbt`; both backends reject it with
    `command.unknown.argument` (trap 14). Isolated by the probe test
    (`edge_tame2_probe_run.log`, kept at
-   `scratchpad/entities/edge_tame2_probe.rs.bak`): ROW1/5/6/7 (trailing
+   local log/artifact (`edge_tame2_probe.rs.bak`)): ROW1/5/6/7 (trailing
    space) fail, ROW3 (identical, no trailing space) succeeds, ROW2/4
    (`{}` / 1-arg) succeed. Fixed with the local `summon_wait_trim`
    wrapper (shared helpers untouched; patch proposed under "Harness
@@ -844,7 +844,7 @@ The r1 round ran five mutants (M1-M5, logs `edge_tame2_mutations.log` +
 GATE-1 process mutants and the r3 sensitivity mutants (M6-M12, logs
 `edge_tame2_r4_mutations.log` + `edge_tame2_r4_mutM{1..12}.log`). All
 run against stock vanilla 26.3 in the throwaway copy
-(`/tmp/vl-work/ent-tame2-mut`, sources re-synced to the fixed slice, own
+(`${VL_WORK_DIR:-/tmp/vl-work}/ent-tame2-mut`, sources re-synced to the fixed slice, own
 target clone). Each mutant flips exactly ONE expectation to a
 plausible-wrong value, runs the exact stock witness, and must fail on the
 flipped assertion with the real observed value (never a setup panic or
@@ -874,7 +874,7 @@ the window).
 ### r4 mutants (GATE-1 process set + r3 sensitivity) — 12/12 KILLED
 
 Session 17:53-18:07 (`edge_tame2_r4_mutations.log`, driver
-`edge_tame2_r4_mutate.sh`, throwaway copy `/tmp/vl-work/ent-tame2-mut`
+`edge_tame2_r4_mutate.sh`, throwaway copy `${VL_WORK_DIR:-/tmp/vl-work}/ent-tame2-mut`
 re-synced to the final sources, own 17G target; gate memused<62000 +
 swap waiver before ONE lock acquisition; every mutant restores from the
 authoring copy and `cmp`s clean — 12× RESTORED-CMP-OK). Every kill is a
@@ -904,7 +904,7 @@ with zero uncontrolled damage.
 ### r5 mutants (anchor re-verification + new legs) — 7/7 fresh KILLED
 
 Session 21:12-21:19 (`edge_tame2_r5_mutations.log`, driver
-`edge_tame2_r5_mutate.sh`, throwaway copy `/tmp/vl-work/ent-tame2-mut`
+`edge_tame2_r5_mutate.sh`, throwaway copy `${VL_WORK_DIR:-/tmp/vl-work}/ent-tame2-mut`
 re-synced to the r5 bytes — SYNC-CMP-OK ×3; a tree diff verified the
 copy is byte-identical to the authoring copy EXCEPT the three slice
 files, which the driver syncs; gate memused<62000 + swap waiver before
@@ -1173,7 +1173,7 @@ mask; gate-3 stock 15/15 349.80s + individual re-runs; gate-4 mutations
 breeding recorded as named unowned gap G22 (coverage ledger). Prior
 disposition: r5 = the post-scoped-REJECT fix cycle — B-1..B-7 + R-1..R-8
 dispositioned in the ledger section. Staging provenance:
-`scratchpad/entities/staging/` (manifest `edge_tame2_r5_staging.txt`; the
+local staging directory (manifest `edge_tame2_r5_staging.txt`; the
 r4 manifest `edge_tame2_staging.txt` preserved); the coordinator
 integrated the four files + the additive `mod.rs` block (blank line +
 `mod edge_tame2_support; mod edge_tame2_horse; mod edge_tame2_llama;`)

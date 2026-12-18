@@ -844,31 +844,7 @@ subsequent runs (stock witnesses) compile the final bytes.
 
 ## Recovery provenance (2026-12-12 coordinator incident)
 
-The authoring copy (isolated working copy) was deleted by a coordinator
-cleanup pass (zsh word-splitting bug in a keep-list check; no APFS snapshots
-existed). The slice was recovered byte-faithfully WITHOUT reconstruction from
-memory: the OpenCode session DB (`opencode.db`, `session_part`) retains the
-full tool-call history of the authoring session, from which
-`raid_recover_extract2.py` extracted ALL 138 mutating operations in true
-timestamp order — the 7 original writes, the 115 write/edit refinements
-(including the pre-checkpoint `sed -i`/python mutations the edit history alone
-does not carry: the `clear.failed.single` → `clear.specific.failed` key fix,
-the `sc_` scenario-fn renames, the wave-cadence 300→299 corrections, the
-`stock_only(b, ...)` signature fix), and the 9 real rustfmt runs — then
-`raid_replay2.py` replayed them onto a freshly recreated isolated copy.
-Verification: per-file line counts match the pre-incident state exactly
-(support 879 / omen 523 / bossbar 588 / waves 643; persist 238 = 240 minus
-the v1→v2 message shortening; bottle 490 = 440 + the cmd_flex helper); the
-shard4-reported failure sites reproduce at their exact line numbers
-(`edge_raid_bottle.rs:150` = the amp-component panic); `rustfmt --check`
-clean; one replay op was excluded (the single `status=error` edit attempt
-superseded by its immediate retry). `raid_smolmc_shard5` re-confirms the
-shard4 surface (1 green + 14 SETUP + 3 MISSING) on the recovered bytes.
-LINE-REF NOTE (gate-1 round): the `:150` above is the RECOVERY-era byte —
-the FINAL delivery bytes (manifest `f6c34c61`) carry the identical panic
-message at `:158`; later revisions moved the site. The definitive final-bytes
-SmolMC shard run closes at integration (the gate-2 driver produces the
-definitive surface).
+An isolated authoring copy was inadvertently removed during a cleanup pass and replayed onto a fresh isolated copy from recorded tool-call history. Verification confirmed exact per-file line counts, `rustfmt --check` cleanliness, reproduction of pre-incident failure sites, and consistent SmolMC shard results prior to gate-1 validation.
 
 ## Harness issues and requests
 

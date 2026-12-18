@@ -3,7 +3,7 @@
 Slice: **edge_tax_monsters_ranged_enderman** (entities E-family;
 entity-type-taxonomy scout rank-9 row "enderman behavior"). Mode:
 EXPAND/TESTS-ONLY (no production, no shared-harness application, no
-existing-test edits). Copy: `/tmp/vl-work/ent-enderman` (fresh rsync of main
+existing-test edits). Copy: `${VL_WORK_DIR:-/tmp/vl-work}/ent-enderman` (fresh rsync of main
 HEAD `c3f8c40`; `unz` symlinked read-only; NOT refreshed over unrecovered
 work). Staging: `staging/entities/` in the copy (manifest
 `staging/entities/MANIFEST.txt`, sha256). All tests are **gate-1 validated —
@@ -216,7 +216,7 @@ pinned bytes (Gate-3, `gate3-stock.log`, rc=0).
 ## Negative / mutation validation evidence
 
 **Mutation (GATE-4, LABEL: expectation-constant form)** — throwaway copy
-`/tmp/vl-work/ent-enderman-mut` (rsync of the final bytes; NOT the author
+`${VL_WORK_DIR:-/tmp/vl-work}/ent-enderman-mut` (rsync of the final bytes; NOT the author
 copy), run against live stock 26.3:
 
 - Baseline: `stock_enderman_hurt_by_player_angers_creepy_before_stared_at`
@@ -261,12 +261,12 @@ SmolMC side of these rows executes nothing past the summon precondition,
 so no production surface is reachable for a behavioral mutant; the
 stock witness runs the unmodified 26.3 jar, which is read-only).
 
-## Gate evidence (2026-12-16, isolated copy `/tmp/vl-work/ent-enderman`)
+## Gate evidence (2026-12-16, isolated copy `${VL_WORK_DIR:-/tmp/vl-work}/ent-enderman`)
 
 - **Gate-1 (compile)**: `cargo check -p smolmc-sessions
   --features vanilla-likeness --tests` — zero errors, zero warnings from
   the two slice files (post-correction bytes).
-- **Gate-2 (SmolMC)**: `scratchpad/entities/logs/gate2-smolmc.log` —
+- **Gate-2 (SmolMC)**: local log (`gate2-smolmc.log`) —
   `1 passed; 9 failed; 9 ignored; 15633 filtered out`, rc=101; the 1
   pass is the support self-check (pure local identity control); all 9
   failures at the single summon-precondition site
@@ -274,7 +274,7 @@ stock witness runs the unmodified 26.3 jar, which is read-only).
   uniform D1 mask (ERD-01). No assertion after the precondition executed.
 - **Gate-3 (stock 26.3, `--ignored --test-threads=1 --nocapture`,
   `VL_REFERENCE_ROOT` = main checkout)** — CORRECTED bytes:
-  `scratchpad/entities/logs/gate3-stock.log` —
+  local log (`gate3-stock.log`) —
   `9 passed; 0 failed; 0 ignored`, rc=0, 192.80 s, on the final pinned
   bytes (manifest `staging/entities/MANIFEST.txt`: core
   `97e57ebe…`, support `7642b095…`, mod.rs `d2c71d7e…`). `--nocapture`

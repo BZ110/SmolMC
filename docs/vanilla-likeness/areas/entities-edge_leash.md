@@ -13,7 +13,7 @@
    - `vanilla_likeness::entities::edge_leash_`: **2 passed** (`edge_leash_support::tests`), **9 failed** (live SmolMC missing lead/knot/camel/oak_boat/armor_stand/sulfur_cube handling, `rc=101`, `0` decode errors), **9 ignored** (`_stock`).
 3. **Gate-3 (Live unmodified Stock 26.3 witnesses):**
    - `edge_leash_matrix::` (2/2 PASS) + `edge_leash_physics::` (4/4 PASS) + `edge_leash_knots::` (3/3 PASS) = **9/9 PASS** (`0` failed).
-4. **Gate-4 (Throwaway mutations in `/tmp/vl-work/mut-leash`, deleted after verification):**
+4. **Gate-4 (Throwaway mutations in `${VL_WORK_DIR:-/tmp/vl-work}/mut-leash`, deleted after verification):**
    - Mutation 1 (`packets.rs` `Cb::MountScreenOpen` `entity_id: r.i32()?` -> `r.varint()?`): target `cb_mount_screen_open_roundtrip` failed specifically (`rc=101`, `DecodeError("3 trailing bytes")`); companion `component_instrument_registry_inline_and_negative_reject` passed (`1 passed; 0 failed`).
    - Mutation 2 (`edge_leash_support.rs` `IDX_HAPPY_GHAST_LEASH_HOLDER` `18` -> `19`): target `leash_camel_happy_ghast_stock` failed specifically (`rc=101`); companion `leash_knot_transfer_stock` passed (`1 passed; 0 failed`).
 

@@ -91,7 +91,7 @@ dual!(
 /// via `isAngryAt` and its `start()` (`:574-578`) calls
 /// `setBeingStaredAt` — taking over the TARGET flag from the running
 /// HurtByTargetGoal (observed live: CREEPY at damage+1, STARED_AT at
-/// damage+3, `scratchpad/entities/logs/probe-latedamage.log`).
+/// damage+3, local probe log).
 /// PATH: operator `/damage ... 1.0 minecraft:generic by <op>` AFTER the
 /// enderman has ticked (a same-tick damage stores timestamp 0, equal to
 /// `HurtByTargetGoal`'s initial `timestamp` field, so `canUse` would stay

@@ -25,7 +25,7 @@ family after G5 patrol (`edge_patrol`).
 - **`vehicles_villagers` OWNS the two SmolMC-side natural-spawn positive
   controls** (`natural_spawner_respects_24_block_player_exclusion_zone`
   :610+ and the dark-night + glowstone + cap-70 control; both FAIL on SmolMC
-  — pre-existing red evidence cited from `scratchpad/recovered-entities-run1.log`
+  — pre-existing red evidence cited from local run log (`recovered-entities-run1.log`)
   lines 734-736, not re-run here). The 24-block / `MIN_SPAWN_DISTANCE = 24`
   exclusion (`NaturalSpawner.java:252-254`, d² > 576) is owned there and only
   CITED by this slice's fixture geometry (the dark pockets are placed > 24
@@ -213,7 +213,7 @@ panics at `require_natural_spawn_surface` with the uniform mask
 **ENT-edge_natspawn-01** (the designed red carries the mask; the stock
 witness carries the contract). The pre-existing red evidence for exactly this
 surface is the two SmolMC-only positive-control tests in `vehicles_villagers`
-(they FAIL on SmolMC — `scratchpad/recovered-entities-run1.log:734-736`);
+(they FAIL on SmolMC — local run log (`recovered-entities-run1.log:734-736`));
 cited, not re-run.
 
 **Second structural reason (mutation control m07).** SmolMC never applies mob
@@ -431,7 +431,7 @@ module set) verified the frozen-driver premises empirically:
 ## Negative / mutation validation evidence
 
 Mutation round on the throwaway copy `ent-natspawn-mut` (never the working
-copy, never main), driver `scratchpad/entities/natspawn_mut.sh` +
+copy, never main), driver local log/artifact (`natspawn_mut.sh`) +
 `natspawn_mut_table.py`, loop `natspawn_mut_all.sh`, progress
 `natspawn_mut_progress.log`, verdicts `natspawn_mut_table.txt`, per-mutant
 logs `natspawn_mut_m0*.log`. Methodology (G5 precedent, kill-grep flaw
@@ -481,7 +481,7 @@ counted mobs are NoAI and stay put; vanilla tracking does not re-broadcast).
 ## Stock witness results
 
 Single-threaded runs (long exact-tick witnesses), fresh world per launch,
-`VL_REFERENCE_ROOT` set; logs `scratchpad/entities/natspawn_stock1.log` and
+`VL_REFERENCE_ROOT` set; logs local log/artifact (`natspawn_stock1.log`) and
 `natspawn_stock2.log`.
 
 - **stock1 (pre-fix)**: 5 passed / 3 failed. The three cap twins
@@ -512,7 +512,7 @@ Single-threaded runs (long exact-tick witnesses), fresh world per launch,
 **1 passed; 5 failed; 8 ignored** — the 5 failures are ALL the uniform
 `SETUP MASK (ENT-edge_natspawn-01)` panic at
 `edge_natspawn_support.rs:132` (verified 5× grep on
-`scratchpad/entities/natspawn_smol2.log`); the 8 ignored = 5 stock twins +
+local log/artifact (`natspawn_smol2.log`)); the 8 ignored = 5 stock twins +
 3 probes. The 1 pass = `edge_natspawn_support_self_check` (pure arithmetic,
 runs on both backends). Exactly the designed reds; no unexpected failure, no
 compile error. Earlier shard run `natspawn_smol1` (pre-probe-`#[ignore]`)

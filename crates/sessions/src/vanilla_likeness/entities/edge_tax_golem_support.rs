@@ -35,7 +35,7 @@
 //!   HEALTH **9**, particles 10, ambience 11, arrow 12, stinger 13,
 //!   sleeping 14. The `defineSynchedData` CALL order (`:325-333`) differs
 //!   (health sixth) but does NOT set the wire id — the live stock probe
-//!   (`scratchpad/entities/logs/probe-water.log`, t25
+//!   (local probe log, t25
 //!   `EntityData { id: <golem>, values: [(9, Float(3.0))] }` after one drown
 //!   tick) confirms FLOAT health at index **9**. NOTE: the committed
 //!   `edge_tax_land_allay_support.rs` inventory claims "health 13" — that
