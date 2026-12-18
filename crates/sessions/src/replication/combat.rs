@@ -306,6 +306,34 @@ impl InstanceDir {
         }
         self.sync_block_deadline(target);
     }
+
+    /// `Husk.doHurtTarget`: the `HUNGER` instance of a landed empty-hand
+    /// hit, added via `addEffect` — even a 0-tick instance (EASY) is
+    /// added and sent, then removed by the next effect tick.
+    pub(crate) fn apply_hunger_effect(&mut self, target: i32, duration_ticks: i32, now: Instant) {
+        let Some(shared) = self.members.get(&target).and_then(|m| m.game.clone()) else {
+            return;
+        };
+        {
+            let mut game = shared.lock().unwrap();
+            if !game.dead
+                && let Some(pkt) = game
+                    .effects
+                    .apply(
+                        target,
+                        crate::effects::EffectKind::Hunger,
+                        0,
+                        duration_ticks,
+                        now,
+                    )
+                    .packet
+            {
+                self.broadcast_critical(target, vec![pkt], true);
+            }
+        }
+        self.sync_block_deadline(target);
+    }
+
     fn sound(&self, id: i32, name: &str, position: [f64; 3]) {
         let mut bytes = [0u8; 8];
         let seed = if openssl::rand::rand_bytes(&mut bytes).is_ok() {
@@ -6530,6 +6558,7 @@ fn mob_type_name(kind: super::mobs::MobKind) -> &'static str {
         MobKind::Pig => "pig",
         MobKind::Sheep => "sheep",
         MobKind::Zombie => "zombie",
+        MobKind::Husk => "husk",
         MobKind::Vindicator => "vindicator",
         MobKind::Skeleton => "skeleton",
         MobKind::Creeper => "creeper",

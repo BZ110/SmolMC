@@ -415,6 +415,8 @@ pub const ENTITY_SMALL_FIREBALL: i32 = 121;
 pub const ENTITY_SNOWBALL: i32 = 123;
 pub const ENTITY_TNT: i32 = 136;
 pub const ENTITY_ZOMBIE: i32 = 154;
+/// `EntityTypes.HUSK` (generated ENTITY_TYPES index 68).
+pub const ENTITY_HUSK: i32 = 68;
 pub const ENTITY_VINDICATOR: i32 = 144;
 /// `minecraft:blaze` network id (harness `ENTITY_TYPES` index 14).
 pub const ENTITY_BLAZE: i32 = 14;

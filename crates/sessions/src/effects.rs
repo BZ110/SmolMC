@@ -494,7 +494,9 @@ impl ActiveEffects {
     ) -> ApplyResult {
         let mut out = ApplyResult::default();
         let infinite = duration_ticks == -1;
-        if !infinite && duration_ticks <= 0 {
+        // `LivingEntity.addEffect` adds even a 0-tick instance (EASY husk
+        // hunger): the packet goes out and the next effect tick removes it.
+        if !infinite && duration_ticks < 0 {
             return out;
         }
         let expires_at = if infinite {

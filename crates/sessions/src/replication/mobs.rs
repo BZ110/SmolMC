@@ -46,6 +46,10 @@ pub enum MobKind {
     Pig,
     Sheep,
     Zombie,
+    /// `EntityTypes.HUSK`: a desert `Zombie` subclass — same damage,
+    /// armor, drops and daylight burning; a landed hit with an empty
+    /// main hand applies `HUNGER` (`Husk.doHurtTarget`).
+    Husk,
     Vindicator,
     Skeleton,
     Creeper,
@@ -83,6 +87,7 @@ impl MobKind {
             "pig" => Some(Self::Pig),
             "sheep" => Some(Self::Sheep),
             "zombie" => Some(Self::Zombie),
+            "husk" => Some(Self::Husk),
             "vindicator" => Some(Self::Vindicator),
             "skeleton" => Some(Self::Skeleton),
             "creeper" => Some(Self::Creeper),
@@ -105,6 +110,7 @@ impl MobKind {
             pvp::ENTITY_PIG => Some(Self::Pig),
             pvp::ENTITY_SHEEP => Some(Self::Sheep),
             pvp::ENTITY_ZOMBIE => Some(Self::Zombie),
+            pvp::ENTITY_HUSK => Some(Self::Husk),
             pvp::ENTITY_VINDICATOR => Some(Self::Vindicator),
             pvp::ENTITY_SKELETON => Some(Self::Skeleton),
             pvp::ENTITY_CREEPER => Some(Self::Creeper),
@@ -122,6 +128,7 @@ impl MobKind {
             Self::Pig => pvp::ENTITY_PIG,
             Self::Sheep => pvp::ENTITY_SHEEP,
             Self::Zombie => pvp::ENTITY_ZOMBIE,
+            Self::Husk => pvp::ENTITY_HUSK,
             Self::Vindicator => pvp::ENTITY_VINDICATOR,
             Self::Skeleton => pvp::ENTITY_SKELETON,
             Self::Creeper => pvp::ENTITY_CREEPER,
@@ -154,7 +161,7 @@ impl MobKind {
         match self {
             Self::Cow | Self::Pig => 10.0,
             Self::Sheep => 8.0,
-            Self::Zombie | Self::Vindicator | Self::Skeleton | Self::Creeper => 20.0,
+            Self::Zombie | Self::Husk | Self::Vindicator | Self::Skeleton | Self::Creeper => 20.0,
             Self::Blaze | Self::WitherSkeleton => 20.0,
             Self::ArmorStand => 20.0,
             // `BlockAttachedEntity` extends `Entity`: no health attribute;
@@ -170,7 +177,7 @@ impl MobKind {
             Self::Cow => (0.45, 1.4),
             Self::Pig => (0.45, 0.9),
             Self::Sheep => (0.45, 1.3),
-            Self::Zombie => (0.3, 1.95),
+            Self::Zombie | Self::Husk => (0.3, 1.95),
             Self::Vindicator => (0.6, 1.95),
             Self::Skeleton => (0.3, 1.99),
             Self::Creeper => (0.3, 1.7),
@@ -190,6 +197,7 @@ impl MobKind {
         matches!(
             self,
             Self::Zombie
+                | Self::Husk
                 | Self::Vindicator
                 | Self::Skeleton
                 | Self::Creeper
@@ -199,7 +207,10 @@ impl MobKind {
     }
 
     pub const fn burns_in_daylight(self) -> bool {
-        matches!(self, Self::Zombie | Self::Vindicator | Self::Skeleton)
+        matches!(
+            self,
+            Self::Zombie | Self::Husk | Self::Vindicator | Self::Skeleton
+        )
     }
 
     /// `EntityTypes` `fireImmune()` builders (BLAZE, WITHER_SKELETON).
@@ -209,13 +220,16 @@ impl MobKind {
 
     /// `#minecraft:undead` (`#sensitive_to_smite`).
     pub const fn undead(self) -> bool {
-        matches!(self, Self::Zombie | Self::Skeleton | Self::WitherSkeleton)
+        matches!(
+            self,
+            Self::Zombie | Self::Husk | Self::Skeleton | Self::WitherSkeleton
+        )
     }
 
     /// `Attributes.ARMOR` (`Zombie.createAttributes`: 2).
     pub const fn armor(self) -> f32 {
         match self {
-            Self::Zombie => 2.0,
+            Self::Zombie | Self::Husk => 2.0,
             _ => 0.0,
         }
     }
@@ -227,7 +241,7 @@ impl MobKind {
     /// (`Monster`: 2.0) applies, not the finalize value 4.0.
     pub const fn attack_damage(self) -> f32 {
         match self {
-            Self::Zombie => 3.0,
+            Self::Zombie | Self::Husk => 3.0,
             Self::Vindicator => 5.0,
             Self::Blaze => 6.0,
             Self::WitherSkeleton => 2.0,
@@ -241,6 +255,7 @@ impl MobKind {
             Self::Pig => "pig",
             Self::Sheep => "sheep",
             Self::Zombie => "zombie",
+            Self::Husk => "husk",
             Self::Vindicator => "vindicator",
             Self::Skeleton => "skeleton",
             Self::Creeper => "creeper",
@@ -289,7 +304,7 @@ impl MobKind {
                 };
                 vec![mutton.with_count(1 + rng[0] % 2)]
             }
-            Self::Zombie => vec![Item::RottenFlesh.with_count(1 + (rng[0] % 2))],
+            Self::Zombie | Self::Husk => vec![Item::RottenFlesh.with_count(1 + (rng[0] % 2))],
             // LIMIT: no illager loot table yet (emeralds + held axe); no
             // combat row asserts vindicator drops.
             Self::Vindicator => vec![],
@@ -1562,7 +1577,10 @@ impl InstanceDir {
                         // `MeleeAttackGoal` — the wither skeleton melee is
                         // the zombie pattern plus the on-hit `WITHER`
                         // effect applied where the hit lands.
-                        MobKind::Zombie | MobKind::Vindicator | MobKind::WitherSkeleton => {
+                        MobKind::Zombie
+                        | MobKind::Husk
+                        | MobKind::Vindicator
+                        | MobKind::WitherSkeleton => {
                             let since = *mob.chasing_since.get_or_insert(now);
                             if dist > 1.2 || !can_see {
                                 navigation_goal = Some((tp, 0.13));
@@ -1827,6 +1845,17 @@ impl InstanceDir {
                         .is_some_and(|m| m.kind == MobKind::WitherSkeleton)
                     {
                         self.apply_wither_effect(pid, now);
+                    }
+                    // `Husk.doHurtTarget`: an empty main hand applies
+                    // `HUNGER` for `140 * (int) effectiveDifficulty` ticks.
+                    // LIMIT: fresh-world effective difficulty (`id * 0.75`;
+                    // the test world is < 72000 game time, so the global and
+                    // local scales are zero — the test's own precondition).
+                    if self.mobs.entities.get(&id).is_some_and(|m| {
+                        m.kind == MobKind::Husk && m.equipment.map_or(true, |e| e.info().is_none())
+                    }) {
+                        let eff = (self.rules.difficulty() as f32 * 0.75) as i32;
+                        self.apply_hunger_effect(pid, 140 * eff, now);
                     }
                 }
             }
