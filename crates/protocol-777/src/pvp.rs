@@ -511,6 +511,25 @@ pub fn entity_data_int(id: i32, index: u8, value: i32) -> Vec<u8> {
     o.byte(255);
     o.finish()
 }
+/// BYTE metadata entry at an arbitrary index (serializer 0):
+/// `AbstractArrow.ID_FLAGS` (index 8, critical bit 0) is the user.
+pub fn entity_data_byte(id: i32, index: u8, value: u8) -> Vec<u8> {
+    let mut o = Encoder::new(0x65);
+    o.varint(id);
+    o.byte(index);
+    o.varint(0);
+    o.byte(value);
+    o.byte(255);
+    o.finish()
+}
+/// `ClientboundGameEventPacket` (0x27): byte event id + float param
+/// (`PLAY_ARROW_HIT_SOUND` = 6).
+pub fn game_event(event: u8, param: f32) -> Vec<u8> {
+    let mut o = Encoder::new(0x27);
+    o.byte(event);
+    o.raw(&param.to_be_bytes());
+    o.finish()
+}
 /// Arbitrary-index FLOAT entity data (serializer 3): `VehicleEntity`
 /// `DATA_ID_DAMAGE` (index 10) is the only user.
 pub fn metadata_float_at(id: i32, index: u8, value: f32) -> Vec<u8> {

@@ -315,6 +315,23 @@ impl InstanceDir {
         };
         self.effects(id, position, 16., vec![pvp::sound(name, position, seed)]);
     }
+
+    /// A positioned `PLAYERS` sound with an explicit pitch
+    /// (`BowItem.releaseUsing`'s ARROW_SHOOT formula).
+    fn sound_pitched(&self, id: i32, name: &str, position: [f64; 3], pitch: f32) {
+        let mut bytes = [0u8; 8];
+        let seed = if openssl::rand::rand_bytes(&mut bytes).is_ok() {
+            i64::from_be_bytes(bytes)
+        } else {
+            self.metrics.combat_attacks.load(Relaxed) as i64
+        };
+        self.effects(
+            id,
+            position,
+            16.,
+            vec![pvp::player_sound(name, position, seed, 1.0, pitch)],
+        );
+    }
     fn try_block_shield(
         &mut self,
         game: &mut gameplay::State,
@@ -1169,6 +1186,12 @@ impl InstanceDir {
         for mid in observers {
             self.critical(mid, gameplay::Delivery::packets(None, vec![pkt.clone()]));
         }
+        // `AbstractArrow.onHitEntity`: `PLAY_ARROW_HIT_SOUND` (game event
+        // 6) goes to the owner when a player shoots a different player.
+        if shooter != target && self.members.contains_key(&shooter) {
+            let pkt = pvp::game_event(6, 0.0);
+            self.critical(shooter, gameplay::Delivery::packets(None, vec![pkt]));
+        }
         false
     }
 
@@ -1191,6 +1214,11 @@ impl InstanceDir {
             }
             super::entities::ArrowPayload::Spectral => {
                 self.apply_potion_effect(target, crate::effects::EffectKind::Glowing, 0, 200, now);
+            }
+            super::entities::ArrowPayload::Flame => {
+                // `AbstractArrow.onHitEntity`: `igniteForSeconds(5.0F)` —
+                // the burn flag flushes through the hazard tick.
+                self.ignite_player(target, 100);
             }
         }
     }
@@ -5895,6 +5923,19 @@ impl InstanceDir {
                                         }
                                     }
                                 }
+                                // `Enchantments.FLAME`: the `PROJECTILE_SPAWNED`
+                                // `Ignite(100.0F)` effect makes every launched
+                                // arrow burn (LIMIT: overrides a potion tip).
+                                if game.inventory.slots[bow_slot].enchantments().iter().any(
+                                    |(e, _)| {
+                                        Some(*e as u8)
+                                            == smolmc_protocol_777::components::enchantment_id(
+                                                "flame",
+                                            )
+                                    },
+                                ) {
+                                    payload = super::entities::ArrowPayload::Flame;
+                                }
                                 // `ItemStack.processDurabilityChange`:
                                 // creative keeps its durability.
                                 if game.mode != 1
@@ -5915,7 +5956,7 @@ impl InstanceDir {
                                 let dir = [-yr.sin() * pr.cos(), -pr.sin(), yr.cos() * pr.cos()];
                                 let speed = f64::from(power) * 3.0;
                                 let vel = [dir[0] * speed, dir[1] * speed, dir[2] * speed];
-                                arrow_launch = Some((origin, vel, power >= 1.0, payload));
+                                arrow_launch = Some((origin, vel, power >= 1.0, payload, power));
                             }
                         }
                     } else if active.kind == gameplay::UseKind::Trident
@@ -6002,12 +6043,26 @@ impl InstanceDir {
                         source.state.position,
                     );
                 }
-                if let Some((origin, vel, crit, payload)) = arrow_launch
+                if let Some((origin, vel, crit, payload, power)) = arrow_launch
                     && self
                         .sim_spawn_arrow(id, origin, vel, 2.0, crit, false, payload, now)
                         .is_some()
                 {
-                    self.sound(id, "minecraft:entity.arrow.shoot", origin);
+                    // `BowItem.releaseUsing`: ARROW_SHOOT at the player's
+                    // feet, pitch `1 / (nextFloat() * 0.4 + 1.2) + pow * 0.5`.
+                    let mut bytes = [0u8; 8];
+                    let r = if openssl::rand::rand_bytes(&mut bytes).is_ok() {
+                        ((f64::from_be_bytes(bytes) as u64) % 1_000_000) as f64 / 1_000_000.0
+                    } else {
+                        0.5
+                    };
+                    let pitch = 1.0f32 / (r as f32 * 0.4 + 1.2) + power * 0.5;
+                    self.sound_pitched(
+                        id,
+                        "minecraft:entity.arrow.shoot",
+                        source.state.position,
+                        pitch,
+                    );
                 }
                 if let Some((origin, vel)) = trident_launch {
                     // `TridentItem.releaseUsing` plays the throw sound at the

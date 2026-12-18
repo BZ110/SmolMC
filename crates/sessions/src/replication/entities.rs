@@ -142,6 +142,9 @@ pub(super) enum ArrowPayload {
     Poison(u8),
     /// `SpectralArrowItem`: `GLOWING` for 200 ticks.
     Spectral,
+    /// Flame bow: the arrow burns at launch (`Ignite(100.0F)` on
+    /// `PROJECTILE_SPAWNED`) and ignites the victim for 5 s on a hit.
+    Flame,
 }
 
 /// `SpectralArrowItem.createArrow` spawns the dedicated
@@ -405,7 +408,21 @@ impl InstanceDir {
             shooter,
         )];
         let mut viewers = HashSet::new();
-        self.sim_sync_viewers(id, position, &mut viewers, &spawn, &[]);
+        // `ProjectileWeaponItem.createProjectile`: a critical shot sets
+        // `setCritArrow(isCrit)` — `AbstractArrow.ID_FLAGS` (index 8)
+        // bit 0. A flame arrow spawns burning: `Ignite(100.0F)` on
+        // `PROJECTILE_SPAWNED` — `DATA_SHARED_FLAGS_ID` (index 0) bit 0.
+        // `sim_sync_viewers` delivers spawn packets only to new viewers,
+        // so the flags fold into the spawn delivery.
+        let mut initial = spawn;
+        let crit_pkt = crit.then(|| pvp::entity_data_byte(id, 8, 1));
+        if let Some(pkt) = crit_pkt {
+            initial.push(pkt);
+        }
+        if payload == ArrowPayload::Flame {
+            initial.push(pvp::entity_shared_flags(id, 1));
+        }
+        self.sim_sync_viewers(id, position, &mut viewers, &initial, &[]);
         self.sim.arrows.insert(
             id,
             Arrow {
@@ -1604,6 +1621,24 @@ impl InstanceDir {
                 last_out = probe;
             }
             if let Some((target, probe)) = hit_player {
+                // `ServerPlayer.canHarmPlayer`: while the PvP rule is off,
+                // a player-fired arrow passes through a player target — no
+                // damage, no side effects, the arrow keeps flying (the
+                // `hitTargetOrDeflectSelf` collision-bypass control).
+                if !self.rules.bool(crate::gamerules::Rule::Pvp)
+                    && self.members.contains_key(&arrow.shooter)
+                    && self.members.contains_key(&target)
+                {
+                    // The move completes: the player is not a collision for
+                    // the arrow (`stepMoveAndHit`), so it flies on.
+                    for i in 0..3 {
+                        arrow.position[i] += arrow.velocity[i];
+                        arrow.velocity[i] *= 0.99;
+                    }
+                    arrow.velocity[1] -= 0.05;
+                    self.sim.arrows.insert(id, arrow);
+                    continue;
+                }
                 let spd = (arrow.velocity[0].powi(2)
                     + arrow.velocity[1].powi(2)
                     + arrow.velocity[2].powi(2))
