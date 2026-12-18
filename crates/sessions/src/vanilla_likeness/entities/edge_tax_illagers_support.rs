@@ -1,0 +1,1063 @@
+//! `edge_tax_illagers_support` — ILLAGER FAMILY WAVE 1 (spellcasters cluster:
+//! EVOKER / ILLUSIONER / VEX / EVOKER_FANGS; `entities::edge_tax_monsters_*`).
+//!
+//! # Status
+//!
+//! AWAITING VALIDATION (every case). NONE of evoker / illusioner / vex /
+//! evoker_fangs is in SmolMC's CURRENT `MobKind` roster — `replication/
+//! mobs.rs:44-77` (16 variants: Cow, Pig, Sheep, Zombie, Vindicator,
+//! Skeleton, Creeper, Blaze, WitherSkeleton, ArmorStand, ItemFrame,
+//! GlowItemFrame, Painting, LeashKnot, OakBoat, Minecart) and
+//! `MobKind::from_name` (:80-99) refuses every other name; the `/summon`
+//! path replies `commands.summon.failed` (`commands/handlers.rs:1179`).
+//! NOTE: `edge_patrol_support.rs:298` cites the OBSOLETE 6-kind roster
+//! (cow/pig/sheep/zombie/skeleton/creeper) — do NOT copy that citation;
+//! the current roster is the 16-kind list above. Every SmolMC-side test
+//! fails at [`require_illager_surface`] (or, without it, at the first
+//! `/summon` via `edge_spawn_support::ok` — the uniform D1 red at
+//! `edge_spawn_support.rs:356`); the stock witnesses carry the contract.
+//!
+//! All paths are relative to `unz/net/minecraft/` unless marked
+//! `unz/data`. This module holds ONLY helpers, constants and the
+//! wire/mask/derivation inventories; every scenario lives in
+//! `edge_tax_monsters_evoker_core.rs` / `edge_tax_monsters_illusioner_core.rs`
+//! with its own VANILLA/PATH/EXPECT/WHY/DETECTS/LIMITS block.
+//!
+//! # Reuse (established cross-slice chain)
+//!
+//! Chains `edge_tax_monsters_witch_support::*` (the SAME chain the
+//! hoglin/piglin supports use: blaze → shulker-guardian → golem → equine →
+//! tame2 → breed → drops). Available: `dual!`, `op_player`, `cmd`, `steps`,
+//! `await_event`, `bulk_steps`, `meta`, `meta_reports`, `has_event`,
+//! `sounds_named`, `level_events`, `event_codes`, `added`, `removed_at`,
+//! `track`, `view_pos`, `pos_of`, `set_creative`, `damage_type_id`,
+//! `IDX_HEALTH` (9), `DATA_8`, `DELTA`, `LP`,
+//! `assert_one_sound_volume_range`, `paired_meta`, `equipment`
+//! (`edge_spawn_support`), `summon` (`edge_spawn_support::summon` — the
+//! `{id, uuid, tick, feedback, events}` form; bare `/summon <kind> <pos>`
+//! WITHOUT the NBT argument runs `finalizeSpawn` — `SummonCommand.register
+//! :39-47` + `createEntity :70-75`).
+//!
+//! # Wire-index inventory (re-derived 2026-12-17 from the whole-file
+//! `defineId` greps below)
+//!
+//! `ClassTreeIdRegistry.define` chain (util/ClassTreeIdRegistry.java:41-46):
+//! Entity 0-7 (Entity.java:257,265-271), LivingEntity 8-14 (flags 8,
+//! HEALTH **9**, EFFECT_PARTICLES 10, EFFECT_AMBIENCE 11, ARROW_COUNT 12,
+//! STINGER_COUNT 13, SLEEPING_POS 14 — LivingEntity.java:184-190), Mob 15
+//! (Mob.java:103). Then per class:
+//!
+//! - `Raider.IS_CELEBRATING` **16** (raid/Raider.java:48, defined :73-76;
+//!   BOOLEAN, default false).
+//! - `SpellcasterIllager.DATA_SPELL_CASTING_ID` **17**
+//!   (illager/SpellcasterIllager.java:25, defined :36-39; BYTE, default 0)
+//!   — the EVOKER and ILLUSIONER spell-casting byte (both extend
+//!   SpellcasterIllager; AbstractIllager/Evoker/Illusioner define NOTHING —
+//!   whole-file greps 2026-12-17). Their accessor space ENDS at 17.
+//! - `Vex.DATA_FLAGS_ID` **16** (monster/Vex.java:53, defined :107-110;
+//!   BYTE, default 0; FLAG_IS_CHARGING = 1 = bit 0 — Vex.java:54,
+//!   `isCharging/setIsCharging :178-184`). Vex extends Monster (NO Raider
+//!   chain) → its first accessor is 16.
+//! - `Sheep.DATA_WOOL_ID` **18** (animal/sheep/Sheep.java:64; BYTE —
+//!   `getColor :223-225` = `DyeColor.byId(byte & 15)`; `setColor :227-231`
+//!   = `byte & 240 | color.getId() & 15`; DyeColor ids: BLUE **11**,
+//!   RED **14** — DyeColor.java:33 constructor ordinals, `getId :69-71`).
+//!   Sheep → Animal → AgeableMob: AgeableMob defines 2 accessors (16-17 —
+//!   AgeableMob.java:30-31); Animal defines NOTHING (greps 2026-12-17) →
+//!   the sheep wool accessor is 18 (re-audit R1 — the former "ENDS at 16"
+//!   predated the AgeableMob-chain derivation; self-check pins 18).
+//! - `EvokerFangs.defineSynchedData` is EMPTY
+//!   (projectile/EvokerFangs.java:51) ⇒ a fang's AddEntity carries NO data
+//!   values beyond the Entity 0-7 defaults (none non-default on a fresh
+//!   fang); owner is NBT-only, never synced (:34, :53-60).
+//!
+//! Non-default-sync semantics (the pairing law — re-verified from
+//! SynchedEntityData.java:65-75 `set` dirties only on `notEqual`;
+//! `getNonDefaultValues :103-121` used by the NEW-tracker path
+//! ServerEntity.java:97): a fresh evoker/illusioner syncs EXACTLY {9:
+//! max-health} (24.0 Evoker.java:77 / 32.0 Illusioner.java:85 — ≠ the 1.0F
+//! SYNCHED default LivingEntity.java:331); the byte-17/16-0/false defaults
+//! NEVER appear at spawn. A MID-CAST AddEntity carries byte 17 = the spell
+//! id (§2 of the scout map, re-derived). The UPDATE path DOES sync a dirty
+//! value returning to default (byte 17 id→0 at cast end).
+//!
+//! # IllagerSpell ids + the casting byte timeline (SpellcasterIllager.java)
+//!
+//! `IllagerSpell` (:106-124): NONE **0**, SUMMON_VEX **1**, FANGS **2**,
+//! WOLOLO **3**, DISAPPEAR **4**, BLINDNESS **5**.
+//!
+//! `SpellcasterUseSpellGoal` (:126-187): `canUse :137-141` = target alive
+//! && `!isCastingSpell()` && `tickCount >= nextAttackTickCount`;
+//! `canContinueToUse :144-148` = target alive && `attackWarmupDelay > 0`;
+//! `start :151-162` = `attackWarmupDelay = adjustedTickDelay(getCastWarmupTime())`,
+//! `spellCastingTickCount = getCastingTime()`, `nextAttackTickCount =
+//! tickCount + getCastingInterval()`, prepare sound `playSound(prepare,
+//! 1.0F, 1.0F)`, `setIsCastingSpell(spell)` (byte = spell.id, :62-65);
+//! `tick :165-172` = `--attackWarmupDelay`, at `== 0` →
+//! `performSpellCasting()` + casting sound (`getCastingSoundEvent`, 1.0/1.0).
+//! Default warmup 20 (:176-178).
+//!
+//! `adjustedTickDelay` (Goal.java:48-54) = `reducedTickDelay` =
+//! `Mth.positiveCeilDiv(ticks, 2)` (requiresUpdateEveryTick false — no
+//! spell goal overrides it) ⇒ warmups: fangs/summon/mirror/blindness
+//! 20→**10**, wololo 40→**20** (Evoker.java:374-376).
+//!
+//! Tick ordering (Mob.serverAiStep :784-826, re-read 2026-12-17):
+//! sensing → targetSelector.tick() → goalSelector.tick() (cleanup stops
+//! running goals failing canContinueToUse; update starts eligible goals —
+//! insertion order; then `tickRunningGoals(true)` ticks goals STARTED this
+//! same tick) → navigation → **customServerAiStep** (SpellcasterIllager
+//! :71-78 decrements `spellCastingTickCount` ONCE per server tick —
+//! INCLUDING the start tick) → move/look/jump control.
+//!
+//! Derived byte timeline per cast (start tick T_s, casting time CT):
+//! - byte = spell id AT T_s (start :161);
+//! - cast fires at T_s + 2·(w_adj−1) (parity-gated law, LOCKED
+//!   round-6/7): w_adj = ceil(w/2) → fangs/summon/mirror/blindness
+//!   (w=20→10) land at +18 (CAST_WARMUP10); wololo (w=40→20) at +38
+//!   (CAST_WARMUP20). Goal ticks on even (tickCount+id) parity INCLUDING
+//!   the start tick (Mob.java:792-813; customServerAiStep decrements
+//!   EVERY tick — SpellcasterIllager.java:72-78);
+//! - byte → 0 at T_s + CT EXACTLY: ticks after the start-tick decrement
+//!   are CT−j at T_s+j; the CastingSpellGoal cleanup (goalSelector phase,
+//!   BEFORE customServerAiStep) stops it when ticks == 0 at T_s+CT →
+//!   `setIsCastingSpell(NONE)` (:209-212). (NOT CT+1 — the start tick's
+//!   own decrement is already counted.)
+//! - next cast of the SAME goal gated to `tickCount >= T_s + interval`
+//!   (fangs 100 Evoker.java:235-237, summon 340 :181-183, wololo 140
+//!   :384-386, mirror 340 Illusioner.java:220-222, blindness 180
+//!   :271-273).
+//!
+//! # Evoker spell geometry (Evoker.java, re-read fully 2026-12-17)
+//!
+//! - FANGS (:222-312): CT 40, interval 100. `performSpellCasting :240-268`:
+//!   `distanceToSqr(target) < 9.0` → CLOSE pattern: 5 fangs r=1.5, angles
+//!   `θ0 + i·π·0.4` (i 0..4), delay 0 (:250-253) PLUS 8 fangs r=2.5,
+//!   angles `θ0 + i·2π/8 + 1.2566371`, delay 3 (:255-258) — **13 total**;
+//!   else (≥ 3 blocks) LINE pattern: 16 fangs along the target bearing,
+//!   reach `1.25·(i+1)`, delay `1·i` (i 0..15) (:260-265).
+//!   `createSpellEntity :270-301` scans DOWN from `maxY = max(target.y,
+//!   evoker.y)+1` until `below.isFaceSturdy(UP)` or `pos.y < floor(minY)-1`;
+//!   spawns `new EvokerFangs(level, x, pos.y+topOffset, z, angle, delay,
+//!   evoker)` + `gameEvent(ENTITY_PLACE)` (:296-299). Prepare sound
+//!   EVOKER_PREPARE_ATTACK (:304-306).
+//! - SUMMON_VEX (:154-220): CT 100, interval 340. `canUse :165-173` =
+//!   super.canUse && `random.nextInt(8) + 1 > nearbyVexCount` where the
+//!   count = Vex within `getBoundingBox().inflate(16.0)` under
+//!   `forNonCombat().range(16).ignoreLineOfSight().ignoreInvisibilityTesting()`
+//!   (:161, :169). **Invariant: with ≥ 8 vexes in range the gate is
+//!   `nextInt(8)+1 ∈ [1,8] > 8` = FALSE for EVERY seed → never fires.**
+//!   `performSpellCasting :186-209`: 3 VEX at `blockPosition().offset(-2 +
+//!   rand(5), 1, -2 + rand(5))`; `finalizeSpawn(MOB_SUMMONED)` (:196 —
+//!   IRON_SWORD mainhand with `setDropChance(MAINHAND, 0.0F)` —
+//!   Vex.java:225-228, so the sword NEVER drops); `setOwner(evoker)`,
+//!   `setBoundOrigin(pos)`, `setLimitedLife(20·(30 + rand(90)))` →
+//!   **600..2380 ticks** (:199); team copied if the evoker has one
+//!   (:200-202). Prepare sound EVOKER_PREPARE_SUMMON (:212-214).
+//! - WOLOLO (:314-397): CT 60, interval 140, warmup 40→20. `canUse
+//!   :327-350` = NO target (:328-330) && !isCastingSpell && tickCount ≥
+//!   nextAttackTickCount && gamerule `MOB_GRIEFING` (:337-339 —
+//!   GameRules.java:56 `mob_griefing`, default TRUE) && a **BLUE** sheep
+//!   within `bbox.inflate(16, 4, 16)` under `forNonCombat().range(16)` +
+//!   selector `getColor() == DyeColor.BLUE` (:321-323, :340); picks a
+//!   random sheep (:345). `performSpellCasting :364-371` =
+//!   `wololoTarget.setColor(DyeColor.RED)` → sheep wool WIRE IDX 18
+//!   (round-14 F3: the header said "byte 16" — stale; Sheep.DATA_WOOL_ID
+//!   = 18 per the probe-proven inventory below): 11 → 14.
+//!   `canContinueToUse :353-355` = wololoTarget != null && warmup > 0;
+//!   `stop :358-361` clears the target. Prepare EVOKER_PREPARE_WOLOLO
+//!   (:389-391).
+//!
+//! SUPERSEDED (round-14 F3 — the old "co-firing quirk" model was WRONG
+//! and is kept only as a tombstone): the three USE goals (summon prio 4,
+//! fangs prio 5, wololo prio 6 — Evoker.java:64-66) share ONE spell slot
+//! — `SpellcasterUseSpellGoal.canUse` requires `!isCastingSpell`
+//! (SpellcasterIllager.java:137-141) → casts SERIALIZE, they never
+//! co-fire. EV2b PROVES the law: 0 vexes → byte 1 (summon) @T_s with
+//! the vexes + fangs at T_s+100/T_s+118 (the second cast only, the
+//! summon's interval 340 outlasting the window). Scenes must therefore
+//! control the vex count (≥ 8 NoAI vexes = deterministic summon block)
+//! and design so exactly the intended spell family can fire — see
+//! evoker_summon_serializes_ahead_of_fangs_at_zero_vexes (EV2b).
+//!
+//! # EvokerFangs lifecycle (projectile/EvokerFangs.java, re-read fully)
+//!
+//! ctor: `lifeTicks = 22` (:39); param ctor sets warmupDelayTicks/owner/
+//! yRot/pos (:42-48). Server tick (:75-115): gated by `--warmupDelayTicks
+//! < 0`; inside: damage when `warmupDelayTicks == -8` (:94-103,
+//! `dealDamageTo :117-141` — owner-allied skip :124-126, else
+//! `indirectMagic(fangs, owner)` 6.0 via `hurtServer` +
+//! doPostAttackEffects); **EntityEvent 4 once on the FIRST inner tick**
+//! (`sentSpikeEvent` :105-108, `broadcastEntityEvent`); then `--lifeTicks`,
+//! `< 0` → `discard()` (:110-112). For warmup arg w, inner tick k =
+//! absolute tick (fang created at cast tick T, first fang tick T+1):
+//! - Event 4 at T + w + 1 (k = w+1, the first inner tick);
+//! - damage at T + w + 8 (warmupDelayTicks == −8) — the damage NUMBERS and
+//!   the 7-tick event-4→damage gap are DEDUPED
+//!   (combat/edge_mobcfg_hostiles.rs:330-400 + rows :923-932); this wave
+//!   asserts LIFECYCLE only (AddEntity/no-data/Event-4/discard/
+//!   invulnerability);
+//! - discard at T + w + 23 (lifeTicks 22 → −1 after 23 inner ticks).
+//!   **NOTE: the scout map's w+31 discard is a derivation error —
+//!   lifeTicks decrements only on INNER ticks (k = 1..23), so discard is
+//!   at w+23. Re-derived from :39/:110-112 directly.**
+//! `hurtServer` returns false ALWAYS (:166-168) ⇒ fangs are
+//! invulnerable (no DamageEvent from any source). Registration
+//! EntityTypes.java:219: MISC, noLootTable, 0.5×0.8, tracking 6,
+//! updateInterval(2), dontTrackDeltas (metadata DEDUPED —
+//! edge_sync2_rows.rs:615).
+//!
+//! # Vex contract (monster/Vex.java, re-read fully)
+//!
+//! - Limited life (`tick :77-87`): `setNoGravity(true)`; `hasLimitedLife
+//!   && --limitedLifeTicks <= 0` → reset to 20 + `hurt(starve, 1.0F)`.
+//!   Starve is difficulty-independent 1.0; MAX_HEALTH 14.0 (:103) → after
+//!   expiry the vex dies **exactly 280 ticks** later (14 hits × 20-tick
+//!   cadence; the first hit is the expiry tick itself, the 14th at
+//!   expiry+260 → health 0 → death). Evoker-summoned life = 600..2380
+//!   (Evoker.java:199) → death within [T+610, T+2670] of the cast tick T
+//!   (first vex tick T+1).
+//! - Sword: `populateDefaultEquipmentSlots :225-228` IRON_SWORD +
+//!   `setDropChance(MAINHAND, 0.0F)` → NO sword ItemEntity on ANY death
+//!   (the finalizeSpawn-equipment row itself is DEDUPED —
+//!   edge_spawn_summon.rs:266-269; this wave asserts the never-drop
+//!   contract for EVOKER-SUMMONED vexes).
+//! - Copy-owner target (`VexCopyOwnerTargetGoal :373-414`): copies the
+//!   owner's target while `canAttack` (forNonCombat, ignore-LOS/
+//!   invisibility).
+//! - Charge (`VexChargeAttackGoal :266-330`): canUse = target alive &&
+//!   `!moveControl.hasWanted` && `random.nextInt(reducedTickDelay(7) = 4)
+//!   == 0` && `distSqr > 4` (:275-279); start → wanted = target eye,
+//!   `setIsCharging(true)` (byte 16 bit 0 → wire value 1) + VEX_CHARGE
+//!   sound (:287-298); tick: bbox intersects → `doHurtTarget` +
+//!   setIsCharging(false); else distSqr < 9 → re-aim (:311-329).
+//! - Registration EntityTypes.java:337: MONSTER, fireImmune, 0.4×0.8,
+//!   tracking 8, notInPeaceful (metadata DEDUPED edge_sync2_rows.rs:1767).
+//!
+//! # Illusioner spells (illager/Illusioner.java, re-read fully)
+//!
+//! - MIRROR/DISAPPEAR (:202-238): canUse = super.canUse &&
+//!   `!hasEffect(INVISIBILITY)` (:210-212) — NO difficulty gate; CT 20,
+//!   interval 340; effect `addEffect(new MobEffectInstance(INVISIBILITY,
+//!   1200))` on SELF (:226); prepare ILLUSIONER_PREPARE_MIRROR (:231).
+//!   Observability: `LivingEntity.onEffectAdded :1120-1127` (server) sends
+//!   UpdateMobEffect ONLY to player PASSENGERS → a passenger-less
+//!   illusioner's SELF effect has NO effect packet (the wave-1 oracle gap,
+//!   re-verified 2026-12-17). The wire-visible consequence:
+//!   `effectsDirty` → `updateDataBeforeSync` (LivingEntity.java:863-866 —
+//!   called by ServerEntity.sendChanges :101/:332 BEFORE the data sync of
+//!   the SAME tick) → `updateInvisibilityStatus :925-933` →
+//!   `setInvisible(hasEffect(INVISIBILITY))` → `Entity.setInvisible
+//!   :3059-3061` = **shared flag bit 5 of wire idx 0** (DATA_SHARED_FLAGS_ID,
+//!   Entity.java:257; flag 5 = 0x20). So R11 asserts the idx-0 bit 5
+//!   0→1 flip at the cast tick (and 1→0 at expiry — expiry: the effect
+//!   ticks down in `tickEffects`; the 1200-tick duration makes the expiry
+//!   row out of budget → LIMITS).
+//! - BLINDNESS (:240-289): canUse = super.canUse && target != null &&
+//!   `target.getId() != lastTargetId` &&
+//!   `getCurrentDifficultyAt(pos).isHarderThan(Difficulty.NORMAL.ordinal())`
+//!   ⇒ **HARD only** (:249-252); start records `lastTargetId` (:254-263);
+//!   CT 20, interval 180; effect = target `addEffect(new
+//!   MobEffectInstance(BLINDNESS, 400), illusioner)` (:277); prepare
+//!   ILLUSIONER_PREPARE_BLINDNESS (:282). Observability: the target is
+//!   the PLAYER op → `ServerPlayer.onEffectAdded :1851-1860` sends
+//!   `ClientboundUpdateMobEffectPacket(playerId, effect, true)` to the
+//!   player ITSELF (harness `Cb::UpdateMobEffect { id, effect, amplifier,
+//!   duration, flags }` — packets.rs:1401-1407, :1979-1985) → assert
+//!   effect = `vanilla::mob_effect("blindness")`, duration 400.
+//! - Bow (:74, :180-195): `RangedBowAttackGoal(this, 0.5, 20, 15.0F)`;
+//!   `finalizeSpawn` MAINHAND BOW (:89-92); shot =
+//!   `ProjectileUtil.getMobArrow` + `spawnProjectileUsingShoot(..., 1.6F,
+//!   uncertainty)` + SKELETON_SHOOT sound pitch `1/(rand·0.4+0.8)` ∈
+//!   (1/1.2, 1/0.8] = (0.8333…, 1.25] (:194). `Monster.getProjectile
+//!   :135-144` supplies an ARROW when nothing is held. Minimal row:
+//!   bow-holding precondition + first arrow AddEntity + sound band.
+//!
+//! # Target acquisition + avoidance (geometry design)
+//!
+//! - `NearestAttackableTargetGoal(mob, Player, mustSee=true)`
+//!   (Evoker.java:71 / Illusioner.java:79) → `randomInterval =
+//!   reducedTickDelay(10) = 5` (NearestAttackableTargetGoal.java:35-38) →
+//!   re-scan at `nextInt(5) == 0` = **20%/tick** (expected ~5 ticks;
+//!   P(no acquisition in n) = 0.8^n); scan range = FOLLOW_RANGE attribute
+//!   (evoker **12.0** Evoker.java:77, illusioner **18.0**
+//!   Illusioner.java:85 — `TargetGoal.getFollowDistance :78-80`); LOS
+//!   required (mustSee).
+//! - `AvoidEntityGoal(Player, 8.0, 0.6, 1.0)` (Evoker.java:62): flees
+//!   while the player is within 8 — BUT `SpellcasterCastingSpellGoal`
+//!   (prio 1) locks MOVE+LOOK from T_s+1 and its `start` calls
+//!   `navigation.stop()` (SpellcasterIllager.java:203-206) → the evoker
+//!   moves ≤ ~1 tick-worth (~0.3 blocks) before freezing. Close-pattern
+//!   scenes therefore place the op at ≤ 2.2 blocks (distSqr ≤ 4.84 +
+//!   flee drift stays < 9) — verified by the EV1 geometry assertions.
+//! - Creative ops are NEVER targeted (`Player.canBeSeenAsEnemy` —
+//!   edge_phys_support note) → all targeting scenes use SURVIVAL ops.
+//!
+//! # Despawn / interference guards
+//!
+//! - `Mob.removeWhenFarAway` despawn (Mob.java:766-777): the far branch
+//!   needs distSqr > 64² from the player — all scenes ≤ 18 blocks; the
+//!   600-tick noActionTime branch resets while the player is within the
+//!   128-block no-despawn distance (:773-777). No despawn inside any
+//!   window.
+//! - Natural spawning: the flat world starts at day (time 0); every
+//!   window ≤ 400 ticks stays in daylight → no natural spawns interfere
+//!   (the witch/hoglin precedent — no gamerule surgery needed).
+//!
+//! # Exclusions (traced, with reasons — full list in the area doc)
+//!
+//! - Evoker casting particles (SpellcasterIllager.java:81-98 client
+//!   branch), fangs CRIT particles + EVOKER_FANGS_ATTACK local sound
+//!   (EvokerFangs.java:78-92, :144-153 — `handleEntityEvent` runs
+//!   client-side on the received event), illusioner illusion offsets /
+//!   CLOUD particles / ILLUSIONER_MIRROR_MOVE (Illusioner.java:95-154
+//!   client branch), vex flapping (Vex.java:66-69) — all client-only.
+//! - Fang DAMAGE numbers / owner attribution / 7-tick gap — DEDUPED
+//!   (combat/edge_mobcfg_hostiles.rs:330-400, rows :923-932).
+//! - Registry metadata (category/tracking/peaceful/loot) — DEDUPED
+//!   (edge_sync2_rows.rs:603/615/879/1767). Attributes — DEDUPED
+//!   (attr_base_rows.rs evoker :4772-4899, illusioner :6920-7047, vex
+//!   :13652-13767). Spawn-equipment contract — DEDUPED
+//!   (edge_spawn_summon.rs:245-294).
+//! - XP values / orb split (map R10 DEFERRED — [H2] untraced).
+//! - GameEvent ENTITY_PLACE per fang / per vex (Evoker.java:205, :298):
+//!   the harness decodes `Cb::GameEvent { event: u8 }` (packets.rs:1199-1202)
+//!   but no generated table maps the GameEvent registry name to the wire
+//!   byte → unverified encoding → NOT asserted (INVESTIGATE, recorded in
+//!   the area doc).
+//! - Mirror expiry (1200 ticks) and the blindness effect's own expiry
+//!   (400 ticks) — out of budget for the exact-tick windows; the
+//!   application rows are asserted, the expiry rows are LIMITS.
+//! - Vex limited-life RNG distribution (600..2380 per vex) — bounded
+//!   window rows only (never a single draw); the ≥8-vex invariant is
+//!   seed-independent.
+
+use crate::vanilla_likeness::harness::Event;
+use crate::vanilla_likeness::harness::backend::Backend;
+use crate::vanilla_likeness::harness::packets::{Cb, MetaValue};
+
+pub(super) use super::edge_tax_monsters_witch_support::*;
+
+// ---------------------------------------------------------------------------
+// Wire indices and spell constants (derivations in the module header)
+// ---------------------------------------------------------------------------
+
+/// `SpellcasterIllager.DATA_SPELL_CASTING_ID` — wire 17 (BYTE) for
+/// evoker/illusioner (Raider 16 → Spellcaster 17). Values: IllagerSpell
+/// ids (SpellcasterIllager.java:108).
+pub(super) const IDX_SPELL_CASTING: u8 = 17;
+/// `Vex.DATA_FLAGS_ID` — wire 16 (BYTE). PROBE-PROVEN (round-8b stock
+/// probe): a plain vex's EntityData rows carry the flags byte at idx 16
+/// (toggling 1/0 with the charge state, e.g. `[(5, Bool(true)),
+/// (16, Byte(1))]` — idx 5 = Entity NO_GRAVITY) — the defineId chain count
+/// (Mob 15 + Raider 16 → Vex 17) does NOT match the wire; the empirical
+/// anchor wins. Vex.java:53, :166-176.
+pub(super) const IDX_VEX_FLAGS: u8 = 16;
+/// `FLAG_IS_CHARGING` — bit 0 of the vex flags byte (Vex.java:54).
+pub(super) const FLAG_VEX_CHARGING: i8 = 1;
+/// `Sheep.DATA_WOOL_ID` — wire 18 (BYTE), low nibble = DyeColor id
+/// (Sheep.java:64, :223-231). Chain: Entity 0-7, LivingEntity 8-14,
+/// Mob DATA_MOB_FLAGS 15, AgeableMob DATA_BABY 16 + AGE_LOCKED 17
+/// (AgeableMob.java:30-31), Animal 0 defines → Sheep wool = 18.
+pub(super) const IDX_SHEEP_WOOL: u8 = 18;
+/// `Entity.DATA_SHARED_FLAGS_ID` — wire 0 (BYTE); invisibility = bit 5
+/// (Entity.setInvisible :3059-3061 → flag 5 → 0x20).
+pub(super) const IDX_SHARED_FLAGS: u8 = 0;
+/// Invisibility bit of the shared flags byte.
+pub(super) const FLAG_INVISIBLE: i8 = 0x20;
+
+/// IllagerSpell ids (SpellcasterIllager.java:108).
+pub(super) const SPELL_NONE: i8 = 0;
+pub(super) const SPELL_SUMMON_VEX: i8 = 1;
+pub(super) const SPELL_FANGS: i8 = 2;
+pub(super) const SPELL_WOLOLO: i8 = 3;
+pub(super) const SPELL_DISAPPEAR: i8 = 4;
+pub(super) const SPELL_BLINDNESS: i8 = 5;
+
+/// DyeColor ids (DyeColor.java:33 — constructor ordinals).
+pub(super) const DYE_BLUE: i8 = 11;
+pub(super) const DYE_RED: i8 = 14;
+
+/// Warmups after halving (Goal.java:48-54 `positiveCeilDiv(·, 2)`):
+/// fangs/summon/mirror/blindness 20→10; wololo 40→20 (Evoker.java:374-376).
+pub(super) const WARMUP_FANGS: u64 = 10;
+pub(super) const WARMUP_SUMMON: u64 = 10;
+pub(super) const WARMUP_WOLOLO: u64 = 20;
+pub(super) const WARMUP_MIRROR: u64 = 10;
+pub(super) const WARMUP_BLINDNESS: u64 = 10;
+/// The PARITY-GATED cast offset: `performSpellCasting` runs when the USE
+/// goal's warmup hits 0 (`SpellcasterIllager.java:166-168`), and the USE
+/// goal ticks ONLY on full-parity serverAiStep ticks (`Mob.java:792-807`:
+/// odd `(tickCount+id)%2` ticks run `tickRunningGoals(false)`, which skips
+/// goals without `requiresUpdateEveryTick` — `Goal.java:29-31` returns
+/// false; the full tick ends with `tickRunningGoals(true)` —
+/// `GoalSelector.java:130-131` — so the START tick itself counts). With
+/// halved warmup w, the decrements run at T_s, T_s+2, …, T_s+2(w−1) →
+/// CAST at T_s + 2w − 2. Round-5 empirical confirmation: summon vexes at
+/// T_s+18 in BOTH EV2b (t_s 23 → vexes 41) and EV7 (t_s 24 → vexes 42);
+/// illusioner flag rows at T_s+18 (IL1 t_s 29 → 47; IL2a t_s 28 → 46).
+pub(super) const CAST_WARMUP10: u64 = 18; // 2*10-2 (fangs/summon/mirror/blindness)
+pub(super) const CAST_WARMUP20: u64 = 38; // 2*20-2 (wololo)
+
+/// Casting times (byte→0 gap = CT exactly — header derivation).
+pub(super) const CT_FANGS: u64 = 40;
+pub(super) const CT_SUMMON: u64 = 100;
+pub(super) const CT_WOLOLO: u64 = 60;
+pub(super) const CT_MIRROR: u64 = 20;
+pub(super) const CT_BLINDNESS: u64 = 20;
+
+/// Casting intervals (the per-goal re-cast gate `tickCount ≥ T_s +
+/// interval` — SpellcasterIllager.java:154).
+pub(super) const INTERVAL_FANGS: u64 = 100;
+pub(super) const INTERVAL_SUMMON: u64 = 340;
+pub(super) const INTERVAL_WOLOLO: u64 = 140;
+pub(super) const INTERVAL_MIRROR: u64 = 340;
+pub(super) const INTERVAL_BLINDNESS: u64 = 180;
+
+/// Fang lifecycle offsets from the cast tick T for warmup arg w (header
+/// derivation — EvokerFangs.java:39, :93-112): Event 4 at T+w+1, damage
+/// at T+w+8 (numbers DEDUPED), discard at T+w+23.
+pub(super) const FANG_EVENT_OFFSET: u64 = 1;
+pub(super) const FANG_DISCARD_OFFSET: u64 = 23;
+
+/// Vex limited life: `20·(30 + rand(90))` = 600..2380 (Evoker.java:199);
+/// starve 1.0 per 20 ticks (Vex.java:82-85); MAX_HEALTH 14.0 → death
+/// exactly 280 ticks after the first starve hit's expiry tick.
+pub(super) const VEX_LIFE_MIN: u64 = 600;
+pub(super) const VEX_LIFE_MAX: u64 = 2380;
+pub(super) const STARVE_CADENCE: u64 = 20;
+pub(super) const VEX_STARVE_DEATH_SPAN: u64 = 280;
+pub(super) const VEX_MAX_HEALTH: f32 = 14.0;
+
+/// Evoker follow range 12.0 (Evoker.java:77) / illusioner 18.0
+/// (Illusioner.java:85) — the auto-target scan radius.
+pub(super) const EVOKER_FOLLOW_RANGE: f64 = 12.0;
+pub(super) const ILLUSIONER_FOLLOW_RANGE: f64 = 18.0;
+/// The fang pattern switch: `distanceToSqr(target) < 9.0` (Evoker.java:247).
+pub(super) const FANG_PATTERN_DIST_SQR: f64 = 9.0;
+/// The summon-gate vex count threshold: `nextInt(8)+1 > vexes` fails for
+/// EVERY seed at vexes ≥ 8 (Evoker.java:169-172).
+pub(super) const VEX_GATE_BLOCK: i32 = 8;
+
+// ---------------------------------------------------------------------------
+// Cells (floor level y = 64 on smolmc-flat; inside the SmolMC builtin flat
+// span [-32..32] — the hoglin trap #11 confound guard)
+// ---------------------------------------------------------------------------
+
+/// Shared spellcaster cell (the witch W1 cell — proven tracking/geometry).
+pub(super) const ILLAGER_CELL: [f64; 3] = [10.5, 64.0, 10.5];
+/// EV1/EV2 close-geometry op: 2.2 east (distSqr 4.84 < 9; the ≤ ~0.3
+/// one-tick avoid drift keeps the cast below the 9.0 switch — the EV1
+/// self-check asserts the margin).
+pub(super) const OP_CLOSE: [f64; 3] = [12.7, 64.0, 10.5];
+/// The fang-pattern witness target (EV1/EV2/EV2b): a VILLAGER 2.5 west of
+/// ILLAGER_CELL — distSqr 6.25 < 9 → the CLOSE fang pattern, and a
+/// villager is NEVER an AvoidEntityGoal target (player/Creaking only —
+/// Evoker.java:62-63), so the evoker stays put and the pattern is
+/// deterministic (round-6: the op-as-target scene FLED — AvoidEntity
+/// prio 2 — and the cast-time distSqr flipped across 9 → 16 LINE fangs).
+pub(super) const VILLAGER_FANGS: [f64; 3] = [13.0, 64.0, 10.5];
+/// The fang witness op: 14.0 east of ILLAGER_CELL — beyond the evoker's
+/// 12.0 FOLLOW_RANGE + triangle bonus (< 13.38, Evoker.java:77 +
+/// Mob.java:1186-1189) → the op is NOT in the player scan; 14.0 is past
+/// the measured sound cutoff (10 ✓ / 20 ✗ — round-5b/6), so the fang
+/// scenes assert on the chunk-tracked rows (EntityData/AddEntity/
+/// EntityEvent), not sounds.
+pub(super) const OP_FANGS: [f64; 3] = [24.5, 64.0, 10.5];
+/// EV2b's target op: 10.0 east — INSIDE the 12.0 + bonus player scan
+/// (< 13.38 → targeted) but OUTSIDE the AvoidEntity 8.0 radius (the
+/// evoker never flees: the round-9b flee-drift class). The fang pattern
+/// at 10.0 is LINE-16 for EVERY plausible drift (distSqr ≥ 25 > 9 —
+/// Evoker.java:247) → deterministic, and the LINE ray origin is the
+/// observable evoker position for the vex ±2 box.
+pub(super) const OP_SCAN: [f64; 3] = [20.5, 64.0, 10.5];
+/// The wololo scenes' op: 20.0 blocks EAST of the evoker — BEYOND the
+/// default FOLLOW_RANGE 16.0 (Mob.java:175) plus its random spawn bonus
+/// triangle(0, 0.115) ADD_MULTIPLIED_BASE (Mob.java:1186-1189 → effective
+/// range < 17.85), so the evoker NEVER acquires a target and the wololo
+/// goal's `getTarget() != null → false` gate (Evoker.java:328-330) passes
+/// deterministically (round-2 defect D6: an op inside 16 gives a 10%-per-
+/// tick target acquisition that serializes a summon cast ahead of wololo).
+pub(super) const OP_WOLOLO: [f64; 3] = [30.5, 64.0, 10.5];
+/// EV1/EV2/EV4 summon-gate blockers: 8 NoAI vexes 4..7.5 blocks NORTH
+/// (inside the 16 summon-target range; OUT of the op's flee axis — the
+/// evoker drifts WEST while fleeing the 2.2-east op before the cast lock,
+/// which drops east-side blockers past the 16 range and leaks the summon
+/// spell — round-1 defect D4; the NORTH strip is flee-immune and outside
+/// every fang ring/line around the op).
+pub(super) const VEX_GATE_CELLS: [[f64; 3]; 8] = [
+    [10.5, 64.0, 14.5],
+    [10.5, 64.0, 15.0],
+    [10.5, 64.0, 15.5],
+    [10.5, 64.0, 16.0],
+    [10.5, 64.0, 16.5],
+    [10.5, 64.0, 17.0],
+    [10.5, 64.0, 17.5],
+    [10.5, 64.0, 18.0],
+];
+/// EV3a/EV5 blue-sheep cells: 14.0 / 14.06 blocks from the evoker
+/// (INSIDE the 16/4/16 wololo bbox — Evoker.java:340-345 — and inside the
+/// forNonCombat range(16) targeting from the evoker) and 6.0 / 6.08 from
+/// the wololo op (WITHIN the 10 sheep clientTrackingRange —
+/// EntityTypes.java:305; round-1 defect D5: the old 15.2-block cell left
+/// the sheep outside the tracking range at cast time, so the wool flip was
+/// never synced to the witness player).
+pub(super) const SHEEP_BLUE: [[f64; 3]; 2] = [[24.5, 64.0, 10.5], [24.5, 64.0, 12.5]];
+/// EV6 white control sheep (same family — NOT blue → the wololo selector
+/// Evoker.java:319-321 refuses; 14.1 from the evoker, 6.1 from the op).
+pub(super) const SHEEP_WHITE: [f64; 3] = [24.5, 64.0, 8.5];
+/// EV5's wololo sheep cell: 6.0 EAST (inside the 16/4/16 wololo bbox with
+/// margin ≥ 10 against the evoker's pre-flip stroll — RandomStrollGoal
+/// re-arms 1/60/tick, round-9b: the 14.0-east sheep escaped the bbox
+/// during the 100-tick OFF window on an unlucky seed). The sheep is
+/// NoAI (stationary witness — same class as the NoAI villager).
+pub(super) const SHEEP_WOLOLO: [f64; 3] = [16.5, 64.0, 10.5];
+/// EV6 vex-contract op: 2.0 east (close pattern; the first fang batch is
+/// the only one — the op is teleported away after it).
+pub(super) const OP_VEX_CONTRACT: [f64; 3] = [12.5, 64.0, 10.5];
+/// EV6 post-cast teleport cell (beyond the 12 auto-target range AND
+/// beyond LOS-relevant geometry; still within the 128-block tracking).
+pub(super) const OP_FAR: [f64; 3] = [30.5, 64.0, 28.5];
+/// EV7 invariant op: 10.0 east (within the 12 target range; ≥ 3 → the
+/// LINE pattern — far from the 10 gate vexes at 4..8 east).
+pub(super) const OP_INVARIANT: [f64; 3] = [20.5, 64.0, 10.5];
+/// EV7 gate vex cells: 10 NoAI vexes 4..8.5 blocks east.
+pub(super) const VEX_INVARIANT_CELLS: [[f64; 3]; 10] = [
+    [14.5, 64.0, 10.5],
+    [15.0, 64.0, 10.5],
+    [15.5, 64.0, 10.5],
+    [16.0, 64.0, 10.5],
+    [16.5, 64.0, 10.5],
+    [17.0, 64.0, 10.5],
+    [17.5, 64.0, 10.5],
+    [18.0, 64.0, 10.5],
+    [18.5, 64.0, 10.5],
+    [19.0, 64.0, 10.5],
+];
+/// IL1/IL2/IL3 illusioner op cells: IL1 2.0 east (close — mirror scene
+/// needs no bow); IL2 10.0 east (the blindness target); IL3 8.0 east
+/// (the bow scene — inside the 15 attack radius).
+pub(super) const OP_MIRROR: [f64; 3] = [12.5, 64.0, 10.5];
+pub(super) const OP_BLINDNESS: [f64; 3] = [20.5, 64.0, 10.5];
+pub(super) const OP_BOW: [f64; 3] = [18.5, 64.0, 10.5];
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+/// The uniform SETUP mask of the whole illager wave-1 family
+/// (ENT-edge_illager-01). Every scenario calls this FIRST: on SmolMC it
+/// panics with the mask (the documented roster/NBT surface limit — see the
+/// module header), on stock it is a no-op and the scenario runs the vanilla
+/// contract.
+pub(super) fn require_illager_surface(b: &Backend, what: &str) {
+    if !b.is_stock() {
+        panic!(
+            "SETUP MASK (ENT-edge_illager-01): edge_tax illager {what} — SmolMC \
+             has no spellcaster surface: /summon has no evoker/illusioner/vex/\
+             evoker_fangs MobKind (replication/mobs.rs:44-77 — the CURRENT \
+             16-kind roster cow/pig/sheep/zombie/vindicator/skeleton/creeper/\
+             blaze/wither_skeleton/armor_stand/item_frame/glow_item_frame/\
+             painting/leash_knot/oak_boat/minecart; commands/handlers.rs:1179 \
+             — other kinds reply commands.summon.failed), and mob NBT beyond \
+             equipment.mainhand is never applied; the vanilla contract \
+             asserted below is stock-witnessed only"
+        );
+    }
+}
+
+/// The evoker kind id.
+pub(super) fn evoker_kind() -> i32 {
+    crate::vanilla_likeness::vanilla::entity_type("evoker")
+}
+/// The illusioner kind id.
+pub(super) fn illusioner_kind() -> i32 {
+    crate::vanilla_likeness::vanilla::entity_type("illusioner")
+}
+/// The vex kind id.
+pub(super) fn vex_kind() -> i32 {
+    crate::vanilla_likeness::vanilla::entity_type("vex")
+}
+/// The evoker_fangs kind id.
+pub(super) fn fangs_kind() -> i32 {
+    crate::vanilla_likeness::vanilla::entity_type("evoker_fangs")
+}
+/// The sheep kind id.
+pub(super) fn sheep_kind() -> i32 {
+    crate::vanilla_likeness::vanilla::entity_type("sheep")
+}
+/// The arrow kind id.
+pub(super) fn arrow_kind() -> i32 {
+    crate::vanilla_likeness::vanilla::entity_type("arrow")
+}
+/// The iron_sword item id (for the never-drop assertion).
+pub(super) fn iron_sword_id() -> i32 {
+    crate::vanilla_likeness::vanilla::item_id("iron_sword")
+}
+
+/// Spell-casting byte (wire 17) rows for `id`: (tick, byte) in arrival
+/// order.
+pub(super) fn spell_byte_rows(ev: &[Event], id: i32) -> Vec<(u64, i8)> {
+    let mut out = Vec::new();
+    for e in ev {
+        if let Cb::EntityData { id: i, values } = &e.pkt
+            && *i == id
+        {
+            for (idx, v) in values {
+                if let (IDX_SPELL_CASTING, MetaValue::Byte(b)) = (*idx, v) {
+                    out.push((e.tick, *b));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Vex flags byte (wire 16) rows for `id`: (tick, byte) in arrival order.
+pub(super) fn vex_flag_rows(ev: &[Event], id: i32) -> Vec<(u64, i8)> {
+    let mut out = Vec::new();
+    for e in ev {
+        if let Cb::EntityData { id: i, values } = &e.pkt
+            && *i == id
+        {
+            for (idx, v) in values {
+                if let (IDX_VEX_FLAGS, MetaValue::Byte(b)) = (*idx, v) {
+                    out.push((e.tick, *b));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Sheep wool byte (wire 18 — round-14 F3) rows for `id`: (tick, byte)
+/// in arrival order.
+pub(super) fn sheep_wool_rows(ev: &[Event], id: i32) -> Vec<(u64, i8)> {
+    let mut out = Vec::new();
+    for e in ev {
+        if let Cb::EntityData { id: i, values } = &e.pkt
+            && *i == id
+        {
+            for (idx, v) in values {
+                if let (IDX_SHEEP_WOOL, MetaValue::Byte(b)) = (*idx, v) {
+                    out.push((e.tick, *b));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Shared-flags byte (wire 0) rows for `id`: (tick, byte) in arrival order.
+pub(super) fn shared_flag_rows(ev: &[Event], id: i32) -> Vec<(u64, i8)> {
+    let mut out = Vec::new();
+    for e in ev {
+        if let Cb::EntityData { id: i, values } = &e.pkt
+            && *i == id
+        {
+            for (idx, v) in values {
+                if let (IDX_SHARED_FLAGS, MetaValue::Byte(b)) = (*idx, v) {
+                    out.push((e.tick, *b));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The first (tick, byte) row with `byte != SPELL_NONE` for `id`, if any.
+pub(super) fn first_spell_true(ev: &[Event], id: i32) -> Option<(u64, i8)> {
+    spell_byte_rows(ev, id)
+        .into_iter()
+        .find(|(_, b)| *b != SPELL_NONE)
+}
+
+/// Fang AddEntity rows: (tick, id, pos) — the `added` 4-tuple minus vel.
+pub(super) fn fangs_added(ev: &[Event]) -> Vec<(u64, i32, [f64; 3])> {
+    added(ev, fangs_kind())
+        .into_iter()
+        .map(|(t, i, p, _)| (t, i, p))
+        .collect()
+}
+
+/// The fang pattern law (Evoker.java:247-266), PATTERN-TOLERANT: the cast
+/// pattern is `distanceToSqr(target) < 9.0` — CLOSE (13: 5 ring r=1.5
+/// delay 0 + 8 ring r=2.5 delay 3) when the target is inside 3 blocks,
+/// LINE (16: reach 1.25·(i+1), delay i, along the target angle) otherwise.
+/// The scenes keep the target at 2.5 (CLOSE), but the evoker's pre-cast
+/// stroll window (RandomStrollGoal re-arms 1/60/tick — round-9b: the
+/// villager-wander and flee-drift classes) can move the cast-time
+/// distance across the switch, so this accepts EXACTLY ONE vanilla
+/// pattern and checks its exact law: CLOSE classifies the delay ring by
+/// the spike-event count (w+1 EntityEvent-4 rows per fang — EV1a's
+/// round-1 law); LINE recovers the delays from the collinear 1.25-spaced
+/// ray and returns the ray origin (= the evoker position at the cast —
+/// the evoker is stationary from spell start). Panics on any other
+/// count or a geometry violation. Returns (per-fang delay w, LINE ray
+/// origin).
+pub(super) fn assert_vanilla_fang_pattern(
+    fangs: &[(u64, i32, [f64; 3])],
+    ev: &[Event],
+    what: &str,
+) -> (Vec<(i32, u64)>, Option<[f64; 3]>) {
+    match fangs.len() {
+        13 => {
+            // CLOSE: EXACTLY one Event-4 per fang at AddEntity + w + 1
+            // (sentSpikeEvent — EvokerFangs.java:93-108), w ∈ {0, 3}.
+            let mut ws: Vec<(i32, u64)> = Vec::new();
+            for (t_add, fid, _pos) in fangs {
+                let e4: Vec<u64> = ev
+                    .iter()
+                    .filter(|e| matches!(&e.pkt, Cb::EntityEvent { id: i, event: 4 } if *i == *fid))
+                    .map(|e| e.tick)
+                    .collect();
+                assert_eq!(
+                    e4.len(),
+                    1,
+                    "vanilla: {what}: EntityEvent 4 sent EXACTLY once per fang (sentSpikeEvent — EvokerFangs.java:105-108): fang {fid} {e4:?}"
+                );
+                let off = e4[0] - t_add;
+                let w = match off {
+                    1 => 0u64,
+                    4 => 3,
+                    _ => panic!(
+                        "vanilla: {what}: the Event-4 offset must be w+1 (w=0 → +1, w=3 → +4 — EvokerFangs.java:93-108): fang {fid} add {t_add} event4 {} off {off}",
+                        e4[0]
+                    ),
+                };
+                ws.push((*fid, w));
+            }
+            let n0 = ws.iter().filter(|(_, w)| *w == 0).count();
+            let n3 = ws.iter().filter(|(_, w)| *w == 3).count();
+            assert_eq!(
+                (n0, n3),
+                (5, 8),
+                "vanilla: {what}: the CLOSE pattern is 5 ring r=1.5 delay 0 + 8 ring r=2.5 delay 3 (Evoker.java:250-258): {ws:?}"
+            );
+            (ws, None)
+        }
+        16 => {
+            // The diameter pair: the two farthest fangs (reach 1.25 and
+            // 20.0 → 18.75 apart along the ray).
+            let mut best: Option<(usize, usize, f64)> = None;
+            for i in 0..fangs.len() {
+                for j in i + 1..fangs.len() {
+                    let dx = fangs[i].2[0] - fangs[j].2[0];
+                    let dz = fangs[i].2[2] - fangs[j].2[2];
+                    let d2 = dx * dx + dz * dz;
+                    if best.map(|b| d2 > b.2).unwrap_or(true) {
+                        best = Some((i, j, d2));
+                    }
+                }
+            }
+            let (ia, ib, d2) = best.expect("16 fangs");
+            let d = d2.sqrt();
+            // dir from ia → ib (any order: the rank below is order-free).
+            let dir = [
+                (fangs[ib].2[0] - fangs[ia].2[0]) / d,
+                (fangs[ib].2[2] - fangs[ia].2[2]) / d,
+            ];
+            // Projections onto the ray from ia; sort ascending → the rank
+            // IS the delay w (reach 1.25·(w+1), spacing 1.25).
+            let mut proj: Vec<(f64, i32, [f64; 3])> = fangs
+                .iter()
+                .map(|(_t, fid, pos)| {
+                    (
+                        (pos[0] - fangs[ia].2[0]) * dir[0] + (pos[2] - fangs[ia].2[2]) * dir[1],
+                        *fid,
+                        *pos,
+                    )
+                })
+                .collect();
+            proj.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+            let s0 = proj[0].0;
+            for (i, (sp, fid, _)) in proj.iter().enumerate() {
+                assert!(
+                    (*sp - (s0 + 1.25 * i as f64)).abs() < 1e-2,
+                    "vanilla: {what}: LINE fang {fid} projection {sp} off the 1.25-spaced ray (rank {i} expects {}): reach = 1.25·(w+1) — Evoker.java:260-264",
+                    s0 + 1.25 * i as f64
+                );
+            }
+            // The ray origin = the w=0 fang minus one spacing = the
+            // evoker position at the cast (stationary from spell start).
+            let origin = [
+                proj[0].2[0] - 1.25 * dir[0],
+                proj[0].2[1],
+                proj[0].2[2] - 1.25 * dir[1],
+            ];
+            (
+                proj.iter()
+                    .enumerate()
+                    .map(|(i, (_, fid, _))| (*fid, i as u64))
+                    .collect(),
+                Some(origin),
+            )
+        }
+        n => panic!(
+            "vanilla: {what}: the fang stream is neither pattern (13 CLOSE / 16 LINE — Evoker.java:247-266): {n} fangs {fangs:?}"
+        ),
+    }
+}
+
+/// Vex AddEntity rows: (tick, id, pos) — the `added` 4-tuple minus vel.
+pub(super) fn vexes_added(ev: &[Event]) -> Vec<(u64, i32, [f64; 3])> {
+    added(ev, vex_kind())
+        .into_iter()
+        .map(|(t, i, p, _)| (t, i, p))
+        .collect()
+}
+
+/// `Cb::UpdateMobEffect` rows addressed to `id`: (tick, effect,
+/// amplifier, duration, flags).
+pub(super) fn effect_rows(ev: &[Event], id: i32) -> Vec<(u64, i32, i32, i32, u8)> {
+    let mut out = Vec::new();
+    for e in ev {
+        if let Cb::UpdateMobEffect {
+            id: i,
+            effect,
+            amplifier,
+            duration,
+            flags,
+        } = &e.pkt
+            && *i == id
+        {
+            out.push((e.tick, *effect, *amplifier, *duration, *flags));
+        }
+    }
+    out
+}
+
+/// `/damage @e[name=<name>,limit=1] <amt> <type> by @s` — the CustomName
+/// disambiguation form (the hoglin-proven `by @s` leg; ONE quote layer).
+pub(super) fn damage_by_name(op: &str, name: &str, amount: f64) -> String {
+    let _ = op;
+    format!("damage @e[name={name},limit=1] {amount} minecraft:generic by @s")
+}
+
+// ---------------------------------------------------------------------------
+// Self-check
+// ---------------------------------------------------------------------------
+
+/// Test-local identity control for the slice: the constants the rows rely
+/// on must be pairwise distinct and match the derivations (the
+/// blaze/hoglin/witch self-check pattern).
+#[test]
+fn edge_tax_illagers_support_self_check() {
+    // The wire indices are pairwise distinct WITHIN each entity family
+    // (cross-family identity is legal — the indices are per-class chains:
+    // the evoker spell byte and the vex flags are BOTH 17).
+    for fam in [
+        [IDX_SPELL_CASTING, IDX_SHARED_FLAGS, IDX_HEALTH],
+        [IDX_VEX_FLAGS, IDX_SHARED_FLAGS, IDX_HEALTH],
+        [IDX_SHEEP_WOOL, IDX_SHARED_FLAGS, IDX_HEALTH],
+    ] {
+        for (i, a) in fam.iter().enumerate() {
+            for (j, b) in fam.iter().enumerate() {
+                if i < j {
+                    assert_ne!(a, b, "wire indices pairwise distinct per family");
+                }
+            }
+        }
+    }
+    assert_eq!(
+        IDX_SPELL_CASTING, 17,
+        "SpellcasterIllager byte after Mob 15 + Raider 16"
+    );
+    assert_eq!(
+        IDX_VEX_FLAGS, 16,
+        "Vex flags — round-8b stock probe (wire anchor, not chain count)"
+    );
+    assert_eq!(
+        IDX_SHEEP_WOOL, 18,
+        "Sheep wool after Mob 15 + AgeableMob 16-17"
+    );
+    assert_eq!(IDX_SHARED_FLAGS, 0, "Entity shared flags");
+    // Spell ids are the contiguous enum order (SpellcasterIllager.java:108).
+    assert_eq!(
+        [
+            SPELL_NONE,
+            SPELL_SUMMON_VEX,
+            SPELL_FANGS,
+            SPELL_WOLOLO,
+            SPELL_DISAPPEAR,
+            SPELL_BLINDNESS
+        ],
+        [0, 1, 2, 3, 4, 5]
+    );
+    // DyeColor ids.
+    assert_eq!((DYE_BLUE, DYE_RED), (11, 14));
+    // Warmups = ceil(·/2) of the declared warmup times (20→10, 40→20).
+    assert_eq!(WARMUP_FANGS, 10);
+    assert_eq!(WARMUP_WOLOLO, 20, "wololo warmup 40 → 20");
+    assert_eq!(WARMUP_MIRROR, 10);
+    assert_eq!(WARMUP_BLINDNESS, 10);
+    assert_eq!(WARMUP_SUMMON, 10);
+    // The byte→0 gap equals the casting time EXACTLY (header derivation:
+    // the start tick's customServerAiStep decrement is counted; the
+    // CastingSpellGoal cleanup stops at ticks == 0).
+    assert_eq!(CT_FANGS, 40);
+    assert_eq!(CT_SUMMON, 100);
+    assert_eq!(CT_WOLOLO, 60);
+    assert_eq!(CT_MIRROR, 20);
+    assert_eq!(CT_BLINDNESS, 20);
+    // Intervals are strictly greater than their casting times (the
+    // re-cast gate can never overlap an active cast).
+    assert!(INTERVAL_FANGS > CT_FANGS);
+    assert!(INTERVAL_SUMMON > CT_SUMMON);
+    assert!(INTERVAL_WOLOLO > CT_WOLOLO);
+    assert!(INTERVAL_MIRROR > CT_MIRROR);
+    assert!(INTERVAL_BLINDNESS > CT_BLINDNESS);
+    // Fang lifecycle offsets: event 4 on the first inner tick (w+1),
+    // damage at w+8 (DEDUPED numbers), discard at w+23 (lifeTicks 22 —
+    // the scout's w+31 is a derivation error; inner ticks k=1..23).
+    assert_eq!(FANG_EVENT_OFFSET, 1);
+    assert_eq!(FANG_DISCARD_OFFSET, 23);
+    assert_eq!((CAST_WARMUP10, CAST_WARMUP20), (18, 38));
+    assert!(FANG_DISCARD_OFFSET > 8);
+    // The vex life bounds and the starve arithmetic: 600..2380 =
+    // 20·(30+rand(90)); death span 280 = 14 hits × 20 ticks.
+    assert_eq!(VEX_LIFE_MIN, 20 * 30);
+    assert_eq!(VEX_LIFE_MAX, 20 * (30 + 89));
+    assert_eq!(VEX_STARVE_DEATH_SPAN, 14 * STARVE_CADENCE);
+    assert_eq!(VEX_MAX_HEALTH, 14.0);
+    // The ≥8-vex gate invariant: nextInt(8)+1 ∈ [1,8] can never exceed 8.
+    assert_eq!(VEX_GATE_BLOCK, 8);
+    // The fang pattern switch distance (3² = 9) vs the close-geometry op
+    // (2.2² = 4.84; + the ≤ 0.3 one-tick avoid drift stays < 9).
+    assert_eq!(FANG_PATTERN_DIST_SQR, 9.0);
+    let d_close = (OP_CLOSE[0] - ILLAGER_CELL[0]).powi(2) + (OP_CLOSE[2] - ILLAGER_CELL[2]).powi(2);
+    let d_vf = (VILLAGER_FANGS[0] - ILLAGER_CELL[0]).powi(2)
+        + (VILLAGER_FANGS[2] - ILLAGER_CELL[2]).powi(2);
+    assert!(
+        d_vf < 9.0,
+        "the fang witness villager is inside the CLOSE distSqr"
+    );
+    let d_of = (OP_FANGS[0] - ILLAGER_CELL[0]).abs();
+    assert!(
+        d_of > 13.38,
+        "the fang witness op is beyond the 12.0 + bonus scan"
+    );
+    // The EV2b scan op: inside the 13.38 scan, outside the 8.0 avoid
+    // radius → targeted, never fled (round-9b flee class); the fang
+    // pattern at 10.0 is LINE for every drift ≤ 7 (distSqr ≥ 9).
+    let d_scan = (OP_SCAN[0] - ILLAGER_CELL[0]).abs();
+    assert!(
+        d_scan > 8.0 && d_scan < 13.38,
+        "the EV2b op is targetable but flee-immune"
+    );
+    // The EV5 wololo sheep: inside the 16/4/16 bbox with margin ≥ 10
+    // against the pre-flip stroll drift.
+    let d_sw = (SHEEP_WOLOLO[0] - ILLAGER_CELL[0]).abs();
+    assert!(d_sw < 16.0 - 2.0, "the EV5 sheep keeps the bbox margin");
+    assert!(
+        d_close < FANG_PATTERN_DIST_SQR,
+        "the close op is inside the 3-block switch"
+    );
+    // Worst case: the one-tick avoid drift (≤ 0.3 blocks, directly away)
+    // still keeps the cast distance below the 9.0 switch.
+    assert!(
+        (d_close.sqrt() + 0.3).powi(2) < FANG_PATTERN_DIST_SQR,
+        "the flee-drift margin keeps the close pattern"
+    );
+    // The follow ranges order the scene radii: the EV7 op (10) is inside
+    // the evoker's 12; the IL3 op (8) is inside the illusioner's 18 and
+    // the 15 bow radius.
+    assert_eq!(EVOKER_FOLLOW_RANGE, 12.0);
+    assert_eq!(ILLUSIONER_FOLLOW_RANGE, 18.0);
+    let d_inv = (OP_INVARIANT[0] - ILLAGER_CELL[0]).abs();
+    assert!(d_inv < EVOKER_FOLLOW_RANGE);
+    let d_bow = (OP_BOW[0] - ILLAGER_CELL[0]).abs();
+    assert!(d_bow < ILLUSIONER_FOLLOW_RANGE && d_bow < 15.0);
+    // The gate-vex cells sit inside the 16 summon-target range, ≥ 4 from
+    // the evoker (charge-gate family), and OFF the op axis (flee-immune).
+    for c in VEX_GATE_CELLS {
+        let d = ((c[0] - ILLAGER_CELL[0]).powi(2) + (c[2] - ILLAGER_CELL[2]).powi(2)).sqrt();
+        assert!(
+            d >= 4.0 && d <= 8.5,
+            "gate vex {c:?} in [4, 8.5] of the evoker"
+        );
+        assert!(
+            (c[0] - OP_CLOSE[0]).abs() > 1.0,
+            "gate vex {c:?} off the flee axis"
+        );
+    }
+    for c in VEX_INVARIANT_CELLS {
+        let d = (c[0] - ILLAGER_CELL[0]).abs();
+        assert!(d >= 4.0 && d <= 16.0, "invariant vex {c:?} in [4, 16]");
+    }
+    // The sheep cells are inside the 16/4/16 wololo bbox (margin ≥ 2 —
+    // the cast locks movement from T_s+1) AND within [4, 8] of the wololo
+    // op (the 10 sheep tracking range — D5). The op itself is ≥ 18.5 from
+    // the evoker (beyond FOLLOW_RANGE 16 + bonus < 17.85 — D6: no target
+    // acquisition, so wololo is deterministic).
+    for c in SHEEP_BLUE {
+        let d_ev = ((c[0] - ILLAGER_CELL[0]).powi(2) + (c[2] - ILLAGER_CELL[2]).powi(2)).sqrt();
+        assert!(
+            d_ev >= 12.0 && d_ev <= 16.0,
+            "blue sheep {c:?} in [12, 16] of the evoker"
+        );
+        let d_op = ((c[0] - OP_WOLOLO[0]).powi(2) + (c[2] - OP_WOLOLO[2]).powi(2)).sqrt();
+        assert!(
+            d_op >= 4.0 && d_op <= 8.0,
+            "blue sheep {c:?} in [4, 8] of the wololo op"
+        );
+    }
+    let d_op_ev = ((OP_WOLOLO[0] - ILLAGER_CELL[0]).powi(2)
+        + (OP_WOLOLO[2] - ILLAGER_CELL[2]).powi(2))
+    .sqrt();
+    assert!(
+        d_op_ev >= 18.5,
+        "the wololo op is beyond the FOLLOW_RANGE bonus (< 17.85)"
+    );
+    let d_white = ((SHEEP_WHITE[0] - ILLAGER_CELL[0]).powi(2)
+        + (SHEEP_WHITE[2] - ILLAGER_CELL[2]).powi(2))
+    .sqrt();
+    assert!(
+        d_white >= 12.0 && d_white <= 16.0,
+        "the white control sheep is in the wololo bbox"
+    );
+    // Kind ids are pairwise distinct (numeric identity guards).
+    let kinds = [
+        evoker_kind(),
+        illusioner_kind(),
+        vex_kind(),
+        fangs_kind(),
+        sheep_kind(),
+        arrow_kind(),
+    ];
+    for (i, a) in kinds.iter().enumerate() {
+        for (j, b) in kinds.iter().enumerate() {
+            if i < j {
+                assert_ne!(a, b, "kinds pairwise distinct");
+            }
+        }
+    }
+    // The sound ids the rows use must differ from each other.
+    let prepare_attack = crate::vanilla_likeness::vanilla::sound("entity.evoker.prepare_attack");
+    let prepare_summon = crate::vanilla_likeness::vanilla::sound("entity.evoker.prepare_summon");
+    let prepare_wololo = crate::vanilla_likeness::vanilla::sound("entity.evoker.prepare_wololo");
+    let cast_spell = crate::vanilla_likeness::vanilla::sound("entity.evoker.cast_spell");
+    let vex_charge = crate::vanilla_likeness::vanilla::sound("entity.vex.charge");
+    let sk_shoot = crate::vanilla_likeness::vanilla::sound("entity.skeleton.shoot");
+    for pair in [
+        (prepare_attack, prepare_summon),
+        (prepare_attack, prepare_wololo),
+        (prepare_summon, prepare_wololo),
+        (prepare_attack, cast_spell),
+        (vex_charge, sk_shoot),
+    ] {
+        assert_ne!(pair.0, pair.1, "sound ids distinct");
+    }
+    // The effect ids resolve.
+    assert_ne!(
+        crate::vanilla_likeness::vanilla::mob_effect("blindness"),
+        crate::vanilla_likeness::vanilla::mob_effect("invisibility")
+    );
+    // Reader shape guards.
+    let _: fn(&[_], i32) -> Vec<(u64, i8)> = spell_byte_rows;
+    let _: fn(&[_], i32) -> Vec<(u64, i8)> = vex_flag_rows;
+    let _: fn(&[_], i32) -> Vec<(u64, i8)> = sheep_wool_rows;
+    let _: fn(&[_], i32) -> Vec<(u64, i8)> = shared_flag_rows;
+    let _: fn(&[_], i32) -> Vec<(u64, i32, i32, i32, u8)> = effect_rows;
+    let _ = MetaValue::Byte(0);
+}

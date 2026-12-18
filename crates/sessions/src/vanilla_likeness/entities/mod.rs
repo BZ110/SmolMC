@@ -219,6 +219,8 @@ mod edge_tax_golem_iron;
 mod edge_tax_golem_snow;
 mod edge_tax_golem_support;
 
+mod edge_tax_illagers_support;
+
 mod edge_tax_land_allay_interact;
 mod edge_tax_land_allay_support;
 
@@ -237,8 +239,12 @@ mod edge_tax_monsters_blaze_support;
 mod edge_tax_monsters_breeze_core;
 mod edge_tax_monsters_breeze_support;
 
+mod edge_tax_monsters_evoker_core;
+
 mod edge_tax_monsters_hoglin_core;
 mod edge_tax_monsters_hoglin_support;
+
+mod edge_tax_monsters_illusioner_core;
 
 mod edge_tax_monsters_melee_creaking;
 mod edge_tax_monsters_melee_support;
@@ -252,6 +258,8 @@ mod edge_tax_monsters_ranged_enderman_support;
 
 mod edge_tax_monsters_ranged_shulker_guardian_core;
 mod edge_tax_monsters_ranged_shulker_guardian_support;
+
+mod edge_tax_monsters_vex_core;
 
 mod edge_tax_monsters_witch_core;
 mod edge_tax_monsters_witch_support;
