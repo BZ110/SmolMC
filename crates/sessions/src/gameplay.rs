@@ -78,6 +78,16 @@ pub struct DamageTypes {
     pub wind_charge: i32,
     /// `minecraft:fireworks` (`FireworkRocketEntity.dealExplosionDamage`).
     pub fireworks: i32,
+    /// `minecraft:thorns` (`Guardian.hurtServer` reflection damage).
+    pub thorns: i32,
+    /// `minecraft:wither_skull` (`WitherSkull.onHitEntity` direct hit).
+    pub wither_skull: i32,
+    /// `minecraft:fireball` (`SmallFireball` with an owner).
+    pub fireball: i32,
+    /// `minecraft:unattributed_fireball` (`SmallFireball` without one).
+    pub unattributed_fireball: i32,
+    /// `minecraft:indirect_magic` (owner-attributed magic damage).
+    pub indirect_magic: i32,
     /// `minecraft:cactus` (`CactusBlock.entityInside`).
     pub cactus: i32,
     /// `minecraft:hot_floor` (`MagmaBlock.stepOn`; IS_FIRE class).

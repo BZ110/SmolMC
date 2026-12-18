@@ -278,6 +278,11 @@ impl RegistrySet {
         let mut trident_id = None;
         let mut wind_charge_id = None;
         let mut fireworks_id = None;
+        let mut thorns_id = None;
+        let mut wither_skull_id = None;
+        let mut fireball_id = None;
+        let mut unattributed_fireball_id = None;
+        let mut indirect_magic_id = None;
         let mut timeline_ids: std::collections::HashMap<String, i32> =
             std::collections::HashMap::new();
         for registry in entries {
@@ -342,6 +347,11 @@ impl RegistrySet {
                 trident_id = find_id("minecraft:trident");
                 wind_charge_id = find_id("minecraft:wind_charge");
                 fireworks_id = find_id("minecraft:fireworks");
+                thorns_id = find_id("minecraft:thorns");
+                wither_skull_id = find_id("minecraft:wither_skull");
+                fireball_id = find_id("minecraft:fireball");
+                unattributed_fireball_id = find_id("minecraft:unattributed_fireball");
+                indirect_magic_id = find_id("minecraft:indirect_magic");
             }
             if name == "minecraft:world_clock" {
                 clock_id = names
@@ -440,6 +450,11 @@ impl RegistrySet {
             trident: trident_id.unwrap_or(player_damage_id),
             wind_charge: wind_charge_id.unwrap_or(player_damage_id),
             fireworks: fireworks_id.unwrap_or(player_damage_id),
+            thorns: thorns_id.unwrap_or(player_damage_id),
+            wither_skull: wither_skull_id.unwrap_or(player_damage_id),
+            fireball: fireball_id.unwrap_or(player_damage_id),
+            unattributed_fireball: unattributed_fireball_id.unwrap_or(player_damage_id),
+            indirect_magic: indirect_magic_id.unwrap_or(player_damage_id),
             cactus: cactus_id.unwrap_or(player_damage_id),
             hot_floor: hot_floor_id.unwrap_or(player_damage_id),
             in_wall: in_wall_id.unwrap_or(player_damage_id),
