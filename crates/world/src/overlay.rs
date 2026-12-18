@@ -124,6 +124,42 @@ fn same_light_index(a: &Option<Arc<LightIndex>>, b: &Option<Arc<LightIndex>>) ->
         _ => false,
     }
 }
+fn diff_chunk_entries(
+    chunk: ChunkPos,
+    old: &[(u32, Material)],
+    new: &[(u32, Material)],
+    on_change: &mut impl FnMut([i32; 3], Option<Material>),
+) {
+    let (mut i, mut j) = (0, 0);
+    while i < old.len() && j < new.len() {
+        match old[i].0.cmp(&new[j].0) {
+            std::cmp::Ordering::Less => {
+                on_change(absolute(chunk, old[i].0), None);
+                i += 1;
+            }
+            std::cmp::Ordering::Greater => {
+                on_change(absolute(chunk, new[j].0), Some(new[j].1));
+                j += 1;
+            }
+            std::cmp::Ordering::Equal => {
+                if old[i].1 != new[j].1 {
+                    on_change(absolute(chunk, new[j].0), Some(new[j].1));
+                }
+                i += 1;
+                j += 1;
+            }
+        }
+    }
+    while i < old.len() {
+        on_change(absolute(chunk, old[i].0), None);
+        i += 1;
+    }
+    while j < new.len() {
+        on_change(absolute(chunk, new[j].0), Some(new[j].1));
+        j += 1;
+    }
+}
+
 fn light_section(index: &Option<Arc<LightIndex>>, key: crate::lighting::LightKey) -> Option<&[u8]> {
     let l = index.as_ref()?;
     l.entries
@@ -405,6 +441,133 @@ impl InstanceOverlay {
             .iter()
             .flat_map(|l| l.entries.iter().map(|(key, s)| (*key, s.data.as_ref())))
     }
+    /// Stream block differences between `self` (older) and `newer` inside chunks
+    /// selected by `in_view`, skipping pointer-shared chunks in O(1).
+    pub fn diff_blocks_in_chunks(
+        &self,
+        newer: &Self,
+        mut in_view: impl FnMut(ChunkPos) -> bool,
+        mut on_change: impl FnMut([i32; 3], Option<Material>),
+    ) {
+        if self.same_blocks(newer) {
+            return;
+        }
+        let old = self.chunks();
+        let new = newer.chunks();
+        let (mut i, mut j) = (0, 0);
+        while i < old.len() && j < new.len() {
+            match old[i].pos.cmp(&new[j].pos) {
+                std::cmp::Ordering::Less => {
+                    if in_view(old[i].pos) {
+                        for &(key, _) in old[i].entries.iter() {
+                            on_change(absolute(old[i].pos, key), None);
+                        }
+                    }
+                    i += 1;
+                }
+                std::cmp::Ordering::Greater => {
+                    if in_view(new[j].pos) {
+                        for &(key, mat) in new[j].entries.iter() {
+                            on_change(absolute(new[j].pos, key), Some(mat));
+                        }
+                    }
+                    j += 1;
+                }
+                std::cmp::Ordering::Equal => {
+                    if !Arc::ptr_eq(&old[i], &new[j]) && in_view(new[j].pos) {
+                        diff_chunk_entries(
+                            new[j].pos,
+                            &old[i].entries,
+                            &new[j].entries,
+                            &mut on_change,
+                        );
+                    }
+                    i += 1;
+                    j += 1;
+                }
+            }
+        }
+        while i < old.len() {
+            if in_view(old[i].pos) {
+                for &(key, _) in old[i].entries.iter() {
+                    on_change(absolute(old[i].pos, key), None);
+                }
+            }
+            i += 1;
+        }
+        while j < new.len() {
+            if in_view(new[j].pos) {
+                for &(key, mat) in new[j].entries.iter() {
+                    on_change(absolute(new[j].pos, key), Some(mat));
+                }
+            }
+            j += 1;
+        }
+    }
+    /// Stream sky (`block_layer = false`) or block (`block_layer = true`) light
+    /// section differences inside chunks selected by `in_view`, skipping
+    /// pointer-shared `Arc<LightSection>` entries in O(1).
+    pub fn diff_light_sections(
+        &self,
+        newer: &Self,
+        block_layer: bool,
+        mut in_view: impl FnMut(ChunkPos) -> bool,
+        mut on_change: impl FnMut(ChunkPos, i32, Option<&[u8]>),
+    ) {
+        let (old_idx, new_idx) = if block_layer {
+            (&self.block_lights, &newer.block_lights)
+        } else {
+            (&self.lights, &newer.lights)
+        };
+        if same_light_index(old_idx, new_idx) {
+            return;
+        }
+        let old = old_idx.as_ref().map_or(&[][..], |l| l.entries.as_ref());
+        let new = new_idx.as_ref().map_or(&[][..], |l| l.entries.as_ref());
+        let (mut i, mut j) = (0, 0);
+        while i < old.len() && j < new.len() {
+            match old[i].0.cmp(&new[j].0) {
+                std::cmp::Ordering::Less => {
+                    let (chunk, sy) = old[i].0;
+                    if in_view(chunk) {
+                        on_change(chunk, sy, None);
+                    }
+                    i += 1;
+                }
+                std::cmp::Ordering::Greater => {
+                    let (chunk, sy) = new[j].0;
+                    if in_view(chunk) {
+                        on_change(chunk, sy, Some(new[j].1.data.as_ref()));
+                    }
+                    j += 1;
+                }
+                std::cmp::Ordering::Equal => {
+                    if !Arc::ptr_eq(&old[i].1, &new[j].1) {
+                        let (chunk, sy) = new[j].0;
+                        if in_view(chunk) && old[i].1.data.as_ref() != new[j].1.data.as_ref() {
+                            on_change(chunk, sy, Some(new[j].1.data.as_ref()));
+                        }
+                    }
+                    i += 1;
+                    j += 1;
+                }
+            }
+        }
+        while i < old.len() {
+            let (chunk, sy) = old[i].0;
+            if in_view(chunk) {
+                on_change(chunk, sy, None);
+            }
+            i += 1;
+        }
+        while j < new.len() {
+            let (chunk, sy) = new[j].0;
+            if in_view(chunk) {
+                on_change(chunk, sy, Some(new[j].1.data.as_ref()));
+            }
+            j += 1;
+        }
+    }
     pub(crate) fn with_lighting(
         &self,
         base: &crate::terrain::ImportedTerrain,
@@ -604,5 +767,95 @@ mod tests {
         drop(clone);
         drop(dark);
         assert_eq!(budget.snapshot().charged_bytes, 0);
+    }
+
+    #[test]
+    fn cow_diff_matches_naive_scan_across_chunks_and_light_sections() {
+        let (base, _) = crate::generator::generate_world(crate::BuiltinPreset::Flat, 0).unwrap();
+        let budget = OverlayBudget::new(1024 * 1024);
+        let limits = WorldLimits::default();
+
+        let a = InstanceOverlay::new()
+            .apply(
+                &[
+                    ([1, 64, 1], Some(Material::Stone)),
+                    ([17, 64, 1], Some(Material::Torch)),
+                    ([-5, 64, -5], Some(Material::OakPlanks)),
+                ],
+                limits,
+                &budget,
+            )
+            .unwrap();
+        let patch_a = crate::lighting::recompute_with_emitters(
+            &base,
+            &InstanceOverlay::new(),
+            &a,
+            &[[1, 64, 1], [17, 64, 1], [-5, 64, -5]],
+            &[],
+        )
+        .unwrap();
+        let a = a.with_lighting(&base, patch_a, limits, &budget).unwrap();
+
+        let b = a
+            .apply(
+                &[
+                    ([1, 64, 1], None),
+                    ([2, 64, 1], Some(Material::Cobblestone)),
+                    ([33, 64, 1], Some(Material::Glass)),
+                ],
+                limits,
+                &budget,
+            )
+            .unwrap();
+        let patch_b = crate::lighting::recompute_with_emitters(
+            &base,
+            &a,
+            &b,
+            &[[1, 64, 1], [2, 64, 1], [33, 64, 1]],
+            &[],
+        )
+        .unwrap();
+        let b = b.with_lighting(&base, patch_b, limits, &budget).unwrap();
+
+        let in_view = |c: ChunkPos| c.x >= 0 && c.x <= 2 && c.z == 0;
+        let mut got_blocks = std::collections::BTreeMap::new();
+        a.diff_blocks_in_chunks(&b, in_view, |pos, mat| {
+            got_blocks.insert(pos, mat);
+        });
+        let expected_blocks: std::collections::BTreeMap<[i32; 3], Option<Material>> = [
+            ([1, 64, 1], None),
+            ([2, 64, 1], Some(Material::Cobblestone)),
+            ([33, 64, 1], Some(Material::Glass)),
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(got_blocks, expected_blocks);
+
+        for block_layer in [false, true] {
+            let mut got_light = std::collections::BTreeMap::new();
+            a.diff_light_sections(&b, block_layer, in_view, |chunk, sy, data| {
+                got_light.insert((chunk, sy), data.map(|d| d.to_vec()));
+            });
+            let mut expected_light = std::collections::BTreeMap::new();
+            for cx in 0..=2 {
+                let c = ChunkPos { x: cx, z: 0 };
+                for sy in -4..20 {
+                    let old_s = if block_layer {
+                        a.block_section((c, sy))
+                    } else {
+                        a.sky_section((c, sy))
+                    };
+                    let new_s = if block_layer {
+                        b.block_section((c, sy))
+                    } else {
+                        b.sky_section((c, sy))
+                    };
+                    if old_s != new_s {
+                        expected_light.insert((c, sy), new_s.map(|d| d.to_vec()));
+                    }
+                }
+            }
+            assert_eq!(got_light, expected_light, "block_layer={block_layer}");
+        }
     }
 }

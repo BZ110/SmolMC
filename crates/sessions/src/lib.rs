@@ -2679,66 +2679,54 @@ impl Service {
             }
             if !terrain.same_snapshot(&membership.terrain.borrow()) {
                 let latest = membership.terrain.borrow_and_update().clone();
-                deadline(5, async {
-                    for (pos, _) in latest.edits().chain(
-                        terrain
-                            .edits()
-                            .filter(|(pos, _)| latest.override_at(*pos).is_none()),
-                    ) {
-                        let chunk = ChunkPos {
-                            x: pos[0].div_euclid(16),
-                            z: pos[2].div_euclid(16),
-                        };
-                        if player.view.contains(chunk)
-                            && terrain.override_at(pos) != latest.override_at(pos)
-                        {
-                            let material = latest
-                                .override_at(pos)
-                                .unwrap_or_else(|| self.base_block(pos));
-                            let state = furnaces.as_ref().map_or_else(
-                                || material_state(material),
-                                |furnaces| furnaces.rendered_state(pos, material),
-                            );
-                            connection
-                                .outbound
-                                .send(&play::block_correction(pos, state))
-                                .await?;
-                        }
-                    }
-                    for pos in player.view.positions() {
-                        let mut sky_sections = Vec::new();
-                        let mut block_sections = Vec::new();
-                        for sy in -4..20 {
-                            let key = (pos, sy);
-                            if terrain.sky_section(key) != latest.sky_section(key) {
-                                let data = latest
-                                    .sky_section(key)
-                                    .map(Arc::<[u8]>::from)
-                                    .unwrap_or_else(|| self.base_sky(pos, sy));
-                                sky_sections.push((sy, data));
-                            }
-                            if terrain.block_section(key) != latest.block_section(key) {
-                                let data = latest
-                                    .block_section(key)
-                                    .map(Arc::<[u8]>::from)
-                                    .unwrap_or_else(|| self.base_block_light(pos, sy));
-                                block_sections.push((sy, data));
-                            }
-                        }
-                        if !sky_sections.is_empty() || !block_sections.is_empty() {
-                            connection
-                                .outbound
-                                .send(&smolmc_chunks::light_update_layers(
-                                    pos,
-                                    sky_sections.iter().map(|(sy, d)| (*sy, d.as_ref())),
-                                    block_sections.iter().map(|(sy, d)| (*sy, d.as_ref())),
-                                ))
-                                .await?;
-                        }
-                    }
-                    Ok(())
-                })
-                .await?;
+                let mut packets = Vec::new();
+                terrain.diff_blocks_in_chunks(
+                    &latest,
+                    |chunk| player.view.contains(chunk),
+                    |pos, mat| {
+                        let material = mat.unwrap_or_else(|| self.base_block(pos));
+                        let state = furnaces.as_ref().map_or_else(
+                            || material_state(material),
+                            |furnaces| furnaces.rendered_state(pos, material),
+                        );
+                        packets.push(play::block_correction(pos, state));
+                    },
+                );
+                type ChunkLightPair = (Vec<(i32, Arc<[u8]>)>, Vec<(i32, Arc<[u8]>)>);
+                let mut light_by_chunk: std::collections::BTreeMap<ChunkPos, ChunkLightPair> =
+                    std::collections::BTreeMap::new();
+                terrain.diff_light_sections(
+                    &latest,
+                    false,
+                    |chunk| player.view.contains(chunk),
+                    |chunk, sy, data| {
+                        let bytes = data
+                            .map(Arc::<[u8]>::from)
+                            .unwrap_or_else(|| self.base_sky(chunk, sy));
+                        light_by_chunk.entry(chunk).or_default().0.push((sy, bytes));
+                    },
+                );
+                terrain.diff_light_sections(
+                    &latest,
+                    true,
+                    |chunk| player.view.contains(chunk),
+                    |chunk, sy, data| {
+                        let bytes = data
+                            .map(Arc::<[u8]>::from)
+                            .unwrap_or_else(|| self.base_block_light(chunk, sy));
+                        light_by_chunk.entry(chunk).or_default().1.push((sy, bytes));
+                    },
+                );
+                for (pos, (sky_sections, block_sections)) in light_by_chunk {
+                    packets.push(smolmc_chunks::light_update_layers(
+                        pos,
+                        sky_sections.iter().map(|(sy, d)| (*sy, d.as_ref())),
+                        block_sections.iter().map(|(sy, d)| (*sy, d.as_ref())),
+                    ));
+                }
+                if !packets.is_empty() {
+                    deadline(5, send_packets(&mut connection.outbound, &packets)).await?;
+                }
                 terrain = latest;
                 if let Some(g) = &mut geometry {
                     g.overlay = terrain.clone();

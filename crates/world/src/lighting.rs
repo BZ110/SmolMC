@@ -1,7 +1,7 @@
 //! Bounded static skylight and furnace block light for supported terrain. Event-driven, never ticking.
 use crate::{ChunkPos, HEIGHT, InstanceOverlay, MIN_Y, Material, terrain::ImportedTerrain};
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, HashMap, VecDeque},
     io,
     sync::{Arc, OnceLock},
 };
@@ -104,8 +104,38 @@ pub fn recompute(
     overlay: &InstanceOverlay,
     edits: &[[i32; 3]],
 ) -> io::Result<LightPatch> {
-    recompute_with_emitters(base, overlay, overlay, edits, &[])
+    if edits.is_empty() {
+        return Ok(LightPatch::default());
+    }
+    let r = [
+        edits.iter().map(|p| p[0].div_euclid(16) - 1).min().unwrap(),
+        edits.iter().map(|p| p[2].div_euclid(16) - 1).min().unwrap(),
+        edits.iter().map(|p| p[0].div_euclid(16) + 1).max().unwrap(),
+        edits.iter().map(|p| p[2].div_euclid(16) + 1).max().unwrap(),
+    ];
+    Ok(LightPatch {
+        sky: calculate(base, overlay, r, false, false)?,
+        block: recompute_block_light(base, overlay, overlay, edits, &[], true, false)?,
+    })
 }
+/// Quick check whether an edit batch can affect any sky or block light.
+pub fn needs_recompute(
+    base: &ImportedTerrain,
+    previous: &InstanceOverlay,
+    prepared: &InstanceOverlay,
+    edits: &[[i32; 3]],
+    emitters: &[([i32; 3], u8)],
+) -> bool {
+    edits.iter().any(|&p| {
+        let old_m = previous.override_at(p).unwrap_or_else(|| base.material(p));
+        let new_m = prepared.override_at(p).unwrap_or_else(|| base.material(p));
+        opacity(old_m) != opacity(new_m)
+            || old_m.emission() != new_m.emission()
+            || emitters.iter().any(|&(e, lvl)| lvl > 0 && e == p)
+            || (opacity(old_m) >= 15 && block_light(base, previous, p) > 0)
+    })
+}
+
 pub fn recompute_with_emitters(
     base: &ImportedTerrain,
     previous: &InstanceOverlay,
@@ -113,17 +143,393 @@ pub fn recompute_with_emitters(
     edits: &[[i32; 3]],
     emitters: &[([i32; 3], u8)],
 ) -> io::Result<LightPatch> {
-    let sky = if edits.is_empty() {
-        BTreeMap::new()
-    } else {
-        let minx = edits.iter().map(|p| p[0].div_euclid(16) - 1).min().unwrap();
-        let maxx = edits.iter().map(|p| p[0].div_euclid(16) + 1).max().unwrap();
-        let minz = edits.iter().map(|p| p[2].div_euclid(16) - 1).min().unwrap();
-        let maxz = edits.iter().map(|p| p[2].div_euclid(16) + 1).max().unwrap();
-        calculate(base, prepared, [minx, minz, maxx, maxz], false, false)?
-    };
+    let sky = recompute_sky_incremental(base, previous, prepared, edits)?;
     let block = recompute_block_light(base, previous, prepared, edits, emitters, false, false)?;
     Ok(LightPatch { sky, block })
+}
+
+#[inline]
+fn light_key(p: [i32; 3]) -> LightKey {
+    (
+        ChunkPos {
+            x: p[0].div_euclid(16),
+            z: p[2].div_euclid(16),
+        },
+        p[1].div_euclid(16),
+    )
+}
+
+#[inline]
+fn nibble_index(p: [i32; 3]) -> usize {
+    (p[1].rem_euclid(16) * 256 + p[2].rem_euclid(16) * 16 + p[0].rem_euclid(16)) as usize
+}
+
+#[inline]
+fn get_nibble(data: &[u8], idx: usize) -> u8 {
+    (data[idx / 2] >> ((idx % 2) * 4)) & 15
+}
+
+#[inline]
+fn set_nibble(data: &mut [u8; 2048], idx: usize, val: u8) {
+    let byte = &mut data[idx / 2];
+    let shift = (idx % 2) * 4;
+    *byte = (*byte & !(0x0F << shift)) | ((val & 0x0F) << shift);
+}
+
+struct LightGrid<'a> {
+    base: &'a ImportedTerrain,
+    previous: &'a InstanceOverlay,
+    prepared: &'a InstanceOverlay,
+    chunks: HashMap<ChunkPos, Option<&'a crate::terrain::TerrainChunk>>,
+    dirty: HashMap<LightKey, [u8; 2048]>,
+}
+
+impl<'a> LightGrid<'a> {
+    fn new(
+        base: &'a ImportedTerrain,
+        previous: &'a InstanceOverlay,
+        prepared: &'a InstanceOverlay,
+    ) -> Self {
+        Self {
+            base,
+            previous,
+            prepared,
+            chunks: HashMap::new(),
+            dirty: HashMap::new(),
+        }
+    }
+
+    fn base_chunk(&mut self, cp: ChunkPos) -> Option<&'a crate::terrain::TerrainChunk> {
+        *self
+            .chunks
+            .entry(cp)
+            .or_insert_with(|| self.base.chunks.get(&cp).map(Arc::as_ref))
+    }
+
+    fn material_in(&mut self, overlay: &InstanceOverlay, p: [i32; 3]) -> Material {
+        if let Some(m) = overlay.override_at(p) {
+            return m;
+        }
+        if !self.base.bounds.contains(p) {
+            return Material::Air;
+        }
+        let cp = ChunkPos {
+            x: p[0].div_euclid(16),
+            z: p[2].div_euclid(16),
+        };
+        self.base_chunk(cp).map_or(Material::Air, |c| c.material(p))
+    }
+
+    fn get_op(&mut self, p: [i32; 3]) -> u8 {
+        opacity(self.material_in(self.prepared, p))
+    }
+
+    fn get_sky(&mut self, p: [i32; 3]) -> u8 {
+        if p[1] >= MIN_Y + HEIGHT {
+            return 15;
+        }
+        if p[1] < MIN_Y {
+            return 0;
+        }
+        let key = light_key(p);
+        let idx = nibble_index(p);
+        if let Some(data) = self.dirty.get(&key) {
+            return get_nibble(data, idx);
+        }
+        if let Some(data) = self.previous.sky_section(key) {
+            return get_nibble(data, idx);
+        }
+        let Some(chunk) = self.base_chunk(key.0) else {
+            return 15;
+        };
+        let Some((Some(data), _)) = chunk.light_sections.get(&key.1) else {
+            return 0;
+        };
+        get_nibble(data, idx)
+    }
+
+    fn set_sky(&mut self, p: [i32; 3], val: u8) {
+        let key = light_key(p);
+        let idx = nibble_index(p);
+        if !self.dirty.contains_key(&key) {
+            let mut buf = [0u8; 2048];
+            if let Some(prev) = self.previous.sky_section(key) {
+                buf.copy_from_slice(prev);
+            } else if let Some(chunk) = self.base_chunk(key.0) {
+                if let Some((Some(d), _)) = chunk.light_sections.get(&key.1) {
+                    buf.copy_from_slice(d);
+                }
+            } else {
+                buf.fill(255);
+            }
+            self.dirty.insert(key, buf);
+        }
+        set_nibble(self.dirty.get_mut(&key).unwrap(), idx, val);
+    }
+
+    fn get_block(&mut self, p: [i32; 3]) -> u8 {
+        if !(MIN_Y..MIN_Y + HEIGHT).contains(&p[1]) {
+            return 0;
+        }
+        let key = light_key(p);
+        let idx = nibble_index(p);
+        if let Some(data) = self.dirty.get(&key) {
+            return get_nibble(data, idx);
+        }
+        if let Some(data) = self.previous.block_section(key) {
+            return get_nibble(data, idx);
+        }
+        let Some(chunk) = self.base_chunk(key.0) else {
+            return 0;
+        };
+        let Some((_, Some(data))) = chunk.light_sections.get(&key.1) else {
+            return 0;
+        };
+        get_nibble(data, idx)
+    }
+
+    fn set_block(&mut self, p: [i32; 3], val: u8) {
+        let key = light_key(p);
+        let idx = nibble_index(p);
+        if !self.dirty.contains_key(&key) {
+            let mut buf = [0u8; 2048];
+            if let Some(prev) = self.previous.block_section(key) {
+                buf.copy_from_slice(prev);
+            } else if let Some(chunk) = self.base_chunk(key.0)
+                && let Some((_, Some(d))) = chunk.light_sections.get(&key.1)
+            {
+                buf.copy_from_slice(d);
+            }
+            self.dirty.insert(key, buf);
+        }
+        set_nibble(self.dirty.get_mut(&key).unwrap(), idx, val);
+    }
+}
+
+const NEIGHBORS_6: [[i32; 3]; 6] = [
+    [-1, 0, 0],
+    [1, 0, 0],
+    [0, -1, 0],
+    [0, 1, 0],
+    [0, 0, -1],
+    [0, 0, 1],
+];
+
+const INCREMENTAL_WORK_LIMIT: usize = 200_000;
+
+fn has_complete_base_sky(base: &ImportedTerrain, r: [i32; 4]) -> bool {
+    for cz in r[1]..=r[3] {
+        for cx in r[0]..=r[2] {
+            if let Some(chunk) = base.chunks.get(&ChunkPos { x: cx, z: cz })
+                && (chunk.light_sections.len() != 24
+                    || chunk.light_sections.values().any(|v| v.0.is_none()))
+            {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn recompute_sky_incremental(
+    base: &ImportedTerrain,
+    previous: &InstanceOverlay,
+    prepared: &InstanceOverlay,
+    edits: &[[i32; 3]],
+) -> io::Result<LightSections> {
+    if edits.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let mut grid = LightGrid::new(base, previous, prepared);
+    let mut unique_edits: Vec<[i32; 3]> = edits.to_vec();
+    unique_edits.sort_unstable();
+    unique_edits.dedup();
+
+    let mut opacity_changes: Vec<([i32; 3], u8, u8)> = Vec::new();
+    for &p in &unique_edits {
+        if !(MIN_Y..MIN_Y + HEIGHT).contains(&p[1]) {
+            continue;
+        }
+        let old_op = opacity(grid.material_in(previous, p));
+        let new_op = opacity(grid.material_in(prepared, p));
+        if old_op != new_op {
+            opacity_changes.push((p, old_op, new_op));
+        }
+    }
+    if opacity_changes.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+
+    let r = [
+        edits.iter().map(|p| p[0].div_euclid(16) - 1).min().unwrap(),
+        edits.iter().map(|p| p[2].div_euclid(16) - 1).min().unwrap(),
+        edits.iter().map(|p| p[0].div_euclid(16) + 1).max().unwrap(),
+        edits.iter().map(|p| p[2].div_euclid(16) + 1).max().unwrap(),
+    ];
+    let chunk_area = (r[2] - r[0] + 1) * (r[3] - r[1] + 1);
+    if !has_complete_base_sky(base, r) || opacity_changes.len() > 64 || chunk_area > 25 {
+        return calculate(base, prepared, r, false, false);
+    }
+
+    let bx0 = r[0] * 16;
+    let bx1 = (r[2] + 1) * 16 - 1;
+    let bz0 = r[1] * 16;
+    let bz1 = (r[3] + 1) * 16 - 1;
+
+    let mut dark_queue: VecDeque<([i32; 3], u8)> = VecDeque::new();
+    let mut bright_queue: VecDeque<[i32; 3]> = VecDeque::new();
+    let mut direct_seeds: Vec<([i32; 3], u8)> = Vec::new();
+    let mut work = 0usize;
+
+    // Phase 1: remove sky light that could have depended on opacity increases.
+    for &(p, old_op, new_op) in &opacity_changes {
+        if new_op > old_op {
+            let old_val = grid.get_sky(p);
+            if old_val > 0 {
+                grid.set_sky(p, 0);
+                dark_queue.push_back((p, old_val));
+            }
+        }
+    }
+    while let Some((u, old_u)) = dark_queue.pop_front() {
+        work += 1;
+        if work > INCREMENTAL_WORK_LIMIT {
+            return calculate(base, prepared, r, false, false);
+        }
+        let op_u = grid.get_op(u);
+        if u[1] == MIN_Y + HEIGHT - 1 && op_u < 15 {
+            direct_seeds.push((u, 15u8.saturating_sub(op_u)));
+        }
+        for [dx, dy, dz] in NEIGHBORS_6 {
+            let v = [u[0] + dx, u[1] + dy, u[2] + dz];
+            if !(MIN_Y..MIN_Y + HEIGHT).contains(&v[1]) {
+                continue;
+            }
+            if v[0] < bx0 || v[0] > bx1 || v[2] < bz0 || v[2] > bz1 {
+                if op_u < 15 {
+                    let outside = sky(base, prepared, v);
+                    let next = outside.saturating_sub(op_u.max(1));
+                    if next > 0 {
+                        direct_seeds.push((u, next));
+                    }
+                }
+                continue;
+            }
+            let cur_v = grid.get_sky(v);
+            if cur_v == 0 {
+                continue;
+            }
+            let op_v = grid.get_op(v);
+            let depends = (dy == -1 && old_u == 15 && op_v == 0 && cur_v == 15) || (cur_v < old_u);
+            if depends {
+                grid.set_sky(v, 0);
+                dark_queue.push_back((v, cur_v));
+            } else if op_u < 15 && cur_v >= 2 {
+                bright_queue.push_back(v);
+            }
+        }
+    }
+
+    // Phase 2: re-seed boundary/top survivors and opacity decreases.
+    for (u, val) in direct_seeds {
+        if val > grid.get_sky(u) {
+            grid.set_sky(u, val);
+            bright_queue.push_back(u);
+        }
+    }
+    for &(p, old_op, new_op) in &opacity_changes {
+        if new_op < old_op {
+            let mut best = if p[1] == MIN_Y + HEIGHT - 1 {
+                15u8.saturating_sub(new_op)
+            } else {
+                0
+            };
+            for [dx, dy, dz] in NEIGHBORS_6 {
+                let nb = [p[0] + dx, p[1] + dy, p[2] + dz];
+                if nb[1] < MIN_Y || nb[1] >= MIN_Y + HEIGHT {
+                    continue;
+                }
+                let nb_val = if nb[0] < bx0 || nb[0] > bx1 || nb[2] < bz0 || nb[2] > bz1 {
+                    sky(base, prepared, nb)
+                } else {
+                    grid.get_sky(nb)
+                };
+                let loss = if dy == 1 && nb_val == 15 && new_op == 0 {
+                    0
+                } else {
+                    new_op.max(1)
+                };
+                best = best.max(nb_val.saturating_sub(loss));
+            }
+            if best > grid.get_sky(p) {
+                grid.set_sky(p, best);
+                bright_queue.push_back(p);
+            }
+        }
+    }
+
+    // Phase 3: propagate surviving/newly opened sky light.
+    while let Some(u) = bright_queue.pop_front() {
+        work += 1;
+        if work > INCREMENTAL_WORK_LIMIT {
+            return calculate(base, prepared, r, false, false);
+        }
+        let val = grid.get_sky(u);
+        if val < 2 {
+            continue;
+        }
+        for [dx, dy, dz] in NEIGHBORS_6 {
+            let v = [u[0] + dx, u[1] + dy, u[2] + dz];
+            if !(MIN_Y..MIN_Y + HEIGHT).contains(&v[1])
+                || v[0] < bx0
+                || v[0] > bx1
+                || v[2] < bz0
+                || v[2] > bz1
+            {
+                continue;
+            }
+            let op_v = grid.get_op(v);
+            if op_v >= 15 {
+                continue;
+            }
+            let loss = if dy == -1 && val == 15 && op_v == 0 {
+                0
+            } else {
+                op_v.max(1)
+            };
+            let next = val.saturating_sub(loss);
+            if next > grid.get_sky(v) {
+                grid.set_sky(v, next);
+                bright_queue.push_back(v);
+            }
+        }
+    }
+
+    // Phase 4: emit only sections that differ from previous/base.
+    let mut patch = BTreeMap::new();
+    for (key, data) in grid.dirty {
+        let prev = previous.sky_section(key).or_else(|| {
+            base.chunks
+                .get(&key.0)
+                .and_then(|c| c.light_sections.get(&key.1))
+                .and_then(|v| v.0.as_deref())
+        });
+        let unchanged = match prev {
+            Some(p) => p == &data[..],
+            None => data.iter().all(|&b| b == 255),
+        };
+        if !unchanged {
+            let bytes = if data.iter().all(|&b| b == 0) {
+                uniform(0)
+            } else if data.iter().all(|&b| b == 255) {
+                uniform(255)
+            } else {
+                Arc::from(data)
+            };
+            patch.insert(key, bytes);
+        }
+    }
+    Ok(patch)
 }
 
 #[derive(Clone, Copy)]
@@ -194,20 +600,22 @@ pub fn recompute_block_light(
             .iter()
             .copied()
             .filter(|&p| {
+                let old_m = previous.override_at(p).unwrap_or_else(|| base.material(p));
+                let new_m = prepared.override_at(p).unwrap_or_else(|| base.material(p));
+                let op_changed = opacity(old_m) != opacity(new_m);
+                let em_changed = old_m.emission() != new_m.emission();
+                let is_emitter = emitters.iter().any(|&(e, lvl)| lvl > 0 && e == p);
+                let was_dynamic_opaque_emitter =
+                    opacity(old_m) >= 15 && block_light(base, previous, p) > 0;
+                if !op_changed && !em_changed && !is_emitter && !was_dynamic_opaque_emitter {
+                    return false;
+                }
                 emitters.iter().any(|&(e, lvl)| {
                     lvl > 0
                         && (p[0].abs_diff(e[0]) + p[1].abs_diff(e[1]) + p[2].abs_diff(e[2]))
                             <= u32::from(lvl)
-                }) || previous
-                    .override_at(p)
-                    .unwrap_or_else(|| base.material(p))
-                    .emission()
-                    > 0
-                    || prepared
-                        .override_at(p)
-                        .unwrap_or_else(|| base.material(p))
-                        .emission()
-                        > 0
+                }) || old_m.emission() > 0
+                    || new_m.emission() > 0
                     || near_existing_block_light(base, previous, p)
             })
             .collect()
@@ -215,8 +623,195 @@ pub fn recompute_block_light(
     if dirty.is_empty() {
         return Ok(BTreeMap::new());
     }
+    if !full_crop && dirty.len() <= 64 {
+        return recompute_block_incremental(
+            base,
+            previous,
+            prepared,
+            &dirty,
+            emitters,
+            force_dirty,
+        );
+    }
+    recompute_block_light_dense(base, previous, prepared, &dirty, emitters, full_crop)
+}
+
+fn effective_block_emission(
+    grid: &mut LightGrid<'_>,
+    p: [i32; 3],
+    emitters: &[([i32; 3], u8)],
+) -> u8 {
+    let m = grid.material_in(grid.prepared, p);
+    let op = opacity(m);
+    let mut level = if op >= 15 { 0 } else { m.emission() };
+    for &(ep, elvl) in emitters {
+        if elvl > 0 && ep == p {
+            level = level.max(elvl);
+        }
+    }
+    level
+}
+
+fn recompute_block_incremental(
+    base: &ImportedTerrain,
+    previous: &InstanceOverlay,
+    prepared: &InstanceOverlay,
+    dirty: &[[i32; 3]],
+    emitters: &[([i32; 3], u8)],
+    force_dirty: bool,
+) -> io::Result<LightSections> {
+    let mut grid = LightGrid::new(base, previous, prepared);
+    let mut unique: Vec<[i32; 3]> = dirty.to_vec();
+    unique.sort_unstable();
+    unique.dedup();
+
+    let mut dark_queue: VecDeque<([i32; 3], u8)> = VecDeque::new();
+    let mut bright_queue: VecDeque<[i32; 3]> = VecDeque::new();
+    let mut emitter_reseed: Vec<[i32; 3]> = Vec::new();
+    let mut work = 0usize;
+
+    // Phase 1: clear block light that could have depended on blocked paths or removed emitters.
+    for &p in &unique {
+        if !(MIN_Y..MIN_Y + HEIGHT).contains(&p[1]) {
+            continue;
+        }
+        let old_op = opacity(grid.material_in(previous, p));
+        let new_op = opacity(grid.material_in(prepared, p));
+        let old_val = grid.get_block(p);
+        let new_em = effective_block_emission(&mut grid, p, emitters);
+        if old_val > 0 && (new_op > old_op || new_em < old_val || force_dirty) {
+            grid.set_block(p, 0);
+            dark_queue.push_back((p, old_val));
+            if new_em > 0 {
+                emitter_reseed.push(p);
+            }
+        }
+    }
+    while let Some((u, old_u)) = dark_queue.pop_front() {
+        work += 1;
+        if work > INCREMENTAL_WORK_LIMIT {
+            return recompute_block_light_dense(base, previous, prepared, dirty, emitters, false);
+        }
+        for [dx, dy, dz] in NEIGHBORS_6 {
+            let v = [u[0] + dx, u[1] + dy, u[2] + dz];
+            if !(MIN_Y..MIN_Y + HEIGHT).contains(&v[1]) {
+                continue;
+            }
+            let cur_v = grid.get_block(v);
+            if cur_v == 0 {
+                continue;
+            }
+            if cur_v < old_u {
+                grid.set_block(v, 0);
+                dark_queue.push_back((v, cur_v));
+                if effective_block_emission(&mut grid, v, emitters) > 0 {
+                    emitter_reseed.push(v);
+                }
+            } else if cur_v >= 2 {
+                bright_queue.push_back(v);
+            }
+        }
+    }
+
+    // Phase 2: seed surviving/new emitters and newly opened transparent blocks.
+    for u in emitter_reseed {
+        let em = effective_block_emission(&mut grid, u, emitters);
+        if em > grid.get_block(u) {
+            grid.set_block(u, em);
+            bright_queue.push_back(u);
+        }
+    }
+    for &p in &unique {
+        if !(MIN_Y..MIN_Y + HEIGHT).contains(&p[1]) {
+            continue;
+        }
+        let em = effective_block_emission(&mut grid, p, emitters);
+        if em > grid.get_block(p) {
+            grid.set_block(p, em);
+            bright_queue.push_back(p);
+        }
+        let old_op = opacity(grid.material_in(previous, p));
+        let new_op = opacity(grid.material_in(prepared, p));
+        if (new_op < old_op || force_dirty) && new_op < 15 {
+            let mut best = 0u8;
+            for [dx, dy, dz] in NEIGHBORS_6 {
+                let nb = [p[0] + dx, p[1] + dy, p[2] + dz];
+                if !(MIN_Y..MIN_Y + HEIGHT).contains(&nb[1]) {
+                    continue;
+                }
+                let nb_val = grid.get_block(nb);
+                best = best.max(nb_val.saturating_sub(new_op.max(1)));
+            }
+            if best > grid.get_block(p) {
+                grid.set_block(p, best);
+                bright_queue.push_back(p);
+            }
+        }
+    }
+
+    // Phase 3: propagate block light forward.
+    while let Some(u) = bright_queue.pop_front() {
+        work += 1;
+        if work > INCREMENTAL_WORK_LIMIT {
+            return recompute_block_light_dense(base, previous, prepared, dirty, emitters, false);
+        }
+        let val = grid.get_block(u);
+        if val < 2 {
+            continue;
+        }
+        for [dx, dy, dz] in NEIGHBORS_6 {
+            let v = [u[0] + dx, u[1] + dy, u[2] + dz];
+            if !(MIN_Y..MIN_Y + HEIGHT).contains(&v[1]) {
+                continue;
+            }
+            let op_v = grid.get_op(v);
+            if op_v >= 15 {
+                continue;
+            }
+            let next = val.saturating_sub(op_v.max(1));
+            if next > grid.get_block(v) {
+                grid.set_block(v, next);
+                bright_queue.push_back(v);
+            }
+        }
+    }
+
+    // Phase 4: emit only sections that differ from previous/base.
+    let mut patch = BTreeMap::new();
+    for (key, data) in grid.dirty {
+        let prev = previous.block_section(key).or_else(|| {
+            base.chunks
+                .get(&key.0)
+                .and_then(|c| c.light_sections.get(&key.1))
+                .and_then(|v| v.1.as_deref())
+        });
+        let unchanged = match prev {
+            Some(p) => p == &data[..],
+            None => data.iter().all(|&b| b == 0),
+        };
+        if !unchanged {
+            let bytes = if data.iter().all(|&b| b == 0) {
+                uniform(0)
+            } else {
+                Arc::from(data)
+            };
+            patch.insert(key, bytes);
+        }
+    }
+    Ok(patch)
+}
+
+fn recompute_block_light_dense(
+    base: &ImportedTerrain,
+    previous: &InstanceOverlay,
+    prepared: &InstanceOverlay,
+    dirty: &[[i32; 3]],
+    emitters: &[([i32; 3], u8)],
+    full_crop: bool,
+) -> io::Result<LightSections> {
     let mut boxes: Vec<SectionBox> = dirty
-        .into_iter()
+        .iter()
+        .copied()
         .map(|d| SectionBox {
             cx0: (d[0] - 14).div_euclid(16),
             cx1: (d[0] + 14).div_euclid(16),
@@ -975,5 +1570,368 @@ mod tests {
         assert_eq!(block_light(&base, &cleared, [16, 64, 8]), 0);
         assert_eq!(block_light(&base, &cleared, [20, 64, 8]), 0);
         assert_eq!(cleared.block_light_sections().count(), 0);
+    }
+
+    fn assert_matches_reference(
+        base: &ImportedTerrain,
+        overlay: &InstanceOverlay,
+        emitters: &[([i32; 3], u8)],
+        label: &str,
+    ) {
+        let ref_sky = calculate(base, overlay, crop(base), true, true).unwrap();
+        let ref_overlay_sky = InstanceOverlay::new();
+        let mut ref_dirty: Vec<[i32; 3]> = emitters.iter().map(|&(p, _)| p).collect();
+        for (p, m) in overlay.edits() {
+            if m.emission() > 0
+                || base.material(p).emission() > 0
+                || opacity(m) != opacity(base.material(p))
+            {
+                ref_dirty.push(p);
+            }
+        }
+        let ref_block = if ref_dirty.is_empty() {
+            BTreeMap::new()
+        } else {
+            recompute_block_light_dense(base, &ref_overlay_sky, overlay, &ref_dirty, emitters, true)
+                .unwrap()
+        };
+        let b = base.bounds;
+        for z in b.min[2]..b.max[2] {
+            for y in (b.min[1] - 2).max(MIN_Y)..(b.max[1] + 2).min(MIN_Y + HEIGHT) {
+                for x in b.min[0]..b.max[0] {
+                    let p = [x, y, z];
+                    let got_sky = sky(base, overlay, p);
+                    let key = light_key(p);
+                    let want_sky = ref_sky
+                        .get(&key)
+                        .map(|d| get_nibble(d, nibble_index(p)))
+                        .unwrap_or_else(|| base_sky(base, p));
+                    assert_eq!(got_sky, want_sky, "{label}: sky mismatch at {p:?}");
+
+                    let got_blk = block_light(base, overlay, p);
+                    let want_blk = ref_block
+                        .get(&key)
+                        .map(|d| get_nibble(d, nibble_index(p)))
+                        .unwrap_or_else(|| base_block_light(base, p));
+                    assert_eq!(got_blk, want_blk, "{label}: block light mismatch at {p:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn incremental_lighting_matches_full_reference_across_spam_edits() {
+        let (base, _) = crate::generator::generate_world(crate::BuiltinPreset::Flat, 0).unwrap();
+        let bedrock = Material::parse("minecraft:bedrock", None).unwrap();
+        let budget = OverlayBudget::new(4 * 1024 * 1024);
+        let limits = WorldLimits::default();
+        let mut overlay = InstanceOverlay::new();
+        let mut emitters: Vec<([i32; 3], u8)> = Vec::new();
+
+        let apply_step = |overlay: &mut InstanceOverlay,
+                          edits: &[([i32; 3], Material)],
+                          emitters: &[([i32; 3], u8)],
+                          label: &str| {
+            let changes: Vec<_> = edits
+                .iter()
+                .map(|&(p, m)| (p, if m == base.material(p) { None } else { Some(m) }))
+                .collect();
+            let prepared = overlay.apply(&changes, limits, &budget).unwrap();
+            let pos: Vec<[i32; 3]> = edits.iter().map(|&(p, _)| p).collect();
+            let next = if needs_recompute(&base, overlay, &prepared, &pos, emitters) {
+                let patch =
+                    recompute_with_emitters(&base, overlay, &prepared, &pos, emitters).unwrap();
+                prepared
+                    .with_lighting(&base, patch, limits, &budget)
+                    .unwrap()
+            } else {
+                prepared
+            };
+            *overlay = next;
+            assert_matches_reference(&base, overlay, emitters, label);
+        };
+
+        // 1. Spam-place a 20-block tower across chunk boundary x=15..16, z=15..16, then wall & roof.
+        let mut seq = Vec::new();
+        for y in 64..74 {
+            seq.push(([15, y, 15], Material::Stone));
+        }
+        for x in 13..=18 {
+            for z in 13..=18 {
+                if (x == 13 || x == 18 || z == 13 || z == 18) && (x != 15 || z != 13) {
+                    seq.push(([x, 64, z], Material::Stone));
+                    seq.push(([x, 65, z], Material::Stone));
+                }
+                seq.push(([x, 66, z], Material::Stone));
+            }
+        }
+        for (idx, edit) in seq.iter().enumerate() {
+            apply_step(&mut overlay, &[*edit], &emitters, &format!("spam-{idx}"));
+        }
+
+        // 2. Open roof hole, place water/leaves/glass, close roof hole, swap stone->cobble (no recompute).
+        apply_step(
+            &mut overlay,
+            &[([15, 66, 16], Material::Air)],
+            &emitters,
+            "open-roof",
+        );
+        apply_step(
+            &mut overlay,
+            &[([15, 66, 16], Material::water(0))],
+            &emitters,
+            "water-hole",
+        );
+        apply_step(
+            &mut overlay,
+            &[([15, 66, 16], Material::Glass)],
+            &emitters,
+            "glass-hole",
+        );
+        apply_step(
+            &mut overlay,
+            &[([15, 66, 16], Material::OakLeaves)],
+            &emitters,
+            "leaves-hole",
+        );
+        apply_step(
+            &mut overlay,
+            &[([15, 66, 16], Material::Stone)],
+            &emitters,
+            "close-roof",
+        );
+        assert!(!needs_recompute(
+            &base,
+            &overlay,
+            &overlay,
+            &[[15, 64, 15]],
+            &emitters
+        ));
+
+        // 3. Place torches & lit furnace inside room, place dividing wall, then break torches.
+        apply_step(
+            &mut overlay,
+            &[([14, 64, 15], Material::Torch)],
+            &emitters,
+            "torch-1",
+        );
+        apply_step(
+            &mut overlay,
+            &[([17, 64, 16], Material::WallTorchEast)],
+            &emitters,
+            "torch-2",
+        );
+        emitters.push(([16, 64, 17], 13));
+        apply_step(
+            &mut overlay,
+            &[([16, 64, 17], Material::Furnace)],
+            &emitters,
+            "furnace-lit",
+        );
+        apply_step(
+            &mut overlay,
+            &[([16, 64, 15], Material::Stone)],
+            &emitters,
+            "divide-wall",
+        );
+        apply_step(
+            &mut overlay,
+            &[([14, 64, 15], Material::Air), ([16, 64, 15], Material::Air)],
+            &emitters,
+            "mixed-break-batch",
+        );
+
+        // 4. Bounds top (y = max_y - 1) and world bottom (y = -64) edits.
+        let top_y = base.bounds.max[1] - 1;
+        apply_step(
+            &mut overlay,
+            &[([0, top_y, 0], Material::Stone)],
+            &emitters,
+            "world-top-place",
+        );
+        apply_step(
+            &mut overlay,
+            &[([0, top_y, 0], Material::Air)],
+            &emitters,
+            "world-top-break",
+        );
+        apply_step(
+            &mut overlay,
+            &[([0, -64, 0], Material::Stone)],
+            &emitters,
+            "world-bot-place",
+        );
+        apply_step(
+            &mut overlay,
+            &[([0, -64, 0], bedrock)],
+            &emitters,
+            "world-bot-bedrock",
+        );
+        apply_step(
+            &mut overlay,
+            &[([0, -64, 0], Material::Air)],
+            &emitters,
+            "world-bot-restore",
+        );
+
+        // 5. Replace lit furnace directly with stone (dynamic opaque emitter -> opaque non-emitter),
+        //    then place another lit furnace, extinguish it to air, and break remaining torch.
+        emitters.clear();
+        assert!(needs_recompute(
+            &base,
+            &overlay,
+            &overlay
+                .apply(&[([16, 64, 17], Some(Material::Stone))], limits, &budget)
+                .unwrap(),
+            &[[16, 64, 17]],
+            &emitters
+        ));
+        apply_step(
+            &mut overlay,
+            &[([16, 64, 17], Material::Stone)],
+            &emitters,
+            "furnace-replaced-by-stone",
+        );
+        emitters.push(([16, 64, 17], 13));
+        apply_step(
+            &mut overlay,
+            &[([16, 64, 17], Material::Furnace)],
+            &emitters,
+            "furnace-re-lit",
+        );
+        emitters.clear();
+        apply_step(
+            &mut overlay,
+            &[([16, 64, 17], Material::Air)],
+            &emitters,
+            "furnace-break",
+        );
+        apply_step(
+            &mut overlay,
+            &[([17, 64, 16], Material::Air)],
+            &emitters,
+            "torch2-break",
+        );
+
+        // 6. Verify single-overlay `recompute(&base, &ov, &[p])` matches full reference.
+        let ov = overlay
+            .apply(
+                &[
+                    ([14, 64, 15], Some(Material::Torch)),
+                    ([15, 64, 15], Some(Material::Stone)),
+                ],
+                limits,
+                &budget,
+            )
+            .unwrap();
+        let ov = ov
+            .with_lighting(
+                &base,
+                recompute(&base, &ov, &[[14, 64, 15], [15, 64, 15]]).unwrap(),
+                limits,
+                &budget,
+            )
+            .unwrap();
+        assert_matches_reference(&base, &ov, &[], "single-overlay-place");
+        let ov_open = ov.apply(&[([15, 64, 15], None)], limits, &budget).unwrap();
+        let ov_open = ov_open
+            .with_lighting(
+                &base,
+                recompute(&base, &ov_open, &[[15, 64, 15]]).unwrap(),
+                limits,
+                &budget,
+            )
+            .unwrap();
+        assert_matches_reference(&base, &ov_open, &[], "single-overlay-open");
+    }
+
+    #[test]
+    #[ignore = "explicit release microbenchmark for incremental lighting vs dense reference"]
+    fn bench_incremental_vs_dense_lighting() {
+        let (base, _) = crate::generator::generate_world(crate::BuiltinPreset::Flat, 0).unwrap();
+        let budget = OverlayBudget::new(16 * 1024 * 1024);
+        let limits = WorldLimits::default();
+
+        // Seed 2000 edits across chunks to simulate an active build world.
+        let mut seed_changes = Vec::new();
+        for i in 0..2000i32 {
+            let x = -28 + (i % 56);
+            let z = -28 + ((i / 56) % 56);
+            let y = 64 + (i / 3136);
+            seed_changes.push(([x, y, z], Some(Material::Cobblestone)));
+        }
+        let base_overlay = InstanceOverlay::new()
+            .apply(&seed_changes, limits, &budget)
+            .unwrap();
+        let p_stone = [8, 65, 8];
+        let p_torch = [9, 65, 8];
+        let with_stone = base_overlay
+            .apply(&[(p_stone, Some(Material::Stone))], limits, &budget)
+            .unwrap();
+        let with_torch = with_stone
+            .apply(&[(p_torch, Some(Material::Torch))], limits, &budget)
+            .unwrap();
+
+        let trials = 20;
+        let t0 = std::time::Instant::now();
+        for _ in 0..trials {
+            let r = [
+                p_stone[0].div_euclid(16) - 1,
+                p_stone[2].div_euclid(16) - 1,
+                p_stone[0].div_euclid(16) + 1,
+                p_stone[2].div_euclid(16) + 1,
+            ];
+            let _ = std::hint::black_box(calculate(&base, &with_stone, r, false, false).unwrap());
+        }
+        let dense_sky_us = t0.elapsed().as_secs_f64() * 1e6 / trials as f64;
+
+        let t1 = std::time::Instant::now();
+        for _ in 0..trials {
+            let _ = std::hint::black_box(
+                recompute_with_emitters(&base, &base_overlay, &with_stone, &[p_stone], &[])
+                    .unwrap(),
+            );
+        }
+        let inc_sky_us = t1.elapsed().as_secs_f64() * 1e6 / trials as f64;
+
+        let t2 = std::time::Instant::now();
+        for _ in 0..trials {
+            let _ = std::hint::black_box(
+                recompute_block_light_dense(
+                    &base,
+                    &with_stone,
+                    &with_torch,
+                    &[p_torch],
+                    &[],
+                    false,
+                )
+                .unwrap(),
+            );
+        }
+        let dense_blk_us = t2.elapsed().as_secs_f64() * 1e6 / trials as f64;
+
+        let t3 = std::time::Instant::now();
+        for _ in 0..trials {
+            let _ = std::hint::black_box(
+                recompute_with_emitters(&base, &with_stone, &with_torch, &[p_torch], &[]).unwrap(),
+            );
+        }
+        let inc_blk_us = t3.elapsed().as_secs_f64() * 1e6 / trials as f64;
+
+        let t4 = std::time::Instant::now();
+        for _ in 0..1000 {
+            let mut count = 0usize;
+            base_overlay.diff_blocks_in_chunks(&with_stone, |_| true, |_, _| count += 1);
+            base_overlay.diff_light_sections(&with_stone, false, |_| true, |_, _, _| count += 1);
+            base_overlay.diff_light_sections(&with_stone, true, |_| true, |_, _, _| count += 1);
+            let _ = std::hint::black_box(count);
+        }
+        let cow_diff_us = t4.elapsed().as_secs_f64() * 1e6 / 1000.0;
+
+        println!(
+            "BENCH dense_sky={dense_sky_us:.1}us inc_sky={inc_sky_us:.1}us ({:.1}x) | dense_blk={dense_blk_us:.1}us inc_blk={inc_blk_us:.1}us ({:.1}x) | cow_diff_2000_edits={cow_diff_us:.2}us",
+            dense_sky_us / inc_sky_us.max(0.01),
+            dense_blk_us / inc_blk_us.max(0.01),
+        );
     }
 }

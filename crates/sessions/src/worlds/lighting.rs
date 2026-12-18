@@ -100,27 +100,38 @@ impl Worlds {
                                 reply,
                             } = *job;
                             let emitters_for_commit = lit_emitters.clone();
-                            let previous = original.clone();
-                            let compute_base = Arc::clone(&base);
-                            let compute = tokio::task::spawn_blocking(move || {
-                                let patch = smolmc_world::lighting::recompute_with_emitters(
-                                    &compute_base,
-                                    &previous,
-                                    &prepared,
-                                    &positions,
-                                    &lit_emitters,
-                                )
-                                .map_err(|_| WorldError::WorldBudgetExceeded)?;
-                                WorldManager::finish_lighting(
-                                    &compute_base,
-                                    &prepared,
-                                    patch,
-                                    limits,
-                                    &budget,
-                                )
-                            })
-                            .await
-                            .unwrap_or(Err(WorldError::WorldBudgetExceeded));
+                            let compute = if smolmc_world::lighting::needs_recompute(
+                                &base,
+                                &original,
+                                &prepared,
+                                &positions,
+                                &lit_emitters,
+                            ) {
+                                let previous = original.clone();
+                                let compute_base = Arc::clone(&base);
+                                let compute_emitters = lit_emitters.clone();
+                                tokio::task::spawn_blocking(move || {
+                                    let patch = smolmc_world::lighting::recompute_with_emitters(
+                                        &compute_base,
+                                        &previous,
+                                        &prepared,
+                                        &positions,
+                                        &compute_emitters,
+                                    )
+                                    .map_err(|_| WorldError::WorldBudgetExceeded)?;
+                                    WorldManager::finish_lighting(
+                                        &compute_base,
+                                        &prepared,
+                                        patch,
+                                        limits,
+                                        &budget,
+                                    )
+                                })
+                                .await
+                                .unwrap_or(Err(WorldError::WorldBudgetExceeded))
+                            } else {
+                                Ok(prepared)
+                            };
                             if let Some(worlds) = weak.upgrade() {
                                 let (result, furnaces) = {
                                     let mut c = worlds.catalog.lock().unwrap();
