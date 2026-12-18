@@ -419,6 +419,8 @@ pub const ENTITY_ZOMBIE: i32 = 154;
 pub const ENTITY_HUSK: i32 = 68;
 /// `EntityTypes.GUARDIAN` (generated ENTITY_TYPES index 64).
 pub const ENTITY_GUARDIAN: i32 = 64;
+/// `EntityTypes.IRON_GOLEM` (generated ENTITY_TYPES index 71).
+pub const ENTITY_IRON_GOLEM: i32 = 71;
 pub const ENTITY_VINDICATOR: i32 = 144;
 /// `minecraft:blaze` network id (harness `ENTITY_TYPES` index 14).
 pub const ENTITY_BLAZE: i32 = 14;

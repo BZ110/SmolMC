@@ -703,6 +703,15 @@ impl InstanceDir {
                 )
             })
         });
+        // `IronGolem.doHurtTarget`: a landed hit pushes the victim
+        // vertically by `0.4 * (1 - knockback_resistance)` (the push
+        // lands after the default/extra knockback, before the travel
+        // step — `edge_mobcfg_support::mob_hit_motion`'s `push_y`).
+        let golem_push = self
+            .mobs
+            .entities
+            .get(&source.causing)
+            .is_some_and(|m| m.kind == crate::replication::mobs::MobKind::IronGolem);
         let (old_inv, fresh, velocity) = {
             let mut game = shared.lock().unwrap();
             if !game.item_active {
@@ -774,6 +783,15 @@ impl InstanceDir {
                         target_pose.on_ground,
                         f64::from(extra),
                     );
+                }
+                if golem_push {
+                    let resistance =
+                        if game.item_config.policy != gameplay::InventoryPolicy::ArenaKit {
+                            game.inventory.resistance()
+                        } else {
+                            0.
+                        };
+                    v[1] += 0.4000000059604645 * (1. - resistance);
                 }
                 let v = gameplay::grounded_player_travel(v);
                 game.velocity = v;
@@ -6603,6 +6621,7 @@ fn mob_type_name(kind: super::mobs::MobKind) -> &'static str {
         MobKind::Zombie => "zombie",
         MobKind::Husk => "husk",
         MobKind::Guardian => "guardian",
+        MobKind::IronGolem => "iron_golem",
         MobKind::Vindicator => "vindicator",
         MobKind::Skeleton => "skeleton",
         MobKind::Creeper => "creeper",

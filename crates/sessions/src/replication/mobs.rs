@@ -54,6 +54,11 @@ pub enum MobKind {
     /// damage; `Guardian.hurtServer` reflects `thorns` at a direct
     /// living attacker while it is not moving.
     Guardian,
+    /// `EntityTypes.IRON_GOLEM`: 100 health, `ATTACK_DAMAGE` 15,
+    /// knockback resistance 1.0; `doHurtTarget` overrides the damage
+    /// (`15/2 + nextInt(15)`, no item modifiers), broadcasts entity
+    /// event 4 and pushes the victim vertically.
+    IronGolem,
     Vindicator,
     Skeleton,
     Creeper,
@@ -93,6 +98,7 @@ impl MobKind {
             "zombie" => Some(Self::Zombie),
             "husk" => Some(Self::Husk),
             "guardian" => Some(Self::Guardian),
+            "iron_golem" => Some(Self::IronGolem),
             "vindicator" => Some(Self::Vindicator),
             "skeleton" => Some(Self::Skeleton),
             "creeper" => Some(Self::Creeper),
@@ -117,6 +123,7 @@ impl MobKind {
             pvp::ENTITY_ZOMBIE => Some(Self::Zombie),
             pvp::ENTITY_HUSK => Some(Self::Husk),
             pvp::ENTITY_GUARDIAN => Some(Self::Guardian),
+            pvp::ENTITY_IRON_GOLEM => Some(Self::IronGolem),
             pvp::ENTITY_VINDICATOR => Some(Self::Vindicator),
             pvp::ENTITY_SKELETON => Some(Self::Skeleton),
             pvp::ENTITY_CREEPER => Some(Self::Creeper),
@@ -136,6 +143,7 @@ impl MobKind {
             Self::Zombie => pvp::ENTITY_ZOMBIE,
             Self::Husk => pvp::ENTITY_HUSK,
             Self::Guardian => pvp::ENTITY_GUARDIAN,
+            Self::IronGolem => pvp::ENTITY_IRON_GOLEM,
             Self::Vindicator => pvp::ENTITY_VINDICATOR,
             Self::Skeleton => pvp::ENTITY_SKELETON,
             Self::Creeper => pvp::ENTITY_CREEPER,
@@ -171,6 +179,8 @@ impl MobKind {
             Self::Zombie | Self::Husk | Self::Vindicator | Self::Skeleton | Self::Creeper => 20.0,
             // `Guardian.createAttributes`: MAX_HEALTH 30.
             Self::Guardian => 30.0,
+            // `IronGolem.createAttributes`: MAX_HEALTH 100.
+            Self::IronGolem => 100.0,
             Self::Blaze | Self::WitherSkeleton => 20.0,
             Self::ArmorStand => 20.0,
             // `BlockAttachedEntity` extends `Entity`: no health attribute;
@@ -190,6 +200,8 @@ impl MobKind {
             // LIMIT: the vanilla `EntityType` builder dimensions; no row
             // asserts the guardian hitbox.
             Self::Guardian => (0.85, 0.93),
+            // `EntityTypes.IRON_GOLEM`: `sized(1.4F, 2.7F)`.
+            Self::IronGolem => (1.4, 2.7),
             Self::Vindicator => (0.6, 1.95),
             Self::Skeleton => (0.3, 1.99),
             Self::Creeper => (0.3, 1.7),
@@ -211,6 +223,7 @@ impl MobKind {
             Self::Zombie
                 | Self::Husk
                 | Self::Guardian
+                | Self::IronGolem
                 | Self::Vindicator
                 | Self::Skeleton
                 | Self::Creeper
@@ -257,6 +270,9 @@ impl MobKind {
             Self::Zombie | Self::Husk => 3.0,
             // `Guardian.createAttributes`: ATTACK_DAMAGE 6.
             Self::Guardian => 6.0,
+            // `IronGolem.createAttributes`: ATTACK_DAMAGE 15 (the
+            // `doHurtTarget` override rolls `15/2 + nextInt(15)`).
+            Self::IronGolem => 15.0,
             Self::Vindicator => 5.0,
             Self::Blaze => 6.0,
             Self::WitherSkeleton => 2.0,
@@ -272,6 +288,7 @@ impl MobKind {
             Self::Zombie => "zombie",
             Self::Husk => "husk",
             Self::Guardian => "guardian",
+            Self::IronGolem => "iron_golem",
             Self::Vindicator => "vindicator",
             Self::Skeleton => "skeleton",
             Self::Creeper => "creeper",
@@ -324,6 +341,9 @@ impl MobKind {
             // LIMIT: no guardian loot table yet (raw fish); no combat row
             // asserts guardian drops.
             Self::Guardian => vec![],
+            // LIMIT: no golem loot table yet (iron nuggets + poppy); the
+            // combat row asserts only the hit, not drops.
+            Self::IronGolem => vec![],
             // LIMIT: no illager loot table yet (emeralds + held axe); no
             // combat row asserts vindicator drops.
             Self::Vindicator => vec![],
@@ -399,6 +419,10 @@ pub(super) struct Mob {
     post_shot_cooldown: Duration,
     chasing_since: Option<Instant>,
     aggressive: bool,
+    /// `HurtByTargetGoal` / `Mob.lastHurtByMob`: an `IronGolem` only
+    /// engages the entity that hurt it (it is otherwise neutral). Holds
+    /// `(attacker, expiry)`; `None` until a golem takes a hit.
+    anger_target: Option<(i32, Instant)>,
     bow: Option<BowGoal>,
     swell_ticks: i32,
     swelling: bool,
@@ -741,6 +765,7 @@ impl InstanceDir {
             ),
             chasing_since: None,
             aggressive: false,
+            anger_target: None,
             bow: (kind == MobKind::Skeleton).then(BowGoal::default),
             swell_ticks: 0,
             swelling: false,
@@ -1225,7 +1250,8 @@ impl InstanceDir {
         kind: gameplay::AttackKind,
         extra_knockback: f32,
     ) -> bool {
-        self.hurt_mob(id, damage, true, Instant::now(), |mob, fresh| {
+        let now = Instant::now();
+        let hurt = self.hurt_mob(id, damage, true, now, |mob, fresh| {
             let mut velocity = mob.velocity;
             if fresh {
                 velocity = gameplay::directed_knockback(
@@ -1255,7 +1281,21 @@ impl InstanceDir {
                 effects.push(pvp::critical(id));
             }
             (velocity, effects)
-        })
+        });
+        if hurt
+            && self
+                .mobs
+                .entities
+                .get(&id)
+                .is_some_and(|m| m.kind == MobKind::IronGolem)
+        {
+            // `HurtByTargetGoal`: a punched iron golem turns on its
+            // attacker (it ignores an unprovoked player otherwise).
+            if let Some(mob) = self.mobs.entities.get_mut(&id) {
+                mob.anger_target = Some((attacker, now + Duration::from_secs(60)));
+            }
+        }
+        hurt
     }
 
     /// `Entity.igniteForTicks` from Fire Aspect.
@@ -1599,24 +1639,43 @@ impl InstanceDir {
                         MobKind::Zombie
                         | MobKind::Husk
                         | MobKind::Vindicator
+                        | MobKind::IronGolem
                         | MobKind::WitherSkeleton => {
                             let since = *mob.chasing_since.get_or_insert(now);
                             if dist > 1.2 || !can_see {
                                 navigation_goal = Some((tp, 0.13));
                             }
-                            if can_see && dist <= 1.7 && now >= mob.attack_cd_until {
+                            // `HurtByTargetGoal`: an iron golem is neutral
+                            // until hurt — it only engages the entity that
+                            // punched it (and only that one).
+                            let angry = mob.kind != MobKind::IronGolem
+                                || mob
+                                    .anger_target
+                                    .is_some_and(|(aid, until)| now < until && aid == pid);
+                            if angry && can_see && dist <= 1.7 && now >= mob.attack_cd_until {
                                 mob.attack_cd_until = now + Duration::from_millis(1000);
-                                // `Mob.doHurtTarget`: ATTACK_DAMAGE base plus
-                                // the held item's main-hand modifier (the
-                                // catalog `attack` carries the player base 1),
-                                // then `EnchantmentHelper.modifyDamage` (the
+                                // `IronGolem.doHurtTarget` replaces the
+                                // damage: `ATTACK_DAMAGE / 2 +
+                                // nextInt(ATTACK_DAMAGE)` (attribute 15),
+                                // bypassing item modifiers. Other melee
+                                // kinds: `Mob.doHurtTarget` — ATTACK_DAMAGE
+                                // base plus the held item's main-hand
+                                // modifier (the catalog `attack` carries
+                                // the player base 1), then
+                                // `EnchantmentHelper.modifyDamage` (the
                                 // player victim is neither undead nor
                                 // arthropod).
-                                let mut dmg = mob.kind.attack_damage()
-                                    + mob
-                                        .equipment
-                                        .map_or(0.0, |e| e.info().map_or(0.0, |i| i.attack - 1.0));
-                                if let Some(eq) = mob.equipment {
+                                let mut dmg = if mob.kind == MobKind::IronGolem {
+                                    7.5 + super::entities::random_below(15) as f32
+                                } else {
+                                    mob.kind.attack_damage()
+                                        + mob.equipment.map_or(0.0, |e| {
+                                            e.info().map_or(0.0, |i| i.attack - 1.0)
+                                        })
+                                };
+                                if mob.kind != MobKind::IronGolem
+                                    && let Some(eq) = mob.equipment
+                                {
                                     dmg = crate::enchant::modify_damage(
                                         eq,
                                         crate::enchant::Victim::default(),
@@ -1830,7 +1889,18 @@ impl InstanceDir {
                 // `doHurtTarget`; the animation goes to tracking players and
                 // excludes the swinging mob itself.
                 let viewers = self.mobs.entities[&id].viewers.clone();
-                self.broadcast_mob(&viewers, vec![pvp::swing(id, 0)]);
+                let mut swing_pkts = vec![pvp::swing(id, 0)];
+                if self
+                    .mobs
+                    .entities
+                    .get(&id)
+                    .is_some_and(|m| m.kind == MobKind::IronGolem)
+                {
+                    // `IronGolem.doHurtTarget`: `broadcastEntityEvent(4)`
+                    // in the hit tick (the animation + attack sound).
+                    swing_pkts.push(pvp::entity_event(id, 4));
+                }
+                self.broadcast_mob(&viewers, swing_pkts);
                 // `apply_damage` sends the `dealDefaultKnockback` +
                 // `causeExtraKnockback` + travel-step velocity itself.
                 if self.apply_damage_from(

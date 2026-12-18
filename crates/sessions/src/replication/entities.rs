@@ -200,7 +200,7 @@ pub(super) struct Lightning {
     viewers: HashSet<i32>,
 }
 
-fn random_below(n: u32) -> u32 {
+pub(super) fn random_below(n: u32) -> u32 {
     let mut bytes = [0u8; 4];
     if openssl::rand::rand_bytes(&mut bytes).is_err() {
         return 0;
