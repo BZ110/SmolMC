@@ -373,14 +373,20 @@ jobs:
       - name: Publish GitHub Release
         run: |
           set -eu
-          cat <<EOF > release-notes.md
-          SmolMC **$RELEASE_TAG** for **Minecraft Java Edition 26.3** (protocol **777**).
-
-          ### Highlights
-          - Integrated Combat parity fixes across vitals, melee/arrow/shield blocking, knockback, vehicles/riding, death/respawn (`AbstractBedBlock.findStandUpPosition`, respawn anchors, hardcore spectator respawn, load-invulnerability window), and hazard/fluid ticking.
-          - Expanded vanilla-likeness entity parity test suites and clean workspace clippy/test verification.
-          - Packaged static musl Linux (`amd64` + `arm64`) binaries in `smolmc-server.zip` (Pterodactyl-ready with `egg-smolmc.json` and `smolmc-start.sh`) plus native macOS (`arm64`) in `smolmc-macos-arm64.tar.gz`.
-          EOF
+          python3 - <<'PY'
+          import os
+          tag = os.environ["RELEASE_TAG"]
+          notes = (
+              f"SmolMC **{tag}** for **Minecraft Java Edition 26.3** (protocol **777**).\n\n"
+              "### Assets\n"
+              "- `smolmc-server.zip` — Pterodactyl / Linux bundle with static musl binaries (`amd64` + `arm64`), `smolmc-start.sh`, `BUILD.json`, and `third-party/OpenSSL-LICENSE.txt`.\n"
+              "- `smolmc-macos-arm64.tar.gz` — Native Apple Silicon (`arm64`) binary.\n"
+              "- `egg-smolmc.json` — Pterodactyl egg (`PTDL_v2`).\n"
+              "- `SETUP.md` & `SHA256SUMS` — Setup guide and SHA-256 checksums.\n"
+          )
+          with open("release-notes.md", "w") as f:
+              f.write(notes)
+          PY
 
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" \
@@ -401,5 +407,6 @@ jobs:
               release-assets/SETUP.md \
               release-assets/SHA256SUMS \
               --title "SmolMC $RELEASE_TAG" \
-              --notes-file release-notes.md
+              --notes-file release-notes.md \
+              --generate-notes
           fi
