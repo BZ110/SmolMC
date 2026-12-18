@@ -24,28 +24,42 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Build static smolmc-linux-amd64 in Alpine 3.21
+      - name: Install musl-tools and Rust musl target
         run: |
-          docker run --rm -v "$GITHUB_WORKSPACE:/work" -w /work alpine:3.21 sh -eu -c '
-            apk add --no-cache build-base pkgconf openssl-dev openssl-libs-static curl file binutils
-            curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain 1.99.1 --profile minimal
-            export PATH="/root/.cargo/bin:$PATH"
-            rustc --version
-            OPENSSL_STATIC=1 OPENSSL_LIB_DIR=/usr/lib OPENSSL_INCLUDE_DIR=/usr/include \
-              RUSTFLAGS="-C target-feature=+crt-static" \
-              cargo build --release --locked --bin smolmc
-            mkdir -p dist
-            cp target/release/smolmc dist/smolmc-linux-amd64
-            strip dist/smolmc-linux-amd64
-            file dist/smolmc-linux-amd64 | grep -qi "static"
-            ./dist/smolmc-linux-amd64 --help >/dev/null
-            pkg-config --modversion openssl > dist/openssl-version.txt
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+          rustup toolchain install --no-self-update
+          rustup target add x86_64-unknown-linux-musl
+      - name: Extract static OpenSSL from Alpine 3.21
+        run: |
+          mkdir -p alpine-openssl
+          docker run --rm -v "$GITHUB_WORKSPACE/alpine-openssl:/out" alpine:3.21 sh -eu -c '
+            apk add --no-cache openssl-dev openssl-libs-static pkgconf curl
+            cp -a /usr/include /out/include
+            cp -a /usr/lib/libssl.a /usr/lib/libcrypto.a /out/
+            pkg-config --modversion openssl > /out/openssl-version.txt
             if [ -r /usr/share/licenses/openssl/LICENSE.txt ]; then
-              cp /usr/share/licenses/openssl/LICENSE.txt dist/OpenSSL-LICENSE.txt
+              cp /usr/share/licenses/openssl/LICENSE.txt /out/OpenSSL-LICENSE.txt
             else
-              curl --proto "=https" --tlsv1.2 -fsSL https://www.apache.org/licenses/LICENSE-2.0.txt -o dist/OpenSSL-LICENSE.txt
+              curl --proto "=https" --tlsv1.2 -fsSL https://www.apache.org/licenses/LICENSE-2.0.txt -o /out/OpenSSL-LICENSE.txt
             fi
           '
+      - name: Build static smolmc-linux-amd64
+        run: |
+          CC_x86_64_unknown_linux_musl=musl-gcc \
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc \
+          OPENSSL_STATIC=1 \
+          OPENSSL_LIB_DIR="$GITHUB_WORKSPACE/alpine-openssl" \
+          OPENSSL_INCLUDE_DIR="$GITHUB_WORKSPACE/alpine-openssl/include" \
+          cargo build --release --locked --target x86_64-unknown-linux-musl --bin smolmc
+          mkdir -p dist
+          cp target/x86_64-unknown-linux-musl/release/smolmc dist/smolmc-linux-amd64
+          strip dist/smolmc-linux-amd64
+          cp alpine-openssl/openssl-version.txt dist/openssl-version.txt
+          cp alpine-openssl/OpenSSL-LICENSE.txt dist/OpenSSL-LICENSE.txt
+          file dist/smolmc-linux-amd64 | grep -qi "static"
+          docker run --rm -v "$GITHUB_WORKSPACE/dist:/dist:ro" alpine:3.21 /dist/smolmc-linux-amd64 --help >/dev/null
+          docker run --rm -v "$GITHUB_WORKSPACE/dist:/dist:ro" debian:bookworm-slim /dist/smolmc-linux-amd64 --help >/dev/null
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: linux-amd64
@@ -63,22 +77,34 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Build static smolmc-linux-arm64 in Alpine 3.21
+      - name: Install musl-tools and Rust musl target
         run: |
-          docker run --rm -v "$GITHUB_WORKSPACE:/work" -w /work alpine:3.21 sh -eu -c '
-            apk add --no-cache build-base pkgconf openssl-dev openssl-libs-static curl file binutils
-            curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain 1.99.1 --profile minimal
-            export PATH="/root/.cargo/bin:$PATH"
-            rustc --version
-            OPENSSL_STATIC=1 OPENSSL_LIB_DIR=/usr/lib OPENSSL_INCLUDE_DIR=/usr/include \
-              RUSTFLAGS="-C target-feature=+crt-static" \
-              cargo build --release --locked --bin smolmc
-            mkdir -p dist
-            cp target/release/smolmc dist/smolmc-linux-arm64
-            strip dist/smolmc-linux-arm64
-            file dist/smolmc-linux-arm64 | grep -qi "static"
-            ./dist/smolmc-linux-arm64 --help >/dev/null
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+          rustup toolchain install --no-self-update
+          rustup target add aarch64-unknown-linux-musl
+      - name: Extract static OpenSSL from Alpine 3.21
+        run: |
+          mkdir -p alpine-openssl
+          docker run --rm -v "$GITHUB_WORKSPACE/alpine-openssl:/out" alpine:3.21 sh -eu -c '
+            apk add --no-cache openssl-dev openssl-libs-static
+            cp -a /usr/include /out/include
+            cp -a /usr/lib/libssl.a /usr/lib/libcrypto.a /out/
           '
+      - name: Build static smolmc-linux-arm64
+        run: |
+          CC_aarch64_unknown_linux_musl=musl-gcc \
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc \
+          OPENSSL_STATIC=1 \
+          OPENSSL_LIB_DIR="$GITHUB_WORKSPACE/alpine-openssl" \
+          OPENSSL_INCLUDE_DIR="$GITHUB_WORKSPACE/alpine-openssl/include" \
+          cargo build --release --locked --target aarch64-unknown-linux-musl --bin smolmc
+          mkdir -p dist
+          cp target/aarch64-unknown-linux-musl/release/smolmc dist/smolmc-linux-arm64
+          strip dist/smolmc-linux-arm64
+          file dist/smolmc-linux-arm64 | grep -qi "static"
+          docker run --rm -v "$GITHUB_WORKSPACE/dist:/dist:ro" alpine:3.21 /dist/smolmc-linux-arm64 --help >/dev/null
+          docker run --rm -v "$GITHUB_WORKSPACE/dist:/dist:ro" debian:bookworm-slim /dist/smolmc-linux-arm64 --help >/dev/null
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: linux-arm64
