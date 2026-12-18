@@ -6622,6 +6622,7 @@ fn mob_type_name(kind: super::mobs::MobKind) -> &'static str {
         MobKind::Husk => "husk",
         MobKind::Guardian => "guardian",
         MobKind::IronGolem => "iron_golem",
+        MobKind::Drowned => "drowned",
         MobKind::Vindicator => "vindicator",
         MobKind::Skeleton => "skeleton",
         MobKind::Creeper => "creeper",

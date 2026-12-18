@@ -59,6 +59,11 @@ pub enum MobKind {
     /// (`15/2 + nextInt(15)`, no item modifiers), broadcasts entity
     /// event 4 and pushes the victim vertically.
     IronGolem,
+    /// `EntityTypes.DROWNED`: an amphibious `Zombie` subclass — same
+    /// health/armor/damage/dims, undead, no daylight burning; with a
+    /// trident in hand it throws it at a player within 10 blocks
+    /// (`DrownedTridentAttackGoal`, a `RangedAttackGoal`).
+    Drowned,
     Vindicator,
     Skeleton,
     Creeper,
@@ -99,6 +104,7 @@ impl MobKind {
             "husk" => Some(Self::Husk),
             "guardian" => Some(Self::Guardian),
             "iron_golem" => Some(Self::IronGolem),
+            "drowned" => Some(Self::Drowned),
             "vindicator" => Some(Self::Vindicator),
             "skeleton" => Some(Self::Skeleton),
             "creeper" => Some(Self::Creeper),
@@ -124,6 +130,7 @@ impl MobKind {
             pvp::ENTITY_HUSK => Some(Self::Husk),
             pvp::ENTITY_GUARDIAN => Some(Self::Guardian),
             pvp::ENTITY_IRON_GOLEM => Some(Self::IronGolem),
+            pvp::ENTITY_DROWNED => Some(Self::Drowned),
             pvp::ENTITY_VINDICATOR => Some(Self::Vindicator),
             pvp::ENTITY_SKELETON => Some(Self::Skeleton),
             pvp::ENTITY_CREEPER => Some(Self::Creeper),
@@ -144,6 +151,7 @@ impl MobKind {
             Self::Husk => pvp::ENTITY_HUSK,
             Self::Guardian => pvp::ENTITY_GUARDIAN,
             Self::IronGolem => pvp::ENTITY_IRON_GOLEM,
+            Self::Drowned => pvp::ENTITY_DROWNED,
             Self::Vindicator => pvp::ENTITY_VINDICATOR,
             Self::Skeleton => pvp::ENTITY_SKELETON,
             Self::Creeper => pvp::ENTITY_CREEPER,
@@ -176,7 +184,12 @@ impl MobKind {
         match self {
             Self::Cow | Self::Pig => 10.0,
             Self::Sheep => 8.0,
-            Self::Zombie | Self::Husk | Self::Vindicator | Self::Skeleton | Self::Creeper => 20.0,
+            Self::Zombie
+            | Self::Husk
+            | Self::Drowned
+            | Self::Vindicator
+            | Self::Skeleton
+            | Self::Creeper => 20.0,
             // `Guardian.createAttributes`: MAX_HEALTH 30.
             Self::Guardian => 30.0,
             // `IronGolem.createAttributes`: MAX_HEALTH 100.
@@ -196,7 +209,7 @@ impl MobKind {
             Self::Cow => (0.45, 1.4),
             Self::Pig => (0.45, 0.9),
             Self::Sheep => (0.45, 1.3),
-            Self::Zombie | Self::Husk => (0.3, 1.95),
+            Self::Zombie | Self::Husk | Self::Drowned => (0.3, 1.95),
             // LIMIT: the vanilla `EntityType` builder dimensions; no row
             // asserts the guardian hitbox.
             Self::Guardian => (0.85, 0.93),
@@ -224,6 +237,7 @@ impl MobKind {
                 | Self::Husk
                 | Self::Guardian
                 | Self::IronGolem
+                | Self::Drowned
                 | Self::Vindicator
                 | Self::Skeleton
                 | Self::Creeper
@@ -248,14 +262,14 @@ impl MobKind {
     pub const fn undead(self) -> bool {
         matches!(
             self,
-            Self::Zombie | Self::Husk | Self::Skeleton | Self::WitherSkeleton
+            Self::Zombie | Self::Husk | Self::Drowned | Self::Skeleton | Self::WitherSkeleton
         )
     }
 
     /// `Attributes.ARMOR` (`Zombie.createAttributes`: 2).
     pub const fn armor(self) -> f32 {
         match self {
-            Self::Zombie | Self::Husk => 2.0,
+            Self::Zombie | Self::Husk | Self::Drowned => 2.0,
             _ => 0.0,
         }
     }
@@ -267,7 +281,7 @@ impl MobKind {
     /// (`Monster`: 2.0) applies, not the finalize value 4.0.
     pub const fn attack_damage(self) -> f32 {
         match self {
-            Self::Zombie | Self::Husk => 3.0,
+            Self::Zombie | Self::Husk | Self::Drowned => 3.0,
             // `Guardian.createAttributes`: ATTACK_DAMAGE 6.
             Self::Guardian => 6.0,
             // `IronGolem.createAttributes`: ATTACK_DAMAGE 15 (the
@@ -289,6 +303,7 @@ impl MobKind {
             Self::Husk => "husk",
             Self::Guardian => "guardian",
             Self::IronGolem => "iron_golem",
+            Self::Drowned => "drowned",
             Self::Vindicator => "vindicator",
             Self::Skeleton => "skeleton",
             Self::Creeper => "creeper",
@@ -337,7 +352,9 @@ impl MobKind {
                 };
                 vec![mutton.with_count(1 + rng[0] % 2)]
             }
-            Self::Zombie | Self::Husk => vec![Item::RottenFlesh.with_count(1 + (rng[0] % 2))],
+            Self::Zombie | Self::Husk | Self::Drowned => {
+                vec![Item::RottenFlesh.with_count(1 + (rng[0] % 2))]
+            }
             // LIMIT: no guardian loot table yet (raw fish); no combat row
             // asserts guardian drops.
             Self::Guardian => vec![],
@@ -1585,6 +1602,9 @@ impl InstanceDir {
             let mut desired_xz = [0.0, 0.0];
             let mut melee_hit: Option<(i32, f32, i32)> = None;
             let mut shoot_arrow: Option<([f64; 3], [f64; 3])> = None;
+            /// `Drowned` throws a trident (not an arrow) — picks the
+            /// projectile kind and sound at the spawn site.
+            let mut throw_trident = false;
             let mut explode_pos: Option<[f64; 3]> = None;
             let mut acting = Vec::new();
 
@@ -1735,6 +1755,28 @@ impl InstanceDir {
                                 mob.repath_at = now;
                             } else {
                                 navigation_goal = Some((tp, 0.12));
+                            }
+                        }
+                        MobKind::Drowned => {
+                            // `DrownedTridentAttackGoal` (a `RangedAttackGoal`,
+                            // interval 40, radius 10): a drowned holding a
+                            // trident throws it at a player it can see within
+                            // 10 blocks. `Drowned.performRangedAttack` aims
+                            // exactly like the skeleton (`Projectile.shoot`
+                            // with the `+ dist * 0.2` lift at speed 1.6).
+                            let has_trident = mob.equipment.is_some_and(|e| {
+                                e.info().is_some_and(|i| i.name.contains("trident"))
+                            });
+                            let engaged = has_trident && can_see && dist <= 10.0;
+                            if engaged {
+                                aggressive = true;
+                                if now >= mob.attack_cd_until {
+                                    mob.attack_cd_until = now + Duration::from_millis(2000);
+                                    throw_trident = true;
+                                    shoot_arrow = Some(mob.skeleton_arrow(tp, arrow_uncertainty));
+                                }
+                            } else if dist > 1.2 || !can_see {
+                                navigation_goal = Some((tp, 0.13));
                             }
                         }
                         _ => {}
@@ -1956,13 +1998,22 @@ impl InstanceDir {
                         vel,
                         2.0,
                         false,
-                        false,
+                        throw_trident,
                         super::entities::ArrowPayload::None,
                         now,
                     )
                     .is_some()
             {
-                self.sim_mob_sound(mob_position, "minecraft:entity.skeleton.shoot", true, pitch);
+                self.sim_mob_sound(
+                    mob_position,
+                    if throw_trident {
+                        "minecraft:entity.drowned.shoot"
+                    } else {
+                        "minecraft:entity.skeleton.shoot"
+                    },
+                    true,
+                    pitch,
+                );
             }
         }
     }
