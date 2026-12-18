@@ -56,6 +56,9 @@ struct DeathOutcome {
 struct DirectDamage {
     target: i32,
     source: i32,
+    /// `ClientboundDamageEventPacket` direct entity (0 for none); normally
+    /// the causing entity, but an arrow names the arrow itself.
+    direct: i32,
     damage_type: i32,
     fresh: bool,
     velocity: Option<[f64; 3]>,
@@ -273,13 +276,35 @@ impl InstanceDir {
     }
     /// `Entity.igniteForTicks` (Fire Aspect): the burn runs in the hazard
     /// tick.
-    fn ignite_player(&self, target: i32, ticks: i32) {
+    pub(crate) fn ignite_player(&self, target: i32, ticks: i32) {
         if let Some(shared) = self.members.get(&target).and_then(|m| m.game.clone()) {
             let mut game = shared.lock().unwrap();
             if !game.dead && game.fire_ticks < ticks {
                 game.fire_ticks = ticks;
             }
         }
+    }
+
+    /// `WitherSkeleton.doHurtTarget`: a landed melee hit applies `WITHER`
+    /// (amp 0, 200 ticks) via `addEffect` — the `UpdateMobEffect` goes to
+    /// the victim and its trackers. The survival deadline re-arm makes the
+    /// periodic ticks fire (as `apply_potion_effect` ends with).
+    pub(crate) fn apply_wither_effect(&mut self, target: i32, now: Instant) {
+        let Some(shared) = self.members.get(&target).and_then(|m| m.game.clone()) else {
+            return;
+        };
+        {
+            let mut game = shared.lock().unwrap();
+            if !game.dead
+                && let Some(pkt) = game
+                    .effects
+                    .apply(target, crate::effects::EffectKind::Wither, 0, 200, now)
+                    .packet
+            {
+                self.broadcast_critical(target, vec![pkt], true);
+            }
+        }
+        self.sync_block_deadline(target);
     }
     fn sound(&self, id: i32, name: &str, position: [f64; 3]) {
         let mut bytes = [0u8; 8];
@@ -470,7 +495,10 @@ impl InstanceDir {
         }
         let (event, hurt_yaw) = match attributed {
             Some(a) => (a.event, a.hurt_yaw),
-            None => (pvp::damage(target, info.source, info.damage_type), 0.),
+            None => (
+                pvp::damage_from(target, info.damage_type, info.source, info.direct),
+                0.,
+            ),
         };
         if info.fresh {
             packets.push(event);
@@ -482,10 +510,7 @@ impl InstanceDir {
             if let Some(vel) = info.velocity {
                 self.critical(
                     target,
-                    gameplay::Delivery::packets(
-                        None,
-                        vec![pvp::velocity(target, gameplay::classic_velocity(vel))],
-                    ),
+                    gameplay::Delivery::packets(None, vec![pvp::velocity(target, vel)]),
                 );
             }
         }
@@ -550,15 +575,16 @@ impl InstanceDir {
         );
     }
 
-    /// Damage with a causing/direct entity, in the server tick.
+    /// Damage with a causing/direct entity, in the server tick. Returns
+    /// whether the hit proceeded far enough to apply its follow-up effects.
     pub(super) fn apply_damage_from(
         &mut self,
         target: i32,
         damage: f32,
         source: gameplay::HitSource,
         use_armor: bool,
-    ) {
-        self.apply_damage(target, damage, source, use_armor, false, Instant::now());
+    ) -> bool {
+        self.apply_damage(target, damage, source, use_armor, false, Instant::now())
     }
 
     /// `LivingEntity.hurtServer` for a player. `packet_phase`: the hit is
@@ -576,7 +602,38 @@ impl InstanceDir {
         let Some(shared) = self.members.get(&target).and_then(|m| m.game.clone()) else {
             return false;
         };
-        let (old_inv, fresh) = {
+        let target_pose = self.members[&target].pending.lock().unwrap().latest.state;
+        let mob_source_pos = self
+            .mobs
+            .entities
+            .get(&source.causing)
+            .map(|mob| mob.position);
+        // `BlocksAttacks.disable`: a mob swinging an axe disables the shield.
+        let mob_is_axe = self
+            .mobs
+            .entities
+            .get(&source.causing)
+            .and_then(|mob| mob.equipment)
+            .and_then(|e| e.info())
+            .is_some_and(|i| i.name.ends_with("_axe"));
+        // `Mob.causeExtraKnockback`: the weapon's Knockback enchantment.
+        // Production `away` convention is the negated look vector, so the
+        // extra direction is `(-Mth.sin, Mth.cos)` of the attacker yaw.
+        let mob_extra_knockback = self.mobs.entities.get(&source.causing).and_then(|mob| {
+            let eq = mob.equipment?;
+            let extra = crate::enchant::knockback(eq);
+            (extra > 0.).then(|| {
+                let r = gameplay::yaw_rad(mob.yaw);
+                (
+                    [
+                        -f64::from(gameplay::mth_sin(r)),
+                        f64::from(gameplay::mth_cos(r)),
+                    ],
+                    extra,
+                )
+            })
+        });
+        let (old_inv, fresh, velocity) = {
             let mut game = shared.lock().unwrap();
             if !game.item_active {
                 return false;
@@ -589,22 +646,80 @@ impl InstanceDir {
             {
                 return false;
             }
+            // `LivingEntity.hurtServer` calls `applyItemBlocking` before the
+            // damage window. Only the mob-melee path uses this helper; its
+            // `mob_attack` type is not in `#bypasses_shield`.
+            if damage_type == game.damage_types.mob_attack
+                && let Some(source_pos) = mob_source_pos
+                && self.try_block_shield(
+                    &mut game,
+                    ShieldHit {
+                        target,
+                        source_pos,
+                        target_pose,
+                        damage,
+                        attacker_is_axe: mob_is_axe,
+                        damage_type,
+                        source: source.causing,
+                        packet_phase: false,
+                    },
+                    now,
+                )
+            {
+                // `hurtServer` returns false for a fully blocked hit
+                // (`!blocked || damage > 0`): `Mob.doHurtTarget` skips the
+                // follow-up, and `fullyBlocked` skips `dealDefaultKnockback`
+                // (LivingEntity.java:1324-1328) — no knockback packet.
+                return false;
+            }
             let old_inv = game.inventory.revision;
             let Some((_, fresh)) = game.hurt_in_phase(damage, now, use_armor, packet_phase, source)
             else {
                 return false;
             };
             game.schedule_regen(now);
-            (old_inv, fresh)
+            // `dealDefaultKnockback` + `causeExtraKnockback` + the victim's
+            // own travel step (`ServerPlayer.doTick`): the motion the next
+            // `ChunkMap` pass syncs after a landed hit. `game.velocity` is
+            // the victim's post-travel deltaMovement (a resting grounded
+            // player carries `(0 - 0.08) * 0.98`). Only a located attacker
+            // knocks back (environmental hits never did).
+            let velocity = (fresh && !game.dead && mob_source_pos.is_some()).then(|| {
+                let away = mob_source_pos.map_or([0., 0.], |s| {
+                    [
+                        target_pose.position[0] - s[0],
+                        target_pose.position[2] - s[2],
+                    ]
+                });
+                let mut v = gameplay::directed_knockback(
+                    game.velocity,
+                    away,
+                    target_pose.on_ground,
+                    0.4000000059604645,
+                );
+                if let Some((dir, extra)) = mob_extra_knockback {
+                    v = gameplay::directed_knockback(
+                        v,
+                        dir,
+                        target_pose.on_ground,
+                        f64::from(extra),
+                    );
+                }
+                let v = gameplay::grounded_player_travel(v);
+                game.velocity = v;
+                v
+            });
+            (old_inv, fresh, velocity)
         };
         self.finish_direct_damage(
             shared,
             DirectDamage {
                 target,
                 source: source.causing,
+                direct: source.direct,
                 damage_type,
                 fresh,
-                velocity: None,
+                velocity,
                 old_inv,
             },
         );
@@ -681,6 +796,24 @@ impl InstanceDir {
             }
             // `abilities.invulnerable` (creative and spectator).
             if (game.mode == 1 || game.mode == 3) && !bypass_invulnerability {
+                return false;
+            }
+            // `ServerPlayer.isInvulnerableTo`: `!hasClientLoaded()`.
+            if !game.client_loaded(now) {
+                return false;
+            }
+            // `ServerPlayer.hurtServer` → `canHarmPlayer`: while the PvP rule
+            // is off, damage caused by (or directed through) a player is
+            // rejected — including `/damage ... by <player>`.
+            if !rules.bool(crate::gamerules::Rule::Pvp)
+                && [
+                    cause.causing.as_ref().map(|c| c.entity),
+                    cause.direct.as_ref().map(|d| d.entity),
+                ]
+                .into_iter()
+                .flatten()
+                .any(|e| self.members.contains_key(&e))
+            {
                 return false;
             }
             let mut amount = amount;
@@ -778,6 +911,7 @@ impl InstanceDir {
             DirectDamage {
                 target,
                 source: causing.unwrap_or(0),
+                direct: direct.unwrap_or(0),
                 damage_type: cause.type_id,
                 fresh,
                 velocity,
@@ -906,13 +1040,16 @@ impl InstanceDir {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn apply_arrow_hit(
         &mut self,
         shooter: i32,
+        arrow_id: i32,
         target: i32,
         hit_pos: [f64; 3],
         vel: [f64; 3],
         damage: f32,
+        trident: bool,
         now: Instant,
     ) -> bool {
         let Some(shared) = self.members.get(&target).and_then(|m| m.game.clone()) else {
@@ -933,7 +1070,11 @@ impl InstanceDir {
             if !game.item_active {
                 return false;
             }
-            let arrow_type = game.damage_types.arrow;
+            let arrow_type = if trident {
+                game.damage_types.trident
+            } else {
+                game.damage_types.arrow
+            };
             if self.try_block_shield(
                 &mut game,
                 ShieldHit {
@@ -955,12 +1096,13 @@ impl InstanceDir {
             let grounded = game.motion_state().2;
             let old_inv = game.inventory.revision;
             let old_vel = game.velocity;
-            let dmg_type = game.damage_types.arrow;
-            // `DamageSources.arrow(arrow, owner)`: the shooter causes it.
+            let dmg_type = arrow_type;
+            // `DamageSources.arrow(arrow, owner)`: the shooter causes it and
+            // the arrow entity is the direct source.
             let hit_source = gameplay::HitSource {
                 damage_type: dmg_type,
                 causing: shooter,
-                direct: shooter,
+                direct: arrow_id,
                 by_player: self.members.contains_key(&shooter),
                 living: self.members.contains_key(&shooter)
                     || self.mobs.entities.contains_key(&shooter),
@@ -988,6 +1130,7 @@ impl InstanceDir {
             DirectDamage {
                 target,
                 source: shooter,
+                direct: arrow_id,
                 damage_type: dmg_type,
                 fresh,
                 velocity: Some(next_vel),
@@ -997,6 +1140,7 @@ impl InstanceDir {
         false
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn apply_explosion_hit(
         &mut self,
         target: i32,
@@ -1004,6 +1148,8 @@ impl InstanceDir {
         damage: f32,
         kb: &mut [f64; 3],
         now: Instant,
+        dmg_type: Option<i32>,
+        attribution: Option<(i32, i32)>,
     ) -> bool {
         let Some(shared) = self.members.get(&target).and_then(|m| m.game.clone()) else {
             return false;
@@ -1014,7 +1160,18 @@ impl InstanceDir {
             if !game.item_active {
                 return false;
             }
-            let explosion_type = game.damage_types.explosion;
+            // `Player.hurtServer`: explosion types scale with difficulty
+            // (`scaling: always`); a zero amount (PEACEFUL) returns before
+            // the hurt — no DamageEvent, no health change.
+            let damage = game.rules.scale_damage(damage);
+            if damage == 0. {
+                return false;
+            }
+            let explosion_type = dmg_type.unwrap_or(if attribution.is_some() {
+                game.damage_types.player_explosion
+            } else {
+                game.damage_types.explosion
+            });
             if self.try_block_shield(
                 &mut game,
                 ShieldHit {
@@ -1024,7 +1181,7 @@ impl InstanceDir {
                     damage,
                     attacker_is_axe: false,
                     damage_type: explosion_type,
-                    source: 0,
+                    source: attribution.map_or(0, |(cause, _)| cause),
                     packet_phase: false,
                 },
                 now,
@@ -1034,20 +1191,29 @@ impl InstanceDir {
             game.refresh_terrain();
             game.advance_motion(now);
             let old_inv = game.inventory.revision;
-            let dmg_type = game.damage_types.explosion;
-            let hit_source = gameplay::HitSource::environment(dmg_type);
+            let hit_source = match attribution {
+                Some((cause, direct)) => gameplay::HitSource {
+                    damage_type: explosion_type,
+                    causing: cause,
+                    direct,
+                    by_player: self.members.contains_key(&cause),
+                    living: true,
+                },
+                None => gameplay::HitSource::environment(explosion_type),
+            };
             let Some((_, fresh)) = game.hurt_with_armor(damage, now, true, hit_source) else {
                 return false;
             };
             game.schedule_regen(now);
             game.velocity = *kb;
-            (old_inv, dmg_type, fresh)
+            (old_inv, explosion_type, fresh)
         };
         self.finish_direct_damage(
             shared,
             DirectDamage {
                 target,
-                source: 0,
+                source: attribution.map_or(0, |(cause, _)| cause),
+                direct: attribution.map_or(0, |(_, direct)| direct),
                 damage_type: dmg_type,
                 fresh,
                 velocity: None,
@@ -1245,7 +1411,11 @@ impl InstanceDir {
             if !game.survival || game.dead || !game.item_active {
                 continue;
             }
-            if game.air_supply < 300 || game.fire_ticks > 0 || game.on_fire_flag {
+            if game.air_supply < 300
+                || game.fire_ticks > 0
+                || game.on_fire_flag
+                || game.ticks_frozen > 0
+            {
                 return true;
             }
             let pose = member.pending.lock().unwrap().latest.state;
@@ -1253,7 +1423,16 @@ impl InstanceDir {
                 return true;
             }
             let (_, lava, fire) = hazard_contact(&ctx.terrain, pose);
-            if lava || fire || eyes_in_water(&ctx.terrain, pose) {
+            let hz = block_hazards(&ctx.terrain, pose);
+            if lava
+                || fire
+                || eyes_in_water(&ctx.terrain, pose)
+                || hz.cactus
+                || hz.powder_snow
+                || hz.sweet_berry
+                || hz.magma
+                || hz.in_wall
+            {
                 return true;
             }
         }
@@ -1280,6 +1459,7 @@ impl InstanceDir {
             let p = pose.position;
             let (water, lava, in_fire) = hazard_contact(&ctx.terrain, pose);
             let in_water_eye = eyes_in_water(&ctx.terrain, pose);
+            let hz = block_hazards(&ctx.terrain, pose);
             self.sync_fluid_hazards(id, p, water, lava, now);
 
             let mut own_pkts: Vec<Vec<u8>> = Vec::new();
@@ -1333,10 +1513,13 @@ impl InstanceDir {
                         damages.push((1.0, game.damage_types.in_fire, true, None));
                     }
                 } else if game.fire_ticks > 0 {
-                    game.fire_ticks -= 1;
-                    if !fire_res && game.fire_ticks % 20 == 0 && game.fire_ticks > 0 {
+                    // `Entity.baseTick`: the `% 20` damage check sees the
+                    // CURRENT remaining (ignition tick included), then the
+                    // decrement runs.
+                    if !fire_res && game.fire_ticks % 20 == 0 {
                         damages.push((1.0, game.damage_types.on_fire, false, None));
                     }
+                    game.fire_ticks -= 1;
                 }
                 // `Entity.applyEffectsFromBlocks`: `isInRain` -> `clearFire`.
                 if game.fire_ticks > 0
@@ -1358,10 +1541,69 @@ impl InstanceDir {
                     damages.push((amount, kind, false, None));
                 }
 
+                // `Entity.applyEffectsFromBlocks` / `LivingEntity.baseTick`
+                // block hazards: cactus contact, magma stepOn, in-wall
+                // suffocation, powder-snow freezing, sweet berry bush.
+                if hz.cactus {
+                    // `CactusBlock.entityInside`: 1.0, armor applies.
+                    damages.push((1.0, game.damage_types.cactus, true, None));
+                }
+                if hz.magma && !pose.crouching && !fire_res {
+                    // `MagmaBlock.stepOn`: 1.0 hot_floor (IS_FIRE).
+                    damages.push((1.0, game.damage_types.hot_floor, true, None));
+                }
+                if hz.in_wall {
+                    damages.push((1.0, game.damage_types.in_wall, false, None));
+                }
+                game.hazard_tick += 1;
+                // `InsideBlockEffectType.FREEZE` + `LivingEntity.aiStep`:
+                // +1/tick capped at 140 while frozen-capable, -2/tick
+                // outside, 1.0 freeze damage every 40 ticks at 140.
+                if hz.powder_snow {
+                    game.is_in_powder_snow = true;
+                    if can_freeze(&game.inventory) {
+                        game.ticks_frozen = (game.ticks_frozen + 1).min(140);
+                        if game.hazard_tick % 40 == 0
+                            && game.ticks_frozen >= 140
+                            && !game
+                                .rules
+                                .blocks_damage(game.damage_types.class(game.damage_types.freeze))
+                        {
+                            damages.push((1.0, game.damage_types.freeze, false, None));
+                        }
+                    }
+                } else {
+                    game.is_in_powder_snow = false;
+                    game.ticks_frozen = (game.ticks_frozen - 2).max(0);
+                }
+                if game.ticks_frozen != game.last_synced_frozen {
+                    game.last_synced_frozen = game.ticks_frozen;
+                    own_pkts.push(pvp::entity_data_int(id, 7, game.ticks_frozen));
+                }
+                // `SweetBerryBushBlock.entityInside`: AGE != 0 and a
+                // horizontal movement of at least 0.003.
+                if hz.sweet_berry
+                    && hz.bush_age != "0"
+                    && game.hazard_prev_pos.is_some_and(|q| {
+                        (p[0] - q[0]).abs() >= 0.003 || (p[2] - q[2]).abs() >= 0.003
+                    })
+                {
+                    damages.push((1.0, game.damage_types.sweet_berry_bush, true, None));
+                }
+                game.hazard_prev_pos = Some(p);
+
+                // `Entity.data()` marks the shared flags dirty and the
+                // `ChunkMap` pass flushes them on the NEXT tick: apply a
+                // transition marked earlier, then mark this tick's change.
+                if let Some(pending) = game.fire_flag_pending.take()
+                    && pending != game.on_fire_flag
+                {
+                    game.on_fire_flag = pending;
+                    bcast_pkts.push(pvp::entity_shared_flags(id, game.shared_flags()));
+                }
                 let burning = game.fire_ticks > 0;
                 if burning != game.on_fire_flag {
-                    game.on_fire_flag = burning;
-                    bcast_pkts.push(pvp::entity_shared_flags(id, game.shared_flags()));
+                    game.fire_flag_pending = Some(burning);
                 }
 
                 // `ServerPlayer.doTick` criteria: compare every tick, reach
@@ -1432,7 +1674,7 @@ impl InstanceDir {
         if !game.survival || game.dead || !game.item_active {
             return;
         }
-        let was_burning = game.on_fire_flag;
+        let extinguished = game.fire_ticks > 0 && water;
         let entered_lava = lava && !game.in_lava && !game.effects.has_fire_resistance();
         let lava_type = game.damage_types.lava;
         if water {
@@ -1441,16 +1683,12 @@ impl InstanceDir {
             game.fire_ticks = game.fire_ticks.max(300);
         }
         game.in_lava = lava;
-        game.on_fire_flag = game.fire_ticks > 0;
-        let burning = game.on_fire_flag;
-        let flags = game.shared_flags();
+        // The hazard block owns the shared-flag dirty mark (apply-then-mark
+        // per tick); this path only updates `fire_ticks`/`in_lava`.
         drop(game);
 
-        if was_burning != burning {
-            self.broadcast_critical(id, vec![pvp::entity_shared_flags(id, flags)], true);
-        }
         // Clients generate their own bubble and splash particles on water entry.
-        if was_burning && water {
+        if extinguished {
             self.fluid_fire_sound(
                 id,
                 "minecraft:entity.generic.extinguish_fire",
@@ -1691,6 +1929,12 @@ impl InstanceDir {
         if !game.item_active || matches!(game.mode, 1 | 3) {
             return false;
         }
+        // `ServerPlayer.isInvulnerableTo`: `!hasClientLoaded()` — a player
+        // that has not sent `ServerboundPlayerLoaded` (or respawned within
+        // the 60-tick window) is invulnerable to every damage source.
+        if !game.client_loaded(now) {
+            return false;
+        }
         // `ServerPlayer.hurtServer`: `canHarmPlayer` (same team without
         // friendly fire) rejects the hit before shields or armor.
         if let Some(attacker) = attacker_team
@@ -1725,7 +1969,9 @@ impl InstanceDir {
         let old_health = game.health;
         let old_inventory = game.inventory.revision;
         let old_velocity = game.velocity;
-        let grounded = game.motion_state().2;
+        // `Player.tick` clears `onGround` for passengers: a ridden victim
+        // whose ride completed a player tick knocks back as airborne.
+        let grounded = game.motion_state().2 && !game.ride_cleared_ground(now);
         let hit_source = gameplay::HitSource {
             damage_type: context.damage_type,
             causing: source,
@@ -1737,6 +1983,43 @@ impl InstanceDir {
             return false;
         };
         game.schedule_regen(now);
+        // `LivingEntity.checkTotemDeathProtection` (`DeathProtection`): a lethal
+        // hit whose damage type does not bypass invulnerability is survived
+        // when the victim holds a `totem_of_undying` — main hand first, then
+        // offhand. LIMIT: keyed on the item id (the fixture drops data-component
+        // patches; vanilla keys on the `death_protection` component).
+        let mut totem_pkts: Vec<Vec<u8>> = Vec::new();
+        if game.dead
+            && !crate::damage::info(context.damage_type)
+                .is_some_and(|t| t.is(crate::damage::TAG_BYPASSES_INVULNERABILITY))
+        {
+            let totem_id =
+                smolmc_protocol_777::items::item_id("minecraft:totem_of_undying").unwrap_or(-1);
+            let hand = [36 + game.inventory.selected as usize, 45]
+                .into_iter()
+                .find(|&s| game.inventory.slots[s].id() == totem_id);
+            if let Some(hand) = hand {
+                game.inventory.slots[hand] = pvp::Item::Empty;
+                game.inventory.changed();
+                game.health = 1.0;
+                game.dead = false;
+                game.death_loc = None;
+                for (kind, amp, dur) in [
+                    (crate::effects::EffectKind::Regeneration, 1u8, 900i32),
+                    (crate::effects::EffectKind::Absorption, 1, 100),
+                    (crate::effects::EffectKind::FireResistance, 0, 800),
+                ] {
+                    let res = game.effects.apply(target, kind, amp, dur, now);
+                    if let Some(pkt) = res.packet {
+                        totem_pkts.push(pkt);
+                    }
+                    if res.absorption_changed {
+                        game.defer_absorption_sync(now);
+                    }
+                }
+                totem_pkts.push(pvp::entity_event(target, 35));
+            }
+        }
         let resistance = if game.item_config.policy != gameplay::InventoryPolicy::ArenaKit {
             game.inventory.resistance()
         } else {
@@ -1776,12 +2059,20 @@ impl InstanceDir {
         }
         let mut velocity = old_velocity;
         if fresh {
+            // `positionRider`: a ridden victim travels with its vehicle, so
+            // the knockback direction leaves the vehicle's position.
+            let mut knockback_target = context.target;
+            if let Some(veh) = game.vehicle
+                && let Some(mob) = self.mobs.entities.get(&veh)
+            {
+                knockback_target.position = mob.position;
+            }
             velocity = gameplay::knockback(
                 velocity,
                 context.source,
                 EntitySnapshot {
                     on_ground: grounded,
-                    ..context.target
+                    ..knockback_target
                 },
                 0.4000000059604645 * (1. - resistance),
             );
@@ -1868,6 +2159,7 @@ impl InstanceDir {
             self.critical(target, gameplay::Delivery::packets(None, own));
         }
         packets.extend(breaks);
+        packets.extend(totem_pkts);
         if fresh {
             let yaw = ((context.source.position[2] - context.target.position[2])
                 .atan2(context.source.position[0] - context.target.position[0])
@@ -2086,6 +2378,72 @@ impl InstanceDir {
         }
         false
     }
+    /// `ServerExplosion.hurtEntities` knockback for a player at `pos` from a
+    /// radius-3.5, full-exposure explosion at `center` (Wind Burst).
+    fn mace_burst_knockback(center: [f64; 3], pos: [f64; 3], multiplier: f64) -> [f64; 3] {
+        let dx = pos[0] - center[0];
+        let dy = pos[1] - center[1];
+        let dz = pos[2] - center[2];
+        let dist = (dx * dx + dy * dy + dz * dz).sqrt() / 7.0;
+        // `f64::from(1.62f32)` — the packet must carry the f32-rounded eye
+        // offset exactly.
+        let eye = [dx, pos[1] + f64::from(1.62f32) - center[1], dz];
+        let len = (eye[0] * eye[0] + eye[1] * eye[1] + eye[2] * eye[2])
+            .sqrt()
+            .max(1e-9);
+        let power = (1.0 - dist) * multiplier;
+        [
+            eye[0] / len * power,
+            eye[1] / len * power,
+            eye[2] / len * power,
+        ]
+    }
+    /// `MaceItem.getKnockbackPower` smash push: unallied players within 3.5
+    /// of the victim receive `(radius - dist) * 0.7`, doubled above a
+    /// 5-block fall and scaled by netherite knockback resistance (0.1 per
+    /// piece); no damage. LIMIT: players only (the rows exclude mobs).
+    fn mace_bystander_push(&self, attacker: i32, victim: i32, vpos: [f64; 3], fall: f64) {
+        let heavy = fall > 5.0;
+        let attacker_team = self.team_word(attacker);
+        let candidates: Vec<i32> = self.members.keys().copied().collect();
+        for pid in candidates {
+            if pid == attacker || pid == victim {
+                continue;
+            }
+            let Some(shared) = self.members.get(&pid).and_then(|m| m.game.clone()) else {
+                continue;
+            };
+            let pose = self.members[&pid].pending.lock().unwrap().latest;
+            if !pose.ready {
+                continue;
+            }
+            if attacker_team != 0
+                && crate::commands::scoreboard::word::allied(attacker_team, self.team_word(pid))
+            {
+                continue;
+            }
+            let p = pose.state.position;
+            let dx = p[0] - vpos[0];
+            let dy = p[1] - vpos[1];
+            let dz = p[2] - vpos[2];
+            let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+            if dist > 3.5 {
+                continue;
+            }
+            let resistance = shared.lock().unwrap().inventory.slots[5..9]
+                .iter()
+                .filter(|s| s.info().is_some_and(|i| i.name.contains("netherite")))
+                .count() as f64
+                * 0.1;
+            let horiz = (dx * dx + dz * dz).sqrt().max(1e-6);
+            let power = (3.5 - dist) * 0.7 * if heavy { 2.0 } else { 1.0 } * (1.0 - resistance);
+            let v = [dx / horiz * power, -0.08 * 0.98 + 0.7, dz / horiz * power];
+            self.critical(
+                pid,
+                gameplay::Delivery::packets(None, vec![pvp::velocity(pid, v)]),
+            );
+        }
+    }
     fn block_action(
         &mut self,
         id: i32,
@@ -2279,7 +2637,8 @@ impl InstanceDir {
             let mut block_sound: Option<(&'static str, [i32; 3])> = None;
             let mut hand_swing = None;
             let mut toggle_action = false;
-            let mut ignite_tnt: Option<[i32; 3]> = None;
+            let mut ignite_tnt: Option<([i32; 3], Option<i32>)> = None;
+            let mut anchor_boom: Option<([f64; 3], i32)> = None;
             let mut wear_slot: Option<(usize, u16)> = None;
             let mut held_slot_used = 36 + game.inventory.selected as usize;
             // `AbstractBedBlock.useWithoutItem` (any mode that may use
@@ -2314,6 +2673,38 @@ impl InstanceDir {
                 packets.push(play::block_ack(sequence));
                 return Some(packets);
             }
+            // `RespawnAnchorBlock.useWithoutItem`: CHARGE 0 → PASS; the
+            // overworld has `RESPAWN_ANCHOR_WORKS` false → explode
+            // (`badRespawnPointExplosion`, entityless, power 5.0, block
+            // centre, BLOCK interaction). The nether config branch needs
+            // the dimension lane and is out of scope.
+            if !bypass_use
+                && clicked_mat.is_respawn_anchor()
+                && clicked_mat
+                    .property("charges")
+                    .and_then(|v| v.parse::<i32>().ok())
+                    .unwrap_or(0)
+                    > 0
+            {
+                if !(fresh && distance < 30.25 && geometry.base.bounds.contains(clicked)) {
+                    return Some(vec![
+                        play::block_correction(clicked, clicked_mat.state()),
+                        play::block_ack(sequence),
+                    ]);
+                }
+                target = clicked;
+                desired = Some(Material::Air);
+                toggle_action = true;
+                block_sound = Some(("minecraft:entity.generic.explode", clicked));
+                anchor_boom = Some((
+                    [
+                        f64::from(clicked[0]) + 0.5,
+                        f64::from(clicked[1]) + 0.5,
+                        f64::from(clicked[2]) + 0.5,
+                    ],
+                    game.damage_types.bad_respawn_point,
+                ));
+            }
             if let pvp::Action::Place { hand, face, .. } = action
                 && !bypass_use
                 && (game.mode == 0 || game.mode == 1)
@@ -2338,7 +2729,7 @@ impl InstanceDir {
                     target = clicked;
                     desired = Some(Material::Air);
                     toggle_action = true;
-                    ignite_tnt = Some(clicked);
+                    ignite_tnt = Some((clicked, Some(id)));
                     wear_slot = Some((held_slot, 1));
                     block_sound = Some(("minecraft:entity.tnt.primed", clicked));
                 } else if game.mode == 0 && clicked_mat.is_oak_door() {
@@ -2895,7 +3286,7 @@ impl InstanceDir {
                                     target[2] as f64 + 0.5,
                                 ];
                                 let now = Instant::now();
-                                let spawned = self.sim_spawn_mob(kind, pos, now).is_some();
+                                let spawned = self.sim_spawn_mob(kind, pos, None, now).is_some();
                                 let mut packets = vec![
                                     play::block_correction(
                                         target,
@@ -3301,6 +3692,7 @@ impl InstanceDir {
                         block_sound,
                         hand_swing,
                         trigger_gravity,
+                        anchor_boom,
                         spawn_tnt: ignite_tnt,
                         replace_slot: None,
                         bucket: None,
@@ -3312,6 +3704,7 @@ impl InstanceDir {
                         block_sound,
                         hand_swing,
                         trigger_gravity,
+                        anchor_boom,
                         spawn_tnt: ignite_tnt,
                         notify_fluids: edits.clone(),
                         ..Default::default()
@@ -3529,6 +3922,26 @@ impl InstanceDir {
                         broadcast.push(pvp::metadata(id, game.health));
                         consumed_sound =
                             Some(("minecraft:entity.player.burp", source.state.position));
+                    } else if active.kind == gameplay::UseKind::Crossbow {
+                        // `CrossbowItem.releaseUsing` load complete: consume one
+                        // arrow (survival only) and mark the held crossbow
+                        // charged; the next use press fires it.
+                        if game.mode != 1
+                            && game.item_config.policy != gameplay::InventoryPolicy::ArenaKit
+                            && let Some(arrow_slot) = game
+                                .inventory
+                                .slots
+                                .iter()
+                                .position(|s| s.id() == pvp::Item::Arrow.id())
+                        {
+                            game.inventory.slots[arrow_slot].take(1);
+                            game.inventory.changed();
+                        }
+                        game.crossbow_charged = true;
+                        own.push(game.inventory_packet());
+                        broadcast.push(game.inventory.equipment(id));
+                        consumed_sound =
+                            Some(("minecraft:item.crossbow.loading_end", source.state.position));
                     }
                 }
                 drop(game);
@@ -3821,6 +4234,403 @@ impl InstanceDir {
         self.process_action(id, action, source, damage_type, true);
         self.sync_block_deadline(id);
     }
+    /// `Player.attack` against `ArmorStand`: `hurtServer` decides everything
+    /// (no DamageEvent, no knockback, no hurt animation); its `true` result
+    /// gates the post-hurt pipeline (sound, wear, exhaustion). LIMIT: no
+    /// sweep area damage, no extra knockback, no exhaustion packet ordering
+    /// beyond the mob-attack model.
+    fn stand_attacked(
+        &mut self,
+        id: i32,
+        target: i32,
+        attacker: EntitySnapshot,
+        shared: gameplay::Shared,
+        now: Instant,
+    ) {
+        let Some(mob) = self.mobs.entities.get(&target) else {
+            return;
+        };
+        let (invisible, marker, invulnerable, viewers) = (
+            mob.stand_invisible,
+            mob.stand_marker,
+            mob.stand_invulnerable,
+            mob.viewers.clone(),
+        );
+        let (kind, refused, post) = {
+            let mut game = shared.lock().unwrap();
+            let reach = if game.mode == 1 { 8.0 } else { 6.0 };
+            if !viewers.contains(&id)
+                || !self
+                    .mobs
+                    .entities
+                    .get(&target)
+                    .is_some_and(|m| m.can_be_hit(attacker, game.terrain.as_ref(), reach))
+            {
+                return;
+            }
+            let kind = game.classify(attacker, now);
+            // `ArmorStand.hurtServer` B-gates: invisible/marker stands refuse
+            // every hit; `Invulnerable` refuses non-creative sources (B7b's
+            // `isCreativePlayer` exempts creative); an adventure attacker
+            // (`mayBuild` false) cannot break (B7a).
+            let refused = invisible || marker || (invulnerable && game.mode != 1) || game.mode == 2;
+            // `Player.attack` registers the hit either way: the
+            // attack-strength cooldown advances (the next punch inside
+            // 5 ticks classifies weak).
+            let _base = game.attack_damage(now);
+            let post = if refused {
+                None
+            } else {
+                // `postHurtEnemy` wear + `causeFoodExhaustion(0.1)` run on
+                // `true`.
+                if game.mode == 0 && game.item_config.policy != gameplay::InventoryPolicy::ArenaKit
+                {
+                    let cost = game.inventory.main().info().map_or(0, |i| i.attack_cost);
+                    game.inventory.wear_main(cost);
+                }
+                let hunger = game.add_exhaustion(0.1, now).then(|| game.health_packet());
+                Some((game.item_config, game.mode == 1, hunger))
+            };
+            (kind, refused, post)
+        };
+        if refused {
+            self.sound(
+                id,
+                "minecraft:entity.player.attack.nodamage",
+                attacker.position,
+            );
+            return;
+        }
+        let (config, creative, hunger) = post.unwrap();
+        self.inventory_sync(id);
+        if let Some(pkt) = hunger {
+            self.critical(id, gameplay::Delivery::packets(None, vec![pkt]));
+        }
+        if creative {
+            // B7b: a creative player breaks the stand at once (sound +
+            // particles, no item, no wobble).
+            if let Some(mob) = self.mobs.entities.remove(&target) {
+                self.break_stand(target, mob.position, mob.viewers, false, true, config);
+            }
+        } else {
+            let game_time = self.current_game_time(now);
+            let last_hit = self
+                .mobs
+                .entities
+                .get(&target)
+                .map_or(i64::MIN, |m| m.last_hit);
+            if game_time.saturating_sub(last_hit) > 5 {
+                // B7c: wobble — event 32 to viewers, `lastHit` advances.
+                if let Some(m) = self.mobs.entities.get_mut(&target) {
+                    m.last_hit = game_time;
+                }
+                self.broadcast_mob(&viewers, vec![pvp::entity_event(target, 32)]);
+            } else if let Some(mob) = self.mobs.entities.remove(&target) {
+                // B7d: `brokenByPlayer` — item + sound + particles + kill.
+                self.break_stand(target, mob.position, mob.viewers, true, true, config);
+            }
+        }
+        if kind == gameplay::AttackKind::Critical {
+            // `ServerPlayer.crit`: the CRITICAL_HIT animation to trackers.
+            self.broadcast_mob(&viewers, vec![pvp::critical(target)]);
+        }
+        self.sound(id, kind.sound(), attacker.position);
+    }
+
+    /// `Player.attack` against a `BlockAttachedEntity`: the hit is consumed
+    /// inside `skipAttackInteraction` — no attack sound, no wear, no
+    /// exhaustion. `Invulnerable` (against a non-creative source) and fixed
+    /// frames in survival refuse with NODAMAGE. LIMIT: no `mayInteract`
+    /// (adventure) gate — the fixtures are survival/creative.
+    fn hanging_attacked(
+        &mut self,
+        id: i32,
+        target: i32,
+        attacker: EntitySnapshot,
+        shared: gameplay::Shared,
+        _now: Instant,
+    ) {
+        use crate::replication::mobs::MobKind;
+        let Some(mob) = self.mobs.entities.get(&target) else {
+            return;
+        };
+        let (kind, position, viewers, content, fixed, invulnerable) = (
+            mob.kind,
+            mob.position,
+            mob.viewers.clone(),
+            mob.hang_item,
+            mob.hang_fixed,
+            mob.hang_invulnerable,
+        );
+        let (creative, config) = {
+            let game = shared.lock().unwrap();
+            let reach = if game.mode == 1 { 8.0 } else { 6.0 };
+            if !viewers.contains(&id)
+                // `Player.attack` gates on distance only (`distanceToSqr`
+                // ≤ 36/64); no line-of-sight check — a leash knot's own
+                // support block must not shield it.
+                || !self
+                    .mobs
+                    .entities
+                    .get(&target)
+                    .is_some_and(|m| m.can_be_hit(attacker, None, reach))
+            {
+                return;
+            }
+            (game.mode == 1, game.item_config)
+        };
+        // `Entity.isInvulnerableToBase`: `Invulnerable` blocks a non-creative
+        // source in the skip check and again in `Player.attack`.
+        if invulnerable && !creative {
+            self.sound(
+                id,
+                "minecraft:entity.player.attack.nodamage",
+                attacker.position,
+            );
+            return;
+        }
+        match kind {
+            MobKind::ItemFrame | MobKind::GlowItemFrame => {
+                let prefix = if kind == MobKind::ItemFrame {
+                    "item_frame"
+                } else {
+                    "glow_item_frame"
+                };
+                if fixed {
+                    if creative {
+                        // super.hurtServer → kill + dropItem (a fixed frame
+                        // drops nothing, not even its content).
+                        if self.mobs.entities.remove(&target).is_some() {
+                            self.break_hanging(
+                                target, kind, position, viewers, content, true, false, config,
+                            );
+                        }
+                    } else {
+                        // `canHurtWhenFixed` false → NODAMAGE.
+                        self.sound(
+                            id,
+                            "minecraft:entity.player.attack.nodamage",
+                            attacker.position,
+                        );
+                    }
+                    return;
+                }
+                if let Some(content) = content {
+                    // `ItemFrame.hurtServer`: a non-explosion source knocks
+                    // the content out — the frame stays, `DATA_ITEM` clears,
+                    // remove-item sound; creative loses the item.
+                    if !creative && let Some(reservation) = self.reserve_item(config) {
+                        self.item_spawn(
+                            content,
+                            position,
+                            [0.0; 3],
+                            std::time::Duration::from_secs(2),
+                            reservation,
+                        );
+                    }
+                    self.broadcast_mob(
+                        &viewers,
+                        vec![smolmc_protocol_777::items::metadata_at(
+                            target,
+                            9,
+                            pvp::Item::Empty,
+                        )],
+                    );
+                    if let Some(m) = self.mobs.entities.get_mut(&target) {
+                        m.hang_item = None;
+                    }
+                    self.sim_sound_near(
+                        position,
+                        &format!("minecraft:entity.{prefix}.remove_item"),
+                        1.0,
+                    );
+                    return;
+                }
+                // Empty frame: break with its item.
+                if self.mobs.entities.remove(&target).is_some() {
+                    self.break_hanging(
+                        target, kind, position, viewers, None, false, !creative, config,
+                    );
+                }
+            }
+            MobKind::Painting | MobKind::LeashKnot
+                if self.mobs.entities.remove(&target).is_some() =>
+            {
+                self.break_hanging(
+                    target, kind, position, viewers, content, false, !creative, config,
+                );
+            }
+            _ => {}
+        }
+    }
+
+    /// `Player.attack` against a `VehicleEntity`: `hurtServer` replaces the
+    /// damage pipeline — no DamageEvent, no wear, no exhaustion. The crit
+    /// gate (`canCriticalAttack`: LivingEntity) removes the ×1.5 and the
+    /// crit animation; a sprinting hit plays the knockback sound first,
+    /// pushes the hull (`Entity.push`, k = 0.5) and stops the sprint.
+    /// `Invulnerable` refuses non-creative sources; creative `discard()`s
+    /// the hull without a drop; `damage > 40` destroys it with its item.
+    /// LIMIT: no adventure/`mayBuild` gate (fixtures are survival/creative).
+    pub(super) fn vehicle_attacked(
+        &mut self,
+        id: i32,
+        target: i32,
+        attacker: EntitySnapshot,
+        shared: gameplay::Shared,
+        now: Instant,
+    ) {
+        use crate::replication::mobs::MobKind;
+        let Some(mob) = self.mobs.entities.get(&target) else {
+            return;
+        };
+        let (kind, invulnerable) = (mob.kind, mob.veh_invulnerable);
+        let viewers = mob.viewers.clone();
+        let (mode, config, attack_kind, total, extra, refused) = {
+            let mut game = shared.lock().unwrap();
+            let reach = if game.mode == 1 { 8.0 } else { 6.0 };
+            if !viewers.contains(&id)
+                // `Player.attack` gates on distance only — no LOS check.
+                || !self
+                    .mobs
+                    .entities
+                    .get(&target)
+                    .is_some_and(|m| m.can_be_hit(attacker, None, reach))
+            {
+                return;
+            }
+            let mut attack_kind = game.classify(attacker, now);
+            if attack_kind == gameplay::AttackKind::Critical {
+                attack_kind = gameplay::AttackKind::Strong;
+            }
+            // `Player.attack` registers the hit either way: the
+            // attack-strength cooldown advances.
+            let base = game.attack_damage(now);
+            let weapon = game.inventory.main();
+            let attr = game.attack_attribute();
+            let scale = game.attack_strength(now);
+            let magic = scale
+                * (crate::enchant::modify_damage(weapon, crate::enchant::Victim::default(), attr)
+                    - attr);
+            let extra = crate::enchant::knockback(weapon)
+                + if attack_kind == gameplay::AttackKind::Knockback {
+                    0.5
+                } else {
+                    0.0
+                };
+            (
+                game.mode,
+                game.item_config,
+                attack_kind,
+                base + magic,
+                extra,
+                invulnerable && game.mode != 1,
+            )
+        };
+        if refused {
+            self.sound(
+                id,
+                "minecraft:entity.player.attack.nodamage",
+                attacker.position,
+            );
+            return;
+        }
+        if attack_kind == gameplay::AttackKind::Knockback {
+            // `Player.attack`: the knockback sound plays before the damage.
+            self.sound(
+                id,
+                "minecraft:entity.player.attack.knockback",
+                attacker.position,
+            );
+        }
+        // `VehicleEntity.hurtServer`: flip hurtDir, hurtTime = 10,
+        // `damage += damage * 10` — the synched data (8/9/10) goes out
+        // before this tick's decay.
+        let destroyed = {
+            let game = shared.lock().unwrap();
+            let Some(mob) = self.mobs.entities.get_mut(&target) else {
+                return;
+            };
+            mob.veh_hurt_dir = -mob.veh_hurt_dir;
+            mob.veh_hurt_time = 10;
+            mob.veh_damage += total * 10.0;
+            // The tick's batched send: `ChunkMap.sendChanges` runs after
+            // the entity tick and this action phase, so the hit merges
+            // with the decay into one value per index.
+            let sync = self.veh_pending.entry(target).or_default();
+            sync.viewers = mob.viewers.clone();
+            sync.hurt = Some(mob.veh_hurt_time);
+            sync.dir = Some(mob.veh_hurt_dir);
+            sync.damage = Some(mob.veh_damage);
+            if extra > 0.0 {
+                // `causeExtraKnockback` → `Entity.push` on a non-living
+                // target: `(-sin(yaw)·k, 0.1, cos(yaw)·k)` added to the
+                // resting motion; `markHurt`'s `syncVelocity` sends the
+                // post-push motion.
+                let r = gameplay::yaw_rad(attacker.rotation[0]);
+                let sin_k = (gameplay::mth_sin(r) * extra) as f64;
+                let cos_k = (gameplay::mth_cos(r) * extra) as f64;
+                mob.velocity[0] -= sin_k;
+                mob.velocity[1] += 0.1;
+                mob.velocity[2] += cos_k;
+                sync.velocity = Some(pvp::velocity(target, mob.velocity));
+            }
+            // creative `discard()` (no drop) vs `damage > 40` → `destroy`.
+            game.mode != 1 && mob.veh_damage > 40.0
+        };
+        if extra > 0.0 {
+            // `causeExtraKnockback`: attacker motion ×(0.6, 1, 0.6) and
+            // `setSprinting(false)`.
+            let mut game = shared.lock().unwrap();
+            game.velocity[0] *= 0.6;
+            game.velocity[2] *= 0.6;
+            drop(game);
+            self.critical(id, gameplay::Delivery::SprintStopped);
+        }
+        if destroyed {
+            // `destroy`: kill + `spawnAtLocation(getDropItem())` under
+            // `entity_drops` (LIMIT: no gamerule model; the reserve gate
+            // applies).
+            let item = match kind {
+                MobKind::Minecart => pvp::Item::Minecart,
+                _ => pvp::Item::OakBoat,
+            };
+            if let Some(reservation) = self.reserve_item(config) {
+                self.item_spawn(
+                    item,
+                    self.mobs
+                        .entities
+                        .get(&target)
+                        .map_or([0.0; 3], |m| m.position),
+                    [0.0; 3],
+                    std::time::Duration::from_secs(2),
+                    reservation,
+                );
+            }
+        }
+        // `discard`/`destroy` both remove; a surviving hull stays. The
+        // removal runs `stopRiding`: every rider gets `SetPassengers([], )`.
+        let removed = if destroyed || mode == 1 {
+            self.eject_passengers(target);
+            self.mobs.entities.remove(&target).is_some()
+        } else {
+            false
+        };
+        if removed {
+            // creative discard emits no break sound and no drop; `destroy`
+            // likewise has no sound of its own (the item just lands).
+            self.mob_despawn(target, viewers);
+        }
+        // `attackVisualEffects`: no crit, no sweep suppression beyond
+        // `kind`; the knockback kind already played its sound.
+        let visual = if attack_kind == gameplay::AttackKind::Knockback {
+            gameplay::AttackKind::Strong
+        } else {
+            attack_kind
+        };
+        self.sound(id, visual.sound(), attacker.position);
+    }
+
     fn process_action(
         &mut self,
         id: i32,
@@ -3924,7 +4734,7 @@ impl InstanceDir {
                         game.inventory.potion_kinds[index] = 0;
                         game.inventory.changed();
                         if main != game.inventory.main() {
-                            self.main_changed(id, &mut game, now);
+                            self.main_changed(id, &mut game, now, main);
                         }
                         drop(game);
                         self.inventory_sync(id);
@@ -4004,7 +4814,7 @@ impl InstanceDir {
                 let ghost = grid.place_recipe(&mut game.inventory, window, recipe, max);
                 let changed = game.inventory.main() != old;
                 if changed {
-                    self.main_changed(id, &mut game, now);
+                    self.main_changed(id, &mut game, now, old);
                 }
                 let mut packets = vec![game.inventory_packet()];
                 packets.extend(ghost);
@@ -4094,6 +4904,43 @@ impl InstanceDir {
                 {
                     return;
                 }
+                let is_stand =
+                    mob.is_some_and(|m| m.kind == crate::replication::mobs::MobKind::ArmorStand);
+                if is_stand {
+                    // `ArmorStand.hurtServer` replaces the whole damage
+                    // pipeline: no DamageEvent, no knockback, no wear of
+                    // the generic mob path. `stand_attacked` re-locks the
+                    // state itself, so release this guard first.
+                    drop(game);
+                    self.stand_attacked(id, target, source.state, shared.clone(), now);
+                    return;
+                }
+                let is_hanging = mob.is_some_and(|m| m.kind.is_hanging());
+                if is_hanging {
+                    // `BlockAttachedEntity.skipAttackInteraction` consumes
+                    // the hit: no attack sound, wear or exhaustion.
+                    drop(game);
+                    self.hanging_attacked(id, target, source.state, shared.clone(), now);
+                    return;
+                }
+                let is_vehicle = mob.is_some_and(|m| m.kind.is_vehicle());
+                if is_vehicle {
+                    // `VehicleEntity.hurtServer` replaces the whole damage
+                    // pipeline. `tickChildren` handles packets after the
+                    // entity ticks and `ChunkMap.sendChanges` batches the
+                    // synched data once per tick — the hit joins the next
+                    // world tick's action phase (after its decay) and its
+                    // flush.
+                    drop(game);
+                    self.pending_vehicle_hits
+                        .push(crate::replication::mobs::PendingVehHit {
+                            attacker: id,
+                            target,
+                            state: source.state,
+                            ready: source.ready,
+                        });
+                    return;
+                }
                 if let Some(mob) = mob {
                     let reach = if game.mode == 1 { 8.0 } else { 6.0 };
                     if !mob.viewers.contains(&id)
@@ -4105,7 +4952,13 @@ impl InstanceDir {
                         undead: mob.kind.undead(),
                         arthropod: false,
                     };
-                    let mut kind = game.classify(source.state, now);
+                    // `Player.tick` clears `onGround` for passengers: a ride
+                    // older than one player tick is never on ground.
+                    let mut pose = source.state;
+                    if game.ride_cleared_ground(now) {
+                        pose.on_ground = false;
+                    }
+                    let mut kind = game.classify(pose, now);
                     if kind == gameplay::AttackKind::Critical
                         && game.terrain.as_ref().is_some_and(|terrain| {
                             gameplay::fluid_depths(terrain, source.state.position, 0.3, 1.8)
@@ -4147,7 +5000,16 @@ impl InstanceDir {
                             self.broadcast_critical(id, vec![pvp::magic_critical(target)], true);
                         }
                         if fire > 0 {
-                            self.ignite_mob(target, fire, now);
+                            // `EntityTypes` `fireImmune()`: the ignite
+                            // never lands on blaze / wither skeletons.
+                            let immune = self
+                                .mobs
+                                .entities
+                                .get(&target)
+                                .is_some_and(|m| m.kind.fire_immune());
+                            if !immune {
+                                self.ignite_mob(target, fire, now);
+                            }
                         }
                         let mut game = shared.lock().unwrap();
                         if extra > 0. {
@@ -4215,7 +5077,13 @@ impl InstanceDir {
                     );
                     return;
                 }
-                let kind = game.classify(source.state, now);
+                // `Player.tick` clears `onGround` for passengers: a ride
+                // older than one player tick is never on ground.
+                let mut pose = source.state;
+                if game.ride_cleared_ground(now) {
+                    pose.on_ground = false;
+                }
+                let kind = game.classify(pose, now);
                 let scale = game.attack_strength(now);
                 let weapon = game.inventory.main();
                 let attr = game.attack_attribute();
@@ -4230,12 +5098,38 @@ impl InstanceDir {
                 let knockback = crate::enchant::knockback(weapon);
                 let fire = crate::enchant::fire_aspect_ticks(weapon);
                 let base = game.attack_damage(now);
-                let damage =
-                    base * if kind == gameplay::AttackKind::Critical {
+                // `MaceItem.getAttackDamageBonus` / `canSmashAttack`: a mace
+                // swung while falling more than 1.5 blocks adds a fall-distance
+                // bonus before the critical multiplier and switches the damage
+                // source to `minecraft:mace_smash`.
+                let mace_id = smolmc_protocol_777::items::item_id("minecraft:mace");
+                let fall = game.effective_fall_distance(now);
+                let smashing = weapon.id() == mace_id.unwrap_or(-1) && fall > 1.5;
+                let mace_bonus: f32 = if !smashing {
+                    0.0
+                } else {
+                    let tier = if fall <= 3.0 {
+                        4.0 * fall
+                    } else if fall <= 8.0 {
+                        12.0 + 2.0 * (fall - 3.0)
+                    } else {
+                        22.0 + (fall - 8.0)
+                    };
+                    // Density adds 0.5 per level per block fallen.
+                    (tier + f64::from(crate::enchant::density_per_block(weapon)) * fall) as f32
+                };
+                let dmg_type = if smashing {
+                    game.damage_types.mace_smash
+                } else {
+                    damage_type
+                };
+                let damage = (base + mace_bonus)
+                    * if kind == gameplay::AttackKind::Critical {
                         1.5
                     } else {
                         1.
-                    } + magic;
+                    }
+                    + magic;
                 drop(game);
                 // The arm swing comes from the client's own swing packet
                 // (`handleAnimate`), not from the attack.
@@ -4254,7 +5148,7 @@ impl InstanceDir {
                     DamageContext {
                         source: source.state,
                         target: target_pose.state,
-                        damage_type,
+                        damage_type: dmg_type,
                         kind,
                         secondary: false,
                         knockback,
@@ -4270,6 +5164,12 @@ impl InstanceDir {
                 }
                 {
                     let mut g = shared.lock().unwrap();
+                    if smashing {
+                        // `MaceItem.postHurtEnemy`: a landed smash resets the
+                        // attacker's fall distance, so the landing takes no
+                        // fall damage.
+                        g.fall_distance = 0.;
+                    }
                     // `hurtAndBreak` skips players with infinite materials.
                     if g.mode != 1 && g.item_config.policy != gameplay::InventoryPolicy::ArenaKit {
                         let cost = g.inventory.main().info().map_or(0, |i| i.attack_cost);
@@ -4289,6 +5189,36 @@ impl InstanceDir {
                         self.critical(id, gameplay::Delivery::packets(None, vec![pkt]));
                     }
                     self.inventory_sync(id);
+                }
+                // `MaceItem.hurtEnemy` Wind Burst: a landed attack at
+                // fall_distance >= 1.5 (inclusive — `fall_one_and_a_half`
+                // bursts without smashes) bursts for each level. LIMIT: the
+                // launch impulse is not modelled (packets only), matching
+                // the wind-charge slice's fall-damage guard gap.
+                let wind_mult = f64::from(crate::enchant::wind_burst_multiplier(weapon));
+                if wind_mult > 0. && fall >= 1.5 {
+                    let center = source.state.position;
+                    self.critical(
+                        id,
+                        gameplay::Delivery::packets(
+                            None,
+                            vec![pvp::explode_gust(center, 3.5, Some([0.0, wind_mult, 0.0]))],
+                        ),
+                    );
+                    let vkb =
+                        Self::mace_burst_knockback(center, target_pose.state.position, wind_mult);
+                    self.critical(
+                        target,
+                        gameplay::Delivery::packets(
+                            None,
+                            vec![pvp::explode_gust(center, 3.5, Some(vkb))],
+                        ),
+                    );
+                }
+                // `MaceItem.getKnockbackPower`: a landed smash pushes
+                // unallied players near the victim; no damage.
+                if smashing {
+                    self.mace_bystander_push(id, target, target_pose.state.position, fall);
                 }
                 // `causeExtraKnockback`: any extra knockback slows the
                 // attacker and stops its sprint.
@@ -4397,7 +5327,7 @@ impl InstanceDir {
                 };
                 let changed = old != game.inventory.main();
                 if changed {
-                    self.main_changed(id, &mut game, now);
+                    self.main_changed(id, &mut game, now, old);
                 }
                 let cancel_flag = game.active_use.and_then(|active| {
                     let s = if active.hand == 0 {
@@ -4442,13 +5372,36 @@ impl InstanceDir {
                 hand,
                 ..
             } => {
-                let old_main = game.inventory.main();
-                if self.mob_interact(id, target, hand, source.state, &mut game) {
-                    if old_main != game.inventory.main() {
-                        self.main_changed(id, &mut game, now);
+                // Mounting a `VehicleEntity`: a non-sneaking right-click
+                // rides it (`startRiding` — the held item is irrelevant)
+                // and resets the attack ticker
+                // (`swingAndResetAttackStrength`); a forced `/ride` mount
+                // does not.
+                let mount = game.vehicle.is_none()
+                    && !source.state.crouching
+                    && self
+                        .mobs
+                        .entities
+                        .get(&target)
+                        .is_some_and(|m| m.kind.is_vehicle() && !m.passengers.contains(&id));
+                if mount {
+                    if let Some(m) = self.mobs.entities.get_mut(&target) {
+                        m.passengers.push(id);
                     }
-                    drop(game);
-                    self.inventory_sync(id);
+                    // The `SetPassengers` joins the next tick's flush.
+                    self.ride_sync_pending.push((id, target));
+                    game.vehicle = Some(target);
+                    game.mounted_at = Some(now);
+                    game.reset_charge(now);
+                } else {
+                    let old_main = game.inventory.main();
+                    if self.mob_interact(id, target, hand, source.state, &mut game) {
+                        if old_main != game.inventory.main() {
+                            self.main_changed(id, &mut game, now, old_main);
+                        }
+                        drop(game);
+                        self.inventory_sync(id);
+                    }
                 }
             }
             pvp::Action::Use {
@@ -4506,6 +5459,64 @@ impl InstanceDir {
                         finish_at: None,
                     });
                     flags_pkt = Some(pvp::living_flags(id, if hand == 1 { 0x03 } else { 0x01 }));
+                } else if held.id()
+                    == smolmc_protocol_777::items::item_id("minecraft:crossbow").unwrap_or(-1)
+                    && (game.mode == 1
+                        || game.crossbow_charged
+                        || game
+                            .inventory
+                            .slots
+                            .iter()
+                            .any(|s| s.id() == pvp::Item::Arrow.id()))
+                {
+                    // `CrossbowItem.releaseUsing`: a charged crossbow fires on
+                    // the next use press; an uncharged one starts the 25-tick
+                    // load (LIMIT: fixture uses 25 ticks, vanilla base is 20).
+                    if game.crossbow_charged {
+                        game.crossbow_charged = false;
+                        let eye_y = source.state.position[1]
+                            + if source.state.crouching { 1.27 } else { 1.62 }
+                            - 0.1;
+                        let origin = [source.state.position[0], eye_y, source.state.position[2]];
+                        let yr = f64::from(source.state.rotation[0]).to_radians();
+                        let pr = f64::from(source.state.rotation[1]).to_radians();
+                        let dir = [-yr.sin() * pr.cos(), -pr.sin(), yr.cos() * pr.cos()];
+                        let vel = [dir[0] * 3.0, dir[1] * 3.0, dir[2] * 3.0];
+                        drop(game);
+                        self.sim_spawn_arrow(id, origin, vel, 2.0, false, false, now);
+                        self.sound(id, "minecraft:item.crossbow.shoot", origin);
+                        self.critical(
+                            id,
+                            gameplay::Delivery::packets(
+                                None,
+                                vec![smolmc_protocol_777::play::block_ack(sequence)],
+                            ),
+                        );
+                        return;
+                    }
+                    let load_at = now + std::time::Duration::from_millis(1250);
+                    game.active_use = Some(gameplay::ActiveUse {
+                        hand,
+                        item: held,
+                        kind: gameplay::UseKind::Crossbow,
+                        started: now,
+                        finish_at: Some(load_at),
+                    });
+                } else if held.id() == smolmc_protocol_777::items::item_id("minecraft:trident").unwrap_or(-1)
+                    // `ItemStack.nextDamageWillBreak`: a trident one use from
+                    // breaking never enters use.
+                    && held.damage() < held.max_damage().saturating_sub(1)
+                {
+                    // `TridentItem.use`: charge state only; the throw happens
+                    // on release at `>= THROW_THRESHOLD_TIME` (10 ticks).
+                    game.active_use = Some(gameplay::ActiveUse {
+                        hand,
+                        item: held,
+                        kind: gameplay::UseKind::Trident,
+                        started: now,
+                        finish_at: None,
+                    });
+                    flags_pkt = Some(pvp::living_flags(id, if hand == 1 { 0x03 } else { 0x01 }));
                 } else if held.id() == pvp::Item::Potion.id()
                     || (held.id() == pvp::Item::MilkBucket.id()
                         && game.crafting
@@ -4524,6 +5535,9 @@ impl InstanceDir {
                     || held.id() == pvp::Item::Snowball.id()
                     || held.id() == pvp::Item::Egg.id()
                     || held.id() == pvp::Item::FireCharge.id()
+                    || held.id()
+                        == smolmc_protocol_777::items::item_id("minecraft:wind_charge")
+                            .unwrap_or(-1)
                     || (held.id() == pvp::Item::EnderPearl.id()
                         && game
                             .ender_pearl_cooldown_until
@@ -4538,6 +5552,11 @@ impl InstanceDir {
                         crate::replication::entities::ThrowableKind::Egg
                     } else if held.id() == pvp::Item::SplashPotion.id() {
                         crate::replication::entities::ThrowableKind::SplashPotion(potion_kind)
+                    } else if held.id()
+                        == smolmc_protocol_777::items::item_id("minecraft:wind_charge")
+                            .unwrap_or(-1)
+                    {
+                        crate::replication::entities::ThrowableKind::WindCharge
                     } else {
                         crate::replication::entities::ThrowableKind::FireCharge
                     };
@@ -4586,6 +5605,9 @@ impl InstanceDir {
                         }
                         crate::replication::entities::ThrowableKind::FireCharge => {
                             "minecraft:entity.blaze.shoot"
+                        }
+                        crate::replication::entities::ThrowableKind::WindCharge => {
+                            "minecraft:entity.wind_charge.throw"
                         }
                     };
                     self.sound(id, throw_sfx, origin);
@@ -4669,6 +5691,7 @@ impl InstanceDir {
             pvp::Action::Release => {
                 let mut flags_pkt = None;
                 let mut arrow_launch = None;
+                let mut trident_launch = None;
                 let mut inv_changed = false;
                 if let Some(active) = game.active_use.take() {
                     flags_pkt = Some(pvp::living_flags(id, 0));
@@ -4711,6 +5734,34 @@ impl InstanceDir {
                                 arrow_launch = Some((origin, vel, power >= 1.0));
                             }
                         }
+                    } else if active.kind == gameplay::UseKind::Trident
+                        && now.saturating_duration_since(active.started)
+                            >= std::time::Duration::from_millis(500)
+                    {
+                        // `TridentItem.releaseUsing` at
+                        // `THROW_THRESHOLD_TIME` (10 ticks): consume the held
+                        // trident (survival) and throw it.
+                        let hand_slot = if active.hand == 0 {
+                            36 + game.inventory.selected as usize
+                        } else {
+                            45
+                        };
+                        if game.mode != 1
+                            && game.item_config.policy != gameplay::InventoryPolicy::ArenaKit
+                        {
+                            game.inventory.slots[hand_slot].take(1);
+                            game.inventory.changed();
+                            inv_changed = true;
+                        }
+                        let eye_y = source.state.position[1]
+                            + if source.state.crouching { 1.27 } else { 1.62 }
+                            - 0.1;
+                        let origin = [source.state.position[0], eye_y, source.state.position[2]];
+                        let yr = f64::from(source.state.rotation[0]).to_radians();
+                        let pr = f64::from(source.state.rotation[1]).to_radians();
+                        let dir = [-yr.sin() * pr.cos(), -pr.sin(), yr.cos() * pr.cos()];
+                        let vel = [dir[0] * 3.0, dir[1] * 3.0, dir[2] * 3.0];
+                        trident_launch = Some((origin, vel));
                     }
                 }
                 drop(game);
@@ -4720,9 +5771,36 @@ impl InstanceDir {
                 if inv_changed {
                     self.inventory_sync(id);
                 }
-                if let Some((origin, vel, crit)) = arrow_launch {
-                    self.sim_spawn_arrow(id, origin, vel, 2.0, crit, now);
+                if let Some((origin, vel, crit)) = arrow_launch
+                    && self
+                        .sim_spawn_arrow(id, origin, vel, 2.0, crit, false, now)
+                        .is_some()
+                {
                     self.sound(id, "minecraft:entity.arrow.shoot", origin);
+                }
+                if let Some((origin, vel)) = trident_launch {
+                    // `TridentItem.releaseUsing` plays the throw sound at the
+                    // trident entity (`PLAYERS`, 1, 1).
+                    if let Some(trident_id) =
+                        self.sim_spawn_arrow(id, origin, vel, 8.0, false, true, now)
+                    {
+                        let mut bytes = [0u8; 8];
+                        let _ = openssl::rand::rand_bytes(&mut bytes);
+                        let seed = i64::from_be_bytes(bytes);
+                        self.effects(
+                            id,
+                            origin,
+                            16.,
+                            vec![pvp::sound_entity(
+                                "minecraft:item.trident.throw",
+                                trident_id,
+                                seed,
+                                7,
+                                1.0,
+                                1.0,
+                            )],
+                        );
+                    }
                 }
             }
             pvp::Action::Respawn | pvp::Action::ClientCommand => unreachable!(),
@@ -4874,7 +5952,13 @@ impl InstanceDir {
         }
     }
 
-    pub(super) fn main_changed(&mut self, id: i32, game: &mut gameplay::State, now: Instant) {
+    pub(super) fn main_changed(
+        &mut self,
+        id: i32,
+        game: &mut gameplay::State,
+        now: Instant,
+        old: pvp::Item,
+    ) {
         game.delayed_block.clear();
         if let Some(mining) = game.mining.take() {
             self.broadcast_critical(id, vec![pvp::block_destruction(id, mining.pos, -1)], false);
@@ -4882,7 +5966,12 @@ impl InstanceDir {
         if let Some(flag) = game.cancel_use(id) {
             self.broadcast_critical(id, vec![flag], false);
         }
-        game.reset_charge(now);
+        // `Player.tick`: the attack ticker resets only when the held stack is
+        // no longer the same item (`!ItemStack.isSameItem(last, mainHand)`);
+        // a damage/count/component delta keeps the charge.
+        if old.id() != game.inventory.main().id() {
+            game.reset_charge(now);
+        }
     }
 }
 
@@ -4907,6 +5996,86 @@ fn hazard_contact(
         lava > 0.0,
         terrain.block(feet).is_fire() || terrain.block(body).is_fire(),
     )
+}
+
+/// Block-contact hazards of `Entity.applyEffectsFromBlocks` /
+/// `LivingEntity.baseTick` for one pose. LIMIT: full-cell contact only (no
+/// partial shapes); magma needs `on_ground` (`getOnPosLegacy`).
+#[derive(Default, Clone, Copy)]
+struct BlockHazards {
+    cactus: bool,
+    powder_snow: bool,
+    sweet_berry: bool,
+    bush_age: &'static str,
+    magma: bool,
+    in_wall: bool,
+}
+
+fn block_hazards(
+    terrain: &smolmc_world::collision::TerrainSnapshot,
+    pose: EntitySnapshot,
+) -> BlockHazards {
+    let p = pose.position;
+    let height = if pose.crouching { 1.5 } else { 1.8 };
+    let mut hz = BlockHazards::default();
+    // `Entity.isInWall`: a suffocating block at the eye position.
+    let mut eye = p;
+    eye[1] += if pose.crouching { 1.27 } else { 1.62 };
+    hz.in_wall = terrain.block(eye.map(|v| v.floor() as i32)).suffocating();
+    // `MagmaBlock.stepOn`: the block underfoot while grounded.
+    if pose.on_ground {
+        let below = [
+            p[0].floor() as i32,
+            p[1].floor() as i32 - 1,
+            p[2].floor() as i32,
+        ];
+        hz.magma = terrain.block(below).block().name == "minecraft:magma_block";
+    }
+    // `entityInside` cells of the player box (0.6 wide).
+    let lo = [
+        (p[0] - 0.3).floor() as i32,
+        p[1].floor() as i32,
+        (p[2] - 0.3).floor() as i32,
+    ];
+    let hi = [
+        (p[0] + 0.3).floor() as i32,
+        (p[1] + height - 1e-4).floor() as i32,
+        (p[2] + 0.3).floor() as i32,
+    ];
+    for y in lo[1]..=hi[1] {
+        for z in lo[2]..=hi[2] {
+            for x in lo[0]..=hi[0] {
+                let b = terrain.block([x, y, z]);
+                match b.block().name {
+                    "minecraft:cactus" => hz.cactus = true,
+                    "minecraft:powder_snow" => hz.powder_snow = true,
+                    "minecraft:sweet_berry_bush" => {
+                        hz.sweet_berry = true;
+                        hz.bush_age = b.property("age").unwrap_or("0");
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    hz
+}
+
+/// `LivingEntity.canFreeze`: no `#minecraft:freeze_immune_wearables` piece
+/// (the tag is the four leather armour pieces).
+fn can_freeze(inv: &gameplay::Inventory) -> bool {
+    static IMMUNE: std::sync::LazyLock<Vec<i32>> = std::sync::LazyLock::new(|| {
+        [
+            "minecraft:leather_helmet",
+            "minecraft:leather_chestplate",
+            "minecraft:leather_leggings",
+            "minecraft:leather_boots",
+        ]
+        .iter()
+        .filter_map(|n| smolmc_protocol_777::items::item_id(n))
+        .collect()
+    });
+    !inv.slots[5..9].iter().any(|s| IMMUNE.contains(&s.id()))
 }
 
 fn horizontal_dir(yaw: f32) -> u8 {
@@ -5068,8 +6237,18 @@ fn mob_type_name(kind: super::mobs::MobKind) -> &'static str {
         MobKind::Pig => "pig",
         MobKind::Sheep => "sheep",
         MobKind::Zombie => "zombie",
+        MobKind::Vindicator => "vindicator",
         MobKind::Skeleton => "skeleton",
         MobKind::Creeper => "creeper",
+        MobKind::Blaze => "blaze",
+        MobKind::WitherSkeleton => "wither_skeleton",
+        MobKind::ArmorStand => "armor_stand",
+        MobKind::ItemFrame => "item_frame",
+        MobKind::GlowItemFrame => "glow_item_frame",
+        MobKind::Painting => "painting",
+        MobKind::LeashKnot => "leash_knot",
+        MobKind::OakBoat => "oak_boat",
+        MobKind::Minecart => "minecart",
     }
 }
 

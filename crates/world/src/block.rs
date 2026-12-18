@@ -495,6 +495,11 @@ impl Material {
             2032 | 2033 | 2036 | 2037 | 2040 | 2041 | 2044 | 2045
         )
     }
+    /// `minecraft:respawn_anchor` (any charge level; `CHARGE` is a state
+    /// property, the protocol ids shift with it).
+    pub fn is_respawn_anchor(self) -> bool {
+        self.block().name == "minecraft:respawn_anchor"
+    }
     pub fn white_bed(dir: u8, head: bool) -> Self {
         let base = [2036u16, 2040, 2032, 2044][(dir & 3) as usize];
         Self(base + u16::from(!head))

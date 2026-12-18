@@ -495,6 +495,12 @@ impl InstanceDir {
             f64::from(clicked[1]) + 0.5625,
             f64::from(clicked[2]) + 0.5,
         ]);
+        // `setRespawnPosition(blockpos, getYRot(), true)`: the stand-up side
+        // flip and look-at yaw derive from the yaw at use.
+        game.respawn_yaw = self
+            .members
+            .get(&id)
+            .map_or(0.0, |m| m.pending.lock().unwrap().latest.state.rotation[0]);
         let (rain, thunder) = self.env.as_ref().map_or((0.0, 0.0), |e| e.weather_levels());
         if !dark_outside(self.current_day_time(now), rain, thunder) {
             out.push(overlay("block.minecraft.bed.no_sleep", vec![]));

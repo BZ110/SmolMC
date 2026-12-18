@@ -6,7 +6,7 @@ use super::ops::Target;
 use super::selector::{Filter, Order, Selector};
 use super::tree::{Kind, ROOT, graph};
 use super::{CommandError, Ctx, Deferred, registries, tr};
-use crate::replication::{PlayerOp, WorldOp};
+use crate::replication::{PlayerOp, VehicleRef, WorldOp};
 use smolmc_protocol_777::pvp::Item;
 use smolmc_protocol_777::text::{Arg, Color, Component, Hover};
 use smolmc_protocol_777::ui as wire;
@@ -659,27 +659,56 @@ pub fn clear(ctx: &mut Ctx<'_>) -> R {
 // ---------------------------------------------------------------------------
 
 pub fn kill(ctx: &mut Ctx<'_>) -> R {
-    let targets = if ctx.arg("targets").is_some() {
-        ctx.entities("targets")?
+    let mut count = 0usize;
+    let mut name = None;
+    if ctx.arg("targets").is_some() {
+        // `EntityArgument`: online players first.
+        if let Ok(targets) = ctx.entities("targets") {
+            for t in &targets {
+                player_op(ctx, t, PlayerOp::Kill)?;
+            }
+            if targets.len() == 1 {
+                name = Some(targets[0].display_name());
+            }
+            count += targets.len();
+        }
+        // …then mobs for `@e[type=<mob>]` filters
+        // (`EntitySelectorOptions`). `WorldOp::KillMobs` is
+        // fire-and-forget, so the success message falls back to the
+        // player count when only mobs matched.
+        let mut mobs = false;
+        if let Some(sel) = ctx.selector("targets") {
+            for f in &sel.filters {
+                if let Filter::Type(path, false) = f
+                    && path.as_str() != "player"
+                    && let Some(kind) = crate::replication::mobs::MobKind::from_name(path)
+                {
+                    mobs = true;
+                    world_op(ctx, WorldOp::KillMobs { kind, reply: None })?;
+                }
+            }
+        }
+        if count == 0 && !mobs {
+            return Err(CommandError::new("argument.entity.notfound.entity"));
+        }
     } else {
-        vec![ctx.source_player()?]
-    };
-    for t in &targets {
-        player_op(ctx, t, PlayerOp::Kill)?;
+        let t = ctx.source_player()?;
+        player_op(ctx, &t, PlayerOp::Kill)?;
+        count = 1;
+        name = Some(t.display_name());
     }
-    let msg = if targets.len() == 1 {
-        tr(
-            "commands.kill.success.single",
-            vec![targets[0].display_name().into()],
-        )
+    let msg = if count == 1
+        && let Some(name) = name
+    {
+        tr("commands.kill.success.single", vec![name.into()])
     } else {
         tr(
             "commands.kill.success.multiple",
-            vec![(targets.len() as i32).into()],
+            vec![(count.max(1) as i32).into()],
         )
     };
     ctx.success(msg, true);
-    Ok(targets.len() as i32)
+    Ok(count.max(1) as i32)
 }
 
 fn effect_name(id: &str) -> Component {
@@ -851,6 +880,137 @@ fn motion(nbt: Option<&Value>) -> [f64; 3] {
 }
 
 /// The world-simulated entities `/summon` creates, with their NBT.
+/// `Equipment.mainhand` of a summon tag: item id, count and the
+/// `minecraft:enchantments` data component (the `/enchant` wire encoding).
+/// `None` when the tag carries no usable mainhand stack.
+pub(crate) fn equipment_from_nbt(nbt: Option<&Value>) -> Option<Item> {
+    let Some(Value::Nbt(tag)) = nbt else {
+        return None;
+    };
+    let main = tag.get("equipment")?.get("mainhand")?;
+    let id = main.get("id")?.as_str()?;
+    let count = match main.get("count") {
+        Some(super::snbt::Tag::Byte(b)) => *b,
+        Some(super::snbt::Tag::Short(s)) => *s as i8,
+        Some(super::snbt::Tag::Int(i)) => *i as i8,
+        _ => 1,
+    };
+    let item = Item::named(id, count.max(1) as u8)?;
+    let ench = main
+        .get("components")
+        .and_then(|c| c.get("minecraft:enchantments"));
+    let mut list: Vec<(u8, u8)> = Vec::new();
+    if let Some(super::snbt::Tag::Compound(kv)) = ench {
+        for (k, v) in kv {
+            let eid = smolmc_protocol_777::components::enchantment_id(k)
+                .filter(|_| k.starts_with("minecraft:") || !k.contains(':'))?;
+            let level = match v {
+                super::snbt::Tag::Byte(b) => *b as u8,
+                super::snbt::Tag::Short(s) => *s as u8,
+                super::snbt::Tag::Int(i) => *i as u8,
+                _ => 1,
+            };
+            list.push((eid, level.max(1)));
+        }
+    }
+    if list.is_empty() {
+        return Some(item);
+    }
+    let mut value = Vec::with_capacity(1 + list.len() * 3);
+    smolmc_protocol_777::encode_varint(list.len() as i32, &mut value);
+    for (e, l) in list {
+        smolmc_protocol_777::encode_varint(i32::from(e), &mut value);
+        smolmc_protocol_777::encode_varint(i32::from(l), &mut value);
+    }
+    let mut patch = smolmc_protocol_777::components::Builder::from_patch(item.patch());
+    patch
+        .set(smolmc_protocol_777::components::ty::ENCHANTMENTS, value)
+        .ok()?;
+    let handle = smolmc_protocol_777::components::intern(patch.build())?;
+    Item::with_components(item.id(), item.count(), item.damage(), handle)
+}
+
+/// `Equipment.mainhand` from a raw SNBT string (service/control API).
+pub(crate) fn equipment_from_snbt(nbt: Option<&str>) -> Option<Item> {
+    let mut r = super::reader::Reader::new(nbt?);
+    let tag = super::snbt::parse_compound(&mut r).ok()?;
+    equipment_from_nbt(Some(&Value::Nbt(tag)))
+}
+
+/// `ArmorStand.load` top-level flags: `Invisible`, `Marker`, `Invulnerable`
+/// (any numeric tag type, non-zero = true).
+fn snbt_nonzero(t: &super::snbt::Tag) -> bool {
+    match t {
+        super::snbt::Tag::Byte(v) => *v != 0,
+        super::snbt::Tag::Short(v) => *v != 0,
+        super::snbt::Tag::Int(v) => *v != 0,
+        super::snbt::Tag::Long(v) => *v != 0,
+        _ => false,
+    }
+}
+
+fn stand_flags(nbt: Option<&Value>) -> crate::replication::StandFlags {
+    let Some(Value::Nbt(tag)) = nbt else {
+        return crate::replication::StandFlags::default();
+    };
+    crate::replication::StandFlags {
+        invisible: tag.get("Invisible").is_some_and(snbt_nonzero),
+        marker: tag.get("Marker").is_some_and(snbt_nonzero),
+        invulnerable: tag.get("Invulnerable").is_some_and(snbt_nonzero),
+    }
+}
+
+/// `BlockAttachedEntity` `/summon` flags: `Fixed`, `Invulnerable` (numeric,
+/// non-zero = true) and the frame's `Item:{id,count}` compound.
+fn hang_flags(nbt: Option<&Value>) -> crate::replication::HangFlags {
+    let Some(Value::Nbt(tag)) = nbt else {
+        return crate::replication::HangFlags::default();
+    };
+    let item = tag.get("Item").and_then(|t| {
+        let super::snbt::Tag::Compound(fields) = t else {
+            return None;
+        };
+        let id = fields.iter().find_map(|(k, v)| {
+            (k == "id").then(|| match v {
+                super::snbt::Tag::String(s) => s.clone(),
+                _ => String::new(),
+            })
+        });
+        let count = fields.iter().find_map(|(k, v)| {
+            (k == "count").then_some(match v {
+                super::snbt::Tag::Byte(b) => *b as u8,
+                super::snbt::Tag::Short(s) => *s as u8,
+                super::snbt::Tag::Int(i) => *i as u8,
+                _ => 1,
+            })
+        });
+        let id = smolmc_protocol_777::items::item_id(&id?)?;
+        smolmc_protocol_777::pvp::Item::new(id, count.unwrap_or(1).max(1), 0)
+    });
+    crate::replication::HangFlags {
+        fixed: tag.get("Fixed").is_some_and(snbt_nonzero),
+        invulnerable: tag.get("Invulnerable").is_some_and(snbt_nonzero),
+        item,
+    }
+}
+
+/// `VehicleEntity` `/summon` flags: `Motion`, `NoGravity:1b`,
+/// `Invulnerable:1b`.
+fn veh_flags(nbt: Option<&Value>) -> crate::replication::VehFlags {
+    let (no_gravity, invulnerable) = match nbt {
+        Some(Value::Nbt(tag)) => (
+            tag.get("NoGravity").is_some_and(snbt_nonzero),
+            tag.get("Invulnerable").is_some_and(snbt_nonzero),
+        ),
+        _ => (false, false),
+    };
+    crate::replication::VehFlags {
+        motion: motion(nbt),
+        no_gravity,
+        invulnerable,
+    }
+}
+
 fn summoned(path: &str, nbt: Option<&Value>) -> Option<crate::replication::Summoned> {
     use crate::replication::Summoned;
     let motion = motion(nbt);
@@ -883,6 +1043,103 @@ pub fn finish_summon(ctx: &mut Ctx<'_>, created: bool, name: Component) {
         ctx.success(tr("commands.summon.success", vec![name.into()]), true);
     } else {
         ctx.failure(Component::key("commands.summon.failed"));
+    }
+}
+
+/// `/ride <target> mount <vehicle>` / `/ride <target> dismount`
+/// (`RideCommand`): the mount is the forced `startRiding` — unlike the
+/// interact mount it does not reset the attack ticker.
+pub fn ride(ctx: &mut Ctx<'_>) -> R {
+    let target = ctx.entity("target")?;
+    if ctx.arg("vehicle").is_some() {
+        // `EntityArgument.entity`: online players first, then mobs for an
+        // `@e[type=<mob>]` filter (`EntitySelectorOptions`, kill pattern).
+        let (vehicle, vehicle_name) = match ctx.entity("vehicle") {
+            Ok(t) => (VehicleRef::Entity(t.entity), t.display_name()),
+            Err(_) => {
+                let mut found = None;
+                if let Some(sel) = ctx.selector("vehicle") {
+                    for f in &sel.filters {
+                        if let Filter::Type(path, false) = f
+                            && path.as_str() != "player"
+                            && let Some(kind) = crate::replication::mobs::MobKind::from_name(path)
+                        {
+                            found = Some((
+                                VehicleRef::NearestMob {
+                                    kind,
+                                    from: ctx.src.pos,
+                                },
+                                Component::translatable(
+                                    format!("entity.minecraft.{}", path.as_str()),
+                                    Vec::new(),
+                                ),
+                            ));
+                            break;
+                        }
+                    }
+                }
+                found.ok_or_else(|| CommandError::new("argument.entity.notfound.entity"))?
+            }
+        };
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        world_op(
+            ctx,
+            WorldOp::Ride {
+                rider: target.entity,
+                vehicle,
+                reply: Some(tx),
+            },
+        )?;
+        ctx.deferred.push(Deferred::Ride {
+            rx,
+            target: target.display_name(),
+            vehicle: vehicle_name,
+        });
+        return Ok(1);
+    }
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    world_op(
+        ctx,
+        WorldOp::Dismount {
+            rider: target.entity,
+            reply: Some(tx),
+        },
+    )?;
+    ctx.deferred.push(Deferred::Dismount {
+        rx,
+        target: target.display_name(),
+    });
+    Ok(1)
+}
+
+pub fn finish_ride(ctx: &mut Ctx<'_>, mounted: bool, target: Component, vehicle: Component) {
+    if mounted {
+        ctx.success(
+            tr(
+                "commands.ride.mount.success",
+                vec![target.into(), vehicle.into()],
+            ),
+            true,
+        );
+    } else {
+        ctx.failure(Component::translatable(
+            "commands.ride.mount.failure.generic",
+            vec![target.into(), vehicle.into()],
+        ));
+    }
+}
+
+pub fn finish_dismount(ctx: &mut Ctx<'_>, had: bool, target: Component) {
+    if had {
+        ctx.success(
+            tr("commands.ride.dismount.success", vec![target.into()]),
+            true,
+        );
+    } else {
+        ctx.failure(Component::translatable(
+            "commands.ride.not_riding",
+            vec![target.into()],
+        ));
     }
 }
 
@@ -921,6 +1178,10 @@ pub fn summon(ctx: &mut Ctx<'_>) -> R {
         WorldOp::SpawnMob {
             kind,
             pos,
+            equipment: equipment_from_nbt(ctx.arg("nbt")),
+            stand: stand_flags(ctx.arg("nbt")),
+            hang: hang_flags(ctx.arg("nbt")),
+            veh: veh_flags(ctx.arg("nbt")),
             reply: None,
         },
     )?;

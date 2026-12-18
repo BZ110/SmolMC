@@ -77,10 +77,10 @@ async fn lava_damage_uses_the_hurt_window_instead_of_an_independent_clock() {
 
     ingress.lock().unwrap().latest.state.position = spawn;
     let exit = entry + Duration::from_millis(550);
-    for tick in 0..19 {
+    for tick in 0..20 {
         index.sim_tick_hazards(exit + Duration::from_millis(tick * 50));
         assert_eq!(health(), 12.0);
     }
-    index.sim_tick_hazards(exit + Duration::from_millis(950));
+    index.sim_tick_hazards(exit + Duration::from_millis(1000));
     assert_eq!(health(), 11.0);
 }

@@ -204,10 +204,8 @@ pub(super) async fn summon(
     }
 }
 
-/// A summon whose NBT configures behaviour SmolMC's spawn API cannot express
-/// (NoAI, ignition, held equipment). On SmolMC this is a MISSING
-/// FUNCTIONALITY fixture failure; the vanilla assertion after it still runs
-/// on stock.
+/// A summon whose NBT configures behaviour (held equipment) SmolMC's spawn
+/// API expresses through `Service::spawn_mob_configured`.
 pub(super) async fn summon_configured(
     b: &Backend,
     obs: &Client,
@@ -216,10 +214,11 @@ pub(super) async fn summon_configured(
     nbt: &str,
 ) -> i32 {
     match b {
-        Backend::SmolMc(_) => panic!(
-            "MISSING FUNCTIONALITY: cannot spawn {kind} with NBT {nbt} (vanilla `/summon minecraft:{kind} ... {nbt}`, \
-             SummonCommand.createEntity → EntityType.loadEntityRecursive); Service::spawn_mob takes only a kind and a position"
-        ),
+        Backend::SmolMc(s) => {
+            let id = s.fixture_mob_configured(kind, pos, nbt).await;
+            s.tick(1).await;
+            id
+        }
         Backend::Stock(_) => stock_summon(b, obs, kind, pos, nbt).await,
     }
 }

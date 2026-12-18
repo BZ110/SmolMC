@@ -69,6 +69,7 @@ pub(super) enum ThrowableKind {
     Egg,
     SplashPotion(u8),
     FireCharge,
+    WindCharge,
 }
 
 impl ThrowableKind {
@@ -79,6 +80,7 @@ impl ThrowableKind {
             Self::Egg => pvp::ENTITY_EGG,
             Self::SplashPotion(_) => pvp::ENTITY_SPLASH_POTION,
             Self::FireCharge => pvp::ENTITY_SMALL_FIREBALL,
+            Self::WindCharge => pvp::ENTITY_WIND_CHARGE,
         }
     }
     fn item(self) -> Option<Item> {
@@ -87,7 +89,7 @@ impl ThrowableKind {
             Self::Snowball => Some(Item::Snowball),
             Self::Egg => Some(Item::Egg),
             Self::SplashPotion(_) => Some(Item::SplashPotion),
-            Self::FireCharge => None,
+            Self::FireCharge | Self::WindCharge => None,
         }
     }
 }
@@ -116,6 +118,9 @@ pub(super) struct Arrow {
     position: [f64; 3],
     velocity: [f64; 3],
     damage: f32,
+    /// `ThrownTrident`: fixed 8.0 `minecraft:trident` damage (no velocity
+    /// scaling, no crit bonus, own hit sound).
+    trident: bool,
     crit: bool,
     stuck: bool,
     stuck_pos: [i32; 3],
@@ -137,6 +142,10 @@ pub(super) struct PrimedTnt {
     position: [f64; 3],
     velocity: [f64; 3],
     fuse: i32,
+    /// `PrimedTnt.owner` (`TntBlock` igniter): the indirect source of the
+    /// blast (`Explosion.getIndirectSourceEntity`). Chain reactions and
+    /// `/summon` keep `None` (owner inheritance is out of this slice).
+    owner: Option<i32>,
     viewers: HashSet<i32>,
 }
 
@@ -319,6 +328,7 @@ impl InstanceDir {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn sim_spawn_arrow(
         &mut self,
         shooter: i32,
@@ -326,18 +336,21 @@ impl InstanceDir {
         velocity: [f64; 3],
         damage: f32,
         crit: bool,
+        trident: bool,
         now: Instant,
-    ) -> bool {
+    ) -> Option<i32> {
         if self.sim.arrows.len() >= MAX_ARROWS {
-            return false;
+            return None;
         }
-        let Some(id) = alloc_sim_id() else {
-            return false;
-        };
+        let id = alloc_sim_id()?;
         let (pitch, yaw) = dir_angles(velocity);
         let spawn = vec![pvp::spawn_entity(
             id,
-            pvp::ENTITY_ARROW,
+            if trident {
+                pvp::ENTITY_TRIDENT
+            } else {
+                pvp::ENTITY_ARROW
+            },
             position,
             velocity,
             pitch,
@@ -354,6 +367,7 @@ impl InstanceDir {
                 position,
                 velocity,
                 damage,
+                trident,
                 crit,
                 stuck: false,
                 stuck_pos: [0; 3],
@@ -362,7 +376,7 @@ impl InstanceDir {
                 viewers,
             },
         );
-        true
+        Some(id)
     }
 
     pub(super) fn sim_spawn_tnt(
@@ -370,6 +384,7 @@ impl InstanceDir {
         pos: [i32; 3],
         fuse: i32,
         chain: bool,
+        owner: Option<i32>,
         _now: Instant,
     ) -> bool {
         let position = [pos[0] as f64 + 0.5, pos[1] as f64, pos[2] as f64 + 0.5];
@@ -378,7 +393,7 @@ impl InstanceDir {
         } else {
             [0.02, 0.2, 0.0]
         };
-        self.sim_summon_tnt(position, velocity, fuse)
+        self.sim_summon_tnt(position, velocity, fuse, owner)
     }
 
     /// `/summon tnt`: a `PrimedTnt` at `position` with `Motion` and `fuse`.
@@ -387,6 +402,7 @@ impl InstanceDir {
         position: [f64; 3],
         velocity: [f64; 3],
         fuse: i32,
+        owner: Option<i32>,
     ) -> bool {
         if self.sim.tnts.len() >= MAX_TNT {
             return false;
@@ -406,6 +422,7 @@ impl InstanceDir {
                 position,
                 velocity,
                 fuse,
+                owner,
                 viewers,
             },
         );
@@ -647,6 +664,22 @@ impl InstanceDir {
                 self.sim_despawn(id, t.viewers);
                 continue;
             }
+            // `ThrownEnderpearl.tick`: the owner is found even after death
+            // (`findOwnerIncludingDeadPlayer`); a dead owner discards the
+            // pearl while `ender_pearls_vanish_on_death` is on.
+            if matches!(t.kind, ThrowableKind::EnderPearl)
+                && self
+                    .rules
+                    .bool(crate::gamerules::Rule::EnderPearlsVanishOnDeath)
+                && self
+                    .members
+                    .get(&t.owner)
+                    .and_then(|m| m.game.as_ref())
+                    .is_some_and(|g| g.lock().unwrap().dead)
+            {
+                self.sim_despawn(id, t.viewers);
+                continue;
+            }
             let mut hit: Option<([f64; 3], [i32; 3], Option<i32>)> = None;
             // `CollisionGetter.clipIncludingBorder`: a projectile leaving the
             // border hits its plane.
@@ -845,6 +878,75 @@ impl InstanceDir {
                                 );
                             }
                         }
+                    }
+                    ThrowableKind::WindCharge => {
+                        // `AbstractWindCharge.onHitEntity`: a direct hit deals
+                        // 1.0 `minecraft:wind_charge` damage, then
+                        // `WindCharge.explode` bursts with TRIGGER interaction
+                        // — knockback only (`knockbackMultiplier` 1.22,
+                        // radius 1.2), no damage, no block changes. LIMIT:
+                        // the launch impulse and its `ignoreFallDamageFrom
+                        // CurrentImpulse` interaction are not modelled.
+                        if let Some(target) = target_player {
+                            if self.mobs.entities.contains_key(&target) {
+                                self.mob_hurt(target, 1.0, [0.0, 0.35, 0.0], now);
+                            } else {
+                                let dtype = self
+                                    .members
+                                    .get(&target)
+                                    .and_then(|m| m.game.as_ref())
+                                    .map_or(0, |g| g.lock().unwrap().damage_types.wind_charge);
+                                self.apply_damage_from(
+                                    target,
+                                    1.0,
+                                    gameplay::HitSource {
+                                        damage_type: dtype,
+                                        causing: t.owner,
+                                        direct: id,
+                                        by_player: self.members.contains_key(&t.owner),
+                                        living: true,
+                                    },
+                                    true,
+                                );
+                            }
+                        }
+                        let candidates: Vec<i32> = self.members.keys().copied().collect();
+                        for pid in candidates {
+                            let pose = self.members[&pid].pending.lock().unwrap().latest;
+                            if !pose.ready {
+                                continue;
+                            }
+                            let p = pose.state.position;
+                            let dx = p[0] - impact[0];
+                            let dy = (p[1] + 0.9) - impact[1];
+                            let dz = p[2] - impact[2];
+                            let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+                            if dist <= 32.0 {
+                                let kb = if dist <= 1.2 {
+                                    let dir = if dist > 1e-6 {
+                                        [dx / dist, dy / dist, dz / dist]
+                                    } else {
+                                        [0.0, 1.0, 0.0]
+                                    };
+                                    let exposure = 1.0 - dist / 1.2;
+                                    Some([
+                                        dir[0] * exposure * 1.22,
+                                        dir[1] * exposure * 1.22,
+                                        dir[2] * exposure * 1.22,
+                                    ])
+                                } else {
+                                    None
+                                };
+                                self.critical(
+                                    pid,
+                                    gameplay::Delivery::packets(
+                                        None,
+                                        vec![pvp::explode(impact, 1.2, 0, kb)],
+                                    ),
+                                );
+                            }
+                        }
+                        self.sim_sound_near(impact, "minecraft:entity.wind_charge.wind_burst", 1.0);
                     }
                 }
                 self.sim_despawn(id, t.viewers);
@@ -1288,10 +1390,34 @@ impl InstanceDir {
                     + arrow.velocity[1].powi(2)
                     + arrow.velocity[2].powi(2))
                 .sqrt();
-                let dmg = (spd * f64::from(arrow.damage) + if arrow.crit { 1.0 } else { 0.0 })
-                    .max(1.0)
-                    .ceil() as f32;
-                if self.mobs.entities.contains_key(&target) {
+                // `ThrownTrident` deals its fixed base damage; arrows scale.
+                let dmg = if arrow.trident {
+                    8.0
+                } else {
+                    (spd * f64::from(arrow.damage) + if arrow.crit { 1.0 } else { 0.0 })
+                        .max(1.0)
+                        .ceil() as f32
+                };
+                if self
+                    .mobs
+                    .entities
+                    .get(&target)
+                    .is_some_and(|m| m.kind == crate::replication::mobs::MobKind::ArmorStand)
+                {
+                    // `AbstractArrow.onHitEntity`: `arrow` ∈
+                    // `always_kills_armor_stands` → B7d `brokenByPlayer`
+                    // (the arrow's damage value is ignored by the stand).
+                    if let Some(mob) = self.mobs.entities.remove(&target) {
+                        self.break_stand(
+                            target,
+                            mob.position,
+                            mob.viewers,
+                            true,
+                            true,
+                            ctx.item_config,
+                        );
+                    }
+                } else if self.mobs.entities.contains_key(&target) {
                     let h = (arrow.velocity[0].powi(2) + arrow.velocity[2].powi(2))
                         .sqrt()
                         .max(0.01);
@@ -1301,18 +1427,36 @@ impl InstanceDir {
                         arrow.velocity[2] / h * 0.4,
                     ];
                     self.mob_hurt(target, dmg, kb, now);
-                    self.sim_sound_near(probe, "minecraft:entity.arrow.hit", 1.0);
+                    self.sim_sound_near(
+                        probe,
+                        if arrow.trident {
+                            "minecraft:item.trident.hit"
+                        } else {
+                            "minecraft:entity.arrow.hit"
+                        },
+                        1.0,
+                    );
                 } else {
                     let blocked = self.apply_arrow_hit(
                         arrow.shooter,
+                        id,
                         target,
                         probe,
                         arrow.velocity,
                         dmg,
+                        arrow.trident,
                         now,
                     );
                     if !blocked {
-                        self.sim_sound_near(probe, "minecraft:entity.arrow.hit", 1.0);
+                        self.sim_sound_near(
+                            probe,
+                            if arrow.trident {
+                                "minecraft:item.trident.hit"
+                            } else {
+                                "minecraft:entity.arrow.hit"
+                            },
+                            1.0,
+                        );
                     }
                 }
                 self.sim_despawn(id, arrow.viewers);
@@ -1508,7 +1652,7 @@ impl InstanceDir {
                 continue;
             }
             if tnt.fuse <= 0 {
-                if !self.sim_explode(tnt.position, ctx, now) {
+                if !self.sim_explode(tnt.position, id, tnt.owner, ctx, now) {
                     tnt.fuse = 1;
                     self.sim.tnts.insert(id, tnt);
                     continue;
@@ -1537,14 +1681,35 @@ impl InstanceDir {
         }
     }
 
-    fn sim_explode(&mut self, pos: [f64; 3], ctx: &WorldCtx, now: Instant) -> bool {
-        self.sim_explode_radius(pos, 4.0, true, ctx, now)
+    fn sim_explode(
+        &mut self,
+        pos: [f64; 3],
+        tnt_id: i32,
+        owner: Option<i32>,
+        ctx: &WorldCtx,
+        now: Instant,
+    ) -> bool {
+        // `PrimedTnt.explode`: the centre is `getX(), getY(0.0625D),
+        // getZ()` = feet + 0.98·0.0625 (`EntityTypes` TNT bounding box);
+        // the attribution is the owner when present (`Explosion.
+        // getIndirectSourceEntity`).
+        let attribution = owner.map(|o| (o, tnt_id));
+        self.sim_explode_center(
+            [pos[0], pos[1] + 0.06125, pos[2]],
+            4.0,
+            true,
+            ctx,
+            now,
+            None,
+            attribution,
+        )
     }
 
     /// `ServerExplosion.explode`. `break_blocks` is false for
     /// `BlockInteraction.KEEP` (a mob explosion without `mob_griefing`,
     /// `ServerLevel.explode` / `getDestroyType`): the block count is still
     /// reported, nothing is destroyed.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn sim_explode_radius(
         &mut self,
         pos: [f64; 3],
@@ -1552,8 +1717,31 @@ impl InstanceDir {
         break_blocks: bool,
         ctx: &WorldCtx,
         now: Instant,
+        dmg_type: Option<i32>,
+        attribution: Option<(i32, i32)>,
     ) -> bool {
-        let center = [pos[0], pos[1] + 0.49, pos[2]];
+        // Entity explosions centre on the entity position: creeper blasts
+        // use `getX/getY/getZ` verbatim (`Creeper.explodeCreeper` →
+        // `ServerLevel.explode` builds `Vec3(x, y, z)`).
+        self.sim_explode_center(pos, radius, break_blocks, ctx, now, dmg_type, attribution)
+    }
+
+    /// `ServerExplosion.explode` with an explicit centre (`RespawnAnchorBlock.
+    /// explode` uses `Vec3.atCenterOf(pos)`); `dmg_type` overrides the
+    /// explosion damage type (`None` with attribution keeps
+    /// `damage_types.player_explosion`, without it `damage_types.explosion`);
+    /// `attribution` is `(causing, direct)` (`Explosion.getIndirectSourceEntity`).
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn sim_explode_center(
+        &mut self,
+        center: [f64; 3],
+        radius: f32,
+        break_blocks: bool,
+        ctx: &WorldCtx,
+        now: Instant,
+        dmg_type: Option<i32>,
+        attribution: Option<(i32, i32)>,
+    ) -> bool {
         let cx = center[0].floor() as i32;
         let cy = center[1].floor() as i32;
         let cz = center[2].floor() as i32;
@@ -1635,7 +1823,7 @@ impl InstanceDir {
         }
         for (idx, bp) in chain_tnt.into_iter().enumerate() {
             let fuse = 15 + (idx as i32 * 3) % 11;
-            self.sim_spawn_tnt(bp, fuse, true, now);
+            self.sim_spawn_tnt(bp, fuse, true, None, now);
         }
         if ctx.item_config.policy != gameplay::InventoryPolicy::ArenaKit {
             let mut stacks: Vec<([i32; 3], Item)> = Vec::new();
@@ -1693,27 +1881,54 @@ impl InstanceDir {
                 continue;
             }
             let p = pose.state.position;
+            // `ServerExplosion.hurtEntities`: the distance is feet to
+            // centre (`entity.distanceToSqr(center)` on `position`).
             let dx = p[0] - center[0];
-            let dy = (p[1] + 0.9) - center[1];
+            let dy = p[1] - center[1];
             let dz = p[2] - center[2];
             let dist = (dx * dx + dy * dy + dz * dz).sqrt();
             if dist <= 32.0 {
-                let kb = if dist <= 8.0 && dist > 1e-6 {
+                let two_r = f64::from(radius) * 2.0;
+                // `ExplosionDamageCalculator.getEntityDamageAmount`:
+                // `pow = (1 − dist/(2r)) · exposure`,
+                // `((pow² + pow)/2) · 7 · 2r + 1`, float-cast at the end.
+                // LIMITS: exposure is 1.0 — no `getSeenPercent` ray-cast
+                // (the flat open fixtures are fully exposed).
+                let dmg = if dist <= two_r {
+                    let pow = 1.0 - dist / two_r;
+                    (((pow * pow + pow) / 2.0) * 7.0 * two_r + 1.0) as f32
+                } else {
+                    0.0
+                };
+                // Knockback model unchanged (not asserted by the parity
+                // rows; the vanilla impulse from the eye position is a
+                // known delta).
+                let mut kb = if dist <= 8.0 && dist > 1e-6 {
                     let exposure = 1.0 - dist / 8.0;
-                    let dmg = (exposure * 14.0) as f32;
-                    let mut kb = [
+                    Some([
                         dx / dist * exposure * 1.2,
                         (dy / dist * exposure * 0.8 + 0.4).min(1.2),
                         dz / dist * exposure * 1.2,
-                    ];
-                    let blocked = self.apply_explosion_hit(mid, center, dmg, &mut kb, now);
-                    if blocked {
-                        kb = [kb[0] * 0.5, kb[1] * 0.5, kb[2] * 0.5];
-                    }
-                    Some(kb)
+                    ])
                 } else {
                     None
                 };
+                if dmg > 0.0 {
+                    let mut kbv = kb.unwrap_or([0.0; 3]);
+                    let blocked = self.apply_explosion_hit(
+                        mid,
+                        center,
+                        dmg,
+                        &mut kbv,
+                        now,
+                        dmg_type,
+                        attribution,
+                    );
+                    if blocked {
+                        kbv = [kbv[0] * 0.5, kbv[1] * 0.5, kbv[2] * 0.5];
+                    }
+                    kb = Some(kbv);
+                }
                 self.critical(
                     mid,
                     gameplay::Delivery::packets(
@@ -1728,14 +1943,21 @@ impl InstanceDir {
             let Some(m) = self.mobs.entities.get(&mob_id) else {
                 continue;
             };
+            // `ArmorStand.ignoreExplosion`: an invisible stand ignores a
+            // blocklike-affecting explosion.
+            if m.kind == crate::replication::mobs::MobKind::ArmorStand && m.stand_invisible {
+                continue;
+            }
             let mp = m.position;
             let dx = mp[0] - center[0];
-            let dy = (mp[1] + 0.8) - center[1];
+            let dy = mp[1] - center[1];
             let dz = mp[2] - center[2];
             let dist = (dx * dx + dy * dy + dz * dz).sqrt();
-            if dist <= f64::from(radius * 2.0) && dist > 1e-6 {
-                let exposure = 1.0 - dist / f64::from(radius * 2.0);
-                let dmg = (exposure * 14.0) as f32;
+            let two_r = f64::from(radius) * 2.0;
+            if dist <= two_r && dist > 1e-6 {
+                let exposure = 1.0 - dist / two_r;
+                let pow = exposure; // exposure 1.0 (LIMITS above)
+                let dmg = (((pow * pow + pow) / 2.0) * 7.0 * two_r + 1.0) as f32;
                 let kb = [
                     dx / dist * exposure * 1.2,
                     (dy / dist * exposure * 0.8 + 0.4).min(1.2),

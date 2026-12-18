@@ -311,6 +311,8 @@ pub struct LoginRules {
     pub reduced_debug_info: bool,
     pub show_death_screen: bool,
     pub limited_crafting: bool,
+    /// `server.properties hardcore` (`MinecraftServer.isHardcore`).
+    pub hardcore: bool,
     /// `PlayerList.getViewDistance` / `getSimulationDistance` (the raw
     /// configured values).
     pub view_distance: i32,
@@ -323,6 +325,7 @@ impl Default for LoginRules {
             reduced_debug_info: false,
             show_death_screen: true,
             limited_crafting: false,
+            hardcore: false,
             view_distance: 2,
             simulation_distance: 2,
         }
@@ -342,7 +345,7 @@ pub fn play_login_with_rules(
 ) -> Vec<u8> {
     let mut out = Encoder::new(0x32);
     out.raw(&entity_id.to_be_bytes());
-    out.boolean(false);
+    out.boolean(rules.hardcore);
     out.varint(1);
     out.string("smolmc:bootstrap");
     out.varint(max_players);

@@ -54,6 +54,13 @@ pub struct DamageTypes {
     pub fall: i32,
     pub arrow: i32,
     pub explosion: i32,
+    /// `minecraft:player_explosion` (`DamageSources.explosion`: chosen when
+    /// the direct and causing entities are both non-null — creeper blasts
+    /// and player-owned TNT).
+    pub player_explosion: i32,
+    /// `minecraft:bad_respawn_point` (`RespawnAnchorBlock.explode`,
+    /// `damageSources().badRespawnPointExplosion`).
+    pub bad_respawn_point: i32,
     pub starve: i32,
     pub drown: i32,
     pub in_fire: i32,
@@ -63,6 +70,26 @@ pub struct DamageTypes {
     pub wither: i32,
     pub mob_attack: i32,
     pub thrown: i32,
+    /// `minecraft:trident` (`ThrownTrident` base damage 8.0, no velocity
+    /// scaling).
+    pub trident: i32,
+    /// `minecraft:wind_charge` (`AbstractWindCharge.onHitEntity` direct
+    /// hit, 1.0 damage).
+    pub wind_charge: i32,
+    /// `minecraft:cactus` (`CactusBlock.entityInside`).
+    pub cactus: i32,
+    /// `minecraft:hot_floor` (`MagmaBlock.stepOn`; IS_FIRE class).
+    pub hot_floor: i32,
+    /// `minecraft:in_wall` (`LivingEntity.baseTick` eye check; bypasses armor).
+    pub in_wall: i32,
+    /// `minecraft:freeze` (`LivingEntity.aiStep` powder-snow cadence;
+    /// Freezing class).
+    pub freeze: i32,
+    /// `minecraft:sweet_berry_bush` (`SweetBerryBushBlock.entityInside`).
+    pub sweet_berry_bush: i32,
+    /// `minecraft:mace_smash` (`MaceItem.getItemDamageSource`, emitted only
+    /// when `canSmashAttack`: fall distance > 1.5).
+    pub mace_smash: i32,
     /// `minecraft:generic_kill` (`/kill`, `DamageSources.genericKill`).
     pub generic_kill: i32,
 }
@@ -75,8 +102,14 @@ impl DamageTypes {
             DamageClass::Fall
         } else if id == self.drown {
             DamageClass::Drowning
-        } else if id == self.in_fire || id == self.on_fire || id == self.lava {
+        } else if id == self.in_fire
+            || id == self.on_fire
+            || id == self.lava
+            || id == self.hot_floor
+        {
             DamageClass::Fire
+        } else if id == self.freeze {
+            DamageClass::Freezing
         } else {
             DamageClass::Other
         }
@@ -96,6 +129,8 @@ pub enum UseKind {
     Eat,
     Block,
     DrawBow,
+    Crossbow,
+    Trident,
 }
 #[derive(Clone, Copy, Debug)]
 pub struct ActiveUse {
@@ -220,6 +255,9 @@ pub struct State {
     pub(crate) active_use: Option<ActiveUse>,
     pub(crate) shield_cooldown_until: Option<Instant>,
     pub(crate) respawn_pos: Option<[f64; 3]>,
+    /// `RespawnData.yRot` stored with `respawn_pos` (bed use records the
+    /// player's yaw; the stand-up search flips the side by it).
+    pub(crate) respawn_yaw: f32,
     /// `LivingEntity.getSleepingPos` while in a bed (`replication/sleep.rs`).
     pub(crate) sleeping_pos: Option<[i32; 3]>,
     /// Player-state family: experience, previous game mode, forced spawn
@@ -232,6 +270,18 @@ pub struct State {
     pub in_lava: bool,
     pub pose_flags: u8,
     pub on_fire_flag: bool,
+    /// `Entity.data()` dirty mark for the shared flags: the wire update
+    /// rides the next tick's pass, never this one.
+    pub fire_flag_pending: Option<bool>,
+    /// `Entity.ticksFrozen` (DATA index 7): powder-snow freezing counter.
+    pub ticks_frozen: i32,
+    pub last_synced_frozen: i32,
+    /// `LivingEntity.isInPowderSnow`.
+    pub is_in_powder_snow: bool,
+    /// Per-member hazard sweep counter (`LivingEntity.aiStep` cadence base).
+    pub hazard_tick: u64,
+    /// Previous sweep position (`oldPosition()` for the sweet-berry bush).
+    pub hazard_prev_pos: Option<[f64; 3]>,
     pub effects: crate::effects::ActiveEffects,
     pub last_synced_absorption: f32,
     /// Next tick boundary at which an effect-driven absorption change is
@@ -260,7 +310,14 @@ pub struct State {
     /// Tick of the last client-reported fall-distance change.
     fall_tick: u64,
     pub ender_pearl_cooldown_until: Option<Instant>,
+    /// `CrossbowItem` charged state. LIMIT: per-player, not per-stack —
+    /// fixtures hold a single crossbow, and the fixture drops data-component
+    /// patches (vanilla keys `charged` on the stack).
+    pub crossbow_charged: bool,
     pub dead: bool,
+    /// Block position of the last death (`RespawnData`'s last death
+    /// location), carried in the Respawn packet; cleared by `reset`.
+    pub death_loc: Option<[i32; 3]>,
     /// The source of the last damage taken when its causing player held a
     /// named item (`/damage ... by`), read by the death message (`.item`).
     /// Any other damage clears it.
@@ -281,6 +338,13 @@ pub struct State {
     motion_y: f64,
     motion_ground: bool,
     pub respawn_requested: bool,
+    /// `ServerGamePacketListenerImpl.waitingForRespawn`: set by
+    /// `markClientUnloadedAfterDeath` (`ServerPlayer.die`), cleared by
+    /// `restartClientLoadTimerAfterRespawn`.
+    pub waiting_respawn: bool,
+    /// The virtual time at which `clientLoadTimeoutTimer` reaches 0: joining
+    /// and respawning restart it at 60 ticks (`hasClientLoaded`).
+    pub load_ready_at: Instant,
     pub fall_distance: f64,
     previous_y: f64,
     pub known_movement: [f64; 3],
@@ -292,6 +356,15 @@ pub struct State {
     block_credit: f64,
     block_at: Instant,
     known_position: [f64; 3],
+    /// The entity this player rides (`Entity.isPassenger`): the vehicle id.
+    pub vehicle: Option<i32>,
+    /// When the ride started: `Player.tick` clears `onGround` for passengers
+    /// from the first completed player tick on, so a hit in the packet gap
+    /// right after the mount still stands on ground.
+    pub mounted_at: Option<Instant>,
+    /// `ServerPlayer.getKnownMovement` of a passenger whose vehicle it does
+    /// not control: the vehicle's delta movement (the sweep speed source).
+    pub vehicle_motion: [f64; 3],
 }
 
 pub(crate) enum OpenMenu {
@@ -394,6 +467,7 @@ impl State {
             active_use: None,
             shield_cooldown_until: None,
             respawn_pos: None,
+            respawn_yaw: 0.0,
             sleeping_pos: None,
             player: crate::commands::player::PlayerState::new(now),
             air_supply: 300,
@@ -403,6 +477,12 @@ impl State {
             in_lava: false,
             pose_flags: 0,
             on_fire_flag: false,
+            fire_flag_pending: None,
+            ticks_frozen: 0,
+            last_synced_frozen: 0,
+            is_in_powder_snow: false,
+            hazard_tick: 0,
+            hazard_prev_pos: None,
             effects: crate::effects::ActiveEffects::default(),
             last_synced_absorption: 0.,
             absorption_sync_at: None,
@@ -417,7 +497,9 @@ impl State {
             pending_fall: None,
             fall_tick: 0,
             ender_pearl_cooldown_until: None,
+            crossbow_charged: false,
             dead: false,
+            death_loc: None,
             last_cause: None,
             origin: now,
             last_attack: 0,
@@ -434,6 +516,10 @@ impl State {
             motion_y: spawn[1],
             motion_ground: spawn[1] <= 64.01,
             respawn_requested: false,
+            waiting_respawn: false,
+            // `ServerGamePacketListenerImpl` constructor:
+            // `restartClientLoadTimerAfterRespawn` (timer 60 ticks).
+            load_ready_at: now + Duration::from_secs(3),
             fall_distance: 0.,
             previous_y: spawn[1],
             known_movement: [0.; 3],
@@ -445,6 +531,9 @@ impl State {
             block_credit: 16.,
             block_at: now,
             known_position: spawn,
+            vehicle: None,
+            mounted_at: None,
+            vehicle_motion: [0.; 3],
         }
     }
     pub(crate) fn refresh_terrain(&mut self) {
@@ -619,9 +708,34 @@ impl State {
     pub fn reset_charge(&mut self, now: Instant) {
         self.last_attack = self.tick(now) + 1;
     }
+    /// `ServerGamePacketListenerImpl.hasClientLoaded`:
+    /// `!waitingForRespawn && clientLoadTimeoutTimer <= 0`.
+    pub fn client_loaded(&self, now: Instant) -> bool {
+        !self.waiting_respawn && now >= self.load_ready_at
+    }
+    /// `markClientLoaded` (`ServerboundPlayerLoadedPacket`): the timer is 0,
+    /// so the player is loaded from this instant on (unless waiting for a
+    /// respawn).
+    pub fn mark_client_loaded(&mut self, now: Instant) {
+        self.load_ready_at = now;
+    }
+    /// `markClientUnloadedAfterDeath` (`ServerPlayer.die`): the player waits
+    /// for the respawn before becoming loaded again.
+    pub fn mark_client_unloaded_after_death(&mut self) {
+        self.waiting_respawn = true;
+    }
+    /// `restartClientLoadTimerAfterRespawn`: the timer restarts at 60 ticks
+    /// and the respawn wait clears.
+    pub fn restart_client_load(&mut self, now: Instant) {
+        self.waiting_respawn = false;
+        self.load_ready_at = now + Duration::from_secs(3);
+    }
     pub fn shared_flags(&self) -> u8 {
         self.pose_flags
-            | u8::from(self.fire_ticks > 0)
+            // The client-known on-fire state (`on_fire_flag`): transitions
+            // are deferred one tick (`fire_flag_pending`), like the
+            // `ChunkMap` dirty flush.
+            | u8::from(self.on_fire_flag)
             | (if self.effects.is_invisible() {
                 0x20
             } else {
@@ -854,6 +968,11 @@ impl State {
         self.health = (self.health - remaining).max(0.);
         self.dead = self.health == 0.;
         if self.dead {
+            self.death_loc = Some([
+                self.known_position[0].floor() as i32,
+                self.known_position[1].floor() as i32,
+                self.known_position[2].floor() as i32,
+            ]);
             self.mining = None;
             self.active_use = None;
             if !self.pending_commit {
@@ -992,6 +1111,7 @@ impl State {
         let damage_types = self.damage_types;
         let rules = Arc::clone(&self.rules);
         let respawn_pos = self.respawn_pos;
+        let respawn_yaw = self.respawn_yaw;
         let mode = self.mode;
         let trace = self.trace;
         let charge_floor = self.charge_floor;
@@ -1019,6 +1139,7 @@ impl State {
             && rules.bool(crate::gamerules::Rule::KeepInventory);
         self.rules = rules;
         self.respawn_pos = respawn_pos;
+        self.respawn_yaw = respawn_yaw;
         self.mode = mode;
         self.item_config = item_config;
         self.account = account;
@@ -1193,6 +1314,15 @@ impl State {
         }
         self.moved_this_tick = false;
     }
+    /// `Player.tick` clears `onGround` for passengers: one full player tick
+    /// into the ride, the player is never on ground (a hit in the packet gap
+    /// right after the mount still stands).
+    pub fn ride_cleared_ground(&self, now: Instant) -> bool {
+        self.vehicle.is_some()
+            && self
+                .mounted_at
+                .is_some_and(|t| now.duration_since(t) >= Duration::from_millis(100))
+    }
     pub fn classify(&self, pose: EntitySnapshot, now: Instant) -> AttackKind {
         if self.attack_strength(now) <= 0.9 {
             return AttackKind::Weak;
@@ -1200,12 +1330,20 @@ impl State {
         if pose.sprinting {
             return AttackKind::Knockback;
         }
-        if self.can_crit(pose, now) {
+        // `canCriticalAttack`: a passenger never crits (`!isPassenger()`).
+        if self.vehicle.is_none() && self.can_crit(pose, now) {
             return AttackKind::Critical;
         }
         let limit = 0.1f32 as f64 * 2.5;
+        // `ServerPlayer.getKnownMovement`: a passenger whose vehicle it does
+        // not control uses the vehicle's delta movement.
+        let known = if self.vehicle.is_some() {
+            self.vehicle_motion
+        } else {
+            self.known_movement
+        };
         if pose.on_ground
-            && self.known_movement[0].powi(2) + self.known_movement[2].powi(2) < limit * limit
+            && known[0].powi(2) + known[2].powi(2) < limit * limit
             && self.inventory.main().sword()
         {
             return AttackKind::Sweep;
@@ -1522,6 +1660,41 @@ pub fn yaw_axes(yaw: f32) -> [f64; 2] {
     let cos = ((radians * 10430.378_f32 + 16384_f32) as i32 & 65535) as f64;
     let entry = |index: f64| (index * std::f64::consts::PI * 2. / 65536.).sin() as f32 as f64;
     [-entry(sin), entry(cos)]
+}
+/// `LivingEntity.computeModifiedFriction` with modifier 1.0F (float math).
+fn modified_friction(f: f32) -> f32 {
+    (1.0f32 - (1.0f32 - f) * 1.0f32).clamp(0.0, 1.0)
+}
+/// `Mth.sin(double)`: `SIN[(int)((long)(i * 10430.378350470453D) & 65535L)]`,
+/// computing only the selected table entry.
+pub fn mth_sin(v: f64) -> f32 {
+    let i = ((v * 10430.378350470453) as i64) & 65535;
+    ((i as f64) / 10430.378350470453).sin() as f32
+}
+/// `Mth.cos(double)`: the sin table at `+16384` indices.
+pub fn mth_cos(v: f64) -> f32 {
+    let i = ((v * 10430.378350470453 + 16384.0) as i64) & 65535;
+    ((i as f64) / 10430.378350470453).sin() as f32
+}
+/// `yRot * 0.017453292F` (float multiply), widened to double.
+pub fn yaw_rad(yaw: f32) -> f64 {
+    f64::from(yaw * 0.017453292f32)
+}
+/// One server-side travel step of a grounded, input-less victim on grass
+/// (`aiStep` zeroing, then `travelInAir`). LIMIT: fixed grass friction; no
+/// block/modifier friction yet.
+pub fn grounded_player_travel(m: [f64; 3]) -> [f64; 3] {
+    let mut m = m;
+    if m[0] * m[0] + m[2] * m[2] < 9.0E-6 {
+        m[0] = 0.0;
+        m[2] = 0.0;
+    }
+    if m[1].abs() < 0.003 {
+        m[1] = 0.0;
+    }
+    let friction = f64::from(modified_friction(0.6f32) * modified_friction(0.91f32));
+    let vertical = f64::from(modified_friction(0.98f32));
+    [m[0] * friction, (m[1] - 0.08) * vertical, m[2] * friction]
 }
 /// Preserve classic 1.19.4 packet precision inside the current LP-vector wire
 /// envelope. Security/framing/encryption still use protocol 777 unchanged.

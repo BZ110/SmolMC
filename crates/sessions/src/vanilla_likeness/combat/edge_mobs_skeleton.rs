@@ -222,6 +222,14 @@ async fn shield_blocks_arrow(b: &Backend) {
         quiet(&ev)
     );
     assert_health(&v, 20.0, "shield-blocked arrow");
+    // `LivingEntity.actuallyHurt`: `fullyBlocked` skips
+    // `dealDefaultKnockback` (LivingEntity.java:1324-1328).
+    assert!(
+        !ev.iter()
+            .any(|e| matches!(&e.pkt, Cb::EntityMotion { id, .. } if *id == me)),
+        "a fully blocked arrow must not knock the victim back:\n{}",
+        quiet(&ev)
+    );
     v.assert_healthy();
 }
 

@@ -290,6 +290,14 @@ async fn zombie_vs_shield(b: &Backend, diff: Diff) {
         "one block sound"
     );
     assert_health(&v, 20.0, "shield-blocked zombie hit");
+    // `LivingEntity.actuallyHurt`: `fullyBlocked` skips
+    // `dealDefaultKnockback` (LivingEntity.java:1324-1328).
+    assert!(
+        !ev.iter()
+            .any(|e| matches!(&e.pkt, Cb::EntityMotion { id, .. } if *id == me)),
+        "a fully blocked zombie hit must not knock the victim back:\n{}",
+        quiet(&ev)
+    );
     assert_eq!(
         slot_damage(&v, OFFHAND),
         Some(shield_wear(scaled(3.0, diff))),

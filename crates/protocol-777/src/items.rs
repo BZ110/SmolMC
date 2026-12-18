@@ -561,6 +561,55 @@ impl Item {
         damage: 0,
         patch: 0,
     };
+    /// `Items.ARMOR_STAND` (`ArmorStand.brokenByPlayer` drops it).
+    pub const ArmorStand: Self = Self {
+        id: 1405,
+        count: 1,
+        damage: 0,
+        patch: 0,
+    };
+    /// `Items.ITEM_FRAME`.
+    pub const ItemFrame: Self = Self {
+        id: 1375,
+        count: 1,
+        damage: 0,
+        patch: 0,
+    };
+    /// `Items.GLOW_ITEM_FRAME`.
+    pub const GlowItemFrame: Self = Self {
+        id: 1376,
+        count: 1,
+        damage: 0,
+        patch: 0,
+    };
+    /// `Items.PAINTING`.
+    pub const Painting: Self = Self {
+        id: 1099,
+        count: 1,
+        damage: 0,
+        patch: 0,
+    };
+    /// `Items.LEAD` (a leash knot itself holds none; the untie sound plays).
+    pub const Lead: Self = Self {
+        id: 1412,
+        count: 1,
+        damage: 0,
+        patch: 0,
+    };
+    /// `Items.OAK_BOAT` (`VehicleEntity.getDropItem`).
+    pub const OakBoat: Self = Self {
+        id: 975,
+        count: 1,
+        damage: 0,
+        patch: 0,
+    };
+    /// `Items.MINECART` (`VehicleEntity.getDropItem`).
+    pub const Minecart: Self = Self {
+        id: 966,
+        count: 1,
+        damage: 0,
+        patch: 0,
+    };
     pub const RottenFlesh: Self = Self {
         id: 1264,
         count: 1,
@@ -1021,9 +1070,14 @@ pub fn spawn(id: i32, position: [f64; 3], velocity: [f64; 3]) -> Vec<u8> {
     out.finish()
 }
 pub fn metadata(id: i32, item: Item) -> Vec<u8> {
+    metadata_at(id, 8, item)
+}
+/// Entity data at an arbitrary accessor index (frames keep their content at
+/// `ItemFrame.DATA_ITEM` = 9, after `HangingEntity.DATA_DIRECTION` = 8).
+pub fn metadata_at(id: i32, index: u8, item: Item) -> Vec<u8> {
     let mut out = Encoder::new(0x65);
     out.varint(id);
-    out.byte(8);
+    out.byte(index);
     out.varint(ITEM_SERIALIZER);
     stack(&mut out, item);
     out.byte(255);

@@ -151,7 +151,7 @@ enum Command {
         entity: i32,
         token: u64,
         ok: bool,
-        outcome: items::Outcome,
+        outcome: Box<items::Outcome>,
     },
     SurvivalDamage {
         entity: i32,
@@ -204,7 +204,33 @@ pub enum WorldOp {
     SpawnMob {
         kind: mobs::MobKind,
         pos: [f64; 3],
+        equipment: Option<smolmc_protocol_777::pvp::Item>,
+        /// `ArmorStand` NBT flags (`Invisible`, `Marker`, `Invulnerable`);
+        /// ignored by every other kind.
+        stand: StandFlags,
+        /// `BlockAttachedEntity` NBT flags; ignored by every other kind.
+        hang: HangFlags,
+        /// `VehicleEntity` NBT flags; ignored by every other kind.
+        veh: VehFlags,
         reply: Option<oneshot::Sender<i32>>,
+    },
+    /// `/kill @e[type=<mob>]`: `Entity.kill` on every mob of `kind`.
+    /// `/ride <target> mount <vehicle>` (`RideCommand.mount`): the forced
+    /// `startRiding` of `rider` onto `vehicle`; the reply says whether the
+    /// mount landed.
+    Ride {
+        rider: i32,
+        vehicle: VehicleRef,
+        reply: Option<oneshot::Sender<bool>>,
+    },
+    /// `/ride <target> dismount`: the reply says whether a vehicle existed.
+    Dismount {
+        rider: i32,
+        reply: Option<oneshot::Sender<bool>>,
+    },
+    KillMobs {
+        kind: mobs::MobKind,
+        reply: Option<oneshot::Sender<usize>>,
     },
     WorldInfo {
         reply: oneshot::Sender<(usize, usize, i64)>,
@@ -238,6 +264,60 @@ pub enum WorldOp {
     PortalUpdate {
         changed: Vec<([i32; 3], smolmc_world::Material)>,
     },
+}
+
+/// `ArmorStand` NBT flags (`/summon` top-level tags), applied by
+/// `WorldOp::SpawnMob` and read by the stand damage paths.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct StandFlags {
+    /// `Invisible`: refuses every non-bypassing hit; ignites but never burns.
+    pub invisible: bool,
+    /// `Marker:1b`: zero dimensions, no physics, no block effects.
+    pub marker: bool,
+    /// `Invulnerable:1b`: refuses non-creative, non-bypassing hits.
+    pub invulnerable: bool,
+}
+
+/// `BlockAttachedEntity` `/summon` NBT SmolMC honours (`Fixed`,
+/// `Invulnerable`, the frame's `Item` compound).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct HangFlags {
+    /// `Fixed:1b`: only bypassing/creative sources reach the kill path.
+    pub fixed: bool,
+    /// `Invulnerable:1b`: `isInvulnerableToBase` refuses non-creative hits.
+    pub invulnerable: bool,
+    /// `Item:{id,count}` — the frame's content (`DATA_ITEM`).
+    pub item: Option<smolmc_protocol_777::pvp::Item>,
+}
+
+/// `/summon` NBT for `VehicleEntity` kinds: `Motion`, `NoGravity` and
+/// `Invulnerable` (the damage model reads the latter two).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VehFlags {
+    /// `Motion:[x,y,z]` — initial delta movement (minecart coast).
+    pub motion: [f64; 3],
+    /// `NoGravity:1b`: the cart never falls.
+    pub no_gravity: bool,
+    /// `Invulnerable:1b`: `isInvulnerableToBase` refuses non-creative hits.
+    pub invulnerable: bool,
+}
+
+impl Default for VehFlags {
+    fn default() -> Self {
+        Self {
+            motion: [0.0; 3],
+            no_gravity: false,
+            invulnerable: false,
+        }
+    }
+}
+
+/// The `vehicle` argument of `/ride ... mount`: a resolved entity id, or
+/// the nearest mob of an `@e[type=<mob>]` filter (`EntitySelectorOptions`
+/// defaults to nearest-first).
+pub enum VehicleRef {
+    Entity(i32),
+    NearestMob { kind: mobs::MobKind, from: [f64; 3] },
 }
 
 /// A non-mob entity `/summon` can create, with the NBT SmolMC honours.
@@ -328,6 +408,18 @@ pub enum PlayerOp {
         duration_ticks: i32,
     },
     ClearEffects,
+    /// Test/control setup analogue of a synchronized `FoodData` change:
+    /// store the values and send the owner's `SetHealth` packet.
+    #[cfg(all(test, feature = "vanilla-likeness"))]
+    SetVitals {
+        health: f32,
+        food: i32,
+        saturation: f32,
+        exhaustion: f32,
+        /// Resolves after the owner's state and `SetHealth` packet were
+        /// produced; `false` means the player had no game state to update.
+        reply: oneshot::Sender<bool>,
+    },
     SetGameMode(u8),
     TeleportPos([f64; 3]),
     TeleportToPlayer(i32),
@@ -632,6 +724,18 @@ struct InstanceDir {
     sim: entities::SimEntities,
     fluids: fluids::FluidSim,
     pub(super) mobs: mobs::MobStore,
+    /// `VehicleEntity` synched-data batching: `ChunkMap.sendChanges` runs
+    /// once per tick and a hit landing in the same tick as the decay
+    /// merges into the final value (the `hurtTime`/`damage` sends).
+    veh_pending: HashMap<i32, mobs::VehSync>,
+    /// Attacks on `VehicleEntity` queued for the next world tick's action
+    /// phase: `tickChildren` handles packets after the entity ticks, so
+    /// the hit sees the decayed values and joins their tick's flush.
+    pending_vehicle_hits: Vec<mobs::PendingVehHit>,
+    /// `(rider, vehicle)` pairs whose `SetPassengers` waits for the next
+    /// world tick's flush: a `/ride` command's success feedback precedes
+    /// the packet (the fixture reads it after the feedback mark).
+    ride_sync_pending: Vec<(i32, i32)>,
     ui: ui::UiState,
     day_time: i64,
     time_rate: f32,
@@ -747,6 +851,13 @@ impl Directory {
                                 if let Some(ctx) = index.world_ctx() {
                                     index.sim_tick_mobs(&ctx, now);
                                 }
+                                // `tickChildren`: packets after the entity
+                                // ticks, then one `sendChanges` pass for the
+                                // batched `VehicleEntity` data.
+                                index.process_pending_vehicle_hits(now);
+                                index.flush_vehicle_sync();
+                                index.flush_ride_sync();
+                                index.tick_ride_state();
                                 index.sim_tick_hazards(now);
                                 index.item_next=now+std::time::Duration::from_millis(50);
                             }
@@ -979,7 +1090,7 @@ impl Directory {
                     let attached = index.members.get(&entity).is_some_and(|m| m.token == token);
                     if attached || outcome.furnace.is_some() || outcome.bucket.is_some() {
                         index.critical_batch.replace(Some(HashMap::new()));
-                        index.block_committed(attached.then_some(entity), ok, outcome);
+                        index.block_committed(attached.then_some(entity), ok, *outcome);
                         if attached {
                             index.replay_deferred(entity);
                             index.sync_block_deadline(entity);
@@ -1101,6 +1212,9 @@ impl InstanceDir {
             sim: entities::SimEntities::default(),
             fluids: fluids::FluidSim::default(),
             mobs: mobs::MobStore::default(),
+            veh_pending: HashMap::new(),
+            pending_vehicle_hits: Vec::new(),
+            ride_sync_pending: Vec::new(),
             ui: ui::UiState::default(),
             day_time: 6000,
             time_rate: 0.0,

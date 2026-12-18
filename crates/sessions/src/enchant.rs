@@ -78,6 +78,26 @@ pub const PROTECTION: u8 = 28;
 pub const SHARPNESS: u8 = 33;
 pub const SMITE: u8 = 35;
 pub const SWEEPING_EDGE: u8 = 37;
+pub const DENSITY: u8 = 6;
+pub const WIND_BURST: u8 = 42;
+
+/// `minecraft:mace_smash_extra_damage` (Density): +0.5 per level per block
+/// of fall, added to the smash bonus.
+pub fn density_per_block(item: Item) -> f32 {
+    0.5 * f32::from(item.enchantment_level(DENSITY))
+}
+
+/// Wind Burst launch multiplier for levels I-III (`wind_burst.json`);
+/// 0 when absent. f32 like the JSON values — the burst packets must carry
+/// the f32-rounded numbers exactly.
+pub fn wind_burst_multiplier(item: Item) -> f32 {
+    match item.enchantment_level(WIND_BURST) {
+        1 => 1.2,
+        2 => 1.75,
+        3 => 2.2,
+        _ => 0.0,
+    }
+}
 
 /// `LevelBasedValue.Linear`: `base + per_level_above_first * (level - 1)`.
 fn linear(base: f32, per: f32, level: u8) -> f32 {

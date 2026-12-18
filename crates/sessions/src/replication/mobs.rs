@@ -3,6 +3,7 @@ mod husbandry;
 use super::entities::WorldCtx;
 use super::*;
 use smolmc_protocol_777::{
+    items as wire,
     presence::{self, EntitySnapshot},
     pvp::{self, Item},
     ui,
@@ -45,8 +46,33 @@ pub enum MobKind {
     Pig,
     Sheep,
     Zombie,
+    Vindicator,
     Skeleton,
     Creeper,
+    /// `EntityTypes.BLAZE`: `fireImmune`, 6 attack damage.
+    Blaze,
+    /// `EntityTypes.WITHER_SKELETON`: `fireImmune`, undead; the `/summon`
+    /// path skips `finalizeSpawn`, so the `Attributes` default 2 attack
+    /// damage applies (4.0 only after finalize).
+    WitherSkeleton,
+    /// `EntityTypes.ARMOR_STAND`: `MobCategory.MISC` decoration entity,
+    /// 20 health, 0.5×1.975. Damage goes through `ArmorStand.hurtServer`,
+    /// never the generic mob pipeline.
+    ArmorStand,
+    /// `EntityTypes.ITEM_FRAME`: block-attached, holds one item
+    /// (`DATA_ITEM` index 9). Hits go through `skipAttackInteraction`.
+    ItemFrame,
+    /// `EntityTypes.GLOW_ITEM_FRAME`: as `ItemFrame`, glow sounds/drops.
+    GlowItemFrame,
+    /// `EntityTypes.PAINTING`: block-attached wall art.
+    Painting,
+    /// `EntityTypes.LEASH_KNOT`: block-attached leash anchor.
+    LeashKnot,
+    /// `EntityTypes.OAK_BOAT`: `VehicleEntity` — damage model
+    /// (`damage += dmg·10`, `> 40` destroys), no health, no AI.
+    OakBoat,
+    /// `EntityTypes.MINECART`: as `OakBoat` plus off-track coast physics.
+    Minecart,
 }
 
 impl MobKind {
@@ -57,8 +83,18 @@ impl MobKind {
             "pig" => Some(Self::Pig),
             "sheep" => Some(Self::Sheep),
             "zombie" => Some(Self::Zombie),
+            "vindicator" => Some(Self::Vindicator),
             "skeleton" => Some(Self::Skeleton),
             "creeper" => Some(Self::Creeper),
+            "blaze" => Some(Self::Blaze),
+            "wither_skeleton" => Some(Self::WitherSkeleton),
+            "armor_stand" => Some(Self::ArmorStand),
+            "item_frame" => Some(Self::ItemFrame),
+            "glow_item_frame" => Some(Self::GlowItemFrame),
+            "painting" => Some(Self::Painting),
+            "leash_knot" => Some(Self::LeashKnot),
+            "oak_boat" => Some(Self::OakBoat),
+            "minecart" => Some(Self::Minecart),
             _ => None,
         }
     }
@@ -69,8 +105,13 @@ impl MobKind {
             pvp::ENTITY_PIG => Some(Self::Pig),
             pvp::ENTITY_SHEEP => Some(Self::Sheep),
             pvp::ENTITY_ZOMBIE => Some(Self::Zombie),
+            pvp::ENTITY_VINDICATOR => Some(Self::Vindicator),
             pvp::ENTITY_SKELETON => Some(Self::Skeleton),
             pvp::ENTITY_CREEPER => Some(Self::Creeper),
+            pvp::ENTITY_BLAZE => Some(Self::Blaze),
+            pvp::ENTITY_WITHER_SKELETON => Some(Self::WitherSkeleton),
+            pvp::ENTITY_OAK_BOAT => Some(Self::OakBoat),
+            pvp::ENTITY_MINECART => Some(Self::Minecart),
             _ => None,
         }
     }
@@ -81,16 +122,46 @@ impl MobKind {
             Self::Pig => pvp::ENTITY_PIG,
             Self::Sheep => pvp::ENTITY_SHEEP,
             Self::Zombie => pvp::ENTITY_ZOMBIE,
+            Self::Vindicator => pvp::ENTITY_VINDICATOR,
             Self::Skeleton => pvp::ENTITY_SKELETON,
             Self::Creeper => pvp::ENTITY_CREEPER,
+            Self::Blaze => pvp::ENTITY_BLAZE,
+            Self::WitherSkeleton => pvp::ENTITY_WITHER_SKELETON,
+            Self::ArmorStand => pvp::ENTITY_ARMOR_STAND,
+            Self::ItemFrame => pvp::ENTITY_ITEM_FRAME,
+            Self::GlowItemFrame => pvp::ENTITY_GLOW_ITEM_FRAME,
+            Self::Painting => pvp::ENTITY_PAINTING,
+            Self::LeashKnot => pvp::ENTITY_LEASH_KNOT,
+            Self::OakBoat => pvp::ENTITY_OAK_BOAT,
+            Self::Minecart => pvp::ENTITY_MINECART,
         }
+    }
+
+    /// `VehicleEntity` kinds: damage model, no health, no AI.
+    pub const fn is_vehicle(self) -> bool {
+        matches!(self, Self::OakBoat | Self::Minecart)
+    }
+
+    /// `BlockAttachedEntity` kinds: no health data, no AI, no fire.
+    pub const fn is_hanging(self) -> bool {
+        matches!(
+            self,
+            Self::ItemFrame | Self::GlowItemFrame | Self::Painting | Self::LeashKnot
+        )
     }
 
     pub const fn max_health(self) -> f32 {
         match self {
             Self::Cow | Self::Pig => 10.0,
             Self::Sheep => 8.0,
-            Self::Zombie | Self::Skeleton | Self::Creeper => 20.0,
+            Self::Zombie | Self::Vindicator | Self::Skeleton | Self::Creeper => 20.0,
+            Self::Blaze | Self::WitherSkeleton => 20.0,
+            Self::ArmorStand => 20.0,
+            // `BlockAttachedEntity` extends `Entity`: no health attribute;
+            // the value only feeds the (skipped) spawn metadata.
+            Self::ItemFrame | Self::GlowItemFrame | Self::Painting | Self::LeashKnot => 0.0,
+            // `VehicleEntity` extends `Entity`: no health attribute.
+            Self::OakBoat | Self::Minecart => 0.0,
         }
     }
 
@@ -100,22 +171,45 @@ impl MobKind {
             Self::Pig => (0.45, 0.9),
             Self::Sheep => (0.45, 1.3),
             Self::Zombie => (0.3, 1.95),
+            Self::Vindicator => (0.6, 1.95),
             Self::Skeleton => (0.3, 1.99),
             Self::Creeper => (0.3, 1.7),
+            Self::Blaze => (0.6, 1.8),
+            Self::WitherSkeleton => (0.7, 2.4),
+            Self::ArmorStand => (0.5, 1.975),
+            // `EntityTypes` registered sizes (the 1×1 painting variant).
+            Self::ItemFrame | Self::GlowItemFrame | Self::LeashKnot => (0.5, 0.5),
+            Self::Painting => (1.0, 1.0),
+            // `EntityTypes` registered vehicle sizes.
+            Self::OakBoat => (1.75, 0.7),
+            Self::Minecart => (0.98, 0.7),
         }
     }
 
     pub const fn is_hostile(self) -> bool {
-        matches!(self, Self::Zombie | Self::Skeleton | Self::Creeper)
+        matches!(
+            self,
+            Self::Zombie
+                | Self::Vindicator
+                | Self::Skeleton
+                | Self::Creeper
+                | Self::Blaze
+                | Self::WitherSkeleton
+        )
     }
 
     pub const fn burns_in_daylight(self) -> bool {
-        matches!(self, Self::Zombie | Self::Skeleton)
+        matches!(self, Self::Zombie | Self::Vindicator | Self::Skeleton)
+    }
+
+    /// `EntityTypes` `fireImmune()` builders (BLAZE, WITHER_SKELETON).
+    pub const fn fire_immune(self) -> bool {
+        matches!(self, Self::Blaze | Self::WitherSkeleton)
     }
 
     /// `#minecraft:undead` (`#sensitive_to_smite`).
     pub const fn undead(self) -> bool {
-        matches!(self, Self::Zombie | Self::Skeleton)
+        matches!(self, Self::Zombie | Self::Skeleton | Self::WitherSkeleton)
     }
 
     /// `Attributes.ARMOR` (`Zombie.createAttributes`: 2).
@@ -126,14 +220,39 @@ impl MobKind {
         }
     }
 
+    /// Base `Attributes.ATTACK_DAMAGE` (`Zombie`: 3, `Vindicator`: 5,
+    /// `Blaze`: 6); the held item's main-hand modifier adds on top
+    /// (`Mob.doHurtTarget`). `WitherSkeleton`: 2 — the `/summon` path skips
+    /// `finalizeSpawn`, so the `Attributes.ATTACK_DAMAGE` default
+    /// (`Monster`: 2.0) applies, not the finalize value 4.0.
+    pub const fn attack_damage(self) -> f32 {
+        match self {
+            Self::Zombie => 3.0,
+            Self::Vindicator => 5.0,
+            Self::Blaze => 6.0,
+            Self::WitherSkeleton => 2.0,
+            _ => 0.0,
+        }
+    }
+
     pub const fn sound_prefix(self) -> &'static str {
         match self {
             Self::Cow => "cow",
             Self::Pig => "pig",
             Self::Sheep => "sheep",
             Self::Zombie => "zombie",
+            Self::Vindicator => "vindicator",
             Self::Skeleton => "skeleton",
             Self::Creeper => "creeper",
+            Self::Blaze => "blaze",
+            Self::WitherSkeleton => "wither_skeleton",
+            Self::ArmorStand => "armor_stand",
+            Self::ItemFrame => "item_frame",
+            Self::GlowItemFrame => "glow_item_frame",
+            Self::Painting => "painting",
+            Self::LeashKnot => "leash_knot",
+            Self::OakBoat => "boat",
+            Self::Minecart => "minecart",
         }
     }
 
@@ -171,8 +290,24 @@ impl MobKind {
                 vec![mutton.with_count(1 + rng[0] % 2)]
             }
             Self::Zombie => vec![Item::RottenFlesh.with_count(1 + (rng[0] % 2))],
+            // LIMIT: no illager loot table yet (emeralds + held axe); no
+            // combat row asserts vindicator drops.
+            Self::Vindicator => vec![],
             Self::Skeleton => vec![Item::Bone, Item::Arrow],
             Self::Creeper => vec![Item::Gunpowder],
+            // LIMIT: no blaze_rod in the item catalog; no combat row
+            // asserts blaze drops.
+            Self::Blaze => vec![],
+            // LIMIT: catalog lacks coal/skull drops; bones only.
+            Self::WitherSkeleton => vec![Item::Bone],
+            // `ArmorStand`: empty death loot; the `armor_stand` item only
+            // comes from `brokenByPlayer` (a player/arrow break).
+            Self::ArmorStand => vec![],
+            // Hanging kinds drop through their `dropItem` break paths only.
+            Self::ItemFrame | Self::GlowItemFrame | Self::Painting | Self::LeashKnot => vec![],
+            // `VehicleEntity`: the destroy path drops the vehicle item
+            // (`getDropItem`), never death loot.
+            Self::OakBoat | Self::Minecart => vec![],
         }
     }
 }
@@ -185,6 +320,31 @@ pub(super) struct Mob {
     pub pitch: f32,
     pub health: f32,
     pub on_ground: bool,
+    /// `EquipmentSlot.MAINHAND` stack from `/summon` NBT (`Equipment`);
+    /// `None` for natural spawns without equipment.
+    pub equipment: Option<Item>,
+    /// `ArmorStand` NBT flags (see [`super::StandFlags`]); false for mobs.
+    pub stand_invisible: bool,
+    pub stand_marker: bool,
+    pub stand_invulnerable: bool,
+    /// `ArmorStand.lastHit`: game time of the previous wobble. Starts far
+    /// negative so the first hit always wobbles (`gameTime - lastHit > 5`).
+    pub last_hit: i64,
+    /// `BlockAttachedEntity` state: the frame's content (`ItemFrame`
+    /// `DATA_ITEM`), `Fixed:1b` and `Invulnerable:1b` from `/summon` NBT.
+    pub hang_item: Option<Item>,
+    pub hang_fixed: bool,
+    pub hang_invulnerable: bool,
+    /// `VehicleEntity` damage model: accumulated `damage` (DATA_ID_DAMAGE,
+    /// index 10), `hurtTime` (index 8) and `hurtDir` (index 9, flips per
+    /// hit, starts 1).
+    pub veh_damage: f32,
+    pub veh_hurt_time: i32,
+    pub veh_hurt_dir: i32,
+    /// `Invulnerable:1b`: refuses non-creative sources.
+    pub veh_invulnerable: bool,
+    /// `NoGravity:1b`: the cart never falls.
+    pub veh_no_gravity: bool,
     coat: Option<husbandry::SheepCoat>,
     hurt_until: Instant,
     last_damage: f32,
@@ -199,12 +359,19 @@ pub(super) struct Mob {
     wander_dir: [f64; 2],
     wander_until: Instant,
     attack_cd_until: Instant,
+    /// `AbstractSkeleton.reassessWeaponGoal`: the post-shot cooldown is
+    /// fixed when the skeleton spawns (HARD 20 ticks, otherwise 40), then
+    /// the 20-tick draw produces the full 40/60-tick cadence.
+    post_shot_cooldown: Duration,
     chasing_since: Option<Instant>,
     aggressive: bool,
     bow: Option<BowGoal>,
     swell_ticks: i32,
     swelling: bool,
     pub viewers: HashSet<i32>,
+    /// `Entity.passengers`: entity ids riding this one (a `VehicleEntity`
+    /// holds at most one player).
+    pub passengers: Vec<i32>,
     rng: u64,
 }
 
@@ -230,6 +397,31 @@ struct BowGoal {
     strafe_ticks: u8,
     right: bool,
     retreat: bool,
+}
+
+/// One tick's batched `VehicleEntity` synched data: `ChunkMap.sendChanges`
+/// sends each changed index once, after the entity tick and any packet
+/// handling of the same tick (a hit merges with the decay).
+#[derive(Default)]
+pub(super) struct VehSync {
+    pub(super) viewers: HashSet<i32>,
+    /// `DATA_ID_HURT_TIME` (index 8).
+    pub(super) hurt: Option<i32>,
+    /// `DATA_ID_HURT_DIRECTION` (index 9).
+    pub(super) dir: Option<i32>,
+    /// `DATA_ID_DAMAGE` (index 10).
+    pub(super) damage: Option<f32>,
+    /// The post-`markHurt` velocity packet, if the hit pushed the hull.
+    pub(super) velocity: Option<Vec<u8>>,
+}
+
+/// An `Action::Attack` on a `VehicleEntity`, queued for the next world
+/// tick's action phase (after that tick's `tick_vehicle` decay).
+pub(super) struct PendingVehHit {
+    pub(super) attacker: i32,
+    pub(super) target: i32,
+    pub(super) state: EntitySnapshot,
+    pub(super) ready: bool,
 }
 
 impl Mob {
@@ -340,21 +532,33 @@ impl Mob {
     }
 
     fn spawn_packets(&self, id: i32) -> Vec<Vec<u8>> {
-        let mut packets = vec![
-            pvp::spawn_entity(
-                id,
-                self.kind.entity_type(),
-                // `ClientboundAddEntityPacket(entity, serverEntity)`: the
-                // tracker's position base, so later deltas line up.
-                self.motion_sync.tracker.base(),
-                self.velocity,
-                angle_u8(self.pitch),
-                angle_u8(self.yaw),
-                0,
-            ),
-            pvp::metadata(id, self.health),
-            ui::rotate_head(id, self.yaw),
-        ];
+        let mut packets = vec![pvp::spawn_entity(
+            id,
+            self.kind.entity_type(),
+            // `ClientboundAddEntityPacket(entity, serverEntity)`: the
+            // tracker's position base, so later deltas line up.
+            self.motion_sync.tracker.base(),
+            self.velocity,
+            angle_u8(self.pitch),
+            angle_u8(self.yaw),
+            0,
+        )];
+        if self.kind.is_hanging() {
+            // `BlockAttachedEntity` extends `Entity`: no health data, no
+            // head yaw. A frame announces its content at `DATA_ITEM` (9).
+            if let Some(item) = self.hang_item {
+                packets.push(wire::metadata_at(id, 9, item));
+            }
+            return packets;
+        }
+        if self.kind.is_vehicle() {
+            // `VehicleEntity` extends `Entity`: no health data, no head yaw;
+            // the hurt/damage synched data starts at its defaults (LIMIT:
+            // the fixture assertions read post-hit values only).
+            return packets;
+        }
+        packets.push(pvp::metadata(id, self.health));
+        packets.push(ui::rotate_head(id, self.yaw));
         if self.on_fire_flag {
             packets.push(pvp::entity_shared_flags(id, 1));
         }
@@ -366,6 +570,10 @@ impl Mob {
             if bow.drawing_since.is_some() {
                 packets.push(pvp::living_flags(id, 1));
             }
+        }
+        // `ServerEntity.sendPairingData`: only non-empty equipment is sent.
+        if let Some(main) = self.equipment {
+            packets.push(pvp::equipment(id, main, Item::Empty));
         }
         if self.swelling {
             packets.push(pvp::creeper_meta(id, 1, false, false));
@@ -421,6 +629,7 @@ impl InstanceDir {
         &mut self,
         kind: MobKind,
         position: [f64; 3],
+        equipment: Option<Item>,
         now: Instant,
     ) -> Option<i32> {
         if self.mobs.entities.len() >= MAX_MOBS {
@@ -439,6 +648,19 @@ impl InstanceDir {
             pitch: 0.0,
             health,
             on_ground: false,
+            equipment,
+            stand_invisible: false,
+            stand_marker: false,
+            stand_invulnerable: false,
+            last_hit: -(1i64 << 40),
+            hang_item: None,
+            hang_fixed: false,
+            hang_invulnerable: false,
+            veh_damage: 0.0,
+            veh_hurt_time: 0,
+            veh_hurt_dir: 1,
+            veh_invulnerable: false,
+            veh_no_gravity: false,
             coat: (kind == MobKind::Sheep).then(husbandry::SheepCoat::default),
             hurt_until: now,
             last_damage: 0.0,
@@ -476,12 +698,20 @@ impl InstanceDir {
             wander_dir: [0.0, 0.0],
             wander_until: now + Duration::from_secs(2),
             attack_cd_until: now,
+            post_shot_cooldown: Duration::from_secs(
+                if kind == MobKind::Skeleton && self.rules.difficulty() == 3 {
+                    1
+                } else {
+                    2
+                },
+            ),
             chasing_since: None,
             aggressive: false,
             bow: (kind == MobKind::Skeleton).then(BowGoal::default),
             swell_ticks: 0,
             swelling: false,
             viewers: HashSet::new(),
+            passengers: Vec::new(),
             rng,
         };
         let spawn = mob.spawn_packets(id);
@@ -551,7 +781,7 @@ impl InstanceDir {
         }
     }
 
-    fn mob_despawn(&self, id: i32, viewers: HashSet<i32>) {
+    pub(super) fn mob_despawn(&self, id: i32, viewers: HashSet<i32>) {
         if viewers.is_empty() {
             return;
         }
@@ -571,7 +801,7 @@ impl InstanceDir {
         }
     }
 
-    fn broadcast_mob(&self, viewers: &HashSet<i32>, packets: Vec<Vec<u8>>) {
+    pub(super) fn broadcast_mob(&self, viewers: &HashSet<i32>, packets: Vec<Vec<u8>>) {
         let pkt: Arc<[Vec<u8>]> = Arc::from(packets);
         let now = Instant::now();
         for &v in viewers {
@@ -622,6 +852,332 @@ impl InstanceDir {
             };
             (velocity, Vec::new())
         })
+    }
+
+    /// `ArmorStand.brokenByAnything` (+ `brokenByPlayer`'s item when
+    /// `drop_item`) + the kill: the break sound to nearby players, the
+    /// optional BLOCK(oak_planks)×10 particles at `y + 2/3`, and
+    /// `RemoveEntities`. LIMIT: equipment/death-loot drops (a summoned
+    /// stand carries none).
+    pub(super) fn break_stand(
+        &mut self,
+        id: i32,
+        position: [f64; 3],
+        viewers: HashSet<i32>,
+        drop_item: bool,
+        particles: bool,
+        config: gameplay::ItemConfig,
+    ) {
+        if drop_item && let Some(reservation) = self.reserve_item(config) {
+            self.item_spawn(
+                pvp::Item::ArmorStand,
+                position,
+                [0.0; 3],
+                std::time::Duration::from_secs(2),
+                reservation,
+            );
+        }
+        self.sim_sound_near(position, "minecraft:entity.armor_stand.break", 1.0);
+        if particles {
+            self.broadcast_mob(
+                &viewers,
+                vec![pvp::block_particles(
+                    [position[0], position[1] + 2.0 / 3.0, position[2]],
+                    15, // `oak_planks` default block state
+                    10,
+                )],
+            );
+        }
+        self.mob_despawn(id, viewers);
+    }
+
+    /// `BlockAttachedEntity.hurtServer`'s kill + `dropItem`: the kind's
+    /// break/untie sound, its drops (`fixed` frames drop nothing, a
+    /// creative attacker — `hasInfiniteMaterials` — drops nothing), and
+    /// `RemoveEntities`.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn break_hanging(
+        &mut self,
+        id: i32,
+        kind: MobKind,
+        position: [f64; 3],
+        viewers: HashSet<i32>,
+        content: Option<Item>,
+        fixed: bool,
+        drops: bool,
+        config: gameplay::ItemConfig,
+    ) {
+        let (sound, items): (&str, Vec<Item>) = if !drops || fixed {
+            match kind {
+                MobKind::ItemFrame => ("minecraft:entity.item_frame.break", vec![]),
+                MobKind::GlowItemFrame => ("minecraft:entity.glow_item_frame.break", vec![]),
+                MobKind::Painting => ("minecraft:entity.painting.break", vec![]),
+                _ => ("minecraft:item.lead.untied", vec![]),
+            }
+        } else {
+            match kind {
+                MobKind::ItemFrame => (
+                    "minecraft:entity.item_frame.break",
+                    content.into_iter().chain([Item::ItemFrame]).collect(),
+                ),
+                MobKind::GlowItemFrame => (
+                    "minecraft:entity.glow_item_frame.break",
+                    content.into_iter().chain([Item::GlowItemFrame]).collect(),
+                ),
+                MobKind::Painting => ("minecraft:entity.painting.break", vec![Item::Painting]),
+                // `LeashFenceKnotEntity.dropItem`: the untie sound only.
+                _ => ("minecraft:item.lead.untied", vec![]),
+            }
+        };
+        self.sim_sound_near(position, sound, 1.0);
+        for item in items {
+            if let Some(reservation) = self.reserve_item(config) {
+                self.item_spawn(
+                    item,
+                    position,
+                    [0.0; 3],
+                    std::time::Duration::from_secs(2),
+                    reservation,
+                );
+            }
+        }
+        self.mob_despawn(id, viewers);
+    }
+
+    /// One `ArmorStand` tick: `Entity.baseTick` (`% 20 == 0` → `on_fire`
+    /// 4.0, then decrement), then `applyEffectsFromBlocks` (fire ignition
+    /// to 160, then `in_fire` 0.15). Health updates coalesce into one
+    /// broadcast per tick (`ServerEntity.sendChanges`). Marker stands have
+    /// no physics and get no block effects. Returns false when broken.
+    /// `AbstractBoat.tick` / `AbstractMinecart.tick`: `hurtTime` and
+    /// `damage` each decay by 1 per tick while positive; the changed synched
+    /// data goes to viewers (`ChunkMap.sendChanges` ran before this tick).
+    /// Returns false when the vehicle was destroyed (never here — decay
+    /// only breaks nothing; kept for symmetry with the other tick arms).
+    fn tick_vehicle(&mut self, id: i32, mob: &mut Mob) -> bool {
+        let sync = self.veh_pending.entry(id).or_default();
+        sync.viewers = mob.viewers.clone();
+        if mob.veh_hurt_time > 0 {
+            mob.veh_hurt_time -= 1;
+            sync.hurt = Some(mob.veh_hurt_time);
+        }
+        if mob.veh_damage > 0.0 {
+            mob.veh_damage -= 1.0;
+            sync.damage = Some(mob.veh_damage);
+        }
+        true
+    }
+
+    /// `Entity.addPassenger` through the interact path: the riding player's
+    /// `ServerPlayer.setPassenger` sends `ClientboundSetPassengersPacket`
+    /// to itself only (`ServerEntity.startRiding`).
+    pub(super) fn mount_vehicle(&mut self, player: i32, vehicle: i32, now: Instant) -> bool {
+        let Some(mob) = self.mobs.entities.get(&vehicle) else {
+            return false;
+        };
+        if !mob.kind.is_vehicle() || mob.passengers.contains(&player) {
+            return false;
+        }
+        if let Some(m) = self.mobs.entities.get_mut(&vehicle) {
+            m.passengers.push(player);
+        }
+        // The `SetPassengers` waits for the next tick's flush (a `/ride`
+        // command's feedback precedes the packet).
+        self.ride_sync_pending.push((player, vehicle));
+        if let Some(shared) = self.members.get(&player).and_then(|m| m.game.clone()) {
+            let mut game = shared.lock().unwrap();
+            game.vehicle = Some(vehicle);
+            game.mounted_at = Some(now);
+        }
+        true
+    }
+
+    /// `Entity.stopRiding` → `ServerPlayer.removeVehicle`: every ejected
+    /// rider receives `SetPassengers(vehicle, [])` and stops riding.
+    pub(super) fn eject_passengers(&mut self, vehicle: i32) {
+        // A queued mount packet for the dying hull must not follow the eject.
+        self.ride_sync_pending.retain(|(_, v)| *v != vehicle);
+        let Some(mob) = self.mobs.entities.get(&vehicle) else {
+            return;
+        };
+        let passengers = mob.passengers.clone();
+        let pkt = pvp::set_passengers(vehicle, &[]);
+        for &p in &passengers {
+            self.critical(p, gameplay::Delivery::packets(None, vec![pkt.clone()]));
+            if let Some(shared) = self.members.get(&p).and_then(|m| m.game.clone()) {
+                let mut game = shared.lock().unwrap();
+                if game.vehicle == Some(vehicle) {
+                    game.vehicle = None;
+                    game.mounted_at = None;
+                }
+            }
+        }
+        if let Some(m) = self.mobs.entities.get_mut(&vehicle) {
+            m.passengers.clear();
+        }
+    }
+
+    /// The world tick's passenger phase (after the action phase): a riding
+    /// player's `getKnownMovement` is the vehicle's delta movement
+    /// (`ServerPlayer.getKnownMovement`).
+    pub(super) fn tick_ride_state(&mut self) {
+        let riders: Vec<(i32, i32)> = self
+            .members
+            .iter()
+            .filter_map(|(&pid, m)| {
+                let game = m.game.as_ref()?.lock().unwrap();
+                (game.vehicle.is_some()).then_some((pid, game.vehicle?))
+            })
+            .collect();
+        for (pid, veh) in riders {
+            let vel = self
+                .mobs
+                .entities
+                .get(&veh)
+                .map(|m| m.velocity)
+                .unwrap_or([0.0; 3]);
+            if let Some(shared) = self.members.get(&pid).and_then(|m| m.game.clone()) {
+                let mut game = shared.lock().unwrap();
+                game.vehicle_motion = vel;
+            }
+        }
+    }
+
+    /// The world tick's action phase: `tickChildren` handles packets after
+    /// the entity ticks, so a queued vehicle hit sees this tick's decayed
+    /// values. Runs before [`InstanceDir::flush_vehicle_sync`].
+    pub(super) fn process_pending_vehicle_hits(&mut self, now: Instant) {
+        if self.pending_vehicle_hits.is_empty() {
+            return;
+        }
+        let hits = std::mem::take(&mut self.pending_vehicle_hits);
+        for hit in hits {
+            if !hit.ready {
+                continue;
+            }
+            let Some(shared) = self.members.get(&hit.attacker).and_then(|m| m.game.clone()) else {
+                continue;
+            };
+            self.vehicle_attacked(hit.attacker, hit.target, hit.state, shared, now);
+        }
+    }
+
+    /// The tick's `SetPassengers` flush: queued mounts go to their rider
+    /// (a vanished hull or a since-ejected rider drops silently).
+    pub(super) fn flush_ride_sync(&mut self) {
+        if self.ride_sync_pending.is_empty() {
+            return;
+        }
+        let pending = std::mem::take(&mut self.ride_sync_pending);
+        for (rider, veh) in pending {
+            let still = self
+                .mobs
+                .entities
+                .get(&veh)
+                .is_some_and(|m| m.passengers.contains(&rider));
+            if still {
+                let pkt = pvp::set_passengers(veh, &[rider]);
+                self.critical(rider, gameplay::Delivery::packets(None, vec![pkt]));
+            }
+        }
+    }
+
+    /// One `ChunkMap.sendChanges` pass: the tick's batched `VehicleEntity`
+    /// data goes to its viewers once, merged across decay and hits.
+    pub(super) fn flush_vehicle_sync(&mut self) {
+        if self.veh_pending.is_empty() {
+            return;
+        }
+        let pending = std::mem::take(&mut self.veh_pending);
+        for (target, sync) in pending {
+            let mut pkts = Vec::new();
+            if let Some(hurt) = sync.hurt {
+                pkts.push(pvp::entity_data_int(target, 8, hurt));
+            }
+            if let Some(dir) = sync.dir {
+                pkts.push(pvp::entity_data_int(target, 9, dir));
+            }
+            if let Some(damage) = sync.damage {
+                pkts.push(pvp::metadata_float_at(target, 10, damage));
+            }
+            if let Some(velocity) = sync.velocity {
+                pkts.push(velocity);
+            }
+            if !pkts.is_empty() {
+                self.broadcast_mob(&sync.viewers, pkts);
+            }
+        }
+    }
+
+    fn tick_armor_stand(&mut self, id: i32, mob: &mut Mob, ctx: &WorldCtx) -> bool {
+        if mob.stand_marker {
+            return true;
+        }
+        let mut damaged = false;
+        if mob.fire_ticks > 0 && mob.fire_ticks % 20 == 0 && mob.health > 0.5 {
+            let health = mob.health - 4.0;
+            if health <= 0.5 {
+                self.break_stand(
+                    id,
+                    mob.position,
+                    mob.viewers.clone(),
+                    false,
+                    false,
+                    gameplay::ItemConfig::default(),
+                );
+                return false;
+            }
+            mob.health = health;
+            damaged = true;
+        }
+        if mob.fire_ticks > 0 {
+            mob.fire_ticks -= 1;
+        }
+        let p = mob.position;
+        let cells = [
+            [
+                p[0].floor() as i32,
+                p[1].floor() as i32,
+                p[2].floor() as i32,
+            ],
+            [
+                p[0].floor() as i32,
+                (p[1] + 1.0).floor() as i32,
+                p[2].floor() as i32,
+            ],
+        ];
+        let in_fire = cells.iter().any(|b| {
+            matches!(
+                ctx.terrain.block(*b).block().name,
+                "minecraft:fire" | "minecraft:soul_fire"
+            )
+        });
+        if in_fire {
+            // `BaseFireBlock.fireIgnite`: `igniteForSeconds(8)` = 160 ticks.
+            mob.fire_ticks = mob.fire_ticks.max(160);
+            if !mob.stand_invisible {
+                // `hurtServer` B5 while on fire: `causeDamage(0.15)`.
+                let health = mob.health - 0.15;
+                if health <= 0.5 {
+                    self.break_stand(
+                        id,
+                        mob.position,
+                        mob.viewers.clone(),
+                        false,
+                        false,
+                        gameplay::ItemConfig::default(),
+                    );
+                    return false;
+                }
+                mob.health = health;
+                damaged = true;
+            }
+        }
+        if damaged {
+            // `sendChanges`: the post-tick health, once per tick.
+            self.broadcast_mob(&mob.viewers, vec![pvp::metadata(id, mob.health)]);
+        }
+        true
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -682,6 +1238,25 @@ impl InstanceDir {
     }
 
     /// `armor`: the hit goes through `getDamageAfterArmorAbsorb` (melee).
+    /// `/kill @e[type=<mob>]`: `Entity.kill` → `hurtServer(genericKill,
+    /// Float.MAX_VALUE)` with no knockback. Returns how many died.
+    pub(super) fn kill_mobs_of_kind(&mut self, kind: MobKind, now: Instant) -> usize {
+        let ids: Vec<i32> = self
+            .mobs
+            .entities
+            .iter()
+            .filter(|(_, m)| m.kind == kind)
+            .map(|(&id, _)| id)
+            .collect();
+        let mut killed = 0;
+        for id in ids {
+            if self.hurt_mob(id, f32::MAX, false, now, |_, _| ([0.0; 3], Vec::new())) {
+                killed += 1;
+            }
+        }
+        killed
+    }
+
     fn hurt_mob(
         &mut self,
         id: i32,
@@ -690,6 +1265,49 @@ impl InstanceDir {
         now: Instant,
         impact: impl FnOnce(&Mob, bool) -> ([f64; 3], Vec<Vec<u8>>),
     ) -> bool {
+        if let Some(mob) = self.mobs.entities.get(&id)
+            && mob.kind == MobKind::ArmorStand
+        {
+            // `ArmorStand.hurtServer` B2/B4: `generic_kill` (the `/kill`
+            // type) and explosions break the stand without its item.
+            // LIMIT: generic sources vanilla would reject (B7) also break.
+            if let Some(mob) = self.mobs.entities.remove(&id) {
+                self.break_stand(
+                    id,
+                    mob.position,
+                    mob.viewers,
+                    false,
+                    false,
+                    gameplay::ItemConfig::default(),
+                );
+            }
+            return true;
+        }
+        if let Some(mob) = self.mobs.entities.get(&id)
+            && mob.kind.is_hanging()
+        {
+            // Explosion/`/kill` reach a frame through `super.hurtServer`:
+            // kill + the full `dropItem`. LIMIT: default item config.
+            let (kind, position, viewers, content, fixed) = (
+                mob.kind,
+                mob.position,
+                mob.viewers.clone(),
+                mob.hang_item,
+                mob.hang_fixed,
+            );
+            self.mobs.entities.remove(&id);
+            self.break_hanging(
+                id,
+                kind,
+                position,
+                viewers,
+                content,
+                fixed,
+                true,
+                gameplay::ItemConfig::default(),
+            );
+            return true;
+        }
         let Some(mob) = self.mobs.entities.get_mut(&id) else {
             return false;
         };
@@ -817,6 +1435,33 @@ impl InstanceDir {
                 continue;
             }
 
+            if mob.kind == MobKind::ArmorStand {
+                // `ArmorStand` has no AI: only the fire sequence ticks.
+                let alive = self.tick_armor_stand(id, &mut mob, ctx);
+                if alive {
+                    self.mobs.entities.insert(id, mob);
+                }
+                continue;
+            }
+
+            if mob.kind.is_hanging() {
+                // `BlockAttachedEntity`: no tick logic (no fire, no AI).
+                self.mobs.entities.insert(id, mob);
+                continue;
+            }
+
+            if mob.kind.is_vehicle() {
+                // `VehicleEntity`: only the hurt/damage decay ticks (the
+                // hit values went out before the decay — `ChunkMap`
+                // `sendChanges` runs before the entity list). LIMIT: no
+                // water/float physics, no rail coast (Stage B riding).
+                let alive = self.tick_vehicle(id, &mut mob);
+                if alive {
+                    self.mobs.entities.insert(id, mob);
+                }
+                continue;
+            }
+
             let (half_width, height) = mob.kind.dims();
             let [water, lava] =
                 gameplay::fluid_depths(&ctx.terrain, mob.position, half_width, height);
@@ -864,7 +1509,7 @@ impl InstanceDir {
 
             // AI goal decision
             let mut desired_xz = [0.0, 0.0];
-            let mut melee_hit: Option<(i32, f32, i32, [f64; 3])> = None;
+            let mut melee_hit: Option<(i32, f32, i32)> = None;
             let mut shoot_arrow: Option<([f64; 3], [f64; 3])> = None;
             let mut explode_pos: Option<[f64; 3]> = None;
             let mut acting = Vec::new();
@@ -914,14 +1559,34 @@ impl InstanceDir {
                     let target_eye = [tp[0], tp[1] + 1.4, tp[2]];
                     let can_see = visible_line(&ctx.terrain, eye, target_eye);
                     match mob.kind {
-                        MobKind::Zombie => {
+                        // `MeleeAttackGoal` — the wither skeleton melee is
+                        // the zombie pattern plus the on-hit `WITHER`
+                        // effect applied where the hit lands.
+                        MobKind::Zombie | MobKind::Vindicator | MobKind::WitherSkeleton => {
                             let since = *mob.chasing_since.get_or_insert(now);
                             if dist > 1.2 || !can_see {
                                 navigation_goal = Some((tp, 0.13));
                             }
                             if can_see && dist <= 1.7 && now >= mob.attack_cd_until {
                                 mob.attack_cd_until = now + Duration::from_millis(1000);
-                                melee_hit = Some((pid, 3.0, dtype, [dx * 0.4, 0.35, dz * 0.4]));
+                                // `Mob.doHurtTarget`: ATTACK_DAMAGE base plus
+                                // the held item's main-hand modifier (the
+                                // catalog `attack` carries the player base 1),
+                                // then `EnchantmentHelper.modifyDamage` (the
+                                // player victim is neither undead nor
+                                // arthropod).
+                                let mut dmg = mob.kind.attack_damage()
+                                    + mob
+                                        .equipment
+                                        .map_or(0.0, |e| e.info().map_or(0.0, |i| i.attack - 1.0));
+                                if let Some(eq) = mob.equipment {
+                                    dmg = crate::enchant::modify_damage(
+                                        eq,
+                                        crate::enchant::Victim::default(),
+                                        dmg,
+                                    );
+                                }
+                                melee_hit = Some((pid, dmg, dtype));
                             }
                             aggressive = now >= since + Duration::from_millis(250)
                                 && mob.attack_cd_until.saturating_duration_since(now)
@@ -959,7 +1624,7 @@ impl InstanceDir {
                                     bow.drawing_since = None;
                                 } else if can_see && now >= since + Duration::from_secs(1) {
                                     bow.drawing_since = None;
-                                    mob.attack_cd_until = now + Duration::from_secs(2);
+                                    mob.attack_cd_until = now + mob.post_shot_cooldown;
                                     shoot_arrow = Some(mob.skeleton_arrow(tp, arrow_uncertainty));
                                 }
                             } else if now >= mob.attack_cd_until && bow.visible_ticks >= -60 {
@@ -1023,7 +1688,10 @@ impl InstanceDir {
             if let Some(ep) = explode_pos {
                 self.mob_despawn(id, mob.viewers);
                 let griefing = self.rules.bool(crate::gamerules::Rule::MobGriefing);
-                self.sim_explode_radius(ep, 3.0, griefing, ctx, now);
+                // `Creeper.explodeCreeper` → `level.explode(this, ...)`:
+                // the blast attributes to the creeper itself
+                // (`Explosion.getIndirectSourceEntity`).
+                self.sim_explode_radius(ep, 3.0, griefing, ctx, now, None, Some((id, id)));
                 continue;
             }
             let drawing = mob
@@ -1117,11 +1785,18 @@ impl InstanceDir {
             self.mobs.entities.insert(id, mob);
 
             // `mob_attack` scales `when_caused_by_living_non_player`.
-            if let Some((pid, dmg, dtype, kb)) = melee_hit
-                .map(|(p, d, t, k)| (p, self.rules.scale_damage(d), t, k))
+            if let Some((pid, dmg, dtype)) = melee_hit
+                .map(|(p, d, t)| (p, self.rules.scale_damage(d), t))
                 .filter(|h| h.1 > 0.0)
             {
-                self.apply_damage_from(
+                // `MeleeAttackGoal.checkAndPerformAttack` swings before
+                // `doHurtTarget`; the animation goes to tracking players and
+                // excludes the swinging mob itself.
+                let viewers = self.mobs.entities[&id].viewers.clone();
+                self.broadcast_mob(&viewers, vec![pvp::swing(id, 0)]);
+                // `apply_damage` sends the `dealDefaultKnockback` +
+                // `causeExtraKnockback` + travel-step velocity itself.
+                if self.apply_damage_from(
                     pid,
                     dmg,
                     gameplay::HitSource {
@@ -1132,17 +1807,33 @@ impl InstanceDir {
                         living: true,
                     },
                     true,
-                );
-                self.critical(
-                    pid,
-                    gameplay::Delivery::packets(
-                        None,
-                        vec![pvp::velocity(pid, gameplay::classic_velocity(kb))],
-                    ),
-                );
+                ) {
+                    // `ItemStack.postHurtEnemy`: Fire Aspect ignites the
+                    // victim of a landed hit (a blocked hit returns false
+                    // and applies no post-attack effects).
+                    if let Some(eq) = self.mobs.entities.get(&id).and_then(|m| m.equipment) {
+                        let ticks = crate::enchant::fire_aspect_ticks(eq);
+                        if ticks > 0 {
+                            self.ignite_player(pid, ticks);
+                        }
+                    }
+                    // `WitherSkeleton.doHurtTarget`: a landed melee hit also
+                    // applies `WITHER` (amp 0, 200 ticks) to the victim; a
+                    // rejected hit returns before the effect.
+                    if self
+                        .mobs
+                        .entities
+                        .get(&id)
+                        .is_some_and(|m| m.kind == MobKind::WitherSkeleton)
+                    {
+                        self.apply_wither_effect(pid, now);
+                    }
+                }
             }
             if let Some(((eye, vel), pitch)) = shoot_arrow.zip(shoot_pitch)
-                && self.sim_spawn_arrow(id, eye, vel, 2.0, false, now)
+                && self
+                    .sim_spawn_arrow(id, eye, vel, 2.0, false, false, now)
+                    .is_some()
             {
                 self.sim_mob_sound(mob_position, "minecraft:entity.skeleton.shoot", true, pitch);
             }
@@ -1431,7 +2122,7 @@ async fn grounded_hit_uses_ground_drag_and_sends_the_first_displacement_promptly
     let now = Instant::now();
     let mut index = InstanceDir::new(Arc::default());
     let id = index
-        .sim_spawn_mob(MobKind::Cow, [8.5, 64.0, 8.5], now)
+        .sim_spawn_mob(MobKind::Cow, [8.5, 64.0, 8.5], None, now)
         .unwrap();
     {
         let mob = index.mobs.entities.get_mut(&id).unwrap();
@@ -1472,7 +2163,7 @@ fn stronger_mob_hit_during_the_cooldown_only_deals_the_difference() {
     let now = Instant::now();
     let mut index = InstanceDir::new(Arc::default());
     let id = index
-        .sim_spawn_mob(MobKind::Cow, [8.5, 64.0, 8.5], now)
+        .sim_spawn_mob(MobKind::Cow, [8.5, 64.0, 8.5], None, now)
         .unwrap();
     let impulse = [0.4, 0.0, 0.0];
     assert!(index.mob_hurt(id, 2.0, impulse, now));

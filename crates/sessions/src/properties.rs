@@ -731,6 +731,9 @@ pub struct Settings {
     pub view_distance: i32,
     /// `simulation-distance`: advertised in Login.
     pub simulation_distance: i32,
+    /// `hardcore` (`MinecraftServer.isHardcore`): respawns switch to
+    /// spectator (`ServerGamePacketListenerImpl.handleClientCommand`).
+    pub hardcore: bool,
 }
 
 impl Default for Settings {
@@ -743,6 +746,7 @@ impl Default for Settings {
             allow_flight: false,
             view_distance: LIBRARY_VIEW_DISTANCE,
             simulation_distance: LIBRARY_VIEW_DISTANCE,
+            hardcore: false,
         }
     }
 }

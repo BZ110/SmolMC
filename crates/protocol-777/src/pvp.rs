@@ -378,7 +378,24 @@ pub fn swing(id: i32, hand: u8) -> Vec<u8> {
     o.varint(6);
     o.finish()
 }
+pub const ENTITY_ARMOR_STAND: i32 = 5;
 pub const ENTITY_ARROW: i32 = 6;
+/// `EntityTypes.GLOW_ITEM_FRAME` (registry order: index 61).
+pub const ENTITY_GLOW_ITEM_FRAME: i32 = 61;
+/// `EntityTypes.ITEM_FRAME` (index 74).
+pub const ENTITY_ITEM_FRAME: i32 = 74;
+/// `EntityTypes.LEASH_KNOT` (index 77).
+pub const ENTITY_LEASH_KNOT: i32 = 77;
+/// `EntityTypes.PAINTING` (index 94).
+pub const ENTITY_PAINTING: i32 = 94;
+/// `EntityTypes.MINECART` (index 86).
+pub const ENTITY_MINECART: i32 = 86;
+/// `EntityTypes.OAK_BOAT` (index 90).
+pub const ENTITY_OAK_BOAT: i32 = 90;
+/// `minecraft:trident` network id (harness `ENTITY_TYPES` index 139).
+pub const ENTITY_TRIDENT: i32 = 139;
+/// `minecraft:wind_charge` network id (harness `ENTITY_TYPES` index 147).
+pub const ENTITY_WIND_CHARGE: i32 = 147;
 pub const ENTITY_COW: i32 = 30;
 pub const ENTITY_CREEPER: i32 = 32;
 pub const ENTITY_EGG: i32 = 40;
@@ -393,6 +410,11 @@ pub const ENTITY_SMALL_FIREBALL: i32 = 121;
 pub const ENTITY_SNOWBALL: i32 = 123;
 pub const ENTITY_TNT: i32 = 136;
 pub const ENTITY_ZOMBIE: i32 = 154;
+pub const ENTITY_VINDICATOR: i32 = 144;
+/// `minecraft:blaze` network id (harness `ENTITY_TYPES` index 14).
+pub const ENTITY_BLAZE: i32 = 14;
+/// `minecraft:wither_skeleton` network id (harness `ENTITY_TYPES` index 150).
+pub const ENTITY_WITHER_SKELETON: i32 = 150;
 pub const ENTITY_FISHING_BOBBER: i32 = 160;
 
 pub const EFFECT_SPEED: i32 = 0;
@@ -471,6 +493,39 @@ pub fn entity_air_supply(id: i32, air: i32) -> Vec<u8> {
     o.varint(1);
     o.varint(air);
     o.byte(255);
+    o.finish()
+}
+/// INT metadata entry at an arbitrary index (`Entity.ticksFrozen` is index
+/// 7; serializer 1 = `EntityDataSerializers.INT`).
+pub fn entity_data_int(id: i32, index: u8, value: i32) -> Vec<u8> {
+    let mut o = Encoder::new(0x65);
+    o.varint(id);
+    o.byte(index);
+    o.varint(1);
+    o.varint(value);
+    o.byte(255);
+    o.finish()
+}
+/// Arbitrary-index FLOAT entity data (serializer 3): `VehicleEntity`
+/// `DATA_ID_DAMAGE` (index 10) is the only user.
+pub fn metadata_float_at(id: i32, index: u8, value: f32) -> Vec<u8> {
+    let mut o = Encoder::new(0x65);
+    o.varint(id);
+    o.byte(index);
+    o.varint(3);
+    o.raw(&value.to_be_bytes());
+    o.byte(255);
+    o.finish()
+}
+/// `ClientboundSetPassengersPacket`: varint vehicle + varint array of
+/// passenger ids (an empty list ejects the rider client-side).
+pub fn set_passengers(vehicle: i32, passengers: &[i32]) -> Vec<u8> {
+    let mut o = Encoder::new(0x6d);
+    o.varint(vehicle);
+    o.varint(passengers.len() as i32);
+    for &p in passengers {
+        o.varint(p);
+    }
     o.finish()
 }
 pub fn player_absorption(id: i32, amount: f32) -> Vec<u8> {
@@ -592,6 +647,19 @@ pub fn explode(
     block_count: i32,
     knockback: Option<[f64; 3]>,
 ) -> Vec<u8> {
+    explode_with_particle(center, radius, block_count, knockback, 0x1d)
+}
+/// Wind Burst explosion visual: `ParticleTypes.GUST_EMITTER_LARGE` (id 33).
+pub fn explode_gust(center: [f64; 3], radius: f32, knockback: Option<[f64; 3]>) -> Vec<u8> {
+    explode_with_particle(center, radius, 0, knockback, 33)
+}
+fn explode_with_particle(
+    center: [f64; 3],
+    radius: f32,
+    block_count: i32,
+    knockback: Option<[f64; 3]>,
+    particle: i32,
+) -> Vec<u8> {
     let mut o = Encoder::new(0x24);
     for v in center {
         o.raw(&v.to_be_bytes());
@@ -607,7 +675,7 @@ pub fn explode(
         }
         None => o.boolean(false),
     }
-    o.varint(0x1d); // ParticleTypes.EXPLOSION_EMITTER
+    o.varint(particle);
     o.varint(0); // inline SoundEvent holder
     o.string("minecraft:entity.generic.explode");
     o.boolean(false);
@@ -719,11 +787,17 @@ pub fn killed_message(id: i32, text: &str) -> Vec<u8> {
     o.finish()
 }
 pub fn respawn(dimension: i32, mode: i32) -> Vec<u8> {
-    respawn_with_previous(dimension, mode, None)
+    respawn_with_previous(dimension, mode, None, None)
 }
 /// `ClientboundRespawnPacket` with the previous game mode
-/// (`GameType.OPTIONAL_STREAM_CODEC`: 0 absent, otherwise id + 1).
-pub fn respawn_with_previous(dimension: i32, mode: i32, previous: Option<i32>) -> Vec<u8> {
+/// (`GameType.OPTIONAL_STREAM_CODEC`: 0 absent, otherwise id + 1) and the
+/// last death location (`Optional<GlobalPos>`: dimension id + block pos).
+pub fn respawn_with_previous(
+    dimension: i32,
+    mode: i32,
+    previous: Option<i32>,
+    death_loc: Option<[i32; 3]>,
+) -> Vec<u8> {
     let mut o = Encoder::new(0x54);
     o.varint(dimension);
     o.string("smolmc:bootstrap");
@@ -732,7 +806,11 @@ pub fn respawn_with_previous(dimension: i32, mode: i32, previous: Option<i32>) -
     o.varint(previous.map_or(0, |m| m + 1));
     o.boolean(false);
     o.boolean(false);
-    o.boolean(false);
+    o.boolean(death_loc.is_some());
+    if let Some(loc) = death_loc {
+        o.string("smolmc:bootstrap");
+        o.raw(&(crate::play::pack_block_pos(loc) as i64).to_be_bytes());
+    }
     o.varint(0);
     o.varint(63);
     o.byte(0);
@@ -799,6 +877,26 @@ pub fn critical(id: i32) -> Vec<u8> {
     let mut o = Encoder::new(0x02);
     o.varint(id);
     o.byte(1);
+    o.finish()
+}
+/// `ClientboundLevelParticlesPacket` for `ArmorStand.showBreakingParticles`:
+/// BLOCK particle (registry id 1) of `state`, `count` instances at `pos`,
+/// zero offset/speed.
+pub fn block_particles(pos: [f64; 3], state: i32, count: i32) -> Vec<u8> {
+    let mut o = Encoder::new(0x30);
+    o.varint(1); // `ParticleTypes.BLOCK`
+    o.varint(state);
+    o.boolean(false); // longDistance
+    o.boolean(false); // overrideLimiter
+    for v in pos {
+        o.raw(&v.to_be_bytes());
+    }
+    for _ in 0..3 {
+        o.raw(&0f32.to_be_bytes()); // dist
+        o.raw(&0f32.to_be_bytes()); // speed
+    }
+    o.varint(count);
+    o.varint(0); // randomization
     o.finish()
 }
 /// `ClientboundAnimatePacket` `MAGIC_CRITICAL_HIT` (2).
@@ -870,6 +968,28 @@ pub fn positioned_sound(
     for v in position {
         o.raw(&((v * 8.) as i32).to_be_bytes());
     }
+    o.raw(&volume.to_be_bytes());
+    o.raw(&pitch.to_be_bytes());
+    o.raw(&seed.to_be_bytes());
+    o.finish()
+}
+/// `ClientboundSoundEntityPacket` (0x76): an entity-targeted sound with the
+/// emitter as the entity id instead of a position (`TridentItem.releaseUsing`
+/// plays the throw at the trident).
+pub fn sound_entity(
+    name: &str,
+    entity: i32,
+    seed: i64,
+    source: i32,
+    volume: f32,
+    pitch: f32,
+) -> Vec<u8> {
+    let mut o = Encoder::new(0x76);
+    o.varint(0);
+    o.string(name);
+    o.boolean(false);
+    o.varint(source);
+    o.varint(entity);
     o.raw(&volume.to_be_bytes());
     o.raw(&pitch.to_be_bytes());
     o.raw(&seed.to_be_bytes());

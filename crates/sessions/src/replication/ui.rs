@@ -305,7 +305,9 @@ impl InstanceDir {
             WorldOp::Summon { what, pos, reply } => {
                 let now = Instant::now();
                 let ok = match what {
-                    super::Summoned::Tnt { fuse, motion } => self.sim_summon_tnt(pos, motion, fuse),
+                    super::Summoned::Tnt { fuse, motion } => {
+                        self.sim_summon_tnt(pos, motion, fuse, None)
+                    }
                     super::Summoned::Lightning => self.sim_summon_lightning(pos),
                     super::Summoned::Snowball { motion } => self.sim_spawn_throwable(
                         0,
@@ -328,16 +330,104 @@ impl InstanceDir {
                         motion,
                         now,
                     ),
-                    super::Summoned::Arrow { motion } => {
-                        self.sim_spawn_arrow(0, pos, motion, 2.0, false, now)
-                    }
+                    super::Summoned::Arrow { motion } => self
+                        .sim_spawn_arrow(0, pos, motion, 2.0, false, false, now)
+                        .is_some(),
                 };
                 let _ = reply.send(ok);
             }
-            WorldOp::SpawnMob { kind, pos, reply } => {
-                let spawned = self.sim_spawn_mob(kind, pos, Instant::now()).unwrap_or(0);
+            WorldOp::SpawnMob {
+                kind,
+                pos,
+                equipment,
+                stand,
+                hang,
+                veh,
+                reply,
+            } => {
+                let spawned = self
+                    .sim_spawn_mob(kind, pos, equipment, Instant::now())
+                    .unwrap_or(0);
+                if spawned != 0
+                    && let Some(mob) = self.mobs.entities.get_mut(&spawned)
+                {
+                    mob.stand_invisible = stand.invisible;
+                    mob.stand_marker = stand.marker;
+                    mob.stand_invulnerable = stand.invulnerable;
+                    mob.hang_fixed = hang.fixed;
+                    mob.hang_invulnerable = hang.invulnerable;
+                    mob.hang_item = hang.item;
+                    // `VehicleEntity` summon NBT: the motion lands before
+                    // the first tick's physics; the spawn motion packet
+                    // already went out with zero (LIMIT: the fixture's
+                    // assertions read the post-tick state).
+                    mob.velocity = veh.motion;
+                    mob.veh_no_gravity = veh.no_gravity;
+                    mob.veh_invulnerable = veh.invulnerable;
+                }
+                // The spawn packets went out before the NBT flags landed;
+                // a frame's content follows as its own `DATA_ITEM` update.
+                if spawned != 0
+                    && let Some(item) = hang.item
+                {
+                    let viewers = self.mobs.entities[&spawned].viewers.clone();
+                    self.broadcast_mob(
+                        &viewers,
+                        vec![smolmc_protocol_777::items::metadata_at(spawned, 9, item)],
+                    );
+                }
                 if let Some(tx) = reply {
                     let _ = tx.send(spawned);
+                }
+            }
+            WorldOp::Ride {
+                rider,
+                vehicle,
+                reply,
+            } => {
+                let veh = match vehicle {
+                    super::VehicleRef::Entity(id) => Some(id),
+                    super::VehicleRef::NearestMob { kind, from } => self
+                        .mobs
+                        .entities
+                        .iter()
+                        .filter(|(_, m)| m.kind == kind)
+                        .min_by(|(_, a), (_, b)| {
+                            let d2 = |m: &mobs::Mob| {
+                                m.position
+                                    .iter()
+                                    .zip(from)
+                                    .map(|(x, y)| (x - y).powi(2))
+                                    .sum::<f64>()
+                            };
+                            d2(a).total_cmp(&d2(b))
+                        })
+                        .map(|(&id, _)| id),
+                };
+                let mounted = veh.is_some_and(|v| self.mount_vehicle(rider, v, Instant::now()));
+                if let Some(tx) = reply {
+                    let _ = tx.send(mounted);
+                }
+            }
+            WorldOp::Dismount { rider, reply } => {
+                let veh = self
+                    .mobs
+                    .entities
+                    .iter()
+                    .find(|(_, m)| m.passengers.contains(&rider))
+                    .map(|(&id, _)| id);
+                let had = veh.is_some();
+                if let Some(veh) = veh {
+                    self.eject_passengers(veh);
+                }
+                if let Some(tx) = reply {
+                    let _ = tx.send(had);
+                }
+            }
+            WorldOp::KillMobs { kind, reply } => {
+                let killed = self.kill_mobs_of_kind(kind, Instant::now());
+                if let Some(tx) = reply {
+                    let _ = tx.send(killed);
                 }
             }
             // `ServerClockManager.tick` stops while `advance_time` is
@@ -388,6 +478,10 @@ impl InstanceDir {
 
     pub(super) fn handle_player_op(&mut self, entity: i32, op: PlayerOp) {
         if !self.members.contains_key(&entity) {
+            #[cfg(all(test, feature = "vanilla-likeness"))]
+            if let PlayerOp::SetVitals { reply, .. } = op {
+                let _ = reply.send(false);
+            }
             return;
         }
         match op {
@@ -405,6 +499,32 @@ impl InstanceDir {
                 duration_ticks,
             } => self.apply_effect(entity, kind, amplifier, duration_ticks, Instant::now()),
             PlayerOp::ClearEffects => self.clear_effects(entity),
+            #[cfg(all(test, feature = "vanilla-likeness"))]
+            PlayerOp::SetVitals {
+                health,
+                food,
+                saturation,
+                exhaustion,
+                reply,
+            } => {
+                let applied =
+                    if let Some(g) = self.members.get(&entity).and_then(|m| m.game.clone()) {
+                        let pkt = {
+                            let mut game = g.lock().unwrap();
+                            game.health = health;
+                            game.food = food;
+                            game.saturation = saturation;
+                            game.exhaustion = exhaustion;
+                            game.schedule_regen(Instant::now());
+                            game.health_packet()
+                        };
+                        self.critical(entity, gameplay::Delivery::packets(None, vec![pkt]));
+                        true
+                    } else {
+                        false
+                    };
+                let _ = reply.send(applied);
+            }
             PlayerOp::SetGameMode(mode) => {
                 // The connection applies `ServerPlayer.setGameMode` in
                 // delivery order: it drops an unchanged mode and sends the
@@ -495,7 +615,7 @@ impl InstanceDir {
                         }
                         game.inventory.changed();
                         if main != game.inventory.main() {
-                            self.main_changed(entity, &mut game, Instant::now());
+                            self.main_changed(entity, &mut game, Instant::now(), main);
                         }
                     }
                     self.inventory_sync(entity);

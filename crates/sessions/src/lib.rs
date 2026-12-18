@@ -257,6 +257,8 @@ impl RegistrySet {
         let mut fall_damage_id = None;
         let mut arrow_damage_id = None;
         let mut explosion_damage_id = None;
+        let mut player_explosion_id = None;
+        let mut bad_respawn_point_id = None;
         let mut starve_damage_id = None;
         let mut generic_kill_id = None;
         let mut drown_damage_id = None;
@@ -267,6 +269,14 @@ impl RegistrySet {
         let mut wither_damage_id = None;
         let mut mob_attack_id = None;
         let mut thrown_damage_id = None;
+        let mut cactus_id = None;
+        let mut hot_floor_id = None;
+        let mut in_wall_id = None;
+        let mut freeze_id = None;
+        let mut sweet_berry_bush_id = None;
+        let mut mace_smash_id = None;
+        let mut trident_id = None;
+        let mut wind_charge_id = None;
         let mut timeline_ids: std::collections::HashMap<String, i32> =
             std::collections::HashMap::new();
         for registry in entries {
@@ -310,6 +320,8 @@ impl RegistrySet {
                 fall_damage_id = find_id("minecraft:fall");
                 arrow_damage_id = find_id("minecraft:arrow");
                 explosion_damage_id = find_id("minecraft:explosion");
+                player_explosion_id = find_id("minecraft:player_explosion");
+                bad_respawn_point_id = find_id("minecraft:bad_respawn_point");
                 starve_damage_id = find_id("minecraft:starve");
                 generic_kill_id = find_id("minecraft:generic_kill");
                 drown_damage_id = find_id("minecraft:drown");
@@ -320,6 +332,14 @@ impl RegistrySet {
                 wither_damage_id = find_id("minecraft:wither");
                 mob_attack_id = find_id("minecraft:mob_attack");
                 thrown_damage_id = find_id("minecraft:thrown");
+                cactus_id = find_id("minecraft:cactus");
+                hot_floor_id = find_id("minecraft:hot_floor");
+                in_wall_id = find_id("minecraft:in_wall");
+                freeze_id = find_id("minecraft:freeze");
+                sweet_berry_bush_id = find_id("minecraft:sweet_berry_bush");
+                mace_smash_id = find_id("minecraft:mace_smash");
+                trident_id = find_id("minecraft:trident");
+                wind_charge_id = find_id("minecraft:wind_charge");
             }
             if name == "minecraft:world_clock" {
                 clock_id = names
@@ -404,6 +424,8 @@ impl RegistrySet {
             fall: fall_damage_id.unwrap_or(player_damage_id),
             arrow: arrow_damage_id.unwrap_or(player_damage_id),
             explosion: explosion_damage_id.unwrap_or(player_damage_id),
+            player_explosion: player_explosion_id.unwrap_or(player_damage_id),
+            bad_respawn_point: bad_respawn_point_id.unwrap_or(player_damage_id),
             starve: starve_damage_id.unwrap_or(player_damage_id),
             drown: drown_damage_id.unwrap_or(player_damage_id),
             in_fire: in_fire_id.unwrap_or(player_damage_id),
@@ -413,6 +435,14 @@ impl RegistrySet {
             wither: wither_damage_id.unwrap_or(player_damage_id),
             mob_attack: mob_attack_id.unwrap_or(player_damage_id),
             thrown: thrown_damage_id.unwrap_or(player_damage_id),
+            trident: trident_id.unwrap_or(player_damage_id),
+            wind_charge: wind_charge_id.unwrap_or(player_damage_id),
+            cactus: cactus_id.unwrap_or(player_damage_id),
+            hot_floor: hot_floor_id.unwrap_or(player_damage_id),
+            in_wall: in_wall_id.unwrap_or(player_damage_id),
+            freeze: freeze_id.unwrap_or(player_damage_id),
+            sweet_berry_bush: sweet_berry_bush_id.unwrap_or(player_damage_id),
+            mace_smash: mace_smash_id.unwrap_or(player_damage_id),
             generic_kill: generic_kill_id.unwrap_or(player_damage_id),
         };
         Ok(Self {
@@ -462,6 +492,100 @@ pub struct Service {
     settings: properties::Settings,
     /// The loaded `server.properties`, for vanilla's write-backs.
     properties_file: Option<properties::PropertiesFile>,
+}
+
+/// `Mth.wrapDegrees(double)` (Java `%` on doubles is IEEE fmod, as Rust's).
+fn mth_wrap_degrees(angle: f64) -> f64 {
+    let mut a = angle % 360.0;
+    if a >= 180.0 {
+        a -= 360.0;
+    }
+    if a < -180.0 {
+        a += 360.0;
+    }
+    a
+}
+
+/// `ServerPlayer.RespawnPosAngle.calculateLookAtYaw`: face the bottom centre
+/// of `block` from `position`, then `(float)`-cast.
+fn respawn_look_at_yaw(position: [f64; 3], block: [i32; 3]) -> f32 {
+    let target = [
+        f64::from(block[0]) + 0.5,
+        f64::from(block[1]),
+        f64::from(block[2]) + 0.5,
+    ];
+    let v = [
+        target[0] - position[0],
+        target[1] - position[1],
+        target[2] - position[2],
+    ];
+    let dist = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    let n = if dist < 9.999999747378752E-6 {
+        [0.0; 3]
+    } else {
+        [v[0] / dist, v[1] / dist, v[2] / dist]
+    };
+    mth_wrap_degrees(crate::movecheck::mth_atan2(n[2], n[0]) * 57.2957763671875 - 90.0) as f32
+}
+
+/// `Direction.isFacingAngle(yAngle)` for a horizontal step. LIMIT: exact
+/// `f64` trig instead of the `Mth` fast tables — the dot-product sign can
+/// only differ within ~1e-4 rad of the 45° boundary.
+fn is_facing_angle(step: [i32; 2], yaw: f32) -> bool {
+    let radians = f64::from(yaw * 0.017453292f32);
+    let dx = -radians.sin();
+    let dz = radians.cos();
+    f64::from(step[0]) * dx + f64::from(step[1]) * dz > 0.0
+}
+
+/// `AbstractBedBlock.findStandUpPosition` with
+/// `DismountHelper.findSafeDismountLocation`, ported for full-cube blocks:
+/// a candidate whose own block or the block above is solid fails the
+/// floor-height/collision checks and is skipped; the rest stand at the
+/// bottom centre. The safe and unsafe passes collapse into one (no
+/// dangerous-block checks). LIMITS: no partial/slab shapes, no
+/// `INVALID_SPAWN_INSIDE` tag check, no world-border check.
+fn bed_stand_up(
+    terrain: &smolmc_world::collision::TerrainSnapshot,
+    pos: [i32; 3],
+    forward: [i32; 2],
+    yaw: f32,
+) -> Option<([f64; 3], f32)> {
+    // `forward.getClockWise()`: NORTH (0, -1) → EAST (1, 0).
+    let right = [-forward[1], forward[0]];
+    let side = if is_facing_angle(right, yaw) {
+        [-right[0], -right[1]]
+    } else {
+        right
+    };
+    // `bedSurroundStandUpOffsets` then `bedAboveStandUpOffsets`.
+    let offsets: [[i32; 2]; 12] = [
+        side,
+        [side[0] - forward[0], side[1] - forward[1]],
+        [side[0] - 2 * forward[0], side[1] - 2 * forward[1]],
+        [-2 * forward[0], -2 * forward[1]],
+        [-side[0] - 2 * forward[0], -side[1] - 2 * forward[1]],
+        [-side[0] - forward[0], -side[1] - forward[1]],
+        [-side[0], -side[1]],
+        [-side[0] + forward[0], -side[1] + forward[1]],
+        forward,
+        [side[0] + forward[0], side[1] + forward[1]],
+        [0, 0],
+        [-forward[0], -forward[1]],
+    ];
+    for o in offsets {
+        let cand = [pos[0] + o[0], pos[1], pos[2] + o[1]];
+        if terrain.block(cand).solid() || terrain.block([cand[0], cand[1] + 1, cand[2]]).solid() {
+            continue;
+        }
+        let position = [
+            f64::from(cand[0]) + 0.5,
+            f64::from(cand[1]),
+            f64::from(cand[2]) + 0.5,
+        ];
+        return Some((position, respawn_look_at_yaw(position, pos)));
+    }
+    None
 }
 
 impl Service {
@@ -952,6 +1076,11 @@ impl Service {
     pub fn settings(&self) -> &properties::Settings {
         &self.settings
     }
+    /// `server.properties hardcore` before the service starts (harness
+    /// request CMB-edge_death2-08).
+    pub fn set_hardcore(&mut self, hardcore: bool) {
+        self.settings.hardcore = hardcore;
+    }
     /// The end of `PlayerList.canPlayerLogin`: the player list is full and
     /// the profile's operator entry does not set `bypassesPlayerLimit`.
     fn player_limit_refusal(&self, uuid: [u8; 16]) -> Option<&'static str> {
@@ -985,6 +1114,7 @@ impl Service {
             allow_flight: props.allow_flight,
             view_distance: props.view_distance,
             simulation_distance: props.simulation_distance,
+            hardcore: props.hardcore,
         };
         self.commands
             .ops
@@ -1146,6 +1276,22 @@ impl Service {
                         }
                     }
                 }
+                commands::Deferred::Ride {
+                    rx,
+                    target,
+                    vehicle,
+                } => match tokio::time::timeout(Duration::from_secs(2), rx).await {
+                    Ok(Ok(mounted)) => commands::finish_ride(&mut ctx, mounted, target, vehicle),
+                    _ => ctx.failure(smolmc_protocol_777::text::Component::key("command.failed")),
+                },
+                commands::Deferred::Dismount { rx, target } => {
+                    match tokio::time::timeout(Duration::from_secs(2), rx).await {
+                        Ok(Ok(had)) => commands::finish_dismount(&mut ctx, had, target),
+                        _ => {
+                            ctx.failure(smolmc_protocol_777::text::Component::key("command.failed"))
+                        }
+                    }
+                }
                 commands::Deferred::Damage { rx, amount, target } => {
                     match tokio::time::timeout(Duration::from_secs(2), rx).await {
                         Ok(Ok(hurt)) => commands::finish_damage(&mut ctx, hurt, amount, target),
@@ -1294,6 +1440,31 @@ impl Service {
         kind: &str,
         pos: [f64; 3],
     ) -> Result<i32, control::ControlError> {
+        self.spawn_mob_inner(world, kind, pos, None).await
+    }
+    /// `/summon`-style spawn with an SNBT tag (equipment mainhand).
+    pub async fn spawn_mob_configured(
+        &self,
+        world: WorldHandle,
+        kind: &str,
+        pos: [f64; 3],
+        nbt: Option<&str>,
+    ) -> Result<i32, control::ControlError> {
+        self.spawn_mob_inner(
+            world,
+            kind,
+            pos,
+            commands::handlers::equipment_from_snbt(nbt),
+        )
+        .await
+    }
+    async fn spawn_mob_inner(
+        &self,
+        world: WorldHandle,
+        kind: &str,
+        pos: [f64; 3],
+        equipment: Option<smolmc_protocol_777::pvp::Item>,
+    ) -> Result<i32, control::ControlError> {
         let Some(mob_kind) = replication::mobs::MobKind::from_name(kind) else {
             return Err(control::ControlError::InvalidRequest);
         };
@@ -1309,6 +1480,10 @@ impl Service {
                 replication::WorldOp::SpawnMob {
                     kind: mob_kind,
                     pos,
+                    equipment,
+                    stand: replication::StandFlags::default(),
+                    hang: replication::HangFlags::default(),
+                    veh: replication::VehFlags::default(),
                     reply: Some(tx),
                 },
             )
@@ -1589,6 +1764,7 @@ impl Service {
                     reduced_debug_info: rules.bool(gamerules::Rule::ReducedDebugInfo),
                     show_death_screen: !rules.bool(gamerules::Rule::ImmediateRespawn),
                     limited_crafting: rules.bool(gamerules::Rule::LimitedCrafting),
+                    hardcore: self.settings.hardcore,
                     view_distance: self.settings.view_distance,
                     simulation_distance: self.settings.simulation_distance,
                 },
@@ -2103,6 +2279,9 @@ impl Service {
             let now = Instant::now();
             if corpse_due.is_some_and(|due| now >= due) {
                 corpse_due = None;
+                // `LivingEntity.tickDeath`: `broadcastEntityEvent(60)`
+                // before `remove(KILLED)`.
+                replica_lease.broadcast(wire::pvp::entity_event(entity, 60))?;
                 player.corpse_visible = false;
                 replica_lease.update(player.replica())?;
             }
@@ -2218,7 +2397,7 @@ impl Service {
                             base: Arc::clone(base),
                             overlay: terrain.clone(),
                         });
-                let next_mode = if respawning && target == previous_world {
+                let mut next_mode = if respawning && target == previous_world {
                     game.as_ref()
                         .map_or_else(|| self.world_mode(target), |g| g.lock().unwrap().mode)
                 } else {
@@ -2234,55 +2413,104 @@ impl Service {
                 }
                 if respawning {
                     self.metrics.combat_respawns.fetch_add(1, Relaxed);
-                    // `createCommonSpawnInfo`: the previous game mode survives
-                    // `restoreFrom`.
-                    let previous = game
+                    // `PlayerList.respawn` resolves the spawn point first:
+                    // `findRespawnPositionAndUseSpawnBlock` runs before any
+                    // packet, and a missing respawn block notices
+                    // (`NO_RESPAWN_BLOCK_AVAILABLE`) before the Respawn
+                    // packet. `createCommonSpawnInfo`'s previous game mode
+                    // survives `restoreFrom`; `RespawnData` carries the last
+                    // death location.
+                    let (previous, death_loc) = game
                         .as_ref()
-                        .and_then(|g| g.lock().unwrap().player.previous_mode)
-                        .map(i32::from);
+                        .map(|g| {
+                            let mut g = g.lock().unwrap();
+                            let previous = g.player.previous_mode.map(i32::from);
+                            let death_loc = g.death_loc;
+                            if g.respawn_pos.is_none()
+                                && let Some(forced) = g.player.spawn
+                            {
+                                // `findRespawnAndUseSpawnBlock`, forced: free
+                                // bottom and top blocks give the stored
+                                // position and angle; otherwise the config is
+                                // missing → notice.
+                                let free = geometry.as_ref().is_none_or(|t| {
+                                    !t.block(forced.pos).solid()
+                                        && !t
+                                            .block([
+                                                forced.pos[0],
+                                                forced.pos[1] + 1,
+                                                forced.pos[2],
+                                            ])
+                                            .solid()
+                                });
+                                if free {
+                                    spawn_point = forced.forced_position();
+                                    spawn_rotation = [forced.yaw, forced.pitch];
+                                } else {
+                                    bed_missing = true;
+                                }
+                            }
+                            if let Some(bed) = g.respawn_pos {
+                                let bp = [
+                                    bed[0].floor() as i32,
+                                    bed[1].floor() as i32,
+                                    bed[2].floor() as i32,
+                                ];
+                                // `findRespawnAndUseSpawnBlock` bed branch:
+                                // stand-up search from the stored yaw.
+                                let stand_up = geometry.as_ref().and_then(|t| {
+                                    let (facing, _, _) = t.block(bp).bed()?;
+                                    bed_stand_up(t, bp, facing, g.respawn_yaw)
+                                });
+                                match stand_up {
+                                    Some((pos, yaw)) => {
+                                        spawn_point = pos;
+                                        spawn_rotation = [yaw, 0.0];
+                                    }
+                                    None => {
+                                        if geometry.is_none() {
+                                            // No terrain: keep the stored spot.
+                                            spawn_point = bed;
+                                        } else {
+                                            g.respawn_pos = None;
+                                            bed_missing = true;
+                                        }
+                                    }
+                                }
+                            }
+                            (previous, death_loc)
+                        })
+                        .unwrap_or((None, None));
+                    if bed_missing {
+                        // `PlayerList.respawn`: the notice precedes Respawn.
+                        deadline(5, connection.outbound.send(&env::game_event(0, 0.0))).await?;
+                    }
                     deadline(
                         5,
                         connection.outbound.send(&wire::pvp::respawn_with_previous(
                             self.registries.dimension_id,
                             next_mode,
                             previous,
+                            death_loc,
                         )),
                     )
                     .await?;
+                    if self.settings.hardcore {
+                        // `ServerGamePacketListenerImpl.handleClientCommand`
+                        // PERFORM_RESPAWN: a hardcore server respawns its
+                        // players as spectators. The Respawn packet still
+                        // carries the copied mode; the CHANGE_GAME_MODE
+                        // event and the abilities packet switch it.
+                        next_mode = 3;
+                        deadline(5, connection.outbound.send(&env::game_event(3, 3.0))).await?;
+                    }
                     if let Some(game) = &game {
                         let mut g = game.lock().unwrap();
-                        if g.respawn_pos.is_none()
-                            && let Some(forced) = g.player.spawn
-                        {
-                            // `findRespawnAndUseSpawnBlock`, forced: free bottom and
-                            // top blocks give the stored position and angle.
-                            let free = geometry.as_ref().is_none_or(|t| {
-                                !t.block(forced.pos).solid()
-                                    && !t
-                                        .block([forced.pos[0], forced.pos[1] + 1, forced.pos[2]])
-                                        .solid()
-                            });
-                            if free {
-                                spawn_point = forced.forced_position();
-                                spawn_rotation = [forced.yaw, forced.pitch];
-                            }
-                        }
-                        if let Some(bed) = g.respawn_pos {
-                            if geometry.as_ref().is_none_or(|t| {
-                                let bp = [
-                                    bed[0].floor() as i32,
-                                    bed[1].floor() as i32,
-                                    bed[2].floor() as i32,
-                                ];
-                                t.block(bp).is_white_bed()
-                            }) {
-                                spawn_point = bed;
-                            } else {
-                                g.respawn_pos = None;
-                                bed_missing = true;
-                            }
-                        }
                         g.reset(now, spawn_point);
+                        // `handleClientCommand` PERFORM_RESPAWN:
+                        // `restartClientLoadTimerAfterRespawn` — not loaded
+                        // until ServerboundPlayerLoaded or 60 ticks.
+                        g.restart_client_load(now);
                         if let Some(notices) = &g.notices {
                             notices.worlds.combat_event(
                                 13,
@@ -2377,6 +2605,16 @@ impl Service {
                 publish_dirty = false;
                 viewer_dirty = false;
                 deadline(5, async {
+                    if respawning {
+                        // `sendInitialPosition` precedes the spawn and
+                        // difficulty resync: the first occurrences run
+                        // Respawn → PlayerPosition → DefaultSpawn →
+                        // ChangeDifficulty → SetExperience.
+                        connection
+                            .outbound
+                            .send(&play::position(teleport_id, spawn_point, spawn_rotation))
+                            .await?;
+                    }
                     connection
                         .outbound
                         .send(&play::center(
@@ -2410,10 +2648,13 @@ impl Service {
                         }
                     }
                     connection.outbound.send(&play::start_loading()).await?;
-                    connection
-                        .outbound
-                        .send(&play::position(teleport_id, spawn_point, spawn_rotation))
-                        .await
+                    if !respawning {
+                        connection
+                            .outbound
+                            .send(&play::position(teleport_id, spawn_point, spawn_rotation))
+                            .await?;
+                    }
+                    Ok(())
                 })
                 .await?;
                 sent_center = player.view.center();
@@ -2433,12 +2674,6 @@ impl Service {
                     if let Some(p) = xp_pkt {
                         deadline(5, connection.outbound.send(&p)).await?;
                     }
-                }
-                if bed_missing
-                    && let Ok(msg) =
-                        presence::system("[System] Your home bed was missing or obstructed.")
-                {
-                    deadline(5, connection.outbound.send(&msg)).await?;
                 }
                 respawning = false;
             }
@@ -2822,7 +3057,7 @@ impl Service {
                             #[cfg(test)] crate::perf::CRITICAL_WRITE.record(at.elapsed().as_micros() as u64);
                             #[cfg(not(test))] let _=at;
                         },
-                        gameplay::Delivery::Died=>{player.dead=true;player.corpse_visible=true;corpse_due=Some(Instant::now()+Duration::from_secs(1));replica_lease.update(player.replica())?;},
+                        gameplay::Delivery::Died=>{player.dead=true;player.corpse_visible=true;if let Some(game) = &game {game.lock().unwrap().mark_client_unloaded_after_death();}corpse_due=Some(Instant::now()+Duration::from_secs(1));replica_lease.update(player.replica())?;},
                         gameplay::Delivery::Respawn=>respawning=true,
                         gameplay::Delivery::Teleport(target_pos)|gameplay::Delivery::CommandTeleport(target_pos)=>{ let keep_rotation = matches!(event, gameplay::Delivery::CommandTeleport(_));
                             player.position = target_pos;
@@ -3246,7 +3481,13 @@ impl Service {
                 event => event,
             };
             match event {
-                play::Event::Loaded => player.loaded = true,
+                play::Event::Loaded => {
+                    player.loaded = true;
+                    // `handleAcceptPlayerLoad` → `markClientLoaded`.
+                    if let Some(game) = &game {
+                        game.lock().unwrap().mark_client_loaded(now);
+                    }
+                }
                 play::Event::Command(command) => {
                     link.act(now);
                     let source = commands::source::Source::player(

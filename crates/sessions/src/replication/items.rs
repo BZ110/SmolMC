@@ -41,7 +41,9 @@ pub struct Outcome {
     pub(super) hand_swing: Option<u8>,
     pub(super) block_sound: Option<(&'static str, [i32; 3])>,
     pub(super) trigger_gravity: Vec<[i32; 3]>,
-    pub(super) spawn_tnt: Option<[i32; 3]>,
+    pub(super) spawn_tnt: Option<([i32; 3], Option<i32>)>,
+    /// `RespawnAnchorBlock.explode`: (block-centre, damage type id).
+    pub(super) anchor_boom: Option<([f64; 3], i32)>,
     pub(super) bucket: Option<Box<BucketExchange>>,
     pub replace_slot: Option<(usize, Item)>,
     pub(super) notify_fluids: Vec<([i32; 3], Material)>,
@@ -100,7 +102,7 @@ impl Completion {
             token: self.token,
             game: self.game,
             ok,
-            outcome: self.outcome,
+            outcome: Box::new(self.outcome),
         });
     }
 }
@@ -637,9 +639,24 @@ impl InstanceDir {
             for pos in outcome.trigger_gravity {
                 self.sim.queue_gravity(pos);
             }
-            if let Some(pos) = outcome.spawn_tnt {
+            if let Some((pos, owner)) = outcome.spawn_tnt {
                 let now = Instant::now();
-                self.sim_spawn_tnt(pos, 80, false, now);
+                self.sim_spawn_tnt(pos, 80, false, owner, now);
+            }
+            if let Some((center, dmg_type)) = outcome.anchor_boom
+                && let Some(ctx) = self.world_ctx()
+            {
+                // `RespawnAnchorBlock.explode`: entityless power-5.0
+                // explosion at the block centre, `badRespawnPointExplosion`.
+                self.sim_explode_center(
+                    center,
+                    5.0,
+                    true,
+                    &ctx,
+                    Instant::now(),
+                    Some(dmg_type),
+                    None,
+                );
             }
             if !outcome.notify_fluids.is_empty()
                 && let Some(terrain) = self
@@ -1345,10 +1362,13 @@ mod tests {
     #[test]
     fn armored_sixteen_player_sweep_fits_existing_critical_queues() {
         let (mut d, source, first) = fixture();
+        let now = Instant::now();
+        source.lock().unwrap().mark_client_loaded(now);
         let pose = *d.members[&1].state.borrow();
         let mut inboxes = vec![first];
         for id in 2..=16 {
-            let mut g = gameplay::State::new(Instant::now(), pose.state.position);
+            let mut g = gameplay::State::new(now, pose.state.position);
+            g.mark_client_loaded(now);
             g.item_config.policy = gameplay::InventoryPolicy::ItemsKeep;
             for (slot, part) in [
                 (5, "helmet"),

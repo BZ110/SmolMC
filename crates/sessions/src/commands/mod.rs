@@ -23,7 +23,7 @@ pub mod dispatch;
 mod env;
 pub mod exec;
 pub(crate) mod gamerule;
-mod handlers;
+pub(crate) mod handlers;
 pub mod item_arg;
 pub mod misc;
 pub mod ops;
@@ -43,7 +43,9 @@ use args::{Coords, Value};
 pub use combat::finish_damage;
 use dispatch::{Level, parse_error_messages};
 pub(crate) use handlers::stack_display;
-pub use handlers::{ClockOp, finish_clock, finish_summon, finish_world_info};
+pub use handlers::{
+    ClockOp, finish_clock, finish_dismount, finish_ride, finish_summon, finish_world_info,
+};
 use ops::{Operators, Target};
 pub use reader::CommandError;
 use smolmc_protocol_777::text::{Arg, Component};
@@ -115,6 +117,17 @@ pub enum Deferred {
     Summon {
         rx: tokio::sync::oneshot::Receiver<bool>,
         name: Component,
+    },
+    /// `/ride <target> mount <vehicle>`: whether the forced mount landed.
+    Ride {
+        rx: tokio::sync::oneshot::Receiver<bool>,
+        target: Component,
+        vehicle: Component,
+    },
+    /// `/ride <target> dismount`: whether the target was riding.
+    Dismount {
+        rx: tokio::sync::oneshot::Receiver<bool>,
+        target: Component,
     },
     /// `/damage`: the world's `hurtServer` result.
     Damage {
@@ -386,6 +399,7 @@ static HANDLERS: &[(&str, Handler)] = &[
     ("playsound", misc::playsound),
     ("random", misc::random),
     ("reload", packs::reload),
+    ("ride", handlers::ride),
     ("save-all", admin::save_all),
     ("save-off", admin::save_off),
     ("save-on", admin::save_on),

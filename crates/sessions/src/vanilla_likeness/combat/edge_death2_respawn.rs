@@ -698,11 +698,9 @@ async fn depleted_anchor_not_valid(b: &Backend) {
 /// DETECTS: hardcore players respawning in survival, the mode change
 ///   folded into the Respawn packet, missing abilities resync.
 async fn hardcore_respawn_spectator(b: &Backend) {
-    if !b.is_stock() {
-        panic!(
-            "MISSING FUNCTIONALITY: no hardcore server setting (vanilla server.properties `hardcore=true` → MinecraftServer.isHardcore); harness::Spec has none"
-        );
-    }
+    // CMB-edge_death2-08 resolved: `Spec::survival_hardcore` (SmolMC) and
+    // the `smolmc-flat-hardcore` profile (stock) both enable it; the
+    // Login-packet assertion below is the live precondition check.
     let (a, d) = duelists(b, &[], &[]).await;
     let hardcore = d.st().events.iter().find_map(|e| match e.pkt {
         Cb::Login { hardcore, .. } => Some(hardcore),
@@ -750,7 +748,10 @@ super::edge_mobs_support::dual! {
 
 #[tokio::test(start_paused = true)]
 async fn hardcore_respawn_switches_to_spectator() {
-    let b = Backend::smolmc(Spec::survival()).await;
+    // CMB-edge_death2-08: the harness now carries the hardcore setting
+    // (`Spec::survival_hardcore`, the stock side uses the
+    // `smolmc-flat-hardcore` reference profile).
+    let b = Backend::smolmc(Spec::survival_hardcore()).await;
     hardcore_respawn_spectator(&b).await;
 }
 /// Needs the `smolmc-flat-hardcore` reference profile (harness request,

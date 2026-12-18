@@ -238,6 +238,7 @@ struct Observation {
     scoreboard_scores: Vec<(String, i32)>,
     bossbars: Vec<([u8; 16], i32)>,
     gamemode: Option<u8>,
+    game_events: Vec<(u8, f32)>,
     abilities_flags: Option<u8>,
 }
 impl Observation {
@@ -489,6 +490,7 @@ async fn pump(
                 ack.extend_from_slice(position);
                 ack.extend_from_slice(rotation);
                 connection.outbound.send(&ack).await?;
+                connection.outbound.send(&[0x2c]).await?;
             }
             0x2e => {
                 assert!(packet.len() > 1000 && packet.len() < 256 * 1024);
@@ -1118,7 +1120,11 @@ async fn pump(
             }
             0x7b => {
                 let id = r.varint().unwrap();
-                assert!(entities.contains_key(&id) || Some(id) == self_id);
+                assert!(
+                    entities.contains_key(&id)
+                        || Some(id) == self_id
+                        || observation.lock().unwrap().sim_entities.contains_key(&id)
+                );
                 assert!((0..=1).contains(&r.varint().unwrap()));
                 assert_eq!(r.varint().unwrap(), 1);
                 assert_eq!(r.varint().unwrap(), 6);
@@ -1210,8 +1216,11 @@ async fn pump(
                 assert!((0..=3).contains(&r.varint().unwrap()));
                 // Optional previous game mode (0 absent, else id + 1).
                 assert!((0..=4).contains(&r.varint().unwrap()));
-                for _ in 0..3 {
-                    assert!(!r.boolean().unwrap());
+                assert!(!r.boolean().unwrap());
+                assert!(!r.boolean().unwrap());
+                if r.boolean().unwrap() {
+                    r.string(64).unwrap();
+                    r.take(8).unwrap();
                 }
                 r.varint().unwrap();
                 r.varint().unwrap();
@@ -1578,8 +1587,10 @@ async fn pump(
                 let event = r.byte().unwrap();
                 let param = f32::from_be_bytes(r.take(4).unwrap().try_into().unwrap());
                 r.finish().unwrap();
+                let mut o = observation.lock().unwrap();
+                o.game_events.push((event, param));
                 if event == 3 {
-                    observation.lock().unwrap().gamemode = Some(param as u8);
+                    o.gamemode = Some(param as u8);
                 }
             }
             0x41 => {
@@ -8766,20 +8777,20 @@ async fn v7_persistence_bed_respawn_and_builtin_world_generators() {
         })
         .await;
 
-        // Kill and respawn -> should land at the saved white bed [-1.5, 64.5625, 3.5].
+        // Kill and respawn -> should land at the bed stand-up position [-2.5, 64.0, 3.5].
         op_all(&server.service, &[&a]).await;
         a.send(send_command("kill")).await;
         a.wait(|o| o.deaths >= 1).await;
         a.send(vec![0x0c, 0]).await;
         a.wait(|o| {
             o.respawns >= 1
-                && (o.position[0] - (-1.5)).abs() < 0.2
-                && (o.position[1] - 64.5625).abs() < 0.2
+                && (o.position[0] - (-2.5)).abs() < 0.2
+                && (o.position[1] - 64.0).abs() < 0.2
                 && (o.position[2] - 3.5).abs() < 0.2
         })
         .await;
 
-        // Break the bed in world overlay while alive, then die & respawn -> fallback to world spawn + notice.
+        // Break the bed in world overlay while alive, then die & respawn -> fallback to world spawn + GameEvent(0, 0.0).
         server
             .service
             .edit_terrain(
@@ -8797,9 +8808,7 @@ async fn v7_persistence_bed_respawn_and_builtin_world_generators() {
                 && (o.position[0] - 0.5).abs() < 0.2
                 && (o.position[1] - 64.0).abs() < 0.2
                 && (o.position[2] - 0.5).abs() < 0.2
-                && o.system_messages
-                    .iter()
-                    .any(|m| m == "[System] Your home bed was missing or obstructed.")
+                && o.game_events.contains(&(0, 0.0))
         })
         .await;
 

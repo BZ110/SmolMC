@@ -176,6 +176,9 @@ pub struct Spec {
     pub crafting: bool,
     pub policy: gameplay::InventoryPolicy,
     pub spawn: Option<[f64; 3]>,
+    /// `server.properties hardcore` (CMB-edge_death2-08 harness request):
+    /// respawns switch to spectator.
+    pub hardcore: bool,
 }
 impl Spec {
     pub fn survival() -> Self {
@@ -185,6 +188,7 @@ impl Spec {
             crafting: true,
             policy: gameplay::InventoryPolicy::ItemsKeep,
             spawn: None,
+            hardcore: false,
         }
     }
     pub fn void() -> Self {
@@ -196,6 +200,14 @@ impl Spec {
     pub fn islands() -> Self {
         Self {
             preset: smolmc_world::BuiltinPreset::Islands,
+            ..Self::survival()
+        }
+    }
+    /// `Spec::survival()` with `hardcore=true` (the stock side uses the
+    /// `smolmc-flat-hardcore` reference profile).
+    pub fn survival_hardcore() -> Self {
+        Self {
+            hardcore: true,
             ..Self::survival()
         }
     }
@@ -500,6 +512,7 @@ impl Server {
             spec.spawn.unwrap_or(default_spawn),
         )
         .expect("with_terrain_instances");
+        service.set_hardcore(spec.hardcore);
         service
             .configure_items(gameplay::ItemConfig {
                 policy: spec.policy,
@@ -829,8 +842,9 @@ impl Server {
         self.settle().await;
         out
     }
-    /// Sets health/food/saturation/exhaustion directly (test analogue of
-    /// `/attribute`/`/effect` setup), then lets one tick sync them.
+    /// Sets health/food/saturation/exhaustion through the control API and
+    /// synchronizes the owner's `SetHealth` packet, then lets one tick settle
+    /// the delivery. Exhaustion itself is server-only state.
     pub async fn fixture_vitals(
         &self,
         client: &Client,
@@ -839,13 +853,28 @@ impl Server {
         saturation: f32,
         exhaustion: f32,
     ) {
-        self.with_game(client, |g| {
-            g.health = health;
-            g.food = food;
-            g.saturation = saturation;
-            g.exhaustion = exhaustion;
-        })
-        .await;
+        let world = self.service.default_world().unwrap();
+        let (reply, confirmed) = tokio::sync::oneshot::channel();
+        self.service
+            .hub()
+            .await
+            .control_player(
+                client.entity(),
+                world.id,
+                crate::replication::PlayerOp::SetVitals {
+                    health,
+                    food,
+                    saturation,
+                    exhaustion,
+                    reply,
+                },
+            )
+            .expect("vitals sync op");
+        assert!(
+            confirmed.await.expect("vitals sync reply"),
+            "vitals control had no game state to update"
+        );
+        self.settle().await;
         self.tick(1).await;
     }
     /// Spawns a mob through the public control API (`Service::spawn_mob`,
@@ -857,6 +886,19 @@ impl Server {
             .spawn_mob(world, kind, pos)
             .await
             .unwrap_or_else(|e| panic!("MISSING FUNCTIONALITY: cannot spawn mob {kind}: {e:?}"));
+        self.settle().await;
+        id
+    }
+    /// `Service::spawn_mob_configured` (the `/summon` NBT analogue).
+    pub async fn fixture_mob_configured(&self, kind: &str, pos: [f64; 3], nbt: &str) -> i32 {
+        let world = self.service.default_world().unwrap();
+        let id = self
+            .service
+            .spawn_mob_configured(world, kind, pos, Some(nbt))
+            .await
+            .unwrap_or_else(|e| {
+                panic!("MISSING FUNCTIONALITY: cannot spawn mob {kind} with NBT {nbt}: {e:?}")
+            });
         self.settle().await;
         id
     }
@@ -1138,11 +1180,18 @@ async fn serve_post_login(
         .map_err(|_| io::Error::other("unknown world"))?;
     connection
         .outbound
-        .send(&login::play_login_with_mode(
+        .send(&login::play_login_with_rules(
             entity,
             service.registries.dimension_id,
             service.max_players(),
             service.world_mode(handle),
+            None,
+            login::LoginRules {
+                // CMB-edge_death2-08: the harness join path carries the
+                // service's hardcore setting (identical bytes when false).
+                hardcore: service.settings().hardcore,
+                ..Default::default()
+            },
         ))
         .await?;
     service

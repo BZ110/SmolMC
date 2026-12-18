@@ -271,14 +271,14 @@ fn player_slots(name: &str) -> Option<Vec<u8>> {
     })
 }
 
-/// `item replace entity <targets> <slots> with <item> [<count>]`. Block
+/// `item replace entity <target> <slots> with <item> [<count>]`. Block
 /// targets, `from` sources and `item modify` are not modelled
 /// (`command.failed`).
 pub fn item(ctx: &mut Ctx<'_>) -> R {
     if !ctx.literal("replace") || !ctx.literal("entity") || !ctx.literal("with") {
         return super::handlers::unsupported(ctx);
     }
-    let targets = ctx.entities("targets")?;
+    let targets = ctx.entities("target")?;
     let slot_name = ctx.raw("slots").unwrap_or("").to_owned();
     let raw = ctx.str("item").unwrap_or("").to_owned();
     let count = ctx.int("count").unwrap_or(1);
