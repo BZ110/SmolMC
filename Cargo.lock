@@ -754,7 +754,7 @@ checksum = "d0d5d4b1981b8bbbb7aed204cae5726d683d5d6ac7e74ec54122ea28f315e7c8"
 
 [[package]]
 name = "smolmc-auth"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "http",
  "openssl",
@@ -767,7 +767,7 @@ dependencies = [
 
 [[package]]
 name = "smolmc-bridge"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "openssl",
  "smolmc-sessions",
@@ -778,7 +778,7 @@ dependencies = [
 
 [[package]]
 name = "smolmc-chunks"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "flate2",
  "smolmc-protocol-777",
@@ -787,7 +787,7 @@ dependencies = [
 
 [[package]]
 name = "smolmc-network"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "flate2",
  "libc",
@@ -799,14 +799,14 @@ dependencies = [
 
 [[package]]
 name = "smolmc-protocol-777"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "smolmc-server"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "smolmc-bridge",
  "smolmc-network",
@@ -816,7 +816,7 @@ dependencies = [
 
 [[package]]
 name = "smolmc-sessions"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "flate2",
  "openssl",
@@ -832,7 +832,7 @@ dependencies = [
 
 [[package]]
 name = "smolmc-world"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "flate2",
  "serde_json",

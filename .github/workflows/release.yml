@@ -1,0 +1,379 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "[0-9]+.[0-9]+.[0-9]+*"
+      - "v[0-9]+.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish (defaults to ref name)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  linux-amd64:
+    name: Linux amd64 static musl
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build static smolmc-linux-amd64 in Alpine 3.21
+        run: |
+          docker run --rm -v "$GITHUB_WORKSPACE:/work" -w /work alpine:3.21 sh -eu -c '
+            apk add --no-cache build-base pkgconf openssl-dev openssl-libs-static curl file binutils
+            curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain 1.99.1 --profile minimal
+            export PATH="/root/.cargo/bin:$PATH"
+            rustc --version
+            OPENSSL_STATIC=1 OPENSSL_LIB_DIR=/usr/lib OPENSSL_INCLUDE_DIR=/usr/include \
+              RUSTFLAGS="-C target-feature=+crt-static" \
+              cargo build --release --locked --bin smolmc
+            mkdir -p dist
+            cp target/release/smolmc dist/smolmc-linux-amd64
+            strip dist/smolmc-linux-amd64
+            file dist/smolmc-linux-amd64 | grep -qi "static"
+            ./dist/smolmc-linux-amd64 --help >/dev/null
+            pkg-config --modversion openssl > dist/openssl-version.txt
+            if [ -r /usr/share/licenses/openssl/LICENSE.txt ]; then
+              cp /usr/share/licenses/openssl/LICENSE.txt dist/OpenSSL-LICENSE.txt
+            else
+              curl --proto "=https" --tlsv1.2 -fsSL https://www.apache.org/licenses/LICENSE-2.0.txt -o dist/OpenSSL-LICENSE.txt
+            fi
+          '
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: linux-amd64
+          path: |
+            dist/smolmc-linux-amd64
+            dist/openssl-version.txt
+            dist/OpenSSL-LICENSE.txt
+          if-no-files-found: error
+
+  linux-arm64:
+    name: Linux arm64 static musl
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build static smolmc-linux-arm64 in Alpine 3.21
+        run: |
+          docker run --rm -v "$GITHUB_WORKSPACE:/work" -w /work alpine:3.21 sh -eu -c '
+            apk add --no-cache build-base pkgconf openssl-dev openssl-libs-static curl file binutils
+            curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain 1.99.1 --profile minimal
+            export PATH="/root/.cargo/bin:$PATH"
+            rustc --version
+            OPENSSL_STATIC=1 OPENSSL_LIB_DIR=/usr/lib OPENSSL_INCLUDE_DIR=/usr/include \
+              RUSTFLAGS="-C target-feature=+crt-static" \
+              cargo build --release --locked --bin smolmc
+            mkdir -p dist
+            cp target/release/smolmc dist/smolmc-linux-arm64
+            strip dist/smolmc-linux-arm64
+            file dist/smolmc-linux-arm64 | grep -qi "static"
+            ./dist/smolmc-linux-arm64 --help >/dev/null
+          '
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: linux-arm64
+          path: dist/smolmc-linux-arm64
+          if-no-files-found: error
+
+  macos-arm64:
+    name: macOS arm64
+    runs-on: macos-15
+    timeout-minutes: 25
+    env:
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install --no-self-update
+      - name: Ensure OpenSSL and pkgconf
+        run: |
+          if ! command -v pkg-config >/dev/null 2>&1; then
+            brew install pkgconf
+          fi
+          if ! brew list openssl@3 >/dev/null 2>&1; then
+            brew install openssl@3
+          fi
+      - name: Build smolmc-macos-arm64
+        run: |
+          export PKG_CONFIG_PATH="$(brew --prefix openssl@3)/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
+          cargo build --release --locked --bin smolmc
+          mkdir -p dist
+          cp target/release/smolmc dist/smolmc-macos-arm64
+          strip dist/smolmc-macos-arm64
+          ./dist/smolmc-macos-arm64 --help >/dev/null
+          tar -C dist -czf dist/smolmc-macos-arm64.tar.gz smolmc-macos-arm64
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: macos-arm64
+          path: dist/smolmc-macos-arm64.tar.gz
+          if-no-files-found: error
+
+  publish:
+    name: Package and publish release
+    runs-on: ubuntu-24.04
+    needs: [linux-amd64, linux-arm64, macos-arm64]
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: staging
+      - name: Assemble release assets
+        run: |
+          set -eu
+          mkdir -p bundle/bin bundle/third-party release-assets
+
+          cp staging/linux-amd64/smolmc-linux-amd64 bundle/bin/smolmc-linux-amd64
+          cp staging/linux-arm64/smolmc-linux-arm64 bundle/bin/smolmc-linux-arm64
+          chmod 755 bundle/bin/smolmc-linux-amd64 bundle/bin/smolmc-linux-arm64
+          cp staging/linux-amd64/OpenSSL-LICENSE.txt bundle/third-party/OpenSSL-LICENSE.txt
+          cp staging/macos-arm64/smolmc-macos-arm64.tar.gz release-assets/smolmc-macos-arm64.tar.gz
+
+          cat <<'EOF' > bundle/smolmc-start.sh
+          #!/bin/sh
+          set -eu
+          cd -- "$(dirname -- "$0")"
+
+          die() {
+              printf 'SmolMC: %s\n' "$1" >&2
+              exit 1
+          }
+
+          arch=$(uname -m)
+          case "$arch" in
+              x86_64|amd64) binary=./bin/smolmc-linux-amd64 ;;
+              aarch64|arm64) binary=./bin/smolmc-linux-arm64 ;;
+              *) die "Unsupported Linux CPU architecture: $arch" ;;
+          esac
+          [ -f "$binary" ] || die "Upload and extract smolmc-server.zip into the server's Files root."
+          chmod u+x "$binary"
+
+          port=${SERVER_PORT:-25565}
+          preset=${SMOLMC_WORLD_PRESET:-flat}
+          pvp=${SMOLMC_PVP:-off}
+          interval=${SMOLMC_AUTOSAVE_SECONDS:-60}
+
+          case "$port" in
+              *[!0-9]*) die "SERVER_PORT must be in 1–65535." ;;
+          esac
+          [ "${#port}" -le 5 ] && [ "$port" -ge 1 ] && [ "$port" -le 65535 ] ||
+              die "SERVER_PORT must be in 1–65535."
+          case "$preset" in
+              flat|void|islands) ;;
+              *) die "World preset must be flat, void, or islands." ;;
+          esac
+          case "$pvp" in
+              on|off) ;;
+              *) die "PvP must be on or off." ;;
+          esac
+          case "$interval" in
+              *[!0-9]*) die "Autosave interval must be in 5–3600 seconds." ;;
+          esac
+          [ "${#interval}" -le 4 ] && [ "$interval" -ge 5 ] && [ "$interval" -le 3600 ] ||
+              die "Autosave interval must be in 5–3600 seconds."
+
+          if [ -z "${SSL_CERT_FILE:-}" ] && [ -r /etc/ssl/certs/ca-certificates.crt ]; then
+              export SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+          fi
+          mkdir -p checkpoints
+
+          exec "$binary" \
+              --bind "0.0.0.0:$port" \
+              --generate "$preset" --world-profile build --crafting \
+              --inventory-policy items-clear --pvp "$pvp" \
+              --world-save "checkpoints/$preset" --autosave-secs "$interval" \
+              --console --ops-file ops.json --properties server.properties
+          EOF
+          chmod 755 bundle/smolmc-start.sh
+
+          python3 - <<'PY'
+          import datetime, hashlib, json, os
+
+          def sha256(path):
+              h = hashlib.sha256()
+              with open(path, "rb") as f:
+                  for chunk in iter(lambda: f.read(65536), b""):
+                      h.update(chunk)
+              return h.hexdigest()
+
+          tag = os.environ["RELEASE_TAG"]
+          rev = os.environ["GITHUB_SHA"]
+          built_at = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+          openssl_ver = open("staging/linux-amd64/openssl-version.txt").read().strip()
+
+          build_meta = {
+              "project": "SmolMC",
+              "release_tag": tag,
+              "source_revision": rev,
+              "cargo_lock_sha256": sha256("Cargo.lock"),
+              "built_at": built_at,
+              "minecraft_java_version": "26.3",
+              "protocol": 777,
+              "build_profile": "release",
+              "rust": "1.99.1",
+              "openssl": openssl_ver,
+              "binaries": [
+                  {
+                      "file": "bin/smolmc-linux-amd64",
+                      "target": "x86_64-unknown-linux-musl",
+                      "sha256": sha256("bundle/bin/smolmc-linux-amd64"),
+                  },
+                  {
+                      "file": "bin/smolmc-linux-arm64",
+                      "target": "aarch64-unknown-linux-musl",
+                      "sha256": sha256("bundle/bin/smolmc-linux-arm64"),
+                  },
+              ],
+          }
+          with open("bundle/BUILD.json", "w") as f:
+              json.dump(build_meta, f, indent=2)
+              f.write("\n")
+
+          egg = {
+              "_comment": "Import this egg and upload the matching smolmc-server.zip bundle.",
+              "meta": {"version": "PTDL_v2", "update_url": None},
+              "exported_at": built_at,
+              "name": "SmolMC (Minecraft 26.3)",
+              "author": "49293139+BZ110@users.noreply.github.com",
+              "description": f"Native SmolMC {tag} ({rev[:7]}) for Minecraft Java 26.3, protocol 777. Upload and extract smolmc-server.zip before starting. Includes static Linux amd64 and arm64 binaries.",
+              "features": None,
+              "docker_images": {
+                  "Debian (official Pterodactyl yolk)": "ghcr.io/pterodactyl/yolks:debian"
+              },
+              "file_denylist": [],
+              "startup": "sh ./smolmc-start.sh",
+              "config": {
+                  "files": "{}",
+                  "startup": "{\"done\": \"ready address=\"}",
+                  "logs": "{}",
+                  "stop": "^C",
+              },
+              "scripts": {
+                  "installation": {
+                      "script": "#!/bin/sh\nset -eu\ncd /mnt/server\nprintf '%s\\n' 'Upload smolmc-server.zip and unarchive it here before starting SmolMC.'\n",
+                      "container": "ghcr.io/ptero-eggs/installers:debian",
+                      "entrypoint": "bash",
+                  }
+              },
+              "variables": [
+                  {
+                      "name": "World preset",
+                      "description": "Built-in terrain. Each preset keeps a separate checkpoint directory.",
+                      "env_variable": "SMOLMC_WORLD_PRESET",
+                      "default_value": "flat",
+                      "user_viewable": True,
+                      "user_editable": True,
+                      "rules": "required|in:flat,void,islands",
+                  },
+                  {
+                      "name": "Player vs. player",
+                      "description": "Enable or disable arena PvP.",
+                      "env_variable": "SMOLMC_PVP",
+                      "default_value": "off",
+                      "user_viewable": True,
+                      "user_editable": True,
+                      "rules": "required|in:on,off",
+                  },
+                  {
+                      "name": "Autosave interval",
+                      "description": "Seconds between world checkpoints.",
+                      "env_variable": "SMOLMC_AUTOSAVE_SECONDS",
+                      "default_value": "60",
+                      "user_viewable": True,
+                      "user_editable": True,
+                      "rules": "required|integer|min:5|max:3600",
+                  },
+              ],
+          }
+          with open("release-assets/egg-smolmc.json", "w") as f:
+              json.dump(egg, f, indent=4)
+              f.write("\n")
+
+          setup_md = f"""# Run SmolMC {tag}
+
+          This release packages **SmolMC {tag}** (`{rev[:7]}`) for **Minecraft Java Edition 26.3** (protocol **777**).
+
+          ## Assets
+
+          - **`smolmc-server.zip`** — Pterodactyl / Linux bundle containing static musl binaries for `x86_64` and `aarch64` (`bin/smolmc-linux-amd64`, `bin/smolmc-linux-arm64`), `smolmc-start.sh`, `BUILD.json`, and `third-party/OpenSSL-LICENSE.txt`.
+          - **`smolmc-macos-arm64.tar.gz`** — Native Apple Silicon (`aarch64-apple-darwin`) binary (`smolmc-macos-arm64`).
+          - **`egg-smolmc.json`** — Pterodactyl egg (`PTDL_v2`).
+          - **`SHA256SUMS`** — SHA-256 checksums for all release assets.
+
+          ## Update an existing Pterodactyl server
+
+          1. Run `save-all` in your Pterodactyl console and wait for `world_save status=saved`.
+          2. Stop the server. Extract `smolmc-server.zip` locally and replace the contents of `bin/` with the two executables from the ZIP's `bin/` folder. Keep `checkpoints/`, `server.properties`, and `ops.json` in place.
+          3. Start the server.
+
+          ## Fresh Pterodactyl install
+
+          1. Import **`egg-smolmc.json`** in your Pterodactyl admin panel.
+          2. Create a server using **SmolMC (Minecraft 26.3)** and assign one TCP allocation.
+          3. Upload **`smolmc-server.zip`** to the server's Files root and choose **Unarchive**.
+          4. Click **Start**. When the console logs `ready address=`, connect with a signed-in 26.3 client.
+
+          ## Standalone Linux / macOS usage
+
+          ```sh
+          ./smolmc --bind 0.0.0.0:25565 --generate flat --world-profile build --crafting --inventory-policy items-clear --world-save checkpoints/flat --autosave-secs 60 --console
+          ```
+          """
+          import textwrap
+          with open("release-assets/SETUP.md", "w") as f:
+              f.write(textwrap.dedent(setup_md))
+          PY
+
+          (cd bundle && zip -r ../release-assets/smolmc-server.zip .)
+          (cd release-assets && sha256sum egg-smolmc.json SETUP.md smolmc-server.zip smolmc-macos-arm64.tar.gz > SHA256SUMS)
+      - name: Publish GitHub Release
+        run: |
+          set -eu
+          cat <<EOF > release-notes.md
+          SmolMC **$RELEASE_TAG** for **Minecraft Java Edition 26.3** (protocol **777**).
+
+          ### Highlights
+          - Integrated Combat parity fixes across vitals, melee/arrow/shield blocking, knockback, vehicles/riding, death/respawn (`AbstractBedBlock.findStandUpPosition`, respawn anchors, hardcore spectator respawn, load-invulnerability window), and hazard/fluid ticking.
+          - Expanded vanilla-likeness entity parity test suites and clean workspace clippy/test verification.
+          - Packaged static musl Linux (`amd64` + `arm64`) binaries in `smolmc-server.zip` (Pterodactyl-ready with `egg-smolmc.json` and `smolmc-start.sh`) plus native macOS (`arm64`) in `smolmc-macos-arm64.tar.gz`.
+          EOF
+
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" \
+              release-assets/smolmc-server.zip \
+              release-assets/smolmc-macos-arm64.tar.gz \
+              release-assets/egg-smolmc.json \
+              release-assets/SETUP.md \
+              release-assets/SHA256SUMS \
+              --clobber
+            gh release edit "$RELEASE_TAG" \
+              --title "SmolMC $RELEASE_TAG" \
+              --notes-file release-notes.md
+          else
+            gh release create "$RELEASE_TAG" \
+              release-assets/smolmc-server.zip \
+              release-assets/smolmc-macos-arm64.tar.gz \
+              release-assets/egg-smolmc.json \
+              release-assets/SETUP.md \
+              release-assets/SHA256SUMS \
+              --title "SmolMC $RELEASE_TAG" \
+              --notes-file release-notes.md
+          fi
