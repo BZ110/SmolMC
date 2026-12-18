@@ -334,6 +334,31 @@ impl InstanceDir {
         self.sync_block_deadline(target);
     }
 
+    /// `Guardian.hurtServer`: `damageSources().thorns(this)` — 2.0 at
+    /// the direct entity. Armor applies (no `BYPASSES_ARMOR` tag) and
+    /// the difficulty scaling runs inside `apply_damage` (thorns
+    /// catalog scaling `when_caused_by_living_non_player`).
+    fn apply_thorns_reflection(&mut self, guardian: i32, attacker: i32, dtype: i32, now: Instant) {
+        // `Player.hurtServer` scales `when_caused_by_living_non_player`
+        // damage by the world difficulty — the cause here is always the
+        // guardian mob.
+        let amount = self.rules.scale_damage(2.0);
+        self.apply_damage(
+            attacker,
+            amount,
+            gameplay::HitSource {
+                damage_type: dtype,
+                causing: guardian,
+                direct: guardian,
+                by_player: false,
+                living: true,
+            },
+            true,
+            false,
+            now,
+        );
+    }
+
     fn sound(&self, id: i32, name: &str, position: [f64; 3]) {
         let mut bytes = [0u8; 8];
         let seed = if openssl::rand::rand_bytes(&mut bytes).is_ok() {
@@ -5161,6 +5186,24 @@ impl InstanceDir {
                             0.
                         };
                     if self.mob_melee(target, id, source.state, damage, damage_type, kind, extra) {
+                        // `Guardian.hurtServer`: a stationary guardian
+                        // reflects 2.0 thorns damage at the direct living
+                        // attacker unless the damage type avoids
+                        // `#avoids_guardian_thorns` — thorns itself
+                        // carries that tag, so the one check covers both
+                        // vanilla gates (`!is(AVOIDS)` and `!is(THORNS)`).
+                        if self
+                            .mobs
+                            .entities
+                            .get(&target)
+                            .is_some_and(|m| m.kind == crate::replication::mobs::MobKind::Guardian)
+                            && crate::damage::info(damage_type).is_none_or(|t| {
+                                t.tags & crate::damage::TAG_AVOIDS_GUARDIAN_THORNS == 0
+                            })
+                        {
+                            let dtype = shared.lock().unwrap().damage_types.thorns;
+                            self.apply_thorns_reflection(target, id, dtype, now);
+                        }
                         if magic > 0. {
                             self.broadcast_critical(id, vec![pvp::magic_critical(target)], true);
                         }
@@ -6559,6 +6602,7 @@ fn mob_type_name(kind: super::mobs::MobKind) -> &'static str {
         MobKind::Sheep => "sheep",
         MobKind::Zombie => "zombie",
         MobKind::Husk => "husk",
+        MobKind::Guardian => "guardian",
         MobKind::Vindicator => "vindicator",
         MobKind::Skeleton => "skeleton",
         MobKind::Creeper => "creeper",

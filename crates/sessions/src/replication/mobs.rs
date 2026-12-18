@@ -50,6 +50,10 @@ pub enum MobKind {
     /// armor, drops and daylight burning; a landed hit with an empty
     /// main hand applies `HUNGER` (`Husk.doHurtTarget`).
     Husk,
+    /// `EntityTypes.GUARDIAN`: water-bound hostile, 30 health, 6 attack
+    /// damage; `Guardian.hurtServer` reflects `thorns` at a direct
+    /// living attacker while it is not moving.
+    Guardian,
     Vindicator,
     Skeleton,
     Creeper,
@@ -88,6 +92,7 @@ impl MobKind {
             "sheep" => Some(Self::Sheep),
             "zombie" => Some(Self::Zombie),
             "husk" => Some(Self::Husk),
+            "guardian" => Some(Self::Guardian),
             "vindicator" => Some(Self::Vindicator),
             "skeleton" => Some(Self::Skeleton),
             "creeper" => Some(Self::Creeper),
@@ -111,6 +116,7 @@ impl MobKind {
             pvp::ENTITY_SHEEP => Some(Self::Sheep),
             pvp::ENTITY_ZOMBIE => Some(Self::Zombie),
             pvp::ENTITY_HUSK => Some(Self::Husk),
+            pvp::ENTITY_GUARDIAN => Some(Self::Guardian),
             pvp::ENTITY_VINDICATOR => Some(Self::Vindicator),
             pvp::ENTITY_SKELETON => Some(Self::Skeleton),
             pvp::ENTITY_CREEPER => Some(Self::Creeper),
@@ -129,6 +135,7 @@ impl MobKind {
             Self::Sheep => pvp::ENTITY_SHEEP,
             Self::Zombie => pvp::ENTITY_ZOMBIE,
             Self::Husk => pvp::ENTITY_HUSK,
+            Self::Guardian => pvp::ENTITY_GUARDIAN,
             Self::Vindicator => pvp::ENTITY_VINDICATOR,
             Self::Skeleton => pvp::ENTITY_SKELETON,
             Self::Creeper => pvp::ENTITY_CREEPER,
@@ -162,6 +169,8 @@ impl MobKind {
             Self::Cow | Self::Pig => 10.0,
             Self::Sheep => 8.0,
             Self::Zombie | Self::Husk | Self::Vindicator | Self::Skeleton | Self::Creeper => 20.0,
+            // `Guardian.createAttributes`: MAX_HEALTH 30.
+            Self::Guardian => 30.0,
             Self::Blaze | Self::WitherSkeleton => 20.0,
             Self::ArmorStand => 20.0,
             // `BlockAttachedEntity` extends `Entity`: no health attribute;
@@ -178,6 +187,9 @@ impl MobKind {
             Self::Pig => (0.45, 0.9),
             Self::Sheep => (0.45, 1.3),
             Self::Zombie | Self::Husk => (0.3, 1.95),
+            // LIMIT: the vanilla `EntityType` builder dimensions; no row
+            // asserts the guardian hitbox.
+            Self::Guardian => (0.85, 0.93),
             Self::Vindicator => (0.6, 1.95),
             Self::Skeleton => (0.3, 1.99),
             Self::Creeper => (0.3, 1.7),
@@ -198,6 +210,7 @@ impl MobKind {
             self,
             Self::Zombie
                 | Self::Husk
+                | Self::Guardian
                 | Self::Vindicator
                 | Self::Skeleton
                 | Self::Creeper
@@ -242,6 +255,8 @@ impl MobKind {
     pub const fn attack_damage(self) -> f32 {
         match self {
             Self::Zombie | Self::Husk => 3.0,
+            // `Guardian.createAttributes`: ATTACK_DAMAGE 6.
+            Self::Guardian => 6.0,
             Self::Vindicator => 5.0,
             Self::Blaze => 6.0,
             Self::WitherSkeleton => 2.0,
@@ -256,6 +271,7 @@ impl MobKind {
             Self::Sheep => "sheep",
             Self::Zombie => "zombie",
             Self::Husk => "husk",
+            Self::Guardian => "guardian",
             Self::Vindicator => "vindicator",
             Self::Skeleton => "skeleton",
             Self::Creeper => "creeper",
@@ -305,6 +321,9 @@ impl MobKind {
                 vec![mutton.with_count(1 + rng[0] % 2)]
             }
             Self::Zombie | Self::Husk => vec![Item::RottenFlesh.with_count(1 + (rng[0] % 2))],
+            // LIMIT: no guardian loot table yet (raw fish); no combat row
+            // asserts guardian drops.
+            Self::Guardian => vec![],
             // LIMIT: no illager loot table yet (emeralds + held axe); no
             // combat row asserts vindicator drops.
             Self::Vindicator => vec![],
