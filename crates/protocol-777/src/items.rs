@@ -1054,7 +1054,19 @@ pub fn equipment(id: i32, items: [Item; 6]) -> Vec<u8> {
 pub fn attributes(id: i32, main: Item, armor: f32, toughness: f32, resistance: f64) -> Vec<u8> {
     let mut out = Encoder::new(0x86);
     out.varint(id);
-    out.varint(4);
+    out.varint(5);
+    // attack_damage (registry 3): base 1.0 plus the item's main-hand
+    // modifier; `ItemInfo.attack` stores `1 + attack_damage`.
+    out.varint(3);
+    out.raw(&1f64.to_be_bytes());
+    if let Some(attack) = main.info().map(|i| i.attack).filter(|a| *a != 1.0) {
+        out.varint(1);
+        out.string("minecraft:base_attack_damage");
+        out.raw(&((attack - 1.0) as f64).to_be_bytes());
+        out.varint(0);
+    } else {
+        out.varint(0);
+    }
     out.varint(5);
     out.raw(&4f64.to_be_bytes());
     if let Some(speed) = main.speed_modifier() {
