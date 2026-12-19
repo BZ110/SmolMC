@@ -25,6 +25,7 @@ const ENTITY_LIGHTNING_BOLT: i32 = 78;
 const MAX_THROWABLES: usize = 64;
 const MAX_BOBBERS: usize = 32;
 const MAX_HURTING: usize = 16;
+const MAX_FANGS: usize = 16;
 const MAX_GRAVITY_QUEUE: usize = 256;
 
 fn alloc_sim_id() -> Option<i32> {
@@ -61,6 +62,7 @@ pub(super) struct SimEntities {
     pub bobbers: HashMap<i32, FishingBobber>,
     pub lightning: HashMap<i32, Lightning>,
     pub hurting: HashMap<i32, HurtingProjectile>,
+    pub fangs: HashMap<i32, Fangs>,
     pub pending_gravity: VecDeque<[i32; 3]>,
     pub detaching: HashSet<[i32; 3]>,
 }
@@ -190,6 +192,21 @@ pub(super) struct HurtingProjectile {
     pub viewers: HashSet<i32>,
 }
 
+/// `EvokerFangs`: stationary ground spikes. `warmupDelayTicks` decrements
+/// every tick; once negative the fangs broadcast entity event 4 (once) and
+/// at exactly −8 damage every `LivingEntity` in their bounding box (0.5×0.8)
+/// inflated by (0.2, 0, 0.2); `lifeTicks` (22) then counts down to discard.
+pub(super) struct Fangs {
+    /// The resolved owner entity id (the fixed-`UUID` evoker), `None` when
+    /// unowned.
+    pub owner: Option<i32>,
+    pub warmup: i32,
+    pub sent_spike: bool,
+    pub life: i32,
+    pub position: [f64; 3],
+    pub viewers: HashSet<i32>,
+}
+
 /// `FireworkRocketEntity`: a `shotAtAngle` crossbow rocket — straight
 /// motion, explodes on contact (`onHitEntity`) or when `life > lifetime`
 /// (the item constructor: `10 * flightCount + nextInt(6) + nextInt(7)`).
@@ -258,6 +275,7 @@ impl SimEntities {
             && self.bobbers.is_empty()
             && self.lightning.is_empty()
             && self.hurting.is_empty()
+            && self.fangs.is_empty()
             && self.pending_gravity.is_empty()
             && self.detaching.is_empty()
     }
@@ -454,6 +472,53 @@ impl InstanceDir {
                 owner,
                 position,
                 velocity,
+                viewers,
+            },
+        );
+        Some(id)
+    }
+
+    /// `/summon evoker_fangs`: stationary ground spikes. Resolves the
+    /// `Owner` UUID to the fixed-`UUID` evoker and replies with the entity
+    /// id.
+    pub(super) fn sim_spawn_fangs(
+        &mut self,
+        position: [f64; 3],
+        warmup: i32,
+        owner_uuid: Option<[u8; 16]>,
+        _now: Instant,
+    ) -> Option<i32> {
+        if self.sim.fangs.len() >= MAX_FANGS {
+            return None;
+        }
+        let owner = owner_uuid.and_then(|u| {
+            self.mobs
+                .entities
+                .iter()
+                .find(|(_, m)| m.uuid == Some(u))
+                .map(|(id, _)| *id)
+        });
+        let id = alloc_sim_id()?;
+        let spawn = vec![pvp::spawn_entity(
+            id,
+            pvp::ENTITY_EVOKER_FANGS,
+            position,
+            [0.; 3],
+            0,
+            0,
+            owner.unwrap_or(0),
+        )];
+        let mut viewers = HashSet::new();
+        self.sim_sync_viewers(id, position, &mut viewers, &spawn, &[]);
+        self.sim.fangs.insert(
+            id,
+            Fangs {
+                owner,
+                warmup,
+                sent_spike: false,
+                // `EvokerFangs` constructor: `lifeTicks = 22`.
+                life: 22,
+                position,
                 viewers,
             },
         );
@@ -728,6 +793,7 @@ impl InstanceDir {
         self.sim_process_gravity(&ctx);
         self.sim_tick_arrows(&ctx, now);
         self.sim_tick_hurting(&ctx, now);
+        self.sim_tick_fangs(now);
         self.sim_tick_rockets(&ctx, now);
         self.sim_tick_throwables(&ctx, now);
         self.sim_tick_bobbers(&ctx, now);
@@ -2023,6 +2089,88 @@ impl InstanceDir {
             ];
             self.sim_sync_viewers(id, proj.position, &mut proj.viewers, &spawn, &update);
             self.sim.hurting.insert(id, proj);
+        }
+    }
+
+    /// `EvokerFangs.tick` (server): `--warmupDelayTicks`; once negative, at
+    /// exactly −8 every `LivingEntity` in the bounding box (0.5×0.8)
+    /// inflated by (0.2, 0, 0.2) takes `dealDamageTo`, entity event 4 goes
+    /// out once, and `--lifeTicks < 0` discards.
+    fn sim_tick_fangs(&mut self, now: Instant) {
+        let ids: Vec<i32> = self.sim.fangs.keys().copied().collect();
+        for id in ids {
+            let Some(mut fangs) = self.sim.fangs.remove(&id) else {
+                continue;
+            };
+            fangs.warmup -= 1;
+            if fangs.warmup >= 0 {
+                self.sim.fangs.insert(id, fangs);
+                continue;
+            }
+            if fangs.warmup == -8 {
+                let owner = fangs.owner;
+                // The fangs' box inflated by (0.2, 0, 0.2): 0.25 + 0.2 half
+                // extents horizontally, 0.8 tall from the spawn position.
+                let x0 = fangs.position[0] - 0.45;
+                let x1 = fangs.position[0] + 0.45;
+                let z0 = fangs.position[2] - 0.45;
+                let z1 = fangs.position[2] + 0.45;
+                let y0 = fangs.position[1];
+                let y1 = fangs.position[1] + 0.8;
+                let players: Vec<i32> = self
+                    .members
+                    .iter()
+                    .filter(|(pid, member)| {
+                        let Some(game) = &member.game else {
+                            return false;
+                        };
+                        {
+                            let g = game.lock().unwrap();
+                            // `dealDamageTo`: `isAlive && !isInvulnerable`
+                            // — a creative player is never hit.
+                            if g.dead || g.mode == 1 {
+                                return false;
+                            }
+                        }
+                        let pose = member.pending.lock().unwrap().latest;
+                        if !pose.ready {
+                            return false;
+                        }
+                        let p = pose.state.position;
+                        p[0] + 0.35 >= x0
+                            && p[0] - 0.35 <= x1
+                            && p[2] + 0.35 >= z0
+                            && p[2] - 0.35 <= z1
+                            && p[1] <= y1
+                            && p[1] + 1.8 >= y0
+                            && Some(**pid) != owner
+                    })
+                    .map(|(&pid, _)| pid)
+                    .collect();
+                for pid in players {
+                    self.apply_fangs_hit(fangs.owner, id, pid, now);
+                }
+                // LIMIT: a mob victim takes the unscaled base 6.0 through
+                // the generic mob pipeline; no registered row asserts a
+                // fangs hit on a mob (attribution unregistered).
+                let mobs = self.sim_mobs_in_box([x0, y0, z0], [x1, y1, z1], owner);
+                for mid in mobs {
+                    self.mob_hurt(mid, 6.0, [0.; 3], now);
+                }
+            }
+            if !fangs.sent_spike {
+                let pkt = pvp::entity_event(id, 4);
+                for v in &fangs.viewers {
+                    self.critical(*v, gameplay::Delivery::packets(None, vec![pkt.clone()]));
+                }
+                fangs.sent_spike = true;
+            }
+            fangs.life -= 1;
+            if fangs.life < 0 {
+                self.sim_despawn(id, fangs.viewers);
+                continue;
+            }
+            self.sim.fangs.insert(id, fangs);
         }
     }
 

@@ -348,7 +348,9 @@ impl InstanceDir {
                     super::Summoned::WitherSkull { motion, owner, .. } => self
                         .sim_spawn_hurting(true, pos, motion, owner, now)
                         .is_some(),
-                    _ => false,
+                    super::Summoned::EvokerFangs { warmup, owner } => {
+                        self.sim_spawn_fangs(pos, warmup, owner, now).is_some()
+                    }
                 };
                 let _ = reply.send(ok);
             }
@@ -360,6 +362,9 @@ impl InstanceDir {
                     }
                     super::Summoned::WitherSkull { motion, owner, .. } => {
                         self.sim_spawn_hurting(true, pos, motion, owner, now)
+                    }
+                    super::Summoned::EvokerFangs { warmup, owner } => {
+                        self.sim_spawn_fangs(pos, warmup, owner, now)
                     }
                     _ => None,
                 };

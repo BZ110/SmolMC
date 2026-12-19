@@ -70,6 +70,10 @@ pub enum MobKind {
     /// (`DrownedTridentAttackGoal`, a `RangedAttackGoal`).
     Drowned,
     Vindicator,
+    /// `EntityTypes.EVOKER`: 24 health, 0.6×1.95; no melee `ATTACK_DAMAGE`
+    /// override (the `Attributes` default 2 applies) — it attacks with
+    /// `EvokerFangs` and a spell, never a bite.
+    Evoker,
     Skeleton,
     Creeper,
     /// `EntityTypes.BLAZE`: `fireImmune`, 6 attack damage.
@@ -112,6 +116,7 @@ impl MobKind {
             "iron_golem" => Some(Self::IronGolem),
             "drowned" => Some(Self::Drowned),
             "vindicator" => Some(Self::Vindicator),
+            "evoker" => Some(Self::Evoker),
             "skeleton" => Some(Self::Skeleton),
             "creeper" => Some(Self::Creeper),
             "blaze" => Some(Self::Blaze),
@@ -139,6 +144,7 @@ impl MobKind {
             pvp::ENTITY_IRON_GOLEM => Some(Self::IronGolem),
             pvp::ENTITY_DROWNED => Some(Self::Drowned),
             pvp::ENTITY_VINDICATOR => Some(Self::Vindicator),
+            pvp::ENTITY_EVOKER => Some(Self::Evoker),
             pvp::ENTITY_SKELETON => Some(Self::Skeleton),
             pvp::ENTITY_CREEPER => Some(Self::Creeper),
             pvp::ENTITY_BLAZE => Some(Self::Blaze),
@@ -161,6 +167,7 @@ impl MobKind {
             Self::IronGolem => pvp::ENTITY_IRON_GOLEM,
             Self::Drowned => pvp::ENTITY_DROWNED,
             Self::Vindicator => pvp::ENTITY_VINDICATOR,
+            Self::Evoker => pvp::ENTITY_EVOKER,
             Self::Skeleton => pvp::ENTITY_SKELETON,
             Self::Creeper => pvp::ENTITY_CREEPER,
             Self::Blaze => pvp::ENTITY_BLAZE,
@@ -202,6 +209,8 @@ impl MobKind {
             | Self::Creeper => 20.0,
             // `Guardian.createAttributes`: MAX_HEALTH 30.
             Self::Guardian => 30.0,
+            // `Evoker.createAttributes`: MAX_HEALTH 24.
+            Self::Evoker => 24.0,
             // `IronGolem.createAttributes`: MAX_HEALTH 100.
             Self::IronGolem => 100.0,
             Self::Blaze | Self::WitherSkeleton => 20.0,
@@ -228,6 +237,8 @@ impl MobKind {
             // `EntityTypes.IRON_GOLEM`: `sized(1.4F, 2.7F)`.
             Self::IronGolem => (1.4, 2.7),
             Self::Vindicator => (0.6, 1.95),
+            // `EntityTypes.EVOKER`: `sized(0.6F, 1.95F)`.
+            Self::Evoker => (0.6, 1.95),
             Self::Skeleton => (0.3, 1.99),
             Self::Creeper => (0.3, 1.7),
             Self::Blaze => (0.6, 1.8),
@@ -251,6 +262,7 @@ impl MobKind {
                 | Self::IronGolem
                 | Self::Drowned
                 | Self::Vindicator
+                | Self::Evoker
                 | Self::Skeleton
                 | Self::Creeper
                 | Self::Blaze
@@ -300,6 +312,10 @@ impl MobKind {
             // `doHurtTarget` override rolls `15/2 + nextInt(15)`).
             Self::IronGolem => 15.0,
             Self::Vindicator => 5.0,
+            // No `ATTACK_DAMAGE` override in `Evoker.createAttributes` —
+            // the `Attributes` default 2 applies (it never melee-bites;
+            // its attack is `EvokerFangs`).
+            Self::Evoker => 2.0,
             Self::Blaze => 6.0,
             Self::WitherSkeleton => 2.0,
             // `Wolf.createAttributes`: ATTACK_DAMAGE 4.
@@ -320,6 +336,7 @@ impl MobKind {
             Self::IronGolem => "iron_golem",
             Self::Drowned => "drowned",
             Self::Vindicator => "vindicator",
+            Self::Evoker => "evoker",
             Self::Skeleton => "skeleton",
             Self::Creeper => "creeper",
             Self::Blaze => "blaze",
@@ -381,6 +398,9 @@ impl MobKind {
             // LIMIT: no illager loot table yet (emeralds + held axe); no
             // combat row asserts vindicator drops.
             Self::Vindicator => vec![],
+            // LIMIT: the evoker totem/enchanter loot table is the drops
+            // lane's; no combat row asserts it.
+            Self::Evoker => vec![],
             Self::Skeleton => vec![Item::Bone, Item::Arrow],
             Self::Creeper => vec![Item::Gunpowder],
             // LIMIT: no blaze_rod in the item catalog; no combat row
@@ -923,6 +943,31 @@ impl InstanceDir {
                 );
             }
         }
+    }
+
+    /// `EvokerFangs.dealDamageTo` target scan: every living mob whose AABB
+    /// intersects `[min, max]`, excluding `skip` (the fangs' owner).
+    pub(super) fn sim_mobs_in_box(
+        &self,
+        min: [f64; 3],
+        max: [f64; 3],
+        skip: Option<i32>,
+    ) -> Vec<i32> {
+        self.mobs
+            .entities
+            .iter()
+            .filter(|(id, m)| Some(**id) != skip && m.death_at.is_none())
+            .filter(|(_, m)| {
+                let a = m.aabb();
+                a.max[0] >= min[0]
+                    && a.min[0] <= max[0]
+                    && a.max[2] >= min[2]
+                    && a.min[2] <= max[2]
+                    && a.max[1] >= min[1]
+                    && a.min[1] <= max[1]
+            })
+            .map(|(&id, _)| id)
+            .collect()
     }
 
     pub(super) fn sim_find_mob_target(&self, shooter: i32, probe: [f64; 3]) -> Option<i32> {

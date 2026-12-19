@@ -379,6 +379,12 @@ pub enum Summoned {
         acceleration_power: f64,
         owner: Option<[u8; 16]>,
     },
+    /// `evoker_fangs` (`EvokerFangs`): stationary; `Warmup` NBT (default 0)
+    /// and an optional `Owner` UUID (resolved to the fixed-`UUID` evoker).
+    EvokerFangs {
+        warmup: i32,
+        owner: Option<[u8; 16]>,
+    },
 }
 
 /// A world's clock as `/time` sees it.

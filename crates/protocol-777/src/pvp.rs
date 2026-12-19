@@ -427,6 +427,10 @@ pub const ENTITY_DROWNED: i32 = 39;
 pub const ENTITY_WOLF: i32 = 152;
 /// `EntityTypes.WITHER_SKULL` (generated ENTITY_TYPES index 151).
 pub const ENTITY_WITHER_SKULL: i32 = 151;
+/// `EntityTypes.EVOKER` (generated ENTITY_TYPES index 47).
+pub const ENTITY_EVOKER: i32 = 47;
+/// `EntityTypes.EVOKER_FANGS` (generated ENTITY_TYPES index 48).
+pub const ENTITY_EVOKER_FANGS: i32 = 48;
 pub const ENTITY_VINDICATOR: i32 = 144;
 /// `minecraft:blaze` network id (harness `ENTITY_TYPES` index 14).
 pub const ENTITY_BLAZE: i32 = 14;

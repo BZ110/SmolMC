@@ -951,13 +951,6 @@ fn acceleration_power(nbt: Option<&Value>) -> f64 {
     }
 }
 
-/// `TamableAnimal` owner UUID from a raw SNBT string (service/control API).
-pub(crate) fn owner_from_snbt(nbt: Option<&str>) -> Option<[u8; 16]> {
-    let mut r = super::reader::Reader::new(nbt?);
-    let tag = super::snbt::parse_compound(&mut r).ok()?;
-    uuid_from_tag(&tag)
-}
-
 /// The mob-spawn NBT subset the service/control API honours, from a raw SNBT
 /// string: `Owner` UUID, fixed `UUID`, and `NoAI`.
 pub(crate) fn mob_nbt_from_snbt(nbt: Option<&str>) -> (Option<[u8; 16]>, Option<[u8; 16]>, bool) {
@@ -1155,6 +1148,22 @@ fn summoned(path: &str, nbt: Option<&Value>) -> Option<crate::replication::Summo
             acceleration_power: acceleration_power(nbt),
             owner: owner_uuid(nbt),
         },
+        "evoker_fangs" => {
+            // `EvokerFangs.readAdditionalSaveData`: `Warmup` (int), default 0.
+            let warmup = match nbt {
+                Some(Value::Nbt(tag)) => match tag.get("Warmup") {
+                    Some(super::snbt::Tag::Int(v)) => *v,
+                    Some(super::snbt::Tag::Short(v)) => i32::from(*v),
+                    Some(super::snbt::Tag::Byte(v)) => i32::from(*v),
+                    _ => 0,
+                },
+                _ => 0,
+            };
+            Summoned::EvokerFangs {
+                warmup,
+                owner: owner_uuid(nbt),
+            }
+        }
         _ => return None,
     })
 }

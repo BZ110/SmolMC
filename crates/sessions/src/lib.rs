@@ -1475,7 +1475,8 @@ impl Service {
         let projectile = match commands::handlers::summoned_from_snbt(kind, nbt) {
             Some(
                 w @ (replication::Summoned::SmallFireball { .. }
-                | replication::Summoned::WitherSkull { .. }),
+                | replication::Summoned::WitherSkull { .. }
+                | replication::Summoned::EvokerFangs { .. }),
             ) => Some(w),
             _ => None,
         };
