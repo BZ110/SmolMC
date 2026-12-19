@@ -1368,6 +1368,135 @@ impl InstanceDir {
         );
     }
 
+    /// `SmallFireball.onHitEntity` / `WitherSkull.onHitEntity` direct hit on
+    /// a player: an owned projectile scales like `when_caused_by_living_non_player`
+    /// and attributes `fireball`/`wither_skull` (cause = the owner mob,
+    /// direct = the projectile); an unowned fireball attributes
+    /// `unattributed_fireball` (cause = direct = the projectile) and an
+    /// unowned skull `magic` (no cause, no direct), both unscaled at base
+    /// damage. A landed skull additionally applies `WITHER` (amplifier 1,
+    /// 200 ticks on NORMAL / 800 on HARD; never on EASY — vanilla
+    /// `WitherSkull.onHitEntity` leaves `witherSeconds` 0 otherwise), and a
+    /// landed fireball ignites the victim for 5 s (`igniteForSeconds(5.0)`
+    /// → 100 fire ticks → exactly 4 accepted 1.0 fire ticks).
+    pub(super) fn apply_hurting_projectile_hit(
+        &mut self,
+        kind: super::entities::HurtingKind,
+        owner: Option<i32>,
+        proj_id: i32,
+        target: i32,
+        hit_pos: [f64; 3],
+        vel: [f64; 3],
+        now: Instant,
+    ) {
+        use super::entities::HurtingKind;
+        let skull = kind == HurtingKind::WitherSkull;
+        let owned = owner.is_some();
+        let Some(shared) = self.members.get(&target).and_then(|m| m.game.clone()) else {
+            return;
+        };
+        // `ServerPlayer.hurtServer` → `canHarmPlayer`: a mob-owned projectile
+        // is never player-caused, so this only fires for a member owner;
+        // mirrors `apply_firework_damage`.
+        if let Some(o) = owner
+            && !self.rules.bool(crate::gamerules::Rule::Pvp)
+            && self.members.contains_key(&o)
+        {
+            return;
+        }
+        // `SmallFireball` 5.0 / `WitherSkull` 8.0; a mob's owned shot scales,
+        // an unowned shot does not.
+        let base = if skull { 8.0f32 } else { 5.0 };
+        let damage = if owned {
+            self.rules.scale_damage(base)
+        } else {
+            base
+        };
+        if damage <= 0.0 {
+            return;
+        }
+        // `DamageSources.fireball/witherSkull(projectile, owner)` vs
+        // `magic()`: 0 encodes "none" on the wire (→ −1).
+        let causing = if owned {
+            owner.unwrap_or(0)
+        } else if skull {
+            0
+        } else {
+            proj_id
+        };
+        let direct = if owned || !skull { proj_id } else { 0 };
+        let target_pose = self.members[&target].pending.lock().unwrap().latest;
+        let (old_inv, dmg_type, fresh) = {
+            let mut game = shared.lock().unwrap();
+            if !game.item_active {
+                return;
+            }
+            let dmg_type = match (skull, owned) {
+                (true, true) => game.damage_types.wither_skull,
+                (true, false) => game.damage_types.magic,
+                (false, true) => game.damage_types.fireball,
+                (false, false) => game.damage_types.unattributed_fireball,
+            };
+            if self.try_block_shield(
+                &mut game,
+                ShieldHit {
+                    target,
+                    source_pos: [hit_pos[0] - vel[0], hit_pos[1], hit_pos[2] - vel[2]],
+                    target_pose: target_pose.state,
+                    damage,
+                    attacker_is_axe: false,
+                    damage_type: dmg_type,
+                    source: causing,
+                    packet_phase: false,
+                },
+                now,
+            ) {
+                return;
+            }
+            game.refresh_terrain();
+            game.advance_motion(now);
+            let old_inv = game.inventory.revision;
+            let hit_source = gameplay::HitSource {
+                damage_type: dmg_type,
+                causing,
+                direct,
+                by_player: false,
+                living: owned,
+            };
+            let Some((_, fresh)) = game.hurt_with_armor(damage, now, true, hit_source) else {
+                return;
+            };
+            game.schedule_regen(now);
+            (old_inv, dmg_type, fresh)
+        };
+        self.finish_direct_damage(
+            shared,
+            DirectDamage {
+                target,
+                source: causing,
+                direct,
+                damage_type: dmg_type,
+                fresh,
+                velocity: None,
+                old_inv,
+            },
+        );
+        // The effects apply only to a landed hit (vanilla restores the fire
+        // ticks when the hurt fails; the wither effect requires `wasHurt` —
+        // `WitherSkull.onHitEntity` applies it for the unowned `magic` hit
+        // too, at NORMAL/HARD durations only).
+        if !skull {
+            self.ignite_player(target, 100);
+        } else {
+            let dur = match self.rules.difficulty() {
+                2 => 200,
+                3 => 800,
+                _ => return,
+            };
+            self.apply_potion_effect(target, crate::effects::EffectKind::Wither, 1, dur, now);
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn apply_explosion_hit(
         &mut self,

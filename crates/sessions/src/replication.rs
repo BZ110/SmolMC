@@ -216,6 +216,14 @@ pub enum WorldOp {
         /// resolved to the owner's entity id at spawn (ignored by other
         /// kinds). `None` when the tag carries no owner.
         owner: Option<[u8; 16]>,
+        /// `Entity.noAi`: `NoAI:1b` summon NBT — the mob never runs its AI
+        /// goals (no chase, attack or wander); it still ticks physics, fire
+        /// and damage. Hurting projectiles summoned next to a fixed-UUID
+        /// owner use this to keep the owner inert.
+        no_ai: bool,
+        /// `Entity.UUID`: a fixed `UUID:[I;..]` summon NBT. Recorded so a
+        /// projectile's `Owner` UUID can be resolved back to this entity.
+        uuid: Option<[u8; 16]>,
         reply: Option<oneshot::Sender<i32>>,
     },
     /// `/kill @e[type=<mob>]`: `Entity.kill` on every mob of `kind`.
@@ -244,6 +252,14 @@ pub enum WorldOp {
         what: Summoned,
         pos: [f64; 3],
         reply: oneshot::Sender<bool>,
+    },
+    /// `/summon` of a world-simulated projectile whose caller needs the
+    /// spawned entity id (the hurting-projectile service path). Replies `0`
+    /// when the kind is not a projectile or the world is at capacity.
+    SummonProjectile {
+        what: Summoned,
+        pos: [f64; 3],
+        reply: oneshot::Sender<i32>,
     },
     /// Current clock of the world (`/time`), read on the world's task.
     QueryClock {
@@ -347,6 +363,21 @@ pub enum Summoned {
     /// `arrow` with `Motion` (base damage 2).
     Arrow {
         motion: [f64; 3],
+    },
+    /// `small_fireball` (`AbstractHurtingProjectile`): straight `Motion`,
+    /// `acceleration_power`, optional `Owner` UUID (resolved to the fixed-UUID
+    /// owner mob at spawn). 5.0 `fireball`/`unattributed_fireball` + ignite.
+    SmallFireball {
+        motion: [f64; 3],
+        acceleration_power: f64,
+        owner: Option<[u8; 16]>,
+    },
+    /// `wither_skull`: as `SmallFireball`, but 8.0 `wither_skull`/`magic`,
+    /// a `WITHER` effect and a radius-1 explosion on hit.
+    WitherSkull {
+        motion: [f64; 3],
+        acceleration_power: f64,
+        owner: Option<[u8; 16]>,
     },
 }
 

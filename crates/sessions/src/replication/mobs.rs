@@ -415,6 +415,12 @@ pub(super) struct Mob {
     /// summon NBT. Only a tamed wolf retaliates for its owner, so this is
     /// set at spawn and never changes.
     pub owner: Option<i32>,
+    /// `Entity.noAi` (`NoAI:1b`): the mob never runs AI goals (no chase,
+    /// attack or wander); physics, fire and damage still tick.
+    pub no_ai: bool,
+    /// `Entity.UUID` (`UUID:[I;..]`): a fixed UUID recorded at spawn so a
+    /// projectile's `Owner` UUID resolves back to this entity.
+    pub uuid: Option<[u8; 16]>,
     /// `ArmorStand` NBT flags (see [`super::StandFlags`]); false for mobs.
     pub stand_invisible: bool,
     pub stand_marker: bool,
@@ -747,6 +753,8 @@ impl InstanceDir {
             on_ground: false,
             equipment,
             owner: None,
+            no_ai: false,
+            uuid: None,
             stand_invisible: false,
             stand_marker: false,
             stand_invulnerable: false,
@@ -1641,6 +1649,7 @@ impl InstanceDir {
                 .as_ref()
                 .is_some_and(|bow| bow.drawing_since.is_some());
             let able_to_move = mob.death_at.is_none()
+                && !mob.no_ai
                 && !mob.motion_sync.impact
                 && !mob
                     .coat

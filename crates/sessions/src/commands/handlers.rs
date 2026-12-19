@@ -889,7 +889,13 @@ fn owner_uuid(nbt: Option<&Value>) -> Option<[u8; 16]> {
 }
 
 fn uuid_from_tag(tag: &super::snbt::Tag) -> Option<[u8; 16]> {
-    let Some(super::snbt::Tag::IntArray(w)) = tag.get("Owner") else {
+    uuid_from_tag_key(tag, "Owner")
+}
+
+/// A `UUID:[I;..]` / `Owner:[I;..]` tag: four big-endian ints, most
+/// significant first (`UUIDUtil.uuidToIntArray`).
+fn uuid_from_tag_key(tag: &super::snbt::Tag, key: &str) -> Option<[u8; 16]> {
+    let Some(super::snbt::Tag::IntArray(w)) = tag.get(key) else {
         return None;
     };
     if w.len() != 4 {
@@ -902,11 +908,87 @@ fn uuid_from_tag(tag: &super::snbt::Tag) -> Option<[u8; 16]> {
     Some(u)
 }
 
+/// `Entity.UUID`: a fixed UUID recorded on a mob so a projectile's `Owner`
+/// UUID resolves back to it.
+fn fixed_uuid(nbt: Option<&Value>) -> Option<[u8; 16]> {
+    let Some(Value::Nbt(tag)) = nbt else {
+        return None;
+    };
+    uuid_from_tag_key(tag, "UUID")
+}
+
+/// `Entity.noAi`: `NoAI:1b` (any non-zero numeric).
+fn no_ai(nbt: Option<&Value>) -> bool {
+    match nbt {
+        Some(Value::Nbt(tag)) => tag.get("NoAI").is_some_and(snbt_nonzero),
+        _ => false,
+    }
+}
+
+/// `AbstractHurtingProjectile.accelerationPower` (`acceleration_power`, a
+/// double; default 0). Clamped to the finite `±10` range like `motion`.
+fn acceleration_power(nbt: Option<&Value>) -> f64 {
+    let Some(Value::Nbt(tag)) = nbt else {
+        return 0.0;
+    };
+    match tag.get("acceleration_power") {
+        Some(super::snbt::Tag::Double(d)) => {
+            if d.is_finite() && d.abs() <= 10.0 {
+                *d
+            } else {
+                0.0
+            }
+        }
+        Some(super::snbt::Tag::Float(f)) => {
+            let d = f64::from(*f);
+            if d.is_finite() && d.abs() <= 10.0 {
+                d
+            } else {
+                0.0
+            }
+        }
+        _ => 0.0,
+    }
+}
+
 /// `TamableAnimal` owner UUID from a raw SNBT string (service/control API).
 pub(crate) fn owner_from_snbt(nbt: Option<&str>) -> Option<[u8; 16]> {
     let mut r = super::reader::Reader::new(nbt?);
     let tag = super::snbt::parse_compound(&mut r).ok()?;
     uuid_from_tag(&tag)
+}
+
+/// The mob-spawn NBT subset the service/control API honours, from a raw SNBT
+/// string: `Owner` UUID, fixed `UUID`, and `NoAI`.
+pub(crate) fn mob_nbt_from_snbt(nbt: Option<&str>) -> (Option<[u8; 16]>, Option<[u8; 16]>, bool) {
+    let Some(s) = nbt else {
+        return (None, None, false);
+    };
+    let mut r = super::reader::Reader::new(s);
+    let Ok(tag) = super::snbt::parse_compound(&mut r) else {
+        return (None, None, false);
+    };
+    (
+        uuid_from_tag_key(&tag, "Owner"),
+        uuid_from_tag_key(&tag, "UUID"),
+        tag.get("NoAI").is_some_and(snbt_nonzero),
+    )
+}
+
+/// A world-simulated projectile (`/summon small_fireball`/`wither_skull`)
+/// from a raw SNBT string, for the service/control API. `None` when `kind`
+/// is not a summonable projectile.
+pub(crate) fn summoned_from_snbt(
+    kind: &str,
+    nbt: Option<&str>,
+) -> Option<crate::replication::Summoned> {
+    let tag = nbt
+        .and_then(|s| {
+            let mut r = super::reader::Reader::new(s);
+            super::snbt::parse_compound(&mut r).ok()
+        })
+        .unwrap_or(super::snbt::Tag::Compound(Vec::new()));
+    summoned(kind, Some(&Value::Nbt(tag)))
 }
 
 /// The world-simulated entities `/summon` creates, with their NBT.
@@ -1063,6 +1145,16 @@ fn summoned(path: &str, nbt: Option<&Value>) -> Option<crate::replication::Summo
         "egg" => Summoned::Egg { motion },
         "ender_pearl" => Summoned::EnderPearl { motion },
         "arrow" => Summoned::Arrow { motion },
+        "small_fireball" => Summoned::SmallFireball {
+            motion,
+            acceleration_power: acceleration_power(nbt),
+            owner: owner_uuid(nbt),
+        },
+        "wither_skull" => Summoned::WitherSkull {
+            motion,
+            acceleration_power: acceleration_power(nbt),
+            owner: owner_uuid(nbt),
+        },
         _ => return None,
     })
 }
@@ -1213,6 +1305,8 @@ pub fn summon(ctx: &mut Ctx<'_>) -> R {
             hang: hang_flags(ctx.arg("nbt")),
             veh: veh_flags(ctx.arg("nbt")),
             owner: owner_uuid(ctx.arg("nbt")),
+            no_ai: no_ai(ctx.arg("nbt")),
+            uuid: fixed_uuid(ctx.arg("nbt")),
             reply: None,
         },
     )?;

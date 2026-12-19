@@ -342,8 +342,28 @@ impl InstanceDir {
                             now,
                         )
                         .is_some(),
+                    super::Summoned::SmallFireball { motion, owner, .. } => self
+                        .sim_spawn_hurting(false, pos, motion, owner, now)
+                        .is_some(),
+                    super::Summoned::WitherSkull { motion, owner, .. } => self
+                        .sim_spawn_hurting(true, pos, motion, owner, now)
+                        .is_some(),
+                    _ => false,
                 };
                 let _ = reply.send(ok);
+            }
+            WorldOp::SummonProjectile { what, pos, reply } => {
+                let now = Instant::now();
+                let id = match what {
+                    super::Summoned::SmallFireball { motion, owner, .. } => {
+                        self.sim_spawn_hurting(false, pos, motion, owner, now)
+                    }
+                    super::Summoned::WitherSkull { motion, owner, .. } => {
+                        self.sim_spawn_hurting(true, pos, motion, owner, now)
+                    }
+                    _ => None,
+                };
+                let _ = reply.send(id.unwrap_or(0));
             }
             WorldOp::SpawnMob {
                 kind,
@@ -353,6 +373,8 @@ impl InstanceDir {
                 hang,
                 veh,
                 owner,
+                no_ai,
+                uuid,
                 reply,
             } => {
                 let spawned = self
@@ -376,16 +398,22 @@ impl InstanceDir {
                     mob.veh_invulnerable = veh.invulnerable;
                 }
                 // `TamableAnimal` owner: resolve the summon NBT UUID to
-                // the owner's entity id via the member roster.
-                if let Some(uuid) = owner
-                    && spawned != 0
+                // the owner's entity id via the member roster. `NoAI` and
+                // the mob's own fixed `UUID` (a projectile `Owner` resolves
+                // back to it) land on the spawned mob.
+                if spawned != 0
+                    && (owner.is_some() || no_ai || uuid.is_some())
                     && let Some(mob) = self.mobs.entities.get_mut(&spawned)
                 {
-                    mob.owner = self
-                        .members
-                        .iter()
-                        .find(|(_, m)| m.profile.uuid == uuid)
-                        .map(|(id, _)| *id);
+                    if let Some(owner_uuid) = owner {
+                        mob.owner = self
+                            .members
+                            .iter()
+                            .find(|(_, m)| m.profile.uuid == owner_uuid)
+                            .map(|(id, _)| *id);
+                    }
+                    mob.no_ai = no_ai;
+                    mob.uuid = uuid;
                 }
                 // The spawn packets went out before the NBT flags landed;
                 // a frame's content follows as its own `DATA_ITEM` update.

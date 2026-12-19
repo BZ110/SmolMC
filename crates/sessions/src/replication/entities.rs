@@ -24,6 +24,7 @@ const MAX_LIGHTNING: usize = 16;
 const ENTITY_LIGHTNING_BOLT: i32 = 78;
 const MAX_THROWABLES: usize = 64;
 const MAX_BOBBERS: usize = 32;
+const MAX_HURTING: usize = 16;
 const MAX_GRAVITY_QUEUE: usize = 256;
 
 fn alloc_sim_id() -> Option<i32> {
@@ -59,6 +60,7 @@ pub(super) struct SimEntities {
     pub throwables: HashMap<i32, Throwable>,
     pub bobbers: HashMap<i32, FishingBobber>,
     pub lightning: HashMap<i32, Lightning>,
+    pub hurting: HashMap<i32, HurtingProjectile>,
     pub pending_gravity: VecDeque<[i32; 3]>,
     pub detaching: HashSet<[i32; 3]>,
 }
@@ -158,6 +160,36 @@ fn arrow_entity_type(payload: ArrowPayload) -> i32 {
     }
 }
 
+/// `AbstractHurtingProjectile` (`SmallFireball`, `WitherSkull`): a
+/// straight-flying damaging projectile. No gravity, no drag; `acceleration_power`
+/// 0 keeps the velocity constant. On an entity hit it deals damage with
+/// projectile attribution and applies its effect (ignite 5 s / WITHER + a
+/// radius-1 explosion); on a block hit it despawns (the skull explodes first).
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum HurtingKind {
+    SmallFireball,
+    WitherSkull,
+}
+
+impl HurtingKind {
+    const fn entity_type(self) -> i32 {
+        match self {
+            Self::SmallFireball => pvp::ENTITY_SMALL_FIREBALL,
+            Self::WitherSkull => pvp::ENTITY_WITHER_SKULL,
+        }
+    }
+}
+
+pub(super) struct HurtingProjectile {
+    pub kind: HurtingKind,
+    /// The resolved owner entity id (the fixed-`UUID` blaze/zombie), `None`
+    /// when the projectile is unowned.
+    pub owner: Option<i32>,
+    pub position: [f64; 3],
+    pub velocity: [f64; 3],
+    pub viewers: HashSet<i32>,
+}
+
 /// `FireworkRocketEntity`: a `shotAtAngle` crossbow rocket — straight
 /// motion, explodes on contact (`onHitEntity`) or when `life > lifetime`
 /// (the item constructor: `10 * flightCount + nextInt(6) + nextInt(7)`).
@@ -225,6 +257,7 @@ impl SimEntities {
             && self.throwables.is_empty()
             && self.bobbers.is_empty()
             && self.lightning.is_empty()
+            && self.hurting.is_empty()
             && self.pending_gravity.is_empty()
             && self.detaching.is_empty()
     }
@@ -373,6 +406,58 @@ impl InstanceDir {
                 );
             }
         }
+    }
+
+    /// `/summon small_fireball` / `wither_skull`: a straight-flying damaging
+    /// projectile. Resolves the `Owner` UUID to the fixed-`UUID` mob (the
+    /// inert blaze/zombie owner) and replies with the entity id.
+    pub(super) fn sim_spawn_hurting(
+        &mut self,
+        skull: bool,
+        position: [f64; 3],
+        velocity: [f64; 3],
+        owner_uuid: Option<[u8; 16]>,
+        _now: Instant,
+    ) -> Option<i32> {
+        if self.sim.hurting.len() >= MAX_HURTING {
+            return None;
+        }
+        let owner = owner_uuid.and_then(|u| {
+            self.mobs
+                .entities
+                .iter()
+                .find(|(_, m)| m.uuid == Some(u))
+                .map(|(id, _)| *id)
+        });
+        let id = alloc_sim_id()?;
+        let kind = if skull {
+            HurtingKind::WitherSkull
+        } else {
+            HurtingKind::SmallFireball
+        };
+        let (pitch, yaw) = dir_angles(velocity);
+        let spawn = vec![pvp::spawn_entity(
+            id,
+            kind.entity_type(),
+            position,
+            velocity,
+            pitch,
+            yaw,
+            owner.unwrap_or(0),
+        )];
+        let mut viewers = HashSet::new();
+        self.sim_sync_viewers(id, position, &mut viewers, &spawn, &[]);
+        self.sim.hurting.insert(
+            id,
+            HurtingProjectile {
+                kind,
+                owner,
+                position,
+                velocity,
+                viewers,
+            },
+        );
+        Some(id)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -642,6 +727,7 @@ impl InstanceDir {
         self.sim_tick_falling(&ctx);
         self.sim_process_gravity(&ctx);
         self.sim_tick_arrows(&ctx, now);
+        self.sim_tick_hurting(&ctx, now);
         self.sim_tick_rockets(&ctx, now);
         self.sim_tick_throwables(&ctx, now);
         self.sim_tick_bobbers(&ctx, now);
@@ -1802,6 +1888,141 @@ impl InstanceDir {
             ];
             self.sim_sync_viewers(id, arrow.position, &mut arrow.viewers, &spawn, &update);
             self.sim.arrows.insert(id, arrow);
+        }
+    }
+
+    /// `AbstractHurtingProjectile.tick`: constant-velocity flight (no gravity,
+    /// no drag at `acceleration_power` 0) with 4 substeps; an entity hit deals
+    /// damage + the kind's effect, a block hit despawns (the skull explodes on
+    /// either). Mirrors the arrow substep/collision structure minus stick/pickup.
+    fn sim_tick_hurting(&mut self, ctx: &WorldCtx, now: Instant) {
+        let ids: Vec<i32> = self.sim.hurting.keys().copied().collect();
+        for id in ids {
+            let Some(mut proj) = self.sim.hurting.remove(&id) else {
+                continue;
+            };
+            let shooter = proj.owner.unwrap_or(0);
+            let mut hit_player = None;
+            let mut hit_mob = None;
+            let mut hit_block = None;
+            let solid = |p: [f64; 3]| -> bool {
+                let bp = [
+                    p[0].floor() as i32,
+                    p[1].floor() as i32,
+                    p[2].floor() as i32,
+                ];
+                let mat = ctx.terrain.block(bp);
+                let rel = [
+                    p[0] - bp[0] as f64,
+                    p[1] - bp[1] as f64,
+                    p[2] - bp[2] as f64,
+                ];
+                mat.info().boxes.iter().any(|b| {
+                    rel[0] >= b[0]
+                        && rel[0] <= b[3]
+                        && rel[1] >= b[1]
+                        && rel[1] <= b[4]
+                        && rel[2] >= b[2]
+                        && rel[2] <= b[5]
+                })
+            };
+            for step in 1..=4 {
+                let frac = f64::from(step) / 4.0;
+                let probe = [
+                    proj.position[0] + proj.velocity[0] * frac,
+                    proj.position[1] + proj.velocity[1] * frac,
+                    proj.position[2] + proj.velocity[2] * frac,
+                ];
+                let found = self
+                    .sim_find_arrow_target(shooter, probe)
+                    .or_else(|| self.sim_find_mob_target(shooter, probe))
+                    .filter(|&t| self.player_hit_by_projectile(t));
+                if let Some(target) = found {
+                    if self.members.contains_key(&target) {
+                        hit_player = Some((target, probe));
+                    } else {
+                        hit_mob = Some((target, probe));
+                    }
+                    break;
+                }
+                if solid(probe) {
+                    hit_block = Some(probe);
+                    break;
+                }
+            }
+            // `WitherSkull.onHit`: the radius-1 explosion lands on any hit.
+            // Captures only Copy values so `proj` can still move in the
+            // no-hit branch below.
+            let is_skull = proj.kind == HurtingKind::WitherSkull;
+            let explode = |this: &mut Self, at: [f64; 3], owner: Option<i32>| {
+                if is_skull {
+                    this.sim_explode_center(at, 1.0, true, ctx, now, None, owner.map(|o| (o, id)));
+                }
+            };
+            if let Some((target, probe)) = hit_player {
+                self.apply_hurting_projectile_hit(
+                    proj.kind,
+                    proj.owner,
+                    id,
+                    target,
+                    probe,
+                    proj.velocity,
+                    now,
+                );
+                explode(self, probe, proj.owner);
+                self.sim_despawn(id, proj.viewers);
+                continue;
+            }
+            if let Some((target, probe)) = hit_mob {
+                // LIMIT: a mob victim takes the unscaled base damage (no
+                // difficulty scaling and no player attribution); no combat row
+                // asserts a hurting-projectile hit on a mob.
+                let base = if proj.kind == HurtingKind::WitherSkull {
+                    8.0f32
+                } else {
+                    5.0
+                };
+                let h = (proj.velocity[0].powi(2) + proj.velocity[2].powi(2))
+                    .sqrt()
+                    .max(0.01);
+                let kb = [proj.velocity[0] / h * 0.4, 0.35, proj.velocity[2] / h * 0.4];
+                self.mob_hurt(target, base, kb, now);
+                explode(self, probe, proj.owner);
+                self.sim_despawn(id, proj.viewers);
+                continue;
+            }
+            if let Some(probe) = hit_block {
+                explode(self, probe, proj.owner);
+                self.sim_despawn(id, proj.viewers);
+                continue;
+            }
+            // No hit: advance one tick (constant velocity) and sync viewers.
+            for i in 0..3 {
+                proj.position[i] += proj.velocity[i];
+            }
+            let (pitch, yaw) = dir_angles(proj.velocity);
+            let spawn = vec![pvp::spawn_entity(
+                id,
+                proj.kind.entity_type(),
+                proj.position,
+                proj.velocity,
+                pitch,
+                yaw,
+                shooter,
+            )];
+            let snap = EntitySnapshot {
+                position: proj.position,
+                rotation: [0.; 2],
+                on_ground: false,
+                crouching: false,
+                sprinting: false,
+            };
+            let update = vec![
+                presence::position(id, snap),
+                pvp::velocity(id, proj.velocity),
+            ];
+            self.sim_sync_viewers(id, proj.position, &mut proj.viewers, &spawn, &update);
+            self.sim.hurting.insert(id, proj);
         }
     }
 

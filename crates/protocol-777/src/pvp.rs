@@ -425,6 +425,8 @@ pub const ENTITY_IRON_GOLEM: i32 = 71;
 pub const ENTITY_DROWNED: i32 = 39;
 /// `EntityTypes.WOLF` (generated ENTITY_TYPES index 152).
 pub const ENTITY_WOLF: i32 = 152;
+/// `EntityTypes.WITHER_SKULL` (generated ENTITY_TYPES index 151).
+pub const ENTITY_WITHER_SKULL: i32 = 151;
 pub const ENTITY_VINDICATOR: i32 = 144;
 /// `minecraft:blaze` network id (harness `ENTITY_TYPES` index 14).
 pub const ENTITY_BLAZE: i32 = 14;

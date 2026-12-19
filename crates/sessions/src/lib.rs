@@ -1458,9 +1458,13 @@ impl Service {
         kind: &str,
         pos: [f64; 3],
     ) -> Result<i32, control::ControlError> {
-        self.spawn_mob_inner(world, kind, pos, None, None).await
+        self.spawn_mob_inner(world, kind, pos, None, None, false, None)
+            .await
     }
-    /// `/summon`-style spawn with an SNBT tag (equipment mainhand + owner).
+    /// `/summon`-style spawn with an SNBT tag (equipment mainhand, owner,
+    /// `NoAI`, fixed `UUID`). Hurting projectiles (`small_fireball`,
+    /// `wither_skull`) route through `SummonProjectile` and reply with the
+    /// spawned entity id.
     pub async fn spawn_mob_configured(
         &self,
         world: WorldHandle,
@@ -1468,15 +1472,45 @@ impl Service {
         pos: [f64; 3],
         nbt: Option<&str>,
     ) -> Result<i32, control::ControlError> {
+        let projectile = match commands::handlers::summoned_from_snbt(kind, nbt) {
+            Some(
+                w @ (replication::Summoned::SmallFireball { .. }
+                | replication::Summoned::WitherSkull { .. }),
+            ) => Some(w),
+            _ => None,
+        };
+        if let Some(what) = projectile {
+            if !pos.iter().all(|v| v.is_finite() && v.abs() <= 99_950.0) {
+                return Err(control::ControlError::InvalidRequest);
+            }
+            let world_id = self.worlds.validate_world(world)?;
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            self.hub()
+                .await
+                .control_world(
+                    world_id,
+                    replication::WorldOp::SummonProjectile {
+                        what,
+                        pos,
+                        reply: tx,
+                    },
+                )
+                .map_err(|_| control::ControlError::Backpressure)?;
+            return Ok(rx.await.unwrap_or(0));
+        }
+        let (owner, uuid, no_ai) = commands::handlers::mob_nbt_from_snbt(nbt);
         self.spawn_mob_inner(
             world,
             kind,
             pos,
             commands::handlers::equipment_from_snbt(nbt),
-            commands::handlers::owner_from_snbt(nbt),
+            owner,
+            no_ai,
+            uuid,
         )
         .await
     }
+    #[allow(clippy::too_many_arguments)]
     async fn spawn_mob_inner(
         &self,
         world: WorldHandle,
@@ -1484,6 +1518,8 @@ impl Service {
         pos: [f64; 3],
         equipment: Option<smolmc_protocol_777::pvp::Item>,
         owner: Option<[u8; 16]>,
+        no_ai: bool,
+        uuid: Option<[u8; 16]>,
     ) -> Result<i32, control::ControlError> {
         let Some(mob_kind) = replication::mobs::MobKind::from_name(kind) else {
             return Err(control::ControlError::InvalidRequest);
@@ -1505,6 +1541,8 @@ impl Service {
                     hang: replication::HangFlags::default(),
                     veh: replication::VehFlags::default(),
                     owner,
+                    no_ai,
+                    uuid,
                     reply: Some(tx),
                 },
             )
