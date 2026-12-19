@@ -5585,6 +5585,7 @@ impl InstanceDir {
         target: i32,
         pose: EntitySnapshot,
         reach: f64,
+        now: Instant,
     ) -> bool {
         use crate::replication::entities::{HurtingKind, SpecialKind};
         // Classify with Copy fields, then release the borrow before acting.
@@ -5727,9 +5728,31 @@ impl InstanceDir {
                         true
                     }
                 }
-                // `EndCrystal.hurtServer` explodes — pending the crystal
-                // slice; decline silently for now.
-                SpecialKind::EndCrystal { .. } => false,
+                // `EndCrystal.hurtServer`: an `Invulnerable` crystal is
+                // `isInvulnerableToBase` → false → NODAMAGE; otherwise the
+                // crystal is removed and explodes (power 6, `player_explosion`,
+                // direct crystal, cause attacker) → true → `[strong]`.
+                SpecialKind::EndCrystal { invulnerable } => {
+                    if invulnerable {
+                        self.sound(
+                            attacker,
+                            "minecraft:entity.player.attack.nodamage",
+                            pose.position,
+                        );
+                        true
+                    } else {
+                        if let Some(s) = self.sim.specials.remove(&target) {
+                            self.sim_despawn(target, s.viewers);
+                        }
+                        self.sim_crystal_explode(attacker, target, position, now);
+                        self.sound(
+                            attacker,
+                            "minecraft:entity.player.attack.strong",
+                            pose.position,
+                        );
+                        true
+                    }
+                }
             },
         }
     }
@@ -6199,7 +6222,7 @@ impl InstanceDir {
                 let pose = source.state;
                 let reach = if game.mode == 1 { 8.0 } else { 6.0 };
                 drop(game);
-                if is_sim && self.sim_entity_attacked(id, target, pose, reach) {
+                if is_sim && self.sim_entity_attacked(id, target, pose, reach, now) {
                     return;
                 }
                 let mut game = shared.lock().unwrap();

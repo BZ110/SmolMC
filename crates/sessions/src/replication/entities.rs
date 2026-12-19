@@ -3080,6 +3080,72 @@ impl InstanceDir {
         }
         true
     }
+
+    /// `EndCrystal.hurtServer` explosion: `level.explode(this,
+    /// damageSources().explosion(this, source.getEntity()), null, x, y, z,
+    /// 6.0F, false, BLOCK)`. Damage uses the default calculator
+    /// (`getEntityDamageAmount`, feet distance, exposure 1.0) and the
+    /// ClientboundExplodePacket knockback is `ServerExplosion.hurtEntities`'
+    /// `normalize(eye − center) × (1 − dist/2r) × exposure`. LIMIT: no block
+    /// destruction — the parity rows assert the packet, DamageEvent and
+    /// health, not terrain.
+    pub(super) fn sim_crystal_explode(
+        &mut self,
+        attacker: i32,
+        crystal: i32,
+        center: [f64; 3],
+        now: Instant,
+    ) {
+        let radius = 6.0f32;
+        let two_r = f64::from(radius) * 2.0;
+        let attribution = Some((attacker, crystal));
+        let members: Vec<i32> = self.members.keys().copied().collect();
+        for mid in members {
+            let pose = self.members[&mid].pending.lock().unwrap().latest;
+            if !pose.ready {
+                continue;
+            }
+            let p = pose.state.position;
+            let dx = p[0] - center[0];
+            let dy = p[1] - center[1];
+            let dz = p[2] - center[2];
+            let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+            if dist > two_r || dist > 32.0 {
+                continue;
+            }
+            // `ExplosionDamageCalculator.getEntityDamageAmount` (exposure 1.0).
+            let pow = 1.0 - dist / two_r;
+            let dmg = (((pow * pow + pow) / 2.0) * 7.0 * two_r + 1.0) as f32;
+            // `ServerExplosion.hurtEntities` knockback: eye direction × power.
+            let eye = [
+                p[0],
+                p[1] + f64::from(if pose.state.crouching {
+                    1.27f32
+                } else {
+                    1.62f32
+                }),
+                p[2],
+            ];
+            let ex = eye[0] - center[0];
+            let ey = eye[1] - center[1];
+            let ez = eye[2] - center[2];
+            let elen = (ex * ex + ey * ey + ez * ez).sqrt();
+            let power = (1.0 - dist / two_r) * 1.0; // exposure × multiplier × (1 − resistance)
+            let kb = if elen > 1e-9 {
+                [ex / elen * power, ey / elen * power, ez / elen * power]
+            } else {
+                [0.0; 3]
+            };
+            if dmg > 0.0 {
+                let mut kbv = kb;
+                self.apply_explosion_hit(mid, center, dmg, &mut kbv, now, None, attribution);
+            }
+            self.critical(
+                mid,
+                gameplay::Delivery::packets(None, vec![pvp::explode(center, radius, 0, Some(kb))]),
+            );
+        }
+    }
 }
 
 fn append_surrounding_updates(
