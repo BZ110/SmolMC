@@ -456,6 +456,10 @@ pub const ENTITY_HORSE: i32 = 67;
 pub const ENTITY_NAUTILUS: i32 = 89;
 /// `EntityTypes.ENDER_DRAGON` (generated ENTITY_TYPES index 44).
 pub const ENTITY_ENDER_DRAGON: i32 = 44;
+/// `EntityTypes.STRAY` (generated ENTITY_TYPES index 131).
+pub const ENTITY_STRAY: i32 = 131;
+/// `EntityTypes.STRIDER` (generated ENTITY_TYPES index 132).
+pub const ENTITY_STRIDER: i32 = 132;
 pub const ENTITY_VINDICATOR: i32 = 144;
 /// `minecraft:blaze` network id (harness `ENTITY_TYPES` index 14).
 pub const ENTITY_BLAZE: i32 = 14;

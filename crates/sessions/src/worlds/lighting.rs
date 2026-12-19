@@ -135,43 +135,17 @@ impl Worlds {
                             if let Some(worlds) = weak.upgrade() {
                                 let (result, furnaces) = {
                                     let mut c = worlds.catalog.lock().unwrap();
-                                    let occupied = edits
-                                        .iter()
-                                        .filter(|(pos, m)| {
-                                            let prev = original
-                                                .override_at(*pos)
-                                                .unwrap_or_else(|| base.material(*pos));
-                                            let toggle = (m.is_oak_door() && prev.is_oak_door())
-                                                || (m.is_oak_trapdoor() && prev.is_oak_trapdoor())
-                                                || (m.is_oak_fence_gate()
-                                                    && prev.is_oak_fence_gate());
-                                            !m.info().boxes.is_empty() && !toggle
-                                        })
-                                        .any(|(pos, m)| {
-                                            c.worlds
-                                                .get(&handle.id)
-                                                .into_iter()
-                                                .flat_map(|runtime| &runtime.collision_players)
-                                                .filter_map(|entity| {
-                                                    c.players[entity].game.as_ref()
-                                                })
-                                                .any(|g| {
-                                                    g.try_lock().map_or(true, |g| {
-                                                        !g.dead
-                                                            && g.occupies_boxes(
-                                                                *pos,
-                                                                m.info().boxes,
-                                                            )
-                                                    })
-                                                })
-                                        });
-                                    let result = if occupied {
-                                        Err(WorldError::Busy)
-                                    } else {
-                                        compute.and_then(|overlay| {
-                                            c.manager.commit_prepared(handle, &original, overlay)
-                                        })
-                                    };
+                                    // `Level.setBlock` places unconditionally:
+                                    // no player-occupancy rejection. A block
+                                    // placed into a live player's head cell is
+                                    // exactly how suffocation works
+                                    // (`Entity.isInWall`), and the combat audit
+                                    // rows fixture it; the collision
+                                    // consequences are gameplay (the player
+                                    // suffocates / is pushed out on movement).
+                                    let result = compute.and_then(|overlay| {
+                                        c.manager.commit_prepared(handle, &original, overlay)
+                                    });
                                     if c.light_pending.get(&handle.id) == Some(&handle) {
                                         c.light_pending.remove(&handle.id);
                                     }

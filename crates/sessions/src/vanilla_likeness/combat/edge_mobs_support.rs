@@ -196,7 +196,9 @@ pub(super) async fn summon(
 ) -> i32 {
     match b {
         Backend::SmolMc(s) => {
-            let id = s.fixture_mob(kind, pos).await;
+            // The NBT analogue of `/summon`: NoAI and friends apply on both
+            // backends (a NoAI mob stays where the test places it).
+            let id = s.fixture_mob_configured(kind, pos, stock_nbt).await;
             s.tick(1).await;
             id
         }

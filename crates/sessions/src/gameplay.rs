@@ -99,6 +99,10 @@ pub struct DamageTypes {
     pub freeze: i32,
     /// `minecraft:sweet_berry_bush` (`SweetBerryBushBlock.entityInside`).
     pub sweet_berry_bush: i32,
+    /// `minecraft:campfire` (`CampfireBlock.entityInside`, lit only).
+    pub campfire: i32,
+    /// `minecraft:cramming` (`LivingEntity.pushEntities`).
+    pub cramming: i32,
     /// `minecraft:mace_smash` (`MaceItem.getItemDamageSource`, emitted only
     /// when `canSmashAttack`: fall distance > 1.5).
     pub mace_smash: i32,

@@ -487,7 +487,12 @@ impl Material {
     }
     /// `BlockState.isSuffocating` for the common case: a full opaque cube.
     pub fn suffocating(self) -> bool {
-        self.solid() && self.opacity() == 15
+        // Vanilla `isSuffocating`: `Blocks.SOUL_SAND` overrides to always
+        // (its 14/16 collision shape would fail the default
+        // `blocksMotion && full shape` predicate); `solid && opacity 15`
+        // approximates the default for the rest (glass/leaves stay out
+        // through opacity, slabs through `solid`).
+        self.block().name == "minecraft:soul_sand" || (self.solid() && self.opacity() == 15)
     }
     pub fn is_white_bed(self) -> bool {
         matches!(

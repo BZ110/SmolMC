@@ -96,6 +96,13 @@ pub enum MobKind {
     /// player cause or `#always_hurts_ender_dragons`, and body hits take
     /// `d / 4 + min(d, 1)`.
     EnderDragon,
+    /// `EntityTypes.STRIDER`: 20 health, `sized(0.9F, 1.7F)`, fire-immune;
+    /// `#freeze_hurts_extra_types` (freeze damage ×5).
+    Strider,
+    /// `EntityTypes.STRAY`: 20 health (Skeleton base), `sized(0.6F, 1.99F)`,
+    /// undead, burns in daylight; `#freeze_immune_entity_types`
+    /// (`canFreeze` false).
+    Stray,
     /// `EntityTypes.ELDER_GUARDIAN`: an `ElderGuardian` — 80 health,
     /// `ATTACK_DAMAGE` 8, `sized(1.9975, 1.9975)`; the same
     /// `GuardianAttackGoal` beam with a 60-tick duration, a +2 magic
@@ -159,6 +166,8 @@ impl MobKind {
             "horse" => Some(Self::Horse),
             "nautilus" => Some(Self::Nautilus),
             "ender_dragon" => Some(Self::EnderDragon),
+            "strider" => Some(Self::Strider),
+            "stray" => Some(Self::Stray),
             "skeleton" => Some(Self::Skeleton),
             "creeper" => Some(Self::Creeper),
             "blaze" => Some(Self::Blaze),
@@ -195,6 +204,8 @@ impl MobKind {
             pvp::ENTITY_HORSE => Some(Self::Horse),
             pvp::ENTITY_NAUTILUS => Some(Self::Nautilus),
             pvp::ENTITY_ENDER_DRAGON => Some(Self::EnderDragon),
+            pvp::ENTITY_STRAY => Some(Self::Stray),
+            pvp::ENTITY_STRIDER => Some(Self::Strider),
             pvp::ENTITY_SKELETON => Some(Self::Skeleton),
             pvp::ENTITY_CREEPER => Some(Self::Creeper),
             pvp::ENTITY_BLAZE => Some(Self::Blaze),
@@ -226,6 +237,8 @@ impl MobKind {
             Self::Horse => pvp::ENTITY_HORSE,
             Self::Nautilus => pvp::ENTITY_NAUTILUS,
             Self::EnderDragon => pvp::ENTITY_ENDER_DRAGON,
+            Self::Stray => pvp::ENTITY_STRAY,
+            Self::Strider => pvp::ENTITY_STRIDER,
             Self::Skeleton => pvp::ENTITY_SKELETON,
             Self::Creeper => pvp::ENTITY_CREEPER,
             Self::Blaze => pvp::ENTITY_BLAZE,
@@ -286,6 +299,9 @@ impl MobKind {
             Self::Nautilus => 15.0,
             // `EnderDragon.createAttributes`: MAX_HEALTH 200.
             Self::EnderDragon => 200.0,
+            // `Strider.createAttributes`: MAX_HEALTH 20; `Stray` inherits
+            // the Skeleton base 20.
+            Self::Strider | Self::Stray => 20.0,
             // `IronGolem.createAttributes`: MAX_HEALTH 100.
             Self::IronGolem => 100.0,
             Self::Blaze | Self::WitherSkeleton => 20.0,
@@ -324,6 +340,10 @@ impl MobKind {
             Self::Nautilus => (0.875, 0.95),
             // `EntityTypes.ENDER_DRAGON`: `sized(16.0F, 8.0F)`.
             Self::EnderDragon => (16.0, 8.0),
+            // `EntityTypes.STRIDER`: `sized(0.9F, 1.7F)`.
+            Self::Strider => (0.9, 1.7),
+            // `EntityTypes.STRAY`: `sized(0.6F, 1.99F)`.
+            Self::Stray => (0.6, 1.99),
             // `EntityTypes.ELDER_GUARDIAN`: `sized(1.9975F, 1.9975F)`.
             Self::ElderGuardian => (1.9975, 1.9975),
             // `EntityTypes.CHICKEN`: `sized(0.4F, 0.7F)`.
@@ -367,7 +387,7 @@ impl MobKind {
     pub const fn burns_in_daylight(self) -> bool {
         matches!(
             self,
-            Self::Zombie | Self::Husk | Self::Vindicator | Self::Skeleton
+            Self::Zombie | Self::Husk | Self::Vindicator | Self::Skeleton | Self::Stray
         )
     }
 
@@ -376,7 +396,11 @@ impl MobKind {
     pub const fn fire_immune(self) -> bool {
         matches!(
             self,
-            Self::Blaze | Self::WitherSkeleton | Self::WitherBoss | Self::EnderDragon
+            Self::Blaze
+                | Self::WitherSkeleton
+                | Self::WitherBoss
+                | Self::EnderDragon
+                | Self::Strider
         )
     }
 
@@ -384,8 +408,25 @@ impl MobKind {
     pub const fn undead(self) -> bool {
         matches!(
             self,
-            Self::Zombie | Self::Husk | Self::Drowned | Self::Skeleton | Self::WitherSkeleton
+            Self::Zombie
+                | Self::Husk
+                | Self::Drowned
+                | Self::Skeleton
+                | Self::WitherSkeleton
+                | Self::Stray
         )
+    }
+
+    /// `Entity.canFreeze`: `#minecraft:freeze_immune_entity_types`
+    /// (stray, polar_bear, snow_golem, wither) never freeze.
+    pub const fn can_freeze(self) -> bool {
+        !matches!(self, Self::Stray | Self::WitherBoss)
+    }
+
+    /// `#minecraft:freeze_hurts_extra_types` (strider, blaze, magma_cube):
+    /// freeze damage ×5.
+    pub const fn freeze_extra(self) -> bool {
+        matches!(self, Self::Strider | Self::Blaze)
     }
 
     /// `Attributes.ARMOR` (`Zombie.createAttributes`: 2).
@@ -449,6 +490,8 @@ impl MobKind {
             Self::Horse => "horse",
             Self::Nautilus => "nautilus",
             Self::EnderDragon => "ender_dragon",
+            Self::Stray => "stray",
+            Self::Strider => "strider",
             Self::Skeleton => "skeleton",
             Self::Creeper => "creeper",
             Self::Blaze => "blaze",
@@ -524,6 +567,10 @@ impl MobKind {
             Self::Horse => vec![],
             Self::Nautilus => vec![],
             Self::EnderDragon => vec![],
+            // LIMIT: the strider/stray loot tables are the drops lane's;
+            // no combat row asserts them.
+            Self::Stray => vec![],
+            Self::Strider => vec![],
             // LIMIT: the elder guardian loot table is the drops lane's;
             // no combat row asserts it.
             Self::ElderGuardian => vec![],
@@ -567,6 +614,11 @@ pub(super) struct Mob {
     /// wolf armor, horse/nautilus armor, or a sulfur cube's swallowed
     /// block. `None` when the tag carries no body slot.
     pub body: Option<Item>,
+    /// `LivingEntity` freezing: ticks accumulated while in powder snow
+    /// (capped at `getTicksRequiredToFreeze` = 140) and the mob's own
+    /// tick counter for the `tickCount % 40` freeze-damage cadence.
+    ticks_frozen: u16,
+    hazard_tick: u32,
     /// `TamableAnimal.owner`: the player entity id recorded by `Owner:[I;..]`
     /// summon NBT. Only a tamed wolf retaliates for its owner, so this is
     /// set at spawn and never changes.
@@ -799,7 +851,7 @@ impl Mob {
         packets
     }
 
-    fn aabb(&self) -> Aabb {
+    pub(super) fn aabb(&self) -> Aabb {
         mob_box(self.kind, self.position)
     }
 
@@ -929,6 +981,8 @@ impl InstanceDir {
             on_ground: false,
             equipment,
             body,
+            ticks_frozen: 0,
+            hazard_tick: 0,
             owner: None,
             no_ai: false,
             uuid: None,
@@ -1968,6 +2022,44 @@ impl InstanceDir {
                 self.hurt_mob(id, damage, false, now, None, |mob, fresh| {
                     let event = if fresh {
                         vec![pvp::damage(id, 0, damage_type)]
+                    } else {
+                        Vec::new()
+                    };
+                    (mob.velocity, event)
+                });
+                mob = self.mobs.entities.remove(&id).unwrap();
+            }
+
+            // `InsideBlockEffectType.FREEZE` + `LivingEntity.aiStep`: powder
+            // snow raises the frozen counter +1/tick (capped at
+            // `getTicksRequiredToFreeze` = 140) while the mob can freeze,
+            // outside it decays -2/tick, and a 1.0 freeze hit lands at
+            // every 40th tick once fully frozen — ×5 for
+            // `#freeze_hurts_extra_types` (strider, blaze). LIMIT: the feet
+            // cell only (no partial snow-depth shape).
+            mob.hazard_tick += 1;
+            let feet = [
+                mob.position[0].floor() as i32,
+                mob.position[1].floor() as i32,
+                mob.position[2].floor() as i32,
+            ];
+            let in_snow = ctx.terrain.block(feet).block().name == "minecraft:powder_snow";
+            if in_snow && mob.kind.can_freeze() {
+                mob.ticks_frozen = (mob.ticks_frozen + 1).min(140);
+            } else {
+                mob.ticks_frozen = mob.ticks_frozen.saturating_sub(2);
+            }
+            if in_snow
+                && mob.kind.can_freeze()
+                && mob.ticks_frozen >= 140
+                && mob.hazard_tick % 40 == 0
+            {
+                let damage = if mob.kind.freeze_extra() { 5.0 } else { 1.0 };
+                let freeze_type = crate::damage::id("freeze").unwrap_or(0);
+                self.mobs.entities.insert(id, mob);
+                self.hurt_mob(id, damage, false, now, None, |mob, fresh| {
+                    let event = if fresh {
+                        vec![pvp::damage(id, 0, freeze_type)]
                     } else {
                         Vec::new()
                     };

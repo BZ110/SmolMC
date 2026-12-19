@@ -275,6 +275,8 @@ impl RegistrySet {
         let mut in_wall_id = None;
         let mut freeze_id = None;
         let mut sweet_berry_bush_id = None;
+        let mut campfire_id = None;
+        let mut cramming_id = None;
         let mut mace_smash_id = None;
         let mut trident_id = None;
         let mut wind_charge_id = None;
@@ -344,6 +346,8 @@ impl RegistrySet {
                 in_wall_id = find_id("minecraft:in_wall");
                 freeze_id = find_id("minecraft:freeze");
                 sweet_berry_bush_id = find_id("minecraft:sweet_berry_bush");
+                campfire_id = find_id("minecraft:campfire");
+                cramming_id = find_id("minecraft:cramming");
                 mace_smash_id = find_id("minecraft:mace_smash");
                 trident_id = find_id("minecraft:trident");
                 wind_charge_id = find_id("minecraft:wind_charge");
@@ -461,6 +465,8 @@ impl RegistrySet {
             in_wall: in_wall_id.unwrap_or(player_damage_id),
             freeze: freeze_id.unwrap_or(player_damage_id),
             sweet_berry_bush: sweet_berry_bush_id.unwrap_or(player_damage_id),
+            campfire: campfire_id.unwrap_or(player_damage_id),
+            cramming: cramming_id.unwrap_or(player_damage_id),
             mace_smash: mace_smash_id.unwrap_or(player_damage_id),
             generic_kill: generic_kill_id.unwrap_or(player_damage_id),
         };

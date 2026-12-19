@@ -2093,6 +2093,7 @@ impl InstanceDir {
                 || hz.sweet_berry
                 || hz.magma
                 || hz.in_wall
+                || hz.campfire > 0.
             {
                 return true;
             }
@@ -2303,6 +2304,12 @@ impl InstanceDir {
                 if hz.in_wall {
                     damages.push((1.0, game.damage_types.in_wall, false, None));
                 }
+                if hz.campfire > 0. {
+                    // `CampfireBlock.entityInside`: lit and a LivingEntity
+                    // → `hurt(campfire(), fireDamage)`; the burning effects
+                    // sound (`hurt_on_fire`) follows the type's effects.
+                    damages.push((hz.campfire, game.damage_types.campfire, true, None));
+                }
                 game.hazard_tick += 1;
                 // `InsideBlockEffectType.FREEZE` + `LivingEntity.aiStep`:
                 // +1/tick capped at 140 while frozen-capable, -2/tick
@@ -2337,6 +2344,28 @@ impl InstanceDir {
                     })
                 {
                     damages.push((1.0, game.damage_types.sweet_berry_bush, true, None));
+                }
+                // `LivingEntity.pushEntities` cramming: the rule enabled and
+                // more pushable entities than `max_entity_cramming - 1` share
+                // this cell — every fourth tick the player takes 6.0
+                // `cramming` damage (bypasses armor). LIMIT: no push
+                // separation (coincident centres push nothing below 0.01).
+                let cramming = self.rules.get(crate::gamerules::Rule::MaxEntityCramming);
+                if cramming > 0 {
+                    let body = smolmc_world::collision::Aabb::player(p, false);
+                    let count = self
+                        .mobs
+                        .entities
+                        .values()
+                        .filter(|m| m.is_alive() && m.aabb().intersects(body))
+                        .count();
+                    if count as i32 > cramming - 1 {
+                        let mut seed = [0u8; 4];
+                        let _ = openssl::rand::rand_bytes(&mut seed);
+                        if u32::from_le_bytes(seed) % 4 == 0 {
+                            damages.push((6.0, game.damage_types.cramming, false, None));
+                        }
+                    }
                 }
                 game.hazard_prev_pos = Some(p);
 
@@ -7122,6 +7151,9 @@ struct BlockHazards {
     bush_age: &'static str,
     magma: bool,
     in_wall: bool,
+    /// `CampfireBlock.entityInside` fire damage while standing in a lit
+    /// campfire cell: 1 (campfire) or 2 (soul campfire); 0 when none.
+    campfire: f32,
 }
 
 fn block_hazards(
@@ -7165,6 +7197,18 @@ fn block_hazards(
                     "minecraft:sweet_berry_bush" => {
                         hz.sweet_berry = true;
                         hz.bush_age = b.property("age").unwrap_or("0");
+                    }
+                    // `CampfireBlock.entityInside`: lit campfires hurt for
+                    // their fire damage (CAMPFIRE 1, SOUL_CAMPFIRE 2).
+                    "minecraft:campfire" | "minecraft:soul_campfire" => {
+                        if b.property("lit") == Some("true") {
+                            let dmg = if b.block().name == "minecraft:soul_campfire" {
+                                2.0
+                            } else {
+                                1.0
+                            };
+                            hz.campfire = hz.campfire.max(dmg);
+                        }
                     }
                     _ => {}
                 }
@@ -7365,6 +7409,8 @@ fn mob_type_name(kind: super::mobs::MobKind) -> &'static str {
         MobKind::Horse => "horse",
         MobKind::Nautilus => "nautilus",
         MobKind::EnderDragon => "ender_dragon",
+        MobKind::Stray => "stray",
+        MobKind::Strider => "strider",
         MobKind::Skeleton => "skeleton",
         MobKind::Creeper => "creeper",
         MobKind::Blaze => "blaze",
