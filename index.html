@@ -65,7 +65,7 @@
   <section class="about">
     <div class="intro">
       <h2>The Easy Explanation</h2>
-      <p>SmolMC is Minecraft server software, written in Rust, for Minecraft Java Edition 26.3. It's built mainly for minigame and arena networks: instead of launching a new server process per match, one SmolMC process runs hundreds or thousands of small, fully isolated worlds that all share the same terrain while keeping their own edits. A world with nobody in it costs nothing &mdash; no simulation loop, no timers, no background work. And the performance is extreme: it idles around 11 MiB of RAM on a single thread, serves over a million position updates per second, has held 65,536 simultaneous connections, and survived an 8-hour soak test with zero errors. In short: it exists to run lots of small game worlds fast and cheap.</p>
+      <p>SmolMC is Minecraft server software, written in Rust, for Minecraft Java Edition 26.3. It's built mainly for minigame and arena networks: instead of launching a new server process per match, one SmolMC process runs hundreds or thousands of small, fully isolated worlds that all share the same terrain while keeping their own edits. A world with nobody in it costs nothing -- no simulation loop, no timers, no background work. And the performance is extreme: it idles around 11 MiB of RAM on a single thread, serves over a million position updates per second, has held 65,536 simultaneous connections, and survived an 8-hour soak test with zero errors. In short: it exists to run lots of small game worlds fast and cheap.</p>
     </div>
     <div class="grid">
       <div class="mod">
@@ -78,14 +78,14 @@
         <h2>Architecture</h2>
         <p>One Rust process, crate per responsibility, no thread per world:</p>
         <ul>
-          <li><code>protocol-777</code> &mdash; bounded codecs and state machine; no speculative fields.</li>
-          <li><code>network</code> &mdash; framing, compression, encryption, bounded input queues.</li>
-          <li><code>auth</code> &mdash; online-mode profile verification.</li>
-          <li><code>sessions</code> &mdash; connection/session actors: keepalive, interest/visibility.</li>
-          <li><code>world</code> &mdash; template &rarr; instance lifecycle; sparse chunk COW overlays.</li>
-          <li><code>chunks</code> &mdash; palettes, lighting data, chunk packet encoding/cache.</li>
-          <li><code>bridge</code> &mdash; optional Java SDK over out-of-process IPC.</li>
-          <li><code>server</code> &mdash; thin composition root.</li>
+          <li><code>protocol-777</code> -- bounded codecs and state machine; no speculative fields.</li>
+          <li><code>network</code> -- framing, compression, encryption, bounded input queues.</li>
+          <li><code>auth</code> -- online-mode profile verification.</li>
+          <li><code>sessions</code> -- connection/session actors: keepalive, interest/visibility.</li>
+          <li><code>world</code> -- template &rarr; instance lifecycle; sparse chunk COW overlays.</li>
+          <li><code>chunks</code> -- palettes, lighting data, chunk packet encoding/cache.</li>
+          <li><code>bridge</code> -- optional Java SDK over out-of-process IPC.</li>
+          <li><code>server</code> -- thin composition root.</li>
         </ul>
         <p>Immutable shared templates are never mutated by instance edits; owner-based message passing replaces global locks; identities stay separated (WorldId / TemplateId / StorageId; connection ID &ne; player UUID &ne; entity ID); client input is never trusted; features are off by default.</p>
       </div>
@@ -97,12 +97,12 @@
           <tr><th>Metric</th><th class="num">Measured</th></tr>
           <tr><td>Idle process RSS (single thread)</td><td class="num">10.67 MiB</td></tr>
           <tr><td>Status probe round-trip</td><td class="num">0.554 ms</td></tr>
-          <tr><td>Position packets/s &mdash; 256 clients, 1 world</td><td class="num">1,033,468</td></tr>
+          <tr><td>Position packets/s: 256 clients, 1 world</td><td class="num">1,033,468</td></tr>
           <tr><td>Same 256 clients across 16 worlds (RSS / CPU)</td><td class="num">32.1 MiB / 21.1%</td></tr>
-          <tr><td>Shipped 512-player cap &mdash; position packets/s</td><td class="num">1,316,841</td></tr>
+          <tr><td>Shipped 512-player cap: position packets/s</td><td class="num">1,316,841</td></tr>
           <tr><td>Peak encrypted connections (raised-cap probe)</td><td class="num">65,536</td></tr>
           <tr><td>Clean all-client gameplay run</td><td class="num">24,576 clients</td></tr>
-          <tr><td>20,000 parked empty worlds &mdash; RSS</td><td class="num">17.8 MiB</td></tr>
+          <tr><td>20,000 parked empty worlds: RSS</td><td class="num">17.8 MiB</td></tr>
           <tr><td>World create / reset (p50)</td><td class="num">5.83 / 8.88 &micro;s</td></tr>
         </table>
       </div>
