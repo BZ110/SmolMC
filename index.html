@@ -29,6 +29,9 @@
     .hidden { display: none; }
 
     .about { width: 100%; max-width: 72rem; margin: 0 auto; padding: 1rem 1.25rem 4rem; }
+    .intro { padding: 0 0 .25rem; margin-bottom: 1rem; }
+    .intro h2 { font-size: 1.3rem; font-weight: 600; margin: 0 0 .5rem; }
+    .intro p { color: #c9d1d9; font-size: 1.05rem; line-height: 1.65; margin: 0; }
     .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(21rem, 1fr)); gap: 1rem; align-items: start; }
     .mod { border-top: 1px solid #21262d; padding: 1rem 0 0; }
     .mod h2 { font-size: 1.15rem; font-weight: 600; margin: 0 0 .4rem; }
@@ -60,6 +63,10 @@
   </main>
 
   <section class="about">
+    <div class="intro">
+      <h2>The Easy Explanation</h2>
+      <p>SmolMC is Minecraft server software, written in Rust, for Minecraft Java Edition 26.3. It's built mainly for minigame and arena networks: instead of launching a new server process per match, one SmolMC process runs hundreds or thousands of small, fully isolated worlds that all share the same terrain while keeping their own edits. A world with nobody in it costs nothing &mdash; no simulation loop, no timers, no background work. And the performance is extreme: it idles around 11 MiB of RAM on a single thread, serves over a million position updates per second, has held 65,536 simultaneous connections, and survived an 8-hour soak test with zero errors. In short: it exists to run lots of small game worlds fast and cheap.</p>
+    </div>
     <div class="grid">
       <div class="mod">
         <h2>About</h2>
