@@ -14,12 +14,14 @@
     h1 { margin: 0; padding-top: 2rem; text-align: center; font-size: 3rem; font-weight: 600; }
     .wrap { display: flex; justify-content: center; padding: 1.5rem 1rem 3rem; }
     .card { width: 100%; max-width: 26rem; background: #161b22; border: 1px solid #30363d; border-radius: 10px; padding: 1.25rem; }
-    .btn { display: block; width: 100%; padding: .6rem 1rem; font: inherit; font-size: 1.15rem; color: #e6edf3; background: #238636; border: 1px solid #2ea043; border-radius: 8px; cursor: pointer; }
-    .btn:hover { background: #2ea043; }
+    .btn { display: block; width: 100%; padding: .6rem 1rem; font: inherit; font-size: 1.15rem; color: #e6edf3; background: #21262d; border: 1px solid #30363d; border-radius: 8px; cursor: pointer; }
+    .btn:hover { background: #30363d; }
     .panel { margin-top: 1rem; }
+    .row { display: flex; gap: .75rem; }
+    .row .field { flex: 1; min-width: 0; }
     .field { margin-bottom: .9rem; }
     .field label { display: block; margin-bottom: .3rem; color: #9da7b3; font-size: .95rem; }
-    .locked { float: right; color: #7d8590; font-size: .8rem; }
+    .locked { margin-left: .35rem; color: #7d8590; font-size: .8rem; }
     select { width: 100%; padding: .45rem .5rem; font: inherit; color: #e6edf3; background: #0d1117; border: 1px solid #30363d; border-radius: 6px; }
     select:disabled { color: #7d8590; }
     ul.assets { list-style: none; margin: .4rem 0 0; padding: 0; }
@@ -36,15 +38,17 @@
   <h1>SmolMC</h1>
   <div class="wrap">
     <section class="card">
-      <button class="btn" id="toggle" aria-expanded="false" aria-controls="panel">&#11015; Download</button>
+      <button class="btn" id="toggle" aria-expanded="false" aria-controls="panel">Download</button>
       <div class="panel hidden" id="panel">
-        <div class="field">
-          <label for="version">Minecraft version <span class="locked">&#128274; locked</span></label>
-          <select id="version" disabled><option>26.3</option></select>
-        </div>
-        <div class="field">
-          <label for="build">Build</label>
-          <select id="build"><option>Loading&#8230;</option></select>
+        <div class="row">
+          <div class="field">
+            <label for="version">Minecraft version <span class="locked">&#128274; locked</span></label>
+            <select id="version" disabled><option>26.3</option></select>
+          </div>
+          <div class="field">
+            <label for="build">Build</label>
+            <select id="build"><option>Loading&#8230;</option></select>
+          </div>
         </div>
         <ul class="assets" id="assets"></ul>
         <p class="note hidden" id="note"></p>
