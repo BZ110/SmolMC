@@ -1223,6 +1223,10 @@ fn summoned(path: &str, nbt: Option<&Value>) -> Option<crate::replication::Summo
         },
         "wind_charge" => Summoned::WindCharge { motion },
         "breeze_wind_charge" => Summoned::BreezeWindCharge { motion },
+        "llama_spit" => Summoned::LlamaSpit {
+            motion,
+            owner: owner_uuid(nbt),
+        },
         "shulker_bullet" => Summoned::ShulkerBullet,
         "block_display" => Summoned::BlockDisplay,
         "item_display" => Summoned::ItemDisplay,

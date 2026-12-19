@@ -88,6 +88,9 @@ pub enum MobKind {
     /// rand(9) (15–30) — SmolMC pins the minimum base, the rows read the
     /// synced spawn health. BODY slot carries horse armor.
     Horse,
+    /// `EntityTypes.LLAMA`: `sized(0.9F, 1.87F)` (EntityTypes.java:254);
+    /// the llama row only needs it as the fixed-`UUID` spit owner.
+    Llama,
     /// `EntityTypes.NAUTILUS`: `AbstractNautilus.createAttributes` MAX_HEALTH
     /// 15, `sized(0.875F, 0.95F)`; BODY slot carries nautilus armor.
     Nautilus,
@@ -164,6 +167,7 @@ impl MobKind {
             "witch" => Some(Self::Witch),
             "sulfur_cube" => Some(Self::SulfurCube),
             "horse" => Some(Self::Horse),
+            "llama" => Some(Self::Llama),
             "nautilus" => Some(Self::Nautilus),
             "ender_dragon" => Some(Self::EnderDragon),
             "strider" => Some(Self::Strider),
@@ -202,6 +206,7 @@ impl MobKind {
             pvp::ENTITY_WITCH => Some(Self::Witch),
             pvp::ENTITY_SULFUR_CUBE => Some(Self::SulfurCube),
             pvp::ENTITY_HORSE => Some(Self::Horse),
+            pvp::ENTITY_LLAMA => Some(Self::Llama),
             pvp::ENTITY_NAUTILUS => Some(Self::Nautilus),
             pvp::ENTITY_ENDER_DRAGON => Some(Self::EnderDragon),
             pvp::ENTITY_STRAY => Some(Self::Stray),
@@ -235,6 +240,7 @@ impl MobKind {
             Self::Witch => pvp::ENTITY_WITCH,
             Self::SulfurCube => pvp::ENTITY_SULFUR_CUBE,
             Self::Horse => pvp::ENTITY_HORSE,
+            Self::Llama => pvp::ENTITY_LLAMA,
             Self::Nautilus => pvp::ENTITY_NAUTILUS,
             Self::EnderDragon => pvp::ENTITY_ENDER_DRAGON,
             Self::Stray => pvp::ENTITY_STRAY,
@@ -295,6 +301,9 @@ impl MobKind {
             // `Horse.randomizeAttributes`: 15 + rand(8) + rand(9); SmolMC
             // pins the minimum base (rows read the synced spawn health).
             Self::Horse => 15.0,
+            // No `MAX_HEALTH` override in `Llama.java`; the rows read the
+            // spawn health only as the spit owner's existence.
+            Self::Llama => 15.0,
             // `AbstractNautilus.createAttributes`: MAX_HEALTH 15.
             Self::Nautilus => 15.0,
             // `EnderDragon.createAttributes`: MAX_HEALTH 200.
@@ -336,6 +345,8 @@ impl MobKind {
             Self::SulfurCube => (0.6, 0.6),
             // `EntityTypes.HORSE`: `sized(1.3964844F, 1.6F)`.
             Self::Horse => (1.3964844, 1.6),
+            // `EntityTypes.LLAMA`: `sized(0.9F, 1.87F)`.
+            Self::Llama => (0.9, 1.87),
             // `EntityTypes.NAUTILUS`: `sized(0.875F, 0.95F)`.
             Self::Nautilus => (0.875, 0.95),
             // `EntityTypes.ENDER_DRAGON`: `sized(16.0F, 8.0F)`.
@@ -488,6 +499,7 @@ impl MobKind {
             Self::Witch => "witch",
             Self::SulfurCube => "sulfur_cube",
             Self::Horse => "horse",
+            Self::Llama => "llama",
             Self::Nautilus => "nautilus",
             Self::EnderDragon => "ender_dragon",
             Self::Stray => "stray",
@@ -565,6 +577,7 @@ impl MobKind {
             // LIMIT: the horse/nautilus/dragon loot tables are the drops
             // lane's; no combat row asserts them.
             Self::Horse => vec![],
+            Self::Llama => vec![],
             Self::Nautilus => vec![],
             Self::EnderDragon => vec![],
             // LIMIT: the strider/stray loot tables are the drops lane's;

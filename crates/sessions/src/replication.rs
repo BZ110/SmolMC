@@ -387,6 +387,13 @@ pub enum Summoned {
     Arrow {
         motion: [f64; 3],
     },
+    /// `llama_spit`: straight `Motion`, optional `Owner` UUID (resolved to
+    /// the fixed-UUID owner mob at spawn). The hit deals `spit` 1.0 only
+    /// when the owner is a living entity.
+    LlamaSpit {
+        motion: [f64; 3],
+        owner: Option<[u8; 16]>,
+    },
     /// `small_fireball` (`AbstractHurtingProjectile`): straight `Motion`,
     /// `acceleration_power`, optional `Owner` UUID (resolved to the fixed-UUID
     /// owner mob at spawn). 5.0 `fireball`/`unattributed_fireball` + ignite.

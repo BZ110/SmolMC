@@ -351,6 +351,15 @@ impl InstanceDir {
                             now,
                         )
                         .is_some(),
+                    super::Summoned::LlamaSpit { motion, owner } => self
+                        .sim_spawn_hurting(
+                            super::entities::HurtingKind::LlamaSpit,
+                            pos,
+                            motion,
+                            owner,
+                            now,
+                        )
+                        .is_some(),
                     super::Summoned::WitherSkull { motion, owner, .. } => self
                         .sim_spawn_hurting(
                             super::entities::HurtingKind::WitherSkull,

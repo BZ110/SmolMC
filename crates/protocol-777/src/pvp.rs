@@ -429,6 +429,10 @@ pub const ENTITY_DRAGON_FIREBALL: i32 = 38;
 pub const ENTITY_BREEZE_WIND_CHARGE: i32 = 18;
 /// `shulker_bullet` — generated ENTITY_TYPES index.
 pub const ENTITY_SHULKER_BULLET: i32 = 116;
+/// `llama` — generated ENTITY_TYPES index.
+pub const ENTITY_LLAMA: i32 = 79;
+/// `llama_spit` — generated ENTITY_TYPES index.
+pub const ENTITY_LLAMA_SPIT: i32 = 80;
 /// `block_display` — generated ENTITY_TYPES index.
 pub const ENTITY_BLOCK_DISPLAY: i32 = 15;
 /// `item_display` — generated ENTITY_TYPES index.

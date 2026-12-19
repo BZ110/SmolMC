@@ -215,6 +215,10 @@ pub(super) enum HurtingKind {
     Fireball,
     /// `dragon_fireball`: as `SmallFireball`, NOT redirectable.
     DragonFireball,
+    /// `llama_spit`: drag 0.99 + gravity 0.06 per tick; the hit deals
+    /// `spit` 1.0 only when the owner is a living entity (vanilla
+    /// `LlamaSpit.onHitEntity`), and an entity hit never discards it.
+    LlamaSpit,
 }
 
 impl HurtingKind {
@@ -224,6 +228,7 @@ impl HurtingKind {
             Self::WitherSkull => pvp::ENTITY_WITHER_SKULL,
             Self::Fireball => pvp::ENTITY_FIREBALL,
             Self::DragonFireball => pvp::ENTITY_DRAGON_FIREBALL,
+            Self::LlamaSpit => pvp::ENTITY_LLAMA_SPIT,
         }
     }
     /// `data/minecraft/tags/entity_type/redirectable_projectile.json`:
@@ -2468,8 +2473,12 @@ impl InstanceDir {
                     now,
                 );
                 explode(self, probe, proj.owner);
-                self.sim_despawn(id, proj.viewers);
-                continue;
+                // `LlamaSpit.onHitEntity` never discards on an entity hit —
+                // the spit keeps flying (no removal call in the override).
+                if proj.kind != HurtingKind::LlamaSpit {
+                    self.sim_despawn(id, proj.viewers);
+                    continue;
+                }
             }
             if let Some((target, probe)) = hit_mob {
                 // `WitherSkull.onHitEntity` / `SmallFireball.onHit` on a
@@ -2480,31 +2489,48 @@ impl InstanceDir {
                 // mob as the kill credit. The non-player victim takes the
                 // unscaled base (difficulty scaling is player-only).
                 let skull = proj.kind == HurtingKind::WitherSkull;
+                let spit = proj.kind == HurtingKind::LlamaSpit;
                 let owned = proj.owner.is_some();
-                let base = if skull { 8.0f32 } else { 5.0 };
-                let dtype = crate::damage::id(match (skull, owned) {
-                    (true, true) => "wither_skull",
-                    (true, false) => "magic",
-                    (false, true) => "fireball",
-                    (false, false) => "unattributed_fireball",
-                })
-                .unwrap_or(0);
-                let causing = if owned {
-                    proj.owner.unwrap_or(0)
-                } else if skull {
-                    0
-                } else {
-                    id
-                };
-                let direct = if owned || !skull { id } else { 0 };
-                let h = (proj.velocity[0].powi(2) + proj.velocity[2].powi(2))
-                    .sqrt()
-                    .max(0.01);
-                let kb = [proj.velocity[0] / h * 0.4, 0.35, proj.velocity[2] / h * 0.4];
-                self.mob_hurt_attribution(target, base, kb, (dtype, causing, direct), now);
+                // `LlamaSpit.onHitEntity`: an owner-less spit hurts nobody
+                // (the owner check gates the whole branch).
+                if !spit || owned {
+                    let base = if skull {
+                        8.0f32
+                    } else if spit {
+                        1.0
+                    } else {
+                        5.0
+                    };
+                    let dtype = crate::damage::id(if spit {
+                        "minecraft:spit"
+                    } else {
+                        match (skull, owned) {
+                            (true, true) => "wither_skull",
+                            (true, false) => "magic",
+                            (false, true) => "fireball",
+                            (false, false) => "unattributed_fireball",
+                        }
+                    })
+                    .unwrap_or(0);
+                    let causing = if owned {
+                        proj.owner.unwrap_or(0)
+                    } else if skull {
+                        0
+                    } else {
+                        id
+                    };
+                    let direct = if owned || !skull { id } else { 0 };
+                    let h = (proj.velocity[0].powi(2) + proj.velocity[2].powi(2))
+                        .sqrt()
+                        .max(0.01);
+                    let kb = [proj.velocity[0] / h * 0.4, 0.35, proj.velocity[2] / h * 0.4];
+                    self.mob_hurt_attribution(target, base, kb, (dtype, causing, direct), now);
+                }
                 explode(self, probe, proj.owner);
-                self.sim_despawn(id, proj.viewers);
-                continue;
+                if !spit {
+                    self.sim_despawn(id, proj.viewers);
+                    continue;
+                }
             }
             if let Some(probe) = hit_block {
                 explode(self, probe, proj.owner);
@@ -2514,6 +2540,15 @@ impl InstanceDir {
             // No hit: advance one tick (constant velocity) and sync viewers.
             for i in 0..3 {
                 proj.position[i] += proj.velocity[i];
+            }
+            if proj.kind == HurtingKind::LlamaSpit {
+                // `LlamaSpit.tick`: after the move, drag 0.99 then gravity
+                // 0.06 (`getDefaultGravity`). LIMIT: the water/no-air
+                // discard checks are not modelled (the arena is dry).
+                for i in 0..3 {
+                    proj.velocity[i] *= 0.99;
+                }
+                proj.velocity[1] -= 0.06;
             }
             let (pitch, yaw) = dir_angles(proj.velocity);
             let spawn = vec![pvp::spawn_entity(

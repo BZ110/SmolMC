@@ -1919,7 +1919,13 @@ impl InstanceDir {
     ) {
         use super::entities::HurtingKind;
         let skull = kind == HurtingKind::WitherSkull;
+        let spit = kind == HurtingKind::LlamaSpit;
         let owned = owner.is_some();
+        // `LlamaSpit.onHitEntity`: the damage happens only when the owner
+        // is a `LivingEntity` — an owner-less spit hurts nobody.
+        if spit && !owned {
+            return;
+        }
         let Some(shared) = self.members.get(&target).and_then(|m| m.game.clone()) else {
             return;
         };
@@ -1932,9 +1938,15 @@ impl InstanceDir {
         {
             return;
         }
-        // `SmallFireball` 5.0 / `WitherSkull` 8.0; a mob's owned shot scales,
-        // an unowned shot does not.
-        let base = if skull { 8.0f32 } else { 5.0 };
+        // `SmallFireball` 5.0 / `WitherSkull` 8.0 / `LlamaSpit` 1.0; a
+        // mob's owned shot scales, an unowned shot does not.
+        let base = if skull {
+            8.0f32
+        } else if spit {
+            1.0
+        } else {
+            5.0
+        };
         let damage = if owned {
             self.rules.scale_damage(base)
         } else {
@@ -1943,7 +1955,7 @@ impl InstanceDir {
         if damage <= 0.0 {
             return;
         }
-        // `DamageSources.fireball/witherSkull(projectile, owner)` vs
+        // `DamageSources.fireball/witherSkull/spit(projectile, owner)` vs
         // `magic()`: 0 encodes "none" on the wire (→ −1).
         let causing = if owned {
             owner.unwrap_or(0)
@@ -1960,11 +1972,15 @@ impl InstanceDir {
             if !game.item_active {
                 return;
             }
-            let dmg_type = match (skull, owned) {
-                (true, true) => game.damage_types.wither_skull,
-                (true, false) => game.damage_types.magic,
-                (false, true) => game.damage_types.fireball,
-                (false, false) => game.damage_types.unattributed_fireball,
+            let dmg_type = if spit {
+                crate::damage::id("minecraft:spit").unwrap_or(0)
+            } else {
+                match (skull, owned) {
+                    (true, true) => game.damage_types.wither_skull,
+                    (true, false) => game.damage_types.magic,
+                    (false, true) => game.damage_types.fireball,
+                    (false, false) => game.damage_types.unattributed_fireball,
+                }
             };
             let mut damage = damage;
             if let Some(outcome) = self.try_block_shield(
@@ -8329,6 +8345,7 @@ fn mob_type_name(kind: super::mobs::MobKind) -> &'static str {
         MobKind::Witch => "witch",
         MobKind::SulfurCube => "sulfur_cube",
         MobKind::Horse => "horse",
+        MobKind::Llama => "llama",
         MobKind::Nautilus => "nautilus",
         MobKind::EnderDragon => "ender_dragon",
         MobKind::Stray => "stray",
