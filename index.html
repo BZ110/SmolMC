@@ -43,6 +43,9 @@
     .mod th { color: #9da7b3; font-weight: 400; }
     code { background: #0d1117; border: 1px solid #30363d; border-radius: 4px; padding: 0 .3rem; font-size: .85em; }
     .muted { color: #7d8590; font-size: .85rem; }
+    .calc { display: flex; flex-wrap: wrap; gap: .75rem; margin: .6rem 0; }
+    .calc label { flex: 1; min-width: 7rem; display: block; color: #9da7b3; font-size: .9rem; }
+    .calc input { width: 100%; margin-top: .25rem; padding: .4rem .5rem; font: inherit; color: #e6edf3; background: #161b22; border: 1px solid #30363d; border-radius: 6px; }
   </style>
 </head>
 <body>
@@ -106,6 +109,18 @@
           <tr><td>20,000 parked empty worlds: RSS</td><td class="num">17.8 MiB</td></tr>
           <tr><td>World create / reset (p50)</td><td class="num">5.83 / 8.88 &micro;s</td></tr>
         </table>
+      </div>
+
+      <div class="mod">
+        <h2>Performance Calculator</h2>
+        <p class="muted">Rough estimate from the December 2026 benchmarks. Players are capped by whichever runs out first -- CPU or RAM.</p>
+        <div class="calc">
+          <label>RAM (GB)<input id="calc-ram" type="number" min="0" step="0.5" value="16"></label>
+          <label>CPU cores<input id="calc-cores" type="number" min="0" step="1" value="8"></label>
+          <label>GHz per core<input id="calc-ghz" type="number" min="0" step="0.1" value="3.5"></label>
+          <label>Architecture<select id="calc-arch"><option value="x86">x86</option><option value="arm">ARM</option></select></label>
+        </div>
+        <p id="calc-out" role="status"></p>
       </div>
 
       <div class="mod">
@@ -181,6 +196,53 @@
 
     buildSel.addEventListener("change", renderAssets);
     loadReleases();
+
+    // Performance calculator: players = min(RAM cap, CPU cap). Extra RAM past
+    // the CPU limit buys nothing; extra cores/GHz lift the CPU cap instead.
+    const CALC = {
+      baselineMiB: 256,      // server + headroom reserve
+      mibPerPlayer: 0.2,     // per-player memory (replicas, visibility, edits)
+      coreGhzPerPlayer: 0.008,
+      archFactor: { x86: 1.0, arm: 0.85 }, // x86 holds more players at scale
+    };
+    const calcEls = {
+      ram: document.getElementById("calc-ram"),
+      cores: document.getElementById("calc-cores"),
+      ghz: document.getElementById("calc-ghz"),
+      arch: document.getElementById("calc-arch"),
+      out: document.getElementById("calc-out"),
+    };
+
+    function num(el) {
+      const v = parseFloat(el.value);
+      return Number.isFinite(v) && v >= 0 ? v : NaN;
+    }
+
+    function runCalc() {
+      const ram = num(calcEls.ram);
+      const cores = num(calcEls.cores);
+      const ghz = num(calcEls.ghz);
+      if ([ram, cores, ghz].some(Number.isNaN)) {
+        calcEls.out.textContent = "Enter positive RAM, cores, and GHz.";
+        return;
+      }
+      const usableMiB = Math.max(0, ram * 1024 - CALC.baselineMiB);
+      const ramCap = usableMiB / CALC.mibPerPlayer;
+      const cpuCap = (cores * ghz * CALC.archFactor[calcEls.arch.value]) / CALC.coreGhzPerPlayer;
+      const players = Math.floor(Math.min(ramCap, cpuCap));
+      const bound = cpuCap <= ramCap ? "CPU" : "RAM";
+      const other = bound === "CPU" ? ramCap : cpuCap;
+      calcEls.out.textContent =
+        "~" + players.toLocaleString() + " players, " + bound + "-bound " +
+        "(the other resource could handle ~" + Math.floor(other).toLocaleString() + "). " +
+        (bound === "RAM"
+          ? "More cores/GHz won't help here; add RAM."
+          : "More RAM won't help here; add cores/GHz.");
+    }
+
+    ["ram", "cores", "ghz", "arch"].forEach((k) =>
+      calcEls[k].addEventListener("input", runCalc));
+    runCalc();
   </script>
 </body>
 </html>
