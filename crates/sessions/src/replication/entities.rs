@@ -167,6 +167,13 @@ fn arrow_entity_type(payload: ArrowPayload) -> i32 {
 /// 0 keeps the velocity constant. On an entity hit it deals damage with
 /// projectile attribution and applies its effect (ignite 5 s / WITHER + a
 /// radius-1 explosion); on a block hit it despawns (the skull explodes first).
+/// LIMITS: `acceleration_power` defaults to 0.0 here (vanilla's
+/// `AbstractHurtingProjectile` default is 0.1 — a non-zero tag accelerates
+/// the flight in vanilla but is ignored); a fireball's block hit does not
+/// place a fire block (vanilla `SmallFireball.onHitBlock`); a mob victim of
+/// a skull/fireball takes only the base damage (no WITHER effect, no
+/// ignition — vanilla applies both to any `LivingEntity` victim); no
+/// registered row asserts those combinations.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum HurtingKind {
     SmallFireball,
@@ -2016,13 +2023,14 @@ impl InstanceDir {
                     break;
                 }
             }
-            // `WitherSkull.onHit`: the radius-1 explosion lands on any hit.
+            // `WitherSkull.onHit`: the radius-1 explosion lands on any hit
+            // (`explode(..., 1.0F, false, MOB)` — it never destroys blocks).
             // Captures only Copy values so `proj` can still move in the
             // no-hit branch below.
             let is_skull = proj.kind == HurtingKind::WitherSkull;
             let explode = |this: &mut Self, at: [f64; 3], owner: Option<i32>| {
                 if is_skull {
-                    this.sim_explode_center(at, 1.0, true, ctx, now, None, owner.map(|o| (o, id)));
+                    this.sim_explode_center(at, 1.0, false, ctx, now, None, owner.map(|o| (o, id)));
                 }
             };
             if let Some((target, probe)) = hit_player {
