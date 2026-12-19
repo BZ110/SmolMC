@@ -1,5 +1,20 @@
 # Engineering Milestone & Test-Run Log
 
+## 2026-12-19 · edge_tax_monsters_ravager_* wave-2 (5 dual scenarios + self-check)
+
+Committed `835852d` on `fb4ee7e` (local, NOT pushed; entities namespace
+`1,772 -> 1,782` registrations: 5 dual×2 + 1 self-check). Stun→roar exact
+chain (T+39/T+49/T+60), roar predicate matrix with armor-stand tag-gated
+no-damage (OUTCOME B defect-candidate: decompiler-artifact stand exclusion
+— stock pushes the in-range stand), unhalved melee cadence (29-cadence
+falsified+deleted), leaf griefing with three-pool conditional drops (F1
+stick-pool fix) + MOB_GRIEFING OFF negative. Gate-1 automated non-author
+re-audit ACCEPT_WITH_RESIDUALS after an F1 fix round + N1–N6 coordinator
+doc fold (NOT independent human review); live SmolMC 5 uniform
+ENT-edge_illager-01 reds + self-check rc=101; live unmodified Stock 26.3
+5/5 rc=0 threads=1 on final integrated bytes; Gate-4 M1–M4 killed. See
+[HANDOFF.md](vanilla-likeness/HANDOFF.md).
+
 ## 2026-12-18 · edge_tax_illagers_* wave-1 spellcasters (evoker 9 + illusioner 4 + vex 2 dual scenarios + self-check)
 
 Committed `cc9de9e` on `58d3124` (local, NOT pushed; entities namespace

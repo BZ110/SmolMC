@@ -1,5 +1,39 @@
 # vanilla-likeness HANDOFF (resume here)
 
+## edge_tax_monsters_ravager_* wave-2 integrated, 2026-12-19
+
+Based on `fb4ee7e`, committed `835852d` (local, NOT pushed). **Gate-1
+re-audit ACCEPT_WITH_RESIDUALS (automated non-author review; NOT
+independent human review)** for `edge_tax_monsters_ravager_*` ILLAGER
+FAMILY WAVE 2/3 (5 dual scenarios + self-check = 11 registrations;
+entities `1,772 -> 1,782`): stun→roar chain (50% coin disjunctive
+invariant + bounded retry ≤12; ROAR EXACT T+39, roar() T+49, motion
+resume T+60; shield full-block 0 residual Q1-proven), roar predicate
+matrix (cow 6.0 damage + KB, NoAI pillager no-damage + KB, armor-stand
+tag-gated no-damage — `ArmorStand.hurtServer` rejects `mob_attack`),
+melee cadence (unhalved ≥20 floor + per-hit immobility; the scout's
+"29-cadence" FALSIFIED — RNG-gated via the stun coin — deleted, never
+weakened), leaf griefing ON (SectionBlocks reader for frozen-world block
+changes; `random_tick_speed 0` leaf-decay confound removed; drops
+CONDITIONAL incl. the stick pool — F1 fix: `oak_leaves.json` has three
+pools sapling 0.05 / stick 0.02 count 1-2 / apple 0.005), MOB_GRIEFING
+OFF negative (in-scenario positive controls; Event 69 predicate-ungated).
+**OUTCOME B (defect-candidate filed):** the decompiled
+`ROAR_TARGET_WITHOUT_GRIEFING` armor-stand clause is a decompiler
+artifact (`Entity.is(Entity)` identity, Entity.java:3265; no
+`is(EntityType)` overload) — stock pushes the in-range stand (~4.8m
+strongKnockback); the run-dependent zspread assertion was DROPPED (not
+weakened) with counter-evidence recorded verbatim. Gate-1 round-1 REJECT
+(F1 leaf-drop set missing the live stick pool → latent false-red) →
+fix round + re-audit → N1–N6 coordinator doc fold (cardinal labels
+restored per Direction.java:34 — the prior F3 was a false positive;
+comment/identifier-only proof). Gate-2 5 uniform ENT-edge_illager-01
+reds + self-check green rc=101 reproduced on folded bytes; Gate-3 stock
+5/5 rc=0 threads=1 on the FINAL integrated bytes (`shard-s2fe_9aa`);
+Gate-4 M1–M4 killed (offset / event-id / geometry / gamerule-fixture
+surfaces; anchor rejections recorded). Next: illager wave-3
+(vindicator/pillager + loot — SCOUT_ILLAGER_WAVE3 memo ready).
+
 ## edge_tax_illagers_* wave-1 spellcasters integrated, 2026-12-18
 
 Based on `58d3124`, committed `cc9de9e` (local, NOT pushed). **Gate-1
