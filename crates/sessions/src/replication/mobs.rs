@@ -83,6 +83,19 @@ pub enum MobKind {
     /// block (body slot), damage types in `#sulfur_cube_with_block_immune_to`
     /// (cactus, arrow, fall, explosion, ...) deal no damage.
     SulfurCube,
+    /// `EntityTypes.HORSE`: `sized(1.3964844F, 1.6F)`; `Horse
+    /// .randomizeAttributes` materialises MAX_HEALTH := 15 + rand(8) +
+    /// rand(9) (15–30) — SmolMC pins the minimum base, the rows read the
+    /// synced spawn health. BODY slot carries horse armor.
+    Horse,
+    /// `EntityTypes.NAUTILUS`: `AbstractNautilus.createAttributes` MAX_HEALTH
+    /// 15, `sized(0.875F, 0.95F)`; BODY slot carries nautilus armor.
+    Nautilus,
+    /// `EntityTypes.ENDER_DRAGON`: 200 health, `sized(16.0F, 8.0F)`,
+    /// fire-immune boss; `EnderDragon.hurt` reaches `reallyHurt` only for a
+    /// player cause or `#always_hurts_ender_dragons`, and body hits take
+    /// `d / 4 + min(d, 1)`.
+    EnderDragon,
     /// `EntityTypes.ELDER_GUARDIAN`: an `ElderGuardian` — 80 health,
     /// `ATTACK_DAMAGE` 8, `sized(1.9975, 1.9975)`; the same
     /// `GuardianAttackGoal` beam with a 60-tick duration, a +2 magic
@@ -143,6 +156,9 @@ impl MobKind {
             "wither" => Some(Self::WitherBoss),
             "witch" => Some(Self::Witch),
             "sulfur_cube" => Some(Self::SulfurCube),
+            "horse" => Some(Self::Horse),
+            "nautilus" => Some(Self::Nautilus),
+            "ender_dragon" => Some(Self::EnderDragon),
             "skeleton" => Some(Self::Skeleton),
             "creeper" => Some(Self::Creeper),
             "blaze" => Some(Self::Blaze),
@@ -176,6 +192,9 @@ impl MobKind {
             pvp::ENTITY_WITHER => Some(Self::WitherBoss),
             pvp::ENTITY_WITCH => Some(Self::Witch),
             pvp::ENTITY_SULFUR_CUBE => Some(Self::SulfurCube),
+            pvp::ENTITY_HORSE => Some(Self::Horse),
+            pvp::ENTITY_NAUTILUS => Some(Self::Nautilus),
+            pvp::ENTITY_ENDER_DRAGON => Some(Self::EnderDragon),
             pvp::ENTITY_SKELETON => Some(Self::Skeleton),
             pvp::ENTITY_CREEPER => Some(Self::Creeper),
             pvp::ENTITY_BLAZE => Some(Self::Blaze),
@@ -204,6 +223,9 @@ impl MobKind {
             Self::WitherBoss => pvp::ENTITY_WITHER,
             Self::Witch => pvp::ENTITY_WITCH,
             Self::SulfurCube => pvp::ENTITY_SULFUR_CUBE,
+            Self::Horse => pvp::ENTITY_HORSE,
+            Self::Nautilus => pvp::ENTITY_NAUTILUS,
+            Self::EnderDragon => pvp::ENTITY_ENDER_DRAGON,
             Self::Skeleton => pvp::ENTITY_SKELETON,
             Self::Creeper => pvp::ENTITY_CREEPER,
             Self::Blaze => pvp::ENTITY_BLAZE,
@@ -257,6 +279,13 @@ impl MobKind {
             Self::Witch => 26.0,
             // `SulfurCube.setCubeMobHealth` (SulfurCube.java:973): 4 × size.
             Self::SulfurCube => 4.0,
+            // `Horse.randomizeAttributes`: 15 + rand(8) + rand(9); SmolMC
+            // pins the minimum base (rows read the synced spawn health).
+            Self::Horse => 15.0,
+            // `AbstractNautilus.createAttributes`: MAX_HEALTH 15.
+            Self::Nautilus => 15.0,
+            // `EnderDragon.createAttributes`: MAX_HEALTH 200.
+            Self::EnderDragon => 200.0,
             // `IronGolem.createAttributes`: MAX_HEALTH 100.
             Self::IronGolem => 100.0,
             Self::Blaze | Self::WitherSkeleton => 20.0,
@@ -289,6 +318,12 @@ impl MobKind {
             Self::Witch => (0.6, 1.95),
             // `AbstractCubeMob` size-1 cube hitbox.
             Self::SulfurCube => (0.6, 0.6),
+            // `EntityTypes.HORSE`: `sized(1.3964844F, 1.6F)`.
+            Self::Horse => (1.3964844, 1.6),
+            // `EntityTypes.NAUTILUS`: `sized(0.875F, 0.95F)`.
+            Self::Nautilus => (0.875, 0.95),
+            // `EntityTypes.ENDER_DRAGON`: `sized(16.0F, 8.0F)`.
+            Self::EnderDragon => (16.0, 8.0),
             // `EntityTypes.ELDER_GUARDIAN`: `sized(1.9975F, 1.9975F)`.
             Self::ElderGuardian => (1.9975, 1.9975),
             // `EntityTypes.CHICKEN`: `sized(0.4F, 0.7F)`.
@@ -325,6 +360,7 @@ impl MobKind {
                 | Self::Creeper
                 | Self::Blaze
                 | Self::WitherSkeleton
+                | Self::EnderDragon
         )
     }
 
@@ -336,9 +372,12 @@ impl MobKind {
     }
 
     /// `EntityTypes` `fireImmune()` builders (BLAZE, WITHER_SKELETON,
-    /// WITHER).
+    /// WITHER, ENDER_DRAGON).
     pub const fn fire_immune(self) -> bool {
-        matches!(self, Self::Blaze | Self::WitherSkeleton | Self::WitherBoss)
+        matches!(
+            self,
+            Self::Blaze | Self::WitherSkeleton | Self::WitherBoss | Self::EnderDragon
+        )
     }
 
     /// `#minecraft:undead` (`#sensitive_to_smite`).
@@ -383,6 +422,8 @@ impl MobKind {
             Self::WitherSkeleton => 2.0,
             // `Wolf.createAttributes`: ATTACK_DAMAGE 4.
             Self::Wolf => 4.0,
+            // `AbstractNautilus.createAttributes`: ATTACK_DAMAGE 3.
+            Self::Nautilus => 3.0,
             _ => 0.0,
         }
     }
@@ -405,6 +446,9 @@ impl MobKind {
             Self::WitherBoss => "wither",
             Self::Witch => "witch",
             Self::SulfurCube => "sulfur_cube",
+            Self::Horse => "horse",
+            Self::Nautilus => "nautilus",
+            Self::EnderDragon => "ender_dragon",
             Self::Skeleton => "skeleton",
             Self::Creeper => "creeper",
             Self::Blaze => "blaze",
@@ -475,6 +519,11 @@ impl MobKind {
             // LIMIT: the sulfur cube loot table is the drops lane's; no
             // combat row asserts sulfur cube drops.
             Self::SulfurCube => vec![],
+            // LIMIT: the horse/nautilus/dragon loot tables are the drops
+            // lane's; no combat row asserts them.
+            Self::Horse => vec![],
+            Self::Nautilus => vec![],
+            Self::EnderDragon => vec![],
             // LIMIT: the elder guardian loot table is the drops lane's;
             // no combat row asserts it.
             Self::ElderGuardian => vec![],
@@ -1638,12 +1687,19 @@ impl InstanceDir {
         // `Entity.hurt`: the armor reduction is skipped for damage types
         // in `#minecraft:bypasses_armor` (`generic`, `magic`, ...). The
         // attribution tuple carries the type; the non-attributed callers
-        // keep the plain `armor` gate.
+        // keep the plain `armor` gate. Body-slot armor (horse/nautilus
+        // armor) contributes its registry armor/toughness on top of the
+        // kind's natural armor.
         let bypass_armor = attribution.is_some_and(|(dtype, _, _)| {
             crate::damage::info(dtype).is_some_and(|i| i.is(crate::damage::TAG_BYPASSES_ARMOR))
         });
-        let actual_damage = if armor && !bypass_armor && mob.kind.armor() > 0. {
-            crate::inventory::after_armor(actual_damage, mob.kind.armor(), 0.)
+        let (body_armor, body_toughness) = mob
+            .body
+            .and_then(|b| b.info())
+            .map_or((0.0f32, 0.0f32), |i| (i.armor, i.toughness));
+        let natural_armor = mob.kind.armor() + body_armor;
+        let actual_damage = if armor && !bypass_armor && natural_armor > 0. {
+            crate::inventory::after_armor(actual_damage, natural_armor, body_toughness)
         } else {
             actual_damage
         };

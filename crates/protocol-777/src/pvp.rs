@@ -450,6 +450,12 @@ pub const ENTITY_WITHER: i32 = 149;
 pub const ENTITY_WITCH: i32 = 148;
 /// `EntityTypes.SULFUR_CUBE` (generated ENTITY_TYPES index 133).
 pub const ENTITY_SULFUR_CUBE: i32 = 133;
+/// `EntityTypes.HORSE` (generated ENTITY_TYPES index 67).
+pub const ENTITY_HORSE: i32 = 67;
+/// `EntityTypes.NAUTILUS` (generated ENTITY_TYPES index 89).
+pub const ENTITY_NAUTILUS: i32 = 89;
+/// `EntityTypes.ENDER_DRAGON` (generated ENTITY_TYPES index 44).
+pub const ENTITY_ENDER_DRAGON: i32 = 44;
 pub const ENTITY_VINDICATOR: i32 = 144;
 /// `minecraft:blaze` network id (harness `ENTITY_TYPES` index 14).
 pub const ENTITY_BLAZE: i32 = 14;

@@ -1087,6 +1087,7 @@ impl InstanceDir {
         // `new DamageSource(type, entity)`: `by <entity>` is direct and
         // causing alike; a sourceless `/damage` (no `by`) has neither;
         // `from <cause>` is not modelled for mob targets.
+        let player_caused = matches!(by, Some(super::DamageBy::Player(_)));
         let causing: Option<i32> = match by {
             Some(super::DamageBy::Player(p)) => Some(p.entity),
             Some(super::DamageBy::Mob(kind)) => self
@@ -1129,6 +1130,22 @@ impl InstanceDir {
         {
             return true;
         }
+        // `EnderDragon.hurt` (EnderDragon.java:484-512): only a player
+        // cause or `#always_hurts_ender_dragons` reaches `reallyHurt`;
+        // body hits take `d / 4 + min(d, 1)`. A non-matching source still
+        // returns true (the `/damage` command succeeds) with no damage.
+        let amount = if target_kind == super::mobs::MobKind::EnderDragon {
+            let reaches = player_caused
+                || dmg::info(type_id)
+                    .is_some_and(|i| i.is(crate::damage::TAG_ALWAYS_HURTS_ENDER_DRAGONS));
+            if reaches {
+                amount / 4.0 + amount.min(1.0)
+            } else {
+                return true;
+            }
+        } else {
+            amount
+        };
         let attribution = (type_id, causing.unwrap_or(0), causing.unwrap_or(0));
         // Knockback from the causing entity's position (`hurtServer`'s
         // `dealDefaultKnockback`), zero when the sources coincide or the
@@ -7345,6 +7362,9 @@ fn mob_type_name(kind: super::mobs::MobKind) -> &'static str {
         MobKind::WitherBoss => "wither",
         MobKind::Witch => "witch",
         MobKind::SulfurCube => "sulfur_cube",
+        MobKind::Horse => "horse",
+        MobKind::Nautilus => "nautilus",
+        MobKind::EnderDragon => "ender_dragon",
         MobKind::Skeleton => "skeleton",
         MobKind::Creeper => "creeper",
         MobKind::Blaze => "blaze",

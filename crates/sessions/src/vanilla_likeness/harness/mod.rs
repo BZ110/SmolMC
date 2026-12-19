@@ -513,6 +513,14 @@ impl Server {
         )
         .expect("with_terrain_instances");
         service.set_hardcore(spec.hardcore);
+        // Stock parity: the stock backend runs the vanilla default
+        // (`view-distance=10`), so distant summons pair there. The
+        // library default (`LIBRARY_VIEW_DISTANCE` = 2) caps entity
+        // tracking at 32 blocks — the ender dragon summon at z=40.5
+        // would never pair. 3 chunks (48 blocks) covers the farthest
+        // harness summon; the harness join cannot stream the 10-chunk
+        // volume (441 chunks) within its fixture window.
+        service.settings.view_distance = 3;
         service
             .configure_items(gameplay::ItemConfig {
                 policy: spec.policy,
