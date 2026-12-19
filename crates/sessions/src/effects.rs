@@ -838,6 +838,12 @@ pub fn potion_effects(kind: u8) -> &'static [EffectSpec] {
             amplifier: 0,
             duration_ticks: 1,
         }],
+        // `strong_harming`: `HarmingMobEffect` at amplifier 1 (12.0).
+        7 => &[EffectSpec {
+            kind: EffectKind::InstantDamage,
+            amplifier: 1,
+            duration_ticks: 1,
+        }],
         _ => &[EffectSpec {
             kind: EffectKind::InstantHealth,
             amplifier: 1,
@@ -855,8 +861,70 @@ pub fn potion_kind_from_name(name: &str) -> Option<u8> {
         "fire_resistance" => Some(4),
         "poison" => Some(5),
         "harming" | "instant_damage" => Some(6),
+        "strong_harming" | "strong_instant_damage" => Some(7),
         _ => None,
     }
+}
+
+/// The synced `minecraft:potion` registry in wire order — the same list
+/// `vanilla_likeness/generated/ids.rs::POTIONS` encodes into a
+/// `potion_contents` component's `Holder<Potion>` index. Keep both in step
+/// when the registry data changes.
+pub static POTION_REGISTRY: &[&str] = &[
+    "water",
+    "mundane",
+    "thick",
+    "awkward",
+    "night_vision",
+    "long_night_vision",
+    "invisibility",
+    "long_invisibility",
+    "leaping",
+    "long_leaping",
+    "strong_leaping",
+    "fire_resistance",
+    "long_fire_resistance",
+    "swiftness",
+    "long_swiftness",
+    "strong_swiftness",
+    "slowness",
+    "long_slowness",
+    "strong_slowness",
+    "turtle_master",
+    "long_turtle_master",
+    "strong_turtle_master",
+    "water_breathing",
+    "long_water_breathing",
+    "healing",
+    "strong_healing",
+    "harming",
+    "strong_harming",
+    "poison",
+    "long_poison",
+    "strong_poison",
+    "regeneration",
+    "long_regeneration",
+    "strong_regeneration",
+    "strength",
+    "long_strength",
+    "strong_strength",
+    "weakness",
+    "long_weakness",
+    "luck",
+    "slow_falling",
+    "long_slow_falling",
+    "wind_charged",
+    "weaving",
+    "oozing",
+    "infested",
+];
+
+/// SmolMC potion kind from a `potion_contents` wire registry index
+/// (`Optional<Holder<Potion>>`); `None` for absent/unknown potions.
+pub fn potion_kind_from_registry(index: u32) -> Option<u8> {
+    POTION_REGISTRY
+        .get(index as usize)
+        .and_then(|name| potion_kind_from_name(name))
 }
 
 #[cfg(test)]

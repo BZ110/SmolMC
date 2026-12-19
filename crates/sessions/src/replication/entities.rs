@@ -1176,7 +1176,7 @@ impl InstanceDir {
                                 + (p[2] - impact[2]).powi(2);
                             if dist_sq <= 16.0 {
                                 for spec in specs {
-                                    self.apply_potion_effect(
+                                    self.apply_potion_effect_splash(
                                         pid,
                                         spec.kind,
                                         spec.amplifier,

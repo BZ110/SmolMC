@@ -2567,6 +2567,7 @@ impl InstanceDir {
             show_icon,
             now,
             false,
+            false,
         );
     }
 
@@ -2581,7 +2582,40 @@ impl InstanceDir {
         duration_ticks: i32,
         now: Instant,
     ) {
-        self.apply_effect_with(id, kind, amplifier, duration_ticks, true, true, now, true);
+        self.apply_effect_with(
+            id,
+            kind,
+            amplifier,
+            duration_ticks,
+            true,
+            true,
+            now,
+            true,
+            false,
+        );
+    }
+
+    /// Splash-potion impact (`HealOrHarmMobEffect.applyInstantaneousEffect`
+    /// with a source): instant damage uses `indirectMagic`, not `magic`.
+    pub(super) fn apply_potion_effect_splash(
+        &mut self,
+        id: i32,
+        kind: crate::effects::EffectKind,
+        amplifier: u8,
+        duration_ticks: i32,
+        now: Instant,
+    ) {
+        self.apply_effect_with(
+            id,
+            kind,
+            amplifier,
+            duration_ticks,
+            true,
+            true,
+            now,
+            true,
+            true,
+        );
     }
 
     fn apply_effect_with(
@@ -2594,6 +2628,7 @@ impl InstanceDir {
         show_icon: bool,
         now: Instant,
         immediate_instant: bool,
+        splash: bool,
     ) {
         let Some(shared) = self.members.get(&id).and_then(|m| m.game.clone()) else {
             return;
@@ -2615,7 +2650,14 @@ impl InstanceDir {
                     bcast.push(pvp::metadata(id, game.health));
                 }
                 if harm != 0.0 {
-                    dmg = Some((harm, game.damage_types.magic));
+                    // `applyInstantaneousEffect`: no source → `magic`, a
+                    // source (splash impact) → `indirectMagic`.
+                    let dtype = if splash {
+                        game.damage_types.indirect_magic
+                    } else {
+                        game.damage_types.magic
+                    };
+                    dmg = Some((harm, dtype));
                 }
             } else {
                 let res = game.effects.apply(
@@ -5567,8 +5609,12 @@ impl InstanceDir {
                             && (item == pvp::Item::Empty || item.armor_slot() == Some(index)))
                     {
                         let main = game.inventory.main();
+                        // `ItemStack` retains its `potion_contents` component:
+                        // drinking and throwing read `potion_kinds[slot]`, so
+                        // a creative-slot potion must carry its kind through.
+                        let potion_kind = potion_kind_from_item(item);
                         game.inventory.slots[index] = item;
-                        game.inventory.potion_kinds[index] = 0;
+                        game.inventory.potion_kinds[index] = potion_kind;
                         game.inventory.changed();
                         if main != game.inventory.main() {
                             self.main_changed(id, &mut game, now, main);
@@ -7428,6 +7474,29 @@ fn mob_type_name(kind: super::mobs::MobKind) -> &'static str {
 /// A `piercing_weapon` item (the spears).
 fn is_spear(item: pvp::Item) -> bool {
     item.info().is_some_and(|i| i.name.ends_with("_spear"))
+}
+
+/// SmolMC potion kind from a stack's `minecraft:potion_contents` component
+/// (`Optional<Holder<Potion>>`: present flag + synced registry index);
+/// 0 (no effects) when absent, empty or an unknown potion.
+fn potion_kind_from_item(item: pvp::Item) -> u8 {
+    let Some(ty) = smolmc_protocol_777::components::type_id("potion_contents") else {
+        return 0;
+    };
+    let Some(payload) = item.patch().and_then(|p| p.get(ty)) else {
+        return 0;
+    };
+    let mut r = smolmc_protocol_777::Reader::new(payload);
+    let Ok(true) = r.boolean() else {
+        return 0;
+    };
+    let Ok(id) = r.varint() else {
+        return 0;
+    };
+    u32::try_from(id)
+        .ok()
+        .and_then(crate::effects::potion_kind_from_registry)
+        .unwrap_or(0)
 }
 
 /// Distance along `dir` (unit) from `from` to the first block collision box,

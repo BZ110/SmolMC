@@ -40,6 +40,8 @@ pub mod ty {
     pub const WEAPON: u16 = 29;
     pub const BLOCKS_ATTACKS: u16 = 37;
     pub const STORED_ENCHANTMENTS: u16 = 45;
+    /// `DataComponents.POTION_CONTENTS` (`TYPE_NAMES` index 53).
+    pub const POTION_CONTENTS: u16 = 53;
     /// `DataComponents.FIREWORKS` (`TYPE_NAMES` index 71).
     pub const FIREWORKS: u16 = 71;
     /// Number of registered component types.
@@ -649,6 +651,26 @@ fn validate(t: u16, r: &mut Reader<'_>) -> Result<(), E> {
                 if boolean(r)? {
                     sound_event(r)?;
                 }
+            }
+        }
+        ty::POTION_CONTENTS => {
+            // `PotionContents.STREAM_CODEC`: Optional<Holder<Potion>>,
+            // Optional<Integer> custom_color, List<MobEffectInstance>
+            // custom_effects, Optional<String> custom_name. LIMIT: the
+            // potion holder is a bounded registry index (SmolMC does not
+            // sync `minecraft:potion`); a non-empty custom_effects list is
+            // rejected (codec not modelled) so the stack resyncs.
+            if boolean(r)? {
+                bounded(r, 0, 4095)?;
+            }
+            if boolean(r)? {
+                r.varint()?;
+            }
+            if bounded(r, 0, 64)? != 0 {
+                return Err(E::UnexpectedPacket);
+            }
+            if boolean(r)? {
+                component(r)?;
             }
         }
         _ => return Err(E::UnexpectedPacket),
