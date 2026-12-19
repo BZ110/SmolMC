@@ -423,6 +423,28 @@ pub const ENTITY_SPLASH_POTION: i32 = 108;
 pub const ENTITY_AREA_EFFECT_CLOUD: i32 = 3;
 /// `lingering_potion` — generated ENTITY_TYPES index.
 pub const ENTITY_LINGERING_POTION: i32 = 109;
+/// `dragon_fireball` — generated ENTITY_TYPES index.
+pub const ENTITY_DRAGON_FIREBALL: i32 = 38;
+/// `breeze_wind_charge` — generated ENTITY_TYPES index.
+pub const ENTITY_BREEZE_WIND_CHARGE: i32 = 18;
+/// `shulker_bullet` — generated ENTITY_TYPES index.
+pub const ENTITY_SHULKER_BULLET: i32 = 116;
+/// `block_display` — generated ENTITY_TYPES index.
+pub const ENTITY_BLOCK_DISPLAY: i32 = 15;
+/// `item_display` — generated ENTITY_TYPES index.
+pub const ENTITY_ITEM_DISPLAY: i32 = 73;
+/// `text_display` — generated ENTITY_TYPES index.
+pub const ENTITY_TEXT_DISPLAY: i32 = 135;
+/// `marker` — generated ENTITY_TYPES index. Markers are never sent to
+/// clients (`Marker.getAddEntityPacket` throws) but `getEntityOrPart`
+/// resolves them by id.
+pub const ENTITY_MARKER: i32 = 85;
+/// `interaction` — generated ENTITY_TYPES index.
+pub const ENTITY_INTERACTION: i32 = 70;
+/// `end_crystal` — generated ENTITY_TYPES index.
+pub const ENTITY_END_CRYSTAL: i32 = 46;
+/// `ParticleTypes.CRIT` — generated PARTICLE_TYPES index.
+pub const PARTICLE_CRIT: i32 = 13;
 pub const ENTITY_SHEEP: i32 = 114;
 pub const ENTITY_SKELETON: i32 = 118;
 pub const ENTITY_SMALL_FIREBALL: i32 = 121;

@@ -1213,8 +1213,40 @@ fn summoned(path: &str, nbt: Option<&Value>) -> Option<crate::replication::Summo
                 owner: owner_uuid(nbt),
             }
         }
+        "fireball" => Summoned::Fireball {
+            motion,
+            owner: owner_uuid(nbt),
+        },
+        "dragon_fireball" => Summoned::DragonFireball {
+            motion,
+            owner: owner_uuid(nbt),
+        },
+        "wind_charge" => Summoned::WindCharge { motion },
+        "breeze_wind_charge" => Summoned::BreezeWindCharge { motion },
+        "shulker_bullet" => Summoned::ShulkerBullet,
+        "block_display" => Summoned::BlockDisplay,
+        "item_display" => Summoned::ItemDisplay,
+        "text_display" => Summoned::TextDisplay,
+        "marker" => Summoned::Marker,
+        // `Interaction`: `response` (byte, default true) decides
+        // `skipAttackInteraction`; width/height only shape the hitbox.
+        "interaction" => Summoned::Interaction {
+            response: nbt_flag(nbt, "response", true),
+        },
+        // `EndCrystal`: `Invulnerable` (numeric, default false).
+        "end_crystal" => Summoned::EndCrystal {
+            invulnerable: nbt_flag(nbt, "Invulnerable", false),
+        },
         _ => return None,
     })
+}
+
+/// A boolean-ish NBT flag (`0b`/`1b`/numeric), `default` when absent.
+fn nbt_flag(nbt: Option<&Value>, key: &str, default: bool) -> bool {
+    match nbt {
+        Some(Value::Nbt(tag)) => tag.get(key).is_some_and(snbt_nonzero),
+        _ => default,
+    }
 }
 
 /// `SummonCommand` after the world created (or refused) the entity.

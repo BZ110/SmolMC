@@ -408,6 +408,42 @@ pub enum Summoned {
         warmup: i32,
         owner: Option<[u8; 16]>,
     },
+    /// `fireball` (ghast): as `SmallFireball`, but redirectable
+    /// (`#redirectable_projectile`).
+    Fireball {
+        motion: [f64; 3],
+        owner: Option<[u8; 16]>,
+    },
+    /// `dragon_fireball`: as `SmallFireball`, NOT redirectable.
+    DragonFireball {
+        motion: [f64; 3],
+        owner: Option<[u8; 16]>,
+    },
+    /// `wind_charge` with `Motion` (the 5-tick deflection grace starts at
+    /// spawn; `WindCharge.tick` decrements it).
+    WindCharge {
+        motion: [f64; 3],
+    },
+    /// `breeze_wind_charge` with `Motion`: no grace counter.
+    BreezeWindCharge {
+        motion: [f64; 3],
+    },
+    /// `shulker_bullet` (stationary in the parity fixtures).
+    ShulkerBullet,
+    BlockDisplay,
+    ItemDisplay,
+    TextDisplay,
+    /// `marker`: never sent to clients, but attackable by id.
+    Marker,
+    /// `interaction`: `response` NBT (default true) decides
+    /// `skipAttackInteraction`.
+    Interaction {
+        response: bool,
+    },
+    /// `end_crystal`: `Invulnerable` NBT (default false).
+    EndCrystal {
+        invulnerable: bool,
+    },
 }
 
 /// A world's clock as `/time` sees it.

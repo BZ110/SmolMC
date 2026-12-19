@@ -5561,6 +5561,192 @@ impl InstanceDir {
         self.sound(id, visual.sound(), attacker.position);
     }
 
+    /// `Entity.calculateViewVector(xRot=pitch, yRot=yaw)`: the AIM_DEFLECT
+    /// direction. Production uses `std` trig; the SetEntityMotion LpVec3
+    /// wire quantisation (1/32766) absorbs the sub-ulp difference from the
+    /// `Mth.sin` table the parity rows port.
+    fn view_vector(yaw: f32, pitch: f32) -> [f64; 3] {
+        let rx = f64::from(pitch * 0.017453292f32);
+        let ry = f64::from(-yaw * 0.017453292f32);
+        let xc = rx.cos();
+        [ry.sin() * xc, -rx.sin(), ry.cos() * xc]
+    }
+
+    /// `Player.attack` on a sim entity (a hurting projectile or a special
+    /// entity): `deflectProjectile` first (the `#redirectable_projectile`
+    /// tag: fireball, wind_charge, breeze_wind_charge), then `hurtServer`
+    /// semantics. Returns `true` when the attack was consumed; `false` when
+    /// the target is not a sim entity (the caller falls through to the
+    /// player path) or the entity declines the hit without a sound
+    /// (`end_crystal`, still pending its explosion slice).
+    fn sim_entity_attacked(
+        &mut self,
+        attacker: i32,
+        target: i32,
+        pose: EntitySnapshot,
+        reach: f64,
+    ) -> bool {
+        use crate::replication::entities::{HurtingKind, SpecialKind};
+        // Classify with Copy fields, then release the borrow before acting.
+        enum T {
+            Hurting(HurtingKind),
+            Special(SpecialKind),
+        }
+        let (found, position, half_w, height, redirectable, grace, response) =
+            if let Some(h) = self.sim.hurting.get(&target) {
+                (
+                    T::Hurting(h.kind),
+                    h.position,
+                    0.125,
+                    0.25,
+                    h.kind.redirectable(),
+                    false,
+                    true,
+                )
+            } else if let Some(s) = self.sim.specials.get(&target) {
+                let (hw, h) = s.kind.box_size();
+                (
+                    T::Special(s.kind),
+                    s.position,
+                    hw,
+                    h,
+                    s.kind.redirectable(),
+                    s.kind == SpecialKind::WindCharge && s.no_deflect_ticks > 0,
+                    s.response,
+                )
+            } else {
+                return false;
+            };
+        // `ServerGamePacketListenerImpl.handleAttack`: the target must be
+        // within attack range (eye-to-box, like `Mob::can_be_hit`).
+        let eye = [
+            pose.position[0],
+            pose.position[1] + f64::from(if pose.crouching { 1.27f32 } else { 1.62f32 }),
+            pose.position[2],
+        ];
+        let closest = [
+            eye[0].clamp(position[0] - half_w, position[0] + half_w),
+            eye[1].clamp(position[1], position[1] + height),
+            eye[2].clamp(position[2] - half_w, position[2] + half_w),
+        ];
+        let d2: f64 = (0..3).map(|i| (eye[i] - closest[i]).powi(2)).sum();
+        if d2 > reach * reach {
+            return false;
+        }
+        match found {
+            T::Hurting(_k) if redirectable => {
+                // AIM_DEFLECT: motion = the attacker's look angle, new owner.
+                self.deflect_sim(target, attacker, pose);
+                self.sound(
+                    attacker,
+                    "minecraft:entity.player.attack.nodamage",
+                    pose.position,
+                );
+                true
+            }
+            T::Hurting(_) => {
+                // `AbstractHurtingProjectile.hurtServer` → false → NODAMAGE.
+                self.sound(
+                    attacker,
+                    "minecraft:entity.player.attack.nodamage",
+                    pose.position,
+                );
+                true
+            }
+            T::Special(k) => match k {
+                SpecialKind::WindCharge | SpecialKind::BreezeWindCharge => {
+                    if grace {
+                        // `WindCharge.deflect` refuses while noDeflectTicks > 0;
+                        // falls through to `hurtServer` → false → NODAMAGE.
+                        self.sound(
+                            attacker,
+                            "minecraft:entity.player.attack.nodamage",
+                            pose.position,
+                        );
+                    } else {
+                        self.deflect_sim(target, attacker, pose);
+                        self.sound(
+                            attacker,
+                            "minecraft:entity.player.attack.nodamage",
+                            pose.position,
+                        );
+                    }
+                    true
+                }
+                SpecialKind::ShulkerBullet => {
+                    // `ShulkerBullet.hurtServer`: hurt sound, CRIT ×15,
+                    // discard, true → `[strong]`.
+                    let seed = self.metrics.combat_attacks.load(Relaxed) as i64;
+                    self.effects(
+                        attacker,
+                        position,
+                        16.,
+                        vec![
+                            pvp::sound("minecraft:entity.shulker_bullet.hurt", position, seed),
+                            pvp::particles(pvp::PARTICLE_CRIT, position, [0.2, 0.2, 0.2], 0.0, 15),
+                        ],
+                    );
+                    if let Some(s) = self.sim.specials.remove(&target) {
+                        self.sim_despawn(target, s.viewers);
+                    }
+                    self.sound(
+                        attacker,
+                        "minecraft:entity.player.attack.strong",
+                        pose.position,
+                    );
+                    true
+                }
+                SpecialKind::BlockDisplay
+                | SpecialKind::ItemDisplay
+                | SpecialKind::TextDisplay
+                | SpecialKind::Marker => {
+                    // `Display.hurtServer` / `Marker`: final false → NODAMAGE.
+                    self.sound(
+                        attacker,
+                        "minecraft:entity.player.attack.nodamage",
+                        pose.position,
+                    );
+                    true
+                }
+                SpecialKind::Interaction => {
+                    // `Interaction.skipAttackInteraction`: a `response:0b`
+                    // interaction records the attacker and consumes the hit
+                    // silently; otherwise `hurtServer` → false → NODAMAGE.
+                    if !response {
+                        let uuid = self.members[&attacker].profile.uuid;
+                        if let Some(s) = self.sim.specials.get_mut(&target) {
+                            s.attack = Some((uuid, 0));
+                        }
+                        true
+                    } else {
+                        self.sound(
+                            attacker,
+                            "minecraft:entity.player.attack.nodamage",
+                            pose.position,
+                        );
+                        true
+                    }
+                }
+                // `EndCrystal.hurtServer` explodes — pending the crystal
+                // slice; decline silently for now.
+                SpecialKind::EndCrystal { .. } => false,
+            },
+        }
+    }
+
+    /// `Projectile.deflect(AIM_DEFLECT, ...)`: set the motion to the
+    /// attacker's look angle (×1.0) and re-own; the SetEntityMotion goes
+    /// out on the next tick's velocity sync (`needsSync`).
+    fn deflect_sim(&mut self, target: i32, attacker: i32, pose: EntitySnapshot) {
+        let look = Self::view_vector(pose.rotation[0], pose.rotation[1]);
+        if let Some(h) = self.sim.hurting.get_mut(&target) {
+            h.velocity = look;
+            h.owner = Some(attacker);
+        } else if let Some(s) = self.sim.specials.get_mut(&target) {
+            s.velocity = look;
+        }
+    }
+
     fn process_action(
         &mut self,
         id: i32,
@@ -6003,6 +6189,20 @@ impl InstanceDir {
                     }
                     return;
                 }
+                // `Player.attack` on a sim entity (hurting projectile or
+                // special): `deflectProjectile` then `hurtServer` semantics.
+                // Release the guard so the helper can take `&mut self`, then
+                // re-acquire it for the player fall-through (the directory
+                // serializes mutations, so nothing interleaves).
+                let is_sim = self.sim.hurting.contains_key(&target)
+                    || self.sim.specials.contains_key(&target);
+                let pose = source.state;
+                let reach = if game.mode == 1 { 8.0 } else { 6.0 };
+                drop(game);
+                if is_sim && self.sim_entity_attacked(id, target, pose, reach) {
+                    return;
+                }
+                let mut game = shared.lock().unwrap();
                 if !self.members[&id].visible.contains(&target) {
                     return;
                 }

@@ -24,6 +24,7 @@ const MAX_LIGHTNING: usize = 16;
 const ENTITY_LIGHTNING_BOLT: i32 = 78;
 const MAX_THROWABLES: usize = 64;
 const MAX_CLOUDS: usize = 64;
+const MAX_SPECIALS: usize = 64;
 const MAX_BOBBERS: usize = 32;
 const MAX_HURTING: usize = 16;
 const MAX_FANGS: usize = 16;
@@ -61,6 +62,7 @@ pub(super) struct SimEntities {
     pub tnts: HashMap<i32, PrimedTnt>,
     pub throwables: HashMap<i32, Throwable>,
     pub clouds: HashMap<i32, Cloud>,
+    pub specials: HashMap<i32, Special>,
     pub bobbers: HashMap<i32, FishingBobber>,
     pub lightning: HashMap<i32, Lightning>,
     pub hurting: HashMap<i32, HurtingProjectile>,
@@ -208,6 +210,11 @@ fn arrow_entity_type(payload: ArrowPayload) -> i32 {
 pub(super) enum HurtingKind {
     SmallFireball,
     WitherSkull,
+    /// `fireball` (ghast): as `SmallFireball`, but in the
+    /// `#redirectable_projectile` tag.
+    Fireball,
+    /// `dragon_fireball`: as `SmallFireball`, NOT redirectable.
+    DragonFireball,
 }
 
 impl HurtingKind {
@@ -215,7 +222,15 @@ impl HurtingKind {
         match self {
             Self::SmallFireball => pvp::ENTITY_SMALL_FIREBALL,
             Self::WitherSkull => pvp::ENTITY_WITHER_SKULL,
+            Self::Fireball => pvp::ENTITY_FIREBALL,
+            Self::DragonFireball => pvp::ENTITY_DRAGON_FIREBALL,
         }
+    }
+    /// `data/minecraft/tags/entity_type/redirectable_projectile.json`:
+    /// `fireball`, `wind_charge`, `breeze_wind_charge` — only the ghast
+    /// `fireball` of the four hurting projectiles is redirectable.
+    pub(super) const fn redirectable(self) -> bool {
+        matches!(self, Self::Fireball)
     }
 }
 
@@ -226,6 +241,84 @@ pub(super) struct HurtingProjectile {
     pub owner: Option<i32>,
     pub position: [f64; 3],
     pub velocity: [f64; 3],
+    /// The velocity last published in a SetEntityMotion. `ServerEntity
+    /// .sendChanges` only syncs movement when `needsSync` (deflection);
+    /// a resting projectile never emits motion packets.
+    pub synced: [f64; 3],
+    pub viewers: HashSet<i32>,
+}
+
+/// Non-living, non-projectile sim entities targeted by `Player.attack`
+/// (`edge_targets_special`): end crystals, wind charges, shulker bullets,
+/// display entities, markers and interactions.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum SpecialKind {
+    EndCrystal {
+        invulnerable: bool,
+    },
+    /// `wind_charge`: `noDeflectTicks` starts at 5, one per own tick;
+    /// `WindCharge.deflect` refuses while > 0.
+    WindCharge,
+    /// `breeze_wind_charge`: no grace counter — deflectable at once.
+    BreezeWindCharge,
+    ShulkerBullet,
+    BlockDisplay,
+    ItemDisplay,
+    TextDisplay,
+    /// `marker`: never sent to clients, but `getEntityOrPart` resolves it.
+    Marker,
+    Interaction,
+}
+
+impl SpecialKind {
+    const fn entity_type(self) -> i32 {
+        match self {
+            Self::EndCrystal { .. } => pvp::ENTITY_END_CRYSTAL,
+            Self::WindCharge => pvp::ENTITY_WIND_CHARGE,
+            Self::BreezeWindCharge => pvp::ENTITY_BREEZE_WIND_CHARGE,
+            Self::ShulkerBullet => pvp::ENTITY_SHULKER_BULLET,
+            Self::BlockDisplay => pvp::ENTITY_BLOCK_DISPLAY,
+            Self::ItemDisplay => pvp::ENTITY_ITEM_DISPLAY,
+            Self::TextDisplay => pvp::ENTITY_TEXT_DISPLAY,
+            Self::Marker => pvp::ENTITY_MARKER,
+            Self::Interaction => pvp::ENTITY_INTERACTION,
+        }
+    }
+    /// `data/minecraft/tags/entity_type/redirectable_projectile.json`.
+    pub(super) const fn redirectable(self) -> bool {
+        matches!(self, Self::WindCharge | Self::BreezeWindCharge)
+    }
+    /// The attack bounding box: half width and height (y starts at the
+    /// entity position, like `Entity.getDimensions`/`AABB` of the type).
+    pub(super) const fn box_size(self) -> (f64, f64) {
+        match self {
+            // `EndCrystal`: 2×2 (the test's eye-to-box reach anchor).
+            Self::EndCrystal { .. } => (1.0, 2.0),
+            // `Interaction` defaults to 1.5×1.5; the row summons 1×1.
+            Self::Interaction => (0.75, 1.5),
+            // Projectiles and the small block-like entities.
+            Self::ShulkerBullet => (0.125, 0.125),
+            Self::Marker => (0.0, 0.0),
+            _ => (0.5, 0.5),
+        }
+    }
+}
+
+pub(super) struct Special {
+    pub kind: SpecialKind,
+    pub position: [f64; 3],
+    pub velocity: [f64; 3],
+    /// `WindCharge.noDeflectTicks` (5 at spawn, −1 per own tick); 0 for
+    /// every other kind.
+    pub no_deflect_ticks: i32,
+    /// `Interaction.response` (default true): `skipAttackInteraction`
+    /// returns `!response`, so a `response:0b` interaction consumes the
+    /// attack silently and records it.
+    pub response: bool,
+    /// `Interaction.attack` (`PlayerAction`): attacker UUID + game time.
+    pub attack: Option<([u8; 16], i64)>,
+    /// The velocity last published in a SetEntityMotion (deflection sync).
+    pub synced: [f64; 3],
     pub viewers: HashSet<i32>,
 }
 
@@ -310,6 +403,7 @@ impl SimEntities {
             && self.tnts.is_empty()
             && self.throwables.is_empty()
             && self.clouds.is_empty()
+            && self.specials.is_empty()
             && self.bobbers.is_empty()
             && self.lightning.is_empty()
             && self.hurting.is_empty()
@@ -408,7 +502,7 @@ impl InstanceDir {
         }
     }
 
-    fn sim_despawn(&self, id: i32, viewers: HashSet<i32>) {
+    pub(super) fn sim_despawn(&self, id: i32, viewers: HashSet<i32>) {
         if viewers.is_empty() {
             return;
         }
@@ -469,7 +563,7 @@ impl InstanceDir {
     /// inert blaze/zombie owner) and replies with the entity id.
     pub(super) fn sim_spawn_hurting(
         &mut self,
-        skull: bool,
+        kind: HurtingKind,
         position: [f64; 3],
         velocity: [f64; 3],
         owner_uuid: Option<[u8; 16]>,
@@ -486,11 +580,6 @@ impl InstanceDir {
                 .map(|(id, _)| *id)
         });
         let id = alloc_sim_id()?;
-        let kind = if skull {
-            HurtingKind::WitherSkull
-        } else {
-            HurtingKind::SmallFireball
-        };
         let (pitch, yaw) = dir_angles(velocity);
         let spawn = vec![pvp::spawn_entity(
             id,
@@ -510,6 +599,7 @@ impl InstanceDir {
                 owner,
                 position,
                 velocity,
+                synced: velocity,
                 viewers,
             },
         );
@@ -842,6 +932,7 @@ impl InstanceDir {
         // mid-tick entities), matching the ported timeline.
         self.sim_tick_clouds(now);
         self.sim_tick_throwables(&ctx, now);
+        self.sim_tick_specials();
         self.sim_tick_bobbers(&ctx, now);
         self.sim_tick_tnts(&ctx, now);
         self.sim_tick_lightning(now);
@@ -1052,6 +1143,82 @@ impl InstanceDir {
             },
         );
         true
+    }
+
+    /// `/summon` of a non-living, non-projectile sim entity
+    /// (`edge_targets_special`): end crystal, wind charge, shulker bullet,
+    /// displays, marker, interaction. A `marker` is never sent to clients
+    /// (`Marker.getAddEntityPacket` throws) but still gets an id and is
+    /// attackable.
+    pub(super) fn sim_spawn_special(
+        &mut self,
+        kind: SpecialKind,
+        position: [f64; 3],
+        velocity: [f64; 3],
+        response: bool,
+    ) -> bool {
+        if self.sim.specials.len() >= MAX_SPECIALS {
+            return false;
+        }
+        let Some(id) = alloc_sim_id() else {
+            return false;
+        };
+        let mut viewers = HashSet::new();
+        if kind != SpecialKind::Marker {
+            let initial = vec![pvp::spawn_entity(
+                id,
+                kind.entity_type(),
+                position,
+                velocity,
+                0u8,
+                0u8,
+                0,
+            )];
+            self.sim_sync_viewers(id, position, &mut viewers, &initial, &[]);
+        }
+        self.sim.specials.insert(
+            id,
+            Special {
+                kind,
+                position,
+                velocity,
+                no_deflect_ticks: if kind == SpecialKind::WindCharge {
+                    5
+                } else {
+                    0
+                },
+                response,
+                attack: None,
+                synced: velocity,
+                viewers,
+            },
+        );
+        true
+    }
+
+    /// `WindCharge.tick`: `--noDeflectTicks` once per own tick (the grace
+    /// only exists on `wind_charge`; `breeze_wind_charge` never has it).
+    /// A deflected wind charge publishes its new motion on the next tick
+    /// (`ServerEntity.sendChanges` / `needsSync`).
+    fn sim_tick_specials(&mut self) {
+        let ids: Vec<i32> = self.sim.specials.keys().copied().collect();
+        for id in ids {
+            let Some(mut special) = self.sim.specials.remove(&id) else {
+                continue;
+            };
+            if special.kind == SpecialKind::WindCharge && special.no_deflect_ticks > 0 {
+                special.no_deflect_ticks -= 1;
+            }
+            if special.velocity != special.synced {
+                special.synced = special.velocity;
+                let viewers = special.viewers.clone();
+                let pkt = pvp::velocity(id, special.velocity);
+                for v in viewers {
+                    self.critical(v, gameplay::Delivery::packets(None, vec![pkt.clone()]));
+                }
+            }
+            self.sim.specials.insert(id, special);
+        }
     }
 
     /// Casts a bobber if none active for `caster`, otherwise reels it in (returns `true` if hooked entity pulled).
@@ -2365,10 +2532,15 @@ impl InstanceDir {
                 crouching: false,
                 sprinting: false,
             };
-            let update = vec![
-                presence::position(id, snap),
-                pvp::velocity(id, proj.velocity),
-            ];
+            // `ServerEntity.sendChanges` syncs movement only when the
+            // projectile needs it (deflection sets `needsSync`); a resting
+            // projectile never emits SetEntityMotion.
+            let moved = proj.velocity != proj.synced;
+            proj.synced = proj.velocity;
+            let mut update = vec![presence::position(id, snap)];
+            if moved {
+                update.push(pvp::velocity(id, proj.velocity));
+            }
             self.sim_sync_viewers(id, proj.position, &mut proj.viewers, &spawn, &update);
             self.sim.hurting.insert(id, proj);
         }

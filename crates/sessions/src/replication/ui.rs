@@ -343,26 +343,118 @@ impl InstanceDir {
                         )
                         .is_some(),
                     super::Summoned::SmallFireball { motion, owner, .. } => self
-                        .sim_spawn_hurting(false, pos, motion, owner, now)
+                        .sim_spawn_hurting(
+                            super::entities::HurtingKind::SmallFireball,
+                            pos,
+                            motion,
+                            owner,
+                            now,
+                        )
                         .is_some(),
                     super::Summoned::WitherSkull { motion, owner, .. } => self
-                        .sim_spawn_hurting(true, pos, motion, owner, now)
+                        .sim_spawn_hurting(
+                            super::entities::HurtingKind::WitherSkull,
+                            pos,
+                            motion,
+                            owner,
+                            now,
+                        )
+                        .is_some(),
+                    super::Summoned::Fireball { motion, owner, .. } => self
+                        .sim_spawn_hurting(
+                            super::entities::HurtingKind::Fireball,
+                            pos,
+                            motion,
+                            owner,
+                            now,
+                        )
+                        .is_some(),
+                    super::Summoned::DragonFireball { motion, owner, .. } => self
+                        .sim_spawn_hurting(
+                            super::entities::HurtingKind::DragonFireball,
+                            pos,
+                            motion,
+                            owner,
+                            now,
+                        )
                         .is_some(),
                     super::Summoned::EvokerFangs { warmup, owner } => {
                         self.sim_spawn_fangs(pos, warmup, owner, now).is_some()
                     }
+                    super::Summoned::WindCharge { motion } => self.sim_spawn_special(
+                        super::entities::SpecialKind::WindCharge,
+                        pos,
+                        motion,
+                        true,
+                    ),
+                    super::Summoned::BreezeWindCharge { motion } => self.sim_spawn_special(
+                        super::entities::SpecialKind::BreezeWindCharge,
+                        pos,
+                        motion,
+                        true,
+                    ),
+                    super::Summoned::ShulkerBullet => self.sim_spawn_special(
+                        super::entities::SpecialKind::ShulkerBullet,
+                        pos,
+                        [0.; 3],
+                        true,
+                    ),
+                    super::Summoned::BlockDisplay => self.sim_spawn_special(
+                        super::entities::SpecialKind::BlockDisplay,
+                        pos,
+                        [0.; 3],
+                        true,
+                    ),
+                    super::Summoned::ItemDisplay => self.sim_spawn_special(
+                        super::entities::SpecialKind::ItemDisplay,
+                        pos,
+                        [0.; 3],
+                        true,
+                    ),
+                    super::Summoned::TextDisplay => self.sim_spawn_special(
+                        super::entities::SpecialKind::TextDisplay,
+                        pos,
+                        [0.; 3],
+                        true,
+                    ),
+                    super::Summoned::Marker => self.sim_spawn_special(
+                        super::entities::SpecialKind::Marker,
+                        pos,
+                        [0.; 3],
+                        true,
+                    ),
+                    super::Summoned::Interaction { response } => self.sim_spawn_special(
+                        super::entities::SpecialKind::Interaction,
+                        pos,
+                        [0.; 3],
+                        response,
+                    ),
+                    super::Summoned::EndCrystal { invulnerable } => self.sim_spawn_special(
+                        super::entities::SpecialKind::EndCrystal { invulnerable },
+                        pos,
+                        [0.; 3],
+                        true,
+                    ),
                 };
                 let _ = reply.send(ok);
             }
             WorldOp::SummonProjectile { what, pos, reply } => {
                 let now = Instant::now();
                 let id = match what {
-                    super::Summoned::SmallFireball { motion, owner, .. } => {
-                        self.sim_spawn_hurting(false, pos, motion, owner, now)
-                    }
-                    super::Summoned::WitherSkull { motion, owner, .. } => {
-                        self.sim_spawn_hurting(true, pos, motion, owner, now)
-                    }
+                    super::Summoned::SmallFireball { motion, owner, .. } => self.sim_spawn_hurting(
+                        super::entities::HurtingKind::SmallFireball,
+                        pos,
+                        motion,
+                        owner,
+                        now,
+                    ),
+                    super::Summoned::WitherSkull { motion, owner, .. } => self.sim_spawn_hurting(
+                        super::entities::HurtingKind::WitherSkull,
+                        pos,
+                        motion,
+                        owner,
+                        now,
+                    ),
                     super::Summoned::EvokerFangs { warmup, owner } => {
                         self.sim_spawn_fangs(pos, warmup, owner, now)
                     }
