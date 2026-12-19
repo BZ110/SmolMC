@@ -418,6 +418,11 @@ pub const ENTITY_FALLING_BLOCK: i32 = 52;
 pub const ENTITY_FIREBALL: i32 = 53;
 pub const ENTITY_PIG: i32 = 101;
 pub const ENTITY_SPLASH_POTION: i32 = 108;
+/// `area_effect_cloud` — generated ENTITY_TYPES index (verified against
+/// `vanilla_likeness::generated::ids`).
+pub const ENTITY_AREA_EFFECT_CLOUD: i32 = 3;
+/// `lingering_potion` — generated ENTITY_TYPES index.
+pub const ENTITY_LINGERING_POTION: i32 = 109;
 pub const ENTITY_SHEEP: i32 = 114;
 pub const ENTITY_SKELETON: i32 = 118;
 pub const ENTITY_SMALL_FIREBALL: i32 = 121;
@@ -576,7 +581,7 @@ pub fn game_event(event: u8, param: f32) -> Vec<u8> {
     o.finish()
 }
 /// Arbitrary-index FLOAT entity data (serializer 3): `VehicleEntity`
-/// `DATA_ID_DAMAGE` (index 10) is the only user.
+/// `DATA_ID_DAMAGE` (index 10) and `AreaEffectCloud.DATA_RADIUS` (index 8).
 pub fn metadata_float_at(id: i32, index: u8, value: f32) -> Vec<u8> {
     let mut o = Encoder::new(0x65);
     o.varint(id);

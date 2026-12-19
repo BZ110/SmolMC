@@ -23,6 +23,7 @@ const MAX_LIGHTNING: usize = 16;
 /// `EntityType.LIGHTNING_BOLT` registry id.
 const ENTITY_LIGHTNING_BOLT: i32 = 78;
 const MAX_THROWABLES: usize = 64;
+const MAX_CLOUDS: usize = 64;
 const MAX_BOBBERS: usize = 32;
 const MAX_HURTING: usize = 16;
 const MAX_FANGS: usize = 16;
@@ -59,6 +60,7 @@ pub(super) struct SimEntities {
     pub falling: HashMap<i32, FallingBlock>,
     pub tnts: HashMap<i32, PrimedTnt>,
     pub throwables: HashMap<i32, Throwable>,
+    pub clouds: HashMap<i32, Cloud>,
     pub bobbers: HashMap<i32, FishingBobber>,
     pub lightning: HashMap<i32, Lightning>,
     pub hurting: HashMap<i32, HurtingProjectile>,
@@ -73,6 +75,7 @@ pub(super) enum ThrowableKind {
     Snowball,
     Egg,
     SplashPotion(u8),
+    LingeringPotion(u8),
     FireCharge,
     WindCharge,
 }
@@ -84,6 +87,7 @@ impl ThrowableKind {
             Self::Snowball => pvp::ENTITY_SNOWBALL,
             Self::Egg => pvp::ENTITY_EGG,
             Self::SplashPotion(_) => pvp::ENTITY_SPLASH_POTION,
+            Self::LingeringPotion(_) => pvp::ENTITY_LINGERING_POTION,
             Self::FireCharge => pvp::ENTITY_SMALL_FIREBALL,
             Self::WindCharge => pvp::ENTITY_WIND_CHARGE,
         }
@@ -94,6 +98,9 @@ impl ThrowableKind {
             Self::Snowball => Some(Item::Snowball),
             Self::Egg => Some(Item::Egg),
             Self::SplashPotion(_) => Some(Item::SplashPotion),
+            // `lingering_potion` has no `Item` const; the spawn packet's
+            // item meta is optional (like FireCharge/WindCharge).
+            Self::LingeringPotion(_) => None,
             Self::FireCharge | Self::WindCharge => None,
         }
     }
@@ -108,6 +115,22 @@ pub(super) struct Throwable {
     /// for splash-potion clipping.
     age: u32,
     despawn_at: Instant,
+    viewers: HashSet<i32>,
+}
+
+/// `AreaEffectCloud` spawned by a lingering potion (`ThrownLingeringPotion
+/// .onHitAsPotion`): radius 3, `radiusOnUse` -0.5, duration 600 (per-tick
+/// decay -3/600), waitTime 10, applications every 5th tick with a 20-tick
+/// reapplication delay per victim; the pending radius (DATA_RADIUS index 8)
+/// syncs at the start of the following tick (`ServerEntity.sendChanges`).
+pub(super) struct Cloud {
+    owner: i32,
+    kind: u8,
+    position: [f64; 3],
+    radius: f32,
+    age: u32,
+    until: HashMap<i32, u32>,
+    dirty: bool,
     viewers: HashSet<i32>,
 }
 
@@ -286,6 +309,7 @@ impl SimEntities {
             && self.falling.is_empty()
             && self.tnts.is_empty()
             && self.throwables.is_empty()
+            && self.clouds.is_empty()
             && self.bobbers.is_empty()
             && self.lightning.is_empty()
             && self.hurting.is_empty()
@@ -813,6 +837,10 @@ impl InstanceDir {
         self.sim_tick_hurting(&ctx, now);
         self.sim_tick_fangs(now);
         self.sim_tick_rockets(&ctx, now);
+        // Clouds tick BEFORE throwables: a cloud spawned by a lingering
+        // potion hit first ticks the next one (`ServerLevel` queues
+        // mid-tick entities), matching the ported timeline.
+        self.sim_tick_clouds(now);
         self.sim_tick_throwables(&ctx, now);
         self.sim_tick_bobbers(&ctx, now);
         self.sim_tick_tnts(&ctx, now);
@@ -984,6 +1012,42 @@ impl InstanceDir {
                 velocity,
                 age: 0,
                 despawn_at: now + Duration::from_secs(30),
+                viewers,
+            },
+        );
+        true
+    }
+
+    /// `ThrownLingeringPotion.onHitAsPotion`: an `AreaEffectCloud` at the
+    /// hit position, owned by the thrower.
+    pub(super) fn sim_spawn_cloud(&mut self, owner: i32, kind: u8, position: [f64; 3]) -> bool {
+        if self.sim.clouds.len() >= MAX_CLOUDS {
+            return false;
+        }
+        let Some(id) = alloc_sim_id() else {
+            return false;
+        };
+        let mut viewers = HashSet::new();
+        let initial = vec![pvp::spawn_entity(
+            id,
+            pvp::ENTITY_AREA_EFFECT_CLOUD,
+            position,
+            [0., 0., 0.],
+            0u8,
+            0u8,
+            owner,
+        )];
+        self.sim_sync_viewers(id, position, &mut viewers, &initial, &[]);
+        self.sim.clouds.insert(
+            id,
+            Cloud {
+                owner,
+                kind,
+                position,
+                radius: 3.0,
+                age: 0,
+                until: HashMap::new(),
+                dirty: false,
                 viewers,
             },
         );
@@ -1276,6 +1340,19 @@ impl InstanceDir {
                             }
                         }
                     }
+                    ThrowableKind::LingeringPotion(kind) => {
+                        // `ThrownLingeringPotion.onHitAsPotion`: the cloud
+                        // spawns at the hit entity's position (the potion's
+                        // own position otherwise), owned by the thrower.
+                        let pos = target_player
+                            .and_then(|target| {
+                                self.members
+                                    .get(&target)
+                                    .map(|m| m.pending.lock().unwrap().latest.state.position)
+                            })
+                            .unwrap_or(t.position);
+                        self.sim_spawn_cloud(t.owner, kind, pos);
+                    }
                     ThrowableKind::FireCharge => {
                         let mut placed_fire = 0;
                         if ctx.terrain.base.bounds.contains(air_cell)
@@ -1440,6 +1517,87 @@ impl InstanceDir {
             let update = vec![presence::position(id, snap), pvp::velocity(id, t.velocity)];
             self.sim_sync_viewers(id, t.position, &mut t.viewers, &spawn, &update);
             self.sim.throwables.insert(id, t);
+        }
+    }
+
+    /// `AreaEffectCloud.serverTick`: after the wait time, decay the radius
+    /// every tick, apply the potion effects every 5th tick to entities
+    /// within the horizontal radius (20-tick reapplication delay per
+    /// victim, radius shrinks by `radiusOnUse` per application), discard
+    /// below 0.5. The pending radius syncs at the start of the next tick.
+    fn sim_tick_clouds(&mut self, now: Instant) {
+        let ids: Vec<i32> = self.sim.clouds.keys().copied().collect();
+        for id in ids {
+            let Some(mut cloud) = self.sim.clouds.remove(&id) else {
+                continue;
+            };
+            // `ServerEntity.sendChanges`: DATA_RADIUS (index 8) syncs at
+            // the start of the tick after the change.
+            if cloud.dirty {
+                cloud.dirty = false;
+                let viewers = cloud.viewers.clone();
+                let pkt = pvp::metadata_float_at(id, 8, cloud.radius);
+                for v in viewers {
+                    self.critical(v, gameplay::Delivery::packets(None, vec![pkt.clone()]));
+                }
+            }
+            cloud.age += 1;
+            let mut removed = false;
+            // `AreaEffectCloud.waitTime`: no decay and no application
+            // while waiting.
+            if cloud.age >= 10 {
+                cloud.radius += -(3.0f32 / 600.0f32);
+                if cloud.radius < 0.5 {
+                    removed = true;
+                } else if cloud.age % 5 == 0 {
+                    cloud.until.retain(|_, until| *until > cloud.age);
+                    let members: Vec<i32> = self.members.keys().copied().collect();
+                    'apply: for pid in members {
+                        if cloud.until.contains_key(&pid) {
+                            continue;
+                        }
+                        let pose = self.members[&pid].pending.lock().unwrap().latest;
+                        if !pose.ready {
+                            continue;
+                        }
+                        let p = pose.state.position;
+                        let dx = p[0] - cloud.position[0];
+                        let dz = p[2] - cloud.position[2];
+                        if dx * dx + dz * dz > f64::from(cloud.radius * cloud.radius) {
+                            continue;
+                        }
+                        for spec in crate::effects::potion_effects(cloud.kind) {
+                            // Instantaneous effects apply at half
+                            // strength; lasting effects take the lingering
+                            // potion's POTION_DURATION_SCALE (0.25).
+                            let scale = if spec.kind.is_instant() { 0.5 } else { 0.25 };
+                            self.apply_splash_scaled(
+                                pid,
+                                spec.kind,
+                                spec.amplifier,
+                                spec.duration_ticks,
+                                scale,
+                                cloud.owner,
+                                id,
+                                now,
+                            );
+                        }
+                        cloud.until.insert(pid, cloud.age + 20);
+                        cloud.radius += -0.5;
+                        if cloud.radius < 0.5 {
+                            removed = true;
+                            break 'apply;
+                        }
+                    }
+                }
+                cloud.dirty = true;
+            }
+            if removed {
+                let viewers = std::mem::take(&mut cloud.viewers);
+                self.sim_despawn(id, viewers);
+            } else {
+                self.sim.clouds.insert(id, cloud);
+            }
         }
     }
 

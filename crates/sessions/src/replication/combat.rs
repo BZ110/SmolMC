@@ -6571,6 +6571,9 @@ impl InstanceDir {
                     });
                     flags_pkt = Some(pvp::living_flags(id, if hand == 1 { 0x03 } else { 0x01 }));
                 } else if held.id() == pvp::Item::SplashPotion.id()
+                    || held.id()
+                        == smolmc_protocol_777::items::item_id("minecraft:lingering_potion")
+                            .unwrap_or(-1)
                     || held.id() == pvp::Item::Snowball.id()
                     || held.id() == pvp::Item::Egg.id()
                     || held.id() == pvp::Item::FireCharge.id()
@@ -6591,6 +6594,11 @@ impl InstanceDir {
                         crate::replication::entities::ThrowableKind::Egg
                     } else if held.id() == pvp::Item::SplashPotion.id() {
                         crate::replication::entities::ThrowableKind::SplashPotion(potion_kind)
+                    } else if held.id()
+                        == smolmc_protocol_777::items::item_id("minecraft:lingering_potion")
+                            .unwrap_or(-1)
+                    {
+                        crate::replication::entities::ThrowableKind::LingeringPotion(potion_kind)
                     } else if held.id()
                         == smolmc_protocol_777::items::item_id("minecraft:wind_charge")
                             .unwrap_or(-1)
@@ -6622,7 +6630,8 @@ impl InstanceDir {
                     let pr = f64::from(source.state.rotation[1]).to_radians();
                     let dir = [-yr.sin() * pr.cos(), -pr.sin(), yr.cos() * pr.cos()];
                     let speed = match tkind {
-                        crate::replication::entities::ThrowableKind::SplashPotion(_) => 0.5,
+                        crate::replication::entities::ThrowableKind::SplashPotion(_)
+                        | crate::replication::entities::ThrowableKind::LingeringPotion(_) => 0.5,
                         crate::replication::entities::ThrowableKind::FireCharge => 1.1,
                         _ => 1.5,
                     };
@@ -6641,6 +6650,9 @@ impl InstanceDir {
                         }
                         crate::replication::entities::ThrowableKind::SplashPotion(_) => {
                             "minecraft:entity.splash_potion.throw"
+                        }
+                        crate::replication::entities::ThrowableKind::LingeringPotion(_) => {
+                            "minecraft:entity.lingering_potion.throw"
                         }
                         crate::replication::entities::ThrowableKind::FireCharge => {
                             "minecraft:entity.blaze.shoot"
