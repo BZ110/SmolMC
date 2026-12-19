@@ -2595,27 +2595,78 @@ impl InstanceDir {
         );
     }
 
-    /// Splash-potion impact (`HealOrHarmMobEffect.applyInstantaneousEffect`
-    /// with a source): instant damage uses `indirectMagic`, not `magic`.
-    pub(super) fn apply_potion_effect_splash(
+    /// `ThrownSplashPotion.onHitAsPotion` application of one effect at the
+    /// computed distance `scale`: instantaneous effects round
+    /// `(int)(scale * amount + 0.5)` — harm goes through `indirectMagic`
+    /// with the thrower as causing entity and the projectile as direct
+    /// source; lasting effects scale the duration by the same rounding and
+    /// drop it when it would end within 20 ticks
+    /// (`MobEffectInstance.endsWithin`).
+    pub(super) fn apply_splash_scaled(
         &mut self,
         id: i32,
         kind: crate::effects::EffectKind,
         amplifier: u8,
         duration_ticks: i32,
+        scale: f64,
+        thrower: i32,
+        projectile: i32,
         now: Instant,
     ) {
-        self.apply_effect_with(
-            id,
-            kind,
-            amplifier,
-            duration_ticks,
-            true,
-            true,
-            now,
-            true,
-            true,
-        );
+        if !kind.is_instant() {
+            let dur = (duration_ticks as f64 * scale + 0.5) as i32;
+            if dur > 20 {
+                self.apply_effect_with(id, kind, amplifier, dur, true, true, now, false, true);
+            }
+            return;
+        }
+        let Some(shared) = self.members.get(&id).and_then(|m| m.game.clone()) else {
+            return;
+        };
+        let mut own = Vec::new();
+        let mut bcast = Vec::new();
+        let mut dmg = None;
+        {
+            let mut game = shared.lock().unwrap();
+            if game.dead || !game.item_active {
+                return;
+            }
+            let (heal, harm) = kind.instant_amounts(amplifier);
+            let heal_amt = (heal as f64 * scale + 0.5) as i32;
+            let max = game.max_health();
+            if heal_amt > 0 && game.health < max {
+                game.health = (game.health + heal_amt as f32).min(max);
+                own.push(game.health_packet());
+                bcast.push(pvp::metadata(id, game.health));
+            }
+            let harm_amt = (harm as f64 * scale + 0.5) as i32;
+            if harm_amt > 0 {
+                dmg = Some((harm_amt as f32, game.damage_types.indirect_magic));
+            }
+        }
+        if !own.is_empty() {
+            self.critical(id, gameplay::Delivery::packets(None, own));
+        }
+        if !bcast.is_empty() {
+            self.broadcast_critical(id, bcast, true);
+        }
+        if let Some((amount, dtype)) = dmg {
+            self.apply_damage(
+                id,
+                amount,
+                gameplay::HitSource {
+                    damage_type: dtype,
+                    causing: thrower,
+                    direct: projectile,
+                    by_player: thrower != 0,
+                    living: thrower != 0,
+                },
+                false,
+                false,
+                now,
+            );
+        }
+        self.sync_block_deadline(id);
     }
 
     fn apply_effect_with(

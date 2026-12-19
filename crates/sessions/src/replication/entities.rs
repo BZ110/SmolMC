@@ -104,6 +104,9 @@ pub(super) struct Throwable {
     kind: ThrowableKind,
     position: [f64; 3],
     velocity: [f64; 3],
+    /// `Entity.tickCount` since spawn — drives `ProjectileUtil.computeMargin`
+    /// for splash-potion clipping.
+    age: u32,
     despawn_at: Instant,
     viewers: HashSet<i32>,
 }
@@ -979,6 +982,7 @@ impl InstanceDir {
                 kind,
                 position,
                 velocity,
+                age: 0,
                 despawn_at: now + Duration::from_secs(30),
                 viewers,
             },
@@ -1090,6 +1094,9 @@ impl InstanceDir {
                 self.sim_despawn(id, t.viewers);
                 continue;
             }
+            // `Entity.tickCount` advances every server tick; the splash
+            // margin reads it at impact.
+            t.age += 1;
             let mut hit: Option<([f64; 3], [i32; 3], Option<i32>)> = None;
             // `CollisionGetter.clipIncludingBorder`: a projectile leaving the
             // border hits its plane.
@@ -1207,26 +1214,65 @@ impl InstanceDir {
                     ThrowableKind::SplashPotion(kind) => {
                         self.sim_sound_near(impact, "minecraft:entity.splash_potion.break", 1.0);
                         let specs = crate::effects::potion_effects(kind);
+                        // `ThrownSplashPotion.onHitAsPotion`: the potion's
+                        // box sits at the hit point (x/z centred, y up from
+                        // it); an entity hit clips the projectile ray
+                        // against the margin-inflated target box
+                        // (`ProjectileUtil.computeMargin`, age-driven).
+                        let margin = (0.0f32.max(0.3f32.min((t.age as f32 - 2.0) / 20.0))) as f64;
+                        let hit_pos = target_player
+                            .and_then(|target| {
+                                let feet = self
+                                    .members
+                                    .get(&target)
+                                    .map(|m| m.pending.lock().unwrap().latest.state.position)?;
+                                splash_ray_entry(
+                                    t.position,
+                                    [
+                                        t.position[0] + t.velocity[0],
+                                        t.position[1] + t.velocity[1],
+                                        t.position[2] + t.velocity[2],
+                                    ],
+                                    splash_inflate(splash_player_box(feet), margin, margin, margin),
+                                )
+                            })
+                            .unwrap_or(impact);
+                        let potion = (
+                            [hit_pos[0] - 0.125, hit_pos[1], hit_pos[2] - 0.125],
+                            [hit_pos[0] + 0.125, hit_pos[1] + 0.25, hit_pos[2] + 0.125],
+                        );
+                        let query = splash_inflate(potion, 4.0, 2.0, 4.0);
                         let candidates: Vec<i32> = self.members.keys().copied().collect();
                         for pid in candidates {
                             let pose = self.members[&pid].pending.lock().unwrap().latest;
                             if !pose.ready {
                                 continue;
                             }
-                            let p = pose.state.position;
-                            let dist_sq = (p[0] - impact[0]).powi(2)
-                                + (p[1] + 0.9 - impact[1]).powi(2)
-                                + (p[2] - impact[2]).powi(2);
-                            if dist_sq <= 16.0 {
-                                for spec in specs {
-                                    self.apply_potion_effect_splash(
-                                        pid,
-                                        spec.kind,
-                                        spec.amplifier,
-                                        spec.duration_ticks,
-                                        now,
-                                    );
-                                }
+                            let body = splash_player_box(pose.state.position);
+                            // `Level.getEntitiesOfClass`: the entity's own
+                            // box must intersect the inflated query box.
+                            if !splash_intersects(query, body) {
+                                continue;
+                            }
+                            let dist_sq = splash_box_dist_sq(
+                                potion,
+                                splash_inflate(body, margin, margin, margin),
+                            );
+                            if !(dist_sq < 16.0) {
+                                continue;
+                            }
+                            let scale = 1.0 - dist_sq.sqrt() / 4.0;
+                            for spec in specs {
+                                self.apply_splash_scaled(
+                                    pid,
+                                    spec.kind,
+                                    spec.amplifier,
+                                    spec.duration_ticks,
+                                    scale,
+                                    t.owner,
+                                    id,
+                                    now,
+                                );
                             }
                         }
                     }
@@ -2774,4 +2820,73 @@ fn append_surrounding_updates(
     }
     edits.sort_unstable_by_key(|e| e.0);
     edits.dedup_by_key(|e| e.0);
+}
+
+// ---------------------------------------------------------------- splash AABB
+
+/// `EntityDimensions.makeBoundingBox` for a standing player at `feet`
+/// (0.6 wide, 1.8 tall — the f32-rounded widths the ported geometry uses).
+fn splash_player_box(feet: [f64; 3]) -> ([f64; 3], [f64; 3]) {
+    let half = (0.6f32 / 2.0f32) as f64;
+    let height = 1.8f32 as f64;
+    (
+        [feet[0] - half, feet[1], feet[2] - half],
+        [feet[0] + half, feet[1] + height, feet[2] + half],
+    )
+}
+
+/// `AABB.inflate`.
+fn splash_inflate(b: ([f64; 3], [f64; 3]), x: f64, y: f64, z: f64) -> ([f64; 3], [f64; 3]) {
+    (
+        [b.0[0] - x, b.0[1] - y, b.0[2] - z],
+        [b.1[0] + x, b.1[1] + y, b.1[2] + z],
+    )
+}
+
+/// `AABB.intersects` (strict).
+fn splash_intersects(a: ([f64; 3], [f64; 3]), b: ([f64; 3], [f64; 3])) -> bool {
+    a.0[0] < b.1[0]
+        && a.1[0] > b.0[0]
+        && a.0[1] < b.1[1]
+        && a.1[1] > b.0[1]
+        && a.0[2] < b.1[2]
+        && a.1[2] > b.0[2]
+}
+
+/// `AABB.distanceToSqr(AABB)`.
+fn splash_box_dist_sq(a: ([f64; 3], [f64; 3]), b: ([f64; 3], [f64; 3])) -> f64 {
+    let gap = |i: usize| (a.0[i] - b.1[i]).max(b.0[i] - a.1[i]).max(0.0);
+    let (x, y, z) = (gap(0), gap(1), gap(2));
+    x * x + y * y + z * z
+}
+
+/// Entry point of the segment `from -> to` through box `b` (slab method);
+/// `None` when the segment misses.
+fn splash_ray_entry(from: [f64; 3], to: [f64; 3], b: ([f64; 3], [f64; 3])) -> Option<[f64; 3]> {
+    let mut tmin = 0.0f64;
+    let mut tmax = 1.0f64;
+    for i in 0..3 {
+        let d = to[i] - from[i];
+        if d.abs() < 1e-12 {
+            if from[i] < b.0[i] || from[i] > b.1[i] {
+                return None;
+            }
+        } else {
+            let mut t1 = (b.0[i] - from[i]) / d;
+            let mut t2 = (b.1[i] - from[i]) / d;
+            if t1 > t2 {
+                std::mem::swap(&mut t1, &mut t2);
+            }
+            tmin = tmin.max(t1);
+            tmax = tmax.min(t2);
+            if tmin > tmax {
+                return None;
+            }
+        }
+    }
+    Some([
+        from[0] + (to[0] - from[0]) * tmin,
+        from[1] + (to[1] - from[1]) * tmin,
+        from[2] + (to[2] - from[2]) * tmin,
+    ])
 }
