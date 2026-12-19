@@ -1056,6 +1056,20 @@ impl InstanceDir {
         };
         let spawn = mob.spawn_packets(id);
         self.mobs.entities.insert(id, mob);
+        if kind == MobKind::EnderDragon {
+            // `EnderDragon` constructor: the eight parts are constructed
+            // right after the dragon, so they hold the consecutive ids
+            // dragon+1..+8 (head, neck, body, tail×3, wing×2). They are
+            // registered entities (`getEntity` resolves them) but their
+            // `getAddEntityPacket` throws — never sent — and `NoAI` never
+            // runs `tickPart`, so they stay at the origin. LIMIT: an AI
+            // dragon's parts also stay at the origin.
+            for _ in 0..8 {
+                if let Some(pid) = alloc_mob_id() {
+                    self.dragon_parts.insert(pid, id);
+                }
+            }
+        }
         let mut viewers = self.mobs.entities[&id].viewers.clone();
         self.sync_mob_viewers(id, position, &mut viewers, &spawn, &[]);
         if let Some(m) = self.mobs.entities.get_mut(&id) {
@@ -1661,7 +1675,7 @@ impl InstanceDir {
         killed
     }
 
-    fn hurt_mob(
+    pub(super) fn hurt_mob(
         &mut self,
         id: i32,
         damage: f32,

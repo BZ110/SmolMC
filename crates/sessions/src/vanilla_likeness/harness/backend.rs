@@ -165,15 +165,29 @@ impl Backend {
     ) {
         match self {
             Self::SmolMc(s) => {
+                // `/tp` server-side teleport (stock runs `s.tp`): a raw
+                // move packet crossing the moved-wrongly limit or moving
+                // horizontally in mid-air is rejected by the movement
+                // check — as in vanilla — so the authoritative reposition
+                // goes through the command. The follow-up move packet then
+                // applies the rotation (the teleport confirmation accepts
+                // it; `CommandTeleport` keeps the rotation).
+                s.grant_operator(c).await;
+                s.command_feedback(
+                    c,
+                    &format!("tp {} {} {}", pos[0], pos[1], pos[2]),
+                    "commands.teleport.success",
+                    10,
+                )
+                .await;
+                c.st().position = Some(pos);
                 if let Some((yaw, pitch)) = rot {
-                    c.st().position = Some(pos);
                     c.st().rotation = (yaw, pitch);
                     c.send_all(vec![
                         out::move_pos_rot(pos, yaw, pitch, true),
                         out::client_tick_end(),
                     ]);
                 } else {
-                    c.st().position = Some(pos);
                     c.send_all(vec![out::move_pos(pos, true), out::client_tick_end()]);
                 }
                 s.tick(1).await;

@@ -5561,6 +5561,171 @@ impl InstanceDir {
         self.sound(id, visual.sound(), attacker.position);
     }
 
+    /// `EnderDragonPart.hurtServer` → `EnderDragon.hurt(level, part, source,
+    /// damage)`: head/neck take the full amount, every other part takes
+    /// `d/4 + min(d, 1)`; the player cause reaches `reallyHurt` on the
+    /// dragon (LivingEntity damage pipeline). The attack computation
+    /// mirrors the mob-melee branch (`Player.attack`); LIMIT: no sweep
+    /// area damage (the fixture has no other nearby living entities) and
+    /// no `handleKillingBlow` phase (200 health, ≤ 2.75 per hit here).
+    fn dragon_part_attacked(
+        &mut self,
+        attacker: i32,
+        part: i32,
+        pose: EntitySnapshot,
+        damage_type: i32,
+        shared: gameplay::Shared,
+        now: Instant,
+    ) {
+        let Some(&dragon) = self.dragon_parts.get(&part) else {
+            return;
+        };
+        if !self.mobs.entities.contains_key(&dragon) {
+            return;
+        }
+        // Part boxes at the origin (`NoAI` never runs `tickPart`):
+        // head 1×1, neck 3×3, body 5×3, tail×3 2×2, wing×2 4×2.
+        let index = part - dragon;
+        let (hw, h) = match index {
+            1 => (0.5, 1.0),
+            2 => (1.5, 3.0),
+            3 => (2.5, 3.0),
+            4 | 5 | 6 => (1.0, 2.0),
+            _ => (2.0, 2.0),
+        };
+        let mut game = shared.lock().unwrap();
+        let reach = if game.mode == 1 { 8.0 } else { 6.0 };
+        let eye = [
+            pose.position[0],
+            pose.position[1] + f64::from(if pose.crouching { 1.27f32 } else { 1.62f32 }),
+            pose.position[2],
+        ];
+        let closest = [
+            eye[0].clamp(-hw, hw),
+            eye[1].clamp(0.0, h),
+            eye[2].clamp(-hw, hw),
+        ];
+        let d2: f64 = (0..3).map(|i| (eye[i] - closest[i]).powi(2)).sum();
+        if d2 > reach * reach {
+            return;
+        }
+        let victim = crate::enchant::Victim {
+            undead: false,
+            arthropod: false,
+        };
+        let mut pose = pose;
+        if game.ride_cleared_ground(now) {
+            pose.on_ground = false;
+        }
+        let mut kind = game.classify(pose, now);
+        if kind == gameplay::AttackKind::Critical
+            && game.terrain.as_ref().is_some_and(|terrain| {
+                gameplay::fluid_depths(terrain, pose.position, 0.3, 1.8)
+                    .into_iter()
+                    .any(|depth| depth > 0.0)
+            })
+        {
+            kind = gameplay::AttackKind::Strong;
+        }
+        let weapon = game.inventory.main();
+        let attr = game.attack_attribute();
+        let scale = game.attack_strength(now);
+        let magic = scale * (crate::enchant::modify_damage(weapon, victim, attr) - attr);
+        let knockback = crate::enchant::knockback(weapon)
+            + ((game.attribute_base(crate::item_attrs::ATTR_ATTACK_KNOCKBACK)
+                + game
+                    .inventory
+                    .equipment_bonus(crate::item_attrs::ATTR_ATTACK_KNOCKBACK))
+                / 2.0) as f32;
+        let damage = game.attack_damage(now)
+            * if kind == gameplay::AttackKind::Critical {
+                1.5
+            } else {
+                1.0
+            }
+            + magic;
+        drop(game);
+        if damage <= 0. {
+            return;
+        }
+        let extra = knockback
+            + if kind == gameplay::AttackKind::Knockback {
+                0.5
+            } else {
+                0.
+            };
+        // `EnderDragon.hurt`: the part factor, then the `< 0.01` refusal.
+        let mut dealt = damage;
+        if index != 1 && index != 2 {
+            dealt = damage / 4.0 + damage.min(1.0);
+        }
+        if dealt < 0.01 {
+            self.sound(
+                attacker,
+                "minecraft:entity.player.attack.nodamage",
+                pose.position,
+            );
+            return;
+        }
+        let hurt = self.hurt_mob(dragon, dealt, true, now, None, |mob, fresh| {
+            let mut velocity = mob.velocity;
+            if fresh {
+                velocity = gameplay::directed_knockback(
+                    velocity,
+                    [
+                        mob.position[0] - pose.position[0],
+                        mob.position[2] - pose.position[2],
+                    ],
+                    mob.on_ground,
+                    f64::from(0.4_f32),
+                );
+            }
+            if extra > 0. {
+                velocity = gameplay::directed_knockback(
+                    velocity,
+                    gameplay::yaw_axes(pose.rotation[0]),
+                    mob.on_ground,
+                    f64::from(extra),
+                );
+            }
+            let mut effects = Vec::new();
+            if fresh {
+                effects.push(pvp::damage(dragon, attacker, damage_type));
+            }
+            (velocity, effects)
+        });
+        if !hurt {
+            return;
+        }
+        let mut game = shared.lock().unwrap();
+        if extra > 0. {
+            game.velocity[0] *= 0.6;
+            game.velocity[2] *= 0.6;
+        }
+        if game.mode == 0 && game.item_config.policy != gameplay::InventoryPolicy::ArenaKit {
+            let cost = game.inventory.main().info().map_or(0, |i| i.attack_cost);
+            game.inventory.wear_main(cost);
+        }
+        let hunger_pkt = game.add_exhaustion(0.1, now).then(|| game.health_packet());
+        let breaks: Vec<Vec<u8>> = game
+            .inventory
+            .take_broken()
+            .map(|code| pvp::entity_event(dragon, code))
+            .collect();
+        drop(game);
+        if !breaks.is_empty() {
+            self.broadcast_critical(attacker, breaks, true);
+        }
+        self.inventory_sync(attacker);
+        if let Some(pkt) = hunger_pkt {
+            self.critical(attacker, gameplay::Delivery::packets(None, vec![pkt]));
+        }
+        self.sound(attacker, kind.sound(), pose.position);
+        if extra > 0. {
+            self.critical(attacker, gameplay::Delivery::SprintStopped);
+        }
+    }
+
     /// `Entity.calculateViewVector(xRot=pitch, yRot=yaw)`: the AIM_DEFLECT
     /// direction. Production uses `std` trig; the SetEntityMotion LpVec3
     /// wire quantisation (1/32766) absorbs the sub-ulp difference from the
@@ -6031,6 +6196,24 @@ impl InstanceDir {
                 }
                 self.metrics.combat_attacks.fetch_add(1, Relaxed);
                 if id == target {
+                    return;
+                }
+                // `ServerGamePacketListenerImpl.handleAttack` resolves an
+                // `EnderDragonPart` id like any registered entity; the hit
+                // redirects through `EnderDragon.hurt(level, part, source,
+                // damage)`. The parts are never tracked, so the visibility
+                // checks below would reject them — handle before.
+                if self.dragon_parts.contains_key(&target) {
+                    let pend = self.members[&id].pending.lock().unwrap().latest;
+                    drop(game);
+                    self.dragon_part_attacked(
+                        id,
+                        target,
+                        source.state,
+                        damage_type,
+                        shared.clone(),
+                        now,
+                    );
                     return;
                 }
                 // `ServerGamePacketListenerImpl.handleAttack`: targets whose

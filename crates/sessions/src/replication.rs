@@ -847,6 +847,11 @@ struct InstanceDir {
     /// Per-victim `LivingEntity.DATA_ARROW_COUNT` (metadata index 12),
     /// grown by every damaging arrow hit (`AbstractArrow.onHitEntity`).
     arrow_counts: HashMap<i32, i32>,
+    /// `EnderDragon` part ids → dragon id: the eight parts are constructed
+    /// right after the dragon (ids dragon+1..+8) and are registered
+    /// entities (`getEntity` resolves them); attacks redirect through
+    /// `EnderDragon.hurt(level, part, source, damage)`.
+    dragon_parts: HashMap<i32, i32>,
     /// `(rider, vehicle)` pairs whose `SetPassengers` waits for the next
     /// world tick's flush: a `/ride` command's success feedback precedes
     /// the packet (the fixture reads it after the feedback mark).
@@ -1334,6 +1339,7 @@ impl InstanceDir {
             veh_pending: HashMap::new(),
             pending_vehicle_hits: Vec::new(),
             arrow_counts: HashMap::new(),
+            dragon_parts: HashMap::new(),
             ride_sync_pending: Vec::new(),
             ui: ui::UiState::default(),
             day_time: 6000,
