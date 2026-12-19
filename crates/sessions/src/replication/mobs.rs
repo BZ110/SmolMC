@@ -1999,6 +1999,45 @@ impl InstanceDir {
                 continue;
             }
 
+            if mob.kind == MobKind::SulfurCube
+                && mob.death_at.is_none()
+                && mob
+                    .body
+                    .is_some_and(|b| b.info().is_some_and(|i| i.name == "minecraft:magma_block"))
+            {
+                // `Player.aiStep` touches every entity in its pickup area
+                // each tick: `SulfurCube.playerTouch` → `playerPush` (a
+                // pusher within 1.3 blocks horizontally and overlapping
+                // vertically) → the hot archetype's `contact_damage`:
+                // `sulfur_cube_hot` 1.0 with the cube as the source
+                // (`attribute_to_source: false`, but a Player victim keeps
+                // the cube). LIMIT: the `doPush` entity-entity path is not
+                // modelled (no push collisions).
+                let (_, height) = mob.kind.dims();
+                for &(pid, tp, _) in &targets {
+                    let dx = tp[0] - mob.position[0];
+                    let dz = tp[2] - mob.position[2];
+                    if (dx * dx + dz * dz).sqrt() < 1.3
+                        && tp[1] <= mob.position[1] + height
+                        && tp[1] + 1.8 > mob.position[1]
+                    {
+                        self.apply_damage_from(
+                            pid,
+                            self.rules.scale_damage(1.0),
+                            gameplay::HitSource {
+                                damage_type: crate::damage::id("minecraft:sulfur_cube_hot")
+                                    .unwrap_or(-1),
+                                causing: id,
+                                direct: id,
+                                by_player: false,
+                                living: true,
+                            },
+                            true,
+                        );
+                    }
+                }
+            }
+
             let (half_width, height) = mob.kind.dims();
             let [water, lava] =
                 gameplay::fluid_depths(&ctx.terrain, mob.position, half_width, height);

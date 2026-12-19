@@ -1045,6 +1045,14 @@ impl InstanceDir {
             {
                 return false;
             }
+            // `Player.isInvulnerableTo`: fire resistance rejects
+            // `#is_fire` types (`Player.hurtServer` checks invulnerability
+            // before `applyItemBlocking`).
+            if crate::damage::info(damage_type).is_some_and(|t| t.is(crate::damage::TAG_IS_FIRE))
+                && game.effects.has_fire_resistance()
+            {
+                return false;
+            }
             // `LivingEntity.hurtServer` calls `applyItemBlocking` before the
             // damage window. Only the mob-melee path uses this helper; its
             // `mob_attack` type is not in `#bypasses_shield`.
