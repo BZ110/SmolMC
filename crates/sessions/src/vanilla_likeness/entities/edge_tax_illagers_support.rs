@@ -1508,3 +1508,334 @@ fn edge_tax_illagers_ravager_self_check() {
     let _: fn(&[_], [i32; 3]) -> Vec<(u64, i32)> = block_updates_at;
     let _: fn(&[_]) -> Vec<(u64, i32, [f64; 3])> = items_added;
 }
+
+// WAVE 3 — VINDICATOR / PILLAGER + LOOT CLUSTER (R7–R9, R14–R16). ADDITIVE-ONLY
+// section: every byte above is the wave-1/wave-2 family artifact (its gate
+// evidence cites those bytes); the wave-3 constants/readers/self-check are
+// appended below and the wave-3 scenarios live in
+// `edge_tax_monsters_pillager_core.rs` / `edge_tax_monsters_vindicator_core.rs`
+// / `edge_tax_illager_loot_core.rs`. The uniform mask
+// [`require_illager_surface`] (ENT-edge_illager-01) is REUSED UNCHANGED —
+// family-level decision (coordinator wave-3 memo header): every wave-3
+// scenario is dual (sc_ + ignored stock_) and the SmolMC side fails at the
+// mask; the vindicator twins are limited to roster/health-deviation facts
+// (SmolMC health 20.0 replication/mobs.rs:157 vs vanilla 24.0
+// Vindicator.java:94 — a DISCREPANCY CANDIDATE recorded in the area doc,
+// NEVER a vanilla expectation asserted here).
+//
+// # Pillager crossbow charge meta (R7) — derivation summary
+//
+// Chain: Pillager (world/entity/monster/illager/Pillager.java:58) →
+// AbstractIllager → raid/Raider → monster/PatrollingMonster → Monster.
+// Goals (Pillager.java:70-83): FloatGoal 0; AvoidEntity(Creaking) 1;
+// Raider.HoldGroundAttackGoal(10.0F) 2 (:74); RangedCrossbowAttackGoal(1.0,
+// 8.0F) 3 (:75). Registration EntityTypes.java:291 (MONSTER,
+// canSpawnFarFromPlayer, tracking 8, notInPeaceful). Attributes (:85-87):
+// MOVEMENT_SPEED 0.35, MAX_HEALTH 24.0, ATTACK_DAMAGE 5.0, FOLLOW_RANGE 32.0.
+// finalizeSpawn (:147-159): MAINHAND CROSSBOW UNCONDITIONAL on a BARE summon
+// (no NBT argument → SummonCommand.java:39-47 runs finalizeSpawn); an NBT
+// summon SKIPS it (wave-1 D11d) → the R7 scenes MUST summon bare. The 1/300
+// spawn enchant (PILLAGER_SPAWN_CROSSBOW provider, :161-172) grants PIERCING 1
+// (VanillaEnchantmentProviders.java:27) — it does NOT shorten the charge
+// (QUICK_CHARGE is raid-provider-only; re-audit F2) → the interval==25 law's
+// bounded re-summon retry is dead-code insurance.
+//
+// Wire surface: IS_CHARGING_CROSSBOW is the Pillager's first define
+// (Raider IS_CELEBRATING 16 is the last of the base chain — Raider.java:72-76;
+// AbstractIllager/Pillager chain) → **idx 17**, BOOLEAN, default false
+// (Pillager.java:60, :90-93; accessor space continues the ClassTreeIdRegistry
+// chain per the wave-1 header). startUsingItem ALSO sets LIVING_ENTITY_FLAGS
+// **idx 8** bit 0 (LivingEntity.java:3749; isUsingItem reads bit 1
+// :3656-3658) — a second wire observable for the charge window. The
+// EntityData ±1 sync-lag sentinel applies to BOTH indices (wave-1 D11a/D16b
+// class); sounds are exact (non-EntityData rows).
+//
+// Charge arithmetic [V, re-verified against unz 2026-12-19]:
+// getChargeDuration = floor(modifyCrossbowChargingTime(xbow, user, 1.25F)·20)
+// (CrossbowItem.java:240-244); the modifier passes 1.25 through unchanged for
+// an unenchanted stack (EnchantmentHelper.java:480-487, clamped ≥ 0) →
+// PLAIN crossbow = floor(1.25·20) = **25 ticks**.
+// Charge sounds (onUseTick, CrossbowItem.java:202-233): tickPercent =
+// elapsed/25; START at ≥ 0.2 → elapsed **5** (:212-217); MIDDLE at ≥ 0.5 →
+// elapsed **13** (12/25 = 0.48 < 0.5; 13/25 = 0.52) (:219-224); END on the
+// release tick (elapsed **25**, :226-230).
+// PROBE CORRECTION (wave-3, 2026-12-19, run-stable): the onUseTick elapsed
+// counter LAGS the idx-17 rise row by 1 (percent = (k−1)/25 at T0+k) → the
+// OBSERVED offsets from the rise are START T0+6, MIDDLE T0+14, END+fall
+// T0+25 (the END rides the release tick — goal pullTime reaches 25 at T0+25;
+// the END packet carries source 5 = the mob sound source, pitch
+// 1/(r·0.5+1)+0.2 ∈ (0.867, 1.2] — the memo's "(1.2, 2.2]" range was an
+// arithmetic slip). The exact micro-ordering of the elapsed lag is [H];
+// the offsets are the asserted law.
+// Goal state machine (RangedCrossbowAttackGoal.java:107-135): UNCHARGED &&
+// !needsToMove → startUsingItem + CHARGING + setChargingCrossbow(true) ⇒ idx
+// 17 TRUE at T0; pullTime ≥ 25 at T0+25 → releaseUsingItem (release-path load:
+// useOnRelease TRUE CrossbowItem.java:266-268 → onUseTick elapsed 25 →
+// tryLoadProjectiles :93-102 → Monster.getProjectile Monster.java:135-144
+// draws a fresh ARROW — H7 mechanism resolved, residual empirical probe only)
+// + attackDelay = 20 + random.nextInt(20) ∈ [20,39] (:124) + idx 17 FALSE;
+// CHARGED decrements every ENTITY tick (requiresUpdateEveryTick TRUE :69-72);
+// READY_TO_ATTACK && LOS → performRangedAttack (:132-135) → arrow AddEntity +
+// CROSSBOW_SHOOT (index 0 → pitch exactly 1.0, CrossbowItem.java:191-193).
+// **LAW: charge-start→shot = 26+d ∈ [46,65]; re-charge cycle = 27+d ∈
+// [47,66]** (after the shot the goal is UNCHARGED with attackDelay 0 → the
+// next startUsingItem lands the very next tick when LOS && seeTime ≥ 5 &&
+// dist ≤ 8 hold). First-charge absolute tick is [H] (acquisition 1/5 roll +
+// parity + seeTime ramp + pathing) — windowed, never exact (Q2).
+//
+// # Vindicator Johnny (R8)
+//
+// isJohnny is a plain field (Vindicator.java:57, NOT synched); setCustomName
+// override (:142-149): a name equal to "Johnny" flips it. VindicatorJohnnyAttackGoal
+// (:209-227) is a NearestAttackableTargetGoal<LivingEntity> with the
+// `attackable()` predicate, priority 4, canUse = isJohnny && super — a cow is
+// targeted ONLY via the Johnny goal (base targets :72-75 = player/villager/
+// iron_golem + HurtByTarget). FOLLOW_RANGE 12.0 (:94). NBT summon skips
+// finalizeSpawn → no iron axe (irrelevant — the Johnny goal needs none).
+// Q1 [H]: the CustomName→isJohnny application path is stock-probed by the
+// scenario itself (the cow DamageEvent is the only positive evidence).
+//
+// # Loot contracts (R9)
+//
+// unz/data/minecraft/loot_table/entities/vindicator.json: ONE pool, condition
+// killed_by_player (:5-7) → minecraft:emerald, set_count uniform(0..1)
+// (:13-19) + enchanted_count_increase looting uniform(0..1) (:20-28); NO oak
+// log, NO unconditional pool. pillager.json: ONE pool, condition entity_properties
+// this type_specific/raider {is_captain: true} (:5-13) → ominous_bottle ×1
+// (:16-31, set_ominous_bottle_amplifier uniform 0-4). Captain law: Raider.isCaptain
+// = HEAD banner instance && isPatrolLeader (Raider.java:161-167); raid leaders
+// satisfy both (Raid.java:574-577 setPatrolLeader + :775-779 setLeader).
+// SmolMC vindicator death loot = vec![] (replication/mobs.rs:293-295) — the
+// twin must NOT assert emerald; DISCREPANCY candidate alongside health 20.0
+// (mobs.rs:157 vs Vindicator.java:94).
+// WAVE-3 PROBE CORRECTION (2026-12-19, probes djza082l/8jw27q2j/g5tqorcq):
+// the wave-1 VINDICATOR count is an RNG BONUS on top of the base table
+// (getPotentialBonusSpawns, Raid.java:797-830 — case 0/2: EASY nextInt(2)
+// then nextInt(bonus+1) ⇒ P(0)=3/4; NORMAL fixed 1 ⇒ nextInt(2) ⇒ P(0)=1/2;
+// HARD nextInt(3) ⇒ P(0)=1/3; the base table :887 gives VINDICATOR 0 /
+// PILLAGER 4 at wav=0), so the raid captain's KIND is drawn per raid (the
+// banner rides the vindicator iff one spawned — the edge_raid_waves leader
+// test). The BOTTLE law is PILLAGER-CAPTAIN-ONLY: vindicator.json has NO
+// bottle pool (probe g5tqorcq: the vindicator captain died + was removed
+// with ZERO item rows). The R9b assertion branches on the OBSERVED leader
+// kind — vindicator captain ⇒ ZERO bottles either way. RE-AUDIT F7
+// RECONCILIATION (the pre-exclusion plan line "pillager captain ⇒ exactly
+// one ominous_bottle" was SOURCE-WRONG and is superseded): the shipped
+// pool condition is CAPTAIN_WITHOUT_RAID (pillager.json omits has_raid →
+// Codec default false, RaiderPredicate.java:14/:16; datagen
+// VanillaEntityLoot.java:110) and hasRaid() consults getRaidAt(pos)
+// (Raider.java:175) → a raid-scene captain kill yields ZERO bottles —
+// exactly vanilla behavior (R9b EXCLUDED; a behavior row remains
+// authorable only in a patrol-captain no-raid fixture — future work).
+//
+// # Vindicator door break (R14)
+//
+// VindicatorBreakDoorGoal (Vindicator.java:181-207): canUse = hasActiveRaid &&
+// random.nextInt(reducedTickDelay(10)=5)==0 && super (:195-200). Base gates:
+// BreakDoorGoal.canUse (:34-37) = DoorInteractGoal.canUse && MOB_GRIEFING &&
+// valid difficulty && !isOpen. **MAP GAPS (scout): break time clamped to 240**
+// (BreakDoorGoal.java:30-32 — the `seconds=6` arg is inert; DEFAULT
+// :12) and requiresUpdateEveryTick inherited TRUE from DoorInteractGoal
+// (:97-100) → breakTime++ EVERY ENTITY tick → **240 entity ticks**, not 480.
+// At breakTime == 240: removeBlock(doorPos, **false**) — NO item drop by law
+// (:74-78) + levelEvent 1021 + levelEvent 2001. Observables: destroyBlockProgress
+// + levelEvent 1019 (RNG — bound, never count) + BlockUpdate/SectionBlocks
+// door→air (wave-2 SectionBlocks reader for frozen-world block changes).
+//
+// # Celebration meta (R15)
+//
+// RaiderCelebration (Raider.java:497-539): NO requiresUpdateEveryTick override
+// (Goal.java:29-31 default false) → adjustedTickDelay halves: sound
+// nextInt(50)==0 (:529-531), jump nextInt(25)==0 (:533-535) PER EXECUTED tick;
+// tick() runs only on FULL-PARITY entity ticks (GoalSelector.tick:130;
+// Mob.serverAiStep:793-807) → expected intervals ≈ 100/50 ENTITY ticks.
+// canUse (:508-513): alive && target == null && raid != null && raid.isLoss().
+// start/stop flip IS_CELEBRATING **idx 16** (:515-525). LOSS trigger: Raid.java
+// :309-315 (village-center loss + groupsSpawned > 0); arrival precedent
+// edge_raid_bossbar.rs:459-478 (deferred-POI window). Per-class sounds:
+// VINDICATOR_CELEBRATE (SoundEvents.java:1699) / PILLAGER_CELEBRATE (:1280).
+// Geometry: the op must sit OUTSIDE raider FOLLOW_RANGE (vindicator 12.0 /
+// pillager 32.0) so target == null holds through LOSS.
+//
+// # HoldGround shout (R16)
+//
+// Raider.HoldGroundAttackGoal (Raider.java:541-618): radius 10.0F at both
+// registrations (Vindicator.java:70, Pillager.java:74) → hostileRadiusSqr
+// 100.0 (:547-550); requiresUpdateEveryTick TRUE (:596-599). canUse (:553-558):
+// raid == null && isPatrolling && target != null && !isAggressive &&
+// (lastHurtByMob == null || !lastHurtByMob.is(PLAYER)). isPatrolling needs
+// NBT {Patrolling:1b} (PatrollingMonster.readAdditionalSaveData :54-60 —
+// stock-proven pattern edge_patrol_group.rs:114-119, incl. the OnGround:1b
+// settle fix :101-114). start (:560-573): broadcast setTarget to Raiders in
+// bbox inflate(8,8,8) (:564, forNonCombat range 8); stop (:575-594): broadcast
+// + setAggressive(true) on all nearby AND self (:588/:591). tick (:601-617):
+// distSqr > 100 → lookAt + 1/50 ambient (:606-610, RNG — not asserted);
+// within → setAggressive(true) self (:611-613). **setAggressive writes MOB_FLAGS
+// idx 15 bit 2 (0x04)** (Mob.java:106/:1434-1437, SYNCHED :1448-1449) → the
+// companion's flip after the shout is a DIRECT EntityData observable (the map's
+// "indirect/weak" verdict superseded — scout §4.3). The damage-driven trigger
+// (`by` a NON-player) sidesteps the pillager villager-goal mustSee question
+// (Q4) and the lastHurtByMob-is-PLAYER gate (:557).
+// ---------------------------------------------------------------------------
+
+/// Plain-crossbow charge duration: floor(1.25·20) = 25 ticks
+/// (CrossbowItem.java:240-244 + EnchantmentHelper.java:480-487).
+pub(super) const PILLAGER_CHARGE_TICKS: u64 = 25;
+/// LOADING_START at T0+6 — the 0.2 threshold on the LAGGED elapsed counter
+/// (CrossbowItem.java:212-217 + probe evidence: percent = (k−1)/25 at T0+k,
+/// so the first k with percent ≥ 0.2 is k=6; the exact micro-ordering of the
+/// elapsed lag is [H] — the wave-3 probe pinned the offsets, run-stable).
+pub(super) const CHARGE_SOUND_START_OFFSET: u64 = 6;
+/// LOADING_MIDDLE at T0+14 — the 0.5 threshold on the same lagged counter
+/// ((14−1)/25 = 0.52 ≥ 0.5; (13−1)/25 = 0.48 < 0.5 — CrossbowItem.java:
+/// 219-224 + probe evidence).
+pub(super) const CHARGE_SOUND_MIDDLE_OFFSET: u64 = 14;
+/// LOADING_END on the release tick (elapsed 25 — CrossbowItem.java:226-230).
+pub(super) const CHARGE_SOUND_END_OFFSET: u64 = 25;
+/// attackDelay = 20 + random.nextInt(20) ∈ [20,39]
+/// (RangedCrossbowAttackGoal.java:124) — window-bounded, never exact.
+pub(super) const ATTACK_DELAY_MIN: u64 = 20;
+pub(super) const ATTACK_DELAY_MAX: u64 = 39;
+/// charge-start→shot window: 26+d ∈ [46,65] ticks (the release tick T0+25 +
+/// the CHARGED decrement phase + the READY_TO_ATTACK fire).
+pub(super) const SHOT_WINDOW_MIN: u64 = 46;
+pub(super) const SHOT_WINDOW_MAX: u64 = 65;
+/// re-charge cycle window: 27+d ∈ [47,66] ticks (after the shot the goal is
+/// UNCHARGED with attackDelay 0 → the next startUsingItem is the very next
+/// tick while LOS && seeTime ≥ 5 && dist ≤ 8 hold).
+pub(super) const RECHARGE_CYCLE_MIN: u64 = 47;
+pub(super) const RECHARGE_CYCLE_MAX: u64 = 66;
+/// The RangedCrossbowAttackGoal attack radius squared: 8.0² = 64.0
+/// (RangedCrossbowAttackGoal.java:33; Pillager.java:75 radius 8.0F).
+pub(super) const CROSSBOW_ATTACK_RADIUS_SQR: f64 = 64.0;
+/// Pillager FOLLOW_RANGE (Pillager.java:86).
+pub(super) const PILLAGER_FOLLOW_RANGE: f64 = 32.0;
+/// Vindicator FOLLOW_RANGE (Vindicator.java:94).
+pub(super) const VINDICATOR_FOLLOW_RANGE: f64 = 12.0;
+/// HoldGround hostile radius squared: 10.0² = 100.0 (Raider.java:547-550;
+/// both registrations 10.0F — Vindicator.java:70, Pillager.java:74).
+pub(super) const HOLD_GROUND_RADIUS_SQR: f64 = 100.0;
+/// HoldGround start/stop broadcast bbox inflate (Raider.java:564).
+pub(super) const SHOUT_BBOX_INFLATE: f64 = 8.0;
+/// Pillager IS_CHARGING_CROSSBOW wire index (first Pillager define; Raider
+/// IS_CELEBRATING 16 is the base-chain last — Raider.java:72-76;
+/// Pillager.java:60/:90-93 BOOLEAN default false).
+pub(super) const IDX_CHARGING_CROSSBOW: u8 = 17;
+/// Raider IS_CELEBRATING wire index (Raider.java:48, defined :72-76; BOOLEAN
+/// default false; the celebration flip start/stop — Raider.java:515-525).
+pub(super) const IDX_CELEBRATING: u8 = 16;
+/// LivingEntity LIVING_ENTITY_FLAGS index (bit 0 = using-item —
+/// LivingEntity.java:3749/:3656-3658).
+pub(super) const IDX_LIVING_FLAGS: u8 = 8;
+/// Mob MOB_FLAGS index (bit 2 = aggressive — Mob.java:106/:1434-1437,
+/// SYNCHED :1448-1449).
+pub(super) const IDX_MOB_FLAGS: u8 = 15;
+/// MOB_FLAGS aggressive bit (bit 2 — Mob.java:106).
+pub(super) const MOB_FLAG_AGGRESSIVE: u8 = 0x04;
+/// LIVING_ENTITY_FLAGS using-item bit (bit 0 — LivingEntity.java:3749).
+pub(super) const LIVING_FLAG_USING_ITEM: u8 = 0x01;
+/// The clamped door break time: max(240, doorBreakTime) — the `seconds=6`
+/// constructor arg is inert (BreakDoorGoal.java:30-32, DEFAULT :12).
+pub(super) const DOOR_BREAK_TIME: u64 = 240;
+/// EntityData ±1 sync-lag sentinel allowance (wave-1 D11a/D16b class).
+pub(super) const SYNC_SENTINEL: u64 = 1;
+
+/// The vindicator kind id.
+pub(super) fn vindicator_kind() -> i32 {
+    crate::vanilla_likeness::vanilla::entity_type("vindicator")
+}
+
+/// `Cb::EntityData` rows for (`id`, `idx`): (tick, value) in arrival order.
+pub(super) fn entity_data_rows(ev: &[Event], id: i32, idx: u8) -> Vec<(u64, MetaValue)> {
+    ev.iter()
+        .filter_map(|e| match &e.pkt {
+            Cb::EntityData { id: i, values } if *i == id => values
+                .iter()
+                .find(|(k, _)| *k == idx)
+                .map(|(_, v)| (e.tick, v.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Test-local identity control for the wave-3 constants (the wave-1 and
+/// wave-2 self-checks above are untouched — their gate evidence cites those
+/// bytes).
+#[test]
+fn edge_tax_illagers_wave3_self_check() {
+    // The charge arithmetic: floor(1.25·20) = 25 (CrossbowItem.java:240-244
+    // + EnchantmentHelper.java:480-487 pass-through for an unenchanted stack).
+    assert_eq!((1.25f32 * 20.0f32).floor() as u64, PILLAGER_CHARGE_TICKS);
+    assert_eq!(PILLAGER_CHARGE_TICKS, 25);
+    // The sound offsets: the onUseTick elapsed counter LAGS the idx-17 rise
+    // row by 1 (probe-pinned, run-stable: percent = (k−1)/25 at T0+k) →
+    // START at the first k with (k−1)/25 ≥ 0.2 → k=6; MIDDLE at the first
+    // k with (k−1)/25 ≥ 0.5 → k=14; END at the release tick (25 — the goal
+    // pullTime reaches 25 at T0+25; the END rides the release path).
+    assert_eq!(CHARGE_SOUND_START_OFFSET, 6);
+    assert!(((CHARGE_SOUND_START_OFFSET - 1) as f32 / PILLAGER_CHARGE_TICKS as f32) >= 0.2);
+    assert!(((CHARGE_SOUND_START_OFFSET - 2) as f32 / PILLAGER_CHARGE_TICKS as f32) < 0.2);
+    assert_eq!(CHARGE_SOUND_MIDDLE_OFFSET, 14);
+    assert!(
+        ((CHARGE_SOUND_MIDDLE_OFFSET - 1) as f32 / PILLAGER_CHARGE_TICKS as f32) >= 0.5
+            && ((CHARGE_SOUND_MIDDLE_OFFSET - 2) as f32 / PILLAGER_CHARGE_TICKS as f32) < 0.5
+    );
+    assert_eq!(CHARGE_SOUND_END_OFFSET, PILLAGER_CHARGE_TICKS);
+    // The window arithmetic: shot = 26+d ∈ [46,65]; re-charge = 27+d ∈ [47,66].
+    assert_eq!(
+        SHOT_WINDOW_MIN,
+        PILLAGER_CHARGE_TICKS + 1 + ATTACK_DELAY_MIN
+    );
+    assert_eq!(
+        SHOT_WINDOW_MAX,
+        PILLAGER_CHARGE_TICKS + 1 + ATTACK_DELAY_MAX
+    );
+    assert_eq!(RECHARGE_CYCLE_MIN, SHOT_WINDOW_MIN + 1);
+    assert_eq!(RECHARGE_CYCLE_MAX, SHOT_WINDOW_MAX + 1);
+    assert_eq!(ATTACK_DELAY_MIN, 20);
+    assert_eq!(ATTACK_DELAY_MAX, 39);
+    // The geometry constants (Raider.java:547-550/:564; Pillager.java:75).
+    assert_eq!(HOLD_GROUND_RADIUS_SQR, 100.0);
+    assert_eq!(CROSSBOW_ATTACK_RADIUS_SQR, 64.0);
+    assert_eq!(SHOUT_BBOX_INFLATE, 8.0);
+    // The follow ranges (Pillager.java:86 = 32.0; Vindicator.java:94 = 12.0).
+    assert_eq!(PILLAGER_FOLLOW_RANGE, 32.0);
+    assert_eq!(VINDICATOR_FOLLOW_RANGE, 12.0);
+    // The wire indices are pairwise distinct and the flag bits are distinct
+    // within their bytes (Raider.java:72-76; Pillager.java:60; Mob.java:106;
+    // LivingEntity.java:3749).
+    assert_ne!(IDX_CHARGING_CROSSBOW, IDX_CELEBRATING);
+    assert_ne!(IDX_CHARGING_CROSSBOW, IDX_MOB_FLAGS);
+    assert_ne!(IDX_CELEBRATING, IDX_MOB_FLAGS);
+    assert_ne!(IDX_CHARGING_CROSSBOW, IDX_LIVING_FLAGS);
+    assert_eq!(MOB_FLAG_AGGRESSIVE, 1 << 2);
+    assert_eq!(LIVING_FLAG_USING_ITEM, 1 << 0);
+    // The door break clamp (BreakDoorGoal.java:12/:30-32): the constructor
+    // `seconds=6` arg is inert — max(240, 6·20) = 240.
+    assert_eq!(DOOR_BREAK_TIME, 240);
+    assert_eq!(DOOR_BREAK_TIME.max(6 * 20), 240);
+    // The sync sentinel (wave-1 D11a/D16b class).
+    assert_eq!(SYNC_SENTINEL, 1);
+    // The kind ids resolve and are distinct from the wave-2 ones.
+    assert_ne!(vindicator_kind(), pillager_kind());
+    assert_ne!(vindicator_kind(), ravager_kind());
+    // The sound ids the wave-3 rows use resolve and are pairwise distinct
+    // (SoundEvents.java:1699 vindicator celebrate, :1280 pillager celebrate,
+    // :480-487 crossbow loading/shoot).
+    let vc = crate::vanilla_likeness::vanilla::sound("entity.vindicator.celebrate");
+    let pc = crate::vanilla_likeness::vanilla::sound("entity.pillager.celebrate");
+    let ls = crate::vanilla_likeness::vanilla::sound("item.crossbow.loading_start");
+    let lm = crate::vanilla_likeness::vanilla::sound("item.crossbow.loading_middle");
+    let le = crate::vanilla_likeness::vanilla::sound("item.crossbow.loading_end");
+    let sh = crate::vanilla_likeness::vanilla::sound("item.crossbow.shoot");
+    let all = [vc, pc, ls, lm, le, sh];
+    for (i, a) in all.iter().enumerate() {
+        for (j, b) in all.iter().enumerate() {
+            if i < j {
+                assert_ne!(a, b, "wave-3 sound ids pairwise distinct");
+            }
+        }
+    }
+    // Reader shape guard.
+    let _: fn(&[_], i32, u8) -> Vec<(u64, MetaValue)> = entity_data_rows;
+}
