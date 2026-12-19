@@ -2595,7 +2595,10 @@ impl InstanceDir {
             }
         }
         let resistance = if game.item_config.policy != gameplay::InventoryPolicy::ArenaKit {
-            game.inventory.resistance()
+            // `Attributes.KNOCKBACK_RESISTANCE`: the `/attribute` base
+            // replacement plus the equipment's modifiers.
+            game.attribute_base(crate::item_attrs::ATTR_KNOCKBACK_RESISTANCE)
+                + game.inventory.resistance()
         } else {
             0.
         };
@@ -2749,10 +2752,7 @@ impl InstanceDir {
         if fresh || extra > 0. {
             self.critical(
                 target,
-                gameplay::Delivery::packets(
-                    None,
-                    vec![pvp::velocity(target, gameplay::classic_velocity(velocity))],
-                ),
+                gameplay::Delivery::packets(None, vec![pvp::velocity(target, velocity)]),
             );
         }
         if dead {
@@ -2816,8 +2816,22 @@ impl InstanceDir {
         weapon: pvp::Item,
     ) {
         // `doSweepAttack`: `1 + sweeping_damage_ratio * baseDamage`, then the
-        // weapon's damage enchantments, times the attack strength.
-        let sweep_damage = 1. + crate::enchant::sweeping_ratio(weapon) * base;
+        // weapon's damage enchantments, times the attack strength. The ratio
+        // is the SWEEPING_DAMAGE_RATIO attribute: the enchantment's
+        // contribution plus the equipment's component modifiers.
+        let ratio = crate::enchant::sweeping_ratio(weapon)
+            + self
+                .members
+                .get(&id)
+                .and_then(|m| m.game.as_ref())
+                .map(|g| {
+                    g.lock()
+                        .unwrap()
+                        .inventory
+                        .equipment_bonus(crate::item_attrs::ATTR_SWEEPING_DAMAGE_RATIO)
+                })
+                .unwrap_or(0.) as f32;
+        let sweep_damage = 1. + ratio * base;
         let damage =
             crate::enchant::modify_damage(weapon, crate::enchant::Victim::default(), sweep_damage)
                 * scale;
@@ -5529,7 +5543,14 @@ impl InstanceDir {
                     // enchantments, scaled by the attack strength only.
                     let magic =
                         scale * (crate::enchant::modify_damage(weapon, victim, attr) - attr);
-                    let knockback = crate::enchant::knockback(weapon);
+                    // `causeExtraKnockback(getKnockback())`: the ATTACK_KNOCKBACK
+                    // attribute (halved) + enchantment.
+                    let knockback = crate::enchant::knockback(weapon)
+                        + ((game.attribute_base(crate::item_attrs::ATTR_ATTACK_KNOCKBACK)
+                            + game
+                                .inventory
+                                .equipment_bonus(crate::item_attrs::ATTR_ATTACK_KNOCKBACK))
+                            / 2.0) as f32;
                     let fire = crate::enchant::fire_aspect_ticks(weapon);
                     let damage = game.attack_damage(now)
                         * if kind == gameplay::AttackKind::Critical {
@@ -5624,10 +5645,25 @@ impl InstanceDir {
                 };
                 let target_pose = victim.pending.lock().unwrap().latest;
                 // Creative players have `entity_interaction_range` 5.
-                let range = if game.mode == 1 { 5.0 } else { 3.0 };
+                // `AttackRange.defaultFor`: the reach is the ENTITY_INTERACTION_RANGE
+                // attribute (base 3 + the equipment's group-matched component
+                // modifiers) plus the 3.0 margin `in_attack_range` adds.
+                let range = if game.mode == 1 {
+                    5.0
+                } else {
+                    3.0 + game
+                        .inventory
+                        .equipment_bonus(crate::item_attrs::ATTR_ENTITY_INTERACTION_RANGE)
+                };
                 if !target_pose.ready
                     || !gameplay::in_attack_range(source.state, target_pose.state, range)
                 {
+                    return;
+                }
+                // `ServerGamePacketListenerImpl.handleAttack`: the
+                // `minimum_attack_charge` gate (tolerance 5) returns before
+                // `Player.attack` — no sound at all.
+                if game.cannot_attack_with_item(now, 5) {
                     return;
                 }
                 if victim.game.is_none() {
@@ -5667,7 +5703,16 @@ impl InstanceDir {
                         crate::enchant::Victim::default(),
                         attr,
                     ) - attr);
-                let knockback = crate::enchant::knockback(weapon);
+                // `causeExtraKnockback(getKnockback())`: the ATTACK_KNOCKBACK
+                // attribute (halved) — `/attribute` base replacement plus the
+                // equipment's component modifiers — merged with the Knockback
+                // enchantment's contribution.
+                let knockback = crate::enchant::knockback(weapon)
+                    + ((game.attribute_base(crate::item_attrs::ATTR_ATTACK_KNOCKBACK)
+                        + game
+                            .inventory
+                            .equipment_bonus(crate::item_attrs::ATTR_ATTACK_KNOCKBACK))
+                        / 2.0) as f32;
                 let fire = crate::enchant::fire_aspect_ticks(weapon);
                 let base = game.attack_damage(now);
                 // `MaceItem.getAttackDamageBonus` / `canSmashAttack`: a mace

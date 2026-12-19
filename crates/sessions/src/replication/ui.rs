@@ -716,6 +716,17 @@ impl InstanceDir {
                 let hurt = self.apply_command_damage(entity, amount, *cause, at, Instant::now());
                 let _ = reply.send(hurt);
             }
+            PlayerOp::SetAttributeBase { attr, value, reply } => {
+                let set = self
+                    .members
+                    .get(&entity)
+                    .and_then(|m| m.game.clone())
+                    .is_some_and(|g| {
+                        g.lock().unwrap().attr_base.insert(attr, value);
+                        true
+                    });
+                let _ = reply.send(set);
+            }
             PlayerOp::ClearInventory => {
                 if let Some(g) = self.members.get(&entity).and_then(|m| m.game.clone()) {
                     {

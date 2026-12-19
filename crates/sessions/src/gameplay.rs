@@ -357,6 +357,9 @@ pub struct State {
     last_damage: f32,
     /// A hit was ever accepted (the damage cooldown has a reference).
     hurt_once: bool,
+    /// `/attribute ... base set`: the replaced attribute base values
+    /// (`AttributeCommand.setBaseValue`; empty = every base at its default).
+    pub attr_base: std::collections::HashMap<i32, f64>,
     pub velocity: [f64; 3],
     motion_tick: u64,
     motion_y: f64,
@@ -536,6 +539,7 @@ impl State {
             last_hurt: 0,
             last_damage: 0.,
             hurt_once: false,
+            attr_base: std::collections::HashMap::new(),
             velocity: [0.; 3],
             motion_tick: 0,
             motion_y: spawn[1],
@@ -695,10 +699,18 @@ impl State {
     fn charge(&self, now: Instant) -> (u64, f32) {
         // `Player.getCurrentItemAttackStrengthDelay`: `1 / attack_speed * 20`,
         // with Haste and Mining Fatigue multiplying the total and the
-        // attribute clamped at 0.
-        let speed = ((4.0 + self.inventory.main().speed_modifier().map_or(0., f64::from))
-            * self.effects.attack_speed_factor())
-        .clamp(0.0, 1024.0);
+        // attribute clamped at 0. ATTACK_SPEED comes from the equipment's
+        // `attribute_modifiers` components (a component REPLACES the item's
+        // static registry defaults — `Item.java:650`).
+        let comp = self
+            .inventory
+            .equipment_bonus(crate::item_attrs::ATTR_ATTACK_SPEED);
+        let speed_mod = if crate::item_attrs::has_component(self.inventory.main()) {
+            comp
+        } else {
+            f64::from(self.inventory.main().speed_modifier().map_or(0., f64::from)) + comp
+        };
+        let speed = ((4.0 + speed_mod) * self.effects.attack_speed_factor()).clamp(0.0, 1024.0);
         let delay = (1.0 / speed * 20.0) as f32;
         let ticks = self.tick(now);
         // `Player.attackStrengthTicker` counts from the entity's creation
@@ -714,9 +726,41 @@ impl State {
         };
         (elapsed, delay)
     }
-    /// `Attributes.ATTACK_DAMAGE` before the attack-strength scale.
+    /// `/attribute ... base set` replacement for an attribute base value
+    /// (`AttributeInstance.getBaseValue`; 0 = the default base for the
+    /// combat attributes SmolMC reads).
+    pub fn attribute_base(&self, attr: i32) -> f64 {
+        self.attr_base.get(&attr).copied().unwrap_or(0.)
+    }
+    /// `Attributes.ATTACK_DAMAGE` before the attack-strength scale. An
+    /// item carrying the `attribute_modifiers` component replaces its
+    /// static default (base 1 + the component's modifier); items without
+    /// it keep the static registry value.
     pub fn attack_attribute(&self) -> f32 {
-        (self.inventory.main().info().map_or(1., |i| i.attack) + self.effects.melee_bonus()).max(0.)
+        let main = self.inventory.main();
+        let base = if crate::item_attrs::has_component(main) {
+            1.0
+        } else {
+            f64::from(main.info().map_or(1., |i| i.attack))
+        };
+        (base
+            + self
+                .inventory
+                .equipment_bonus(crate::item_attrs::ATTR_ATTACK_DAMAGE)
+            + f64::from(self.effects.melee_bonus()))
+        .max(0.) as f32
+    }
+    /// `Player.cannotAttackWithItem(item, tolerance)`: the main-hand
+    /// item's `minimum_attack_charge` gates the attack while
+    /// `(ticker + tolerance) / delay < minimum` (spears and component
+    /// fixtures).
+    pub fn cannot_attack_with_item(&self, now: Instant, tolerance: u64) -> bool {
+        let min = crate::item_attrs::minimum_attack_charge(self.inventory.main());
+        if min <= 0.0 {
+            return false;
+        }
+        let (elapsed, delay) = self.charge(now);
+        ((elapsed + tolerance) as f32 / delay) < min
     }
     pub fn attack_damage(&mut self, now: Instant) -> f32 {
         let ticks = self.tick(now);
@@ -1727,6 +1771,12 @@ pub fn classic_velocity(v: [f64; 3]) -> [f64; 3] {
     v.map(|n| ((n.clamp(-3.9, 3.9) * 8000.) as i32) as f64 / 8000.)
 }
 pub fn directed_knockback(v: [f64; 3], mut away: [f64; 2], ground: bool, power: f64) -> [f64; 3] {
+    // `LivingEntity.knockback`: the resistance-scaled power guards the
+    // whole impulse — at power 0 the motion is left untouched (no
+    // halving either).
+    if power <= 0.0 {
+        return v;
+    }
     if away[0] * away[0] + away[1] * away[1] < 9.999999747378752E-6 {
         // Same bounded provider RNG already used by authentication, not bespoke
         // cryptography. Rare coincident positions use vanilla's triangular offsets.

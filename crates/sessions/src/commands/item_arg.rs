@@ -501,8 +501,79 @@ fn encode(t: u16, v: &Tag) -> Conv<Option<Vec<u8>>> {
             out
         }
         ty::BLOCKS_ATTACKS => blocks_attacks(v)?,
+        ty::ATTRIBUTE_MODIFIERS => attribute_modifiers(v)?,
         _ => return Ok(None),
     }))
+}
+
+/// The `minecraft:attribute` registry ids item modifiers can carry (the
+/// compute phase compares them; parse validates membership).
+fn attribute_id(name: &str) -> Conv<i32> {
+    let id = match name.strip_prefix("minecraft:").unwrap_or(name) {
+        "armor" => 1,
+        "armor_toughness" => 2,
+        "attack_damage" => 3,
+        "attack_knockback" => 4,
+        "attack_speed" => 5,
+        "block_interaction_range" => 8,
+        "entity_interaction_range" => 13,
+        "knockback_resistance" => 20,
+        "sweeping_damage_ratio" => 35,
+        other => return Err(format!("Unknown attribute minecraft:{other}")),
+    };
+    Ok(id)
+}
+
+/// `ItemAttributeModifiers.STREAM_CODEC` (`world/item/component/
+/// ItemAttributeModifiers.java:41,161,177,283`): a list of entries —
+/// attribute holder id, UUID identifier, amount, operation id,
+/// `EquipmentSlotGroup` id and the display type (default: no text).
+fn attribute_modifiers(t: &Tag) -> Conv<Vec<u8>> {
+    let Tag::List(items) = t else {
+        return Err("Not a list".into());
+    };
+    if items.len() > 256 {
+        return Err("List too long".into());
+    }
+    let mut out = varint(items.len() as i32);
+    for it in items {
+        let attr = field(it, "type")
+            .and_then(Tag::as_str)
+            .ok_or("No key type")?;
+        let id = field(it, "id").and_then(Tag::as_str).unwrap_or("");
+        let amount = num(field(it, "amount").ok_or("No key amount")?)?;
+        // `AttributeModifier.Operation`: ADD_VALUE 0, ADD_MULTIPLIED_BASE
+        // 1, ADD_MULTIPLIED_TOTAL 2.
+        let operation = match field(it, "operation").and_then(Tag::as_str) {
+            Some("add_value") => 0,
+            Some("add_multiplied_base") => 1,
+            Some("add_multiplied_total") => 2,
+            _ => return Err("Unknown operation".into()),
+        };
+        // `EquipmentSlotGroup.BY_ID`: ANY 0 … SADDLE 10.
+        let slot = match field(it, "slot").and_then(Tag::as_str) {
+            Some("any") => 0,
+            Some("mainhand") => 1,
+            Some("offhand") => 2,
+            Some("hand") => 3,
+            Some("feet") => 4,
+            Some("legs") => 5,
+            Some("chest") => 6,
+            Some("head") => 7,
+            Some("armor") => 8,
+            Some("body") => 9,
+            Some("saddle") => 10,
+            _ => return Err("Unknown slot group".into()),
+        };
+        out.extend(varint(attribute_id(attr)?));
+        out.extend(varint(id.len() as i32));
+        out.extend(id.as_bytes());
+        out.extend(amount.to_be_bytes());
+        out.extend(varint(operation));
+        out.extend(varint(slot));
+        out.extend(varint(0));
+    }
+    Ok(out)
 }
 
 fn apply(t: u16, v: &Tag, out: &mut ItemInput) -> Conv<()> {

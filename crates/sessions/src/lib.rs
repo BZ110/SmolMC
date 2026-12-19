@@ -26,6 +26,7 @@ pub mod properties;
 extern crate self as smolmc_sessions;
 pub mod gameplay;
 mod inventory;
+mod item_attrs;
 #[cfg(all(test, unix))]
 #[path = "../../bridge/src/lib.rs"]
 mod java_bridge_fixture;
@@ -1318,6 +1319,15 @@ impl Service {
                         }
                     }
                 }
+                commands::Deferred::Attribute {
+                    rx,
+                    attr,
+                    target,
+                    value,
+                } => match tokio::time::timeout(Duration::from_secs(2), rx).await {
+                    Ok(Ok(set)) => commands::finish_attribute(&mut ctx, set, attr, target, value),
+                    _ => ctx.failure(smolmc_protocol_777::text::Component::key("command.failed")),
+                },
             }
         }
     }

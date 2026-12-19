@@ -481,18 +481,66 @@ impl Inventory {
             .map(|(_, code)| code)
     }
     pub fn resistance(&self) -> f64 {
-        self.slots[5..9]
-            .iter()
-            .filter_map(|i| i.info())
-            .map(|i| i.resistance)
-            .sum::<f64>()
-            .clamp(0., 1.)
+        // `Attributes.KNOCKBACK_RESISTANCE`: worn-item component modifiers
+        // (group-matched, replacing the static defaults) plus the static
+        // registry values of the armor slots.
+        let mut r = 0.0f64;
+        for (slot, item) in self.equipment_slots() {
+            if crate::item_attrs::has_component(item) {
+                r += crate::item_attrs::bonus(
+                    &[(slot, item)],
+                    crate::item_attrs::ATTR_KNOCKBACK_RESISTANCE,
+                );
+            } else if slot.index().is_some()
+                && let Some(i) = item.info()
+            {
+                r += i.resistance;
+            }
+        }
+        r.clamp(0., 1.)
     }
     pub fn armor(&self) -> (f32, f32) {
-        self.slots[5..9]
-            .iter()
-            .filter_map(|s| s.info())
-            .fold((0., 0.), |(a, t), i| (a + i.armor, t + i.toughness))
+        // `Attributes.ARMOR` / ARMOR_TOUGHNESS: an item with the
+        // `attribute_modifiers` component contributes only its component
+        // values (`Item.java:650` — the component replaces the defaults);
+        // items without it keep the static registry values (armor slots
+        // only — a hand item's default groups never match a hand slot).
+        let mut a = 0.;
+        let mut t = 0.;
+        for (slot, item) in self.equipment_slots() {
+            if crate::item_attrs::has_component(item) {
+                a +=
+                    crate::item_attrs::bonus(&[(slot, item)], crate::item_attrs::ATTR_ARMOR) as f32;
+                t += crate::item_attrs::bonus(
+                    &[(slot, item)],
+                    crate::item_attrs::ATTR_ARMOR_TOUGHNESS,
+                ) as f32;
+            } else if slot.index().is_some()
+                && let Some(i) = item.info()
+            {
+                a += i.armor;
+                t += i.toughness;
+            }
+        }
+        (a, t)
+    }
+    /// The six equipment slots as `(slot kind, item)` pairs, for the
+    /// `item_attrs` group-matched modifier resolution.
+    pub(crate) fn equipment_slots(&self) -> Vec<(crate::item_attrs::Slot, Item)> {
+        [
+            (crate::item_attrs::Slot::Head, self.slots[5]),
+            (crate::item_attrs::Slot::Chest, self.slots[6]),
+            (crate::item_attrs::Slot::Legs, self.slots[7]),
+            (crate::item_attrs::Slot::Feet, self.slots[8]),
+            (crate::item_attrs::Slot::MainHand, self.main()),
+            (crate::item_attrs::Slot::OffHand, self.off()),
+        ]
+        .to_vec()
+    }
+    /// Sum of the group-matched ADD_VALUE modifiers for `attr` across all
+    /// equipment slots (hand slots depend on the selected hotbar slot).
+    pub(crate) fn equipment_bonus(&self, attr: i32) -> f64 {
+        crate::item_attrs::bonus(&self.equipment_slots(), attr)
     }
     pub fn hurt_armor(&mut self, damage: f32) {
         self.hurt_equipment(damage, 5..9);

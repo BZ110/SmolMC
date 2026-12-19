@@ -162,6 +162,92 @@ pub fn finish_damage(ctx: &mut Ctx<'_>, hurt: bool, amount: f32, target: Compone
 }
 
 // ---------------------------------------------------------------------------
+// AttributeCommand.
+// ---------------------------------------------------------------------------
+
+/// `minecraft:attribute` registry ids SmolMC reads (generated `ids.rs`
+/// ATTRIBUTES, mirrored by `item_arg.rs::attribute_id`).
+fn attribute_id(path: &str) -> Option<i32> {
+    Some(match path {
+        "armor" => 1,
+        "armor_toughness" => 2,
+        "attack_damage" => 3,
+        "attack_knockback" => 4,
+        "attack_speed" => 5,
+        "block_interaction_range" => 8,
+        "entity_interaction_range" => 13,
+        "knockback_resistance" => 20,
+        "sweeping_damage_ratio" => 35,
+        _ => return None,
+    })
+}
+
+/// `attribute <target> <attribute> base set <value>` — the base-value
+/// replacement (`AttributeCommand.java:48,152`). LIMIT: the `get` /
+/// `modifier` / `reset` subcommands and non-player attribute holders are
+/// not modelled; the attribute-name set covers the combat attributes.
+pub fn attribute(ctx: &mut Ctx<'_>) -> R {
+    let target = ctx.entity("target")?;
+    if !ctx.literal("base") || !ctx.literal("set") {
+        return Err(CommandError::new("command.failed"));
+    }
+    let name = ctx.str("attribute").unwrap_or_default();
+    let path = name.strip_prefix("minecraft:").unwrap_or(name);
+    let Some(attr) = attribute_id(path) else {
+        return Err(CommandError::new("command.failed"));
+    };
+    let value = ctx.double("value").unwrap_or(0.);
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let world = smolmc_world::WorldId(target.cell.world.load(Relaxed));
+    ctx.svc
+        .replication
+        .get()
+        .ok_or_else(|| CommandError::new("command.failed"))?
+        .control_player(
+            target.entity,
+            world,
+            PlayerOp::SetAttributeBase {
+                attr,
+                value,
+                reply: tx,
+            },
+        )
+        .map_err(|_| CommandError::new("command.failed"))?;
+    ctx.deferred.push(Deferred::Attribute {
+        rx,
+        attr: Component::translatable(format!("attribute.{path}"), Vec::new()),
+        target: target.display_name(),
+        value,
+    });
+    Ok(1)
+}
+
+/// `AttributeCommand` after `setBaseValue` succeeded.
+pub fn finish_attribute(
+    ctx: &mut Ctx<'_>,
+    set: bool,
+    attr: Component,
+    target: Component,
+    value: f64,
+) {
+    if set {
+        ctx.success(
+            tr(
+                "commands.attribute.base_value.set.success",
+                vec![
+                    attr.into(),
+                    target.into(),
+                    Component::literal(value.to_string()).into(),
+                ],
+            ),
+            true,
+        );
+    } else {
+        ctx.failure(Component::key("command.failed"));
+    }
+}
+
+// ---------------------------------------------------------------------------
 // EnchantCommand.
 // ---------------------------------------------------------------------------
 

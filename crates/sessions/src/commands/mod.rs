@@ -40,6 +40,7 @@ pub mod suggest;
 pub mod tree;
 
 use args::{Coords, Value};
+pub use combat::finish_attribute;
 pub use combat::finish_damage;
 use dispatch::{Level, parse_error_messages};
 pub(crate) use handlers::stack_display;
@@ -135,6 +136,13 @@ pub enum Deferred {
         amount: f32,
         target: Component,
     },
+    /// `/attribute ... base set`: the base-value replacement result.
+    Attribute {
+        rx: tokio::sync::oneshot::Receiver<bool>,
+        attr: Component,
+        target: Component,
+        value: f64,
+    },
 }
 
 /// Everything a handler sees.
@@ -192,6 +200,14 @@ impl Ctx<'_> {
     pub fn float(&self, name: &str) -> Option<f32> {
         match self.arg(name)? {
             Value::Float(v) => Some(*v),
+            _ => None,
+        }
+    }
+    pub fn double(&self, name: &str) -> Option<f64> {
+        match self.arg(name)? {
+            Value::Double(v) => Some(*v),
+            Value::Float(v) => Some(f64::from(*v)),
+            Value::Int(v) => Some(f64::from(*v)),
             _ => None,
         }
     }
@@ -364,6 +380,7 @@ pub fn resolve_coords(c: &Coords, origin: [f64; 3], rot: [f32; 2]) -> [f64; 3] {
 /// without an entry still parses exactly; running it reports
 /// `command.failed` (see `docs/COMMAND_CORE.md`).
 static HANDLERS: &[(&str, Handler)] = &[
+    ("attribute", combat::attribute),
     ("ban", admin::ban),
     ("ban-ip", admin::ban_ip),
     ("banlist", admin::banlist),

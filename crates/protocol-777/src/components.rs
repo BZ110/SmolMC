@@ -27,6 +27,9 @@ pub mod ty {
     pub const CUSTOM_NAME: u16 = 6;
     pub const MINIMUM_ATTACK_CHARGE: u16 = 7;
     pub const ITEM_NAME: u16 = 9;
+    /// `DataComponents` registration index 16 (between `can_break` 15 and
+    /// `custom_model_data` 17): `ItemAttributeModifiers`.
+    pub const ATTRIBUTE_MODIFIERS: u16 = 16;
     pub const LORE: u16 = 11;
     pub const RARITY: u16 = 12;
     pub const ENCHANTMENTS: u16 = 13;
@@ -556,6 +559,26 @@ fn validate(t: u16, r: &mut Reader<'_>) -> Result<(), E> {
         ty::CUSTOM_NAME | ty::ITEM_NAME => component(r)?,
         ty::MINIMUM_ATTACK_CHARGE => {
             float(r)?;
+        }
+        ty::ATTRIBUTE_MODIFIERS => {
+            // `ItemAttributeModifiers.STREAM_CODEC`: a count, then per
+            // entry — attribute id, identifier, f64 amount, operation,
+            // slot group and the display type (+ text when it overrides).
+            for _ in 0..bounded(r, 0, 256)? {
+                r.varint()?;
+                let n = r.varint()?;
+                if !(0..=512).contains(&n) {
+                    return Err(E::UnexpectedPacket);
+                }
+                r.take(n as usize)?;
+                r.take(8)?;
+                bounded(r, 0, 2)?;
+                bounded(r, 0, 10)?;
+                let display = bounded(r, 0, 2)?;
+                if display == 2 {
+                    component(r)?;
+                }
+            }
         }
         ty::LORE => {
             for _ in 0..bounded(r, 0, 256)? {

@@ -519,6 +519,14 @@ pub enum PlayerOp {
     },
     /// `ServerboundPlayerCommandPacket` STOP_SLEEPING.
     StopSleeping,
+    /// `/attribute <target> <attribute> base set <value>`: replaces the
+    /// attribute base value (`AttributeCommand.setBaseValue`); the reply
+    /// is whether the target member exists.
+    SetAttributeBase {
+        attr: i32,
+        value: f64,
+        reply: oneshot::Sender<bool>,
+    },
 }
 /// [`PlayerOp::SetSlots`] slot for `weapon.mainhand`.
 pub const MAIN_HAND: u8 = u8::MAX;
