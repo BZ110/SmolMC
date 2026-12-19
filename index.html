@@ -25,17 +25,20 @@
     ul.assets a:hover { text-decoration: underline; }
     ul.assets .size { color: #7d8590; white-space: nowrap; }
     .note { color: #7d8590; font-size: .85rem; margin: .6rem 0 0; }
-    .note a, .about a { color: #58a6ff; }
+    .note a, .mod a { color: #58a6ff; }
     .hidden { display: none; }
-    .about { width: 100%; max-width: 46rem; margin: 0 auto; padding: 0 1rem 4rem; }
-    .about h2 { font-size: 1.3rem; font-weight: 600; margin: 1.8rem 0 .5rem; padding-top: 1.2rem; border-top: 1px solid #21262d; }
-    .about p, .about li { color: #c9d1d9; font-size: .95rem; line-height: 1.55; margin: .5rem 0; }
-    .about ul { margin: .4rem 0; padding-left: 1.2rem; }
-    .about table { width: 100%; border-collapse: collapse; font-size: .9rem; margin: .5rem 0 1rem; }
-    .about th, .about td { text-align: left; padding: .3rem .5rem; border-bottom: 1px solid #21262d; }
-    .about td.num, .about th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-    .about th { color: #9da7b3; font-weight: 400; }
-    code { background: #161b22; border: 1px solid #30363d; border-radius: 4px; padding: 0 .3rem; font-size: .85em; }
+
+    .about { width: 100%; max-width: 72rem; margin: 0 auto; padding: 1rem 1.25rem 4rem; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(21rem, 1fr)); gap: 1rem; align-items: start; }
+    .mod { background: #161b22; border: 1px solid #30363d; border-radius: 10px; padding: 1rem 1.25rem 1.1rem; }
+    .mod h2 { font-size: 1.15rem; font-weight: 600; margin: 0 0 .4rem; }
+    .mod p, .mod li { color: #c9d1d9; font-size: .95rem; line-height: 1.55; margin: .5rem 0; }
+    .mod ul { margin: .4rem 0; padding-left: 1.2rem; }
+    .mod table { width: 100%; border-collapse: collapse; font-size: .9rem; margin: .5rem 0 0; }
+    .mod th, .mod td { text-align: left; padding: .3rem .5rem; border-bottom: 1px solid #21262d; }
+    .mod td.num, .mod th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .mod th { color: #9da7b3; font-weight: 400; }
+    code { background: #0d1117; border: 1px solid #30363d; border-radius: 4px; padding: 0 .3rem; font-size: .85em; }
     .muted { color: #7d8590; font-size: .85rem; }
   </style>
 </head>
@@ -57,44 +60,58 @@
   </main>
 
   <section class="about">
-    <h2>About</h2>
-    <p>SmolMC is an experimental standalone <strong>Rust</strong> server for <strong>Minecraft Java Edition 26.3</strong> (protocol 777), built for minigames and small arenas on modest hardware. Many isolated worlds run in one process: they share immutable terrain templates while keeping their own bounded block edits, and parked instances have no world-owned simulation loop, timers, or per-tick work.</p>
-    <p>Work is milestone-gated and evidence-verified: M1 (protocol login, stone world, multiplayer) &rarr; M2 (isolated instances, shared templates with COW overlays, Java SDK bridge) &rarr; M3 (authoritative arena PvP) &rarr; M4A/M4B (imported terrain, items, durability, armor). M4B is user-accepted. The current gameplay subset covers arena login, flight and chat, opt-in server-authoritative PvP, crafting, chests and furnaces, tools, farming, fluids, basic mobs, a survival-lite layer (hunger, fall damage, eating), and vanilla command trees filtered by operator level.</p>
+    <div class="grid">
+      <div class="mod">
+        <h2>About</h2>
+        <p>SmolMC is an experimental standalone <strong>Rust</strong> server for <strong>Minecraft Java Edition 26.3</strong> (protocol 777), built for minigames and small arenas on modest hardware. Many isolated worlds run in one process: they share immutable terrain templates while keeping their own bounded block edits, and parked instances have no world-owned simulation loop, timers, or per-tick work.</p>
+        <p>Work is milestone-gated and evidence-verified: M1 (protocol login, stone world, multiplayer) &rarr; M2 (isolated instances, shared templates with COW overlays, Java SDK bridge) &rarr; M3 (authoritative arena PvP) &rarr; M4A/M4B (imported terrain, items, durability, armor). M4B is user-accepted. The current gameplay subset covers arena login, flight and chat, opt-in server-authoritative PvP, crafting, chests and furnaces, tools, farming, fluids, basic mobs, a survival-lite layer (hunger, fall damage, eating), and vanilla command trees filtered by operator level.</p>
+      </div>
 
-    <h2>Architecture</h2>
-    <p>One Rust process, crate per responsibility, no thread per world:</p>
-    <ul>
-      <li><code>protocol-777</code> &mdash; bounded codecs and state machine for protocol 777; no speculative fields.</li>
-      <li><code>network</code> &mdash; framing, compression, encryption, bounded input queues.</li>
-      <li><code>auth</code> &mdash; online-mode profile verification.</li>
-      <li><code>sessions</code> &mdash; connection/session actors: keepalive, interest/visibility, bounded critical delivery.</li>
-      <li><code>world</code> &mdash; template &rarr; instance lifecycle; sparse chunk COW overlays; one authoritative writer per overlay.</li>
-      <li><code>chunks</code> &mdash; palettes, lighting data, chunk packet encoding/cache.</li>
-      <li><code>bridge</code> &mdash; optional Java SDK over out-of-process IPC; the Rust server runs on its own.</li>
-      <li><code>server</code> &mdash; thin composition root.</li>
-    </ul>
-    <p>Key boundaries: immutable shared templates are never mutated by instance edits; owner-based message passing replaces global locks in hot paths; identities stay strictly separated (WorldId / TemplateId / StorageId; connection ID &ne; player UUID &ne; entity ID); client input is never trusted for positions, UUIDs, NBT lengths, or compression ratios; features are off by default.</p>
+      <div class="mod">
+        <h2>Architecture</h2>
+        <p>One Rust process, crate per responsibility, no thread per world:</p>
+        <ul>
+          <li><code>protocol-777</code> &mdash; bounded codecs and state machine; no speculative fields.</li>
+          <li><code>network</code> &mdash; framing, compression, encryption, bounded input queues.</li>
+          <li><code>auth</code> &mdash; online-mode profile verification.</li>
+          <li><code>sessions</code> &mdash; connection/session actors: keepalive, interest/visibility.</li>
+          <li><code>world</code> &mdash; template &rarr; instance lifecycle; sparse chunk COW overlays.</li>
+          <li><code>chunks</code> &mdash; palettes, lighting data, chunk packet encoding/cache.</li>
+          <li><code>bridge</code> &mdash; optional Java SDK over out-of-process IPC.</li>
+          <li><code>server</code> &mdash; thin composition root.</li>
+        </ul>
+        <p>Immutable shared templates are never mutated by instance edits; owner-based message passing replaces global locks; identities stay separated (WorldId / TemplateId / StorageId; connection ID &ne; player UUID &ne; entity ID); client input is never trusted; features are off by default.</p>
+      </div>
 
-    <h2>Performance</h2>
-    <p class="muted">Medians of repeated trials &middot; Apple M5 Pro, macOS arm64 &middot; Cargo release profile, Rust 1.99.1 &middot; December 2026. Full evidence and reproduction steps live in the repo.</p>
-    <table>
-      <tr><th>Metric</th><th class="num">Measured</th></tr>
-      <tr><td>Idle process RSS (single thread)</td><td class="num">10.67 MiB</td></tr>
-      <tr><td>Status probe round-trip</td><td class="num">0.554 ms</td></tr>
-      <tr><td>Position packets/s &mdash; 256 clients, 1 world</td><td class="num">1,033,468</td></tr>
-      <tr><td>Same 256 clients across 16 worlds (RSS / CPU)</td><td class="num">32.1 MiB / 21.1%</td></tr>
-      <tr><td>Shipped 512-player cap &mdash; position packets/s</td><td class="num">1,316,841</td></tr>
-      <tr><td>Peak encrypted connections (raised-cap probe)</td><td class="num">65,536</td></tr>
-      <tr><td>Clean all-client gameplay run</td><td class="num">24,576 clients</td></tr>
-      <tr><td>20,000 parked empty worlds &mdash; RSS</td><td class="num">17.8 MiB</td></tr>
-      <tr><td>World create / reset (p50)</td><td class="num">5.83 / 8.88 &micro;s</td></tr>
-    </table>
-    <p>World microbenchmarks: skylight recompute after a two-block edit <strong>18.41 &rarr; 3.03 ms</strong>; settled chunk-view check 27.09 ns &rarr; 1.33 ns; per-view memory 308 &rarr; 220 B; output byte-exact across 24 terrain fixtures.</p>
-    <p>Sustained reliability: an 8-hour Alpine arm64 Linux soak completed 832 clean rounds over 28,830.87 s with zero protocol errors or slow viewers, mean CPU 2.94% of one core, peak RSS 16.88 MiB.</p>
+      <div class="mod">
+        <h2>Performance</h2>
+        <p class="muted">Medians of repeated trials &middot; Apple M5 Pro, macOS arm64 &middot; release profile, Rust 1.99.1 &middot; December 2026.</p>
+        <table>
+          <tr><th>Metric</th><th class="num">Measured</th></tr>
+          <tr><td>Idle process RSS (single thread)</td><td class="num">10.67 MiB</td></tr>
+          <tr><td>Status probe round-trip</td><td class="num">0.554 ms</td></tr>
+          <tr><td>Position packets/s &mdash; 256 clients, 1 world</td><td class="num">1,033,468</td></tr>
+          <tr><td>Same 256 clients across 16 worlds (RSS / CPU)</td><td class="num">32.1 MiB / 21.1%</td></tr>
+          <tr><td>Shipped 512-player cap &mdash; position packets/s</td><td class="num">1,316,841</td></tr>
+          <tr><td>Peak encrypted connections (raised-cap probe)</td><td class="num">65,536</td></tr>
+          <tr><td>Clean all-client gameplay run</td><td class="num">24,576 clients</td></tr>
+          <tr><td>20,000 parked empty worlds &mdash; RSS</td><td class="num">17.8 MiB</td></tr>
+          <tr><td>World create / reset (p50)</td><td class="num">5.83 / 8.88 &micro;s</td></tr>
+        </table>
+      </div>
 
-    <h2>Status &amp; method</h2>
-    <p>The 26.3 catalogs cover 1,658 items and 35,723 states across 1,286 blocks. A parity grid tracks gameplay behavior against stock 26.3: 5,939 of 12,680 executed tests passing (46.8%, December 10 snapshot). Expectations are derived from vanilla reference inputs, reviewed in fresh non-author AI sessions, and cross-checked differentially against an unmodified stock server.</p>
-    <p><a href="https://github.com/BZ110/SmolMC">Source &amp; releases</a> &middot; <a href="https://github.com/BZ110/SmolMC/blob/main/docs/PERFORMANCE.md">Performance evidence</a> &middot; <a href="https://github.com/BZ110/SmolMC/blob/main/docs/13_ROADMAP.md">Roadmap</a> &middot; <a href="https://github.com/BZ110/SmolMC/blob/main/docs/RUNNING.md">Running guide</a></p>
+      <div class="mod">
+        <h2>Benchmarks &amp; soak</h2>
+        <p>World microbenchmarks: skylight recompute after a two-block edit <strong>18.41 &rarr; 3.03 ms</strong>; settled chunk-view check 27.09 ns &rarr; 1.33 ns; per-view memory 308 &rarr; 220 B; output byte-exact across 24 terrain fixtures.</p>
+        <p>Sustained reliability: an 8-hour Alpine arm64 Linux soak completed 832 clean rounds over 28,830.87 s with zero protocol errors or slow viewers, mean CPU 2.94% of one core, peak RSS 16.88 MiB.</p>
+      </div>
+
+      <div class="mod">
+        <h2>Status &amp; method</h2>
+        <p>The 26.3 catalogs cover 1,658 items and 35,723 states across 1,286 blocks. A parity grid tracks gameplay behavior against stock 26.3: 5,939 of 12,680 executed tests passing (46.8%, December 10 snapshot). Expectations come from vanilla reference inputs, get fresh non-author AI review, and are cross-checked differentially against an unmodified stock server.</p>
+        <p><a href="https://github.com/BZ110/SmolMC">Source &amp; releases</a> &middot; <a href="https://github.com/BZ110/SmolMC/blob/main/docs/PERFORMANCE.md">Performance evidence</a> &middot; <a href="https://github.com/BZ110/SmolMC/blob/main/docs/13_ROADMAP.md">Roadmap</a> &middot; <a href="https://github.com/BZ110/SmolMC/blob/main/docs/RUNNING.md">Running guide</a></p>
+      </div>
+    </div>
   </section>
 
   <script>
