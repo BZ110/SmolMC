@@ -239,6 +239,11 @@ mod edge_tax_land_allay_support;
 mod edge_tax_land_armadillo_brush;
 mod edge_tax_land_armadillo_state;
 mod edge_tax_land_armadillo_support;
+mod edge_tax_land_panda_genes;
+mod edge_tax_land_parrot_fall;
+mod edge_tax_land_polarbear_combat;
+mod edge_tax_land_polarbear_loot;
+mod edge_tax_land_polarbear_support;
 
 mod edge_tax_livestock_camel_sniffer;
 mod edge_tax_livestock_goat_strider_pig;
