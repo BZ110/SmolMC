@@ -2061,11 +2061,98 @@ impl InstanceDir {
             let mut bcast_pkts: Vec<Vec<u8>> = Vec::new();
             let mut damages: Vec<(f32, i32, bool, Option<&'static str>)> = Vec::new();
             let mut vitals = None;
+            let mut spin_contact: Option<i32> = None;
+            let mut spin_dtype = 0;
+            let mut game_spin_dmg = 0.;
 
             {
                 let mut game = shared.lock().unwrap();
                 if !game.survival || game.dead || !game.item_active {
                     continue;
+                }
+
+                // A spin that ended on an earlier tick publishes its flag
+                // clear now (`sendChanges` lags the value change one tick).
+                if game.spin_clear_pending {
+                    bcast_pkts.push(pvp::living_flags(id, 0));
+                    game.spin_clear_pending = false;
+                }
+
+                // `LivingEntity.aiStep` → `checkAutoSpinAttack`: the Riptide
+                // spin counts down one player tick at a time; the first
+                // LivingEntity inside the movement box is attacked
+                // (`doAutoAttackOnTouch` → `Player.attack`, the spin damage),
+                // the spin ends (ticks = 0, delta × −0.2).
+                if game.auto_spin_ticks > 0 {
+                    game.auto_spin_ticks -= 1;
+                    spin_dtype = game.damage_types.player_attack;
+                    game_spin_dmg = game.auto_spin_dmg;
+                    // `checkAutoSpinAttack` moves the attacker's own box by
+                    // the per-tick movement. The reported pose is the anchor
+                    // (the client owns the position; a scripted client that
+                    // does not move keeps it at the launch spot, which is
+                    // exactly where a contacting target is placed).
+                    let from = p;
+                    let to = [
+                        from[0] + game.velocity[0],
+                        from[1] + game.velocity[1],
+                        from[2] + game.velocity[2],
+                    ];
+                    // `checkAutoSpinAttack`: the attacker's own box
+                    // (0.6 wide, 1.8 tall) moved by the per-tick movement,
+                    // intersected with each target's box. Both boxes share
+                    // the ±0.3 half-width and the 1.8 height.
+                    let smin = [from[0].min(to[0]), from[1].min(to[1]), from[2].min(to[2])];
+                    let smax = [from[0].max(to[0]), from[1].max(to[1]), from[2].max(to[2])];
+                    for (other, m) in &self.members {
+                        if *other == id {
+                            continue;
+                        }
+                        let op = m.pending.lock().unwrap().latest.state;
+                        let q = op.position;
+                        // x/z: centre distance under 0.6 over the sweep.
+                        let xz = q[0] > smin[0] - 0.3
+                            && q[0] < smax[0] + 0.3
+                            && q[2] > smin[2] - 0.3
+                            && q[2] < smax[2] + 0.3;
+                        // y: the two 1.8-tall boxes overlap.
+                        let y = q[1] < smax[1] + 1.8 && q[1] + 1.8 > smin[1];
+                        if xz && y {
+                            spin_contact = Some(*other);
+                            break;
+                        }
+                    }
+                    if spin_contact.is_some() {
+                        // `doAutoAttackOnTouch`: tick 0, delta × −0.2.
+                        game.auto_spin_ticks = 0;
+                        game.velocity = [
+                            game.velocity[0] * -0.2,
+                            game.velocity[1] * -0.2,
+                            game.velocity[2] * -0.2,
+                        ];
+                    } else if let Some(terrain) = &game.terrain {
+                        // `horizontalCollision`: a wall in the launch path
+                        // ends the spin (no delta change).
+                        let blocked = smolmc_world::collision::resolve(
+                            from,
+                            [game.velocity[0], 0., game.velocity[2]],
+                            false,
+                            false,
+                            |p| terrain.block(p),
+                        )
+                        .is_some_and(|r| {
+                            (r.delta[0] - game.velocity[0]).abs() > 1e-7
+                                || (r.delta[2] - game.velocity[2]).abs() > 1e-7
+                        });
+                        if blocked {
+                            game.auto_spin_ticks = 0;
+                        }
+                    }
+                    if game.auto_spin_ticks == 0 {
+                        // `aiStep`: ticks <= 0 clears the flag; the clear
+                        // publishes on the next tick's sendChanges.
+                        game.spin_clear_pending = true;
+                    }
                 }
 
                 // Drowning / air supply
@@ -2241,6 +2328,41 @@ impl InstanceDir {
                         self.fluid_fire_sound(id, sound, p, true);
                     } else {
                         self.sound(id, sound, p);
+                    }
+                }
+            }
+            if let Some(target) = spin_contact {
+                // `doAutoAttackOnTouch` → `Player.attack` with the spin
+                // damage (8), full enchantment boost, `player_attack` type.
+                let tgt_pose = self
+                    .members
+                    .get(&target)
+                    .map(|m| m.pending.lock().unwrap().latest.state)
+                    .unwrap_or(pose);
+                let hit = self.damage_target(
+                    id,
+                    target,
+                    game_spin_dmg,
+                    DamageContext {
+                        source: pose,
+                        target: tgt_pose,
+                        damage_type: spin_dtype,
+                        kind: gameplay::AttackKind::Weak,
+                        secondary: false,
+                        knockback: 0.,
+                    },
+                );
+                // A successful contact wears the trident one more
+                // (`Player.attack` → `hurtAndBreak`); the PvP rule that
+                // rejects the hit also skips the wear.
+                if hit && let Some(shared) = self.members.get(&id).and_then(|m| m.game.clone()) {
+                    let mut game = shared.lock().unwrap();
+                    if game.mode != 1
+                        && game.item_config.policy != gameplay::InventoryPolicy::ArenaKit
+                    {
+                        let slot = 36 + game.inventory.selected as usize;
+                        game.inventory.slots[slot].wear(1);
+                        game.inventory.changed();
                     }
                 }
             }
@@ -6200,6 +6322,15 @@ impl InstanceDir {
                     // `ItemStack.nextDamageWillBreak`: a trident one use from
                     // breaking never enters use.
                     && held.damage() < held.max_damage().saturating_sub(1)
+                    // `TridentItem.use`: a Riptide trident only begins use
+                    // while in water or rain (`isInWaterOrRain`).
+                    && (held.enchantment_level(crate::enchant::RIPTIDE) == 0
+                        || game
+                            .terrain
+                            .as_ref()
+                            .is_some_and(|t| {
+                                in_water_or_rain(t, source.state, self.env_raining())
+                            }))
                 {
                     // `TridentItem.use`: charge state only; the throw happens
                     // on release at `>= THROW_THRESHOLD_TIME` (10 ticks).
@@ -6386,6 +6517,9 @@ impl InstanceDir {
                 let mut flags_pkt = None;
                 let mut arrow_launch = None;
                 let mut trident_launch = None;
+                // `TridentItem.releaseUsing` riptide path: (level, post-push
+                // velocity) — spin flag, sound and motion follow.
+                let mut riptide_launch: Option<(i32, [f64; 3])> = None;
                 let mut inv_changed = false;
                 let mut loading_end = false;
                 if let Some(active) = game.active_use.take() {
@@ -6474,31 +6608,79 @@ impl InstanceDir {
                             >= std::time::Duration::from_millis(500)
                     {
                         // `TridentItem.releaseUsing` at
-                        // `THROW_THRESHOLD_TIME` (10 ticks): consume the held
-                        // trident (survival) and throw it.
-                        let hand_slot = if active.hand == 0 {
-                            36 + game.inventory.selected as usize
+                        // `THROW_THRESHOLD_TIME` (10 ticks): a Riptide
+                        // trident spins instead of throwing — and re-checks
+                        // water + the passenger state at release.
+                        let riptide = active.item.enchantment_level(crate::enchant::RIPTIDE);
+                        let wet = riptide > 0
+                            && game.terrain.as_ref().is_some_and(|t| {
+                                in_water_or_rain(t, source.state, self.env_raining())
+                            });
+                        if riptide > 0 {
+                            if wet && game.vehicle.is_none() {
+                                let hand_slot = if active.hand == 0 {
+                                    36 + game.inventory.selected as usize
+                                } else {
+                                    45
+                                };
+                                if game.mode != 1
+                                    && game.item_config.policy
+                                        != gameplay::InventoryPolicy::ArenaKit
+                                {
+                                    // `hurtWithoutBreaking(1)`: wear without
+                                    // consuming.
+                                    game.inventory.slots[hand_slot].wear(1);
+                                    game.inventory.changed();
+                                    inv_changed = true;
+                                }
+                                // `riptide.json` `trident_spin_attack_strength`:
+                                // linear base 1.5, +0.75 per level above the
+                                // first.
+                                let strength =
+                                    1.5_f32 + 0.75_f32 * (riptide.saturating_sub(1)) as f32;
+                                let yr = f64::from(source.state.rotation[0]).to_radians();
+                                let pr = f64::from(source.state.rotation[1]).to_radians();
+                                let dir = [-yr.sin() * pr.cos(), -pr.sin(), yr.cos() * pr.cos()];
+                                let s = f64::from(strength);
+                                // `Entity.push`: the impulse adds to the
+                                // resting motion.
+                                game.velocity = [
+                                    game.velocity[0] + dir[0] * s,
+                                    game.velocity[1] + dir[1] * s,
+                                    game.velocity[2] + dir[2] * s,
+                                ];
+                                game.auto_spin_ticks = 20;
+                                game.auto_spin_dmg = 8.0;
+                                riptide_launch = Some((riptide as i32, game.velocity));
+                            }
+                            // A rejected release (dry land or passenger)
+                            // does nothing: no wear, no spin, no sound.
                         } else {
-                            45
-                        };
-                        if game.mode != 1
-                            && game.item_config.policy != gameplay::InventoryPolicy::ArenaKit
-                        {
-                            game.inventory.slots[hand_slot].take(1);
-                            game.inventory.changed();
-                            inv_changed = true;
+                            let hand_slot = if active.hand == 0 {
+                                36 + game.inventory.selected as usize
+                            } else {
+                                45
+                            };
+                            if game.mode != 1
+                                && game.item_config.policy != gameplay::InventoryPolicy::ArenaKit
+                            {
+                                game.inventory.slots[hand_slot].take(1);
+                                game.inventory.changed();
+                                inv_changed = true;
+                            }
+                            let eye_y = source.state.position[1]
+                                + if source.state.crouching { 1.27 } else { 1.62 }
+                                - 0.1;
+                            let origin =
+                                [source.state.position[0], eye_y, source.state.position[2]];
+                            let yr = f64::from(source.state.rotation[0]).to_radians();
+                            let pr = f64::from(source.state.rotation[1]).to_radians();
+                            let dir = [-yr.sin() * pr.cos(), -pr.sin(), yr.cos() * pr.cos()];
+                            // `TridentItem.PROJECTILE_SHOOT_POWER` (2.5F);
+                            // `shootFromRotation` adds no spread (uncertainty 0).
+                            let vel = [dir[0] * 2.5, dir[1] * 2.5, dir[2] * 2.5];
+                            trident_launch = Some((origin, vel));
                         }
-                        let eye_y = source.state.position[1]
-                            + if source.state.crouching { 1.27 } else { 1.62 }
-                            - 0.1;
-                        let origin = [source.state.position[0], eye_y, source.state.position[2]];
-                        let yr = f64::from(source.state.rotation[0]).to_radians();
-                        let pr = f64::from(source.state.rotation[1]).to_radians();
-                        let dir = [-yr.sin() * pr.cos(), -pr.sin(), yr.cos() * pr.cos()];
-                        // `TridentItem.PROJECTILE_SHOOT_POWER` (2.5F);
-                        // `shootFromRotation` adds no spread (uncertainty 0).
-                        let vel = [dir[0] * 2.5, dir[1] * 2.5, dir[2] * 2.5];
-                        trident_launch = Some((origin, vel));
                     } else if active.kind == gameplay::UseKind::Crossbow
                         // `CrossbowItem.releaseUsing`: `getPowerForTime >= 1`
                         // — an early release never charges (fixture load is
@@ -6606,6 +6788,31 @@ impl InstanceDir {
                             )],
                         );
                     }
+                }
+                if let Some((level, vel)) = riptide_launch {
+                    // `TridentItem.releaseUsing` riptide: the spin flag to
+                    // viewers (the use flag clears with the byte), the
+                    // level's sound at the player (PLAYERS, 1, 1) and the
+                    // push motion (`Entity.push` needsSync).
+                    let mut bytes = [0u8; 8];
+                    let _ = openssl::rand::rand_bytes(&mut bytes);
+                    let seed = i64::from_be_bytes(bytes);
+                    self.broadcast_critical(
+                        id,
+                        vec![
+                            pvp::living_flags(id, 0x04),
+                            pvp::sound_entity(
+                                &format!("minecraft:item.trident.riptide_{level}"),
+                                id,
+                                seed,
+                                7,
+                                1.0,
+                                1.0,
+                            ),
+                            pvp::velocity(id, vel),
+                        ],
+                        false,
+                    );
                 }
             }
             pvp::Action::Respawn | pvp::Action::ClientCommand => unreachable!(),
@@ -6785,6 +6992,19 @@ fn eyes_in_water(terrain: &smolmc_world::collision::TerrainSnapshot, pose: Entit
     eye[1] += if pose.crouching { 1.27 } else { 1.62 };
     gameplay::fluid_surface(terrain, eye.map(|v| v.floor() as i32))
         .is_some_and(|(lava, top)| !lava && top >= eye[1])
+}
+
+/// `Entity.isInWaterOrRain`: water contact at the box, or rain under an
+/// open sky. The arena is open, so the world rain level stands in for
+/// the per-column `Level.precipitationAt` check (LIMIT: biome-level
+/// precipitation is uniform).
+fn in_water_or_rain(
+    terrain: &smolmc_world::collision::TerrainSnapshot,
+    pose: EntitySnapshot,
+    raining: bool,
+) -> bool {
+    let (water, _, _) = hazard_contact(terrain, pose);
+    water || (raining && super::environment::entity_in_rain(terrain, pose.position, 1.8))
 }
 
 fn hazard_contact(

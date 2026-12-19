@@ -360,6 +360,14 @@ pub struct State {
     /// `/attribute ... base set`: the replaced attribute base values
     /// (`AttributeCommand.setBaseValue`; empty = every base at its default).
     pub attr_base: std::collections::HashMap<i32, f64>,
+    /// `Player.startAutoSpinAttack`: the Riptide spin state — remaining
+    /// player ticks and the contact damage (8). The spin anchors on the
+    /// client-reported pose.
+    pub auto_spin_ticks: u32,
+    pub auto_spin_dmg: f32,
+    /// A spin that reached 0 publishes its flag clear on the NEXT tick
+    /// (`sendChanges` lags the entityData value change by one tick).
+    pub spin_clear_pending: bool,
     pub velocity: [f64; 3],
     motion_tick: u64,
     motion_y: f64,
@@ -540,6 +548,9 @@ impl State {
             last_damage: 0.,
             hurt_once: false,
             attr_base: std::collections::HashMap::new(),
+            auto_spin_ticks: 0,
+            auto_spin_dmg: 0.,
+            spin_clear_pending: false,
             velocity: [0.; 3],
             motion_tick: 0,
             motion_y: spawn[1],
@@ -805,6 +816,9 @@ impl State {
             // are deferred one tick (`fire_flag_pending`), like the
             // `ChunkMap` dirty flush.
             | u8::from(self.on_fire_flag)
+            // `Player.startAutoSpinAttack` living flag 4: the entityData
+            // byte carries the spin bit on every sync while the spin lasts.
+            | (if self.auto_spin_ticks > 0 { 0x04 } else { 0x00 })
             | (if self.effects.is_invisible() {
                 0x20
             } else {

@@ -73,6 +73,8 @@ pub const FEATHER_FALLING: u8 = 9;
 pub const FIRE_ASPECT: u8 = 10;
 pub const FIRE_PROTECTION: u8 = 11;
 pub const KNOCKBACK: u8 = 17;
+/// `enchantment/riptide.json` — registry index 32 (alphabetical order).
+pub const RIPTIDE: u8 = 32;
 pub const PROJECTILE_PROTECTION: u8 = 27;
 pub const PROTECTION: u8 = 28;
 pub const SHARPNESS: u8 = 33;
