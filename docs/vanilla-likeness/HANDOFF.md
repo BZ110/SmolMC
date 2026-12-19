@@ -1,5 +1,30 @@
 # vanilla-likeness HANDOFF (resume here)
 
+## edge_tax_land_polarbear/panda/parrot trio integrated, 2026-12-19
+
+Based on `536b52d`, committed `d3f3207` (local, NOT pushed). **Gate-1
+fresh validator ACCEPT_WITH_RESIDUALS → REJECT(F1) → fix round → RE-AUDIT
+ACCEPT (automated non-author review; NOT independent human review)** for the
+TRIO family (16 dual! families = 32 rows + 1 self-check): PB attack
+cadence-20 + 6.0 damage + telegraph + disjunctive 400..780t anger bracket;
+PD gene pairing + health deviation, worried+thunder (isThundering quadratic
+ramp), unhappy cascade + CANT_BREED multiset {t0a+3,t0b+3,t0a+18,t0b+18}
+(BreedGoal free-partner precondition), baby sneeze first-sequence window
+[S,S+20] + ≥21-tick spacing (F1: source guarantees only ≥21 — PandaSneezeGoal
+re-rolls with NO cooldown), playful cliff roll; PB4/PD6/PR5 loot (XP leg
+excluded — no experience-table datapack in unz/); PR variant clamp + tame/
+sit + NoAI-no-gravity. Index chain corrections: HEALTH=9 (memo 13 WRONG),
+Panda EAT=20/MAIN=21/HIDDEN=22/FLAGS=23, Parrot VARIANT=20, PolarBear
+STANDING=18 — all probe-gated. F3 evidence-integrity lesson: the first
+flake bound was VACUOUS (wrong binary, no --ignored) — corrected 40
+repeats 39/40; the 1 failure ruled one-off sound-delivery artifact
+(mechanism genuinely untraced; no patch per R2/R3 monitor). Gate-2
+reproduced on integrated bytes (self-check + 16 uniform
+ENT-edge_polarbear_panda_parrot-01 reds + 16 ignored, rc=101,
+shard-ml5ghx4u/kj5ktgcb/wipqona6); Gate-3 stock 16/16 threads=1; Gate-4
+5/5 + M6 killed. Next: phantom/ghast in gate-3 iteration, then
+projectile/AEC → remainder cluster.
+
 ## edge_tax_bat_* (bat resting/wake/flight) integrated, 2026-12-19
 
 Based on `39f0577`, committed `c751ec5` (local, NOT pushed). **Gate-1

@@ -1,5 +1,16 @@
 # Engineering Milestone & Test-Run Log
 
+## 2026-12-19 · trio family polar bear/panda/parrot (16 dual scenarios + self-check)
+
+Committed `d3f3207` on `536b52d` (local, NOT pushed). Attack cadence/
+telegraph, panda gene/roll/cascade laws, sneeze spacing Δ≥21 (F1), loot
+laws, parrot variant/tame/NoAI. Gate-1 automated non-author review
+ACCEPT_WITH_RESIDUALS → REJECT(F1) → fix → RE-AUDIT ACCEPT (NOT
+independent human review); F3 vacuous-bound lesson recorded; live SmolMC
+16 uniform ENT-edge_polarbear_panda_parrot-01 reds + self-check rc=101
+reproduced on integrated bytes; live unmodified Stock 26.3 16/16
+threads=1; Gate-4 5/5 + M6. See [HANDOFF.md](vanilla-likeness/HANDOFF.md).
+
 ## 2026-12-19 · edge_tax_bat_* bat family (10 dual scenarios + self-check)
 
 Committed `c751ec5` on `39f0577` (local, NOT pushed). Resting-flag laws
