@@ -956,9 +956,15 @@ impl InstanceDir {
                 .is_some_and(|c| c.held_name.is_some())
                 .then(|| Box::new(cause.clone()));
             game.schedule_regen(now);
-            // `dealDefaultKnockback` (no `no_knockback` tag): away from the
-            // source position, or a random direction without one.
-            let velocity = (fresh && !t.is(dmg::TAG_NO_KNOCKBACK) && !game.dead).then(|| {
+            // `hurtServer`: a `#no_impact` type sends no motion at all; any
+            // other fresh hit marks hurt and `sendChanges` sends the motion —
+            // `dealDefaultKnockback` only runs when the type is not in
+            // `#no_knockback`, so those hits broadcast the UNCHANGED motion
+            // (resting velocity for a grounded target).
+            let velocity = (fresh && !t.is(dmg::TAG_NO_IMPACT) && !game.dead).then(|| {
+                if t.is(dmg::TAG_NO_KNOCKBACK) {
+                    return game.velocity;
+                }
                 let away = source_pos.map_or([0., 0.], |s| {
                     [
                         target_pose.position[0] - s[0],
