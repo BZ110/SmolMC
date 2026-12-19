@@ -1019,6 +1019,67 @@ impl InstanceDir {
         true
     }
 
+    /// `/damage <mob> <amount> <type> by <entity>` (`DamageCommand` on a
+    /// non-player target): the hub resolves the target and causing mob
+    /// kinds to entity ids, then `hurtServer` applies the amount unscaled
+    /// (difficulty scaling is player-only), records the causing entity as
+    /// the kill credit and broadcasts the fresh hit's DamageEvent.
+    pub(super) fn apply_command_damage_mob(
+        &mut self,
+        target_kind: super::mobs::MobKind,
+        by: Option<super::DamageBy>,
+        amount: f32,
+        type_id: i32,
+        now: Instant,
+    ) -> bool {
+        use crate::damage as dmg;
+        if dmg::info(type_id).is_none() || amount <= 0.0 {
+            return false;
+        }
+        // `EntitySelectorOptions` type filter: the first living match.
+        let Some((&target, _)) = self
+            .mobs
+            .entities
+            .iter()
+            .find(|(_, m)| m.kind == target_kind && m.is_alive())
+        else {
+            return false;
+        };
+        // `new DamageSource(type, entity)`: `by <entity>` is direct and
+        // causing alike; `from <cause>` is not modelled for mob targets.
+        let causing: Option<i32> = match by {
+            Some(super::DamageBy::Player(p)) => Some(p.entity),
+            Some(super::DamageBy::Mob(kind)) => self
+                .mobs
+                .entities
+                .iter()
+                .find(|(_, m)| m.kind == kind && m.is_alive())
+                .map(|(&id, _)| id),
+            None => None,
+        };
+        let Some(causing) = causing else {
+            return false;
+        };
+        let attribution = (type_id, causing, causing);
+        // Knockback from the causing entity's position (`hurtServer`'s
+        // `dealDefaultKnockback`), zero when the sources coincide.
+        let impulse = if let (Some(cp), Some(tp)) = (
+            self.mobs.entities.get(&causing).map(|m| m.position),
+            self.mobs.entities.get(&target).map(|m| m.position),
+        ) {
+            let h = (cp[0] - tp[0]).powi(2) + (cp[2] - tp[2]).powi(2);
+            if h > 1e-6 {
+                let h = h.sqrt();
+                [(tp[0] - cp[0]) / h * 0.4, 0.35, (tp[2] - cp[2]) / h * 0.4]
+            } else {
+                [0.0; 3]
+            }
+        } else {
+            [0.0; 3]
+        };
+        self.mob_hurt_attribution(target, amount, impulse, attribution, now)
+    }
+
     /// `Entity.getDisplayName` for a death message: a player's team-
     /// formatted name, or a mob's type name.
     fn death_name(
@@ -6895,6 +6956,8 @@ fn mob_type_name(kind: super::mobs::MobKind) -> &'static str {
         MobKind::Vindicator => "vindicator",
         MobKind::Evoker => "evoker",
         MobKind::ElderGuardian => "elder_guardian",
+        MobKind::Chicken => "chicken",
+        MobKind::WitherBoss => "wither",
         MobKind::Skeleton => "skeleton",
         MobKind::Creeper => "creeper",
         MobKind::Blaze => "blaze",

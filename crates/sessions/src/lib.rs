@@ -1458,7 +1458,7 @@ impl Service {
         kind: &str,
         pos: [f64; 3],
     ) -> Result<i32, control::ControlError> {
-        self.spawn_mob_inner(world, kind, pos, None, None, false, None)
+        self.spawn_mob_inner(world, kind, pos, None, None, false, None, None)
             .await
     }
     /// `/summon`-style spawn with an SNBT tag (equipment mainhand, owner,
@@ -1499,7 +1499,7 @@ impl Service {
                 .map_err(|_| control::ControlError::Backpressure)?;
             return Ok(rx.await.unwrap_or(0));
         }
-        let (owner, uuid, no_ai) = commands::handlers::mob_nbt_from_snbt(nbt);
+        let (owner, uuid, no_ai, health) = commands::handlers::mob_nbt_from_snbt(nbt);
         self.spawn_mob_inner(
             world,
             kind,
@@ -1508,6 +1508,7 @@ impl Service {
             owner,
             no_ai,
             uuid,
+            health,
         )
         .await
     }
@@ -1521,6 +1522,7 @@ impl Service {
         owner: Option<[u8; 16]>,
         no_ai: bool,
         uuid: Option<[u8; 16]>,
+        health: Option<f32>,
     ) -> Result<i32, control::ControlError> {
         let Some(mob_kind) = replication::mobs::MobKind::from_name(kind) else {
             return Err(control::ControlError::InvalidRequest);
@@ -1544,6 +1546,7 @@ impl Service {
                     owner,
                     no_ai,
                     uuid,
+                    health,
                     reply: Some(tx),
                 },
             )

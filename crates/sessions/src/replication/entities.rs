@@ -2051,19 +2051,36 @@ impl InstanceDir {
                 continue;
             }
             if let Some((target, probe)) = hit_mob {
-                // LIMIT: a mob victim takes the unscaled base damage (no
-                // difficulty scaling and no player attribution); no combat row
-                // asserts a hurting-projectile hit on a mob.
-                let base = if proj.kind == HurtingKind::WitherSkull {
-                    8.0f32
+                // `WitherSkull.onHitEntity` / `SmallFireball.onHit` on a
+                // mob victim: the same attribution as the player path —
+                // the owned shot carries its damage type with the owner
+                // as causing, the unowned skull is plain `magic` — and
+                // `resolveMobResponsibleForDamage` records the causing
+                // mob as the kill credit. The non-player victim takes the
+                // unscaled base (difficulty scaling is player-only).
+                let skull = proj.kind == HurtingKind::WitherSkull;
+                let owned = proj.owner.is_some();
+                let base = if skull { 8.0f32 } else { 5.0 };
+                let dtype = crate::damage::id(match (skull, owned) {
+                    (true, true) => "wither_skull",
+                    (true, false) => "magic",
+                    (false, true) => "fireball",
+                    (false, false) => "unattributed_fireball",
+                })
+                .unwrap_or(0);
+                let causing = if owned {
+                    proj.owner.unwrap_or(0)
+                } else if skull {
+                    0
                 } else {
-                    5.0
+                    id
                 };
+                let direct = if owned || !skull { id } else { 0 };
                 let h = (proj.velocity[0].powi(2) + proj.velocity[2].powi(2))
                     .sqrt()
                     .max(0.01);
                 let kb = [proj.velocity[0] / h * 0.4, 0.35, proj.velocity[2] / h * 0.4];
-                self.mob_hurt(target, base, kb, now);
+                self.mob_hurt_attribution(target, base, kb, (dtype, causing, direct), now);
                 explode(self, probe, proj.owner);
                 self.sim_despawn(id, proj.viewers);
                 continue;

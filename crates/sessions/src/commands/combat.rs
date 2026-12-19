@@ -2,9 +2,10 @@
 //! `/enchant` (`EnchantCommand.java`) and `/item replace entity`
 //! (`item/ItemCommands.java`, `EntityItemAccessor.java`).
 use super::ops::Target;
+use super::selector::Filter;
 use super::{CommandError, Ctx, Deferred, tr};
 use crate::damage::{Cause, Party};
-use crate::replication::PlayerOp;
+use crate::replication::{DamageBy, PlayerOp, WorldOp};
 use smolmc_protocol_777::components as comp;
 use smolmc_protocol_777::encode_varint;
 use smolmc_protocol_777::pvp::Item;
@@ -22,11 +23,32 @@ fn party(t: &Target) -> Party {
     }
 }
 
+/// `EntitySelectorOptions` `type` filter: the mob kind (and the selector
+/// text, for the feedback) a `@e[type=<mob>]` selector matches —
+/// `EntityArgument.getEntity` includes mobs, not just players.
+fn selector_mob(
+    ctx: &Ctx<'_>,
+    arg: &str,
+) -> Result<(crate::replication::mobs::MobKind, String), CommandError> {
+    let notfound = || CommandError::new("argument.entity.notfound.entity");
+    let Some(sel) = ctx.selector(arg) else {
+        return Err(notfound());
+    };
+    for f in &sel.filters {
+        if let Filter::Type(path, false) = f
+            && path.as_str() != "player"
+            && let Some(kind) = crate::replication::mobs::MobKind::from_name(path)
+        {
+            return Ok((kind, path.to_string()));
+        }
+    }
+    Err(notfound())
+}
+
 /// `damage <target> <amount> [<damageType> [at <location> | by <entity>
 /// [from <cause>]]]`. The world applies `hurtServer` and replies; the
 /// feedback follows in [`finish_damage`].
 pub fn damage(ctx: &mut Ctx<'_>) -> R {
-    let target = ctx.entity("target")?;
     let amount = ctx.float("amount").unwrap_or(0.);
     let type_id = match ctx.str("damageType") {
         // `damageSources().generic()`.
@@ -38,6 +60,48 @@ pub fn damage(ctx: &mut Ctx<'_>) -> R {
         ctx.position("location")
     } else {
         None
+    };
+    // `EntityArgument.getEntity`: an online player, else a mob matched by
+    // the selector's type filter. A mob target routes through
+    // `WorldOp::CommandDamageMob`: the hub resolves the kinds to entity
+    // ids and applies `hurtServer` with the same source shape (`by e` is
+    // direct and causing alike). LIMIT: `by <mob> from <cause>` ignores
+    // `from`.
+    let target = match ctx.entity("target") {
+        Ok(t) => t,
+        Err(_) => {
+            let (kind, name) = selector_mob(ctx, "target")?;
+            let by = if ctx.literal("by") {
+                Some(match ctx.entity("entity") {
+                    Ok(t) => DamageBy::Player(party(&t)),
+                    Err(_) => DamageBy::Mob(selector_mob(ctx, "entity")?.0),
+                })
+            } else {
+                None
+            };
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            ctx.svc
+                .replication
+                .get()
+                .ok_or_else(|| CommandError::new("command.failed"))?
+                .control_world(
+                    ctx.src.world.id,
+                    WorldOp::CommandDamageMob {
+                        target: kind,
+                        by,
+                        amount,
+                        type_id,
+                        reply: Some(tx),
+                    },
+                )
+                .map_err(|_| CommandError::new("command.failed"))?;
+            ctx.deferred.push(Deferred::Damage {
+                rx,
+                amount,
+                target: Component::literal(name),
+            });
+            return Ok(1);
+        }
     };
     // `new DamageSource(type, direct, causing)`: `by e` is both, `from c`
     // replaces the causing entity.

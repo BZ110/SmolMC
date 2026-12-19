@@ -180,7 +180,24 @@ enum Command {
     Stop,
 }
 
+/// `/damage … by <entity>`: the causing entity — an online player
+/// (resolved at parse time) or a mob kind (the hub resolves it to the
+/// first living match).
+pub enum DamageBy {
+    Player(crate::damage::Party),
+    Mob(mobs::MobKind),
+}
+
 pub enum WorldOp {
+    /// `/damage <mob> <amount> <type> by <entity>` (`DamageCommand` on a
+    /// non-player target): the hub resolves both mob kinds to entity ids.
+    CommandDamageMob {
+        target: mobs::MobKind,
+        by: Option<DamageBy>,
+        amount: f32,
+        type_id: i32,
+        reply: Option<oneshot::Sender<bool>>,
+    },
     SetScoreboard {
         title: String,
         lines: Vec<(String, i32)>,
@@ -224,6 +241,9 @@ pub enum WorldOp {
         /// `Entity.UUID`: a fixed `UUID:[I;..]` summon NBT. Recorded so a
         /// projectile's `Owner` UUID can be resolved back to this entity.
         uuid: Option<[u8; 16]>,
+        /// `Entity` `Health:[float]` summon NBT — the spawn health (absent
+        /// keeps the `Attributes` max).
+        health: Option<f32>,
         reply: Option<oneshot::Sender<i32>>,
     },
     /// `/kill @e[type=<mob>]`: `Entity.kill` on every mob of `kind`.

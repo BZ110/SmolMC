@@ -953,19 +953,43 @@ fn acceleration_power(nbt: Option<&Value>) -> f64 {
 
 /// The mob-spawn NBT subset the service/control API honours, from a raw SNBT
 /// string: `Owner` UUID, fixed `UUID`, and `NoAI`.
-pub(crate) fn mob_nbt_from_snbt(nbt: Option<&str>) -> (Option<[u8; 16]>, Option<[u8; 16]>, bool) {
+pub(crate) fn mob_nbt_from_snbt(
+    nbt: Option<&str>,
+) -> (Option<[u8; 16]>, Option<[u8; 16]>, bool, Option<f32>) {
     let Some(s) = nbt else {
-        return (None, None, false);
+        return (None, None, false, None);
     };
     let mut r = super::reader::Reader::new(s);
     let Ok(tag) = super::snbt::parse_compound(&mut r) else {
-        return (None, None, false);
+        return (None, None, false, None);
     };
     (
         uuid_from_tag_key(&tag, "Owner"),
         uuid_from_tag_key(&tag, "UUID"),
         tag.get("NoAI").is_some_and(snbt_nonzero),
+        health_from_tag(&tag),
     )
+}
+
+/// `Entity.readAdditionalSaveData`: `Health` (a float; absent keeps the
+/// `Attributes` max).
+fn health_from_tag(tag: &super::snbt::Tag) -> Option<f32> {
+    match tag.get("Health") {
+        Some(super::snbt::Tag::Float(f)) => Some(*f),
+        Some(super::snbt::Tag::Double(d)) => Some(*d as f32),
+        Some(super::snbt::Tag::Int(i)) => Some(*i as f32),
+        Some(super::snbt::Tag::Short(s)) => Some(f32::from(*s)),
+        Some(super::snbt::Tag::Byte(b)) => Some(f32::from(*b)),
+        _ => None,
+    }
+}
+
+/// The console `/summon` `Health` tag.
+fn health(nbt: Option<&Value>) -> Option<f32> {
+    let Some(Value::Nbt(tag)) = nbt else {
+        return None;
+    };
+    health_from_tag(tag)
 }
 
 /// A world-simulated projectile (`/summon small_fireball`/`wither_skull`)
@@ -1316,6 +1340,7 @@ pub fn summon(ctx: &mut Ctx<'_>) -> R {
             owner: owner_uuid(ctx.arg("nbt")),
             no_ai: no_ai(ctx.arg("nbt")),
             uuid: fixed_uuid(ctx.arg("nbt")),
+            health: health(ctx.arg("nbt")),
             reply: None,
         },
     )?;

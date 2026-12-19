@@ -380,6 +380,7 @@ impl InstanceDir {
                 owner,
                 no_ai,
                 uuid,
+                health,
                 reply,
             } => {
                 let spawned = self
@@ -403,11 +404,11 @@ impl InstanceDir {
                     mob.veh_invulnerable = veh.invulnerable;
                 }
                 // `TamableAnimal` owner: resolve the summon NBT UUID to
-                // the owner's entity id via the member roster. `NoAI` and
+                // the owner's entity id via the member roster. `NoAI`,
                 // the mob's own fixed `UUID` (a projectile `Owner` resolves
-                // back to it) land on the spawned mob.
+                // back to it) and `Health` land on the spawned mob.
                 if spawned != 0
-                    && (owner.is_some() || no_ai || uuid.is_some())
+                    && (owner.is_some() || no_ai || uuid.is_some() || health.is_some())
                     && let Some(mob) = self.mobs.entities.get_mut(&spawned)
                 {
                     if let Some(owner_uuid) = owner {
@@ -419,6 +420,9 @@ impl InstanceDir {
                     }
                     mob.no_ai = no_ai;
                     mob.uuid = uuid;
+                    if let Some(h) = health {
+                        mob.health = h.max(0.0);
+                    }
                 }
                 // The spawn packets went out before the NBT flags landed;
                 // a frame's content follows as its own `DATA_ITEM` update.
@@ -517,6 +521,19 @@ impl InstanceDir {
             }
             WorldOp::CommandBlocks { destroyed, updated } => {
                 self.command_blocks(&destroyed, &updated);
+            }
+            WorldOp::CommandDamageMob {
+                target,
+                by,
+                amount,
+                type_id,
+                reply,
+            } => {
+                let hurt =
+                    self.apply_command_damage_mob(target, by, amount, type_id, Instant::now());
+                if let Some(reply) = reply {
+                    let _ = reply.send(hurt);
+                }
             }
             WorldOp::EnvWake => self.env_refresh(Instant::now()),
             WorldOp::PortalUpdate { changed } => self.portal_update(&changed, &[]),

@@ -433,6 +433,10 @@ pub const ENTITY_EVOKER: i32 = 47;
 pub const ENTITY_EVOKER_FANGS: i32 = 48;
 /// `EntityTypes.ELDER_GUARDIAN` (generated ENTITY_TYPES index 41).
 pub const ENTITY_ELDER_GUARDIAN: i32 = 41;
+/// `EntityTypes.CHICKEN` (generated ENTITY_TYPES index 26).
+pub const ENTITY_CHICKEN: i32 = 26;
+/// `EntityTypes.WITHER` (generated ENTITY_TYPES index 149).
+pub const ENTITY_WITHER: i32 = 149;
 pub const ENTITY_VINDICATOR: i32 = 144;
 /// `minecraft:blaze` network id (harness `ENTITY_TYPES` index 14).
 pub const ENTITY_BLAZE: i32 = 14;
@@ -797,6 +801,14 @@ pub fn block_break_effect(pos: [i32; 3], state: i32) -> Vec<u8> {
     out.raw(&crate::play::pack_block_pos(pos).to_be_bytes());
     out.raw(&state.to_be_bytes());
     out.boolean(false);
+    out.finish()
+}
+/// `ClientboundBlockUpdatePacket` (0x08): the packed block position and
+/// the global block-state id (varint). `Level.sendBlockUpdated`.
+pub fn block_update(pos: [i32; 3], state: i32) -> Vec<u8> {
+    let mut out = Encoder::new(0x08);
+    out.raw(&crate::play::pack_block_pos(pos).to_be_bytes());
+    out.varint(state);
     out.finish()
 }
 pub fn entity_event(id: i32, event: u8) -> Vec<u8> {

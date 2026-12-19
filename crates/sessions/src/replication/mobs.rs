@@ -9,7 +9,7 @@ use smolmc_protocol_777::{
     ui,
 };
 use smolmc_world::{
-    ChunkPos,
+    ChunkPos, Material,
     collision::{Aabb, TerrainSnapshot, resolve_box},
 };
 use std::{
@@ -79,6 +79,13 @@ pub enum MobKind {
     /// `GuardianAttackGoal` beam with a 60-tick duration, a +2 magic
     /// part and no >3-block `canContinueToUse` condition.
     ElderGuardian,
+    /// `EntityTypes.CHICKEN`: a `CREATURE` animal — 4 health, 0.4×0.7,
+    /// not hostile; no registered row asserts its egg/feather drops.
+    Chicken,
+    /// `EntityTypes.WITHER`: the boss — 300 health, `ARMOR` 4, 0.9×3.5,
+    /// `fireImmune`, `notInPeaceful`; its attack is the wither-skull
+    /// barrage (no registered row asserts the barrage).
+    WitherBoss,
     Skeleton,
     Creeper,
     /// `EntityTypes.BLAZE`: `fireImmune`, 6 attack damage.
@@ -123,6 +130,8 @@ impl MobKind {
             "vindicator" => Some(Self::Vindicator),
             "evoker" => Some(Self::Evoker),
             "elder_guardian" => Some(Self::ElderGuardian),
+            "chicken" => Some(Self::Chicken),
+            "wither" => Some(Self::WitherBoss),
             "skeleton" => Some(Self::Skeleton),
             "creeper" => Some(Self::Creeper),
             "blaze" => Some(Self::Blaze),
@@ -152,6 +161,8 @@ impl MobKind {
             pvp::ENTITY_VINDICATOR => Some(Self::Vindicator),
             pvp::ENTITY_EVOKER => Some(Self::Evoker),
             pvp::ENTITY_ELDER_GUARDIAN => Some(Self::ElderGuardian),
+            pvp::ENTITY_CHICKEN => Some(Self::Chicken),
+            pvp::ENTITY_WITHER => Some(Self::WitherBoss),
             pvp::ENTITY_SKELETON => Some(Self::Skeleton),
             pvp::ENTITY_CREEPER => Some(Self::Creeper),
             pvp::ENTITY_BLAZE => Some(Self::Blaze),
@@ -176,6 +187,8 @@ impl MobKind {
             Self::Vindicator => pvp::ENTITY_VINDICATOR,
             Self::Evoker => pvp::ENTITY_EVOKER,
             Self::ElderGuardian => pvp::ENTITY_ELDER_GUARDIAN,
+            Self::Chicken => pvp::ENTITY_CHICKEN,
+            Self::WitherBoss => pvp::ENTITY_WITHER,
             Self::Skeleton => pvp::ENTITY_SKELETON,
             Self::Creeper => pvp::ENTITY_CREEPER,
             Self::Blaze => pvp::ENTITY_BLAZE,
@@ -221,6 +234,10 @@ impl MobKind {
             Self::Evoker => 24.0,
             // `ElderGuardian.createAttributes`: MAX_HEALTH 80.
             Self::ElderGuardian => 80.0,
+            // `Chicken.createAttributes`: MAX_HEALTH 4.
+            Self::Chicken => 4.0,
+            // `WitherBoss.createAttributes`: MAX_HEALTH 300.
+            Self::WitherBoss => 300.0,
             // `IronGolem.createAttributes`: MAX_HEALTH 100.
             Self::IronGolem => 100.0,
             Self::Blaze | Self::WitherSkeleton => 20.0,
@@ -251,6 +268,10 @@ impl MobKind {
             Self::Evoker => (0.6, 1.95),
             // `EntityTypes.ELDER_GUARDIAN`: `sized(1.9975F, 1.9975F)`.
             Self::ElderGuardian => (1.9975, 1.9975),
+            // `EntityTypes.CHICKEN`: `sized(0.4F, 0.7F)`.
+            Self::Chicken => (0.4, 0.7),
+            // `EntityTypes.WITHER`: `sized(0.9F, 3.5F)`.
+            Self::WitherBoss => (0.9, 3.5),
             Self::Skeleton => (0.3, 1.99),
             Self::Creeper => (0.3, 1.7),
             Self::Blaze => (0.6, 1.8),
@@ -276,6 +297,7 @@ impl MobKind {
                 | Self::Vindicator
                 | Self::Evoker
                 | Self::ElderGuardian
+                | Self::WitherBoss
                 | Self::Skeleton
                 | Self::Creeper
                 | Self::Blaze
@@ -290,9 +312,10 @@ impl MobKind {
         )
     }
 
-    /// `EntityTypes` `fireImmune()` builders (BLAZE, WITHER_SKELETON).
+    /// `EntityTypes` `fireImmune()` builders (BLAZE, WITHER_SKELETON,
+    /// WITHER).
     pub const fn fire_immune(self) -> bool {
-        matches!(self, Self::Blaze | Self::WitherSkeleton)
+        matches!(self, Self::Blaze | Self::WitherSkeleton | Self::WitherBoss)
     }
 
     /// `#minecraft:undead` (`#sensitive_to_smite`).
@@ -353,6 +376,8 @@ impl MobKind {
             Self::Vindicator => "vindicator",
             Self::Evoker => "evoker",
             Self::ElderGuardian => "elder_guardian",
+            Self::Chicken => "chicken",
+            Self::WitherBoss => "wither",
             Self::Skeleton => "skeleton",
             Self::Creeper => "creeper",
             Self::Blaze => "blaze",
@@ -420,6 +445,12 @@ impl MobKind {
             // LIMIT: the elder guardian loot table is the drops lane's;
             // no combat row asserts it.
             Self::ElderGuardian => vec![],
+            // LIMIT: the chicken egg/feather drops are the drops lane's;
+            // no combat row asserts them.
+            Self::Chicken => vec![],
+            // LIMIT: the wither nether-star drops are the drops lane's;
+            // no combat row asserts them.
+            Self::WitherBoss => vec![],
             Self::Skeleton => vec![Item::Bone, Item::Arrow],
             Self::Creeper => vec![Item::Gunpowder],
             // LIMIT: no blaze_rod in the item catalog; no combat row
@@ -464,6 +495,10 @@ pub(super) struct Mob {
     /// otherwise the beam charge (`start` sets −10, `tick` pre-increments,
     /// entity event 21 at 0, the beam fires at the duration).
     pub beam_ticks: Option<i32>,
+    /// `LivingEntity.lastHurtByMob` (the `getKillCredit` reference): the
+    /// causing entity recorded by `resolveMobResponsibleForDamage` — a
+    /// `WitherBoss` here plants a wither rose on death.
+    pub last_hurt_by: Option<i32>,
     /// `ArmorStand` NBT flags (see [`super::StandFlags`]); false for mobs.
     pub stand_invisible: bool,
     pub stand_marker: bool,
@@ -622,6 +657,11 @@ impl Mob {
             (axis / length + spread) * 1.6
         });
         (origin, velocity)
+    }
+
+    /// `Entity.isAlive`: not yet inside the death window.
+    pub fn is_alive(&self) -> bool {
+        self.death_at.is_none()
     }
 
     fn accepts_damage(&self, damage: f32, now: Instant) -> bool {
@@ -799,6 +839,7 @@ impl InstanceDir {
             no_ai: false,
             uuid: None,
             beam_ticks: None,
+            last_hurt_by: None,
             stand_invisible: false,
             stand_marker: false,
             stand_invulnerable: false,
@@ -1020,7 +1061,29 @@ impl InstanceDir {
         impulse: [f64; 3],
         now: Instant,
     ) -> bool {
-        self.hurt_mob(id, damage, false, now, |mob, fresh| {
+        self.hurt_mob(id, damage, false, now, None, |mob, fresh| {
+            let velocity = if fresh {
+                std::array::from_fn(|i| mob.velocity[i] + impulse[i])
+            } else {
+                mob.velocity
+            };
+            (velocity, Vec::new())
+        })
+    }
+
+    /// `hurtServer` on a mob victim with attribution (`/damage … by`, a
+    /// hurting projectile): the causing entity becomes the kill credit and
+    /// the fresh hit broadcasts its DamageEvent, then the same window,
+    /// armor and knockback path as [`Self::mob_hurt`].
+    pub(super) fn mob_hurt_attribution(
+        &mut self,
+        id: i32,
+        damage: f32,
+        impulse: [f64; 3],
+        attribution: (i32, i32, i32),
+        now: Instant,
+    ) -> bool {
+        self.hurt_mob(id, damage, true, now, Some(attribution), |mob, fresh| {
             let velocity = if fresh {
                 std::array::from_fn(|i| mob.velocity[i] + impulse[i])
             } else {
@@ -1368,7 +1431,7 @@ impl InstanceDir {
         extra_knockback: f32,
     ) -> bool {
         let now = Instant::now();
-        let hurt = self.hurt_mob(id, damage, true, now, |mob, fresh| {
+        let hurt = self.hurt_mob(id, damage, true, now, None, |mob, fresh| {
             let mut velocity = mob.velocity;
             if fresh {
                 velocity = gameplay::directed_knockback(
@@ -1441,7 +1504,9 @@ impl InstanceDir {
             .collect();
         let mut killed = 0;
         for id in ids {
-            if self.hurt_mob(id, f32::MAX, false, now, |_, _| ([0.0; 3], Vec::new())) {
+            if self.hurt_mob(id, f32::MAX, false, now, None, |_, _| {
+                ([0.0; 3], Vec::new())
+            }) {
                 killed += 1;
             }
         }
@@ -1454,6 +1519,7 @@ impl InstanceDir {
         damage: f32,
         armor: bool,
         now: Instant,
+        attribution: Option<(i32, i32, i32)>,
         impact: impl FnOnce(&Mob, bool) -> ([f64; 3], Vec<Vec<u8>>),
     ) -> bool {
         if let Some(mob) = self.mobs.entities.get(&id)
@@ -1499,6 +1565,19 @@ impl InstanceDir {
             );
             return true;
         }
+        // `createWitherRose` reads the kill credit after the mutable
+        // borrow starts, so snapshot the killer's kind here: the causing
+        // entity of an attributed hit is the credit (`resolveMobResponsible
+        // ForDamage`). LIMIT: an unexpired credit from an earlier hit is
+        // not merged — the killing blow's causing entity decides.
+        let killer_wither = attribution.is_some_and(|(_, causing, _)| {
+            causing != 0
+                && self
+                    .mobs
+                    .entities
+                    .get(&causing)
+                    .is_some_and(|k| k.kind == MobKind::WitherBoss)
+        });
         let Some(mob) = self.mobs.entities.get_mut(&id) else {
             return false;
         };
@@ -1517,6 +1596,28 @@ impl InstanceDir {
             actual_damage
         };
         let (velocity, mut packets) = impact(mob, fresh);
+        if let Some((dtype, causing, direct)) = attribution {
+            // `LivingEntity.hurtServer`: `resolveMobResponsibleForDamage`
+            // records the causing entity as the kill credit (any living
+            // source that is not `NO_ANGER`), and `broadcastDamageEvent`
+            // goes out for the full (fresh) hit only — a difference-only
+            // hit inside the window sends none.
+            if causing != 0 {
+                mob.last_hurt_by = Some(causing);
+            }
+            if fresh {
+                packets.insert(
+                    0,
+                    pvp::damage_event(
+                        id,
+                        dtype,
+                        (causing != 0).then_some(causing),
+                        (direct != 0).then_some(direct),
+                        None,
+                    ),
+                );
+            }
+        }
         if fresh {
             mob.hurt_until = now + Duration::from_millis(500);
             if packets.is_empty() {
@@ -1549,6 +1650,35 @@ impl InstanceDir {
                 drops = mob.kind.drops(mob.next_random(), mob.on_fire_flag);
                 if let Some(wool) = mob.coat.as_ref().and_then(husbandry::SheepCoat::wool) {
                     drops.push(wool);
+                }
+            }
+            // `LivingEntity.createWitherRose(getKillCredit())`: a
+            // `WitherBoss` killer plants a wither rose at the victim's
+            // block when `mob_griefing` allows it and the substrate
+            // supports it (`WitherRoseBlock.mayPlaceOn`), else drops the
+            // rose as an item entity at the victim.
+            if killer_wither
+                && let Some(ctx) = self.world_ctx()
+                && let Some(rose) = Material::parse("minecraft:wither_rose", None)
+            {
+                let vpos = pos.map(|c| c.floor() as i32);
+                if self.rules.bool(crate::gamerules::Rule::MobGriefing)
+                    && ctx.terrain.block(vpos).air()
+                    && rose_supports(ctx.terrain.block([vpos[0], vpos[1] - 1, vpos[2]]))
+                {
+                    packets.push(pvp::block_update(vpos, rose.state()));
+                } else if let Some(res) = self.reserve_item(ctx.item_config) {
+                    self.item_spawn(
+                        super::items::explosion_loot(rose),
+                        [
+                            vpos[0] as f64 + 0.5,
+                            vpos[1] as f64 + 0.5,
+                            vpos[2] as f64 + 0.5,
+                        ],
+                        [0.0, 0.2, 0.0],
+                        Duration::from_millis(250),
+                        res,
+                    );
                 }
             }
             packets.push(pvp::death(id));
@@ -1687,7 +1817,7 @@ impl InstanceDir {
                 // `hurtServer` → `broadcastDamageEvent` (`on_fire` / `lava`).
                 let damage_type =
                     crate::damage::id(if in_lava { "lava" } else { "on_fire" }).unwrap_or(0);
-                self.hurt_mob(id, damage, false, now, |mob, fresh| {
+                self.hurt_mob(id, damage, false, now, None, |mob, fresh| {
                     let event = if fresh {
                         vec![pvp::damage(id, 0, damage_type)]
                     } else {
@@ -2423,6 +2553,30 @@ fn step_wander(mob: &mut Mob, now: Instant) {
             mob.yaw = (-mob.wander_dir[0]).atan2(mob.wander_dir[1]).to_degrees() as f32;
         }
     }
+}
+
+/// `WitherRoseBlock.mayPlaceOn`: `#supports_wither_rose` =
+/// `#supports_vegetation` (= `#substrate_overworld` ∪ `farmland`) plus
+/// netherrack/soul_sand/soul_soil (`VegetationBlock.canSurvive` reads
+/// `mayPlaceOn` on the block below).
+fn rose_supports(m: Material) -> bool {
+    matches!(
+        m.info().name,
+        "minecraft:dirt"
+            | "minecraft:coarse_dirt"
+            | "minecraft:rooted_dirt"
+            | "minecraft:mud"
+            | "minecraft:muddy_mangrove_roots"
+            | "minecraft:moss_block"
+            | "minecraft:pale_moss_block"
+            | "minecraft:grass_block"
+            | "minecraft:podzol"
+            | "minecraft:mycelium"
+            | "minecraft:farmland"
+            | "minecraft:netherrack"
+            | "minecraft:soul_sand"
+            | "minecraft:soul_soil"
+    )
 }
 
 #[cfg(test)]
