@@ -61,4 +61,16 @@ for t in types:
         f'effects: {EFFECTS[d.get("effects", "hurt")]}, tags: {tags} }},'
     )
 lines.append('];')
+lines.append('')
+lines.append('/// Resolves a damage-type tag name (`#minecraft:<tag>`, as used by the')
+lines.append('/// `blocks_attacks` component\'s `type` / `bypassed_by` holder sets) to its')
+lines.append('/// catalog bit; `None` for an unknown tag.')
+lines.append('pub fn tag_bit(name: &str) -> Option<u64> {')
+lines.append('    let path = name.strip_prefix("minecraft:").unwrap_or(name);')
+lines.append('    match path {')
+for i, t in enumerate(tag_files):
+    lines.append(f'        "{t}" => Some(TAG_{t.upper()}),')
+lines.append('        _ => None,')
+lines.append('    }')
+lines.append('}')
 Path('crates/sessions/src/damage_catalog.rs').write_text('\n'.join(lines) + '\n')

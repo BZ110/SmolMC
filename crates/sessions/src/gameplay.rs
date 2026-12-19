@@ -1114,11 +1114,27 @@ impl State {
         }
     }
     pub fn is_blocking(&self, now: Instant) -> bool {
-        matches!(
-            self.active_use,
-            Some(u) if u.kind == UseKind::Block
-                && now.saturating_duration_since(u.started) >= Duration::from_millis(250)
-        ) && self.shield_cooldown_until.is_none_or(|until| now >= until)
+        let Some(u) = self.active_use else {
+            return false;
+        };
+        if u.kind != UseKind::Block {
+            return false;
+        }
+        // `BlocksAttacks.blockDelayTicks`: `Math.round(seconds × 20)`
+        // ticks; a real shield carries 0.25s (5 ticks = 250ms).
+        let delay = u
+            .item
+            .patch()
+            .and_then(|p| {
+                p.get(smolmc_protocol_777::components::ty::BLOCKS_ATTACKS)
+                    .filter(|b| b.len() >= 4)
+                    .map(|b| f32::from_be_bytes([b[0], b[1], b[2], b[3]]))
+            })
+            .map_or(Duration::from_millis(250), |s| {
+                Duration::from_millis(((s * 20.0f32).round() as u64) * 50)
+            });
+        now.saturating_duration_since(u.started) >= delay
+            && self.shield_cooldown_until.is_none_or(|until| now >= until)
     }
     pub fn cancel_use(&mut self, id: i32) -> Option<Vec<u8>> {
         self.active_use

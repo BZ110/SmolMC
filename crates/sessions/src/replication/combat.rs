@@ -32,7 +32,9 @@ fn delivery_bytes(event: &gameplay::Delivery) -> usize {
 }
 struct ShieldHit {
     target: i32,
-    source_pos: [f64; 3],
+    /// `DamageSource.getSourcePosition`: `None` for a position-less source
+    /// (`/damage` without `at`), which `applyItemBlocking` angles at π.
+    source_pos: Option<[f64; 3]>,
     target_pose: EntitySnapshot,
     damage: f32,
     attacker_is_axe: bool,
@@ -42,6 +44,151 @@ struct ShieldHit {
     source: i32,
     /// The hit comes with the client's packets (melee).
     packet_phase: bool,
+}
+
+/// The outcome of [`Combat::try_block_shield`]: `None` keeps the hit
+/// unblocked; [`BlockOutcome::Full`] makes `hurtServer` return false;
+/// [`BlockOutcome::Partial`] continues with the remaining damage and
+/// suppresses the DamageEvent (vanilla: `blocked && blocksAttacks != null`
+/// → `onBlocked`, never `broadcastDamageEvent`).
+enum BlockOutcome {
+    Full,
+    /// The damage left after the block (`hurt.damage - blocked`).
+    Partial(f32),
+}
+
+/// A `blocks_attacks` damage-type holder set as encoded by
+/// `commands/item_arg.rs::damage_types`: a tag name (varint 0 + string), a
+/// single registry id (varint 2 + id) or a list (varint n+1 + n ids).
+enum DmgSet {
+    Tag(String),
+    Types(Vec<i32>),
+}
+
+impl DmgSet {
+    fn contains(&self, type_id: i32) -> bool {
+        match self {
+            DmgSet::Types(ids) => ids.contains(&type_id),
+            DmgSet::Tag(name) => crate::damage::info(type_id)
+                .is_some_and(|t| crate::damage::tag_bit(name).is_some_and(|bit| t.is(bit))),
+        }
+    }
+}
+
+/// The `minecraft:blocks_attacks` component decoded from its wire bytes
+/// (the layout `commands/item_arg.rs::blocks_attacks` encodes).
+struct BlocksAttacks {
+    /// `disable_cooldown_scale` (the delay itself is decoded in
+    /// [`gameplay::State::is_blocking`]).
+    cooldown_scale: f32,
+    /// (horizontal_blocking_angle degrees, type set, base, factor).
+    reductions: Vec<(f32, Option<DmgSet>, f32, f32)>,
+    /// `item_damage` (threshold, base, factor).
+    item_damage: (f32, f32, f32),
+    bypassed: Option<DmgSet>,
+    block_sound: Option<String>,
+    disable_sound: Option<String>,
+}
+
+struct Cur<'a> {
+    b: &'a [u8],
+    i: usize,
+}
+
+impl Cur<'_> {
+    fn byte(&mut self) -> Option<u8> {
+        let v = *self.b.get(self.i)?;
+        self.i += 1;
+        Some(v)
+    }
+    fn varint(&mut self) -> Option<i64> {
+        let mut result: u64 = 0;
+        for shift in (0..64).step_by(7) {
+            let v = self.byte()? as u64;
+            result |= (v & 0x7f) << shift;
+            if v & 0x80 == 0 {
+                return Some(result as i64);
+            }
+        }
+        None
+    }
+    fn f32(&mut self) -> Option<f32> {
+        let mut b = [0u8; 4];
+        for x in b.iter_mut() {
+            *x = self.byte()?;
+        }
+        Some(f32::from_be_bytes(b))
+    }
+    fn string(&mut self) -> Option<String> {
+        let len = self.varint()?;
+        if len < 0 || len as usize > self.b.len() - self.i {
+            return None;
+        }
+        let s = std::str::from_utf8(self.b.get(self.i..self.i + len as usize)?).ok()?;
+        self.i += len as usize;
+        Some(s.to_string())
+    }
+}
+
+fn decode_dmg_set(c: &mut Cur) -> Option<DmgSet> {
+    match c.varint()? {
+        0 => Some(DmgSet::Tag(c.string()?)),
+        2 => Some(DmgSet::Types(vec![c.varint()? as i32])),
+        n if n >= 3 => {
+            let mut ids = Vec::with_capacity(n as usize - 1);
+            for _ in 0..n - 1 {
+                ids.push(c.varint()? as i32);
+            }
+            Some(DmgSet::Types(ids))
+        }
+        _ => None,
+    }
+}
+
+fn decode_blocks_attacks(b: &[u8]) -> Option<BlocksAttacks> {
+    let mut c = Cur { b, i: 0 };
+    let _delay = c.f32()?;
+    let cooldown_scale = c.f32()?;
+    let count = c.varint()?;
+    if !(0..=64).contains(&count) {
+        return None;
+    }
+    let mut reductions = Vec::new();
+    for _ in 0..count {
+        let angle = c.f32()?;
+        let set = match c.byte()? {
+            0 => None,
+            _ => Some(decode_dmg_set(&mut c)?),
+        };
+        let base = c.f32()?;
+        let factor = c.f32()?;
+        reductions.push((angle, set, base, factor));
+    }
+    let item_damage = (c.f32()?, c.f32()?, c.f32()?);
+    let bypassed = match c.byte()? {
+        0 => None,
+        _ => Some(decode_dmg_set(&mut c)?),
+    };
+    let mut sound = || match c.byte()? {
+        0 => None,
+        _ => {
+            // `SoundEvent.STREAM_CODEC`: 0, the location, no fixed range.
+            c.byte()?;
+            let name = c.string()?;
+            c.byte()?;
+            Some(name)
+        }
+    };
+    let block_sound = sound();
+    let disable_sound = sound();
+    Some(BlocksAttacks {
+        cooldown_scale,
+        reductions,
+        item_damage,
+        bypassed,
+        block_sound,
+        disable_sound,
+    })
 }
 
 /// What `ServerPlayer.die` sends: the victim's `PlayerCombatKill` (and the
@@ -63,6 +210,9 @@ struct DirectDamage {
     fresh: bool,
     velocity: Option<[f64; 3]>,
     old_inv: i32,
+    /// A partly blocked hit: `hurtServer` ran `onBlocked`, never
+    /// `broadcastDamageEvent` (LivingEntity.java:1313-1317).
+    blocked: bool,
 }
 
 /// An attributed hit (`/damage`): its exact `ClientboundDamageEventPacket`
@@ -400,17 +550,174 @@ impl InstanceDir {
         game: &mut gameplay::State,
         hit: ShieldHit,
         now: Instant,
-    ) -> bool {
+    ) -> Option<BlockOutcome> {
         if game.dead || !game.is_blocking(now) {
-            return false;
+            return None;
         }
+        let using = game.active_use?;
+        let Some(bytes) = using
+            .item
+            .patch()
+            .and_then(|p| p.get(smolmc_protocol_777::components::ty::BLOCKS_ATTACKS))
+        else {
+            return self.block_with_shield(game, hit, now);
+        };
+        let ba = decode_blocks_attacks(bytes)?;
+        // `applyItemBlocking`: `bypassed_by` containing the source type
+        // returns 0 before any angle check.
+        if ba
+            .bypassed
+            .as_ref()
+            .is_some_and(|s| s.contains(hit.damage_type))
+        {
+            return None;
+        }
+        // The angle: `acos` of the dot product of the horizontal unit
+        // vector to the source and `calculateViewVector(0, yHeadRot)`; a
+        // position-less source uses `3.1415927410125732D`.
+        let angle = hit.source_pos.map_or(std::f64::consts::PI, |s| {
+            let axes = gameplay::yaw_axes(hit.target_pose.rotation[0]);
+            let dx = s[0] - hit.target_pose.position[0];
+            let dz = s[2] - hit.target_pose.position[2];
+            let len = (dx * dx + dz * dz).sqrt();
+            if len <= f64::EPSILON {
+                std::f64::consts::PI
+            } else {
+                let dot = (axes[0] * dx + axes[1] * dz) / len;
+                dot.clamp(-1.0, 1.0).acos()
+            }
+        });
+        // `resolveBlockedDamage`: every reduction within its angle and type
+        // set contributes `clamp(base + factor * dealt, 0, dealt)`; the sum
+        // clamps to `[0, dealt]`.
+        let mut blocked = 0.0f32;
+        for &(reduction_angle, ref set, base, factor) in &ba.reductions {
+            if angle > f64::from(reduction_angle * 0.017453292_f32) {
+                continue;
+            }
+            if let Some(set) = set
+                && !set.contains(hit.damage_type)
+            {
+                continue;
+            }
+            blocked += (base + factor * hit.damage).clamp(0.0, hit.damage);
+        }
+        let blocked = blocked.clamp(0.0, hit.damage);
+        if blocked <= 0.0 {
+            return None;
+        }
+        // `hurtBlockingItem`: `item_damage.apply(blocked)` wears the
+        // blocking stack (`damage < threshold ? 0 : floor(base + factor *
+        // damage)`).
+        let slot = match using.hand {
+            1 => 45,
+            _ => 36 + game.inventory.selected as usize,
+        };
+        let (threshold, base, factor) = ba.item_damage;
+        if game.item_config.policy != gameplay::InventoryPolicy::ArenaKit && blocked >= threshold {
+            let wear = (base + factor * blocked).floor().min(u16::MAX as f32) as u16;
+            if wear > 0 && game.inventory.slots[slot].wear(wear) {
+                game.inventory.broken |= if slot == 45 {
+                    crate::inventory::BROKE_OFFHAND
+                } else {
+                    crate::inventory::BROKE_MAINHAND
+                };
+            }
+            game.inventory.changed();
+        }
+        let full = blocked >= hit.damage;
+        // `blockUsingItem` → `Player.blockedByItem`/`disable`: an axe
+        // disables the blocking stack on any blocked hit (fully blocked or
+        // not), with the component's cooldown scale and disable sound.
+        let mut broadcast = Vec::new();
+        let mut disable_own: Vec<Vec<u8>> = Vec::new();
+        if hit.attacker_is_axe && ba.cooldown_scale > 0.0 {
+            if let Some(flags) = game.cancel_use(hit.target) {
+                broadcast.push(flags);
+            }
+            game.shield_cooldown_until =
+                Some(now + std::time::Duration::from_secs_f32(5.0 * ba.cooldown_scale));
+            let item_name = game.inventory.slots[slot]
+                .info()
+                .map_or("minecraft:air", |i| i.name);
+            let ticks = (100.0 * ba.cooldown_scale).round() as i32;
+            if ticks > 0 {
+                // `ItemCooldowns.addCooldown` sends the group cooldown to
+                // the user only.
+                disable_own.push(pvp::cooldown(item_name, ticks));
+            }
+            if let Some(name) = &ba.disable_sound {
+                self.sound_with(hit.target, name, hit.target_pose.position, 0.8);
+            }
+        }
+        let mut own = vec![
+            game.inventory_packet(),
+            game.inventory.attributes(hit.target),
+        ];
+        own.extend(disable_own);
+        broadcast.push(game.inventory.equipment(hit.target));
+        if !full {
+            // `onBlocked` runs in `hurtServer`'s first-hit branch, before
+            // `playHurtSound`: the component's block sound at volume 1.
+            if let Some(name) = &ba.block_sound {
+                self.sound_with(hit.target, name, hit.target_pose.position, 1.0);
+            }
+            self.critical(hit.target, gameplay::Delivery::packets(None, own));
+            self.broadcast_critical(hit.target, broadcast, false);
+            return Some(BlockOutcome::Partial(hit.damage - blocked));
+        }
+        // Full block: the `hurtServer` tail (damage cooldown decides
+        // whether it took full damage), as the shield path.
+        let broke = game.inventory.broken != 0;
+        let breaks: Vec<Vec<u8>> = game
+            .inventory
+            .take_broken()
+            .map(|code| pvp::entity_event(hit.target, code))
+            .collect();
+        let took_full = game.blocked_hit(now, hit.packet_phase);
+        self.critical(hit.target, gameplay::Delivery::packets(None, own));
+        self.broadcast_critical(hit.target, broadcast, false);
+        if !breaks.is_empty() {
+            self.broadcast_critical(hit.target, breaks, true);
+        }
+        if took_full {
+            if broke {
+                // The use-item stack is empty now, so it has no
+                // `blocks_attacks`: `broadcastDamageEvent` instead.
+                self.broadcast_critical(
+                    hit.target,
+                    vec![pvp::damage(hit.target, hit.source, hit.damage_type)],
+                    true,
+                );
+                self.hurt_voice(hit.target, hit.damage_type, false);
+            } else {
+                // `onBlocked` (the component's block sound) runs before
+                // `playHurtSound`, which a survived blocked hit still plays.
+                if let Some(name) = &ba.block_sound {
+                    self.sound_with(hit.target, name, hit.target_pose.position, 1.0);
+                }
+                self.hurt_voice(hit.target, hit.damage_type, false);
+            }
+        }
+        Some(BlockOutcome::Full)
+    }
+
+    /// The plain `minecraft:shield` path (no component patch): every
+    /// non-`#bypasses_shield` type is fully stopped when the arc faces the
+    /// source.
+    fn block_with_shield(
+        &mut self,
+        game: &mut gameplay::State,
+        hit: ShieldHit,
+        now: Instant,
+    ) -> Option<BlockOutcome> {
         let axes = gameplay::yaw_axes(hit.target_pose.rotation[0]);
         let to_src = [
-            hit.source_pos[0] - hit.target_pose.position[0],
-            hit.source_pos[2] - hit.target_pose.position[2],
+            hit.source_pos?[0] - hit.target_pose.position[0],
+            hit.source_pos?[2] - hit.target_pose.position[2],
         ];
         if axes[0] * to_src[0] + axes[1] * to_src[1] < 0. {
-            return false;
+            return None;
         }
         let shield_slot = match game.active_use {
             Some(u) if u.hand == 1 => 45,
@@ -486,7 +793,7 @@ impl InstanceDir {
                 );
             }
         }
-        true
+        Some(BlockOutcome::Full)
     }
 
     fn finish_direct_damage(&mut self, shared: gameplay::Shared, info: DirectDamage) {
@@ -580,13 +887,15 @@ impl InstanceDir {
                 0.,
             ),
         };
-        if info.fresh {
+        if info.fresh && !info.blocked {
             packets.push(event);
             // `ServerPlayer.indicateDamage` (from `dealDefaultKnockback`)
-            // goes to the player only.
+            // goes to the player only; a blocked hit skips it.
             if !crate::death::no_knockback(info.damage_type) {
                 hurt_pkt = Some(pvp::hurt(target, hurt_yaw));
             }
+        }
+        if info.fresh {
             if let Some(vel) = info.velocity {
                 self.critical(
                     target,
@@ -722,6 +1031,7 @@ impl InstanceDir {
             .entities
             .get(&source.causing)
             .is_some_and(|m| m.kind == crate::replication::mobs::MobKind::IronGolem);
+        let mut blocked = false;
         let (old_inv, fresh, velocity) = {
             let mut game = shared.lock().unwrap();
             if !game.item_active {
@@ -738,13 +1048,13 @@ impl InstanceDir {
             // `LivingEntity.hurtServer` calls `applyItemBlocking` before the
             // damage window. Only the mob-melee path uses this helper; its
             // `mob_attack` type is not in `#bypasses_shield`.
+            let mut damage = damage;
             if damage_type == game.damage_types.mob_attack
-                && let Some(source_pos) = mob_source_pos
-                && self.try_block_shield(
+                && let Some(outcome) = self.try_block_shield(
                     &mut game,
                     ShieldHit {
                         target,
-                        source_pos,
+                        source_pos: mob_source_pos,
                         target_pose,
                         damage,
                         attacker_is_axe: mob_is_axe,
@@ -755,11 +1065,19 @@ impl InstanceDir {
                     now,
                 )
             {
-                // `hurtServer` returns false for a fully blocked hit
-                // (`!blocked || damage > 0`): `Mob.doHurtTarget` skips the
-                // follow-up, and `fullyBlocked` skips `dealDefaultKnockback`
-                // (LivingEntity.java:1324-1328) — no knockback packet.
-                return false;
+                match outcome {
+                    // `hurtServer` returns false for a fully blocked hit
+                    // (`!blocked || damage > 0`): `Mob.doHurtTarget` skips
+                    // the follow-up, and `fullyBlocked` skips
+                    // `dealDefaultKnockback` — no knockback packet.
+                    BlockOutcome::Full => return false,
+                    // A partly blocked hit continues with the remaining
+                    // damage and no DamageEvent.
+                    BlockOutcome::Partial(remaining) => {
+                        blocked = true;
+                        damage = remaining;
+                    }
+                }
             }
             let old_inv = game.inventory.revision;
             let Some((_, fresh)) = game.hurt_in_phase(damage, now, use_armor, packet_phase, source)
@@ -819,6 +1137,7 @@ impl InstanceDir {
                 fresh,
                 velocity,
                 old_inv,
+                blocked: blocked,
             },
         );
         true
@@ -871,6 +1190,7 @@ impl InstanceDir {
             None => at,
         };
         let rules = Arc::clone(&self.rules);
+        let mut blocked = false;
         let (old_inv, fresh, velocity) = {
             let mut game = shared.lock().unwrap();
             if !game.item_active || game.dead {
@@ -924,18 +1244,19 @@ impl InstanceDir {
             if t.is(dmg::TAG_IS_FIRE) && game.effects.has_fire_resistance() {
                 return false;
             }
-            let amount = amount.max(0.);
+            let mut amount = amount.max(0.);
             // `ServerPlayer.hurtServer` shield block: a damage type without
-            // `#bypasses_shield` is fully stopped by a raised shield whose
-            // arc faces the source. A full block makes `hurtServer` return
-            // false (the `/damage` command then reports invulnerable).
+            // `#bypasses_shield` is stopped by a raised `blocks_attacks`
+            // stack whose arc faces the source (a position-less source
+            // angles at π). A full block makes `hurtServer` return false
+            // (the `/damage` command then reports invulnerable); a partial
+            // one continues with the remaining damage.
             if !t.is(dmg::TAG_BYPASSES_SHIELD)
-                && let Some(src) = source_pos
-                && self.try_block_shield(
+                && let Some(outcome) = self.try_block_shield(
                     &mut game,
                     ShieldHit {
                         target,
-                        source_pos: src,
+                        source_pos,
                         target_pose,
                         damage: amount,
                         attacker_is_axe: false,
@@ -946,7 +1267,13 @@ impl InstanceDir {
                     now,
                 )
             {
-                return false;
+                match outcome {
+                    BlockOutcome::Full => return false,
+                    BlockOutcome::Partial(remaining) => {
+                        blocked = true;
+                        amount = remaining;
+                    }
+                }
             }
             let amount =
                 if t.is(dmg::TAG_DAMAGES_HELMET) && game.inventory.slots[5] != pvp::Item::Empty {
@@ -1043,6 +1370,7 @@ impl InstanceDir {
                 fresh,
                 velocity,
                 old_inv,
+                blocked,
             },
             Some(Attributed {
                 event: pvp::damage_event(
@@ -1339,6 +1667,7 @@ impl InstanceDir {
             return false;
         }
         let target_pose = self.members[&target].pending.lock().unwrap().latest;
+        let mut blocked = false;
         let (old_inv, dmg_type, fresh, next_vel) = {
             let mut game = shared.lock().unwrap();
             if !game.item_active {
@@ -1349,11 +1678,12 @@ impl InstanceDir {
             } else {
                 game.damage_types.arrow
             };
-            if self.try_block_shield(
+            let mut damage = damage;
+            if let Some(outcome) = self.try_block_shield(
                 &mut game,
                 ShieldHit {
                     target,
-                    source_pos: [hit_pos[0] - vel[0], hit_pos[1], hit_pos[2] - vel[2]],
+                    source_pos: Some([hit_pos[0] - vel[0], hit_pos[1], hit_pos[2] - vel[2]]),
                     target_pose: target_pose.state,
                     damage,
                     attacker_is_axe: false,
@@ -1363,7 +1693,13 @@ impl InstanceDir {
                 },
                 now,
             ) {
-                return true;
+                match outcome {
+                    BlockOutcome::Full => return true,
+                    BlockOutcome::Partial(remaining) => {
+                        blocked = true;
+                        damage = remaining;
+                    }
+                }
             }
             game.refresh_terrain();
             game.advance_motion(now);
@@ -1409,6 +1745,7 @@ impl InstanceDir {
                 fresh,
                 velocity: Some(next_vel),
                 old_inv,
+                blocked,
             },
         );
         // `AbstractArrow.doPostHurtEffects`: the payload applies only to a
@@ -1489,17 +1826,19 @@ impl InstanceDir {
             return;
         }
         let target_pose = self.members[&target].pending.lock().unwrap().latest;
+        let mut blocked = false;
         let (old_inv, dmg_type, fresh) = {
             let mut game = shared.lock().unwrap();
             if !game.item_active {
                 return;
             }
             let dmg_type = game.damage_types.fireworks;
-            if self.try_block_shield(
+            let mut damage = damage;
+            if let Some(outcome) = self.try_block_shield(
                 &mut game,
                 ShieldHit {
                     target,
-                    source_pos: [pos[0] - vel[0], pos[1], pos[2] - vel[2]],
+                    source_pos: Some([pos[0] - vel[0], pos[1], pos[2] - vel[2]]),
                     target_pose: target_pose.state,
                     damage,
                     attacker_is_axe: false,
@@ -1509,7 +1848,13 @@ impl InstanceDir {
                 },
                 now,
             ) {
-                return;
+                match outcome {
+                    BlockOutcome::Full => return,
+                    BlockOutcome::Partial(remaining) => {
+                        blocked = true;
+                        damage = remaining;
+                    }
+                }
             }
             game.refresh_terrain();
             game.advance_motion(now);
@@ -1538,6 +1883,7 @@ impl InstanceDir {
                 fresh,
                 velocity: None,
                 old_inv,
+                blocked,
             },
         );
     }
@@ -1600,6 +1946,7 @@ impl InstanceDir {
         };
         let direct = if owned || !skull { proj_id } else { 0 };
         let target_pose = self.members[&target].pending.lock().unwrap().latest;
+        let mut blocked = false;
         let (old_inv, dmg_type, fresh) = {
             let mut game = shared.lock().unwrap();
             if !game.item_active {
@@ -1611,11 +1958,12 @@ impl InstanceDir {
                 (false, true) => game.damage_types.fireball,
                 (false, false) => game.damage_types.unattributed_fireball,
             };
-            if self.try_block_shield(
+            let mut damage = damage;
+            if let Some(outcome) = self.try_block_shield(
                 &mut game,
                 ShieldHit {
                     target,
-                    source_pos: [hit_pos[0] - vel[0], hit_pos[1], hit_pos[2] - vel[2]],
+                    source_pos: Some([hit_pos[0] - vel[0], hit_pos[1], hit_pos[2] - vel[2]]),
                     target_pose: target_pose.state,
                     damage,
                     attacker_is_axe: false,
@@ -1625,7 +1973,13 @@ impl InstanceDir {
                 },
                 now,
             ) {
-                return;
+                match outcome {
+                    BlockOutcome::Full => return,
+                    BlockOutcome::Partial(remaining) => {
+                        blocked = true;
+                        damage = remaining;
+                    }
+                }
             }
             game.refresh_terrain();
             game.advance_motion(now);
@@ -1653,6 +2007,7 @@ impl InstanceDir {
                 fresh,
                 velocity: None,
                 old_inv,
+                blocked,
             },
         );
         // The effects apply only to a landed hit (vanilla restores the fire
@@ -1741,6 +2096,7 @@ impl InstanceDir {
                 fresh,
                 velocity: None,
                 old_inv,
+                blocked: false,
             },
         );
     }
@@ -1797,6 +2153,7 @@ impl InstanceDir {
                 fresh,
                 velocity: None,
                 old_inv,
+                blocked: false,
             },
         );
     }
@@ -1816,6 +2173,7 @@ impl InstanceDir {
             return false;
         };
         let target_pose = self.members[&target].pending.lock().unwrap().latest;
+        let mut blocked = false;
         let (old_inv, dmg_type, fresh) = {
             let mut game = shared.lock().unwrap();
             if !game.item_active {
@@ -1824,7 +2182,7 @@ impl InstanceDir {
             // `Player.hurtServer`: explosion types scale with difficulty
             // (`scaling: always`); a zero amount (PEACEFUL) returns before
             // the hurt — no DamageEvent, no health change.
-            let damage = game.rules.scale_damage(damage);
+            let mut damage = game.rules.scale_damage(damage);
             if damage == 0. {
                 return false;
             }
@@ -1833,11 +2191,11 @@ impl InstanceDir {
             } else {
                 game.damage_types.explosion
             });
-            if self.try_block_shield(
+            if let Some(outcome) = self.try_block_shield(
                 &mut game,
                 ShieldHit {
                     target,
-                    source_pos: center,
+                    source_pos: Some(center),
                     target_pose: target_pose.state,
                     damage,
                     attacker_is_axe: false,
@@ -1847,7 +2205,13 @@ impl InstanceDir {
                 },
                 now,
             ) {
-                return true;
+                match outcome {
+                    BlockOutcome::Full => return true,
+                    BlockOutcome::Partial(remaining) => {
+                        blocked = true;
+                        damage = remaining;
+                    }
+                }
             }
             game.refresh_terrain();
             game.advance_motion(now);
@@ -1879,6 +2243,7 @@ impl InstanceDir {
                 fresh,
                 velocity: None,
                 old_inv,
+                blocked,
             },
         );
         false
@@ -2872,12 +3237,14 @@ impl InstanceDir {
         {
             return false;
         }
+        let mut blocked = false;
+        let mut damage = damage;
         if !context.secondary
-            && self.try_block_shield(
+            && let Some(outcome) = self.try_block_shield(
                 &mut game,
                 ShieldHit {
                     target,
-                    source_pos: context.source.position,
+                    source_pos: Some(context.source.position),
                     target_pose: context.target,
                     damage,
                     attacker_is_axe,
@@ -2888,9 +3255,18 @@ impl InstanceDir {
                 now,
             )
         {
-            // `hurtServer` returns `!blocked || damage > 0`: a fully blocked
-            // hit is a miss for `Player.attack` (no-damage sound, no wear).
-            return false;
+            match outcome {
+                // `hurtServer` returns `!blocked || damage > 0`: a fully
+                // blocked hit is a miss for `Player.attack` (no-damage
+                // sound, no wear).
+                BlockOutcome::Full => return false,
+                // A partly blocked hit continues with the remaining damage
+                // and no DamageEvent (`onBlocked` instead).
+                BlockOutcome::Partial(remaining) => {
+                    blocked = true;
+                    damage = remaining;
+                }
+            }
         }
         let old_health = game.health;
         let old_inventory = game.inventory.revision;
@@ -3098,14 +3474,14 @@ impl InstanceDir {
         }
         packets.extend(breaks);
         packets.extend(totem_pkts);
-        if fresh {
+        if fresh && !blocked {
             let yaw = ((context.source.position[2] - context.target.position[2])
                 .atan2(context.source.position[0] - context.target.position[0])
                 * 57.2957763671875
                 - context.target.rotation[0] as f64) as f32;
             packets.push(pvp::damage(target, source, context.damage_type));
             // `ServerPlayer.indicateDamage`: the hurt direction, to the
-            // victim only.
+            // victim only; a blocked hit skips it.
             if !crate::death::no_knockback(context.damage_type) {
                 hurt_pkt = Some(pvp::hurt(target, yaw));
             }
@@ -7096,6 +7472,22 @@ impl InstanceDir {
                     }
                     self.critical(id, gameplay::Delivery::packets(None, own_pkts));
                     return;
+                } else if held.patch().is_some_and(|p| {
+                    p.get(smolmc_protocol_777::components::ty::BLOCKS_ATTACKS)
+                        .is_some()
+                }) {
+                    // `Item.use`: any stack with the BLOCKS_ATTACKS
+                    // component starts using (72000 duration, BLOCK
+                    // animation) — shields included, but the shield
+                    // branch above already claimed those.
+                    game.active_use = Some(gameplay::ActiveUse {
+                        hand,
+                        item: held,
+                        kind: gameplay::UseKind::Block,
+                        started: now,
+                        finish_at: None,
+                    });
+                    flags_pkt = Some(pvp::living_flags(id, if hand == 1 { 0x03 } else { 0x01 }));
                 } else if held.food_stats().is_some()
                     && game.survival
                     && (game.food < 20

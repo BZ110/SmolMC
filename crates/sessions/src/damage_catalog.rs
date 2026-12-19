@@ -127,3 +127,49 @@ pub static DAMAGE_TYPES: [DamageTypeInfo; 51] = [
     DamageTypeInfo { name: "wither", msg_id: "wither", death_message: 0, scaling: 1, exhaustion: 0.0, effects: 0, tags: TAG_BYPASSES_ARMOR | TAG_BYPASSES_SHIELD | TAG_BYPASSES_WOLF_ARMOR | TAG_NO_KNOCKBACK | TAG_PANIC_CAUSES },
     DamageTypeInfo { name: "wither_skull", msg_id: "witherSkull", death_message: 0, scaling: 1, exhaustion: 0.1, effects: 0, tags: TAG_ALWAYS_KILLS_ARMOR_STANDS | TAG_IS_PROJECTILE | TAG_PANIC_CAUSES },
 ];
+
+/// Resolves a damage-type tag name (`#minecraft:<tag>`, as used by the
+/// `blocks_attacks` component's `type` / `bypassed_by` holder sets) to its
+/// catalog bit; `None` for an unknown tag.
+pub fn tag_bit(name: &str) -> Option<u64> {
+    let path = name.strip_prefix("minecraft:").unwrap_or(name);
+    match path {
+        "always_hurts_ender_dragons" => Some(TAG_ALWAYS_HURTS_ENDER_DRAGONS),
+        "always_kills_armor_stands" => Some(TAG_ALWAYS_KILLS_ARMOR_STANDS),
+        "always_most_significant_fall" => Some(TAG_ALWAYS_MOST_SIGNIFICANT_FALL),
+        "always_triggers_silverfish" => Some(TAG_ALWAYS_TRIGGERS_SILVERFISH),
+        "avoids_guardian_thorns" => Some(TAG_AVOIDS_GUARDIAN_THORNS),
+        "burn_from_stepping" => Some(TAG_BURN_FROM_STEPPING),
+        "burns_armor_stands" => Some(TAG_BURNS_ARMOR_STANDS),
+        "bypasses_armor" => Some(TAG_BYPASSES_ARMOR),
+        "bypasses_cooldown" => Some(TAG_BYPASSES_COOLDOWN),
+        "bypasses_effects" => Some(TAG_BYPASSES_EFFECTS),
+        "bypasses_enchantments" => Some(TAG_BYPASSES_ENCHANTMENTS),
+        "bypasses_invulnerability" => Some(TAG_BYPASSES_INVULNERABILITY),
+        "bypasses_resistance" => Some(TAG_BYPASSES_RESISTANCE),
+        "bypasses_shield" => Some(TAG_BYPASSES_SHIELD),
+        "bypasses_wolf_armor" => Some(TAG_BYPASSES_WOLF_ARMOR),
+        "can_break_armor_stand" => Some(TAG_CAN_BREAK_ARMOR_STAND),
+        "damages_helmet" => Some(TAG_DAMAGES_HELMET),
+        "ignites_armor_stands" => Some(TAG_IGNITES_ARMOR_STANDS),
+        "is_drowning" => Some(TAG_IS_DROWNING),
+        "is_explosion" => Some(TAG_IS_EXPLOSION),
+        "is_fall" => Some(TAG_IS_FALL),
+        "is_fire" => Some(TAG_IS_FIRE),
+        "is_freezing" => Some(TAG_IS_FREEZING),
+        "is_lightning" => Some(TAG_IS_LIGHTNING),
+        "is_player_attack" => Some(TAG_IS_PLAYER_ATTACK),
+        "is_projectile" => Some(TAG_IS_PROJECTILE),
+        "mace_smash" => Some(TAG_MACE_SMASH),
+        "no_anger" => Some(TAG_NO_ANGER),
+        "no_impact" => Some(TAG_NO_IMPACT),
+        "no_knockback" => Some(TAG_NO_KNOCKBACK),
+        "no_wolf_retaliation" => Some(TAG_NO_WOLF_RETALIATION),
+        "panic_causes" => Some(TAG_PANIC_CAUSES),
+        "panic_environmental_causes" => Some(TAG_PANIC_ENVIRONMENTAL_CAUSES),
+        "sulfur_cube_with_block_immune_to" => Some(TAG_SULFUR_CUBE_WITH_BLOCK_IMMUNE_TO),
+        "witch_resistant_to" => Some(TAG_WITCH_RESISTANT_TO),
+        "wither_immune_to" => Some(TAG_WITHER_IMMUNE_TO),
+        _ => None,
+    }
+}
