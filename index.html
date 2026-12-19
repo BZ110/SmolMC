@@ -81,7 +81,7 @@
     </div>
     <div class="intro">
       <h2>Performance Calculator</h2>
-      <p class="muted">Rough estimates extrapolated from the December 2026 benchmarks; the Paper column is a modeled comparison, not measured.</p>
+      <p class="muted">SmolMC rates anchored to the Dec 2026 dense probes, nerfed for sustained play; Paper rates from published hosting sizing data (~25-40 players per 4 GHz core). Modeled estimates, not measured.</p>
       <div class="calc">
         <label>RAM (GB)<input id="calc-ram" type="number" min="0" step="0.5" value="16"></label>
         <label>CPU cores<input id="calc-cores" type="number" min="0" step="1" value="8"></label>
@@ -210,15 +210,18 @@
 
     // Performance calculator: players = min(RAM cap, CPU cap). Extra RAM past
     // the CPU limit buys nothing; extra cores/GHz lift the CPU cap instead.
+    // SmolMC rates are anchored to the Dec 2026 dense probes (256 clients
+    // consumed ~0.88 cores on an ~4.4 GHz M5 Pro core => ~66 players per
+    // GHz-core) with a small nerf for sustained play. Paper rates come from
+    // hosting sizing data (~25-40 players per 4 GHz core) and a real JVM
+    // baseline; its main-world tick is single-core.
     const CALC = {
-      baselineMiB: 256,      // server + headroom reserve
-      mibPerPlayer: 0.2,     // per-player memory (replicas, visibility, edits)
-      coreGhzPerPlayer: 0.008,
+      baselineMiB: 256,               // server + headroom reserve
+      mibPerPlayer: 0.2,              // per-player memory (replicas, visibility, edits)
+      playersPerCoreGhz: 60,          // nerfed from the ~66 measured dense rate
       archFactor: { x86: 1.0, arm: 0.85 }, // x86 holds more players at scale
     };
-    // Modeled Paper/JVM comparison: heavier baseline, fatter per-player cost,
-    // far less throughput per GHz-core.
-    const PAPER = { baselineMiB: 768, mibPerPlayer: 6, playersPerCoreGhz: 15 };
+    const PAPER = { baselineMiB: 1024, mibPerPlayer: 8, playersPerCoreGhz: 10 };
     const calcEls = {
       ram: document.getElementById("calc-ram"),
       cores: document.getElementById("calc-cores"),
@@ -251,7 +254,7 @@
       const arch = CALC.archFactor[calcEls.arch.value];
       const usableMiB = Math.max(0, ram * 1024 - CALC.baselineMiB);
       const ramCap = usableMiB / CALC.mibPerPlayer;
-      const cpuCap = (cores * ghz * arch) / CALC.coreGhzPerPlayer;
+      const cpuCap = cores * ghz * arch * CALC.playersPerCoreGhz;
       const players = Math.floor(Math.min(ramCap, cpuCap));
       const bound = cpuCap <= ramCap ? "CPU" : "RAM";
 
