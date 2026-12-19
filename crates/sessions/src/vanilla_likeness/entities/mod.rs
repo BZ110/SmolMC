@@ -205,10 +205,10 @@ mod edge_tax_boss_wither_combat;
 mod edge_tax_boss_wither_loot;
 mod edge_tax_boss_wither_support;
 
-mod edge_tax_cubes_support;
-mod edge_tax_cubes_size_core;
 mod edge_tax_cubes_combat;
 mod edge_tax_cubes_loot_sound;
+mod edge_tax_cubes_size_core;
+mod edge_tax_cubes_support;
 
 mod edge_tax_decoration_armorstand_equipment;
 mod edge_tax_decoration_armorstand_flags;
