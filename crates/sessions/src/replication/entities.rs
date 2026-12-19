@@ -513,7 +513,10 @@ impl InstanceDir {
             [0.; 3],
             0,
             0,
-            owner.unwrap_or(0),
+            // `Entity.getAddEntityPacket`: the fangs' wire `data` is 0
+            // (the owner is an NBT/entity-reference detail the client
+            // never reads for fangs).
+            0,
         )];
         let mut viewers = HashSet::new();
         self.sim_sync_viewers(id, position, &mut viewers, &spawn, &[]);
