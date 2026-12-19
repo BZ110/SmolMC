@@ -924,6 +924,11 @@ impl Directory {
                             if let Some(ctx) = index.world_ctx() {
                                 index.sim_tick_fluids(&ctx, now);
                             }
+                            // `ServerLevel.tick` advances the weather (and
+                            // time/border) BEFORE `tickChildren`, so an
+                            // entity tick this tick sees the ramp value its
+                            // own packets carry.
+                            index.env_tick(now);
                             if now>=index.item_next{
                                 index.item_tick(now);
                                 index.sim_tick(now);
@@ -940,7 +945,6 @@ impl Directory {
                                 index.sim_tick_hazards(now);
                                 index.item_next=now+std::time::Duration::from_millis(50);
                             }
-                            index.env_tick(now);
                             index.sleep_tick(now);
                             index.flush_critical_batch();
                             index.flush_items(world);

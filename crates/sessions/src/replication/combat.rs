@@ -6842,7 +6842,11 @@ impl InstanceDir {
                             // `TridentItem.PROJECTILE_SHOOT_POWER` (2.5F);
                             // `shootFromRotation` adds no spread (uncertainty 0).
                             let vel = [dir[0] * 2.5, dir[1] * 2.5, dir[2] * 2.5];
-                            trident_launch = Some((origin, vel));
+                            trident_launch = Some((
+                                origin,
+                                vel,
+                                active.item.enchantment_level(crate::enchant::CHANNELING),
+                            ));
                         }
                     } else if active.kind == gameplay::UseKind::Crossbow
                         // `CrossbowItem.releaseUsing`: `getPowerForTime >= 1`
@@ -6921,7 +6925,7 @@ impl InstanceDir {
                         pitch,
                     );
                 }
-                if let Some((origin, vel)) = trident_launch {
+                if let Some((origin, vel, channeling)) = trident_launch {
                     // `TridentItem.releaseUsing` plays the throw sound at the
                     // trident entity (`PLAYERS`, 1, 1).
                     if let Some(trident_id) = self.sim_spawn_arrow(
@@ -6934,6 +6938,9 @@ impl InstanceDir {
                         super::entities::ArrowPayload::None,
                         now,
                     ) {
+                        if let Some(proj) = self.sim.arrows.get_mut(&trident_id) {
+                            proj.trident_channeling = channeling;
+                        }
                         let mut bytes = [0u8; 8];
                         let _ = openssl::rand::rand_bytes(&mut bytes);
                         let seed = i64::from_be_bytes(bytes);

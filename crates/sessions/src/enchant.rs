@@ -75,6 +75,8 @@ pub const FIRE_PROTECTION: u8 = 11;
 pub const KNOCKBACK: u8 = 17;
 /// `enchantment/riptide.json` — registry index 32 (alphabetical order).
 pub const RIPTIDE: u8 = 32;
+/// `enchantment/channeling.json` — registry index 5 (alphabetical order).
+pub const CHANNELING: u8 = 5;
 pub const PROJECTILE_PROTECTION: u8 = 27;
 pub const PROTECTION: u8 = 28;
 pub const SHARPNESS: u8 = 33;

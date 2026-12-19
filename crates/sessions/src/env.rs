@@ -1034,6 +1034,11 @@ impl WorldEnv {
         let s = self.state.lock().unwrap();
         (s.weather.rain_level(), s.weather.thunder_level())
     }
+    /// `Level.isThundering` as of the last processed tick.
+    pub fn is_thundering(&self) -> bool {
+        let s = self.state.lock().unwrap();
+        s.weather.is_thundering()
+    }
     pub(crate) fn publish_clocks(&self, clocks: LiveClocks) {
         *self.clocks.lock().unwrap() = Some(clocks);
     }

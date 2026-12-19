@@ -126,6 +126,10 @@ pub(super) struct Arrow {
     /// `ThrownTrident`: fixed 8.0 `minecraft:trident` damage (no velocity
     /// scaling, no crit bonus, own hit sound).
     trident: bool,
+    /// `channeling.json` level captured from the thrown trident stack at
+    /// release (post-attack: bolt + thunder on a thundering, sky-visible
+    /// victim that took the hit).
+    pub(super) trident_channeling: u8,
     /// `TippedArrowItem`/`SpectralArrowItem` payload, applied only when the
     /// hit deals damage (`AbstractArrow.doPostHurtEffects`).
     payload: ArrowPayload,
@@ -592,6 +596,7 @@ impl InstanceDir {
                 velocity,
                 damage,
                 trident,
+                trident_channeling: 0,
                 payload,
                 crit,
                 stuck: false,
@@ -840,6 +845,44 @@ impl InstanceDir {
             },
         );
         true
+    }
+
+    /// `channeling.json` post_attack (a Channeling trident's successful
+    /// hit): thundering weather and a sky-visible victim summon one
+    /// `lightning_bolt` at the victim's feet (`SummonEntityEffect.apply`
+    /// snaps to the victim) plus `item.trident.thunder` (PLAYERS, 5, 1)
+    /// at the victim position (`PlaySoundEffect`). The bolt's `thunderHit`
+    /// then runs through the normal hurt path — inside the trident's
+    /// 10-tick window the 5 lightning damage is rejected.
+    fn channeling_strike(
+        &mut self,
+        target: i32,
+        terrain: &smolmc_world::collision::TerrainSnapshot,
+    ) {
+        let thundering = self.env.as_ref().is_some_and(|e| e.is_thundering());
+        if !thundering {
+            return;
+        }
+        let Some(member) = self.members.get(&target) else {
+            return;
+        };
+        let p = member.pending.lock().unwrap().latest.state.position;
+        if !super::mobs::exposed_to_sky(terrain, p) {
+            return;
+        }
+        self.sim_summon_lightning(p);
+        let mut seed = [0u8; 8];
+        let _ = openssl::rand::rand_bytes(&mut seed);
+        self.sim_send_sound(
+            p,
+            pvp::player_sound(
+                "minecraft:item.trident.thunder",
+                p,
+                i64::from_be_bytes(seed),
+                5.0,
+                1.0,
+            ),
+        );
     }
 
     /// `LightningBolt.tick`: while `life >= 0` every player whose box meets
@@ -1899,6 +1942,13 @@ impl InstanceDir {
                             },
                             1.0,
                         );
+                    }
+                    if !blocked && arrow.trident && arrow.trident_channeling > 0 {
+                        // `ThrownTrident.onHitEntity` post-attack effects
+                        // (hurt succeeded): `channeling.json`. LIMIT: player
+                        // victims only (the audited rows); mob victims take
+                        // the trident damage without the bolt.
+                        self.channeling_strike(target, &ctx.terrain);
                     }
                 }
                 self.sim_despawn(id, arrow.viewers);

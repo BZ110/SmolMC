@@ -2633,7 +2633,7 @@ fn mob_box(kind: MobKind, p: [f64; 3]) -> Aabb {
     }
 }
 
-fn exposed_to_sky(terrain: &TerrainSnapshot, position: [f64; 3]) -> bool {
+pub(super) fn exposed_to_sky(terrain: &TerrainSnapshot, position: [f64; 3]) -> bool {
     let [x, y, z] = position.map(|axis| axis.floor() as i32);
     let eyes = (position[1] + 1.74).floor() as i32;
     (y.max(eyes)..=terrain.base.bounds.max[1])
