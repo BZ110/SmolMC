@@ -6495,7 +6495,9 @@ impl InstanceDir {
                         let yr = f64::from(source.state.rotation[0]).to_radians();
                         let pr = f64::from(source.state.rotation[1]).to_radians();
                         let dir = [-yr.sin() * pr.cos(), -pr.sin(), yr.cos() * pr.cos()];
-                        let vel = [dir[0] * 3.0, dir[1] * 3.0, dir[2] * 3.0];
+                        // `TridentItem.PROJECTILE_SHOOT_POWER` (2.5F);
+                        // `shootFromRotation` adds no spread (uncertainty 0).
+                        let vel = [dir[0] * 2.5, dir[1] * 2.5, dir[2] * 2.5];
                         trident_launch = Some((origin, vel));
                     } else if active.kind == gameplay::UseKind::Crossbow
                         // `CrossbowItem.releaseUsing`: `getPowerForTime >= 1`
