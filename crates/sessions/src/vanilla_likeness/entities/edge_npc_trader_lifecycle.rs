@@ -33,8 +33,9 @@
 //!   so the baby branch is unreachable through `/summon` (excluded, cited
 //!   in the area doc).
 //!
-//! SmolMC masks: `/summon` knows only six mob kinds
-//! (`crates/sessions/src/replication/mobs.rs:53-64`), so every scenario
+//! SmolMC masks: `/summon` knows only the 21-kind `MobKind` roster
+//! (`crates/sessions/src/replication/mobs.rs:44-99`), none of them a
+//! wandering trader, so every scenario
 //! fails there at the summon precondition with `commands.summon.failed`
 //! (MISSING); the stock witness carries the contract.
 

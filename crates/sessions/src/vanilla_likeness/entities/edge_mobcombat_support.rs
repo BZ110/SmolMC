@@ -56,7 +56,7 @@
 //!   Every stock-only pin here is therefore branched on `b.is_stock()` and
 //!   the assertion bodies are identical on both backends.
 //! - Summon NBT is parsed for `Motion` (and the creeper fuse) ONLY
-//!   (`commands/handlers.rs:854-896` `summoned()`) — `Fire`, `home_radius`,
+//!   (`commands/handlers.rs:1044-1068` `summoned()`) — `Fire`, `home_radius`,
 //!   `home_pos` are silently dropped (G7 / ENT-LIFE-01 family). The F2
 //!   SmolMC leg therefore ignites with a fire-aspect sword instead, and the
 //!   F18 SmolMC legs are documented SETUP MASKS.
@@ -109,7 +109,7 @@ use crate::vanilla_likeness::harness::{Client, Event, last_difficulty};
 use super::edge_spawn_support::{Env, NIGHT, OP, ok, setup, wait_events};
 
 /// The only hostile roster member this slice needs (`crates/sessions/src/
-/// replication/mobs.rs:43-64` MobKind roster includes zombie; stock summons
+/// replication/mobs.rs:44-99` MobKind roster includes zombie; stock summons
 /// any type).
 pub(super) const ZOMBIE: &str = "zombie";
 

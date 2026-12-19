@@ -336,11 +336,11 @@
 //!
 //! # SmolMC surface (investigated 2026-12-13, main `58a946a`)
 //!
-//! - `/summon` roster: `MobKind` = cow/pig/sheep/zombie/skeleton/creeper
-//!   ONLY (`replication/mobs.rs:43-66`); the special-summon roster is
+//! - `/summon` roster: `MobKind` = 21 kinds
+//!   (`replication/mobs.rs:44-99`); the special-summon roster is
 //!   tnt/lightning_bolt/snowball/egg/ender_pearl/arrow
-//!   (`commands/handlers.rs:854-878`); EVERYTHING else →
-//!   `commands.summon.failed` (`handlers.rs:913-915`) — the uniform
+//!   (`commands/handlers.rs:1044-1068`); EVERYTHING else →
+//!   `commands.summon.failed` (`handlers.rs:1199-1201`) — the uniform
 //!   setup-mask shape `edge_tax_equine` confirmed (14/14). `/summon`
 //!   carries NO mob NBT (`WorldOp::SpawnMob { kind, pos }`,
 //!   `handlers.rs:920-927` — the ENT-LIFE-01 family).

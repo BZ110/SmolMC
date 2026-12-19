@@ -376,8 +376,8 @@ async fn sc_creeper_dist(b: &Backend) {
 ///   at all, so (A)'s emptiness is not vacuous.
 /// DETECTS: a gated pool firing without player credit, a missing gate, an
 ///   out-of-range rod count, loot windows that silently observe nothing.
-/// LIMITS: SmolMC cannot `/summon breeze` (only the six `replication/mobs.rs`
-///   MobKinds, `handlers.rs:912` + `mobs.rs:53-64`) — its side of this dual
+/// LIMITS: SmolMC cannot `/summon breeze` (the 21-kind `replication/mobs.rs:44-99`
+///   MobKinds, `handlers.rs:1199-1201` + `from_name` :102-127) — its side of this dual
 ///   fails at the first summon precondition and is recorded as a MISSING
 ///   setup mask, never weakened. The rig is CREATIVE: breeze is a RANGED
 ///   hostile and a survival player next to it takes wind-charge hits during

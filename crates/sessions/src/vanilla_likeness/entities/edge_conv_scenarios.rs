@@ -48,7 +48,7 @@
 //!
 //! SmolMC masks (defect reports, never weakened): `/summon` admits only the
 //! six `replication/mobs.rs` MobKinds and drops the NBT
-//! (`commands/handlers.rs:853-930`); its lightning sim hits players only
+//! (`commands/handlers.rs:1044-1068`); its lightning sim hits players only
 //! (`replication/entities.rs:461-517`, LIMITS "no ... mob conversions");
 //! `@e[type=<mob>]` selectors fail (ENT-edge_sync-02); `/ride` does not exist.
 //! Every SmolMC dual below therefore fails at its first precondition or setup

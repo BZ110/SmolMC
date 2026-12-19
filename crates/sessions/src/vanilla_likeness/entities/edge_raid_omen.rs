@@ -36,7 +36,7 @@ use crate::vanilla_likeness::vanilla;
 /// (`ServerLevel.isVillage`), with no raid or omen level < 5, gets
 /// `RAID_OMEN` for 600 ticks at the SAME amplifier and `setRaidOmenPosition`;
 /// returning false makes `MobEffectInstance.tickServer` (:211) return false,
-/// which asks `LivingEntity.tickEffects` (:883-885) to `iterator.remove()`
+/// which asks `LivingEntity.tickEffects` (:1044-1068) to `iterator.remove()`
 /// the Bad Omen. The converted instance is
 /// `new MobEffectInstance(RAID_OMEN, 600, amplification)` — the 3-arg
 /// constructor delegates to `(effect, duration, amplifier, false, true)` →

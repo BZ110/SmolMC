@@ -48,7 +48,7 @@
 //! not ended by the target leaving the home (row E). The stock legs witness
 //! the precondition with a `/data get` read-back of `home_radius` (SmolMC
 //! has no `/data` handler and drops ALL summon NBT except Motion —
-//! `crates/sessions/src/commands/handlers.rs:854-896` — so its legs run the
+//! `crates/sessions/src/commands/handlers.rs:1044-1068` — so its legs run the
 //! same behavior without the keys: documented fixture divergence).
 //!
 //! PATH: summon NBT → `Mob.readAdditionalSaveData` (stock) → player

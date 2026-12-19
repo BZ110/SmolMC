@@ -119,15 +119,15 @@
 //!   entities/armadillo.json` has NO pools (empty) → an adult kill drops
 //!   NO items (no scutes; XP orbs are ExperienceOrb entities, not items).
 //!
-//! # SmolMC surface (the mask class — evidence-based, re-verified 2026-12-16)
+//! # SmolMC surface (the mask class — evidence-based, re-verified 2026-12-19)
 //!
-//! - `MobKind` = exactly 6 kinds (cow/pig/sheep/zombie/skeleton/creeper —
-//!   `crates/sessions/src/replication/mobs.rs:43-50`); NO armadillo kind.
-//! - `/summon` (`crates/sessions/src/commands/handlers.rs:854-877`): the
+//! - `MobKind` = 21 kinds (`crates/sessions/src/replication/mobs.rs:44-99`,
+//!   `from_name` :102-127); no armadillo kind.
+//! - `/summon` (`crates/sessions/src/commands/handlers.rs:1044-1068`): the
 //!   special roster covers tnt/lightning_bolt/snowball/egg/ender_pearl/
 //!   arrow ONLY; `armadillo` falls to `MobKind::from_name` → None →
-//!   `commands.summon.failed` (a direct `Err` at handlers.rs:912-914;
-//!   `finish_summon` 881-886 is the separate created=false path). EVERY armadillo summon replies
+//!   `commands.summon.failed` (a direct `Err` at handlers.rs:1199-1201;
+//!   `finish_summon` 1071-1077 is the separate created=false path). EVERY armadillo summon replies
 //!   `commands.summon.failed` → the shared `cmd`/`summon` helpers panic
 //!   at the precondition (the documented MISSING FUNCTIONALITY setup-mask
 //!   class, ENT-edge_tame2-01 family).

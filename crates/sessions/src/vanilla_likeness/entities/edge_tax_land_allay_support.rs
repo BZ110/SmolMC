@@ -129,11 +129,11 @@
 //!   empty-handed + amethyst in hand) — the allay RECEIVES the shard instead
 //!   of duplicating.
 //!
-//! # SmolMC surface (the mask class — evidence-based, re-verified 2026-12-16)
+//! # SmolMC surface (the mask class — evidence-based, re-verified 2026-12-19)
 //!
-//! - `MobKind` = exactly 6 kinds (cow/pig/sheep/zombie/skeleton/creeper —
-//!   `crates/sessions/src/replication/mobs.rs:43-50`); NO allay kind.
-//! - `/summon` (`crates/sessions/src/commands/handlers.rs:854-877`): the
+//! - `MobKind` = 21 kinds (`crates/sessions/src/replication/mobs.rs:44-99`,
+//!   `from_name` :102-127); no allay kind.
+//! - `/summon` (`crates/sessions/src/commands/handlers.rs:1044-1068`): the
 //!   special roster covers tnt/lightning_bolt/snowball/egg/ender_pearl/
 //!   arrow ONLY; `allay` falls to `MobKind::from_name` → None →
 //!   `commands.summon.failed`. EVERY allay summon replies

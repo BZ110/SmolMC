@@ -32,9 +32,9 @@
 //! # SmolMC surface reality (the uniform SETUP mask ENT-edge_natspawn-01)
 //!
 //! SmolMC has NO natural-spawn pipeline: mobs exist only via `/summon` —
-//! `replication/mobs.rs:22` `MAX_MOBS = 64`, `:43-58` the six-kind
-//! `MobKind` (cow/pig/sheep/zombie/skeleton/creeper), `commands/handlers.
-//! rs:854-878` the six non-mob summonables; mob NBT is never applied; the
+//! `replication/mobs.rs:23` `MAX_MOBS = 64`, `:44-99` the 21-kind
+//! `MobKind`, `commands/handlers.rs:1044-1068` the six non-mob summonables;
+//! mob NBT is never applied; the
 //! `spawn_mobs` / `spawn_monsters` gamerules (`gamerules.rs:120-121`) are
 //! stored values nothing consumes (grep: no `NaturalSpawner` /
 //! `tickChunks` / `LocalMobCapCalculator` equivalent anywhere in
@@ -132,9 +132,9 @@ pub(super) fn require_natural_spawn_surface(b: &Backend, what: &str) {
         panic!(
             "SETUP MASK (ENT-edge_natspawn-01): edge_natspawn {what} — \
              SmolMC has no natural-spawn pipeline: mobs exist only via \
-             /summon (replication/mobs.rs:22 MAX_MOBS 64, :43-58 six-kind \
-             MobKind cow/pig/sheep/zombie/skeleton/creeper; \
-             commands/handlers.rs:854-878 six non-mob summonables), mob NBT \
+             /summon (replication/mobs.rs:23 MAX_MOBS 64, :44-99 the 21-kind \
+             MobKind; commands/handlers.rs:1044-1068 six non-mob summonables), \
+             mob NBT \
              is never applied, the spawn_mobs/spawn_monsters gamerules \
              (gamerules.rs:120-121) are stored values nothing consumes \
              (grep: no NaturalSpawner/tickChunks/LocalMobCapCalculator \

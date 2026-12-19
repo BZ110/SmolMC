@@ -394,11 +394,10 @@
 //!
 //! # SmolMC surface (the mask class — evidence-based, per the slice brief)
 //!
-//! - `MobKind` = exactly 6 kinds (cow/pig/sheep/zombie/skeleton/creeper —
-//!   `crates/sessions/src/replication/mobs.rs:43-63`); `from_name` returns
-//!   None for warden/creaking. `/summon` special roster
-//!   (`commands/handlers.rs` `summed`, 854-877): tnt/lightning_bolt/snowball/
-//!   egg/ender_pearl/arrow ONLY; everything else → `MobKind::from_name` →
+//! - `MobKind` = 21 kinds (`crates/sessions/src/replication/mobs.rs:44-99`,
+//!   `from_name` :102-127); it returns None for warden/creaking. `/summon` special
+//!   roster (`commands/handlers.rs:1044-1068` `summoned`): tnt/lightning_bolt/
+//!   snowball/egg/ender_pearl/arrow ONLY; everything else → `MobKind::from_name` →
 //!   None → `CommandError::new("commands.summon.failed")` (handlers.rs
 //!   `summon` fallback). EVERY warden `/summon` leg is a SETUP MASK
 //!   (uniform `commands.summon.failed`; the equine/small_animals pattern).
@@ -418,7 +417,7 @@
 //!   creaking rows = MISSING (mechanic absent; blocks may place but never
 //!   transition/spawn). The stock witnesses carry the contract.
 //! - `tnt` IS in the SmolMC special-summon roster (fuse NBT supported —
-//!   `commands/handlers.rs:858-870`) → the C-4 TNT leg's summon step is NOT
+//!   `commands/handlers.rs:1044-1068`) → the C-4 TNT leg's summon step is NOT
 //!   the mask point there (the mask lands on the heart-state/spawn
 //!   observations before it).
 

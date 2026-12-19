@@ -51,7 +51,7 @@
 //!   empty cursor is a no-op.
 //!
 //! SmolMC masks: `/summon` rejects `wandering_trader`
-//! (`crates/sessions/src/replication/mobs.rs:53-64` →
+//! (`crates/sessions/src/replication/mobs.rs:44-99` →
 //! `commands.summon.failed`, MISSING); stock carries the contract.
 
 use super::edge_npc_trader_support::*;

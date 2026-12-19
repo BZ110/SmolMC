@@ -9,7 +9,7 @@
 //!   `dropCustomDeathLoot`; then `dropEquipment(level)` — which is EMPTY in
 //!   26.3 (`LivingEntity.java:1661`: `protected void dropEquipment(final
 //!   ServerLevel level) {}`; only `Player.dropEquipment` 559 and a few
-//!   special mobs override it — none in the six-species summonable roster)
+//!   special mobs override it — none in the 21-kind summonable roster)
 //!   — and `dropExperience` 1663-1668.
 //! - THE mob equipment path is `world/entity/Mob.java` `dropCustomDeathLoot`
 //!   968-1004: per `EquipmentSlot.VALUES` slot (8 slots —

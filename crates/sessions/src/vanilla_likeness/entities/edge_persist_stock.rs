@@ -450,7 +450,7 @@ async fn stock_sheared_flag_survives_a_same_world_restart() {
 ///   tamed-wolf follow/teleport goals (`TamableAnimal.java:39`).
 /// DETECTS: owner reference dropped on load (untamed wolf after restart),
 ///   sitting state lost, flags byte corrupted, entity loss.
-/// LIMITS: stock-only — SmolMC has no wolf (`replication/mobs.rs:43-76`) and
+/// LIMITS: stock-only — SmolMC has no wolf (`replication/mobs.rs:44-99`) and
 ///   ignores summon NBT (LXM-05), so the precondition is unrepresentable
 ///   there; the leash branch of `Mob.writeLeashData`/`readLeashData`
 ///   (`Mob.java:424,450`, `Leashable.java:74-87`) is NOT covered here (see

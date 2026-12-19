@@ -1509,8 +1509,9 @@ fn special_entries_and_modifiers_are_exact() {
 // ============================================================================
 
 /// VANILLA: `unz/data/minecraft/loot_table/entities/{cow,pig,sheep,zombie,
-///   skeleton,creeper}.json` — the six tables whose species SmolMC can
-///   `/summon` (`replication/mobs.rs:53-64` MobKind::from_name; the hardcoded
+///   skeleton,creeper}.json` — six of the species' tables whose kinds SmolMC can
+///   `/summon` (21-kind roster `replication/mobs.rs:44-99` MobKind::from_name — the
+///   slice scopes the six classic kinds; the hardcoded
 ///   drops at `replication/mobs.rs:140-180` are compared against these rows by
 ///   `edge_loot2_scenarios.rs` and the area doc's divergence table).
 /// EXPECT (exact, from the JSON):

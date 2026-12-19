@@ -5,7 +5,7 @@
 //! SmolMC masks (why stock-only): `crates/sessions/src/world_save/` has no
 //! entity section (cited in `edge_persist_stock.rs`), and SmolMC `/summon`
 //! rejects `wandering_trader` outright
-//! (`crates/sessions/src/replication/mobs.rs:53-64`).
+//! (`crates/sessions/src/replication/mobs.rs:44-99` — no trader kind).
 //!
 //! VANILLA: `world/entity/npc/wanderingtrader/WanderingTrader.java:131-135`
 //! (`addAdditionalSaveData`: `putInt("DespawnDelay", despawnDelay)`),

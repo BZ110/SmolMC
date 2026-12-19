@@ -72,12 +72,12 @@
 //!
 //! - `Service::spawn_mob` (`crates/sessions/src/lib.rs`) resolves the kind
 //!   through `replication::mobs::MobKind::from_name`
-//!   (`replication/mobs.rs:53-64`, re-verified 2026-12-16): ONLY `cow`,
-//!   `pig`, `sheep`, `zombie`, `skeleton`, `creeper`. `breeze` →
+//!   (`replication/mobs.rs:44-99`, re-verified 2026-12-19): 21 kinds — `breeze` is
+//!   not among them. `breeze` →
 //!   `ControlError::InvalidRequest` → `fixture_mob` panics
 //!   `MISSING FUNCTIONALITY`.
 //! - `/summon minecraft:breeze ...` → `commands/handlers.rs` `summon`:
-//!   `summoned()` returns None for the path (`:854-877` — only tnt,
+//!   `summoned()` returns None for the path (`handlers.rs:1044-1068` — only tnt,
 //!   lightning_bolt, snowball, egg, ender_pearl, arrow), then
 //!   `MobKind::from_name` is None → `Err(CommandError::new(
 //!   "commands.summon.failed"))`. The support `cmd()` helper requires the

@@ -5,14 +5,21 @@
 //!
 //! AWAITING VALIDATION (every case). NONE of evoker / illusioner / vex /
 //! evoker_fangs is in SmolMC's CURRENT `MobKind` roster — `replication/
-//! mobs.rs:44-77` (16 variants: Cow, Pig, Sheep, Zombie, Vindicator,
-//! Skeleton, Creeper, Blaze, WitherSkeleton, ArmorStand, ItemFrame,
-//! GlowItemFrame, Painting, LeashKnot, OakBoat, Minecart) and
-//! `MobKind::from_name` (:80-99) refuses every other name; the `/summon`
-//! path replies `commands.summon.failed` (`commands/handlers.rs:1179`).
-//! NOTE: `edge_patrol_support.rs:298` cites the OBSOLETE 6-kind roster
-//! (cow/pig/sheep/zombie/skeleton/creeper) — do NOT copy that citation;
-//! the current roster is the 16-kind list above. Every SmolMC-side test
+//! mobs.rs:44-99` (21 variants: Cow, Pig, Sheep, Wolf, Zombie, Husk,
+//! Guardian, IronGolem, Drowned, Vindicator, Skeleton, Creeper, Blaze,
+//! WitherSkeleton, ArmorStand, ItemFrame, GlowItemFrame, Painting,
+//! LeashKnot, OakBoat, Minecart) and
+//! `MobKind::from_name` (:102-127) refuses every other name; the `/summon`
+//! path replies `commands.summon.failed` (`commands/handlers.rs:1199-1200`).
+//! NOTE (2026-12-19 bookkeeping): the roster citations across the WHOLE
+//! entities suite were re-verified against the CURRENT sources (enum
+//! `mobs.rs:44-99` 21 kinds, `from_name` :102-127, `MAX_MOBS` :23,
+//! `summoned()` `commands/handlers.rs:1044-1068`, refusal :1199-1201,
+//! `finish_summon` :1071-1077); earlier waves cited intermediate 16/6-kind
+//! rosters and shifted line numbers. Two mask-premise follow-ups are
+//! recorded in the ledger (iron_golem IS resummonable — golem slice;
+//! armor_stand IS resummonable — armor-stand slice).
+//! Every SmolMC-side test
 //! fails at [`require_illager_surface`] (or, without it, at the first
 //! `/summon` via `edge_spawn_support::ok` — the uniform D1 red at
 //! `edge_spawn_support.rs:356`); the stock witnesses carry the contract.
@@ -555,11 +562,12 @@ pub(super) fn require_illager_surface(b: &Backend, what: &str) {
         panic!(
             "SETUP MASK (ENT-edge_illager-01): edge_tax illager {what} — SmolMC \
              has no spellcaster surface: /summon has no evoker/illusioner/vex/\
-             evoker_fangs MobKind (replication/mobs.rs:44-77 — the CURRENT \
-             16-kind roster cow/pig/sheep/zombie/vindicator/skeleton/creeper/\
-             blaze/wither_skeleton/armor_stand/item_frame/glow_item_frame/\
-             painting/leash_knot/oak_boat/minecart; commands/handlers.rs:1179 \
-             — other kinds reply commands.summon.failed), and mob NBT beyond \
+             evoker_fangs MobKind (replication/mobs.rs:44-99 — the CURRENT \
+              21-kind roster cow/pig/sheep/wolf/zombie/husk/guardian/\
+              iron_golem/drowned/vindicator/skeleton/creeper/blaze/\
+              wither_skeleton/armor_stand/item_frame/glow_item_frame/\
+              painting/leash_knot/oak_boat/minecart; commands/handlers.\
+              rs:1199-1200 — other kinds reply commands.summon.failed), and mob NBT beyond \
              equipment.mainhand is never applied; the vanilla contract \
              asserted below is stock-witnessed only"
         );
@@ -1070,7 +1078,7 @@ fn edge_tax_illagers_support_self_check() {
 // [`require_illager_surface`] (ENT-edge_illager-01) is REUSED UNCHANGED —
 // family-level decision (coordinator 2026-12-18): the ravager belongs to the
 // illager family; the roster/refusal citations are the CURRENT ones
-// (replication/mobs.rs:44-77 + commands/handlers.rs:1169-1175).
+// (replication/mobs.rs:44-99 + commands/handlers.rs:1199-1200).
 //
 // # Ravager derivation (unz/net/minecraft/world/entity/monster/
 // Ravager.java — read fully 2026-12-18, base fb4ee7e)

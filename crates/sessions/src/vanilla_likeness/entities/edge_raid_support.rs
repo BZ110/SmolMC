@@ -15,7 +15,8 @@
 //! (`protocol-777/src/ui.rs` `boss_event_*`) — but they are only driven by
 //! the explicit `/bossbar` command (world slice territory). There is no
 //! `Raid`/`Raids` module, no illager/villager `MobKind`
-//! (`replication/mobs.rs` roster = cow/pig/sheep/zombie/skeleton/creeper),
+//! (`replication/mobs.rs:44-99` — 21-kind roster, no illager/villager
+//! kinds),
 //! no POI/village system and no consumable item-use path (`replication/
 //! combat.rs` `Action::Use` handles buckets/armor only). Every raid scenario
 //! therefore fails on SmolMC at its first unsupported precondition; the
@@ -80,7 +81,7 @@
 //!   0.0F + name `event.minecraft.raid.victory.full`; loss: name
 //!   `event.minecraft.raid.defeat.full` (names/progress broadcast only on
 //!   change — `ServerBossEvent.setProgress/setName`).
-//! - `Raid.spawnGroup` (:552-616) + `RaiderType` (:885-897): spawn order
+//! - `Raid.spawnGroup` (:552-616) + `RaiderType` (:1044-1068): spawn order
 //!   VINDICATOR, EVOKER, PILLAGER, WITCH, RAVAGER; per wave w and type:
 //!   `spawnsPerWaveBeforeBonus[w]` (bonus wave indexes `[numGroups]`) +
 //!   `getPotentialBonusSpawns` (:797-829): VINDICATOR/PILLAGER easy

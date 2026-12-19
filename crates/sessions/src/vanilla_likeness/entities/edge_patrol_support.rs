@@ -242,8 +242,8 @@
 //! # SmolMC surface reality (the uniform SETUP mask ENT-edge_patrol-01)
 //!
 //! SmolMC has NO patrol surface: the `/summon` roster is tnt/lightning/
-//! projectiles + MobKind cow/pig/sheep/zombie/skeleton/creeper
-//! (`replication/mobs.rs:43-63`; `commands/handlers.rs:854-933` — anything
+//! projectiles + the 21-kind MobKind
+//! (`replication/mobs.rs:44-99`; `commands/handlers.rs:1044-1068` — anything
 //! else replies `commands.summon.failed`); mob NBT is never applied
 //! (`replication.rs:245-260` `Summoned` — position/fuse only); there is no
 //! PatrolSpawner, no village/POI/structure/jigsaw generation anywhere
@@ -295,8 +295,8 @@ pub(super) fn require_surface(b: &Backend, what: &str) {
         panic!(
             "SETUP MASK (ENT-edge_patrol-01): edge_patrol {what} — SmolMC \
              has no patrol surface: /summon has no illager MobKind \
-             (replication/mobs.rs:43-63 roster cow/pig/sheep/zombie/skeleton/\
-             creeper; commands/handlers.rs:854-933 — other kinds reply \
+             (replication/mobs.rs:44-99 — 21-kind roster, no illager kinds;\
+             commands/handlers.rs:1199-1200 — other kinds reply \
              commands.summon.failed), mob NBT is never applied \
              (replication.rs:245-260 Summoned), and there is no \
              PatrolSpawner/village/POI/structure worldgen; the vanilla \

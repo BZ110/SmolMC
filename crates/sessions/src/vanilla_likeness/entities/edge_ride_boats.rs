@@ -4,9 +4,9 @@
 //! and the mount/dismount/remount `SetPassengers` sequence including the
 //! player `boardingCooldown` reset. Status: AWAITING INDEPENDENT VALIDATION.
 //!
-//! Stock-first slice: SmolMC can spawn only six mob kinds
-//! (`replication/mobs.rs` `MobKind::from_name`) and six non-mob summonables
-//! (`commands/handlers.rs` `summoned`), so every setup here is expected to be
+//! Stock-first slice: SmolMC can spawn only the 21-kind `MobKind`
+//! (`replication/mobs.rs:44-99`, `from_name` :102-127) and six non-mob summonables
+//! (`commands/handlers.rs:1044-1068` `summoned`), so every setup here is expected to be
 //! a masked red on SmolMC (valid defect report per AUTHORING); the stock
 //! witnesses carry the contract. Masking was verified by reading those two
 //! tables before authoring.

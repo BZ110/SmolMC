@@ -84,8 +84,8 @@ async fn rig_control_placed_block_persists_across_smolmc_restart() {
 /// `EntityType.loadEntityRecursive` → `Entity.load`, `Entity.java:2325`) and
 /// re-pairs it to tracking players (`ChunkMap.addEntity` →
 /// `ServerEntity.sendPairingData`, `ServerEntity.java:331`).
-/// PATH: `Backend::summon_mob("cow")` (SmolMC's six-kind spawn surface,
-///   `replication/mobs.rs:43-76`; NBT is ignored — LXM-05) → AddEntity +
+/// PATH: `Backend::summon_mob("cow")` (SmolMC's 21-kind spawn surface,
+///   `replication/mobs.rs:44-99`; NBT is ignored — LXM-05) → AddEntity +
 ///   health metadata observed → `WorldSave::checkpoint` → `shutdown` →
 ///   `start_with_save` on the same dir → rejoin → chunk batches + pairing.
 /// EXPECT: after the restart the rejoining client is paired with a cow

@@ -304,13 +304,13 @@
 //!
 //! # SmolMC surface (the mask class — evidence-based, per the slice brief)
 //!
-//! - `MobKind` = exactly 6 kinds (cow/pig/sheep/zombie/skeleton/creeper —
-//!   `crates/sessions/src/replication/mobs.rs:43-63`); `MobKind::from_name`
-//!   returns None for horse/llama/donkey/mule/llama_spit.
+//! - `MobKind` = 21 kinds (`crates/sessions/src/replication/mobs.rs:44-99`,
+//!   `from_name` :102-127); `from_name` returns None for horse/llama/donkey/mule/
+//!   llama_spit (no equine kind).
 //! - `/summon` (commands/handlers.rs `summon` + `summoned`): the special
 //!   roster is tnt/lightning_bolt/snowball/egg/ender_pearl/arrow ONLY;
 //!   everything else falls to `MobKind::from_name` → None →
-//!   `CommandError::new("commands.summon.failed")` (handlers.rs:912-914).
+//!   `CommandError::new("commands.summon.failed")` (handlers.rs:1199-1201).
 //!   So EVERY equine/spit summon replies `commands.summon.failed` on
 //!   SmolMC — the `cmd` helper panics with the vanilla key (the documented
 //!   MISSING FUNCTIONALITY setup-mask class, ENT-edge_tame2-01 family).

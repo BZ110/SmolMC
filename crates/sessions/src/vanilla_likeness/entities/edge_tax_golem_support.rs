@@ -78,13 +78,15 @@
 //! `"COPPER_GOLEM_STATE" | "WEATHERING_COPPER_STATE" => MetaValue::Int(r.varint()?),`
 //! saved as `docs/vanilla-likeness/areas/entities-edge_tax_golem-harness.patch`.
 //!
-//! # SmolMC surface (the mask class — evidence-based, re-verified 2026-12-16)
+//! # SmolMC surface (the mask class — evidence-based, re-verified 2026-12-19)
 //!
-//! - `MobKind` = exactly 6 kinds (cow/pig/sheep/zombie/skeleton/creeper —
-//!   `crates/sessions/src/replication/mobs.rs:43-50`); NO golem kind.
-//! - `/summon` (`crates/sessions/src/commands/handlers.rs:854-877`): the
+//! - `MobKind` = 21 kinds (`crates/sessions/src/replication/mobs.rs:44-99`,
+//!   `from_name` :102-127); no snow_golem/copper_golem kind (NOTE 2026-12-19:
+//!   iron_golem IS — :66; the iron-golem leg's unresummonable premise is stale —
+//!   ledger FOLLOW-UP).
+//! - `/summon` (`crates/sessions/src/commands/handlers.rs:1044-1068`): the
 //!   special roster covers tnt/lightning_bolt/snowball/egg/ender_pearl/arrow
-//!   ONLY; `snow_golem`/`iron_golem`/`copper_golem` fall to
+//!   ONLY; `snow_golem`/`copper_golem` fall to
 //!   `MobKind::from_name` → None → `commands.summon.failed`. EVERY golem
 //!   summon replies `commands.summon.failed` → the shared `summon` helper
 //!   panics at the precondition (the documented MISSING FUNCTIONALITY

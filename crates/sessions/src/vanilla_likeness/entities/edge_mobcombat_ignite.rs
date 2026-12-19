@@ -77,7 +77,7 @@
 //!   is the only scaling site). Stock sets the burn via summon NBT `{Fire:n}`
 //!   (`Entity.java:2342`; the SummonCommand NBT variant skips finalizeSpawn —
 //!   `SummonCommand.java:38-45` — so empty hands are guaranteed); SmolMC
-//!   ignores summon NBT (`commands/handlers.rs:854-896`) so its leg ignites
+//!   ignores summon NBT (`commands/handlers.rs:1044-1068`) so its leg ignites
 //!   with a fire-aspect sword (80-tick vanilla duration, `fire_aspect.json`
 //!   ignite linear(4,4) s, `enchant.rs:122-128`) — a documented fixture
 //!   divergence with identical assertions. Player survival: resistance amp 3
@@ -213,7 +213,7 @@ async fn ignite_scene(b: &Backend, row: Row) -> (Client, i32, u64, usize) {
             fmt_events(&c.events_since(mark0))
         );
     } else {
-        // SmolMC ignores summon NBT (handlers.rs:854-896): ignite with the
+        // SmolMC ignores summon NBT (handlers.rs:1044-1068): ignite with the
         // fire-aspect sword at 2.5 blocks, one approach + one strike.
         equip_enchanted(b, &c, OP, "iron_sword", &[("fire_aspect", 1)]).await;
         let s = summon(b, &c, ZOMBIE, [2.5, 64.0, 0.5], "{PersistenceRequired:1b}").await;

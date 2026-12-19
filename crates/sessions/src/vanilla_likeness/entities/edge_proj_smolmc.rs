@@ -1172,8 +1172,8 @@ async fn ender_pearl_on_cow_registers_zero_damage_with_the_thrown_source_tuple()
 ///   at (0,63,3) → vanilla: one ghast AddEntity + one egg consumed.
 /// EXPECT: a ghast AddEntity within 5 ticks and the egg stack emptied.
 /// WHY: the egg→mob→(fireball) chain is the ONLY vanilla spawn path for the
-///   ghast family; SmolMC has no ghast at all — its mob enum is exactly
-///   Cow/Pig/Sheep/Zombie/Skeleton/Creeper (replication/mobs.rs `MobKind`),
+///   ghast family; SmolMC has no ghast at all — its mob enum is the
+///   21-kind `MobKind` (replication/mobs.rs:44-99), none of them ghast,
 ///   the spawn-egg branch resolves through `MobKind::from_entity_type` and
 ///   falls through for unknown types (replication/combat.rs:2884-2886), and
 ///   `ENTITY_FIREBALL` (53) is defined but never used in production

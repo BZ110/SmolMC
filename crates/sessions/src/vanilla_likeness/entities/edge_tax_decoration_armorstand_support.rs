@@ -11,11 +11,15 @@
 //! ## SmolMC summonability — NOT REACHABLE (uniform setup mask)
 //!
 //! `/summon` in SmolMC resolves through two rosters only:
-//! `commands/handlers.rs:854-878` (`summoned`: tnt, lightning_bolt, snowball,
-//! egg, ender_pearl, arrow) and `replication/mobs.rs:53-64`
-//! (`MobKind::from_name`: cow, pig, sheep, zombie, skeleton, creeper).
-//! `armor_stand` is in neither, so `/summon minecraft:armor_stand` ends at
-//! `handlers.rs:912-914` → `CommandError::new("commands.summon.failed")`.
+//! `commands/handlers.rs:1044-1068` (`summoned`: tnt, lightning_bolt, snowball,
+//! egg, ender_pearl, arrow) and `replication/mobs.rs:44-99`
+//! (`MobKind::from_name` :102-127 — 21 kinds). NOTE (2026-12-19 bookkeeping):
+//! `armor_stand` IS in the current roster (`from_name` maps it, mobs.rs:84);
+//! the family mask's unresummonable premise is stale for this kind. The mask
+//! remains the family-level coordinator decision (stock witnesses carry the
+//! contract); VERIFY the full summon path + unmask = ledger FOLLOW-UP. The
+//! historical refusal path was `handlers.rs:1199-1201` →
+//! `CommandError::new("commands.summon.failed")`.
 //! Every scenario below therefore fails its first `summon` on SmolMC with the
 //! uniform `commands.summon.failed` MISSING setup mask (the `ok` helper's
 //! SETUP panic naming the vanilla success key); the stock witnesses carry the

@@ -494,8 +494,8 @@ async fn sc_plain_zombie_never_picks_up_sword(b: &Backend) {
 ///   wire slot 1 (`EquipmentSlot.java:14`).
 /// DETECTS: the piglin pickup predicate ignored, the loved item landing in
 ///   the mainhand, the piglin refusing gold.
-/// LIMITS: SmolMC cannot summon a piglin at all (six-species roster,
-///   `replication/mobs.rs:53-64`) — the row fails at the FIRST summon
+/// LIMITS: SmolMC cannot summon a piglin at all (21-kind roster,
+///   `replication/mobs.rs:44-99` — no piglin) — the row fails at the FIRST summon
 ///   (`commands.summon.failed`, the documented roster mask); the piglin's
 ///   own rule check (`Piglin.java:365`) is redundant with `Mob.aiStep:518`
 ///   (the loop never runs with the rule off) — noted, not separately

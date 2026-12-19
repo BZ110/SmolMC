@@ -96,8 +96,8 @@
 //!
 //! - `Service::spawn_mob` (`crates/sessions/src/lib.rs`) resolves the kind
 //!   through `replication::mobs::MobKind::from_name`
-//!   (`replication/mobs.rs:43-64`, re-verified 2026-12-17): ONLY `cow`,
-//!   `pig`, `sheep`, `zombie`, `skeleton`, `creeper`. `piglin`/`piglin_brute`
+//!   (`replication/mobs.rs:44-99`, re-verified 2026-12-19): 21 kinds;
+//!   `piglin`/`piglin_brute` are not among them
 //!   → `ControlError::InvalidRequest` → `fixture_mob` panics
 //!   `MISSING FUNCTIONALITY`.
 //! - `/summon minecraft:piglin ...` → `commands/handlers.rs` `summon`:

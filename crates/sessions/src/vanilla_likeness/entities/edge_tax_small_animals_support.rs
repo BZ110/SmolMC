@@ -294,14 +294,13 @@
 //!
 //! # SmolMC surface (the mask class — evidence-based, per the slice brief)
 //!
-//! - `MobKind` = exactly 6 kinds (cow/pig/sheep/zombie/skeleton/creeper —
-//!   `crates/sessions/src/replication/mobs.rs:43-63`); `from_name` returns
-//!   None for cat/ocelot/fox/bee/rabbit (NOT even chicken — no
-//!   small-animal-adjacent kind exists).
+//! - `MobKind` = 21 kinds (`crates/sessions/src/replication/mobs.rs:44-99`,
+//!   `from_name` :102-127); it returns None for cat/ocelot/fox/bee/rabbit
+//!   (NOT even chicken — no small-animal-adjacent kind in the 21).
 //! - `/summon` (`commands/handlers.rs`): the special roster
-//!   (`summoned`, 854-877) covers tnt/lightning_bolt/snowball/egg/ender_pearl/
-//!   arrow ONLY; everything else falls to `MobKind::from_name` → None →
-//!   `CommandError::new("commands.summon.failed")` (913-914). EVERY
+//!   (`summoned`, handlers.rs:1044-1068) covers tnt/lightning_bolt/snowball/egg/
+//!   ender_pearl/arrow ONLY; everything else falls to `MobKind::from_name` → None →
+//!   `CommandError::new("commands.summon.failed")` (handlers.rs:1199-1201). EVERY
 //!   small-animal summon replies `commands.summon.failed` → the shared `cmd`
 //!   helper panics with the vanilla key (the documented MISSING FUNCTIONALITY
 //!   setup-mask class, ENT-edge_tame2-01 family).

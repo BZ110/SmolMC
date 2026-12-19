@@ -59,8 +59,8 @@ use crate::vanilla_likeness::harness::packets::out;
 ///   bites through the wall); a backend whose retaliation is range-limited
 ///   below the (unbounded) vanilla rule in a way that also blocks this
 ///   short-range case; a backend whose wolves never retaliate.
-/// LIMITS: SmolMC cannot summon a wolf at all (exactly 6 mob kinds,
-///   `replication/mobs.rs:43-64`): the scenario panics at the top with an
+/// LIMITS: SmolMC cannot summon a wolf at all (21-kind roster,
+///   `replication/mobs.rs:44-99` — no wolf): the scenario panics at the top with an
 ///   explicit MISSING FUNCTIONALITY fixture failure (the combat slice's
 ///   `summon_configured` pattern; same root cause as CMB-edge_mobs-07
 ///   (extended)) — a documented setup mask, not a range result; the stock
@@ -73,8 +73,8 @@ async fn scenario_owner_retaliation_los(b: &Backend) {
     // CMB-edge_mobs-07 (extended) in the combat slice): SmolMC cannot spawn
     // a wolf at all — `/summon minecraft:wolf` replies
     // `commands.summon.failed` because `MobKind`
-    // (`crates/sessions/src/replication/mobs.rs:43-64`) covers only
-    // cow/pig/sheep/zombie/skeleton/creeper, and `Service::spawn_mob` takes
+    // (`crates/sessions/src/replication/mobs.rs:44-99`) covers 21 kinds
+    // and no wolf, and `Service::spawn_mob` takes
     // only kind + position. The full scenario below (the owner-hurt LOS
     // gate) runs unchanged on stock.
     if !b.is_stock() {

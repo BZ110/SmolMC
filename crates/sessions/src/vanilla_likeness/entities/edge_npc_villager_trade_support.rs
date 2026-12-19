@@ -15,8 +15,8 @@
 //! Identical to `edge_drops_support`: real `ServerboundChatCommandPacket`s
 //! from an operator player; [`cmd`] requires the vanilla success key, so a
 //! SmolMC gap fails as MISSING FUNCTIONALITY at the precondition. SmolMC's
-//! `/summon` knows only six mob kinds
-//! (`crates/sessions/src/replication/mobs.rs:53-64`), so every scenario here
+//! `/summon` knows only the 21-kind `MobKind` roster
+//! (`crates/sessions/src/replication/mobs.rs:44-99` — no villager kind), so every scenario here
 //! fails there with `commands.summon.failed` — an accepted MISSING mask; the
 //! stock witness carries the contract.
 //!

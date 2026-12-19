@@ -30,7 +30,7 @@
 //!
 //! SmolMC mask ordering: every scenario runs its terrain fixtures and then
 //! its FIRST `/summon` — on SmolMC that summon answers the uniform
-//! `commands.summon.failed` (MobKind roster, `handlers.rs:913-915`), so the
+//! `commands.summon.failed` (MobKind roster, `handlers.rs:1199-1201`), so the
 //! designed-red mask point is identical per row (the `edge_tax_equine`
 //! pattern). `weather clear` / gamerule hygiene therefore run AFTER the
 //! summon (they are stock-side contamination guards, never mask points).

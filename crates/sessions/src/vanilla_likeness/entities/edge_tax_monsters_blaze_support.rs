@@ -68,15 +68,15 @@
 //!
 //! - `Service::spawn_mob` (`crates/sessions/src/lib.rs:1291-1299`) resolves
 //!   the kind through `replication::mobs::MobKind::from_name`
-//!   (`replication/mobs.rs:52-67`, verified 2026-12-16): ONLY `cow`, `pig`,
-//!   `sheep`, `zombie`, `skeleton`, `creeper`. `blaze` →
+//!   (`replication/mobs.rs:44-99`, re-verified 2026-12-19): 21 kinds;
+//!   `blaze` is not among them →
 //!   `ControlError::InvalidRequest` → `fixture_mob` panics
 //!   `MISSING FUNCTIONALITY` (`harness/mod.rs:853-859`).
 //! - `/summon minecraft:blaze ...` → `commands/handlers.rs` `summon`:
-//!   `summoned()` returns None for the path (`:854-877` — only tnt,
+//!   `summoned()` returns None for the path (`handlers.rs:1044-1068` — only tnt,
 //!   lightning_bolt, snowball, egg, ender_pearl, arrow), then
 //!   `MobKind::from_name` is None → `Err(CommandError::new(
-//!   "commands.summon.failed"))` (`:912-914`). The support `cmd()` helper
+//!   "commands.summon.failed"))` (`handlers.rs:1199-1201`). The support `cmd()` helper
 //!   requires the vanilla `commands.summon.success` reply, so the SmolMC side
 //!   of every scenario fails at the summon precondition with the MISSING
 //!   FUNCTIONALITY message (the accepted D1 pattern; stock carries the
