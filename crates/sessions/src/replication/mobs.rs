@@ -1842,7 +1842,12 @@ impl InstanceDir {
                         MobKind::Guardian | MobKind::ElderGuardian => {
                             let elder = mob.kind == MobKind::ElderGuardian;
                             let duration = if elder { 60 } else { 80 };
-                            if d2 <= 9.0 || !can_see {
+                            // `canContinueToUse`: `isElderGuardian() ||
+                            // distanceToSqr > 9` — the elder keeps beaming
+                            // at any range; only the guardian drops the
+                            // goal within 3 blocks. `tick` clears the target
+                            // without line of sight.
+                            if (!elder && d2 <= 9.0) || !can_see {
                                 // `stop()` / `setTarget(null)`: the goal
                                 // drops and `attackTime` resets.
                                 mob.beam_ticks = None;

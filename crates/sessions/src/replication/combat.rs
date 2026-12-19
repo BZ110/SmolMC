@@ -1549,7 +1549,9 @@ impl InstanceDir {
                 by_player: false,
                 living: owned,
             };
-            let Some((_, fresh)) = game.hurt_with_armor(damage, now, true, hit_source) else {
+            // `indirect_magic`/`magic` ∈ `#bypasses_armor`: vanilla skips
+            // armor for both.
+            let Some((_, fresh)) = game.hurt_with_armor(damage, now, false, hit_source) else {
                 return;
             };
             game.schedule_regen(now);
@@ -1604,7 +1606,8 @@ impl InstanceDir {
                 by_player: false,
                 living: true,
             };
-            let Some((_, fresh)) = game.hurt_with_armor(damage, now, true, hit_source) else {
+            // `indirect_magic` ∈ `#bypasses_armor`: vanilla skips armor.
+            let Some((_, fresh)) = game.hurt_with_armor(damage, now, false, hit_source) else {
                 return;
             };
             game.schedule_regen(now);
