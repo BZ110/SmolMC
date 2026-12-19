@@ -1569,6 +1569,61 @@ impl InstanceDir {
         );
     }
 
+    /// `GuardianAttackGoal` beam magic part: `indirectMagic(guardian,
+    /// guardian)` — direct = causing = the guardian — scaled for the
+    /// living non-player cause. Lands before `doHurtTarget` in the same
+    /// tick, so its DamageEvent opens the hurt window the melee part
+    /// lands inside.
+    pub(super) fn apply_beam_magic_hit(
+        &mut self,
+        source: i32,
+        target: i32,
+        damage: f32,
+        now: Instant,
+    ) {
+        let damage = self.rules.scale_damage(damage);
+        if damage <= 0.0 {
+            return;
+        }
+        let Some(shared) = self.members.get(&target).and_then(|m| m.game.clone()) else {
+            return;
+        };
+        let (old_inv, dmg_type, fresh) = {
+            let mut game = shared.lock().unwrap();
+            if !game.item_active {
+                return;
+            }
+            let dmg_type = game.damage_types.indirect_magic;
+            game.refresh_terrain();
+            game.advance_motion(now);
+            let old_inv = game.inventory.revision;
+            let hit_source = gameplay::HitSource {
+                damage_type: dmg_type,
+                causing: source,
+                direct: source,
+                by_player: false,
+                living: true,
+            };
+            let Some((_, fresh)) = game.hurt_with_armor(damage, now, true, hit_source) else {
+                return;
+            };
+            game.schedule_regen(now);
+            (old_inv, dmg_type, fresh)
+        };
+        self.finish_direct_damage(
+            shared,
+            DirectDamage {
+                target,
+                source,
+                direct: source,
+                damage_type: dmg_type,
+                fresh,
+                velocity: None,
+                old_inv,
+            },
+        );
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn apply_explosion_hit(
         &mut self,
@@ -6836,6 +6891,7 @@ fn mob_type_name(kind: super::mobs::MobKind) -> &'static str {
         MobKind::Drowned => "drowned",
         MobKind::Vindicator => "vindicator",
         MobKind::Evoker => "evoker",
+        MobKind::ElderGuardian => "elder_guardian",
         MobKind::Skeleton => "skeleton",
         MobKind::Creeper => "creeper",
         MobKind::Blaze => "blaze",

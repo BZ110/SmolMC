@@ -431,6 +431,8 @@ pub const ENTITY_WITHER_SKULL: i32 = 151;
 pub const ENTITY_EVOKER: i32 = 47;
 /// `EntityTypes.EVOKER_FANGS` (generated ENTITY_TYPES index 48).
 pub const ENTITY_EVOKER_FANGS: i32 = 48;
+/// `EntityTypes.ELDER_GUARDIAN` (generated ENTITY_TYPES index 41).
+pub const ENTITY_ELDER_GUARDIAN: i32 = 41;
 pub const ENTITY_VINDICATOR: i32 = 144;
 /// `minecraft:blaze` network id (harness `ENTITY_TYPES` index 14).
 pub const ENTITY_BLAZE: i32 = 14;

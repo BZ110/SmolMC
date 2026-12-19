@@ -74,6 +74,11 @@ pub enum MobKind {
     /// override (the `Attributes` default 2 applies) — it attacks with
     /// `EvokerFangs` and a spell, never a bite.
     Evoker,
+    /// `EntityTypes.ELDER_GUARDIAN`: an `ElderGuardian` — 80 health,
+    /// `ATTACK_DAMAGE` 8, `sized(1.9975, 1.9975)`; the same
+    /// `GuardianAttackGoal` beam with a 60-tick duration, a +2 magic
+    /// part and no >3-block `canContinueToUse` condition.
+    ElderGuardian,
     Skeleton,
     Creeper,
     /// `EntityTypes.BLAZE`: `fireImmune`, 6 attack damage.
@@ -117,6 +122,7 @@ impl MobKind {
             "drowned" => Some(Self::Drowned),
             "vindicator" => Some(Self::Vindicator),
             "evoker" => Some(Self::Evoker),
+            "elder_guardian" => Some(Self::ElderGuardian),
             "skeleton" => Some(Self::Skeleton),
             "creeper" => Some(Self::Creeper),
             "blaze" => Some(Self::Blaze),
@@ -145,6 +151,7 @@ impl MobKind {
             pvp::ENTITY_DROWNED => Some(Self::Drowned),
             pvp::ENTITY_VINDICATOR => Some(Self::Vindicator),
             pvp::ENTITY_EVOKER => Some(Self::Evoker),
+            pvp::ENTITY_ELDER_GUARDIAN => Some(Self::ElderGuardian),
             pvp::ENTITY_SKELETON => Some(Self::Skeleton),
             pvp::ENTITY_CREEPER => Some(Self::Creeper),
             pvp::ENTITY_BLAZE => Some(Self::Blaze),
@@ -168,6 +175,7 @@ impl MobKind {
             Self::Drowned => pvp::ENTITY_DROWNED,
             Self::Vindicator => pvp::ENTITY_VINDICATOR,
             Self::Evoker => pvp::ENTITY_EVOKER,
+            Self::ElderGuardian => pvp::ENTITY_ELDER_GUARDIAN,
             Self::Skeleton => pvp::ENTITY_SKELETON,
             Self::Creeper => pvp::ENTITY_CREEPER,
             Self::Blaze => pvp::ENTITY_BLAZE,
@@ -211,6 +219,8 @@ impl MobKind {
             Self::Guardian => 30.0,
             // `Evoker.createAttributes`: MAX_HEALTH 24.
             Self::Evoker => 24.0,
+            // `ElderGuardian.createAttributes`: MAX_HEALTH 80.
+            Self::ElderGuardian => 80.0,
             // `IronGolem.createAttributes`: MAX_HEALTH 100.
             Self::IronGolem => 100.0,
             Self::Blaze | Self::WitherSkeleton => 20.0,
@@ -239,6 +249,8 @@ impl MobKind {
             Self::Vindicator => (0.6, 1.95),
             // `EntityTypes.EVOKER`: `sized(0.6F, 1.95F)`.
             Self::Evoker => (0.6, 1.95),
+            // `EntityTypes.ELDER_GUARDIAN`: `sized(1.9975F, 1.9975F)`.
+            Self::ElderGuardian => (1.9975, 1.9975),
             Self::Skeleton => (0.3, 1.99),
             Self::Creeper => (0.3, 1.7),
             Self::Blaze => (0.6, 1.8),
@@ -263,6 +275,7 @@ impl MobKind {
                 | Self::Drowned
                 | Self::Vindicator
                 | Self::Evoker
+                | Self::ElderGuardian
                 | Self::Skeleton
                 | Self::Creeper
                 | Self::Blaze
@@ -312,6 +325,8 @@ impl MobKind {
             // `doHurtTarget` override rolls `15/2 + nextInt(15)`).
             Self::IronGolem => 15.0,
             Self::Vindicator => 5.0,
+            // `ElderGuardian.createAttributes`: ATTACK_DAMAGE 8.
+            Self::ElderGuardian => 8.0,
             // No `ATTACK_DAMAGE` override in `Evoker.createAttributes` —
             // the `Attributes` default 2 applies (it never melee-bites;
             // its attack is `EvokerFangs`).
@@ -337,6 +352,7 @@ impl MobKind {
             Self::Drowned => "drowned",
             Self::Vindicator => "vindicator",
             Self::Evoker => "evoker",
+            Self::ElderGuardian => "elder_guardian",
             Self::Skeleton => "skeleton",
             Self::Creeper => "creeper",
             Self::Blaze => "blaze",
@@ -401,6 +417,9 @@ impl MobKind {
             // LIMIT: the evoker totem/enchanter loot table is the drops
             // lane's; no combat row asserts it.
             Self::Evoker => vec![],
+            // LIMIT: the elder guardian loot table is the drops lane's;
+            // no combat row asserts it.
+            Self::ElderGuardian => vec![],
             Self::Skeleton => vec![Item::Bone, Item::Arrow],
             Self::Creeper => vec![Item::Gunpowder],
             // LIMIT: no blaze_rod in the item catalog; no combat row
@@ -441,6 +460,10 @@ pub(super) struct Mob {
     /// `Entity.UUID` (`UUID:[I;..]`): a fixed UUID recorded at spawn so a
     /// projectile's `Owner` UUID resolves back to this entity.
     pub uuid: Option<[u8; 16]>,
+    /// `GuardianAttackGoal.attackTime`: `None` while the goal is inactive;
+    /// otherwise the beam charge (`start` sets −10, `tick` pre-increments,
+    /// entity event 21 at 0, the beam fires at the duration).
+    pub beam_ticks: Option<i32>,
     /// `ArmorStand` NBT flags (see [`super::StandFlags`]); false for mobs.
     pub stand_invisible: bool,
     pub stand_marker: bool,
@@ -775,6 +798,7 @@ impl InstanceDir {
             owner: None,
             no_ai: false,
             uuid: None,
+            beam_ticks: None,
             stand_invisible: false,
             stand_marker: false,
             stand_invulnerable: false,
@@ -1805,6 +1829,53 @@ impl InstanceDir {
                             aggressive = now >= since + Duration::from_millis(250)
                                 && mob.attack_cd_until.saturating_duration_since(now)
                                     < Duration::from_millis(500);
+                        }
+                        // `GuardianAttackGoal` — the beam: a target further
+                        // than 3 blocks away (`GuardianAttackSelector` /
+                        // `canContinueToUse`) with line of sight. `attackTime`
+                        // starts at −10 (`start`); entity event 21 goes out
+                        // at 0 and at `getAttackDuration()` (80; the elder
+                        // 60) the magic part and `doHurtTarget` land in the
+                        // same tick — the magic hit opens the hurt window, so
+                        // the melee lands as the difference with no second
+                        // DamageEvent and the total is the scaled melee.
+                        MobKind::Guardian | MobKind::ElderGuardian => {
+                            let elder = mob.kind == MobKind::ElderGuardian;
+                            let duration = if elder { 60 } else { 80 };
+                            if d2 <= 9.0 || !can_see {
+                                // `stop()` / `setTarget(null)`: the goal
+                                // drops and `attackTime` resets.
+                                mob.beam_ticks = None;
+                            } else {
+                                let t = mob.beam_ticks.unwrap_or(-10) + 1;
+                                if t == 0 {
+                                    self.broadcast_mob(
+                                        &mob.viewers,
+                                        vec![pvp::entity_event(id, 21)],
+                                    );
+                                    mob.beam_ticks = Some(t);
+                                } else if t >= duration {
+                                    let mut magic = 1.0f32;
+                                    if self.rules.difficulty() == 3 {
+                                        magic += 2.0;
+                                    }
+                                    if elder {
+                                        magic += 2.0;
+                                    }
+                                    // The magic part first: its DamageEvent
+                                    // (`indirect_magic`, guardian/guardian)
+                                    // opens the 10-tick window the melee
+                                    // part lands inside.
+                                    self.apply_beam_magic_hit(id, pid, magic, now);
+                                    melee_hit = Some((pid, mob.kind.attack_damage(), dtype));
+                                    // `setTarget(null)`: the goal stops and
+                                    // `attackTime` resets (the nearest-target
+                                    // scan re-selects on a later tick).
+                                    mob.beam_ticks = None;
+                                } else {
+                                    mob.beam_ticks = Some(t);
+                                }
+                            }
                         }
                         MobKind::Skeleton => {
                             aggressive = true;
