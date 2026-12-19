@@ -437,6 +437,8 @@ pub const ENTITY_ELDER_GUARDIAN: i32 = 41;
 pub const ENTITY_CHICKEN: i32 = 26;
 /// `EntityTypes.WITHER` (generated ENTITY_TYPES index 149).
 pub const ENTITY_WITHER: i32 = 149;
+/// `EntityTypes.WITCH` (generated ENTITY_TYPES index 148).
+pub const ENTITY_WITCH: i32 = 148;
 pub const ENTITY_VINDICATOR: i32 = 144;
 /// `minecraft:blaze` network id (harness `ENTITY_TYPES` index 14).
 pub const ENTITY_BLAZE: i32 = 14;

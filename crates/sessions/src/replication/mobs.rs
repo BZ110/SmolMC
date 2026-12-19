@@ -74,6 +74,10 @@ pub enum MobKind {
     /// override (the `Attributes` default 2 applies) — it attacks with
     /// `EvokerFangs` and a spell, never a bite.
     Evoker,
+    /// `EntityTypes.WITCH`: 26 health; `Witch.getDamageAfterMagicAbsorb`:
+    /// damage types in `#witch_resistant_to` (magic, indirect_magic,
+    /// sonic_boom, thorns) take 15% of the post-armor amount.
+    Witch,
     /// `EntityTypes.ELDER_GUARDIAN`: an `ElderGuardian` — 80 health,
     /// `ATTACK_DAMAGE` 8, `sized(1.9975, 1.9975)`; the same
     /// `GuardianAttackGoal` beam with a 60-tick duration, a +2 magic
@@ -132,6 +136,7 @@ impl MobKind {
             "elder_guardian" => Some(Self::ElderGuardian),
             "chicken" => Some(Self::Chicken),
             "wither" => Some(Self::WitherBoss),
+            "witch" => Some(Self::Witch),
             "skeleton" => Some(Self::Skeleton),
             "creeper" => Some(Self::Creeper),
             "blaze" => Some(Self::Blaze),
@@ -163,6 +168,7 @@ impl MobKind {
             pvp::ENTITY_ELDER_GUARDIAN => Some(Self::ElderGuardian),
             pvp::ENTITY_CHICKEN => Some(Self::Chicken),
             pvp::ENTITY_WITHER => Some(Self::WitherBoss),
+            pvp::ENTITY_WITCH => Some(Self::Witch),
             pvp::ENTITY_SKELETON => Some(Self::Skeleton),
             pvp::ENTITY_CREEPER => Some(Self::Creeper),
             pvp::ENTITY_BLAZE => Some(Self::Blaze),
@@ -189,6 +195,7 @@ impl MobKind {
             Self::ElderGuardian => pvp::ENTITY_ELDER_GUARDIAN,
             Self::Chicken => pvp::ENTITY_CHICKEN,
             Self::WitherBoss => pvp::ENTITY_WITHER,
+            Self::Witch => pvp::ENTITY_WITCH,
             Self::Skeleton => pvp::ENTITY_SKELETON,
             Self::Creeper => pvp::ENTITY_CREEPER,
             Self::Blaze => pvp::ENTITY_BLAZE,
@@ -238,6 +245,8 @@ impl MobKind {
             Self::Chicken => 4.0,
             // `WitherBoss.createAttributes`: MAX_HEALTH 300.
             Self::WitherBoss => 300.0,
+            // `Witch.createAttributes`: MAX_HEALTH 26.
+            Self::Witch => 26.0,
             // `IronGolem.createAttributes`: MAX_HEALTH 100.
             Self::IronGolem => 100.0,
             Self::Blaze | Self::WitherSkeleton => 20.0,
@@ -266,6 +275,8 @@ impl MobKind {
             Self::Vindicator => (0.6, 1.95),
             // `EntityTypes.EVOKER`: `sized(0.6F, 1.95F)`.
             Self::Evoker => (0.6, 1.95),
+            // `EntityTypes.WITCH`: `sized(0.6F, 1.95F)`.
+            Self::Witch => (0.6, 1.95),
             // `EntityTypes.ELDER_GUARDIAN`: `sized(1.9975F, 1.9975F)`.
             Self::ElderGuardian => (1.9975, 1.9975),
             // `EntityTypes.CHICKEN`: `sized(0.4F, 0.7F)`.
@@ -380,6 +391,7 @@ impl MobKind {
             Self::ElderGuardian => "elder_guardian",
             Self::Chicken => "chicken",
             Self::WitherBoss => "wither",
+            Self::Witch => "witch",
             Self::Skeleton => "skeleton",
             Self::Creeper => "creeper",
             Self::Blaze => "blaze",
@@ -444,6 +456,9 @@ impl MobKind {
             // LIMIT: the evoker totem/enchanter loot table is the drops
             // lane's; no combat row asserts it.
             Self::Evoker => vec![],
+            // LIMIT: the witch loot table is not modelled; no row asserts
+            // witch drops.
+            Self::Witch => vec![],
             // LIMIT: the elder guardian loot table is the drops lane's;
             // no combat row asserts it.
             Self::ElderGuardian => vec![],
@@ -1601,6 +1616,18 @@ impl InstanceDir {
         });
         let actual_damage = if armor && !bypass_armor && mob.kind.armor() > 0. {
             crate::inventory::after_armor(actual_damage, mob.kind.armor(), 0.)
+        } else {
+            actual_damage
+        };
+        // `Witch.getDamageAfterMagicAbsorb`: a witch takes 15% of the
+        // (post-armor) amount from `#witch_resistant_to` types (magic,
+        // indirect_magic, sonic_boom, thorns).
+        let actual_damage = if mob.kind == MobKind::Witch
+            && attribution.is_some_and(|(dtype, _, _)| {
+                crate::damage::info(dtype)
+                    .is_some_and(|i| i.is(crate::damage::TAG_WITCH_RESISTANT_TO))
+            }) {
+            actual_damage * 0.15
         } else {
             actual_damage
         };

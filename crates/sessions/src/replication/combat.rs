@@ -1100,7 +1100,31 @@ impl InstanceDir {
         } else {
             [0.0; 3]
         };
-        self.mob_hurt_attribution(target, amount, impulse, attribution, now)
+        let hurt = self.mob_hurt_attribution(target, amount, impulse, attribution, now);
+        // `Guardian.hurtServer`: a stationary guardian reflects 2.0 thorns
+        // at the direct living attacker unless the damage type avoids
+        // `#avoids_guardian_thorns` — thorns itself carries that tag, so
+        // the one check covers both vanilla gates.
+        if hurt
+            && self
+                .mobs
+                .entities
+                .get(&target)
+                .is_some_and(|m| m.kind == super::mobs::MobKind::Guardian)
+            && dmg::info(type_id)
+                .is_none_or(|t| t.tags & crate::damage::TAG_AVOIDS_GUARDIAN_THORNS == 0)
+            && let Some(causing) = causing
+        {
+            let dtype = self
+                .members
+                .get(&causing)
+                .and_then(|m| m.game.clone())
+                .map(|g| g.lock().unwrap().damage_types.thorns);
+            if let Some(dtype) = dtype {
+                self.apply_thorns_reflection(target, causing, dtype, now);
+            }
+        }
+        hurt
     }
 
     /// `Entity.getDisplayName` for a death message: a player's team-
@@ -7026,6 +7050,7 @@ fn mob_type_name(kind: super::mobs::MobKind) -> &'static str {
         MobKind::ElderGuardian => "elder_guardian",
         MobKind::Chicken => "chicken",
         MobKind::WitherBoss => "wither",
+        MobKind::Witch => "witch",
         MobKind::Skeleton => "skeleton",
         MobKind::Creeper => "creeper",
         MobKind::Blaze => "blaze",
