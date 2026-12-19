@@ -2210,6 +2210,15 @@ impl InstanceDir {
         let Some((_, fresh)) = game.hurt(damage, now, hit_source) else {
             return false;
         };
+        // `LivingEntity.resolveMobResponsibleForDamage` sets `lastHurtByMob`
+        // on the victim; `OwnerHurtByTargetGoal` then makes a tamed wolf
+        // target whoever hurt its owner. Mirrored here: every wolf owned by
+        // the victim goes angry at the attacker.
+        for mob in self.mobs.entities.values_mut() {
+            if mob.kind == crate::replication::mobs::MobKind::Wolf && mob.owner == Some(target) {
+                mob.anger_target = Some((source, now + std::time::Duration::from_secs(60)));
+            }
+        }
         game.schedule_regen(now);
         // `LivingEntity.checkTotemDeathProtection` (`DeathProtection`): a lethal
         // hit whose damage type does not bypass invulnerability is survived
@@ -6618,6 +6627,7 @@ fn mob_type_name(kind: super::mobs::MobKind) -> &'static str {
         MobKind::Cow => "cow",
         MobKind::Pig => "pig",
         MobKind::Sheep => "sheep",
+        MobKind::Wolf => "wolf",
         MobKind::Zombie => "zombie",
         MobKind::Husk => "husk",
         MobKind::Guardian => "guardian",

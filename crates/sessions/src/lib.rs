@@ -1458,9 +1458,9 @@ impl Service {
         kind: &str,
         pos: [f64; 3],
     ) -> Result<i32, control::ControlError> {
-        self.spawn_mob_inner(world, kind, pos, None).await
+        self.spawn_mob_inner(world, kind, pos, None, None).await
     }
-    /// `/summon`-style spawn with an SNBT tag (equipment mainhand).
+    /// `/summon`-style spawn with an SNBT tag (equipment mainhand + owner).
     pub async fn spawn_mob_configured(
         &self,
         world: WorldHandle,
@@ -1473,6 +1473,7 @@ impl Service {
             kind,
             pos,
             commands::handlers::equipment_from_snbt(nbt),
+            commands::handlers::owner_from_snbt(nbt),
         )
         .await
     }
@@ -1482,6 +1483,7 @@ impl Service {
         kind: &str,
         pos: [f64; 3],
         equipment: Option<smolmc_protocol_777::pvp::Item>,
+        owner: Option<[u8; 16]>,
     ) -> Result<i32, control::ControlError> {
         let Some(mob_kind) = replication::mobs::MobKind::from_name(kind) else {
             return Err(control::ControlError::InvalidRequest);
@@ -1502,6 +1504,7 @@ impl Service {
                     stand: replication::StandFlags::default(),
                     hang: replication::HangFlags::default(),
                     veh: replication::VehFlags::default(),
+                    owner,
                     reply: Some(tx),
                 },
             )

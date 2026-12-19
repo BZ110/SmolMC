@@ -879,6 +879,36 @@ fn motion(nbt: Option<&Value>) -> [f64; 3] {
     }
 }
 
+/// `TamableAnimal` owner UUID from a summon tag: `Owner:[I;...]` holds four
+/// big-endian ints, most significant first (`UUIDUtil.uuidToIntArray`).
+fn owner_uuid(nbt: Option<&Value>) -> Option<[u8; 16]> {
+    let Some(Value::Nbt(tag)) = nbt else {
+        return None;
+    };
+    uuid_from_tag(tag)
+}
+
+fn uuid_from_tag(tag: &super::snbt::Tag) -> Option<[u8; 16]> {
+    let Some(super::snbt::Tag::IntArray(w)) = tag.get("Owner") else {
+        return None;
+    };
+    if w.len() != 4 {
+        return None;
+    }
+    let mut u = [0u8; 16];
+    for (i, word) in w.iter().enumerate() {
+        u[i * 4..][..4].copy_from_slice(&word.to_be_bytes());
+    }
+    Some(u)
+}
+
+/// `TamableAnimal` owner UUID from a raw SNBT string (service/control API).
+pub(crate) fn owner_from_snbt(nbt: Option<&str>) -> Option<[u8; 16]> {
+    let mut r = super::reader::Reader::new(nbt?);
+    let tag = super::snbt::parse_compound(&mut r).ok()?;
+    uuid_from_tag(&tag)
+}
+
 /// The world-simulated entities `/summon` creates, with their NBT.
 /// `Equipment.mainhand` of a summon tag: item id, count and the
 /// `minecraft:enchantments` data component (the `/enchant` wire encoding).
@@ -1182,6 +1212,7 @@ pub fn summon(ctx: &mut Ctx<'_>) -> R {
             stand: stand_flags(ctx.arg("nbt")),
             hang: hang_flags(ctx.arg("nbt")),
             veh: veh_flags(ctx.arg("nbt")),
+            owner: owner_uuid(ctx.arg("nbt")),
             reply: None,
         },
     )?;

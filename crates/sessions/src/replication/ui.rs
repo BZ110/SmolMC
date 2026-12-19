@@ -352,6 +352,7 @@ impl InstanceDir {
                 stand,
                 hang,
                 veh,
+                owner,
                 reply,
             } => {
                 let spawned = self
@@ -373,6 +374,18 @@ impl InstanceDir {
                     mob.velocity = veh.motion;
                     mob.veh_no_gravity = veh.no_gravity;
                     mob.veh_invulnerable = veh.invulnerable;
+                }
+                // `TamableAnimal` owner: resolve the summon NBT UUID to
+                // the owner's entity id via the member roster.
+                if let Some(uuid) = owner
+                    && spawned != 0
+                    && let Some(mob) = self.mobs.entities.get_mut(&spawned)
+                {
+                    mob.owner = self
+                        .members
+                        .iter()
+                        .find(|(_, m)| m.profile.uuid == uuid)
+                        .map(|(id, _)| *id);
                 }
                 // The spawn packets went out before the NBT flags landed;
                 // a frame's content follows as its own `DATA_ITEM` update.

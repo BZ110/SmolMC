@@ -212,6 +212,10 @@ pub enum WorldOp {
         hang: HangFlags,
         /// `VehicleEntity` NBT flags; ignored by every other kind.
         veh: VehFlags,
+        /// `TamableAnimal` owner UUID from `Owner:[I;..]` summon NBT;
+        /// resolved to the owner's entity id at spawn (ignored by other
+        /// kinds). `None` when the tag carries no owner.
+        owner: Option<[u8; 16]>,
         reply: Option<oneshot::Sender<i32>>,
     },
     /// `/kill @e[type=<mob>]`: `Entity.kill` on every mob of `kind`.

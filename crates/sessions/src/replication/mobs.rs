@@ -45,6 +45,11 @@ pub enum MobKind {
     Cow,
     Pig,
     Sheep,
+    /// `EntityTypes.WOLF`: a tameable animal — 8 health, `ATTACK_DAMAGE`
+    /// 4. Neutral until provoked: a tamed wolf with an owner retaliates
+    /// against whoever hurt its owner (`OwnerHurtByTargetGoal`), and only
+    /// then closes to melee-bite it.
+    Wolf,
     Zombie,
     /// `EntityTypes.HUSK`: a desert `Zombie` subclass — same damage,
     /// armor, drops and daylight burning; a landed hit with an empty
@@ -100,6 +105,7 @@ impl MobKind {
             "cow" => Some(Self::Cow),
             "pig" => Some(Self::Pig),
             "sheep" => Some(Self::Sheep),
+            "wolf" => Some(Self::Wolf),
             "zombie" => Some(Self::Zombie),
             "husk" => Some(Self::Husk),
             "guardian" => Some(Self::Guardian),
@@ -126,6 +132,7 @@ impl MobKind {
             pvp::ENTITY_COW => Some(Self::Cow),
             pvp::ENTITY_PIG => Some(Self::Pig),
             pvp::ENTITY_SHEEP => Some(Self::Sheep),
+            pvp::ENTITY_WOLF => Some(Self::Wolf),
             pvp::ENTITY_ZOMBIE => Some(Self::Zombie),
             pvp::ENTITY_HUSK => Some(Self::Husk),
             pvp::ENTITY_GUARDIAN => Some(Self::Guardian),
@@ -147,6 +154,7 @@ impl MobKind {
             Self::Cow => pvp::ENTITY_COW,
             Self::Pig => pvp::ENTITY_PIG,
             Self::Sheep => pvp::ENTITY_SHEEP,
+            Self::Wolf => pvp::ENTITY_WOLF,
             Self::Zombie => pvp::ENTITY_ZOMBIE,
             Self::Husk => pvp::ENTITY_HUSK,
             Self::Guardian => pvp::ENTITY_GUARDIAN,
@@ -184,6 +192,8 @@ impl MobKind {
         match self {
             Self::Cow | Self::Pig => 10.0,
             Self::Sheep => 8.0,
+            // `Wolf.createAttributes`: MAX_HEALTH 8.
+            Self::Wolf => 8.0,
             Self::Zombie
             | Self::Husk
             | Self::Drowned
@@ -209,6 +219,8 @@ impl MobKind {
             Self::Cow => (0.45, 1.4),
             Self::Pig => (0.45, 0.9),
             Self::Sheep => (0.45, 1.3),
+            // `EntityTypes` registered wolf size.
+            Self::Wolf => (0.6, 0.8),
             Self::Zombie | Self::Husk | Self::Drowned => (0.3, 1.95),
             // LIMIT: the vanilla `EntityType` builder dimensions; no row
             // asserts the guardian hitbox.
@@ -290,6 +302,8 @@ impl MobKind {
             Self::Vindicator => 5.0,
             Self::Blaze => 6.0,
             Self::WitherSkeleton => 2.0,
+            // `Wolf.createAttributes`: ATTACK_DAMAGE 4.
+            Self::Wolf => 4.0,
             _ => 0.0,
         }
     }
@@ -299,6 +313,7 @@ impl MobKind {
             Self::Cow => "cow",
             Self::Pig => "pig",
             Self::Sheep => "sheep",
+            Self::Wolf => "wolf",
             Self::Zombie => "zombie",
             Self::Husk => "husk",
             Self::Guardian => "guardian",
@@ -352,6 +367,8 @@ impl MobKind {
                 };
                 vec![mutton.with_count(1 + rng[0] % 2)]
             }
+            // LIMIT: no wolf loot table yet; no combat row asserts wolf drops.
+            Self::Wolf => vec![],
             Self::Zombie | Self::Husk | Self::Drowned => {
                 vec![Item::RottenFlesh.with_count(1 + (rng[0] % 2))]
             }
@@ -394,6 +411,10 @@ pub(super) struct Mob {
     /// `EquipmentSlot.MAINHAND` stack from `/summon` NBT (`Equipment`);
     /// `None` for natural spawns without equipment.
     pub equipment: Option<Item>,
+    /// `TamableAnimal.owner`: the player entity id recorded by `Owner:[I;..]`
+    /// summon NBT. Only a tamed wolf retaliates for its owner, so this is
+    /// set at spawn and never changes.
+    pub owner: Option<i32>,
     /// `ArmorStand` NBT flags (see [`super::StandFlags`]); false for mobs.
     pub stand_invisible: bool,
     pub stand_marker: bool,
@@ -438,8 +459,9 @@ pub(super) struct Mob {
     aggressive: bool,
     /// `HurtByTargetGoal` / `Mob.lastHurtByMob`: an `IronGolem` only
     /// engages the entity that hurt it (it is otherwise neutral). Holds
-    /// `(attacker, expiry)`; `None` until a golem takes a hit.
-    anger_target: Option<(i32, Instant)>,
+    /// `(attacker, expiry)`; `None` until a golem takes a hit. A tamed
+    /// `Wolf` uses the same field for `OwnerHurtByTargetGoal` retaliation.
+    pub(super) anger_target: Option<(i32, Instant)>,
     bow: Option<BowGoal>,
     swell_ticks: i32,
     swelling: bool,
@@ -724,6 +746,7 @@ impl InstanceDir {
             health,
             on_ground: false,
             equipment,
+            owner: None,
             stand_invisible: false,
             stand_marker: false,
             stand_invulnerable: false,
@@ -1625,17 +1648,37 @@ impl InstanceDir {
                     .is_some_and(husbandry::SheepCoat::is_grazing);
             let mut swelling = mob.swelling && !able_to_move && mob.death_at.is_none();
             let mut aggressive = mob.aggressive && !able_to_move && mob.death_at.is_none();
-            if able_to_move && mob.kind.is_hostile() {
-                let nearest = targets
-                    .iter()
-                    .map(|&(pid, tp, dt)| {
-                        let d2 = (tp[0] - mob.position[0]).powi(2)
-                            + (tp[1] - mob.position[1]).powi(2)
-                            + (tp[2] - mob.position[2]).powi(2);
-                        (d2, pid, tp, dt)
-                    })
-                    .filter(|&(d2, _, _, _)| d2 <= 256.0)
-                    .min_by(|a, b| a.0.total_cmp(&b.0));
+            // `OwnerHurtByTargetGoal`: a tamed wolf is neutral until its
+            // owner is hurt, then engages the attacker while the anger
+            // lasts. It is not `is_hostile`, so gate it on the anger target.
+            let wolf_angry =
+                mob.kind == MobKind::Wolf && mob.anger_target.is_some_and(|(_, until)| now < until);
+            if able_to_move && (mob.kind.is_hostile() || wolf_angry) {
+                let nearest = if mob.kind == MobKind::Wolf {
+                    // The anger target is the only candidate; skip the
+                    // nearest-player scan (the wolf does not mob-aggro).
+                    let (aid, _) = mob.anger_target.expect("wolf_angry gate");
+                    targets
+                        .iter()
+                        .find(|&&(pid, _, _)| pid == aid)
+                        .map(|&(pid, tp, dt)| {
+                            let d2 = (tp[0] - mob.position[0]).powi(2)
+                                + (tp[1] - mob.position[1]).powi(2)
+                                + (tp[2] - mob.position[2]).powi(2);
+                            (d2, pid, tp, dt)
+                        })
+                } else {
+                    targets
+                        .iter()
+                        .map(|&(pid, tp, dt)| {
+                            let d2 = (tp[0] - mob.position[0]).powi(2)
+                                + (tp[1] - mob.position[1]).powi(2)
+                                + (tp[2] - mob.position[2]).powi(2);
+                            (d2, pid, tp, dt)
+                        })
+                        .filter(|&(d2, _, _, _)| d2 <= 256.0)
+                        .min_by(|a, b| a.0.total_cmp(&b.0))
+                };
 
                 if let Some((d2, pid, tp, dtype)) = nearest {
                     let dist = d2.sqrt().max(0.01);
@@ -1660,7 +1703,8 @@ impl InstanceDir {
                         | MobKind::Husk
                         | MobKind::Vindicator
                         | MobKind::IronGolem
-                        | MobKind::WitherSkeleton => {
+                        | MobKind::WitherSkeleton
+                        | MobKind::Wolf => {
                             let since = *mob.chasing_since.get_or_insert(now);
                             if dist > 1.2 || !can_see {
                                 navigation_goal = Some((tp, 0.13));
