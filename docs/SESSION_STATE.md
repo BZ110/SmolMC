@@ -1,5 +1,16 @@
 # Engineering Milestone & Test-Run Log
 
+## 2026-12-19 · edge_tax_bat_* bat family (10 dual scenarios + self-check)
+
+Committed `c751ec5` on `39f0577` (local, NOT pushed). Resting-flag laws
+(DATA_ID_FLAGS=16; absent-BatFlags = AWAKE — summon always loads), punch-wake
+zero-1025 ordering, death-only sound on lethal hits, spawn ladder, NoAI
+freeze. Gate-1 automated non-author review ACCEPT_WITH_RESIDUALS → R1-R4
+comment/doc fold (NOT independent human review); live SmolMC 10 uniform
+ENT-edge_bat-01 reds + self-check rc=101 reproduced on integrated bytes
+(shard-kt97es1o); live unmodified Stock 26.3 10/10 threads=1; Gate-4 4/4
+killed + flaky-anchor rejection. See [HANDOFF.md](vanilla-likeness/HANDOFF.md).
+
 ## 2026-12-19 · edge_tax_cubes_* slime + magma_cube (10 dual scenarios + self-check)
 
 Committed `8598403` on `eb14292` (local, NOT pushed; entities namespace

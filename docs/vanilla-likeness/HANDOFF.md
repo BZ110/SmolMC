@@ -1,5 +1,30 @@
 # vanilla-likeness HANDOFF (resume here)
 
+## edge_tax_bat_* (bat resting/wake/flight) integrated, 2026-12-19
+
+Based on `39f0577`, committed `c751ec5` (local, NOT pushed). **Gate-1
+fresh validator ACCEPT_WITH_RESIDUALS (automated non-author review; NOT
+independent human review)** for the BAT family (10 dual! families = 20
+rows + 1 self-check; probe files ship as Q1 lineage witnesses — strict
+subsets of the law rows, flagged R1): DATA_ID_FLAGS=16 BYTE (AmbientCreature
+extends Mob directly; chain Entity 0-7/LivingEntity 8-14/Mob 15/Bat 16),
+B-D1 resting semantics (SummonCommand always loads → readAdditionalSaveData
+overwrites ctor setResting(true) → absent/0b = AWAKE, only BatFlags:1b
+rests — the scout memo's premise falsified by stock probe round 1), B-D4
+punch-wake ordering (packet-first → hurtServer wakes before the wake branch
+→ ZERO LevelEvent 1025 on punch), B-D5 sound exclusivity (lethal hit =
+death sound ONLY, LivingEntity.hurt:1331-1343; pitch [0.76,1.14] via
+SoundEntity.id exact attribution), spawn ladder, ceiling/noai scenes, NoAI
+health freeze. R1-R4 coordinator fold (comments/docs only; mask ID
+unchanged). Gate-2 reproduced on integrated bytes (self-check + 10 uniform
+ENT-edge_bat-01 reds + 10 ignored, rc=101, shard-kt97es1o); Gate-3 stock
+10/10 threads=1 (shard-rncwgomj); Gate-4 M1-M4 killed + pitch-band anchor
+rejection (flaky ~27% kill prob). Exclusions with mechanism: B8 fall
+immunity (empty checkFallDamage + NoAI-no-gravity + y-lock), B5 FLAP
+(packet Type enum 0-13; registry id 24 unrepresentable), B9 ambient
+(unbounded server RNG). Next: trio evidence-fix round in flight (F3 flake
+bound rerun), then phantom/ghast → projectile/AEC → remainder cluster.
+
 ## edge_tax_cubes_* (slime + magma_cube) integrated, 2026-12-19
 
 Based on `eb14292`, committed `8598403` (local, NOT pushed). **Gate-1
