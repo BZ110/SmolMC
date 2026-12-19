@@ -1588,6 +1588,8 @@ impl Service {
                     kind,
                     amplifier,
                     duration_ticks,
+                    show_particles: true,
+                    show_icon: true,
                 },
             )
             .map_err(|_| control::ControlError::Backpressure)

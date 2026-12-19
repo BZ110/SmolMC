@@ -298,7 +298,15 @@ impl InstanceDir {
             if !game.dead
                 && let Some(pkt) = game
                     .effects
-                    .apply(target, crate::effects::EffectKind::Wither, 0, 200, now)
+                    .apply(
+                        target,
+                        crate::effects::EffectKind::Wither,
+                        0,
+                        200,
+                        true,
+                        true,
+                        now,
+                    )
                     .packet
             {
                 self.broadcast_critical(target, vec![pkt], true);
@@ -324,6 +332,8 @@ impl InstanceDir {
                         crate::effects::EffectKind::Hunger,
                         0,
                         duration_ticks,
+                        true,
+                        true,
                         now,
                     )
                     .packet
@@ -915,6 +925,29 @@ impl InstanceDir {
                 return false;
             }
             let amount = amount.max(0.);
+            // `ServerPlayer.hurtServer` shield block: a damage type without
+            // `#bypasses_shield` is fully stopped by a raised shield whose
+            // arc faces the source. A full block makes `hurtServer` return
+            // false (the `/damage` command then reports invulnerable).
+            if !t.is(dmg::TAG_BYPASSES_SHIELD)
+                && let Some(src) = source_pos
+                && self.try_block_shield(
+                    &mut game,
+                    ShieldHit {
+                        target,
+                        source_pos: src,
+                        target_pose,
+                        damage: amount,
+                        attacker_is_axe: false,
+                        damage_type: cause.type_id,
+                        source: 0,
+                        packet_phase: true,
+                    },
+                    now,
+                )
+            {
+                return false;
+            }
             let amount =
                 if t.is(dmg::TAG_DAMAGES_HELMET) && game.inventory.slots[5] != pvp::Item::Empty {
                     if game.item_config.policy != gameplay::InventoryPolicy::ArenaKit {
@@ -2459,9 +2492,20 @@ impl InstanceDir {
         kind: crate::effects::EffectKind,
         amplifier: u8,
         duration_ticks: i32,
+        show_particles: bool,
+        show_icon: bool,
         now: Instant,
     ) {
-        self.apply_effect_with(id, kind, amplifier, duration_ticks, now, false);
+        self.apply_effect_with(
+            id,
+            kind,
+            amplifier,
+            duration_ticks,
+            show_particles,
+            show_icon,
+            now,
+            false,
+        );
     }
 
     /// A potion's effects (`PotionContents.applyToLivingEntity`): instant
@@ -2475,7 +2519,7 @@ impl InstanceDir {
         duration_ticks: i32,
         now: Instant,
     ) {
-        self.apply_effect_with(id, kind, amplifier, duration_ticks, now, true);
+        self.apply_effect_with(id, kind, amplifier, duration_ticks, true, true, now, true);
     }
 
     fn apply_effect_with(
@@ -2484,6 +2528,8 @@ impl InstanceDir {
         kind: crate::effects::EffectKind,
         amplifier: u8,
         duration_ticks: i32,
+        show_particles: bool,
+        show_icon: bool,
         now: Instant,
         immediate_instant: bool,
     ) {
@@ -2510,7 +2556,15 @@ impl InstanceDir {
                     dmg = Some((harm, game.damage_types.magic));
                 }
             } else {
-                let res = game.effects.apply(id, kind, amplifier, duration_ticks, now);
+                let res = game.effects.apply(
+                    id,
+                    kind,
+                    amplifier,
+                    duration_ticks,
+                    show_particles,
+                    show_icon,
+                    now,
+                );
                 if let Some(pkt) = res.packet {
                     own.push(pkt);
                 }
@@ -2735,7 +2789,7 @@ impl InstanceDir {
                     (crate::effects::EffectKind::Absorption, 1, 100),
                     (crate::effects::EffectKind::FireResistance, 0, 800),
                 ] {
-                    let res = game.effects.apply(target, kind, amp, dur, now);
+                    let res = game.effects.apply(target, kind, amp, dur, true, true, now);
                     if let Some(pkt) = res.packet {
                         totem_pkts.push(pkt);
                     }

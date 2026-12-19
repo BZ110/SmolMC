@@ -467,6 +467,10 @@ pub enum PlayerOp {
         kind: crate::effects::EffectKind,
         amplifier: u8,
         duration_ticks: i32,
+        /// `MobEffectInstance` `showsParticles`/`showIcon` (the `/effect
+        /// give` `hideParticles` argument inverts both).
+        show_particles: bool,
+        show_icon: bool,
     },
     ClearEffects,
     /// Test/control setup analogue of a synchronized `FoodData` change:

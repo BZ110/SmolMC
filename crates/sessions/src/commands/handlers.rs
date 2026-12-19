@@ -734,6 +734,10 @@ pub fn effect(ctx: &mut Ctx<'_>) -> R {
             ctx.int("seconds").unwrap_or(30)
         };
         let amplifier = ctx.int("amplifier").unwrap_or(0).clamp(0, 255) as u8;
+        // `EffectCommands.giveEffect`: `hideParticles` inverts to the
+        // instance's `showsParticles`, and the 5-arg constructor sets
+        // `showIcon = visible`.
+        let particles = !ctx.bool("hideParticles").unwrap_or(false);
         // Infinite durations use SmolMC's longest supported duration.
         let ticks = if seconds < 0 {
             20 * 1_000_000
@@ -768,6 +772,8 @@ pub fn effect(ctx: &mut Ctx<'_>) -> R {
                     kind,
                     amplifier,
                     duration_ticks: ticks,
+                    show_particles: particles,
+                    show_icon: particles,
                 },
             )?;
             count += 1;

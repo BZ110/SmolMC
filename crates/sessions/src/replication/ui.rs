@@ -569,7 +569,17 @@ impl InstanceDir {
                 kind,
                 amplifier,
                 duration_ticks,
-            } => self.apply_effect(entity, kind, amplifier, duration_ticks, Instant::now()),
+                show_particles,
+                show_icon,
+            } => self.apply_effect(
+                entity,
+                kind,
+                amplifier,
+                duration_ticks,
+                show_particles,
+                show_icon,
+                Instant::now(),
+            ),
             PlayerOp::ClearEffects => self.clear_effects(entity),
             #[cfg(all(test, feature = "vanilla-likeness"))]
             PlayerOp::SetVitals {

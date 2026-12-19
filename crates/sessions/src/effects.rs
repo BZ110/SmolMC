@@ -490,6 +490,8 @@ impl ActiveEffects {
         kind: EffectKind,
         amplifier: u8,
         duration_ticks: i32,
+        show_particles: bool,
+        show_icon: bool,
         now: Instant,
     ) -> ApplyResult {
         let mut out = ApplyResult::default();
@@ -551,14 +553,25 @@ impl ActiveEffects {
                 expires_at,
                 infinite,
                 next_tick_at: None,
-                show_particles: true,
-                show_icon: true,
+                show_particles,
+                show_icon,
                 hidden: Vec::new(),
             };
             Self::schedule(&mut entry, now);
             self.entries.push(entry);
-            flags = Some(FLAG_VISIBLE | FLAG_SHOW_ICON | FLAG_BLEND);
-            out.particles_changed = true;
+            // `ClientboundUpdateMobEffectPacket`: the flags byte carries
+            // ambient(1) | visible(2) | showIcon(4) | blend(8). A command
+            // `hideParticles` sets visible = showIcon = false, leaving the
+            // blend bit alone.
+            let mut f = FLAG_BLEND;
+            if show_particles {
+                f |= FLAG_VISIBLE;
+            }
+            if show_icon {
+                f |= FLAG_SHOW_ICON;
+            }
+            flags = Some(f);
+            out.particles_changed = show_particles;
         }
         if kind == EffectKind::Absorption {
             // `AbsorptionMobEffect.onEffectStarted` runs for every
@@ -651,7 +664,7 @@ impl ActiveEffects {
             if ticks > 0
                 && let Some(kind) = EffectKind::from_id(id)
             {
-                let res = self.apply(entity_id, kind, amp, ticks.min(72_000), now);
+                let res = self.apply(entity_id, kind, amp, ticks.min(72_000), true, true, now);
                 if let Some(pkt) = res.packet {
                     packets.push(pkt);
                 }
@@ -891,7 +904,11 @@ mod tests {
         let mut e = ActiveEffects::default();
         let t0 = Instant::now();
         // Poison I for 50 ticks: due at remaining 50 and 25 (k = 1, 26).
-        assert!(e.apply(1, EffectKind::Poison, 0, 50, t0).packet.is_some());
+        assert!(
+            e.apply(1, EffectKind::Poison, 0, 50, true, true, t0)
+                .packet
+                .is_some()
+        );
         let mut hits = Vec::new();
         for k in 1..=51u32 {
             let tick = e.tick(1, t0 + ticks(k));
@@ -902,10 +919,22 @@ mod tests {
         assert_eq!(hits, vec![1, 26]);
         assert!(e.entries.is_empty());
         // Strength II (20 ticks) over Strength I (60 ticks): downgrade at 20.
-        assert!(e.apply(1, EffectKind::Strength, 0, 60, t0).packet.is_some());
-        assert!(e.apply(1, EffectKind::Strength, 1, 20, t0).packet.is_some());
+        assert!(
+            e.apply(1, EffectKind::Strength, 0, 60, true, true, t0)
+                .packet
+                .is_some()
+        );
+        assert!(
+            e.apply(1, EffectKind::Strength, 1, 20, true, true, t0)
+                .packet
+                .is_some()
+        );
         // An identical re-application changes nothing.
-        assert!(e.apply(1, EffectKind::Strength, 1, 20, t0).packet.is_none());
+        assert!(
+            e.apply(1, EffectKind::Strength, 1, 20, true, true, t0)
+                .packet
+                .is_none()
+        );
         let tick = e.tick(1, t0 + ticks(20));
         assert_eq!(tick.updated.len(), 1);
         assert_eq!(e.amplifier(EffectKind::Strength), Some(0));
