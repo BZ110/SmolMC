@@ -2125,6 +2125,75 @@ impl InstanceDir {
         );
     }
 
+    /// `ShulkerBullet.onHitEntity`: `mobProjectile(this, livingOwner)` +
+    /// `hurtOrSimulate(source, 4.0F)` — `mob_projectile` scales
+    /// `when_caused_by_living_non_player`, so an owned bullet (the shulker
+    /// cause) scales and an owner-less bullet never does; the cause is the
+    /// living owner or none, direct is always the bullet. A landed hit
+    /// levitates the victim 200 ticks (amplifier 0).
+    pub(super) fn apply_shulker_bullet_hit(
+        &mut self,
+        owner: Option<i32>,
+        bullet_id: i32,
+        target: i32,
+        now: Instant,
+    ) {
+        let owned = owner.is_some();
+        let Some(shared) = self.members.get(&target).and_then(|m| m.game.clone()) else {
+            return;
+        };
+        let damage = if owned {
+            self.rules.scale_damage(4.0)
+        } else {
+            4.0
+        };
+        if damage <= 0.0 {
+            return;
+        }
+        // `DamageSources.mobProjectile(bullet, livingOwner)`: 0 encodes
+        // "none" on the wire (→ −1).
+        let causing = owner.unwrap_or(0);
+        let direct = bullet_id;
+        let (old_inv, dmg_type, fresh) = {
+            let mut game = shared.lock().unwrap();
+            if !game.item_active {
+                return;
+            }
+            let dmg_type = crate::damage::id("minecraft:mob_projectile").unwrap_or(0);
+            game.refresh_terrain();
+            game.advance_motion(now);
+            let old_inv = game.inventory.revision;
+            let hit_source = gameplay::HitSource {
+                damage_type: dmg_type,
+                causing,
+                direct,
+                by_player: false,
+                living: owned,
+            };
+            // `mob_projectile` ∉ `#bypasses_armor`: armor applies.
+            let Some((_, fresh)) = game.hurt_with_armor(damage, now, true, hit_source) else {
+                return;
+            };
+            game.schedule_regen(now);
+            (old_inv, dmg_type, fresh)
+        };
+        self.finish_direct_damage(
+            shared,
+            DirectDamage {
+                target,
+                source: causing,
+                direct,
+                damage_type: dmg_type,
+                fresh,
+                velocity: None,
+                old_inv,
+                blocked: false,
+            },
+        );
+        // `onHitEntity`: levitation 200 (amplifier 0) only on a landed hit.
+        self.apply_potion_effect(target, crate::effects::EffectKind::Levitation, 0, 200, now);
+    }
+
     /// `GuardianAttackGoal` beam magic part: `indirectMagic(guardian,
     /// guardian)` — direct = causing = the guardian — scaled for the
     /// living non-player cause. Lands before `doHurtTarget` in the same
@@ -8346,6 +8415,7 @@ fn mob_type_name(kind: super::mobs::MobKind) -> &'static str {
         MobKind::SulfurCube => "sulfur_cube",
         MobKind::Horse => "horse",
         MobKind::Llama => "llama",
+        MobKind::Shulker => "shulker",
         MobKind::Nautilus => "nautilus",
         MobKind::EnderDragon => "ender_dragon",
         MobKind::Stray => "stray",

@@ -433,6 +433,8 @@ pub const ENTITY_SHULKER_BULLET: i32 = 116;
 pub const ENTITY_LLAMA: i32 = 79;
 /// `llama_spit` — generated ENTITY_TYPES index.
 pub const ENTITY_LLAMA_SPIT: i32 = 80;
+/// `shulker` — generated ENTITY_TYPES index.
+pub const ENTITY_SHULKER: i32 = 115;
 /// `block_display` — generated ENTITY_TYPES index.
 pub const ENTITY_BLOCK_DISPLAY: i32 = 15;
 /// `item_display` — generated ENTITY_TYPES index.

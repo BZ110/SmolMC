@@ -402,12 +402,11 @@ impl InstanceDir {
                         motion,
                         true,
                     ),
-                    super::Summoned::ShulkerBullet => self.sim_spawn_special(
-                        super::entities::SpecialKind::ShulkerBullet,
-                        pos,
-                        [0.; 3],
-                        true,
-                    ),
+                    super::Summoned::ShulkerBullet {
+                        target_delta,
+                        target,
+                        owner,
+                    } => self.sim_spawn_shulker_bullet(pos, target_delta, target, owner),
                     super::Summoned::BlockDisplay => self.sim_spawn_special(
                         super::entities::SpecialKind::BlockDisplay,
                         pos,

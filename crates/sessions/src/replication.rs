@@ -435,8 +435,16 @@ pub enum Summoned {
     BreezeWindCharge {
         motion: [f64; 3],
     },
-    /// `shulker_bullet` (stationary in the parity fixtures).
-    ShulkerBullet,
+    /// `shulker_bullet`: a homing `Projectile`. `Target` = the victim UUID,
+    /// `TXD/TYD/TZD` = the homing `targetDelta`, `Owner` = the shulker UUID.
+    /// A bullet summoned without `Target` stays stationary (the parity
+    /// fixtures punch it); one with a resolved living `Target` homes and
+    /// hurts on contact.
+    ShulkerBullet {
+        target_delta: [f64; 3],
+        target: Option<[u8; 16]>,
+        owner: Option<[u8; 16]>,
+    },
     BlockDisplay,
     ItemDisplay,
     TextDisplay,

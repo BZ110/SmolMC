@@ -325,6 +325,17 @@ pub(super) struct Special {
     /// The velocity last published in a SetEntityMotion (deflection sync).
     pub synced: [f64; 3],
     pub viewers: HashSet<i32>,
+    /// `ShulkerBullet` homing state — `Some` only for a `shulker_bullet`
+    /// summoned with a `Target`.
+    pub bullet: Option<BulletState>,
+}
+
+/// `ShulkerBullet` flight state: the resolved victim (`Target`), the homing
+/// `targetDelta` (`TXD/TYD/TZD`) and the resolved owner (`Owner`).
+pub(super) struct BulletState {
+    pub target: Option<i32>,
+    pub delta: [f64; 3],
+    pub owner: Option<i32>,
 }
 
 /// `EvokerFangs`: stationary ground spikes. `warmupDelayTicks` decrements
@@ -937,7 +948,7 @@ impl InstanceDir {
         // mid-tick entities), matching the ported timeline.
         self.sim_tick_clouds(now);
         self.sim_tick_throwables(&ctx, now);
-        self.sim_tick_specials();
+        self.sim_tick_specials(now);
         self.sim_tick_bobbers(&ctx, now);
         self.sim_tick_tnts(&ctx, now);
         self.sim_tick_lightning(now);
@@ -1196,6 +1207,68 @@ impl InstanceDir {
                 attack: None,
                 synced: velocity,
                 viewers,
+                bullet: None,
+            },
+        );
+        true
+    }
+
+    /// `/summon shulker_bullet`: resolve the `Target`/`Owner` UUIDs and store
+    /// the homing state. A bullet without a resolvable `Target` stays
+    /// stationary (the fixtures punch it); one with a living `Target` homes.
+    pub(super) fn sim_spawn_shulker_bullet(
+        &mut self,
+        position: [f64; 3],
+        target_delta: [f64; 3],
+        target_uuid: Option<[u8; 16]>,
+        owner_uuid: Option<[u8; 16]>,
+    ) -> bool {
+        if self.sim.specials.len() >= MAX_SPECIALS {
+            return false;
+        }
+        let Some(id) = alloc_sim_id() else {
+            return false;
+        };
+        let target = target_uuid.and_then(|u| {
+            self.members
+                .iter()
+                .find(|(_, m)| m.profile.uuid == u)
+                .map(|(pid, _)| *pid)
+        });
+        let owner = owner_uuid.and_then(|u| {
+            self.mobs
+                .entities
+                .iter()
+                .find(|(_, m)| m.uuid == Some(u))
+                .map(|(mid, _)| *mid)
+        });
+        let mut viewers = HashSet::new();
+        let initial = vec![pvp::spawn_entity(
+            id,
+            SpecialKind::ShulkerBullet.entity_type(),
+            position,
+            [0.; 3],
+            0u8,
+            0u8,
+            0,
+        )];
+        self.sim_sync_viewers(id, position, &mut viewers, &initial, &[]);
+        self.sim.specials.insert(
+            id,
+            Special {
+                kind: SpecialKind::ShulkerBullet,
+                position,
+                velocity: [0.; 3],
+                no_deflect_ticks: 0,
+                response: true,
+                attack: None,
+                synced: [0.; 3],
+                viewers,
+                bullet: Some(BulletState {
+                    target,
+                    delta: target_delta,
+                    owner,
+                }),
             },
         );
         true
@@ -1205,7 +1278,7 @@ impl InstanceDir {
     /// only exists on `wind_charge`; `breeze_wind_charge` never has it).
     /// A deflected wind charge publishes its new motion on the next tick
     /// (`ServerEntity.sendChanges` / `needsSync`).
-    fn sim_tick_specials(&mut self) {
+    fn sim_tick_specials(&mut self, now: Instant) {
         let ids: Vec<i32> = self.sim.specials.keys().copied().collect();
         for id in ids {
             let Some(mut special) = self.sim.specials.remove(&id) else {
@@ -1213,6 +1286,57 @@ impl InstanceDir {
             };
             if special.kind == SpecialKind::WindCharge && special.no_deflect_ticks > 0 {
                 special.no_deflect_ticks -= 1;
+            }
+            // `ShulkerBullet.tick`: a bullet whose `Target` resolves to a
+            // living non-spectator player homes — `targetDelta` accelerates
+            // ×1.025 (clamped ±1) and the motion steers 20 % toward it each
+            // tick; a dead target drops it into gravity (0.04). An entity
+            // hit deals `mob_projectile` 4.0 + levitation 200 and destroys
+            // the bullet (`onHit` → `destroy`). A bullet summoned without a
+            // resolvable `Target` stays stationary (the punch fixtures).
+            // LIMIT: no block collision, no `Dir` path re-selection.
+            if let Some(mut bullet) = special.bullet.take() {
+                let alive = bullet
+                    .target
+                    .is_some_and(|pid| self.projectile_target_alive(pid));
+                if alive {
+                    for i in 0..3 {
+                        bullet.delta[i] = (bullet.delta[i] * 1.025).clamp(-1.0, 1.0);
+                        special.velocity[i] += (bullet.delta[i] - special.velocity[i]) * 0.2;
+                    }
+                } else if bullet.target.is_some() {
+                    special.velocity[1] -= 0.04;
+                }
+                if bullet.target.is_some() {
+                    // Substep entity collision (mirrors the hurtable path).
+                    let shooter = bullet.owner.unwrap_or(0);
+                    let mut hit = None;
+                    for step in 1..=4 {
+                        let frac = f64::from(step) / 4.0;
+                        let probe = [
+                            special.position[0] + special.velocity[0] * frac,
+                            special.position[1] + special.velocity[1] * frac,
+                            special.position[2] + special.velocity[2] * frac,
+                        ];
+                        if let Some(t) = self
+                            .sim_find_arrow_target(shooter, probe)
+                            .or_else(|| self.sim_find_mob_target(shooter, probe))
+                            .filter(|&t| self.player_hit_by_projectile(t))
+                        {
+                            hit = Some(t);
+                            break;
+                        }
+                    }
+                    if let Some(target) = hit {
+                        self.apply_shulker_bullet_hit(bullet.owner, id, target, now);
+                        self.sim_despawn(id, special.viewers.clone());
+                        continue;
+                    }
+                    for i in 0..3 {
+                        special.position[i] += special.velocity[i];
+                    }
+                }
+                special.bullet = Some(bullet);
             }
             if special.velocity != special.synced {
                 special.synced = special.velocity;
@@ -2670,6 +2794,18 @@ impl InstanceDir {
             .get(&target)
             .and_then(|m| m.game.as_ref())
             .is_none_or(|g| g.lock().unwrap().mode != 3)
+    }
+
+    /// `ShulkerBullet.tick`: the homing `Target` must still be alive and
+    /// (for a player) not a spectator.
+    fn projectile_target_alive(&self, pid: i32) -> bool {
+        self.members
+            .get(&pid)
+            .and_then(|m| m.game.as_ref())
+            .is_some_and(|g| {
+                let g = g.lock().unwrap();
+                !g.dead && g.mode != 3
+            })
     }
 
     fn sim_find_arrow_target(&self, shooter: i32, probe: [f64; 3]) -> Option<i32> {

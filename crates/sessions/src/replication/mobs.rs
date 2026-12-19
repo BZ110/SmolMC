@@ -91,6 +91,10 @@ pub enum MobKind {
     /// `EntityTypes.LLAMA`: `sized(0.9F, 1.87F)` (EntityTypes.java:254);
     /// the llama row only needs it as the fixed-`UUID` spit owner.
     Llama,
+    /// `EntityTypes.SHULKER`: `sized(1.0F, 1.0F)`, MAX_HEALTH 30
+    /// (Shulker.java:155); the bullet row only needs it as the fixed-`UUID`
+    /// bullet owner.
+    Shulker,
     /// `EntityTypes.NAUTILUS`: `AbstractNautilus.createAttributes` MAX_HEALTH
     /// 15, `sized(0.875F, 0.95F)`; BODY slot carries nautilus armor.
     Nautilus,
@@ -168,6 +172,7 @@ impl MobKind {
             "sulfur_cube" => Some(Self::SulfurCube),
             "horse" => Some(Self::Horse),
             "llama" => Some(Self::Llama),
+            "shulker" => Some(Self::Shulker),
             "nautilus" => Some(Self::Nautilus),
             "ender_dragon" => Some(Self::EnderDragon),
             "strider" => Some(Self::Strider),
@@ -207,6 +212,7 @@ impl MobKind {
             pvp::ENTITY_SULFUR_CUBE => Some(Self::SulfurCube),
             pvp::ENTITY_HORSE => Some(Self::Horse),
             pvp::ENTITY_LLAMA => Some(Self::Llama),
+            pvp::ENTITY_SHULKER => Some(Self::Shulker),
             pvp::ENTITY_NAUTILUS => Some(Self::Nautilus),
             pvp::ENTITY_ENDER_DRAGON => Some(Self::EnderDragon),
             pvp::ENTITY_STRAY => Some(Self::Stray),
@@ -241,6 +247,7 @@ impl MobKind {
             Self::SulfurCube => pvp::ENTITY_SULFUR_CUBE,
             Self::Horse => pvp::ENTITY_HORSE,
             Self::Llama => pvp::ENTITY_LLAMA,
+            Self::Shulker => pvp::ENTITY_SHULKER,
             Self::Nautilus => pvp::ENTITY_NAUTILUS,
             Self::EnderDragon => pvp::ENTITY_ENDER_DRAGON,
             Self::Stray => pvp::ENTITY_STRAY,
@@ -304,6 +311,8 @@ impl MobKind {
             // No `MAX_HEALTH` override in `Llama.java`; the rows read the
             // spawn health only as the spit owner's existence.
             Self::Llama => 15.0,
+            // `Shulker.createAttributes`: MAX_HEALTH 30 (Shulker.java:155).
+            Self::Shulker => 30.0,
             // `AbstractNautilus.createAttributes`: MAX_HEALTH 15.
             Self::Nautilus => 15.0,
             // `EnderDragon.createAttributes`: MAX_HEALTH 200.
@@ -347,6 +356,8 @@ impl MobKind {
             Self::Horse => (1.3964844, 1.6),
             // `EntityTypes.LLAMA`: `sized(0.9F, 1.87F)`.
             Self::Llama => (0.9, 1.87),
+            // `EntityTypes.SHULKER`: `sized(1.0F, 1.0F)`.
+            Self::Shulker => (1.0, 1.0),
             // `EntityTypes.NAUTILUS`: `sized(0.875F, 0.95F)`.
             Self::Nautilus => (0.875, 0.95),
             // `EntityTypes.ENDER_DRAGON`: `sized(16.0F, 8.0F)`.
@@ -500,6 +511,7 @@ impl MobKind {
             Self::SulfurCube => "sulfur_cube",
             Self::Horse => "horse",
             Self::Llama => "llama",
+            Self::Shulker => "shulker",
             Self::Nautilus => "nautilus",
             Self::EnderDragon => "ender_dragon",
             Self::Stray => "stray",
@@ -578,6 +590,7 @@ impl MobKind {
             // lane's; no combat row asserts them.
             Self::Horse => vec![],
             Self::Llama => vec![],
+            Self::Shulker => vec![],
             Self::Nautilus => vec![],
             Self::EnderDragon => vec![],
             // LIMIT: the strider/stray loot tables are the drops lane's;

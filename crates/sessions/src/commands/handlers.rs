@@ -931,6 +931,30 @@ fn no_ai(nbt: Option<&Value>) -> bool {
     }
 }
 
+/// `ShulkerBullet.readAdditionalSaveData`: the `Target` UUID (the victim the
+/// bullet homes at).
+fn target_uuid(nbt: Option<&Value>) -> Option<[u8; 16]> {
+    let Some(Value::Nbt(tag)) = nbt else {
+        return None;
+    };
+    uuid_from_tag_key(tag, "Target")
+}
+
+/// `ShulkerBullet` `TXD/TYD/TZD` (the homing `targetDelta`, doubles).
+fn bullet_target_delta(nbt: Option<&Value>) -> [f64; 3] {
+    let Some(Value::Nbt(tag)) = nbt else {
+        return [0.0; 3];
+    };
+    let read = |key: &str| -> f64 {
+        match tag.get(key) {
+            Some(super::snbt::Tag::Double(d)) if d.is_finite() => *d,
+            Some(super::snbt::Tag::Float(f)) => f64::from(*f),
+            _ => 0.0,
+        }
+    };
+    [read("TXD"), read("TYD"), read("TZD")]
+}
+
 /// `AbstractHurtingProjectile.accelerationPower` (`acceleration_power`, a
 /// double; default 0). Clamped to the finite `±10` range like `motion`.
 fn acceleration_power(nbt: Option<&Value>) -> f64 {
@@ -1227,7 +1251,11 @@ fn summoned(path: &str, nbt: Option<&Value>) -> Option<crate::replication::Summo
             motion,
             owner: owner_uuid(nbt),
         },
-        "shulker_bullet" => Summoned::ShulkerBullet,
+        "shulker_bullet" => Summoned::ShulkerBullet {
+            target_delta: bullet_target_delta(nbt),
+            target: target_uuid(nbt),
+            owner: owner_uuid(nbt),
+        },
         "block_display" => Summoned::BlockDisplay,
         "item_display" => Summoned::ItemDisplay,
         "text_display" => Summoned::TextDisplay,
