@@ -1072,6 +1072,25 @@ pub(crate) fn equipment_from_snbt(nbt: Option<&str>) -> Option<Item> {
     equipment_from_nbt(Some(&Value::Nbt(tag)))
 }
 
+/// `Equipment.body` of a summon tag (wolf armor, horse/nautilus armor, a
+/// sulfur cube's swallowed block). `None` when the tag carries no body
+/// stack. LIMIT: the body slot's enchantment components are not decoded
+/// (no registered row asserts a body enchantment).
+pub(crate) fn body_from_nbt(nbt: Option<&Value>) -> Option<Item> {
+    let Some(Value::Nbt(tag)) = nbt else {
+        return None;
+    };
+    let body = tag.get("equipment")?.get("body")?;
+    let id = body.get("id")?.as_str()?;
+    let count = match body.get("count") {
+        Some(super::snbt::Tag::Byte(b)) => *b,
+        Some(super::snbt::Tag::Short(s)) => *s as i8,
+        Some(super::snbt::Tag::Int(i)) => *i as i8,
+        _ => 1,
+    };
+    Item::named(id, count.max(1) as u8)
+}
+
 /// `ArmorStand.load` top-level flags: `Invisible`, `Marker`, `Invulnerable`
 /// (any numeric tag type, non-zero = true).
 fn snbt_nonzero(t: &super::snbt::Tag) -> bool {
@@ -1340,6 +1359,7 @@ pub fn summon(ctx: &mut Ctx<'_>) -> R {
             kind,
             pos,
             equipment: equipment_from_nbt(ctx.arg("nbt")),
+            body: body_from_nbt(ctx.arg("nbt")),
             stand: stand_flags(ctx.arg("nbt")),
             hang: hang_flags(ctx.arg("nbt")),
             veh: veh_flags(ctx.arg("nbt")),

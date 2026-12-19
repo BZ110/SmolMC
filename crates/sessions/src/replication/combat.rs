@@ -1113,6 +1113,22 @@ impl InstanceDir {
                 return false;
             }
         }
+        // `SulfurCube.hurtServer`: a sulfur cube carrying a swallowed block
+        // (body slot) takes no damage from `#sulfur_cube_with_block_immune_to`
+        // types — but `hurtServer` still reports acceptance, so the `/damage`
+        // command succeeds while no DamageEvent is broadcast and health is
+        // unchanged.
+        if target_kind == super::mobs::MobKind::SulfurCube
+            && self
+                .mobs
+                .entities
+                .get(&target)
+                .is_some_and(|m| m.body.is_some())
+            && dmg::info(type_id)
+                .is_some_and(|i| i.is(crate::damage::TAG_SULFUR_CUBE_WITH_BLOCK_IMMUNE_TO))
+        {
+            return true;
+        }
         let attribution = (type_id, causing.unwrap_or(0), causing.unwrap_or(0));
         // Knockback from the causing entity's position (`hurtServer`'s
         // `dealDefaultKnockback`), zero when the sources coincide or the
@@ -4080,7 +4096,8 @@ impl InstanceDir {
                                     target[2] as f64 + 0.5,
                                 ];
                                 let now = Instant::now();
-                                let spawned = self.sim_spawn_mob(kind, pos, None, now).is_some();
+                                let spawned =
+                                    self.sim_spawn_mob(kind, pos, None, None, now).is_some();
                                 let mut packets = vec![
                                     play::block_correction(
                                         target,
@@ -7327,6 +7344,7 @@ fn mob_type_name(kind: super::mobs::MobKind) -> &'static str {
         MobKind::Chicken => "chicken",
         MobKind::WitherBoss => "wither",
         MobKind::Witch => "witch",
+        MobKind::SulfurCube => "sulfur_cube",
         MobKind::Skeleton => "skeleton",
         MobKind::Creeper => "creeper",
         MobKind::Blaze => "blaze",

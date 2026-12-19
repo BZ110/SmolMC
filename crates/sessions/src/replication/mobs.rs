@@ -78,6 +78,11 @@ pub enum MobKind {
     /// damage types in `#witch_resistant_to` (magic, indirect_magic,
     /// sonic_boom, thorns) take 15% of the post-armor amount.
     Witch,
+    /// `EntityTypes.SULFUR_CUBE`: a neutral cube mob — `setCubeMobHealth`
+    /// (SulfurCube.java:973) := 4 × size = 4.0. While it carries a swallowed
+    /// block (body slot), damage types in `#sulfur_cube_with_block_immune_to`
+    /// (cactus, arrow, fall, explosion, ...) deal no damage.
+    SulfurCube,
     /// `EntityTypes.ELDER_GUARDIAN`: an `ElderGuardian` — 80 health,
     /// `ATTACK_DAMAGE` 8, `sized(1.9975, 1.9975)`; the same
     /// `GuardianAttackGoal` beam with a 60-tick duration, a +2 magic
@@ -137,6 +142,7 @@ impl MobKind {
             "chicken" => Some(Self::Chicken),
             "wither" => Some(Self::WitherBoss),
             "witch" => Some(Self::Witch),
+            "sulfur_cube" => Some(Self::SulfurCube),
             "skeleton" => Some(Self::Skeleton),
             "creeper" => Some(Self::Creeper),
             "blaze" => Some(Self::Blaze),
@@ -169,6 +175,7 @@ impl MobKind {
             pvp::ENTITY_CHICKEN => Some(Self::Chicken),
             pvp::ENTITY_WITHER => Some(Self::WitherBoss),
             pvp::ENTITY_WITCH => Some(Self::Witch),
+            pvp::ENTITY_SULFUR_CUBE => Some(Self::SulfurCube),
             pvp::ENTITY_SKELETON => Some(Self::Skeleton),
             pvp::ENTITY_CREEPER => Some(Self::Creeper),
             pvp::ENTITY_BLAZE => Some(Self::Blaze),
@@ -196,6 +203,7 @@ impl MobKind {
             Self::Chicken => pvp::ENTITY_CHICKEN,
             Self::WitherBoss => pvp::ENTITY_WITHER,
             Self::Witch => pvp::ENTITY_WITCH,
+            Self::SulfurCube => pvp::ENTITY_SULFUR_CUBE,
             Self::Skeleton => pvp::ENTITY_SKELETON,
             Self::Creeper => pvp::ENTITY_CREEPER,
             Self::Blaze => pvp::ENTITY_BLAZE,
@@ -247,6 +255,8 @@ impl MobKind {
             Self::WitherBoss => 300.0,
             // `Witch.createAttributes`: MAX_HEALTH 26.
             Self::Witch => 26.0,
+            // `SulfurCube.setCubeMobHealth` (SulfurCube.java:973): 4 × size.
+            Self::SulfurCube => 4.0,
             // `IronGolem.createAttributes`: MAX_HEALTH 100.
             Self::IronGolem => 100.0,
             Self::Blaze | Self::WitherSkeleton => 20.0,
@@ -277,6 +287,8 @@ impl MobKind {
             Self::Evoker => (0.6, 1.95),
             // `EntityTypes.WITCH`: `sized(0.6F, 1.95F)`.
             Self::Witch => (0.6, 1.95),
+            // `AbstractCubeMob` size-1 cube hitbox.
+            Self::SulfurCube => (0.6, 0.6),
             // `EntityTypes.ELDER_GUARDIAN`: `sized(1.9975F, 1.9975F)`.
             Self::ElderGuardian => (1.9975, 1.9975),
             // `EntityTypes.CHICKEN`: `sized(0.4F, 0.7F)`.
@@ -392,6 +404,7 @@ impl MobKind {
             Self::Chicken => "chicken",
             Self::WitherBoss => "wither",
             Self::Witch => "witch",
+            Self::SulfurCube => "sulfur_cube",
             Self::Skeleton => "skeleton",
             Self::Creeper => "creeper",
             Self::Blaze => "blaze",
@@ -459,6 +472,9 @@ impl MobKind {
             // LIMIT: the witch loot table is not modelled; no row asserts
             // witch drops.
             Self::Witch => vec![],
+            // LIMIT: the sulfur cube loot table is the drops lane's; no
+            // combat row asserts sulfur cube drops.
+            Self::SulfurCube => vec![],
             // LIMIT: the elder guardian loot table is the drops lane's;
             // no combat row asserts it.
             Self::ElderGuardian => vec![],
@@ -498,6 +514,10 @@ pub(super) struct Mob {
     /// `EquipmentSlot.MAINHAND` stack from `/summon` NBT (`Equipment`);
     /// `None` for natural spawns without equipment.
     pub equipment: Option<Item>,
+    /// `EquipmentSlot.BODY` stack from `/summon` NBT (`Equipment.body`):
+    /// wolf armor, horse/nautilus armor, or a sulfur cube's swallowed
+    /// block. `None` when the tag carries no body slot.
+    pub body: Option<Item>,
     /// `TamableAnimal.owner`: the player entity id recorded by `Owner:[I;..]`
     /// summon NBT. Only a tamed wolf retaliates for its owner, so this is
     /// set at spawn and never changes.
@@ -778,6 +798,12 @@ impl Mob {
         if let Some(main) = self.equipment {
             packets.push(pvp::equipment(id, main, Item::Empty));
         }
+        // `ServerEntity.sendPairingData`: the body slot (wolf armor,
+        // horse/nautilus armor, a sulfur cube's swallowed block) is sent
+        // as its own SetEquipment entry.
+        if let Some(body) = self.body {
+            packets.push(pvp::equipment_slot(id, 6, body));
+        }
         if self.swelling {
             packets.push(pvp::creeper_meta(id, 1, false, false));
         }
@@ -833,6 +859,7 @@ impl InstanceDir {
         kind: MobKind,
         position: [f64; 3],
         equipment: Option<Item>,
+        body: Option<Item>,
         now: Instant,
     ) -> Option<i32> {
         if self.mobs.entities.len() >= MAX_MOBS {
@@ -852,6 +879,7 @@ impl InstanceDir {
             health,
             on_ground: false,
             equipment,
+            body,
             owner: None,
             no_ai: false,
             uuid: None,
@@ -1622,7 +1650,7 @@ impl InstanceDir {
         // `Witch.getDamageAfterMagicAbsorb`: a witch takes 15% of the
         // (post-armor) amount from `#witch_resistant_to` types (magic,
         // indirect_magic, sonic_boom, thorns).
-        let actual_damage = if mob.kind == MobKind::Witch
+        let mut actual_damage = if mob.kind == MobKind::Witch
             && attribution.is_some_and(|(dtype, _, _)| {
                 crate::damage::info(dtype)
                     .is_some_and(|i| i.is(crate::damage::TAG_WITCH_RESISTANT_TO))
@@ -1631,6 +1659,25 @@ impl InstanceDir {
         } else {
             actual_damage
         };
+        // `Wolf.hurtServer` + wolf armor: a wolf wearing body armor takes
+        // no damage from types outside `#minecraft:bypasses_wolf_armor`;
+        // the armor absorbs the whole hit and is worn by `ceil(damage)`
+        // durability (re-sent as SetEquipment slot 6).
+        let mut wolf_wear: Option<Item> = None;
+        if mob.kind == MobKind::Wolf
+            && let Some(armor) = mob.body
+            && !attribution.is_some_and(|(dtype, _, _)| {
+                crate::damage::info(dtype)
+                    .is_some_and(|i| i.is(crate::damage::TAG_BYPASSES_WOLF_ARMOR))
+            })
+        {
+            actual_damage = 0.0;
+            let worn = armor.damage().saturating_add(damage.ceil() as u16);
+            if let Some(stack) = Item::new(armor.id(), armor.count(), worn) {
+                wolf_wear = Some(stack);
+                mob.body = Some(stack);
+            }
+        }
         let (velocity, mut packets) = impact(mob, fresh);
         if let Some((dtype, causing, direct)) = attribution {
             // `LivingEntity.hurtServer`: `resolveMobResponsibleForDamage`
@@ -1661,7 +1708,9 @@ impl InstanceDir {
             }
         }
         mob.last_damage = damage;
+        let health_before = mob.health;
         mob.health = (mob.health - actual_damage).max(0.0);
+        let health_changed = mob.health != health_before;
         if mob.velocity != velocity {
             mob.velocity = velocity;
             mob.motion_sync.impact = true;
@@ -1676,7 +1725,14 @@ impl InstanceDir {
         let prefix = mob.kind.sound_prefix();
         let hostile = mob.kind.is_hostile();
         let viewers = mob.viewers.clone();
-        packets.push(pvp::metadata(id, mob.health));
+        // `Entity.handleUpdatePacket`: health metadata is sent only when
+        // it changed — an absorbed hit (wolf armor) leaves it untouched.
+        if health_changed {
+            packets.push(pvp::metadata(id, mob.health));
+        }
+        if let Some(stack) = wolf_wear {
+            packets.push(pvp::equipment_slot(id, 6, stack));
+        }
         if mob.health <= 0.0 {
             mob.death_at = Some(now + Duration::from_secs(1));
             // `LivingEntity.dropAllDeathLoot`: the loot table only when
@@ -2664,7 +2720,7 @@ async fn grounded_hit_uses_ground_drag_and_sends_the_first_displacement_promptly
     let now = Instant::now();
     let mut index = InstanceDir::new(Arc::default());
     let id = index
-        .sim_spawn_mob(MobKind::Cow, [8.5, 64.0, 8.5], None, now)
+        .sim_spawn_mob(MobKind::Cow, [8.5, 64.0, 8.5], None, None, now)
         .unwrap();
     {
         let mob = index.mobs.entities.get_mut(&id).unwrap();
@@ -2705,7 +2761,7 @@ fn stronger_mob_hit_during_the_cooldown_only_deals_the_difference() {
     let now = Instant::now();
     let mut index = InstanceDir::new(Arc::default());
     let id = index
-        .sim_spawn_mob(MobKind::Cow, [8.5, 64.0, 8.5], None, now)
+        .sim_spawn_mob(MobKind::Cow, [8.5, 64.0, 8.5], None, None, now)
         .unwrap();
     let impulse = [0.4, 0.0, 0.0];
     assert!(index.mob_hurt(id, 2.0, impulse, now));

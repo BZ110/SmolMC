@@ -370,7 +370,7 @@ mod tests {
         let now = Instant::now();
         let mut dir = InstanceDir::new(Arc::default());
         let sheep = dir
-            .sim_spawn_mob(MobKind::Sheep, position, None, now)
+            .sim_spawn_mob(MobKind::Sheep, position, None, None, now)
             .unwrap();
         let mob = dir.mobs.entities.get_mut(&sheep).unwrap();
         let deadline = now + Duration::from_millis(200);

@@ -222,6 +222,9 @@ pub enum WorldOp {
         kind: mobs::MobKind,
         pos: [f64; 3],
         equipment: Option<smolmc_protocol_777::pvp::Item>,
+        /// `EquipmentSlot.BODY` stack from the summon NBT (`Equipment.body`):
+        /// wolf armor, horse/nautilus armor, or a sulfur cube's block.
+        body: Option<smolmc_protocol_777::pvp::Item>,
         /// `ArmorStand` NBT flags (`Invisible`, `Marker`, `Invulnerable`);
         /// ignored by every other kind.
         stand: StandFlags,

@@ -1550,6 +1550,7 @@ impl Service {
                     kind: mob_kind,
                     pos,
                     equipment,
+                    body: None,
                     stand: replication::StandFlags::default(),
                     hang: replication::HangFlags::default(),
                     veh: replication::VehFlags::default(),

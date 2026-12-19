@@ -374,6 +374,7 @@ impl InstanceDir {
                 kind,
                 pos,
                 equipment,
+                body,
                 stand,
                 hang,
                 veh,
@@ -384,7 +385,7 @@ impl InstanceDir {
                 reply,
             } => {
                 let spawned = self
-                    .sim_spawn_mob(kind, pos, equipment, Instant::now())
+                    .sim_spawn_mob(kind, pos, equipment, body, Instant::now())
                     .unwrap_or(0);
                 if spawned != 0
                     && let Some(mob) = self.mobs.entities.get_mut(&spawned)

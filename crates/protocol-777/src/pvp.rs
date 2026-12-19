@@ -370,6 +370,15 @@ pub fn equipment(id: i32, main: Item, off: Item) -> Vec<u8> {
     stack(&mut o, off);
     o.finish()
 }
+/// `ClientboundSetEquipmentPacket` for a single slot (`EquipmentSlot`
+/// ordinal: BODY = 6) — used for wolf/horse armor wear updates.
+pub fn equipment_slot(id: i32, slot: u8, item: Item) -> Vec<u8> {
+    let mut o = Encoder::new(0x68);
+    o.varint(id);
+    o.byte(slot);
+    stack(&mut o, item);
+    o.finish()
+}
 pub fn swing(id: i32, hand: u8) -> Vec<u8> {
     let mut o = Encoder::new(0x7b);
     o.varint(id);
@@ -439,6 +448,8 @@ pub const ENTITY_CHICKEN: i32 = 26;
 pub const ENTITY_WITHER: i32 = 149;
 /// `EntityTypes.WITCH` (generated ENTITY_TYPES index 148).
 pub const ENTITY_WITCH: i32 = 148;
+/// `EntityTypes.SULFUR_CUBE` (generated ENTITY_TYPES index 133).
+pub const ENTITY_SULFUR_CUBE: i32 = 133;
 pub const ENTITY_VINDICATOR: i32 = 144;
 /// `minecraft:blaze` network id (harness `ENTITY_TYPES` index 14).
 pub const ENTITY_BLAZE: i32 = 14;
