@@ -330,6 +330,8 @@ impl MobKind {
     pub const fn armor(self) -> f32 {
         match self {
             Self::Zombie | Self::Husk | Self::Drowned => 2.0,
+            // `WitherBoss.createAttributes`: ARMOR 4.
+            Self::WitherBoss => 4.0,
             _ => 0.0,
         }
     }
@@ -1590,7 +1592,14 @@ impl InstanceDir {
         } else {
             damage - mob.last_damage
         };
-        let actual_damage = if armor && mob.kind.armor() > 0. {
+        // `Entity.hurt`: the armor reduction is skipped for damage types
+        // in `#minecraft:bypasses_armor` (`generic`, `magic`, ...). The
+        // attribution tuple carries the type; the non-attributed callers
+        // keep the plain `armor` gate.
+        let bypass_armor = attribution.is_some_and(|(dtype, _, _)| {
+            crate::damage::info(dtype).is_some_and(|i| i.is(crate::damage::TAG_BYPASSES_ARMOR))
+        });
+        let actual_damage = if armor && !bypass_armor && mob.kind.armor() > 0. {
             crate::inventory::after_armor(actual_damage, mob.kind.armor(), 0.)
         } else {
             actual_damage

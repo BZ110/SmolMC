@@ -1046,7 +1046,8 @@ impl InstanceDir {
             return false;
         };
         // `new DamageSource(type, entity)`: `by <entity>` is direct and
-        // causing alike; `from <cause>` is not modelled for mob targets.
+        // causing alike; a sourceless `/damage` (no `by`) has neither;
+        // `from <cause>` is not modelled for mob targets.
         let causing: Option<i32> = match by {
             Some(super::DamageBy::Player(p)) => Some(p.entity),
             Some(super::DamageBy::Mob(kind)) => self
@@ -1057,14 +1058,30 @@ impl InstanceDir {
                 .map(|(&id, _)| id),
             None => None,
         };
-        let Some(causing) = causing else {
-            return false;
-        };
-        let attribution = (type_id, causing, causing);
+        // `WitherBoss.hurtServer` (unz .../WitherBoss.java:457-489): a
+        // wither takes no damage at all from `#wither_immune_to` types
+        // (drown) and none from another wither.
+        if target_kind == super::mobs::MobKind::WitherBoss {
+            let immune =
+                dmg::info(type_id).is_some_and(|i| i.is(crate::damage::TAG_WITHER_IMMUNE_TO));
+            let from_wither = causing.is_some_and(|c| {
+                self.mobs
+                    .entities
+                    .get(&c)
+                    .is_some_and(|m| m.kind == super::mobs::MobKind::WitherBoss)
+            });
+            if immune || from_wither {
+                return false;
+            }
+        }
+        let attribution = (type_id, causing.unwrap_or(0), causing.unwrap_or(0));
         // Knockback from the causing entity's position (`hurtServer`'s
-        // `dealDefaultKnockback`), zero when the sources coincide.
+        // `dealDefaultKnockback`), zero when the sources coincide or the
+        // source is none.
         let impulse = if let (Some(cp), Some(tp)) = (
-            self.mobs.entities.get(&causing).map(|m| m.position),
+            causing
+                .and_then(|c| self.mobs.entities.get(&c))
+                .map(|m| m.position),
             self.mobs.entities.get(&target).map(|m| m.position),
         ) {
             let h = (cp[0] - tp[0]).powi(2) + (cp[2] - tp[2]).powi(2);
