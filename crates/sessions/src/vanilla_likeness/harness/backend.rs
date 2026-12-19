@@ -190,7 +190,10 @@ impl Backend {
         let want_kind = vanilla::entity_type(kind);
         match self {
             Self::SmolMc(s) => {
-                let id = s.fixture_mob(kind, pos).await;
+                // The stock branch summons `{NoAI:1b}`; both backends must
+                // run the same scenario (e.g. a burning creeper must not
+                // swell and explode under the fire-aspect rows).
+                let id = s.fixture_mob_configured(kind, pos, "{NoAI:1b}").await;
                 s.tick(1).await;
                 id
             }
