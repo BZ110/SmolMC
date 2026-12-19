@@ -12,7 +12,15 @@
     * { box-sizing: border-box; }
     body { margin: 0; min-height: 100vh; background: #0d1117; color: #e6edf3; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
     h1 { margin: 0; padding-top: 2rem; text-align: center; font-family: 'Pixelify Sans', monospace; font-size: 3rem; font-weight: 600; }
-    .wrap { width: 100%; max-width: 30rem; margin: 0 auto; padding: 1.5rem 1rem 1rem; }
+    .top { display: flex; flex-wrap: wrap; gap: 1rem 2.5rem; width: 100%; max-width: 72rem; margin: 0 auto; padding: 1.5rem 1.25rem .5rem; align-items: flex-start; }
+    .col-dl { flex: 0 1 26rem; min-width: 18rem; }
+    .col-tests { flex: 1 1 24rem; min-width: 18rem; }
+    .col-tests h2 { font-size: 1.15rem; font-weight: 600; margin: 0 0 .4rem; }
+    .trow { display: flex; align-items: center; gap: .5rem; margin: .25rem 0; font-size: .85rem; }
+    .trow .tname { flex: 0 0 8.5rem; color: #9da7b3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .trow .bar-track { height: .65rem; }
+    .bar.test { background: #3fb950; }
+    .trow .tpct { flex: 0 0 4.5rem; text-align: right; color: #c9d1d9; font-variant-numeric: tabular-nums; }
     .row { display: flex; gap: .75rem; }
     .field { flex: 1; min-width: 0; margin-bottom: .9rem; }
     .field label { display: block; margin-bottom: .3rem; color: #9da7b3; font-size: .95rem; }
@@ -58,19 +66,27 @@
 </head>
 <body>
   <h1>SmolMC</h1>
-  <main class="wrap">
-    <div class="row">
-      <div class="field">
-        <label for="version">Minecraft version <span class="locked">&#128274; locked</span></label>
-        <select id="version" disabled><option>26.3</option></select>
+  <main class="top">
+    <div class="col-dl">
+      <div class="row">
+        <div class="field">
+          <label for="version">Minecraft version <span class="locked">&#128274; locked</span></label>
+          <select id="version" disabled><option>26.3</option></select>
+        </div>
+        <div class="field">
+          <label for="build">Build</label>
+          <select id="build"><option>Loading&#8230;</option></select>
+        </div>
       </div>
-      <div class="field">
-        <label for="build">Build</label>
-        <select id="build"><option>Loading&#8230;</option></select>
-      </div>
+      <ul class="assets" id="assets"></ul>
+      <p class="note hidden" id="note"></p>
     </div>
-    <ul class="assets" id="assets"></ul>
-    <p class="note hidden" id="note"></p>
+    <div class="col-tests">
+      <h2>Test suite</h2>
+      <p class="muted" id="suite-head">Loading parity run history&#8230;</p>
+      <div id="suite-runs"></div>
+      <p class="muted"><a href="https://github.com/BZ110/SmolMC/blob/main/docs/vanilla-likeness/test-status/README.md">Full results and run history</a></p>
+    </div>
   </main>
 
   <section class="about">
@@ -273,6 +289,62 @@
     ["ram", "cores", "ghz", "arch"].forEach((k) =>
       calcEls[k].addEventListener("input", runCalc));
     runCalc();
+
+    // Test-suite panel: live from the committed parity run history
+    // (docs/vanilla-likeness/test-status/history.json) via the GitHub API.
+    const SUITE_API = "https://api.github.com/repos/BZ110/SmolMC/contents/docs/vanilla-likeness/test-status/history.json";
+    const suiteHead = document.getElementById("suite-head");
+    const suiteRuns = document.getElementById("suite-runs");
+
+    function fmtDate(d) {
+      return new Date(d + "T00:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric" });
+    }
+
+    function executed(r) {
+      return (r.passed || 0) + (r.failed || 0) + (r.missing || 0);
+    }
+
+    async function loadSuite() {
+      try {
+        const res = await fetch(SUITE_API, { headers: { Accept: "application/vnd.github+json" } });
+        if (!res.ok) throw new Error(String(res.status));
+        const meta = await res.json();
+        const bytes = Uint8Array.from(atob(meta.content.replace(/\s/g, "")), (c) => c.charCodeAt(0));
+        const runs = JSON.parse(new TextDecoder().decode(bytes));
+        if (!Array.isArray(runs) || !runs.length) throw new Error("empty");
+        const last = runs[runs.length - 1];
+        const lastExec = executed(last);
+        suiteHead.textContent =
+          (last.passed || 0).toLocaleString() + " of " + lastExec.toLocaleString() +
+          " executed tests passing (" + ((last.passed / lastExec) * 100).toFixed(1) + "%)" +
+          " -- latest full parity run, " + fmtDate(last.date) + ".";
+        for (const r of runs) {
+          const e = executed(r);
+          if (!e) continue;
+          const p = ((r.passed || 0) / e) * 100;
+          const row = document.createElement("div");
+          row.className = "trow";
+          const name = document.createElement("span");
+          name.className = "tname";
+          name.textContent = fmtDate(r.date);
+          name.title = r.label || "";
+          const track = document.createElement("div");
+          track.className = "bar-track";
+          const bar = document.createElement("div");
+          bar.className = "bar test";
+          bar.style.width = p.toFixed(1) + "%";
+          track.append(bar);
+          const tp = document.createElement("span");
+          tp.className = "tpct";
+          tp.textContent = p.toFixed(1) + "%";
+          row.append(name, track, tp);
+          suiteRuns.append(row);
+        }
+      } catch {
+        suiteHead.textContent = "Live run history unavailable -- use the full results link below.";
+      }
+    }
+    loadSuite();
   </script>
 </body>
 </html>
