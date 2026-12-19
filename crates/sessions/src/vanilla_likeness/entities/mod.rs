@@ -196,6 +196,12 @@ mod edge_tax_aquatic_squid_dolphin;
 mod edge_tax_aquatic_support;
 mod edge_tax_aquatic_turtle;
 
+mod edge_tax_bat_combat;
+mod edge_tax_bat_probe;
+mod edge_tax_bat_probe2;
+mod edge_tax_bat_state;
+mod edge_tax_bat_support;
+
 mod edge_tax_boss_dragon_combat;
 mod edge_tax_boss_dragon_crystals;
 mod edge_tax_boss_dragon_support;
