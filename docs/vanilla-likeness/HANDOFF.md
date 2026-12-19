@@ -1,5 +1,35 @@
 # vanilla-likeness HANDOFF (resume here)
 
+## edge_tax_cubes_* (slime + magma_cube) integrated, 2026-12-19
+
+Based on `eb14292`, committed `8598403` (local, NOT pushed). **Gate-1
+fresh validator ACCEPT_WITH_RESIDUALS (automated non-author review; NOT
+independent human review)** for the CUBES family (10 dual! families = 20
+rows + 1 self-check; entities `1,793 -> 1,814`): C1 size ladder (clamp
+[1,127], health (N+1)^2 sanitized 1024, the magma armor 3x-RAW-arg quirk
+MagmaCube:65, f32 speed widening), C2 split gate + C3 chain 4->2->1 with
+child full health, C4 touch-damage species contrast (0/2.0/3.0, EASY
+precondition Player.java:694-696), C7 fall/lava immunity membership
+delta, C6 v2 landing-edge squish proof (v1 FALSE GREEN FIXED — v1 sound
+assertions were unattributable under global capture), C5-v5 hop counts
+with interval bands EXCLUDED (reference cadence 2x(R+1)+10 vs unz R+1 —
+the derivation is incomplete, likely airborne-tick gating UNVERIFIED;
+inversion table recorded; RETRACTION: the reference server runs REAL
+vanilla 26.3 — the earlier defect-class framing was retracted), C8
+peaceful + magma despawn t_d+1, C9 XP {3,1,1}, C10 loot size-gates
+(getSize() exactly(1) gate). Gate-1 F1-F4/F7 coordinator fold (comments +
+self-check band literal 41..=120 -> 41..=117); F5 fast-hit tension
+(cited LivingEntity:1293-1307 cooldown vs observed ~1 hit/tick) stays
+OPEN-flagged in the ledger — do not author from it. Harness traps
+recorded: `Event.id` = protocol packet id (not entity id); sound capture
+is GLOBAL (attribution proof required). Gate-2 reproduced on integrated
+bytes (self-check + 10 uniform ENT-edge_cubes-01 reds + 10 ignored,
+rc=101, shard-iunjjm6l); Gate-3 stock 10/10 threads=1 (shard-tn5mtict);
+Gate-4 M1-M5 killed (clamp/meta-18/orb-count/despawn/hop-threshold).
+Author hit FOUR step caps with stage-first staging. Next: trio author IN
+FLIGHT (polar bear/panda/parrot, copy ent-pbp @ eb14292), then bat ->
+phantom/ghast -> projectile/AEC.
+
 ## edge_tax_monsters_{pillager,vindicator} + illager loot wave-3 integrated, 2026-12-19
 
 Based on `b74ad96` (local, NOT pushed). **Gate-1 fresh validator

@@ -1,5 +1,20 @@
 # Engineering Milestone & Test-Run Log
 
+## 2026-12-19 · edge_tax_cubes_* slime + magma_cube (10 dual scenarios + self-check)
+
+Committed `8598403` on `eb14292` (local, NOT pushed; entities namespace
+`1,793 -> 1,814`: 10 dual×2 + 1 self-check). Size ladder/split chain,
+touch-damage species contrast, fall/lava immunity, landing-edge squish
+proof, hop counts (interval bands excluded — reference cadence 2x(R+1)+10
+derivation incomplete, OPEN), peaceful/despawn, XP {3,1,1}, loot
+size-gates. Gate-1 automated non-author review ACCEPT_WITH_RESIDUALS →
+F1-F4/F7 coordinator fold (comments + self-check band literal) (NOT
+independent human review); F5 fast-hit tension OPEN-flagged; reference
+server = REAL vanilla 26.3 (cap-3 defect framing RETRACTED); live SmolMC
+10 uniform ENT-edge_cubes-01 reds + self-check rc=101 reproduced on
+integrated bytes; live unmodified Stock 26.3 10/10 threads=1; Gate-4
+M1-M5 killed. See [HANDOFF.md](vanilla-likeness/HANDOFF.md).
+
 ## 2026-12-19 · illager wave-3 pillager/vindicator + loot (4 dual scenarios + 3 self-checks)
 
 Committed on `b74ad96` (local, NOT pushed; entities namespace
