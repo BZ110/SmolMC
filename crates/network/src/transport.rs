@@ -8,7 +8,7 @@ use std::{
     ops::Deref,
     sync::{
         Arc,
-        atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed},
+        atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed},
     },
     time::Instant,
 };
@@ -37,6 +37,9 @@ struct BudgetState {
     peak: AtomicUsize,
     epoch: Instant,
     traffic: AtomicU64,
+    /// Per-second inbound work ceiling; [`INBOUND_WORK_PER_SECOND`] unless
+    /// [`ByteBudget::set_inbound_work_per_second`] raised it.
+    work: AtomicU32,
 }
 #[derive(Clone)]
 pub struct ByteBudget(Arc<BudgetState>);
@@ -48,10 +51,25 @@ impl ByteBudget {
             peak: AtomicUsize::new(0),
             epoch: Instant::now(),
             traffic: AtomicU64::new(u64::from(INBOUND_WORK_PER_SECOND)),
+            work: AtomicU32::new(INBOUND_WORK_PER_SECOND),
         }))
     }
     pub fn available(&self) -> usize {
         self.0.bytes.available_permits()
+    }
+    /// Raises this budget instance's per-second inbound work ceiling. The
+    /// production default is [`INBOUND_WORK_PER_SECOND`]; a test harness
+    /// client that legitimately receives an uncompressed 26.3 chunk resend
+    /// (49 chunks ≈ 8.4 MB in one sub-second window on an idle machine)
+    /// needs headroom above the default while keeping the unbounded-flood
+    /// guard.
+    pub fn set_inbound_work_per_second(&self, bytes: u32) {
+        debug_assert!(bytes > 0 && bytes <= 64 * 1024 * 1024);
+        let epoch = (self.0.epoch.elapsed().as_secs().min(u32::MAX as u64) as u32) as u64;
+        self.0.work.store(bytes, Relaxed);
+        self.0
+            .traffic
+            .store((epoch << 32) | u64::from(bytes), Relaxed);
     }
     pub fn peak_reserved(&self) -> usize {
         self.0.peak.load(Relaxed)
@@ -80,7 +98,7 @@ impl ByteBudget {
             let remaining = if old >> 32 == epoch {
                 old as u32
             } else {
-                INBOUND_WORK_PER_SECOND
+                self.0.work.load(Relaxed)
             };
             if bytes > remaining as usize {
                 return Err(io::Error::new(
@@ -195,8 +213,11 @@ impl<R: AsyncRead + Unpin> Inbound<R> {
     }
     /// Receiver policy for trusted library users (e.g. client-side test probes
     /// receive terrain). Deployed server sessions retain the 128 KiB/s default.
+    /// The ceiling is 64 MiB/s: a harness client must be able to receive an
+    /// uncompressed 26.3 chunk resend (~8.4 MB for 49 chunks) inside one work
+    /// window even on an idle machine.
     pub fn set_work_limit(&mut self, bytes: usize) -> io::Result<()> {
-        if bytes == 0 || bytes > INBOUND_WORK_PER_SECOND as usize {
+        if bytes == 0 || bytes > 64 * 1024 * 1024 {
             return Err(invalid("invalid connection work limit"));
         }
         self.work_limit = bytes;

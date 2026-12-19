@@ -1222,9 +1222,16 @@ pub struct Client {
 impl Client {
     async fn connect(server: &Server, name: &str, auto: AutoReply) -> Self {
         let (stream, ack) = client_socket(server.address).await;
-        let mut conn = Connection::new(stream, ByteBudget::new(4 << 20));
+        // A respawn resend is 49 chunks of uncompressed 26.3 chunk data
+        // (~8.4 MB); on an idle machine the whole burst lands inside one
+        // 1-second work window, so the default 8 MiB/s ceiling only
+        // tolerated it under full-suite load. Raise this client's ceiling
+        // 8x; the flood guard and the 4 MiB memory lease stay.
+        let budget = ByteBudget::new(4 << 20);
+        budget.set_inbound_work_per_second(64 << 20);
+        let mut conn = Connection::new(stream, budget);
         conn.inbound.receive_server_packets().unwrap();
-        conn.inbound.set_work_limit(8 << 20).unwrap();
+        conn.inbound.set_work_limit(64 << 20).unwrap();
         // Handshake (intent 2 = login) and Login Start are sent in plain
         // text by a vanilla client; the harness skips the encryption
         // exchange and enables the agreed key immediately, as the server
