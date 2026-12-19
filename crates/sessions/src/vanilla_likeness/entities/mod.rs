@@ -259,6 +259,8 @@ mod edge_tax_monsters_ranged_enderman_support;
 mod edge_tax_monsters_ranged_shulker_guardian_core;
 mod edge_tax_monsters_ranged_shulker_guardian_support;
 
+mod edge_tax_monsters_ravager_core;
+
 mod edge_tax_monsters_vex_core;
 
 mod edge_tax_monsters_witch_core;

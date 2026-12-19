@@ -1061,3 +1061,450 @@ fn edge_tax_illagers_support_self_check() {
     let _: fn(&[_], i32) -> Vec<(u64, i32, i32, i32, u8)> = effect_rows;
     let _ = MetaValue::Byte(0);
 }
+
+// ---------------------------------------------------------------------------
+// WAVE 2 — RAVAGER CLUSTER (R5–R6). ADDITIVE-ONLY section: every byte above
+// is the wave-1 family artifact (its gate evidence cites those bytes); the
+// wave-2 constants/readers/self-check are appended below and the wave-2
+// scenarios live in `edge_tax_monsters_ravager_core.rs`. The uniform mask
+// [`require_illager_surface`] (ENT-edge_illager-01) is REUSED UNCHANGED —
+// family-level decision (coordinator 2026-12-18): the ravager belongs to the
+// illager family; the roster/refusal citations are the CURRENT ones
+// (replication/mobs.rs:44-77 + commands/handlers.rs:1169-1175).
+//
+// # Ravager derivation (unz/net/minecraft/world/entity/monster/
+// Ravager.java — read fully 2026-12-18, base fb4ee7e)
+//
+// Chain: Ravager (:50) → raid/Raider (Raider.java:46) → PatrollingMonster →
+// Monster → PathfinderMob → Mob → LivingEntity → Entity. NO defineSynchedData
+// override (whole-file read) → the wire surface is the base chain only:
+// Entity 0-7, LivingEntity 8-14 (flags 8, HEALTH 9), Mob 15 (MOB_FLAGS),
+// Raider 16 (IS_CELEBRATING) — idx 8/15/16 all stay at their defaults in the
+// wave-2 scenes (celebration is raid-scoped), so any EntityData row at those
+// indices is a CHANGE (±1 sync-lag sentinel per the wave-1 D11a/D16b class).
+// Registration EntityTypes.java:303: MONSTER, sized(1.95, 2.2),
+// passengerAttachments(0, 2.2625, −0.0625), clientTrackingRange 10,
+// notInPeaceful. Attributes (:109-111): MAX_HEALTH 100.0, MOVEMENT_SPEED
+// 0.3, KNOCKBACK_RESISTANCE 0.75, ATTACK_DAMAGE 12.0, ATTACK_KNOCKBACK 1.5,
+// FOLLOW_RANGE 32.0, STEP_HEIGHT 1.0.
+//
+// # Melee hit law (MeleeAttackGoal.java, read fully)
+//
+// Ravager registers `MeleeAttackGoal(this, 1.0, true)` (:86). canUse (:35-53)
+// has a 20-tick recheck gate (`gameTime − lastCanUseCheck < 20 → false`);
+// start (:81-86) sets `ticksUntilNextAttack = 0` → the FIRST attack lands on
+// the first tick() where canPerformAttack (:154-156: cooldown ≤ 0 &&
+// isWithinMeleeAttackRange && sensing LOS) holds. After each attack:
+// resetAttackCooldown (:146-148) = adjustedTickDelay(20); requiresUpdateEvery
+// Tick() = true (:100-103) → UNHALVED (Goal.java:48-50) → cooldown 20.
+// Ravager.doHurtTarget (:328-334): attackTick = 10 (ATTACK_DURATION :67),
+// broadcastEntityEvent(4), RAVAGER_ATTACK 1.0/1.0, then super (Mob.doHurtTarget
+// :1494-1510: ATTACK_DAMAGE 12.0 mob_attack + causeExtraKnockback 1.5; the
+// attack bbox is deflated (0.05, 0, 0.05) (:369-374)).
+//
+// # attackTick immobility + the 29-tick cadence — FALSIFIED as an exact law
+// (order-derived derivation below; the 50% stun coin makes the cadence a
+// random walk — see the FALSIFIED marker at the end of this section, the
+// contraiction at :1232-1239, and area-doc D2)
+//
+// LivingEntity.aiStep (:3213) calls serverAiStep (:3263 — the goal tick)
+// BEFORE Ravager.aiStep's own block runs (super.aiStep() is the first statement
+// of Ravager.aiStep :140-141): on the hit tick T_h the goal sets attackTick=10
+// during serverAiStep, then the Ravager block decrements it 10→9 (:185-187).
+// isImmobile (:212-215) = attackTick/stunnedTick/roarTick > 0 → LivingEntity
+// .aiStep (:3257-3262) SKIPS serverAiStep entirely while immobile → the goal
+// (and its cooldown) FREEZE for the 9 ticks T_h+1..T_h+9 (attackTick 9..1);
+// at T_h+10 the goal ticks again (cooldown 20→19) → the next attack lands at
+// T_h+29: cadence 29 = 20 (unhalved) + 9 (freeze). (Probe-verified before the
+// exact assertion ships — Q2/Q4.)
+//
+// **FALSIFIED — DO NOT SHIP AS A LAW:** the cadence is NOT 29. Every
+// shield-blocked hit flips a 50% stun coin (:1232-1239 + area-doc D2), so the
+// observed EntityEvent-4 spacings are a random walk (probe rows 29/79/90
+// across runs). R5c asserts ONLY the unhalved floor ≥20 + per-hit immobility.
+//
+// # Stun trigger (shield block) + the T/T+39/T+49/T+60 chain
+//
+// LivingEntity.hurtServer (:1254-1290) → applyItemBlocking (:1402+) →
+// getItemBlockingWith (:3888-3902: elapsed ≥ blockDelayTicks = 5 — Items.java
+// :1759-1761 shield BlocksAttacks(0.25F, …, DamageReduction(90°, …, 0, 1),
+// …)) → resolveBlockedDamage (BlocksAttacks.java:86-96: angle ≤ 90° →
+// blocked = dealt = 12.0) → the gate (:1439-1450: damageBlocked > 0 &&
+// !IS_PROJECTILE && direct instanceof LivingEntity) → blockUsingItem
+// (:1499-1501) → Ravager.blockedByItem (:222-237) — the OVERRIDE REPLACES the
+// base (:1503-1508 knockback branch never runs for ravagers): roarTick == 0
+// gate; coin `random.nextDouble() < 0.5` → stunnedTick = 40 (STUN_DURATION
+// :68) + RAVAGER_STUNNED 1.0/1.0 + EntityEvent 39 + defender.push(this)
+// (Entity.java:2013-2045 mutual separation); else strongKnockback(defender)
+// (:280-286: push(xd/dd·4, 0.2, zd/dd·4), dd = max(xd²+zd², 0.001)). Then
+// defender.syncVelocity = true (:234) → ServerEntity.java:258-261
+// ClientboundSetEntityMotionPacket. When roarTick > 0: NOTHING (early-out).
+//
+// Countdown order (aiStep :178-196 — roar block BEFORE attack block BEFORE
+// stun block; all AFTER the goal tick, every entity tick): stun set at T
+// (during the goal tick) → stunnedTick 40→39 at T itself → 1→0 at T+39 →
+// RAVAGER_ROAR 1.0/1.0 + roarTick = 20 at T+39 (:192-195) → roar block
+// decrements 20→…→10 at T+49 → roar() (:178-183, :239-266) → motion resumes
+// at T+60 (all counters 0 → the lerp block :146-149 runs again). Immobile
+// window T..T+59 (60 ticks). No parity gating on any offset (aiStep-driven;
+// only the GOAL ticks are parity-gated — Mob.serverAiStep:784-807 — and the
+// goals are frozen while immobile anyway).
+//
+// # Roar law (:239-266)
+//
+// ServerLevel-only. Predicate per GameRules.MOB_GRIEFING (GameRules.java:56
+// default TRUE): WITH griefing (:52-54: !Ravager && alive); WITHOUT (:55-57:
+// also !EntityTypes.ARMOR_STAND). Scan: getEntitiesOfClass(LivingEntity.class,
+// bbox.inflate(4.0), predicate) (:246). Per entity (:249-259): NOT
+// AbstractIllager → hurtServer(mobAttack(this), 6.0F) (:252-254;
+// DamageSources.java:196-198 → DamageTypes.MOB_ATTACK, DamageType.java:29-33
+// scaling WHEN_CAUSED_BY_LIVING_NON_PLAYER → Player.java:689-700: EASY
+// min(d/2+1, d), NORMAL d, HARD 1.5d — 6.0 → 4.0/6.0/9.0); NOT Player →
+// strongKnockback (:256-258 — the knockback is NOT gated by the illager
+// check: illager bystanders take knockback but no damage). Immune set:
+// AbstractIllager subclasses only (Evoker/Illusioner/Pillager/Vindicator via
+// illager/AbstractIllager.java:13); Witch extends Raider → NOT immune; other
+// ravagers excluded by the predicate; armor stands take NO mob_attack damage
+// in EITHER phase (tag gate — ArmorStand.hurtServer :324-329: mob_attack is
+// in neither CAN_BREAK_ARMOR_STAND nor ALWAYS_KILLS_ARMOR_STANDS,
+// DamageTypeTagsProvider.java:46-47), so the gamerule difference is
+// observable ONLY via the predicate-gated push/slide (R5b, D7). Then
+// gameEvent(GameEvent.ENTITY_ACTION) (:261) + broadcastEntityEvent(69)
+// (:262; ServerLevel.java:1263-1265 → tracking + self).
+// ENTITY_ACTION has NO client wire row: ServerLevel.gameEvent (:1191-1193) →
+// GameEventDispatcher.post → :61 broadcasts ONLY to DebugSubscriptions
+// (the ClientboundGameEventPacket.Type ids 0-13 do not include it) → the
+// roar is anchored by Event 69 + RAVAGER_ROAR + the damage rows (exclusion
+// recorded in the area doc).
+//
+// # Leaf griefing (:154-176)
+//
+// ServerLevel && horizontalCollision (set during move collision — Entity.java
+// :732/:777/:829) && MOB_GRIEFING → scan bbox.inflate(0.2) (:159-160); every
+// LeavesBlock pos → serverLevel.destroyBlock(pos, true, this) (:167-169,
+// drops=true); if NOTHING destroyed && onGround → jumpFromGround() (:172-174;
+// LivingEntity.java:2518 — vertical impulse only; EXCLUDED: no packet
+// distinguishes it from goal-driven jumps — INVESTIGATE, area doc).
+// Loot: data/minecraft/loot_table/blocks/oak_leaves.json — sapling pool
+// (table_bonus 0.05) + stick pool (0.02, count 1-2) + apple pool (0.005),
+// all RNG → drops asserted RNG-bounded (drop SET + position region only).
+//
+// # Targeting / retention (F1 band arithmetic)
+//
+// NearestAttackableTargetGoal(Player, mustSee) (:91) — randomInterval
+// reducedTickDelay(10) = 5 → 20%/tick on goal ticks (NearestAttackableTarget
+// Goal.java:35-50). The wave-2 scenes summon WITH NBT → finalizeSpawn is
+// SKIPPED (SummonCommand.java:39-47 — the wave-1 D11d contract) → NO triangle
+// bonus (Mob.java:1186-1189 applies only in finalizeSpawn) → FOLLOW_RANGE is
+// EXACTLY 32.0. Retention band (TargetGoal.canContinueToUse :40-70: drops
+// past follow range; unseen memory 30): op cells sit at ≤ 2.0 (block scenes)
+// / 10.0 (grief scenes) — INSIDE (0, 32.0] by wide margins (non-vacuous).
+// Melee reach: DEFAULT_ATTACK_REACH = sqrt(2.04) − 0.6 ≈ 0.8283 (Mob.java
+// :117); attack bbox = ravager bbox inflate 0.8283, deflate 0.05 (Ravager
+// :369-374) → max center distance to the op hitbox (0.3) =
+// 0.975 + 0.7783 + 0.3 ≈ 2.0533 → the block op at 2.0 east is in reach.
+// ---------------------------------------------------------------------------
+
+/// Ravager MAX_HEALTH (Ravager.java:110).
+pub(super) const RAVAGER_MAX_HEALTH: f32 = 100.0;
+/// Ravager ATTACK_DAMAGE (Ravager.java:110) — the melee number.
+pub(super) const RAVAGER_ATTACK_DAMAGE: f32 = 12.0;
+/// Ravager ATTACK_KNOCKBACK (Ravager.java:110).
+pub(super) const RAVAGER_ATTACK_KNOCKBACK: f64 = 1.5;
+/// Ravager FOLLOW_RANGE (Ravager.java:110) — exact in the NBT-summon scenes
+/// (finalizeSpawn skipped → no triangle bonus).
+pub(super) const RAVAGER_FOLLOW_RANGE: f64 = 32.0;
+/// `ATTACK_DURATION` (Ravager.java:67) — the per-hit immobility counter.
+pub(super) const ATTACK_DURATION: u64 = 10;
+/// `STUN_DURATION` (Ravager.java:68) — the stun counter.
+pub(super) const STUN_DURATION: u64 = 40;
+/// The roar countdown (Ravager.java:194: `roarTick = 20`).
+pub(super) const ROAR_COUNTDOWN: u64 = 20;
+/// Stun tick T → RAVAGER_ROAR sound at T+39 (STUN_DURATION − 1; the countdown
+/// block runs the SAME tick the goal set the counter, aiStep :189-196).
+pub(super) const STUN_ROAR_SOUND_OFFSET: u64 = 39;
+/// Stun tick T → roar() damage + Event 69 at T+49 (= 39 + ROAR_COUNTDOWN − 10
+/// — the roar block fires when roarTick decrements to 10, :178-183).
+pub(super) const ROAR_FIRE_OFFSET: u64 = 49;
+/// Stun tick T → motion/lerp resumes at T+60 (= 40 + 20; all counters 0).
+pub(super) const MOTION_RESUME_OFFSET: u64 = 60;
+/// The full immobile window T..T+59 (60 ticks).
+pub(super) const IMMOBILE_WINDOW: u64 = 60;
+/// The melee cooldown, UNHALVED (MeleeAttackGoal.java:146-148 + Goal.java
+/// :48-50 — requiresUpdateEveryTick true).
+pub(super) const MELEE_COOLDOWN: u64 = 20;
+/// The goal-freeze ticks after the hit tick (attackTick 9..1 — the countdown
+/// runs after the goal tick; isImmobile skips serverAiStep). This is the
+/// MINIMUM post-hit freeze; a stun branch extends it to IMMOBILE_WINDOW.
+pub(super) const MELEE_FREEZE: u64 = 9;
+// NOTE — the exact attack cadence is NOT a stable law and is deliberately NOT
+// a constant. Every melee hit in the block scene is fully shield-blocked, so
+// `blockedByItem` (Ravager.java:222-236) runs and flips a 50% coin: stun →
+// `stunnedTick = 40` (+ the 60-tick LOS-gated immobile window, :217-219) or
+// `strongKnockback`. The observed EntityEvent-4 spacings are therefore a
+// random walk (probe rows 29 / 79 / 90 across runs) — never a single exact
+// value. Only the UNHALVED-cooldown floor (MELEE_COOLDOWN) and the per-hit
+// immobility are assertable; R5c asserts exactly those (see the area doc).
+/// Roar damage (Ravager.java:253: `6.0F`, mob_attack).
+pub(super) const ROAR_DAMAGE: f32 = 6.0;
+/// Roar scan bbox inflate (Ravager.java:246).
+pub(super) const ROAR_BBOX_INFLATE: f64 = 4.0;
+/// Leaf-griefing scan bbox inflate (Ravager.java:159).
+pub(super) const GRIEF_BBOX_INFLATE: f64 = 0.2;
+/// Shield block delay: round(0.25·20) = 5 ticks (Items.java:1759-1761 +
+/// LivingEntity.java:3896-3902).
+pub(super) const SHIELD_BLOCK_DELAY_TICKS: u64 = 5;
+/// The stun coin threshold (Ravager.java:225: `nextDouble() < 0.5`).
+pub(super) const STUN_COIN_THRESHOLD: f64 = 0.5;
+/// Bounded retry cap for the 50% coin: P(no stun in 12) = 0.5^12 ≈ 2.4e-4.
+pub(super) const STUN_RETRY_CAP: u32 = 12;
+/// EntityEvent ids: melee broadcast 4 (Ravager.java:331), stun 39 (:228),
+/// roar 69 (:262).
+pub(super) const ENTITY_EVENT_ATTACK: i8 = 4;
+pub(super) const ENTITY_EVENT_STUN: i8 = 39;
+pub(super) const ENTITY_EVENT_ROAR: i8 = 69;
+
+/// The ravager scene cell (the wave-1 ILLAGER_CELL family position).
+pub(super) const RAVAGER_CELL: [f64; 3] = [10.5, 64.0, 10.5];
+/// The blocking op cell: 2.0 east of RAVAGER_CELL — INSIDE the melee reach
+/// (≤ 2.0533, header derivation) and the retention band (≤ 32.0); the wall at
+/// x = 14 absorbs the knockback-branch impulse (op stays in the roar bbox).
+pub(super) const OP_BLOCK: [f64; 3] = [12.5, 64.0, 10.5];
+/// The cadence op cell (R5c — resistance fixture, no knockback, no wall).
+pub(super) const OP_CADENCE: [f64; 3] = [12.5, 64.0, 10.5];
+/// The griefing-scene op cell: 10.0 east — inside FOLLOW_RANGE 32.0, outside
+/// the melee reach (the damage-driven target walks the ravager into the wall).
+pub(super) const OP_GRIEF: [f64; 3] = [20.5, 64.0, 10.5];
+/// NoAI pillager witness (roar: knockback-only — AbstractIllager).
+pub(super) const PILLAGER_SOUTH: [f64; 3] = [10.5, 64.0, 13.0];
+/// Cow positive control (roar: 6.0 damage + knockback; MAX_HEALTH 10.0 —
+/// AbstractCow.java:60 → survives 6.0/9.0).
+pub(super) const COW_WEST: [f64; 3] = [7.5, 64.0, 10.5];
+/// Armor stand witness (roar predicate matrix — in the predicate when
+/// griefing ON → slides north (−z) from the push; excluded when OFF → static;
+/// takes NO mob_attack damage either way — tag gate, D7).
+pub(super) const STAND_NORTH: [f64; 3] = [10.5, 64.0, 7.5];
+/// The knockback-absorbing wall column east of OP_BLOCK (block x = 14,
+/// z 9..11, y 64..66 — stone; setblock/fill precondition).
+pub(super) const WALL_X: i32 = 14;
+/// The leaf-grief rows at x = LEAF_X: **z = 9 AND z = 11** (y 64..66, six
+/// blocks — T-W2-15): the chase path drifts (probe: east at z≈10.99 — the
+/// bbox z 10.005..11.965 missed the one-sided z=9 band [9,10) by 0.005),
+/// and ANY eastbound route through the x = LEAF_X plane overlaps one band
+/// (the z=11 band when the route drifts ≥ +0.525 south (+z), the z=9 band
+/// when it stays ≤ +0.475 north (−z); a route outside both is a detour >1.5
+/// blocks longer and the pathfinder takes the direct one). The scan law is
+/// route-independent: the inflate-0.2 box destroys EVERY LeavesBlock in it.
+pub(super) const LEAF_X: i32 = 15;
+
+/// The ravager kind id.
+pub(super) fn ravager_kind() -> i32 {
+    crate::vanilla_likeness::vanilla::entity_type("ravager")
+}
+/// The cow kind id (roar positive control).
+pub(super) fn cow_kind() -> i32 {
+    crate::vanilla_likeness::vanilla::entity_type("cow")
+}
+/// The armor_stand kind id (roar predicate matrix).
+pub(super) fn armor_stand_kind() -> i32 {
+    crate::vanilla_likeness::vanilla::entity_type("armor_stand")
+}
+/// The pillager kind id (roar knockback-only witness — AbstractIllager).
+pub(super) fn pillager_kind() -> i32 {
+    crate::vanilla_likeness::vanilla::entity_type("pillager")
+}
+
+/// `Cb::EntityEvent` rows for (`id`, `event`): the arrival ticks, in order.
+pub(super) fn entity_event_rows(ev: &[Event], id: i32, event: i8) -> Vec<u64> {
+    ev.iter()
+        .filter_map(|e| match &e.pkt {
+            Cb::EntityEvent { id: i, event: v } if *i == id && *v == event => Some(e.tick),
+            _ => None,
+        })
+        .collect()
+}
+
+/// `Cb::DamageEvent` rows for `victim`: (tick, source_type, cause, direct).
+pub(super) fn damage_rows(ev: &[Event], victim: i32) -> Vec<(u64, i32, i32, i32)> {
+    ev.iter()
+        .filter_map(|e| match &e.pkt {
+            Cb::DamageEvent {
+                id,
+                source_type,
+                cause,
+                direct,
+                ..
+            } if *id == victim => Some((e.tick, *source_type, *cause, *direct)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// `Cb::UpdateAttributes` rows for (`id`, attribute name): (tick, base).
+pub(super) fn attribute_rows(ev: &[Event], id: i32, attr: &str) -> Vec<(u64, f64)> {
+    let want = crate::vanilla_likeness::vanilla::attribute(attr);
+    let mut out = Vec::new();
+    for e in ev {
+        if let Cb::UpdateAttributes { id: i, values } = &e.pkt
+            && *i == id
+        {
+            for snap in values {
+                if snap.attribute == want {
+                    out.push((e.tick, snap.base));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Block-change rows at `pos`: (tick, state) in arrival order. Covers BOTH
+/// `Cb::BlockUpdate` AND `Cb::SectionBlocks` — in the frozen-time harness a
+/// block change becomes client-visible only via the stepped tick's
+/// SECTION_BLOCKS_UPDATE broadcast (wave-1 reader pattern,
+/// edge_ai_goals2_support.rs:422-439; natspawn doc discovery 5).
+pub(super) fn block_updates_at(ev: &[Event], pos: [i32; 3]) -> Vec<(u64, i32)> {
+    let mut out = Vec::new();
+    for e in ev {
+        match &e.pkt {
+            Cb::BlockUpdate { pos: p, state } if *p == pos => out.push((e.tick, *state)),
+            Cb::SectionBlocks { updates } => {
+                out.extend(
+                    updates
+                        .iter()
+                        .filter(|(p, _)| *p == pos)
+                        .map(|(_, s)| (e.tick, *s)),
+                );
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// ItemEntity AddEntity rows: (tick, id, pos) — the drop surface.
+pub(super) fn items_added(ev: &[Event]) -> Vec<(u64, i32, [f64; 3])> {
+    added(ev, crate::vanilla_likeness::vanilla::entity_type("item"))
+        .into_iter()
+        .map(|(t, i, p, _)| (t, i, p))
+        .collect()
+}
+
+/// Test-local identity control for the wave-2 constants (the wave-1 self-check
+/// above is untouched — its gate evidence cites those bytes).
+#[test]
+fn edge_tax_illagers_ravager_self_check() {
+    // The chain arithmetic (Ravager.java:67-68, :178-196 + the aiStep order):
+    // stun T → ROAR sound T+39 (40−1) → roar() T+49 (39 + 20−10) → motion
+    // resumes T+60 (40+20); the immobile window is exactly 60 ticks.
+    assert_eq!(STUN_ROAR_SOUND_OFFSET, STUN_DURATION - 1);
+    assert_eq!(
+        ROAR_FIRE_OFFSET,
+        STUN_ROAR_SOUND_OFFSET + ROAR_COUNTDOWN - 10
+    );
+    assert_eq!(MOTION_RESUME_OFFSET, STUN_DURATION + ROAR_COUNTDOWN);
+    assert_eq!(IMMOBILE_WINDOW, STUN_DURATION + ROAR_COUNTDOWN);
+    assert_eq!(ATTACK_DURATION, 10);
+    // The cadence FLOOR law: the cooldown is UNHALVED (Goal.java:48-50 —
+    // requiresUpdateEveryTick true), so consecutive hits are >= 20 apart; the
+    // 9-tick goal freeze (attackTick 9..1) is the minimum post-hit freeze.
+    // (The exact cadence is RNG-gated by the blockedByItem stun coin — see the
+    // MELEE_FREEZE note — so only the floor + per-hit immobility are laws.)
+    assert!(MELEE_COOLDOWN >= 20);
+    assert_eq!(MELEE_COOLDOWN, 20, "the cooldown is UNHALVED");
+    assert!(
+        MELEE_FREEZE < MELEE_COOLDOWN,
+        "the freeze is within the cooldown"
+    );
+    // The shield block delay: round(0.25·20) = 5 (Items.java:1759-1761).
+    assert_eq!(SHIELD_BLOCK_DELAY_TICKS, 5);
+    // The coin retry tail: P(no stun in 12) = 0.5^12 < 3e-4 (the bounded
+    // retry design invariant — never a single-coin assertion).
+    assert!((STUN_COIN_THRESHOLD as f64).powi(STUN_RETRY_CAP as i32) < 3e-4);
+    assert_eq!(STUN_COIN_THRESHOLD, 0.5);
+    // The entity-event ids are distinct (Ravager.java:331/:228/:262).
+    assert_ne!(ENTITY_EVENT_ATTACK, ENTITY_EVENT_STUN);
+    assert_ne!(ENTITY_EVENT_STUN, ENTITY_EVENT_ROAR);
+    assert_ne!(ENTITY_EVENT_ATTACK, ENTITY_EVENT_ROAR);
+    // The mob numbers (Ravager.java:109-111 + AbstractCow.java:60).
+    assert_eq!(RAVAGER_MAX_HEALTH, 100.0);
+    assert_eq!(RAVAGER_ATTACK_DAMAGE, 12.0);
+    assert_eq!(RAVAGER_ATTACK_KNOCKBACK, 1.5);
+    assert_eq!(RAVAGER_FOLLOW_RANGE, 32.0);
+    assert_eq!(ROAR_DAMAGE, 6.0);
+    // The difficulty scaling arithmetic (Player.java:689-700: EASY
+    // min(d/2+1, d), NORMAL d, HARD 1.5d) for the roar 6.0 and the melee 12.0.
+    assert_eq!((ROAR_DAMAGE / 2.0 + 1.0).min(ROAR_DAMAGE), 4.0f32);
+    assert_eq!(ROAR_DAMAGE * 3.0 / 2.0, 9.0f32);
+    assert_eq!(
+        (RAVAGER_ATTACK_DAMAGE / 2.0 + 1.0).min(RAVAGER_ATTACK_DAMAGE),
+        7.0f32
+    );
+    assert_eq!(RAVAGER_ATTACK_DAMAGE * 3.0 / 2.0, 18.0f32);
+    // The melee-reach geometry (Mob.java:117 DEFAULT_ATTACK_REACH =
+    // sqrt(2.04) − 0.6; Ravager.java:369-374 deflate 0.05; the op hitbox 0.3):
+    // max center distance = 0.975 + (reach − 0.05) + 0.3 ≈ 2.0533 → the block
+    // op at 2.0 east is IN reach (margin 0.053 — the ravager pathes in).
+    let reach = 2.04f64.sqrt() - 0.6;
+    let max_center = 0.975 + (reach - 0.05) + 0.3;
+    assert!(max_center > 2.0, "the block op at 2.0 is inside the reach");
+    // The retention band (F1, non-vacuous): every op cell is INSIDE
+    // (0, FOLLOW_RANGE 32.0] — no triangle bonus in the NBT-summon scenes
+    // (SummonCommand.java:39-47 skips finalizeSpawn; Mob.java:1186-1189
+    // would only widen the band to < 35.68).
+    for op in [OP_BLOCK, OP_CADENCE, OP_GRIEF] {
+        let d = (op[0] - RAVAGER_CELL[0]).abs();
+        assert!(d > 0.0 && d <= RAVAGER_FOLLOW_RANGE, "op {op:?} in band");
+    }
+    // The roar bbox (inflate 4.0 over the 0.975 half-extent → 4.975): every
+    // bystander and the block op sit INSIDE it (the roar reaches them).
+    for c in [PILLAGER_SOUTH, COW_WEST, STAND_NORTH, OP_BLOCK] {
+        let d = ((c[0] - RAVAGER_CELL[0]).powi(2) + (c[2] - RAVAGER_CELL[2]).powi(2)).sqrt();
+        assert!(
+            d <= 0.975 + ROAR_BBOX_INFLATE,
+            "bystander {c:?} inside the roar bbox"
+        );
+    }
+    // The bystanders are OUTSIDE the ravager's own bbox (no spawn overlap).
+    for c in [PILLAGER_SOUTH, COW_WEST, STAND_NORTH] {
+        let d = ((c[0] - RAVAGER_CELL[0]).powi(2) + (c[2] - RAVAGER_CELL[2]).powi(2)).sqrt();
+        assert!(d >= 2.5, "bystander {c:?} clear of the ravager bbox");
+    }
+    // The kind ids are pairwise distinct.
+    let kinds = [
+        ravager_kind(),
+        cow_kind(),
+        armor_stand_kind(),
+        pillager_kind(),
+    ];
+    for (i, a) in kinds.iter().enumerate() {
+        for (j, b) in kinds.iter().enumerate() {
+            if i < j {
+                assert_ne!(a, b, "kinds pairwise distinct");
+            }
+        }
+    }
+    // The sound ids the wave-2 rows use resolve and differ from each other
+    // (SoundEvents.java:1338-1345).
+    let stunned = crate::vanilla_likeness::vanilla::sound("entity.ravager.stunned");
+    let roar = crate::vanilla_likeness::vanilla::sound("entity.ravager.roar");
+    let attack = crate::vanilla_likeness::vanilla::sound("entity.ravager.attack");
+    assert_ne!(stunned, roar);
+    assert_ne!(stunned, attack);
+    assert_ne!(roar, attack);
+    // The attribute the immobility windows read resolves.
+    let _ = crate::vanilla_likeness::vanilla::attribute("minecraft:movement_speed");
+    // The griefing leaf rows reach the scan bbox: the walking ravager's
+    // bbox grazes a z = 9 / z = 11 row at x ≈ 14.025 →
+    // floor(14.025 + 0.975 + 0.2) = 15 = LEAF_X (T-W2-15 geometry).
+    assert_eq!(
+        ((14.025f64 + 0.975 + GRIEF_BBOX_INFLATE) as usize) as i32,
+        LEAF_X
+    );
+    // Reader shape guards.
+    let _: fn(&[_], i32, i8) -> Vec<u64> = entity_event_rows;
+    let _: fn(&[_], i32) -> Vec<(u64, i32, i32, i32)> = damage_rows;
+    let _: fn(&[_], i32, &str) -> Vec<(u64, f64)> = attribute_rows;
+    let _: fn(&[_], [i32; 3]) -> Vec<(u64, i32)> = block_updates_at;
+    let _: fn(&[_]) -> Vec<(u64, i32, [f64; 3])> = items_added;
+}
