@@ -215,7 +215,9 @@ pub fn attribute(ctx: &mut Ctx<'_>) -> R {
         .map_err(|_| CommandError::new("command.failed"))?;
     ctx.deferred.push(Deferred::Attribute {
         rx,
-        attr: Component::translatable(format!("attribute.{path}"), Vec::new()),
+        // `Attribute.getAttributeDescription`: `getDescriptionId()` —
+        // `attribute.name.<path>`, not the registry id.
+        attr: Component::translatable(format!("attribute.name.{path}"), Vec::new()),
         target: target.display_name(),
         value,
     });
@@ -237,10 +239,12 @@ pub fn finish_attribute(
                 vec![
                     attr.into(),
                     target.into(),
-                    Component::literal(value.to_string()).into(),
+                    // `Double.toString` (1 → "1.0").
+                    Component::literal(super::data::java_double(value)).into(),
                 ],
             ),
-            true,
+            // `AttributeCommand.java:153`: executor-only, no admin broadcast.
+            false,
         );
     } else {
         ctx.failure(Component::key("command.failed"));
