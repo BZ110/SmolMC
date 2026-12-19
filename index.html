@@ -318,7 +318,7 @@
           (last.passed || 0).toLocaleString() + " of " + lastExec.toLocaleString() +
           " executed tests passing (" + ((last.passed / lastExec) * 100).toFixed(1) + "%)" +
           " -- latest full parity run, " + fmtDate(last.date) + ".";
-        for (const r of runs) {
+        for (const r of runs.slice(-8)) {
           const e = executed(r);
           if (!e) continue;
           const p = ((r.passed || 0) / e) * 100;
