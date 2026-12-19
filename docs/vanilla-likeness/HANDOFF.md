@@ -1,5 +1,42 @@
 # vanilla-likeness HANDOFF (resume here)
 
+## edge_tax_monsters_{pillager,vindicator} + illager loot wave-3 integrated, 2026-12-19
+
+Based on `b74ad96` (local, NOT pushed). **Gate-1 fresh validator
+ACCEPT_WITH_RESIDUALS (automated non-author review; NOT independent
+human review)** for ILLAGER FAMILY WAVE 3/3 (4 dual scenarios + 3
+self-checks = 11 registrations; entities `1,782 -> 1,793`): R7a pillager
+crossbow charge chain EXACT offsets (LOADING_START T0+6 / MIDDLE T0+14 /
+END T0+25 via the lagged onUseTick counter percent=(k-1)/25; interval
+==25; re-charge = shot_tick+1 exactly; idx-17 rise + idx-8 bit0 same
+tick; positional Cb::Sound attribution — playSound((Entity) null,...) is
+never SoundEntity), R7b target-loss interrupt (fall <= F+4, no END in
+[F,F+25], in-scene positive control), R8 Johnny differential (canonical
+`Johnny:1b` tag — the setCustomName heuristic does NOT fire on the NBT
+summon path; cow DamageEvent cause==Johnny >= 1, bare silence window),
+R9a emerald kill-source (killed_by_player pool; /damage-by op satisfies,
+/kill does not). **Four mechanism-worded exclusions (anti-deferral
+satisfied):** R9b captain bottle — SOURCE-RESOLVED at re-audit: pillager
+.json pool omits has_raid -> CAPTAIN_WITHOUT_RAID predicate
+(RaiderPredicate.java:14/:16/:23) + hasRaid() consults getRaidAt(pos)
+-> a raid-scene captain kill yields ZERO bottles = exactly vanilla
+behavior (patrol-captain fixture = future work); R14 door-break —
+raiders never converge/collide the door (law traced 240t+no-drop); R15
+celebration — raid LOSS unreachable in 620t (corrected flakiness model
+p=1/50 per executed tick); R16 shout — RNG-phase-unstable trigger chain
+(three runs/three outcomes). Gate-1 F1-F7 folded coordinator-side
+(comment/doc-only; F1 = R8 BARE_R8 relocation recorded as UNMASK
+PRECONDITION before the family is unmasked on SmolMC). Gate-2 reproduced
+on the INTEGRATED bytes: 4 uniform ENT-edge_illager-01 reds + 4 ignored +
+3 self-checks green (shard-sxlknqdr/ufiblbxk/qe09tre_/h5539cnk). Gate-3
+stock 4/4 rc=0 threads=1 (shard-jgdvprwx/oawtbnaq/qvh8w09c); Gate-4
+M1-M6 KILLED (sound offsets x3 / recharge law / idx-17 / Johnny tag;
+control mutation-invariant). Defect recorded: vindicator MAX_HEALTH 20.0
+vs vanilla 24.0 (never asserted). Author hit FOUR step caps with
+stage-first staging; misdirected-resume incident resolved with no byte
+impact. Next: cubes author (SCOUT_CUBES_MEMO warm brief), then trio ->
+bat -> phantom/ghast.
+
 ## edge_tax_monsters_ravager_* wave-2 integrated, 2026-12-19
 
 Based on `fb4ee7e`, committed `835852d` (local, NOT pushed). **Gate-1

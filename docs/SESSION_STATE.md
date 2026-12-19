@@ -1,5 +1,20 @@
 # Engineering Milestone & Test-Run Log
 
+## 2026-12-19 · illager wave-3 pillager/vindicator + loot (4 dual scenarios + 3 self-checks)
+
+Committed on `b74ad96` (local, NOT pushed; entities namespace
+`1,782 -> 1,793` registrations: 4 dual×2 + 3 self-checks). Exact charge
+chain (T0+6/+14/+25, interval==25, re-charge S+1, positional sound law),
+target-loss interrupt, Johnny `Johnny:1b` canonical-tag differential,
+emerald kill-source. Four mechanism-worded exclusions (R9b bottle
+CAPTAIN_WITHOUT_RAID source-resolved; R14 door non-convergence; R15 LOSS
+unreachable; R16 RNG-phase-unstable). Gate-1 automated non-author review
+ACCEPT_WITH_RESIDUALS → F1-F7 coordinator doc fold (comment-only; R8
+BARE_R8 relocation = unmask precondition) (NOT independent human review);
+live SmolMC 4 uniform ENT-edge_illager-01 reds + self-checks green rc=101
+reproduced on integrated bytes; live unmodified Stock 26.3 4/4 rc=0
+threads=1; Gate-4 M1-M6 killed. See [HANDOFF.md](vanilla-likeness/HANDOFF.md).
+
 ## 2026-12-19 · edge_tax_monsters_ravager_* wave-2 (5 dual scenarios + self-check)
 
 Committed `835852d` on `fb4ee7e` (local, NOT pushed; entities namespace
