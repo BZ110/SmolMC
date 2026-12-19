@@ -95,6 +95,10 @@ pub enum MobKind {
     /// (Shulker.java:155); the bullet row only needs it as the fixed-`UUID`
     /// bullet owner.
     Shulker,
+    /// `EntityTypes.GOAT`: `sized(0.9F, 1.3F)`, MAX_HEALTH 10,
+    /// ATTACK_DAMAGE 2 (Goat.java:106); `RamTarget` rams with
+    /// `mob_attack_no_aggro`.
+    Goat,
     /// `EntityTypes.NAUTILUS`: `AbstractNautilus.createAttributes` MAX_HEALTH
     /// 15, `sized(0.875F, 0.95F)`; BODY slot carries nautilus armor.
     Nautilus,
@@ -173,6 +177,7 @@ impl MobKind {
             "horse" => Some(Self::Horse),
             "llama" => Some(Self::Llama),
             "shulker" => Some(Self::Shulker),
+            "goat" => Some(Self::Goat),
             "nautilus" => Some(Self::Nautilus),
             "ender_dragon" => Some(Self::EnderDragon),
             "strider" => Some(Self::Strider),
@@ -213,6 +218,7 @@ impl MobKind {
             pvp::ENTITY_HORSE => Some(Self::Horse),
             pvp::ENTITY_LLAMA => Some(Self::Llama),
             pvp::ENTITY_SHULKER => Some(Self::Shulker),
+            pvp::ENTITY_GOAT => Some(Self::Goat),
             pvp::ENTITY_NAUTILUS => Some(Self::Nautilus),
             pvp::ENTITY_ENDER_DRAGON => Some(Self::EnderDragon),
             pvp::ENTITY_STRAY => Some(Self::Stray),
@@ -248,6 +254,7 @@ impl MobKind {
             Self::Horse => pvp::ENTITY_HORSE,
             Self::Llama => pvp::ENTITY_LLAMA,
             Self::Shulker => pvp::ENTITY_SHULKER,
+            Self::Goat => pvp::ENTITY_GOAT,
             Self::Nautilus => pvp::ENTITY_NAUTILUS,
             Self::EnderDragon => pvp::ENTITY_ENDER_DRAGON,
             Self::Stray => pvp::ENTITY_STRAY,
@@ -313,6 +320,8 @@ impl MobKind {
             Self::Llama => 15.0,
             // `Shulker.createAttributes`: MAX_HEALTH 30 (Shulker.java:155).
             Self::Shulker => 30.0,
+            // `Goat.createAttributes`: MAX_HEALTH 10 (Goat.java:106).
+            Self::Goat => 10.0,
             // `AbstractNautilus.createAttributes`: MAX_HEALTH 15.
             Self::Nautilus => 15.0,
             // `EnderDragon.createAttributes`: MAX_HEALTH 200.
@@ -358,6 +367,8 @@ impl MobKind {
             Self::Llama => (0.9, 1.87),
             // `EntityTypes.SHULKER`: `sized(1.0F, 1.0F)`.
             Self::Shulker => (1.0, 1.0),
+            // `EntityTypes.GOAT`: `sized(0.9F, 1.3F)`.
+            Self::Goat => (0.9, 1.3),
             // `EntityTypes.NAUTILUS`: `sized(0.875F, 0.95F)`.
             Self::Nautilus => (0.875, 0.95),
             // `EntityTypes.ENDER_DRAGON`: `sized(16.0F, 8.0F)`.
@@ -485,6 +496,8 @@ impl MobKind {
             Self::WitherSkeleton => 2.0,
             // `Wolf.createAttributes`: ATTACK_DAMAGE 4.
             Self::Wolf => 4.0,
+            // `Goat.createAttributes`: ATTACK_DAMAGE 2 (Goat.java:106).
+            Self::Goat => 2.0,
             // `AbstractNautilus.createAttributes`: ATTACK_DAMAGE 3.
             Self::Nautilus => 3.0,
             _ => 0.0,
@@ -512,6 +525,7 @@ impl MobKind {
             Self::Horse => "horse",
             Self::Llama => "llama",
             Self::Shulker => "shulker",
+            Self::Goat => "goat",
             Self::Nautilus => "nautilus",
             Self::EnderDragon => "ender_dragon",
             Self::Stray => "stray",
@@ -591,6 +605,7 @@ impl MobKind {
             Self::Horse => vec![],
             Self::Llama => vec![],
             Self::Shulker => vec![],
+            Self::Goat => vec![],
             Self::Nautilus => vec![],
             Self::EnderDragon => vec![],
             // LIMIT: the strider/stray loot tables are the drops lane's;
@@ -2180,7 +2195,14 @@ impl InstanceDir {
             // lasts. It is not `is_hostile`, so gate it on the anger target.
             let wolf_angry =
                 mob.kind == MobKind::Wolf && mob.anger_target.is_some_and(|(_, until)| now < until);
-            if able_to_move && (mob.kind.is_hostile() || wolf_angry) {
+            if able_to_move
+                && (mob.kind.is_hostile()
+                    || wolf_angry
+                    // `RamTarget`: a goat rams the nearest living entity
+                    // unconditionally — not `is_hostile` (the peaceful
+                    // despawn/summon/sleep gates must not include it).
+                    || mob.kind == MobKind::Goat)
+            {
                 let nearest = if mob.kind == MobKind::Wolf {
                     // The anger target is the only candidate; skip the
                     // nearest-player scan (the wolf does not mob-aggro).
@@ -2400,6 +2422,25 @@ impl InstanceDir {
                                 }
                             } else if dist > 1.2 || !can_see {
                                 navigation_goal = Some((tp, 0.13));
+                            }
+                        }
+                        // `RamTarget.tick` — the goat ram is a plain melee:
+                        // `hurtServer(noAggroMobAttack(goat), ATTACK_DAMAGE)`
+                        // (2.0, `Goat.createAttributes`); the damage type is
+                        // `mob_attack_no_aggro`, not `mob_attack`. A summoned
+                        // goat has no `RAM_COOLDOWN_TICKS` memory, so it
+                        // rams at once (LIMIT: no charge animation).
+                        MobKind::Goat => {
+                            if dist > 1.2 || !can_see {
+                                navigation_goal = Some((tp, 0.13));
+                            }
+                            if can_see && dist <= 1.7 && now >= mob.attack_cd_until {
+                                mob.attack_cd_until = now + Duration::from_millis(1000);
+                                melee_hit = Some((
+                                    pid,
+                                    mob.kind.attack_damage(),
+                                    crate::damage::id("minecraft:mob_attack_no_aggro").unwrap_or(0),
+                                ));
                             }
                         }
                         _ => {}
