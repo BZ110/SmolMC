@@ -1,5 +1,22 @@
 # vanilla-likeness HANDOFF (resume here)
 
+## Unmask U2 (evoker/vindicator) integrated, 2026-12-20
+
+Committed `8454f07` — local, NOT pushed. BARE_R8 relocation discharged
+(8.0 < FOLLOW_RANGE 12.0; assertions byte-identical). EV1/EV2/EV4
+RE-MASKED via new `require_vex_surface` (setup blocked at absent vex —
+mask territory); EV7/EV8 family mask corrected (39-kind roster). 6 genuine
+MISSING defect reds: U2-EV-SPELL (no evoker spell AI), U2-VIND-AI (no
+vindicator attack AI), U2-DAMAGE-UUID-BY (`/damage <uuid> by` rejected).
+Validator ACCEPT_WITH_RESIDUALS (automated non-author review; NOT
+independent human review); zero assertion change proven (54/54 assert
+counts); stock-first 9/9 (EV6 stroll-drift flake bounded). Gate-2
+reproduced on integrated bytes (shard-p7jv_1qy/wpjin50_/lmykizpq).
+Follow-up filed: burns_in_daylight() vindicator inclusion vs unz tag
+exclusion (pre-existing production deviation). Next: remainder integration
+(pending validator + harness-patch adjudication), U3 (bee) author in
+flight, then U4+ → final source-backed re-inventory.
+
 ## Unmask U1 (armor_stand + iron_golem) integrated, 2026-12-20
 
 Committed `f63fd34` — local, NOT pushed. First UNMASK-wave of the expanded

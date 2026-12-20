@@ -1,5 +1,12 @@
 # Engineering Milestone & Test-Run Log
 
+## 2026-12-20 · unmask U2 (evoker/vindicator: 5 mask reds + 6 defect reds)
+
+Committed `8454f07` (local, NOT pushed). BARE_R8 relocated (mutation
+sensitivity restored); vex-dependent rows re-masked; 6 MISSING defect reds
+carrying contracts. Automated non-author review (NOT independent human
+review). See [HANDOFF.md](vanilla-likeness/HANDOFF.md).
+
 ## 2026-12-20 · unmask U1 (armor_stand mask retired + iron_golem unmasked)
 
 Committed `f63fd34` (local, NOT pushed). 7 rows unmasked → 7 defect reds
