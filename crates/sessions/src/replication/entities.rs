@@ -472,6 +472,24 @@ pub(super) fn random_below(n: u32) -> u32 {
     u32::from_be_bytes(bytes) % n.max(1)
 }
 
+/// `FireBlock.getStateForPlacement`'s support check (the port
+/// approximation used by flint-and-steel): an air cell whose below block
+/// — or one of the five neighbours — is solid.
+fn lightning_fire_supported(terrain: &TerrainSnapshot, pos: [i32; 3]) -> bool {
+    if !terrain.block(pos).air() {
+        return false;
+    }
+    let below = [pos[0], pos[1] - 1, pos[2]];
+    terrain.block(below).solid()
+        || [[0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0], [0, 1, 0]]
+            .iter()
+            .any(|o| {
+                terrain
+                    .block([pos[0] + o[0], pos[1] + o[1], pos[2] + o[2]])
+                    .solid()
+            })
+}
+
 pub(super) struct WorldCtx {
     pub(super) terrain: TerrainSnapshot,
     pub(super) blocks: gameplay::BlockOwner,
@@ -1124,11 +1142,13 @@ impl InstanceDir {
         );
     }
 
-    /// `LightningBolt.tick`: while `life >= 0` every player whose box meets
+    /// `LightningBolt.tick`: on the first tick (`life == 2`) a NORMAL or
+    /// HARD world sets the strike block on fire (`spawnFire(4)`); while
+    /// `life >= 0` every player whose box meets
     /// `AABB(x-3, y-3, z-3, x+3, y+9, z+3)` takes `thunderHit` (5
-    /// `lightning_bolt` damage). LIMITS: no fire blocks, lightning rods,
-    /// copper or mob conversions; `thunderHit`'s fire ticks are not
-    /// modelled.
+    /// `lightning_bolt` damage); a re-flash sets the strike block on fire
+    /// (`spawnFire(0)`). LIMITS: no lightning rods, copper or mob
+    /// conversions; `thunderHit`'s fire ticks are not modelled.
     fn sim_tick_lightning(&mut self, now: Instant) {
         if self.sim.lightning.is_empty() {
             return;
@@ -1141,6 +1161,9 @@ impl InstanceDir {
             let Some(mut bolt) = self.sim.lightning.remove(&id) else {
                 continue;
             };
+            if bolt.life == 2 && matches!(self.rules.difficulty(), 2 | 3) {
+                self.bolt_spawn_fire(bolt.position, 4);
+            }
             bolt.life -= 1;
             if bolt.life < 0 {
                 if bolt.flashes == 0 {
@@ -1149,6 +1172,7 @@ impl InstanceDir {
                 } else if bolt.life < -(random_below(10) as i32) {
                     bolt.flashes -= 1;
                     bolt.life = 1;
+                    self.bolt_spawn_fire(bolt.position, 0);
                 }
             }
             if bolt.life >= 0 {
@@ -1180,6 +1204,60 @@ impl InstanceDir {
             }
             self.sim.lightning.insert(id, bolt);
         }
+    }
+
+    /// `LightningBolt.spawnFire`: the strike block and up to `additional`
+    /// random neighbours (±1 on each axis) catch fire when the cell is air
+    /// and a fire state placed there survives (`FireBlock.
+    /// getStateForPlacement` support, ported as the flint-and-steel
+    /// approximation); `canSpreadFireAround` gates the whole call
+    /// (`fire_spread_radius_around_player`, the -1 default: no gate).
+    fn bolt_spawn_fire(&mut self, position: [f64; 3], additional: i32) {
+        let radius = self
+            .rules
+            .get(crate::gamerules::Rule::FireSpreadRadiusAroundPlayer);
+        if radius != -1 {
+            let target = position.map(|v| v.floor());
+            let close = self.members.iter().any(|(_, m)| {
+                let q = m.pending.lock().unwrap().latest.state.position;
+                let d2: f64 = (0..3).map(|i| (q[i] - target[i]).powi(2)).sum();
+                d2 <= f64::from(radius) * f64::from(radius)
+            });
+            if !close {
+                return;
+            }
+        }
+        let Some(ctx) = self.world_ctx() else {
+            return;
+        };
+        let strike: [i32; 3] = position.map(|v| v.floor() as i32);
+        let mut edits: Vec<([i32; 3], Material)> = Vec::new();
+        if lightning_fire_supported(&ctx.terrain, strike) {
+            edits.push((strike, Material::Fire));
+        }
+        for _ in 0..additional.max(0) {
+            let near = [
+                strike[0] + random_below(3) as i32 - 1,
+                strike[1] + random_below(3) as i32 - 1,
+                strike[2] + random_below(3) as i32 - 1,
+            ];
+            if !edits.iter().any(|&(p, _)| p == near)
+                && lightning_fire_supported(&ctx.terrain, near)
+            {
+                edits.push((near, Material::Fire));
+            }
+        }
+        if edits.is_empty() {
+            return;
+        }
+        let (tx, _rx) = oneshot::channel();
+        let _ = ctx.blocks.worlds.submit_terrain(
+            ctx.blocks.handle,
+            edits,
+            false,
+            None,
+            crate::worlds::lighting::Reply::Control(tx),
+        );
     }
 
     pub(super) fn sim_spawn_throwable(

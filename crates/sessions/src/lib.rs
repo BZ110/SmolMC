@@ -1481,6 +1481,7 @@ impl Service {
             None,
             None,
             false,
+            false,
             None,
             None,
             Default::default(),
@@ -1525,7 +1526,8 @@ impl Service {
                 .map_err(|_| control::ControlError::Backpressure)?;
             return Ok(rx.await.unwrap_or(0));
         }
-        let (owner, uuid, no_ai, health, creeper) = commands::handlers::mob_nbt_from_snbt(nbt);
+        let (owner, uuid, no_ai, no_gravity, health, creeper) =
+            commands::handlers::mob_nbt_from_snbt(nbt);
         self.spawn_mob_inner(
             world,
             kind,
@@ -1533,6 +1535,7 @@ impl Service {
             commands::handlers::equipment_from_snbt(nbt),
             owner,
             no_ai,
+            no_gravity,
             uuid,
             health,
             creeper,
@@ -1548,6 +1551,7 @@ impl Service {
         equipment: Option<smolmc_protocol_777::pvp::Item>,
         owner: Option<[u8; 16]>,
         no_ai: bool,
+        no_gravity: bool,
         uuid: Option<[u8; 16]>,
         health: Option<f32>,
         creeper: replication::CreeperFlags,
@@ -1575,6 +1579,7 @@ impl Service {
                     creeper,
                     owner,
                     no_ai,
+                    no_gravity,
                     uuid,
                     health,
                     anger: None,
@@ -3685,35 +3690,6 @@ impl Service {
                     }
                     #[cfg(test)]
                     let collision_start = Instant::now();
-                    if let Some(current) = &geometry
-                        && movement
-                            .position
-                            .is_some_and(|p| p[1] < -60. && p.iter().all(|n| n.is_finite()))
-                    {
-                        config.spawn = current
-                            .safe_spawn(self.gameplay_config().spawn)
-                            .ok_or_else(|| invalid("no safe terrain void recovery point"))?;
-                        teleport_id = teleport_id
-                            .checked_add(1)
-                            .ok_or_else(|| invalid("teleport IDs exhausted"))?;
-                        player.switch_world(now, teleport_id);
-                        player.spawn_at(config.spawn);
-                        moves.reset(self.tick_index(now), config.spawn);
-                        if let Some(game) = &game {
-                            game.lock().unwrap().reposition(now, config.spawn);
-                        }
-                        deadline(
-                            5,
-                            connection.outbound.send(&play::position(
-                                teleport_id,
-                                config.spawn,
-                                player.rotation,
-                            )),
-                        )
-                        .await?;
-                        replica_lease.update(player.replica())?;
-                        continue;
-                    }
                     // `handlePlayerPositionChange` (vanilla speed check,
                     // "moved wrongly", new collisions and floating).
                     let tick = self.tick_index(now);

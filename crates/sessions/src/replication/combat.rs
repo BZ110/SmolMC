@@ -2833,6 +2833,17 @@ impl InstanceDir {
                 continue;
             };
             let game = shared.lock().unwrap();
+            // `Entity.checkBelowWorld` ticks every living entity,
+            // Creative included (`out_of_world` bypasses invulnerability):
+            // the instance must keep ticking while a player is below the
+            // world.
+            if game.item_active
+                && !game.dead
+                && member.pending.lock().unwrap().latest.state.position[1]
+                    < f64::from(ctx.terrain.base.bounds.min[1]) - 64.0
+            {
+                return true;
+            }
             if !game.survival || game.dead || !game.item_active {
                 continue;
             }
@@ -2887,6 +2898,18 @@ impl InstanceDir {
             let in_water_eye = eyes_in_water(&ctx.terrain, pose);
             let hz = block_hazards(&ctx.terrain, pose);
             self.sync_fluid_hazards(id, p, water, lava, now);
+
+            // `Entity.baseTick` -> `checkBelowWorld` runs for every living
+            // entity, Creative included (the type is in
+            // `bypasses_invulnerability`): below minY - 64 the player
+            // takes `out_of_world` 4.0 — armor, invulnerability and
+            // resistance bypassed, the totem check skips it.
+            if p[1] < f64::from(ctx.terrain.base.bounds.min[1]) - 64.0
+                && !shared.lock().unwrap().dead
+            {
+                let dtype = crate::damage::id("minecraft:out_of_world").unwrap_or(0);
+                self.apply_survival_damage(id, 4.0, dtype, false);
+            }
 
             let mut own_pkts: Vec<Vec<u8>> = Vec::new();
             let mut bcast_pkts: Vec<Vec<u8>> = Vec::new();

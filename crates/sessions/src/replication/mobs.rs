@@ -734,6 +734,10 @@ pub(super) struct Mob {
     /// `Entity.noAi` (`NoAI:1b`): the mob never runs AI goals (no chase,
     /// attack or wander); physics, fire and damage still tick.
     pub no_ai: bool,
+    /// `Entity.noGravity` (`NoGravity:1b`): `setNoGravity` also sets
+    /// `noPhysics` — the mob skips its physics tick entirely (no gravity,
+    /// no motion integration).
+    pub no_gravity: bool,
     /// `Entity.UUID` (`UUID:[I;..]`): a fixed UUID recorded at spawn so a
     /// projectile's `Owner` UUID resolves back to this entity.
     pub uuid: Option<[u8; 16]>,
@@ -1125,6 +1129,7 @@ impl InstanceDir {
             hazard_tick: 0,
             owner: None,
             no_ai: false,
+            no_gravity: false,
             uuid: None,
             beam_ticks: None,
             last_hurt_by: None,
@@ -2139,11 +2144,23 @@ impl InstanceDir {
                 continue;
             };
             // `Mob.checkDespawn`: Peaceful discards mobs not allowed in it.
-            if mob.death_at.is_some_and(|at| now >= at)
-                || mob.position[1] < f64::from(ctx.terrain.base.bounds.min[1]) - 16.0
-                || (peaceful && mob.kind.is_hostile())
-            {
+            if mob.death_at.is_some_and(|at| now >= at) || (peaceful && mob.kind.is_hostile()) {
                 self.mob_despawn(id, mob.viewers);
+                continue;
+            }
+            // `Entity.baseTick` -> `checkBelowWorld`: below minY - 64 the
+            // mob takes `out_of_world` 4.0 (the hurt window spaces the
+            // hits; the type carries no knockback). Vanilla despawns on
+            // player distance, which the port does not model — no y-based
+            // despawn.
+            if mob.position[1] < f64::from(ctx.terrain.base.bounds.min[1]) - 64.0 {
+                // The loop holds the mob out of the map; put it back before
+                // `hurt_mob` (same pattern as the dry_out damage below).
+                self.mobs.entities.insert(id, mob);
+                let dtype = crate::damage::id("minecraft:out_of_world").unwrap_or(0);
+                self.hurt_mob(id, 4.0, false, now, Some((dtype, 0, 0)), |m, _fresh| {
+                    (m.velocity, Vec::new())
+                });
                 continue;
             }
 
@@ -2809,14 +2826,18 @@ impl InstanceDir {
                 }
             }
 
-            step_mob_motion(
-                &mut mob,
-                &ctx.terrain,
-                desired_xz,
-                jump,
-                able_to_move,
-                [water, lava],
-            );
+            // `Entity.setNoGravity` sets `noPhysics`: the physics tick
+            // (gravity + motion integration) does not run.
+            if !mob.no_gravity {
+                step_mob_motion(
+                    &mut mob,
+                    &ctx.terrain,
+                    desired_xz,
+                    jump,
+                    able_to_move,
+                    [water, lava],
+                );
+            }
 
             // Spawn after the update: a new viewer starts at the delta base
             // the other viewers' packets just moved to.

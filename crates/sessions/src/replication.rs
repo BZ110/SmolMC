@@ -243,6 +243,9 @@ pub enum WorldOp {
         /// and damage. Hurting projectiles summoned next to a fixed-UUID
         /// owner use this to keep the owner inert.
         no_ai: bool,
+        /// `Entity.noGravity` (`NoGravity:1b`): the mob skips its physics
+        /// tick (`setNoGravity` sets `noPhysics`).
+        no_gravity: bool,
         /// `Entity.UUID`: a fixed `UUID:[I;..]` summon NBT. Recorded so a
         /// projectile's `Owner` UUID can be resolved back to this entity.
         uuid: Option<[u8; 16]>,

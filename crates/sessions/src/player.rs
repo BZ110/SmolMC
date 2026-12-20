@@ -343,10 +343,13 @@ impl Player {
         let Some(position) = movement.position else {
             return Ok(false);
         };
+        // `handleMovePlayer`: the finite check and the horizontal bound;
+        // vanilla puts no floor on `y` — a player falls into the void and
+        // `checkBelowWorld` takes over (the old M1C floor rejected the
+        // descent packets the void rows send).
         if !position.iter().all(|v| v.is_finite())
             || position[0].abs() > HORIZONTAL_BOUND
             || position[2].abs() > HORIZONTAL_BOUND
-            || position[1] < self.min_y
             || position[1] > 512.0
         {
             return Err(invalid("position outside M1C bounds"));

@@ -483,6 +483,7 @@ impl InstanceDir {
                 creeper,
                 owner,
                 no_ai,
+                no_gravity,
                 uuid,
                 health,
                 anger,
@@ -509,6 +510,9 @@ impl InstanceDir {
                     mob.velocity = veh.motion;
                     mob.veh_no_gravity = veh.no_gravity;
                     mob.veh_invulnerable = veh.invulnerable;
+                    // `Entity.setNoGravity` (the generic `NoGravity:1b`
+                    // summon NBT).
+                    mob.no_gravity = no_gravity;
                 }
                 // `TamableAnimal` owner: resolve the summon NBT UUID to
                 // the owner's entity id via the member roster. `NoAI`,

@@ -926,15 +926,20 @@ impl State {
         source: HitSource,
     ) -> Option<(f32, bool)> {
         // A `#bypasses_armor` type skips the armor reduction regardless of
-        // the caller's `use_armor` gate (`Entity.getDamageAfterAbsorb`).
+        // the caller's `use_armor` gate (`Entity.getDamageAfterAbsorb`);
+        // a `#bypasses_resistance` type skips `MobEffects.RESISTANCE`
+        // (`LivingEntity.calcHurtAmount`).
         let bypass_armor = !use_armor
             || crate::damage::info(source.damage_type)
                 .is_some_and(|t| t.is(crate::damage::TAG_BYPASSES_ARMOR));
+        let bypass_resistance = crate::damage::info(source.damage_type)
+            .is_some_and(|t| t.is(crate::damage::TAG_BYPASSES_RESISTANCE));
         self.hurt_phase(
             damage,
             now,
             Hurt {
                 bypass_armor,
+                bypass_resistance,
                 ..Hurt::default()
             },
             packet_phase,

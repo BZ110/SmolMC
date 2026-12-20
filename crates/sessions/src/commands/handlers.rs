@@ -931,6 +931,14 @@ fn no_ai(nbt: Option<&Value>) -> bool {
     }
 }
 
+/// `Entity.noGravity`: `NoGravity:1b` (any non-zero numeric).
+fn no_gravity(nbt: Option<&Value>) -> bool {
+    match nbt {
+        Some(Value::Nbt(tag)) => tag.get("NoGravity").is_some_and(snbt_nonzero),
+        _ => false,
+    }
+}
+
 /// `ShulkerBullet.readAdditionalSaveData`: the `Target` UUID (the victim the
 /// bullet homes at).
 fn target_uuid(nbt: Option<&Value>) -> Option<[u8; 16]> {
@@ -1014,27 +1022,29 @@ fn acceleration_power(nbt: Option<&Value>) -> f64 {
 }
 
 /// The mob-spawn NBT subset the service/control API honours, from a raw SNBT
-/// string: `Owner` UUID, fixed `UUID`, and `NoAI`.
+/// string: `Owner` UUID, fixed `UUID`, `NoAI` and `NoGravity`.
 pub(crate) fn mob_nbt_from_snbt(
     nbt: Option<&str>,
 ) -> (
     Option<[u8; 16]>,
     Option<[u8; 16]>,
     bool,
+    bool,
     Option<f32>,
     crate::replication::CreeperFlags,
 ) {
     let Some(s) = nbt else {
-        return (None, None, false, None, Default::default());
+        return (None, None, false, false, None, Default::default());
     };
     let mut r = super::reader::Reader::new(s);
     let Ok(tag) = super::snbt::parse_compound(&mut r) else {
-        return (None, None, false, None, Default::default());
+        return (None, None, false, false, None, Default::default());
     };
     (
         uuid_from_tag_key(&tag, "Owner"),
         uuid_from_tag_key(&tag, "UUID"),
         tag.get("NoAI").is_some_and(snbt_nonzero),
+        tag.get("NoGravity").is_some_and(snbt_nonzero),
         health_from_tag(&tag),
         creeper_flags_from_tag(&tag),
     )
@@ -1512,6 +1522,7 @@ pub fn summon(ctx: &mut Ctx<'_>) -> R {
             creeper: creeper_flags(ctx.arg("nbt")),
             owner: owner_uuid(ctx.arg("nbt")),
             no_ai: no_ai(ctx.arg("nbt")),
+            no_gravity: no_gravity(ctx.arg("nbt")),
             uuid: fixed_uuid(ctx.arg("nbt")),
             health: health(ctx.arg("nbt")),
             anger: anger_nbt(ctx.arg("nbt")),
