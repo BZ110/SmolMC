@@ -1,5 +1,54 @@
 # Entities edge slice `edge_tax_monsters_witch` — WITCH (ranged monster family: fresh-witch wire pairing {9}=26.0 under NON-DEFAULT-value semantics — the Raider-16 / Witch-17 false defaults never sync and the accessor space ENDS at 17 — heal-drink cycle (the using-item wire-17 TRUE→FALSE pair at EXACTLY T+33, the WITCH_DRINK sound vol 1.0 pitch (0.8,1.2) and the MAINHAND POTION→empty equipment at EXACTLY T+1 carrying the HEALING potion id 24 — the sole eligible branch pins the TYPE; dist 8 — 0.05/tick, window 400t, miss ≈1.23e-9) — close-geometry splash throw (the POISON branch at dist 6 < 8 + victim health 20 ≥ 8: the splash_potion AddEntity + the WITCH_THROW sound + the projectile's wire-8 item stack carrying `potion_contents` with the POISON registry id 28; the flight is RNG uncertainty 8.0 — no direction/landing assertion) — retaliation Raider-ignore pair (a witch hurt by a PILLAGER — a Raider — NEVER arms, `HurtByTargetGoal(this, Raider.class)`; hurt by a BLAZE it DOES → it throws at the attacker; the op sits 21.4 blocks from both, BEYOND the FOLLOW_RANGE 16, so the hurt-by goal is the ONLY possible target source) — kill matrix (player-kill XP 5 → {3,1,1} mergeable under the 1/40 orb-merge law + the no-condition loot table + the death sound band; the `/kill` negative drops ZERO orbs BUT STILL drops loot — the witch-table contrast vs the hoglin `killed_by_player` gate) — fire-branch drink under NoAI (the `{Fire:200}` fixture burns the witch from tick 1 — `remainingFireTicks % 20 == 0` — the drink body runs despite NoAI because it is gated only by `isAlive && !isClientSide`; P(drink/tick) = 0.15 + 0.85×0.05 = 0.1925, window 250t, miss ≈6.1e-24; the drink stack's potion id is bounded {11, 24} — the self-effect APPLICATION is the oracle gap))
 
+## U4 UNMASK STATUS (2026-12-20, base `366a5ec`, copy `ent-unmask-u4`) — Awaiting validation
+
+**The uniform D1 mask described in the header below is STALE and RETIRED.**
+The witch IS in the CURRENT `MobKind` roster — 39 kinds (`replication/mobs.rs`
+enum :44-172, `from_name` :175-219; Witch variant :77-80, from_name arm
+:192) — so the EMERGENT summon mask (shared `edge_spawn_support::summon` →
+`ok(..., "commands.summon.success")`) no longer fires; current refusal cites:
+`commands.summon.failed` at `commands/handlers.rs:1506`, peaceful at :1510.
+The mask was EMERGENT (zero explicit `require_*` calls in the family) — the
+unmask needed NO test-body change for W1/W2/W3/W5. The header's
+"absent from BOTH summon rosters / 16 variants" enumeration below is
+historical (superseded; kept for the record).
+
+**Gate record (U4):** stock-first 6/6 EXACT witnesses, threads=1, each
+`test result: ok. 1 passed` (logs
+`.agent-state/agent/runs/unmask-u4-gates/witnesses/stock-w{1..6}-*.log`,
+base bytes). Exploratory smolmc-side run on base bytes recorded the
+failure modes (`explore-smolmc-w{1..6}-*.log`); the re-masks below were
+then applied and the FINAL-bytes gate re-run (REPORT.txt +
+`final-gate2-smolmc.log`). rustfmt 1.10.0-stable (58cf8f9c35) `--edition
+2024` CLEAN on both edited files; cargo check clean (no new warnings).
+
+**Per-row outcome (flips by NAME; no inherited pass→fail flips):**
+
+| Row | Stock-first | SmolMC-side FINAL outcome | Classification |
+| --- | --- | --- | --- |
+| W1 pairing | 1 passed | **GREEN parity** (`sc_witch_wire_pairing_health26_using_item_17_ends_at_17` passed — SmolMC pairs {9}=26.0, accessor space ends at 17) | green parity |
+| W2 heal-drink | 1 passed | defect red @ `edge_drops_support.rs:193`: SETUP `/damage @e[name=Wd,…]` → `argument.entity.notfound.entity` | **MISSING** — `/damage` mob-targeting surface absent (`commands/combat.rs` `selector_mob` :29-46 resolves `Filter::Type` only; `CustomName` not parsed by the summon path); the drink mechanics are DOWNSTREAM-MASKED behind the dead driver. U1 AS-01 precedent (same shape shipped as defect red). |
+| W3 splash-throw | 1 passed | defect red: `the witch's first splash throw` not observed within 160 ticks | **MISSING** — witch ranged-throw AI absent; the window ran on a VALID scene (witch + player summoned, geometry live) — genuine behavioral absence. |
+| W4 retaliation | 1 passed | **RE-MASKED** (setup-blocked): the pillager Raider fixture is ABSENT from the roster → the row never executes (`/summon minecraft:pillager` → `commands.summon.failed` @ `edge_spawn_support.rs:356` in the exploratory run); re-masked via the precise `require_pillager_surface` (ENT-edge_witch-01) per the U2 ruling. The row is DOUBLY blocked: the `/damage @e[name=…]` driver surface is also absent. | SETUP MASK (U2 EV-precedent) |
+| W5 kill-matrix | 1 passed | defect red @ `edge_drops_support.rs:193`: SETUP `/damage @e[name=Wk1,…]` → `argument.entity.notfound.entity` | **MISSING** — same `/damage` surface gap as W2; XP-orb / loot-table / death-sound mechanics DOWNSTREAM-MASKED. U1 AS-01 precedent. |
+| W6 fire-drink | 1 passed | **RE-MASKED** (setup-blocked): the `{Fire:200}` fixture premise is UNMATERIALIZABLE — the summon parser DROPS `Fire` (no Fire parse at the pin; vanilla reads it at `Entity.java:2342`) → the witch never burns; the exploratory run's drink-window timeout was VACUOUS (no fire + undamaged + NoAI + no water → no drink branch eligible even with a perfect drink AI — P(drink/tick)=0 structurally). Re-masked via `require_fire_fixture_surface` (ENT-edge_witch-01) per the U2 ruling (never ship setup-blocked reds). | SETUP MASK (fixture surface absent) |
+
+**Defects added by U4 (classes per AUTHORING §6):**
+
+| ID | Class | Test(s) | Vanilla expectation (source) | Observed | Repro |
+| --- | --- | --- | --- | --- | --- |
+| U4-D1 | MISSING | `sc_witch_heal_drink_cycle_using_item_32_sound_equipment` | `/damage @e[name=…] <n> <type> by @s` targets the named mob (`DamageCommand` grammar; the row's damage driver) | `argument.entity.notfound.entity` — `selector_mob` (`commands/combat.rs:29-46`) resolves `Filter::Type` only; `CustomName` not parsed by the summon path | `sc_witch_heal_drink_cycle_using_item_32_sound_equipment` (base bytes, log `explore-smolmc-w2-heal-drink.log`) |
+| U4-D2 | MISSING | `sc_witch_splash_throw_poison_close_add_entity_sound_item` | witch throws a splash_potion at a player within 10 blocks (`Witch.performRangedAttack :205-244` + `RangedAttackGoal` cadence) | no splash AddEntity within 3 of the witch in 160t (no witch ranged AI in SmolMC) | `sc_witch_splash_throw_poison_close_add_entity_sound_item` (base bytes, log `explore-smolmc-w3-splash-throw.log`) |
+| U4-D3 | MISSING | `sc_witch_kill_matrix_xp5_loot_kill_negative_still_drops` | same `/damage` driver as U4-D1; downstream XP 5 → {3,1,1} (`Monster.java:34`), no-condition loot (`witch.json`), death sound | `argument.entity.notfound.entity` at the K1 kill driver; XP/loot/sound mechanics downstream-masked (witch loot `mobs.rs` `Self::Witch => vec![]` "not modelled") | `sc_witch_kill_matrix_xp5_loot_kill_negative_still_drops` (base bytes, log `explore-smolmc-w5-kill-matrix.log`) |
+| U4-M1 | SETUP MASK (re-mask, not a defect red) | `sc_witch_retaliation_raider_ignore_non_raider_arms_throw` | — | pillager absent from the 39-kind roster → the Raider-attacker fixture unsummonable; `/damage` driver also absent | precise mask `require_pillager_surface` (support) |
+| U4-M2 | SETUP MASK (re-mask, not a defect red) | `sc_witch_fire_branch_drink_noai_oracle_gap` | — | `{Fire:...}` summon NBT dropped → burning premise unmaterializable; drink window vacuous | precise mask `require_fire_fixture_surface` (support) |
+
+The MISSING-vs-DISCREPANCY labelling of U4-D1 (command-surface gap vs
+selector-modelling choice) is left to the parent (U1 AS-01 precedent).
+Gate-4 mutation: NOT PERFORMED by the task directive (pre-existing
+stock-backed law rows; the slice's original M1-M4 mutation record below
+stands as the historical evidence).
+
 Slice: **edge_tax_monsters_witch** (entities E-family; entity-type-taxonomy
 scout row: `SCOUT_ENTITIES_REMAINING.md` witch row — fully readable in
 `unz/`; the ranged-monster wave follows the blaze/hoglin/piglin pattern:

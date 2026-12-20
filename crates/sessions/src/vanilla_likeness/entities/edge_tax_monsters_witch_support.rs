@@ -2,10 +2,29 @@
 //!
 //! # Status
 //!
-//! AWAITING VALIDATION (every case). The witch is NOT in SmolMC's `MobKind`
-//! roster (below) → every SmolMC-side test fails at the summon precondition
-//! with the uniform D1 `MISSING FUNCTIONALITY` mask; the stock witnesses
-//! carry the contract (the accepted blaze/hoglin/piglin pattern).
+//! AWAITING VALIDATION (every case). U4 UNMASK STATUS (2026-12-20, base
+//! `366a5ec`): the witch IS in the CURRENT `MobKind` roster — 39 kinds
+//! (`replication/mobs.rs` enum :44-172, `from_name` :175-219; the Witch
+//! variant :77-80, the from_name arm :192) — so the EMERGENT summon mask
+//! (the shared `edge_spawn_support::summon` → `ok(..., "commands.summon.
+//! success")` precondition) NO LONGER fires: the witch summons succeed and
+//! every row executes REAL assertions. The pre-U4 "witch NOT in roster /
+//! uniform D1" premise of this block is STALE — refreshed per the
+//! moving-target ruling (cite CURRENT lines): unknown-kind refusal is
+//! `commands.summon.failed` at `commands/handlers.rs:1506`, peaceful
+//! refusal `commands.summon.failed.peaceful` at :1510. U4 per-row outcome
+//! (area doc + REPORT.txt): W1 GREEN parity (the pairing {9}=26.0 holds);
+//! W2/W5 defect reds MISSING (the `/damage @e[name=...]` driver surface is
+//! absent — `commands/combat.rs` `selector_mob` :29-46 resolves
+//! `Filter::Type` only, and `CustomName` is not parsed by the summon path);
+//! W3 defect red MISSING (no witch ranged-throw AI — the 160t window ran on
+//! a valid scene); W4 RE-MASKED via [`require_pillager_surface`] (the
+//! pillager Raider fixture is ABSENT from the roster — the row never
+//! executes: MASK territory, U2 ruling); W6 RE-MASKED via
+//! [`require_fire_fixture_surface`] (the `{Fire:...}` summon NBT is DROPPED
+//! by the summon parser — the burning premise is unmaterializable: MASK
+//! territory, U2 ruling). The stock witnesses carry the contract (6/6
+//! re-verified stock-first at U4, threads=1, exact `1 passed` each).
 //!
 //! All paths are relative to `unz/net/minecraft/` (and `unz/data/` for tags,
 //! loot tables) unless marked `unz/data`. This module holds ONLY helpers,
@@ -286,6 +305,7 @@
 //! - Splash-potion AREA effects on landing (direct, no cloud; effects
 //!   unobservable per the oracle gap above).
 
+use crate::vanilla_likeness::harness::backend::Backend;
 use crate::vanilla_likeness::harness::packets::MetaValue;
 
 pub(super) use super::edge_tax_monsters_blaze_support::*;
@@ -427,6 +447,54 @@ pub(super) const OP_KILL: [f64; 3] = [15.5, 64.0, 13.0];
 /// W6 fire-drink op — 8 blocks east of the NoAI burning witch (the
 /// drink-sound range; NoAI → no target → no throw contamination).
 pub(super) const OP_FIRE: [f64; 3] = [18.5, 64.0, 10.5];
+
+/// The PRECISE per-row SETUP mask of the pillager-DEPENDENT witch row
+/// (W4 — U4 ruling, 2026-12-20, consistent with the U2
+/// `require_vex_surface` precedent in `edge_tax_illagers_support`): the
+/// row's Raider-attacker fixture requires the ABSENT pillager surface, so
+/// the row never executes on SmolMC — MASK territory (the stock witnesses
+/// carry the contract), NOT defect-red territory. On stock this is a no-op.
+pub(super) fn require_pillager_surface(b: &Backend, what: &str) {
+    if !b.is_stock() {
+        panic!(
+            "SETUP MASK (ENT-edge_witch-01, pillager-dependent): edge_tax witch \
+             {what} — setup requires the absent pillager (Raider) surface \
+             (not in the 39-kind roster: replication/mobs.rs `from_name` \
+             :175-219 has no pillager; commands/handlers.rs:1506 replies \
+             commands.summon.failed); the vanilla contract asserted below is \
+             stock-witnessed only. NOTE (U4): the row's /damage @e[name=...] \
+             driver surface is ALSO absent (commands/combat.rs selector_mob \
+             :29-46 resolves Filter::Type only) — the row is doubly blocked; \
+             the witch + blaze surfaces ARE live."
+        );
+    }
+}
+
+/// The PRECISE per-row SETUP mask of the fire-fixture witch row (W6 — U4
+/// ruling, 2026-12-20): the row's burning-witch premise requires the
+/// `{Fire:<ticks>}` summon NBT, which SmolMC's summon path DROPS (no Fire
+/// parse — vanilla reads it at `Entity.java:2342`
+/// `getShortOr("Fire", 0)`), so the premise is unmaterializable and the
+/// row never executes its contract on SmolMC — MASK territory (the stock
+/// witnesses carry the contract), NOT defect-red territory: a drink-window
+/// red would be VACUOUS (with no fire, no damage, NoAI and no water, NO
+/// drink branch is eligible even with a perfect drink AI — P(drink/tick) =
+/// 0 structurally, the support-header derivation). On stock this is a
+/// no-op.
+pub(super) fn require_fire_fixture_surface(b: &Backend, what: &str) {
+    if !b.is_stock() {
+        panic!(
+            "SETUP MASK (ENT-edge_witch-01, fire-fixture-dependent): edge_tax \
+             witch {what} — the {{Fire:...}} summon NBT is DROPPED by SmolMC's \
+             summon parser (no Fire parse — vanilla Entity.java:2342 reads \
+             it), so the burning-witch premise never materializes and the \
+             drink window is vacuous (no fire + undamaged + NoAI + no water \
+             → no drink branch eligible); the witch drink AI is ALSO absent \
+             (the drink-mechanics gap is carried by W2's defect-red chain). \
+             The vanilla contract asserted below is stock-witnessed only."
+        );
+    }
+}
 
 /// `/damage @e[name=<name>,limit=1] ... by @s` — the CustomName
 /// disambiguation form (hoglin trap #16/#21: the `by` leg is `@s`, the

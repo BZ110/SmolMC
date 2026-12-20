@@ -17,9 +17,12 @@
 //! gate), and the fire-branch drink (NoAI burning witch — the isOnFire()
 //! leg: the drink-stack potion id is bounded {11, 24}; the self-effect
 //! APPLICATION is the oracle gap).
-//! Status: AWAITING VALIDATION (every case; the witch is absent from
-//! SmolMC's MobKind roster — uniform D1 `MISSING FUNCTIONALITY` mask at
-//! the summon precondition; the stock witnesses carry the contract).
+//! Status: AWAITING VALIDATION (every case). U4 UNMASK (2026-12-20, base
+//! `366a5ec`): the witch IS rostered (39 kinds — `replication/mobs.rs`
+//! :77-80/:192) — the uniform D1 summon mask is STALE/RETIRED; the rows
+//! run real assertions (W1 green parity; W2/W3/W5 defect reds MISSING;
+//! W4/W6 RE-MASKED via the precise setup helpers in the support — U2
+//! ruling: setup-blocked rows are MASK territory).
 //!
 //! All expectations come from `unz/net/minecraft/world/entity/monster/
 //! Witch.java`, `world/entity/raid/Raider.java`, `world/entity/monster/
@@ -535,6 +538,7 @@ async fn witch_splash_throw_poison_close_add_entity_sound_item(b: &Backend) {
 /// beyond the 16 sound range (the hurt/throw sounds are NOT asserted —
 /// the health rows + splash AddEntity are).
 async fn witch_retaliation_raider_ignore_non_raider_arms_throw(b: &Backend) {
+    require_pillager_surface(b, "W4 retaliation Raider-ignore");
     b.freeze().await;
     let a = op_player(b, OP, OP_W4).await;
     let wa = summon(
@@ -843,6 +847,7 @@ async fn witch_kill_matrix_xp5_loot_kill_negative_still_drops(b: &Backend) {
 /// wire-observable through the drink stack's bounded id; the fire damage
 /// amount is not asserted (only "below max").
 async fn witch_fire_branch_drink_noai_oracle_gap(b: &Backend) {
+    require_fire_fixture_surface(b, "W6 fire-branch drink");
     b.freeze().await;
     let a = op_player(b, OP, OP_FIRE).await;
     let w = summon(
