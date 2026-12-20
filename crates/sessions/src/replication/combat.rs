@@ -7359,6 +7359,7 @@ impl InstanceDir {
                 }
                 let mut equipped_armor = false;
                 let mut flags_pkt = None;
+                let mut use_snd: Option<&str> = None;
                 if game.item_config.policy != gameplay::InventoryPolicy::ArenaKit
                     && let Some(slot) = held.use_equip_slot()
                 {
@@ -7644,6 +7645,17 @@ impl InstanceDir {
                     // `Item.spear` / `KineticWeapon`: the use tick starts the
                     // windup; the contact conditions run while the use is
                     // held (the tick loop resolves `damageEntities`).
+                    // `KineticWeapon.useSound`: the material use sound.
+                    use_snd = Some(
+                        if held
+                            .info()
+                            .is_some_and(|i| i.name.ends_with("wooden_spear"))
+                        {
+                            "minecraft:item.spear_wood.use"
+                        } else {
+                            "minecraft:item.spear.use"
+                        },
+                    );
                     game.active_use = Some(gameplay::ActiveUse {
                         hand,
                         item: held,
@@ -7690,6 +7702,9 @@ impl InstanceDir {
                 }
                 if let Some(pkt) = flags_pkt {
                     self.broadcast_critical(id, vec![pkt], false);
+                }
+                if let Some(snd) = use_snd {
+                    self.sound(id, snd, source.state.position);
                 }
                 self.critical(
                     id,
