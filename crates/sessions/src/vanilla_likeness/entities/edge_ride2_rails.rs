@@ -3,10 +3,13 @@
 //! redstone-conductor kick (V17, both directions) and the off-track fall
 //! (V18). Status: AWAITING INDEPENDENT VALIDATION.
 //!
-//! Stock-first slice: SmolMC cannot summon any minecart (`commands/handlers.rs`
-//! `summented`), so every setup is expected to be a masked red on SmolMC at
-//! its summon precondition (the documented ENT-edge_ride-01 defect class);
-//! the stock witnesses carry the contract. The flat-rail 0.96 coast, the
+//! Stock-first slice — premise REFRESHED 2026-12-20 (OP-14B R4 residual):
+//! the old "SmolMC cannot summon any minecart" (ENT-edge_ride-01) claim is
+//! STALE — `replication/mobs.rs:216` maps `"minecart"` and `/summon`
+//! dispatches through `from_name` (`commands/handlers.rs:1482`) at base
+//! e68d68d, so these setups EXECUTE on SmolMC; remaining reds are genuine
+//! defect reports (U2 ruling — no mask, no weakened assertion). The stock
+//! witnesses carry the contracts. The flat-rail 0.96 coast, the
 //! rider push, the unpowered `haltTrack` stop (via the dismount trap) and the
 //! activator-rail contracts are CITED from the existing `edge_ride` slice,
 //! not re-pinned here. The operative physics is `OldMinecartBehavior`:

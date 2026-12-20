@@ -6,10 +6,16 @@
 //! and the dismount-while-moving case. Status: AWAITING INDEPENDENT
 //! VALIDATION.
 //!
-//! Stock-first slice: SmolMC cannot summon any minecart (`commands/handlers.rs`
-//! `summoned` covers only tnt/lightning_bolt/snowball/egg/ender_pearl/arrow),
-//! so every setup is expected to be a masked red on SmolMC; the stock
-//! witnesses carry the contract. Masking verified by reading the handler.
+//! Stock-first slice — premise REFRESHED 2026-12-20 (OP-14B R4 residual):
+//! the old "SmolMC cannot summon any minecart" claim is STALE. At base
+//! e68d68d `replication/mobs.rs:216` maps `"minecart"` to `MobKind::Minecart`
+//! and `/summon` dispatches through `from_name` (`commands/handlers.rs:1482`).
+//! The other six cart types stay absent — `tnt_minecart` included (Ruling C:
+//! genuinely absent, stays masked) — so the pairing-matrix, furnace, hopper,
+//! TNT, spawner and command-block rows still fail at their summon
+//! precondition as genuine defect reports (U2 ruling). The plain-`minecart`
+//! rows EXECUTE (their remaining reds are genuine mechanic / setblock-bound
+//! defect reports). The stock witnesses carry the contracts.
 //!
 //! All paths below are relative to `unz/net/minecraft/`.
 

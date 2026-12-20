@@ -4,10 +4,15 @@
 //! command-block-minecart activation (V23) and the `handleMoveVehicle`
 //! correction rotation (V25). Status: AWAITING INDEPENDENT VALIDATION.
 //!
-//! Stock-first slice: SmolMC cannot summon any minecart (`commands/handlers.rs`
-//! `summented`), so every setup is expected to be a masked red on SmolMC at
-//! its summon precondition (the documented ENT-edge_ride-01 defect class);
-//! the stock witnesses carry the contract. The `handleMoveVehicle` validation
+//! Stock-first slice — premise REFRESHED 2026-12-20 (OP-14B R4 residual):
+//! the old "SmolMC cannot summon any minecart" (ENT-edge_ride-01) claim is
+//! STALE — `replication/mobs.rs:216` maps `"minecart"` and `/summon`
+//! dispatches through `from_name` (`commands/handlers.rs:1482`) at base
+//! e68d68d, so the plain-`minecart` rows EXECUTE; the spawner- and
+//! command-block-cart rows stay red at their summon precondition (those
+//! cart types are genuinely absent — Ruling C). Remaining reds are genuine
+//! defect reports (U2 ruling — no mask, no weakened assertion). The stock
+//! witnesses carry the contracts. The `handleMoveVehicle` validation
 //! family (speed limit 100, the "moved wrongly" revert, the NaN disconnect,
 //! the non-controlling cadence) is CITED from `world/edge_move_vehicle.rs`,
 //! not re-pinned here; this slice adds only the correction-packet ROTATION
@@ -46,8 +51,9 @@ fn glass_state() -> i32 {
 /// Teleporting removes the obstacle in ONE tick (no death animation), so the
 /// retry is observable inside a short window. Stock: fire-and-forget console
 /// command + packet silence (the cow's teleport MoveEntity is the proof it
-/// landed). SmolMC: the dual never reaches here (the summon precondition is
-/// a masked red), but the branch keeps the scenario honest.
+/// landed). SmolMC: the spawner-cart dual stops earlier at its summon
+/// precondition (that cart type is absent — Ruling C), but the branch keeps
+/// the scenario honest.
 async fn move_cows_away(b: &Backend, w: &Client) {
     let command = "tp @e[type=minecraft:cow] 100.5 64.0 100.5";
     match b {

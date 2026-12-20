@@ -2,12 +2,13 @@
 //! buoyancy drift (V07) and the ON_LAND ground-friction coast (V08). Status:
 //! AWAITING INDEPENDENT VALIDATION.
 //!
-//! Stock-first slice: SmolMC cannot summon any boat (`commands/handlers.rs`
-//! `summented` covers only tnt/lightning_bolt/snowball/egg/ender_pearl/arrow
-//! and `replication/mobs.rs` `MobKind::from_name` has no vehicle kinds), so
-//! every setup is expected to be a masked red on SmolMC at its summon
-//! precondition (the documented ENT-edge_ride-01 defect class); the stock
-//! witnesses carry the contract. The mount/eject `SetPassengers` doubling and
+//! Stock-first slice — premise REFRESHED 2026-12-20 (OP-14B R4 residual):
+//! the old "SmolMC cannot summon any boat" (ENT-edge_ride-01) claim is
+//! STALE — `replication/mobs.rs:215` maps `"oak_boat"` and `/summon`
+//! dispatches through `from_name` (`commands/handlers.rs:1482`) at base
+//! e68d68d, so these setups EXECUTE on SmolMC; remaining reds are genuine
+//! defect reports (U2 ruling — no mask, no weakened assertion). The stock
+//! witnesses carry the contracts. The mount/eject `SetPassengers` doubling and
 //! the boat pairing matrix are CITED from the existing `edge_ride` slice, not
 //! re-pinned here.
 //!

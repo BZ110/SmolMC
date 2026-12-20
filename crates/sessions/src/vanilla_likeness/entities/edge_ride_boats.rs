@@ -4,12 +4,16 @@
 //! and the mount/dismount/remount `SetPassengers` sequence including the
 //! player `boardingCooldown` reset. Status: AWAITING INDEPENDENT VALIDATION.
 //!
-//! Stock-first slice: SmolMC can spawn only the 21-kind `MobKind`
-//! (`replication/mobs.rs:44-99`, `from_name` :102-127) and six non-mob summonables
-//! (`commands/handlers.rs:1044-1068` `summoned`), so every setup here is expected to be
-//! a masked red on SmolMC (valid defect report per AUTHORING); the stock
-//! witnesses carry the contract. Masking was verified by reading those two
-//! tables before authoring.
+//! Stock-first slice — premise REFRESHED 2026-12-20 (OP-14B R4 residual):
+//! the old "SmolMC cannot spawn any boat" claim is STALE. At base e68d68d
+//! `replication/mobs.rs:215` maps `"oak_boat"` to `MobKind::OakBoat` (`:216`
+//! maps `"minecart"`), `/summon` dispatches through `from_name`
+//! (`commands/handlers.rs:1482`), and `/ride` is registered
+//! (`commands/mod.rs:419`). Only `oak_boat` of the 22 hulls is rostered —
+//! the other 21 stay absent (Ruling C), so the pairing-matrix row still
+//! fails at its second hull. The rows now EXECUTE on SmolMC: each remaining
+//! red is a genuine defect report (U2 ruling — no mask, no weakened
+//! assertion); the stock witnesses carry the contracts.
 //!
 //! All paths below are relative to `unz/net/minecraft/`.
 
@@ -602,7 +606,7 @@ async fn boat_mount_shift_dismount_and_immediate_remount(b: &Backend) {
 /// WHY: `startRiding(force = true)` bypasses `canRide`/`canAddPassenger`
 ///   checks other than the loop/capacity gates, which a fresh empty boat
 ///   passes.
-/// DETECTS: a missing `/ride` handler (the SmolMC mask), a mount that never
+/// DETECTS: a missing `/ride` handler (registered at `commands/mod.rs:419`), a mount that never
 ///   reaches the wire, and a forced mount that is silently refused.
 /// LIMITS: one boat, one rider; error paths (`already_riding`, players as
 ///   vehicles) are owned by the `/ride` coverage in `entities/edge_sync`.
