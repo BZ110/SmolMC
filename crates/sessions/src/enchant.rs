@@ -73,6 +73,12 @@ pub const FEATHER_FALLING: u8 = 9;
 pub const FIRE_ASPECT: u8 = 10;
 pub const FIRE_PROTECTION: u8 = 11;
 pub const KNOCKBACK: u8 = 17;
+/// `enchantment/efficiency.json` — registry index 8 (alphabetical order).
+pub const EFFICIENCY: u8 = 8;
+/// `enchantment/respiration.json` — registry index 31 (alphabetical order).
+pub const RESPIRATION: u8 = 31;
+/// `enchantment/unbreaking.json` — registry index 40 (alphabetical order).
+pub const UNBREAKING: u8 = 40;
 /// `enchantment/riptide.json` — registry index 32 (alphabetical order).
 pub const RIPTIDE: u8 = 32;
 /// `enchantment/channeling.json` — registry index 5 (alphabetical order).
@@ -191,6 +197,93 @@ pub fn damage_protection(armor: &[Item], type_id: i32) -> f32 {
         }
     }
     value
+}
+
+/// `Attributes.MINING_EFFICIENCY` from Efficiency
+/// (`efficiency.json` `add_value` `levels_squared(added: 1.0)`,
+/// `LevelBasedValue.LevelsSquared.calculate` = `level² + added`,
+/// `LevelBasedValue.java:113`): V = `25 + 1` = `26`. 0 without it.
+/// `Player.getDestroySpeed` (`Player.java:591-596`) adds it only when the
+/// held stack's item speed is above `1.0F`.
+pub fn mining_efficiency(item: Item) -> f32 {
+    match item.enchantment_level(EFFICIENCY) {
+        0 => 0.,
+        level => (level * level) as f32 + 1.0,
+    }
+}
+
+/// `Attributes.BURNING_TIME` value of the worn armor: Fire Protection's
+/// `add_multiplied_base` `linear(-0.15, -0.15)` per piece
+/// (`fire_protection.json`), over the base `1.0`
+/// (`Attributes.java:21`); `AttributeInstance` folds `ADD_MULTIPLIED_BASE`
+/// as `base * (1 + Σ amounts)` (`AttributeInstance.java:179`). IV alone →
+/// `1.0 * (1 - 0.60)` = `0.4`, so `LivingEntity.igniteForTicks`
+/// (`LivingEntity.java:4342-4344`, `ceil(ticks * value)`) shortens a 160t
+/// Fire Aspect burn to 64t. Clamped at 0 (the exclusive armor set makes a
+/// negative sum unreachable in practice).
+pub fn burning_time_multiplier(armor: &[Item]) -> f32 {
+    let mut amount = 0.;
+    for item in armor {
+        for &(id, level) in item.enchantments() {
+            if id == FIRE_PROTECTION {
+                amount += linear(-0.15, -0.15, level);
+            }
+        }
+    }
+    (1. + amount).max(0.)
+}
+
+/// `Attributes.OXYGEN_BONUS` from Respiration on the head slot
+/// (`respiration.json` `add_value` `linear(1.0, 1.0)`; base `0.0`,
+/// `Attributes.java:39`): III = `+3.0`.
+pub fn oxygen_bonus(head: &Item) -> f32 {
+    match head.enchantment_level(RESPIRATION) {
+        0 => 0.,
+        level => linear(1.0, 1.0, level),
+    }
+}
+
+/// One uniform `[0, 1)` draw like `RandomSource.nextDouble` (the port's
+/// `openssl::rand` pattern, `combat.rs::sound_with`); `1.0` — never below
+/// any probability — when the OS entropy is unavailable, degrading to the
+/// un-enchanted outcome.
+pub(crate) fn rand_unit() -> f32 {
+    let mut bytes = [0u8; 4];
+    if openssl::rand::rand_bytes(&mut bytes).is_ok() {
+        (u32::from_be_bytes(bytes) >> 8) as f32 / (1u32 << 24) as f32
+    } else {
+        1.0
+    }
+}
+
+/// `EnchantmentHelper.processDurabilityChange` (`EnchantmentHelper.java:98-105`)
+/// → `RemoveBinomial.process` (`effects/RemoveBinomial.java:15-34`), the
+/// Unbreaking `item_damage` effect (`unbreaking.json`): each unit of wear
+/// is skipped with probability `p` — the armor branch
+/// `fraction(linear(2,2), linear(10,5))` when the item matches
+/// `#minecraft:enchantable/armor` (the port's armor-slot items), else the
+/// tool branch `fraction(linear(1,1), linear(2,1))` — so III tools skip
+/// `3/4`. LIMITS: only the `n <= 128` per-unit binomial branch is modelled
+/// (the port's wear amounts are ≤ 5); `stored_enchantments` (books only)
+/// are not iterated.
+pub fn process_durability(item: Item, amount: u16) -> u16 {
+    let level = item.enchantment_level(UNBREAKING);
+    if level == 0 || amount == 0 {
+        return amount;
+    }
+    let armor = item.info().is_some_and(|i| i.armor_slot != 0);
+    let p = if armor {
+        linear(2.0, 2.0, level) / linear(10.0, 5.0, level)
+    } else {
+        linear(1.0, 1.0, level) / linear(2.0, 1.0, level)
+    };
+    let mut drop = 0u16;
+    for _ in 0..amount {
+        if rand_unit() < p {
+            drop += 1;
+        }
+    }
+    amount - drop
 }
 
 #[cfg(test)]

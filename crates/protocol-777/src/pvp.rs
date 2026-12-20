@@ -582,8 +582,12 @@ pub fn metadata(id: i32, value: f32) -> Vec<u8> {
 }
 /// `LivingEntity.DATA_EFFECT_PARTICLES` (index 10, `PARTICLES`) as
 /// `entity_effect` colour particles, and `DATA_EFFECT_AMBIENCE_ID`
-/// (index 11) false.
-pub fn effect_particles(id: i32, colors: &[u32]) -> Vec<u8> {
+/// (index 11, BOOLEAN): `LivingEntity.updateSynchronizedMobEffectParticles`
+/// (`LivingEntity.java:935-940`) sets both — index 11 from
+/// `areAllEffectsAmbient` (`LivingEntity.java:1001-1015`: true when every
+/// active effect is invisible or ambient; an empty set is true, but the
+/// empty branch of `updateInvisibilityStatus` does not refresh index 11).
+pub fn effect_particles(id: i32, colors: &[u32], ambient: bool) -> Vec<u8> {
     /// `ParticleTypes.ENTITY_EFFECT` registry id.
     const ENTITY_EFFECT: i32 = 28;
     let mut o = Encoder::new(0x65);
@@ -597,7 +601,7 @@ pub fn effect_particles(id: i32, colors: &[u32]) -> Vec<u8> {
     }
     o.byte(11);
     o.varint(8);
-    o.boolean(false);
+    o.boolean(ambient);
     o.byte(255);
     o.finish()
 }

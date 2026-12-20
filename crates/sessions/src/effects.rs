@@ -17,7 +17,9 @@ const TICK: Duration = Duration::from_millis(50);
 /// Stand-in deadline for an infinite (`-1`) duration.
 const INFINITE: Duration = Duration::from_secs(365 * 24 * 3600);
 
-/// `ClientboundUpdateMobEffectPacket` flags.
+/// `ClientboundUpdateMobEffectPacket` flags (`ambient 1, visible 2, icon 4,
+/// blend 8`; `ClientboundUpdateMobEffectPacket.java:16-19`).
+const FLAG_AMBIENT: u8 = 0x01;
 const FLAG_VISIBLE: u8 = 0x02;
 const FLAG_SHOW_ICON: u8 = 0x04;
 const FLAG_BLEND: u8 = 0x08;
@@ -256,6 +258,9 @@ pub struct ActiveEffect {
     pub next_tick_at: Option<Instant>,
     pub show_particles: bool,
     pub show_icon: bool,
+    /// `MobEffectInstance.ambient` (`MobEffectInstance.java:39`): drives the
+    /// UpdateMobEffect ambient flag and `DATA_EFFECT_AMBIENCE_ID`.
+    pub ambient: bool,
     /// Weaker but longer instances, most recent first.
     pub hidden: Vec<HiddenEffect>,
 }
@@ -492,6 +497,7 @@ impl ActiveEffects {
         duration_ticks: i32,
         show_particles: bool,
         show_icon: bool,
+        ambient: bool,
         now: Instant,
     ) -> ApplyResult {
         let mut out = ApplyResult::default();
@@ -555,6 +561,7 @@ impl ActiveEffects {
                 next_tick_at: None,
                 show_particles,
                 show_icon,
+                ambient,
                 hidden: Vec::new(),
             };
             Self::schedule(&mut entry, now);
@@ -564,6 +571,9 @@ impl ActiveEffects {
             // `hideParticles` sets visible = showIcon = false, leaving the
             // blend bit alone.
             let mut f = FLAG_BLEND;
+            if ambient {
+                f |= FLAG_AMBIENT;
+            }
             if show_particles {
                 f |= FLAG_VISIBLE;
             }
@@ -617,6 +627,13 @@ impl ActiveEffects {
             .collect()
     }
 
+    /// `LivingEntity.areAllEffectsAmbient` (`LivingEntity.java:1001-1015`):
+    /// true when the collection is empty or every instance is invisible or
+    /// ambient; false as soon as one visible non-ambient effect remains.
+    pub fn all_effects_ambient(&self) -> bool {
+        self.entries.iter().all(|e| !e.show_particles || e.ambient)
+    }
+
     pub fn clear(&mut self) -> Vec<i32> {
         let ids: Vec<i32> = self.entries.iter().map(|e| e.kind.id()).collect();
         self.entries.clear();
@@ -664,7 +681,16 @@ impl ActiveEffects {
             if ticks > 0
                 && let Some(kind) = EffectKind::from_id(id)
             {
-                let res = self.apply(entity_id, kind, amp, ticks.min(72_000), true, true, now);
+                let res = self.apply(
+                    entity_id,
+                    kind,
+                    amp,
+                    ticks.min(72_000),
+                    true,
+                    true,
+                    false,
+                    now,
+                );
                 if let Some(pkt) = res.packet {
                     packets.push(pkt);
                 }
@@ -973,7 +999,7 @@ mod tests {
         let t0 = Instant::now();
         // Poison I for 50 ticks: due at remaining 50 and 25 (k = 1, 26).
         assert!(
-            e.apply(1, EffectKind::Poison, 0, 50, true, true, t0)
+            e.apply(1, EffectKind::Poison, 0, 50, true, true, false, t0)
                 .packet
                 .is_some()
         );
@@ -988,18 +1014,18 @@ mod tests {
         assert!(e.entries.is_empty());
         // Strength II (20 ticks) over Strength I (60 ticks): downgrade at 20.
         assert!(
-            e.apply(1, EffectKind::Strength, 0, 60, true, true, t0)
+            e.apply(1, EffectKind::Strength, 0, 60, true, true, false, t0)
                 .packet
                 .is_some()
         );
         assert!(
-            e.apply(1, EffectKind::Strength, 1, 20, true, true, t0)
+            e.apply(1, EffectKind::Strength, 1, 20, true, true, false, t0)
                 .packet
                 .is_some()
         );
         // An identical re-application changes nothing.
         assert!(
-            e.apply(1, EffectKind::Strength, 1, 20, true, true, t0)
+            e.apply(1, EffectKind::Strength, 1, 20, true, true, false, t0)
                 .packet
                 .is_none()
         );

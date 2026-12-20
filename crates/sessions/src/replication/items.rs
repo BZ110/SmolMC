@@ -150,6 +150,8 @@ pub(super) fn complete_inventory(
             game.inventory.changed();
         } else if let Some((slot, wear)) = outcome.wear_slot {
             if wear > 0 {
+                // `hurtAndBreak` → `processDurabilityChange` (Unbreaking).
+                let wear = crate::enchant::process_durability(game.inventory.slots[slot], wear);
                 game.inventory.slots[slot].wear(wear);
                 game.inventory.changed();
             }

@@ -459,6 +459,9 @@ impl Inventory {
     }
     pub fn wear_main(&mut self, amount: u16) -> bool {
         let slot = &mut self.slots[36 + self.selected as usize];
+        // `ItemStack.hurtAndBreak` → `processDurabilityChange` (Unbreaking
+        // `remove_binomial`) before the wear.
+        let amount = crate::enchant::process_durability(*slot, amount);
         let old = *slot;
         let broken = slot.wear(amount);
         if old != *slot {
@@ -542,15 +545,19 @@ impl Inventory {
     pub(crate) fn equipment_bonus(&self, attr: i32) -> f64 {
         crate::item_attrs::bonus(&self.equipment_slots(), attr)
     }
-    pub fn hurt_armor(&mut self, damage: f32) {
-        self.hurt_equipment(damage, 5..9);
+    pub fn hurt_armor(&mut self, damage: f32, type_id: i32) {
+        self.hurt_equipment(damage, 5..9, type_id);
     }
     /// `LivingEntity.hurtHelmet` (`damages_helmet` damage types).
-    pub fn hurt_helmet(&mut self, damage: f32) {
-        self.hurt_equipment(damage, 5..6);
+    pub fn hurt_helmet(&mut self, damage: f32, type_id: i32) {
+        self.hurt_equipment(damage, 5..6, type_id);
     }
-    /// `LivingEntity.doHurtEquipment` over inventory-menu armor slots.
-    fn hurt_equipment(&mut self, damage: f32, range: std::ops::Range<usize>) {
+    /// `LivingEntity.doHurtEquipment` over inventory-menu armor slots:
+    /// each piece wears `(int) max(1, damage / 4)` unless
+    /// `ItemStack.canBeHurtBy` refuses the damage type's
+    /// `damage_resistant` holder set; the wear itself runs through
+    /// `processDurabilityChange` (Unbreaking).
+    fn hurt_equipment(&mut self, damage: f32, range: std::ops::Range<usize>, type_id: i32) {
         let cost = (damage / 4.).max(1.) as u16;
         let mut changed = false;
         let first = range.start - 5;
@@ -558,8 +565,11 @@ impl Inventory {
             if !slot.info().is_some_and(|i| i.damage_on_hurt) {
                 continue;
             }
+            if !crate::damage::can_be_hurt_by(*slot, type_id) {
+                continue;
+            }
             let old = *slot;
-            if slot.wear(cost) {
+            if slot.wear(crate::enchant::process_durability(*slot, cost)) {
                 self.broken |= BROKE_ARMOR[first + i];
             }
             changed |= old != *slot;
@@ -921,7 +931,7 @@ mod tests {
         assert_eq!(sword, Item::Empty);
         let helm = Item::named("minecraft:leather_helmet", 1).unwrap();
         inv.slots[5] = Item::new(helm.id(), 1, 54).unwrap();
-        inv.hurt_armor(1.);
+        inv.hurt_armor(1., crate::damage::id("player_attack").unwrap());
         assert_eq!(inv.slots[5], Item::Empty);
         assert_eq!(after_armor(6., 0., 0.), 6.);
         assert!(after_armor(6., 20., 8.) < after_armor(6., 20., 0.));

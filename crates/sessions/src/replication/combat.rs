@@ -191,6 +191,207 @@ fn decode_blocks_attacks(b: &[u8]) -> Option<BlocksAttacks> {
     })
 }
 
+/// One planned `ConsumeEffect` of a `death_protection` component
+/// (`world/item/component/DeathProtection.java:18`, evaluated in list order
+/// by `applyEffects`).
+enum DeathProtectionEffect {
+    /// `ClearAllStatusEffectsConsumeEffect` (registry id 2;
+    /// `ClearAllStatusEffectsConsumeEffect.java:24-27`).
+    ClearAll,
+    /// `ApplyStatusEffectsConsumeEffect` (registry id 0;
+    /// `ApplyStatusEffectsConsumeEffect.java:41-57`).
+    Apply {
+        effects: Vec<(crate::effects::EffectKind, DeathProtectionDetails)>,
+        probability: f32,
+    },
+    /// `RemoveStatusEffectsConsumeEffect` (registry id 1;
+    /// `RemoveStatusEffectsConsumeEffect.java:26-33`): removes each effect
+    /// of the (direct) holder set. A tag set has no port expansion, so it
+    /// removes nothing (uncovered branch, reported).
+    RemoveEffects(Vec<crate::effects::EffectKind>),
+    /// `teleport_randomly` (3) / `play_sound` (4): decoded per
+    /// `ConsumeEffect.java:26-28`; SmolMC has no behavior for them yet
+    /// (uncovered branch, reported).
+    Unsupported,
+}
+
+/// The `MobEffectInstance` details an `apply_effects` entry carries
+/// (`MobEffectInstance.java:393-413` `Details`; the
+/// `DeathProtection.TOTEM_OF_UNDYING` instances (`DeathProtection.java:24`)
+/// use the 3-arg constructor `MobEffectInstance(effect, duration,
+/// amplifier)` → `MobEffectInstance.java:52-53`: ambient false, visible
+/// true, showIcon visible).
+struct DeathProtectionDetails {
+    amplifier: u8,
+    duration: i32,
+    show_particles: bool,
+    show_icon: bool,
+    ambient: bool,
+}
+
+/// `DeathProtection.TOTEM_OF_UNDYING` (`DeathProtection.java:24`):
+/// `ClearAllStatusEffectsConsumeEffect`, then one
+/// `ApplyStatusEffectsConsumeEffect` (probability defaults to 1.0,
+/// `ApplyStatusEffectsConsumeEffect.java:18`) of Regeneration 900 amp 1,
+/// Absorption 100 amp 1, Fire Resistance 800 amp 0.
+fn totem_of_undying_effects() -> Vec<DeathProtectionEffect> {
+    let instance = |amplifier: u8, duration: i32| DeathProtectionDetails {
+        amplifier,
+        duration,
+        show_particles: true,
+        show_icon: true,
+        ambient: false,
+    };
+    vec![
+        DeathProtectionEffect::ClearAll,
+        DeathProtectionEffect::Apply {
+            effects: vec![
+                (crate::effects::EffectKind::Regeneration, instance(1, 900)),
+                (crate::effects::EffectKind::Absorption, instance(1, 100)),
+                (crate::effects::EffectKind::FireResistance, instance(0, 800)),
+            ],
+            probability: 1.0,
+        },
+    ]
+}
+
+/// `MobEffectInstance.Details` wire bytes (`Details.STREAM_CODEC`,
+/// `MobEffectInstance.java:399-405`): VarInt amplifier, VarInt duration,
+/// BOOLEAN ambient, BOOLEAN showParticles, BOOLEAN showIcon, optional
+/// nested hidden details (BOOL presence + recursion). The port applies the
+/// top instance only, so a hidden chain is skipped.
+fn skip_effect_details(c: &mut Cur) -> Option<()> {
+    let _amplifier = c.varint()?;
+    let _duration = c.varint()?;
+    c.byte()?;
+    c.byte()?;
+    c.byte()?;
+    if c.byte()? != 0 {
+        skip_effect_details(c)?;
+    }
+    Some(())
+}
+
+/// A `death_protection` component's wire bytes (`DeathProtection.STREAM_CODEC`,
+/// `DeathProtection.java:23`: `ByteBufCodecs.list()` of `ConsumeEffect`) —
+/// VarInt count then each effect's VarInt registry id in registration order
+/// (`ConsumeEffect.java:22-24,32-36`) plus its payload. `None` on malformed
+/// bytes (the command encoder cannot produce them).
+fn decode_death_protection(b: &[u8]) -> Option<Vec<DeathProtectionEffect>> {
+    let mut c = Cur { b, i: 0 };
+    let count = c.varint()?;
+    if !(0..=256).contains(&count) {
+        return None;
+    }
+    let mut out = Vec::new();
+    for _ in 0..count {
+        match c.varint()? {
+            0 => {
+                // `ApplyStatusEffectsConsumeEffect.STREAM_CODEC`
+                // (`ApplyStatusEffectsConsumeEffect.java:20`): effects list,
+                // FLOAT probability.
+                let n = c.varint()?;
+                if !(0..=256).contains(&n) {
+                    return None;
+                }
+                let mut effects = Vec::new();
+                for _ in 0..n {
+                    // `MobEffectInstance.STREAM_CODEC`
+                    // (`MobEffectInstance.java:34`).
+                    let kind = crate::effects::EffectKind::from_id(c.varint()? as i32)?;
+                    let amplifier = c.varint()?;
+                    if !(0..=255).contains(&amplifier) {
+                        return None;
+                    }
+                    let duration = c.varint()? as i32;
+                    let ambient = c.byte()? != 0;
+                    let show_particles = c.byte()? != 0;
+                    let show_icon = c.byte()? != 0;
+                    if c.byte()? != 0 {
+                        skip_effect_details(&mut c)?;
+                    }
+                    effects.push((
+                        kind,
+                        DeathProtectionDetails {
+                            amplifier: amplifier as u8,
+                            duration,
+                            show_particles,
+                            show_icon,
+                            ambient,
+                        },
+                    ));
+                }
+                out.push(DeathProtectionEffect::Apply {
+                    effects,
+                    probability: c.f32()?,
+                });
+            }
+            1 => {
+                // `ByteBufCodecs.holderSet(MOB_EFFECT)`
+                // (`RemoveStatusEffectsConsumeEffect.java:10`): VarInt
+                // count+1; 0 carries a tag (no port expansion → removes
+                // nothing).
+                match decode_dmg_set(&mut c)? {
+                    DmgSet::Types(ids) => out.push(DeathProtectionEffect::RemoveEffects(
+                        ids.into_iter()
+                            .filter_map(|id| crate::effects::EffectKind::from_id(id))
+                            .collect(),
+                    )),
+                    DmgSet::Tag(_) => out.push(DeathProtectionEffect::RemoveEffects(Vec::new())),
+                }
+            }
+            2 => out.push(DeathProtectionEffect::ClearAll),
+            3 => {
+                // `TeleportRandomlyConsumeEffect.STREAM_CODEC`
+                // (`TeleportRandomlyConsumeEffect.java:11-13`): FLOAT
+                // diameter, BOOL directional_particles.
+                c.f32()?;
+                c.byte()?;
+                out.push(DeathProtectionEffect::Unsupported);
+            }
+            4 => {
+                // `PlaySoundConsumeEffect.STREAM_CODEC`
+                // (`PlaySoundConsumeEffect.java:9-11`): SoundEvent holder —
+                // 0 inline (location, optional fixed range) or a registry id.
+                if c.varint()? == 0 {
+                    c.string()?;
+                    if c.byte()? != 0 {
+                        c.f32()?;
+                    }
+                }
+                out.push(DeathProtectionEffect::Unsupported);
+            }
+            _ => return None,
+        }
+    }
+    Some(out)
+}
+
+/// `ApplyStatusEffectsConsumeEffect.apply`
+/// (`ApplyStatusEffectsConsumeEffect.java:44`): `nextFloat() >= probability`
+/// skips the entry. `nextFloat()` ∈ [0, 1): p ≤ 0 always skips, p ≥ 1 never
+/// skips; between them a uniform draw decides (SmolMC's unseeded source —
+/// no parity test pins an intermediate probability).
+fn apply_probability_hits(probability: f32) -> bool {
+    if probability <= 0.0 {
+        return false;
+    }
+    if probability >= 1.0 {
+        return true;
+    }
+    next_unit_f32() < probability
+}
+
+/// A uniform float in [0, 1) — the range of `java.util.Random.nextFloat()`
+/// (`ApplyStatusEffectsConsumeEffect.java:44` calls
+/// `user.getRandom().nextFloat()`) — from the same source the port uses for
+/// other unseeded draws.
+fn next_unit_f32() -> f32 {
+    let mut bytes = [0u8; 4];
+    let _ = openssl::rand::rand_bytes(&mut bytes);
+    (u32::from_be_bytes(bytes) >> 8) as f32 / (1u32 << 24) as f32
+}
+
 /// What `ServerPlayer.die` sends: the victim's `PlayerCombatKill` (and the
 /// combat end that `recheckStatus` sends after it), the death message for
 /// system chat with its recipients, and the kill credit.
@@ -455,12 +656,19 @@ impl InstanceDir {
         );
     }
     /// `Entity.igniteForTicks` (Fire Aspect): the burn runs in the hazard
-    /// tick.
+    /// tick. `LivingEntity.igniteForTicks` (`LivingEntity.java:4342-4344`)
+    /// scales the duration by the victim's `BURNING_TIME` attribute
+    /// (Fire Protection's `add_multiplied_base` on worn armor) with `ceil`.
     pub(crate) fn ignite_player(&self, target: i32, ticks: i32) {
         if let Some(shared) = self.members.get(&target).and_then(|m| m.game.clone()) {
             let mut game = shared.lock().unwrap();
-            if !game.dead && game.fire_ticks < ticks {
-                game.fire_ticks = ticks;
+            if !game.dead {
+                let multiplier =
+                    crate::enchant::burning_time_multiplier(&game.inventory.slots[5..9]);
+                let ticks = (ticks as f32 * multiplier).ceil() as i32;
+                if game.fire_ticks < ticks {
+                    game.fire_ticks = ticks;
+                }
             }
         }
     }
@@ -485,6 +693,7 @@ impl InstanceDir {
                         200,
                         true,
                         true,
+                        false,
                         now,
                     )
                     .packet
@@ -514,6 +723,7 @@ impl InstanceDir {
                         duration_ticks,
                         true,
                         true,
+                        false,
                         now,
                     )
                     .packet
@@ -759,6 +969,9 @@ impl InstanceDir {
         let (threshold, base, factor) = ba.item_damage;
         if game.item_config.policy != gameplay::InventoryPolicy::ArenaKit && blocked >= threshold {
             let wear = (base + factor * blocked).floor().min(u16::MAX as f32) as u16;
+            // `BlocksAttacks.hurtBlockingItem` → `hurtAndBreak` →
+            // `processDurabilityChange` (Unbreaking).
+            let wear = crate::enchant::process_durability(game.inventory.slots[slot], wear);
             if wear > 0 && game.inventory.slots[slot].wear(wear) {
                 game.inventory.broken |= if slot == 45 {
                     crate::inventory::BROKE_OFFHAND
@@ -870,6 +1083,9 @@ impl InstanceDir {
         // factor 1): no wear below 3, else `floor(1 + damage)`.
         if game.item_config.policy != gameplay::InventoryPolicy::ArenaKit && hit.damage >= 3. {
             let wear = (1. + hit.damage).floor().min(u16::MAX as f32) as u16;
+            // `Items.SHIELD` damage function → `hurtAndBreak` →
+            // `processDurabilityChange` (Unbreaking).
+            let wear = crate::enchant::process_durability(game.inventory.slots[shield_slot], wear);
             if game.inventory.slots[shield_slot].wear(wear) {
                 game.inventory.broken |= if shield_slot == 45 {
                     crate::inventory::BROKE_OFFHAND
@@ -1015,7 +1231,7 @@ impl InstanceDir {
         if let Some((ids, speed_pkt)) = cleared {
             let mut own = vec![speed_pkt];
             if !ids.is_empty() {
-                packets.push(pvp::effect_particles(target, &[]));
+                packets.push(pvp::effect_particles(target, &[], false));
             }
             for eid in ids {
                 own.push(smolmc_protocol_777::ui::remove_mob_effect(target, eid));
@@ -1126,9 +1342,17 @@ impl InstanceDir {
     /// lethal hit whose damage type does not bypass invulnerability is
     /// survived when a hand's stack carries the `minecraft:death_protection`
     /// data component — main hand first, then offhand (`InteractionHand
-    /// .values()`, `LivingEntity.java:1516-1529`). `ClearAllStatusEffects
-    /// ConsumeEffect` clears every effect BEFORE the totem's three apply.
-    /// Returns the packets to deliver to the victim's trackers.
+    /// .values()`, `LivingEntity.java:1516-1529`). The hand's stack is
+    /// `copy`d and `shrink(1)`-ed (`LivingEntity.java:1526-1527`: a stack of
+    /// 2 leaves 1), health becomes 1.0, then the component's `ConsumeEffect`
+    /// list runs in order (`DeathProtection.applyEffects`,
+    /// `DeathProtection.java:26-35`): `ClearAllStatusEffectsConsumeEffect`
+    /// clears every effect before later applies, and
+    /// `ApplyStatusEffectsConsumeEffect` skips when
+    /// `nextFloat() >= probability`
+    /// (`ApplyStatusEffectsConsumeEffect.java:44`). Entity event 35
+    /// broadcasts after the effects. Returns the packets to deliver to the
+    /// victim's trackers.
     fn totem_death_protection(
         target: i32,
         game: &mut gameplay::State,
@@ -1141,35 +1365,114 @@ impl InstanceDir {
         {
             return Vec::new();
         }
-        let Some(hand) = [36 + game.inventory.selected as usize, 45]
+        // `InteractionHand.values()`: MAIN_HAND first, then OFF_HAND.
+        let Some((hand, plan)) = [36 + game.inventory.selected as usize, 45]
             .into_iter()
-            .find(|&s| Self::has_death_protection(game.inventory.slots[s]))
+            .find_map(|s| {
+                Self::death_protection_plan(game.inventory.slots[s]).map(|plan| (s, plan))
+            })
         else {
             return Vec::new();
         };
         let mut totem_pkts: Vec<Vec<u8>> = Vec::new();
-        game.inventory.slots[hand] = pvp::Item::Empty;
+        // `checkTotemDeathProtection` (`LivingEntity.java:1526-1527`):
+        // `protectionItem = itemStack.copy(); itemStack.shrink(1);` — the
+        // hand's stack loses exactly one item.
+        let item = game.inventory.slots[hand];
+        game.inventory.slots[hand] = if item.count() > 1 {
+            pvp::Item::with_components(
+                item.id(),
+                item.count() - 1,
+                item.damage(),
+                item.patch_handle(),
+            )
+            .unwrap_or(pvp::Item::Empty)
+        } else {
+            pvp::Item::Empty
+        };
         game.inventory.changed();
+        let old_health = game.health;
         game.health = 1.0;
         game.dead = false;
         game.death_loc = None;
-        for eid in game.effects.clear() {
-            totem_pkts.push(smolmc_protocol_777::ui::remove_mob_effect(target, eid));
+        // `ServerPlayer.doTick` (`ServerPlayer.java:774-778`) sends a changed
+        // health on the next tick, after effects ran. The pop defers its
+        // SetHealth to that tick (the health entity data follows the same
+        // tick via `ServerEntity.sendChanges`).
+        if game.health != old_health {
+            game.pending_pop_health = Some(game.health);
+            game.pending_pop_health_at = Some(now + std::time::Duration::from_millis(50));
         }
-        for (kind, amp, dur) in [
-            (crate::effects::EffectKind::Regeneration, 1u8, 900i32),
-            (crate::effects::EffectKind::Absorption, 1, 100),
-            (crate::effects::EffectKind::FireResistance, 0, 800),
-        ] {
-            let res = game.effects.apply(target, kind, amp, dur, true, true, now);
-            if let Some(pkt) = res.packet {
-                totem_pkts.push(pkt);
-            }
-            if res.absorption_changed {
-                game.defer_absorption_sync(now);
+        // `DeathProtection.applyEffects` (`DeathProtection.java:26-35`):
+        // every `ConsumeEffect` of the component, in list order.
+        for effect in plan {
+            match effect {
+                // `ClearAllStatusEffectsConsumeEffect.apply`:
+                // `removeAllEffects` (an empty set emits nothing).
+                DeathProtectionEffect::ClearAll => {
+                    for eid in game.effects.clear() {
+                        totem_pkts.push(smolmc_protocol_777::ui::remove_mob_effect(target, eid));
+                    }
+                }
+                DeathProtectionEffect::Apply {
+                    effects,
+                    probability,
+                } => {
+                    // `ApplyStatusEffectsConsumeEffect.apply`:
+                    // `nextFloat() >= probability` skips the whole entry.
+                    if !apply_probability_hits(probability) {
+                        continue;
+                    }
+                    for (kind, details) in effects {
+                        let res = game.effects.apply(
+                            target,
+                            kind,
+                            details.amplifier,
+                            details.duration,
+                            details.show_particles,
+                            details.show_icon,
+                            details.ambient,
+                            now,
+                        );
+                        if let Some(pkt) = res.packet {
+                            totem_pkts.push(pkt);
+                        }
+                        if res.absorption_changed {
+                            game.defer_absorption_sync(now);
+                        }
+                    }
+                }
+                DeathProtectionEffect::RemoveEffects(kinds) => {
+                    for kind in kinds {
+                        if game.effects.remove(kind) {
+                            totem_pkts.push(smolmc_protocol_777::ui::remove_mob_effect(
+                                target,
+                                kind.id(),
+                            ));
+                        }
+                    }
+                }
+                // `teleport_randomly` / `play_sound`: decoded per
+                // `ConsumeEffect.java:26-28`; SmolMC has no behavior for
+                // them yet (uncovered branch, reported).
+                DeathProtectionEffect::Unsupported => {}
             }
         }
         totem_pkts.push(pvp::entity_event(target, 35));
+        // `LivingEntity.onEffectAdded`/`onEffectsRemoved` mark the entity
+        // dirty; the next `updateDataBeforeSync` runs
+        // `updateSynchronizedMobEffectParticles` (`LivingEntity.java:935-940`),
+        // syncing index 10 (visible-effect particles) and index 11
+        // (`areAllEffectsAmbient`). The empty branch of
+        // `updateInvisibilityStatus` does not refresh index 11, so nothing
+        // is pushed when no effects remain.
+        if !game.effects.entries.is_empty() {
+            totem_pkts.push(pvp::effect_particles(
+                target,
+                &game.effects.particle_colors(),
+                game.effects.all_effects_ambient(),
+            ));
+        }
         totem_pkts
     }
 
@@ -1182,22 +1485,25 @@ impl InstanceDir {
     /// .TOTEM_OF_UNDYING)`); a component patch adds it to any stack
     /// (`stick[death_protection={}]`) or removes it
     /// (`totem_of_undying[!death_protection]`). A stack protects exactly
-    /// when the patch does not remove the component and either adds it or
-    /// the base item default carries it.
-    fn has_death_protection(item: pvp::Item) -> bool {
-        let Some(ty) = smolmc_protocol_777::components::type_id("death_protection") else {
-            return false;
-        };
+    /// when the patch does not remove the component and either adds a
+    /// decodable value or the base item default carries it.
+    fn death_protection_plan(item: pvp::Item) -> Option<Vec<DeathProtectionEffect>> {
+        let ty = smolmc_protocol_777::components::type_id("death_protection")?;
         if let Some(patch) = item.patch() {
             if patch.is_removed(ty) {
-                return false;
+                return None;
             }
-            if patch.get(ty).is_some() {
-                return true;
+            if let Some(bytes) = patch.get(ty) {
+                return decode_death_protection(bytes);
             }
         }
         // Base default: only `totem_of_undying` registers DEATH_PROTECTION.
-        item.id() == smolmc_protocol_777::items::item_id("minecraft:totem_of_undying").unwrap_or(-1)
+        if item.id()
+            == smolmc_protocol_777::items::item_id("minecraft:totem_of_undying").unwrap_or(-1)
+        {
+            return Some(totem_of_undying_effects());
+        }
+        None
     }
 
     pub(super) fn apply_damage(
@@ -1555,7 +1861,7 @@ impl InstanceDir {
             let amount =
                 if t.is(dmg::TAG_DAMAGES_HELMET) && game.inventory.slots[5] != pvp::Item::Empty {
                     if game.item_config.policy != gameplay::InventoryPolicy::ArenaKit {
-                        game.inventory.hurt_helmet(amount);
+                        game.inventory.hurt_helmet(amount, cause.type_id);
                     }
                     amount * 0.75
                 } else {
@@ -3163,7 +3469,14 @@ impl InstanceDir {
 
                 // Drowning / air supply
                 if in_water_eye && !game.effects.has_water_breathing() {
-                    game.air_supply -= 1;
+                    // `LivingEntity.decreaseAirSupply` (`LivingEntity.java:596-607`):
+                    // the oxygen bonus (Respiration's `oxygen_bonus` on the
+                    // helmet) skips the decrement while
+                    // `nextDouble() >= 1 / (bonus + 1)` — III → 0.25 chance.
+                    let bonus = crate::enchant::oxygen_bonus(&game.inventory.slots[5]);
+                    if bonus <= 0. || crate::enchant::rand_unit() < 1. / (bonus + 1.) {
+                        game.air_supply -= 1;
+                    }
                     if game.air_supply <= -20 {
                         game.air_supply = 0;
                         damages.push((
@@ -3395,7 +3708,11 @@ impl InstanceDir {
                         && game.item_config.policy != gameplay::InventoryPolicy::ArenaKit
                     {
                         let slot = 36 + game.inventory.selected as usize;
-                        game.inventory.slots[slot].wear(1);
+                        // `Player.attack` → `hurtAndBreak` →
+                        // `processDurabilityChange` (Unbreaking).
+                        let wear =
+                            crate::enchant::process_durability(game.inventory.slots[slot], 1);
+                        game.inventory.slots[slot].wear(wear);
                         game.inventory.changed();
                     }
                 }
@@ -3657,6 +3974,7 @@ impl InstanceDir {
                     duration_ticks,
                     show_particles,
                     show_icon,
+                    false,
                     now,
                 );
                 if let Some(pkt) = res.packet {
@@ -3672,7 +3990,11 @@ impl InstanceDir {
                     bcast.push(pvp::entity_shared_flags(id, game.shared_flags()));
                 }
                 if res.particles_changed {
-                    bcast.push(pvp::effect_particles(id, &game.effects.particle_colors()));
+                    bcast.push(pvp::effect_particles(
+                        id,
+                        &game.effects.particle_colors(),
+                        false,
+                    ));
                 }
             }
         }
@@ -3744,7 +4066,7 @@ impl InstanceDir {
         let mut own = vec![speed_pkt];
         let mut bcast = vec![flags_pkt];
         if !ids.is_empty() {
-            bcast.push(pvp::effect_particles(id, &[]));
+            bcast.push(pvp::effect_particles(id, &[], false));
         }
         for eid in ids {
             own.push(smolmc_protocol_777::ui::remove_mob_effect(id, eid));
@@ -3868,11 +4190,6 @@ impl InstanceDir {
             }
         }
         game.schedule_regen(now);
-        // `LivingEntity.checkTotemDeathProtection` (`DeathProtection`): a lethal
-        // hit whose damage type does not bypass invulnerability is survived
-        // when the victim holds a `totem_of_undying` — main hand first, then
-        // offhand. LIMIT: keyed on the item id (the fixture drops data-component
-        // patches; vanilla keys on the `death_protection` component).
         // `LivingEntity.checkTotemDeathProtection` — shared with the
         // generic lethal path (`totem_death_protection`).
         let totem_pkts = Self::totem_death_protection(target, &mut game, context.damage_type, now);
@@ -5898,7 +6215,11 @@ impl InstanceDir {
                     bcast.push(pvp::entity_shared_flags(id, game.shared_flags()));
                 }
                 if !tick.expired_ids.is_empty() {
-                    bcast.push(pvp::effect_particles(id, &game.effects.particle_colors()));
+                    bcast.push(pvp::effect_particles(
+                        id,
+                        &game.effects.particle_colors(),
+                        false,
+                    ));
                 }
                 drop(game);
                 if !own.is_empty() {
@@ -5912,6 +6233,25 @@ impl InstanceDir {
                 }
                 self.sync_block_deadline(id);
                 continue;
+            }
+            // `ServerPlayer.doTick` (`ServerPlayer.java:774-778`): after
+            // `super.tick()` ran the effects, a changed health value is
+            // sent. A totem pop defers its SetHealth to the next tick; when
+            // the health still equals the pop value (no Regeneration heal
+            // pushed a changed one first), this is the tick that sends it.
+            if game.pending_pop_health_at.is_some_and(|t| t <= now) {
+                let unchanged = game.pending_pop_health == Some(game.health);
+                game.pending_pop_health = None;
+                game.pending_pop_health_at = None;
+                if unchanged && !game.dead {
+                    let pkt = game.health_packet();
+                    let meta = pvp::metadata(id, game.health);
+                    drop(game);
+                    self.critical(id, gameplay::Delivery::packets(None, vec![pkt]));
+                    self.broadcast_critical(id, vec![meta], false);
+                    self.sync_block_deadline(id);
+                    continue;
+                }
             }
             // `ServerPlayer.tick`: `recheckStatus` every 20 ticks ends combat.
             if game.combat_recheck_at().is_some_and(|t| t <= now) {
@@ -7846,6 +8186,12 @@ impl InstanceDir {
                         if game.mode != 1
                             && game.item_config.policy != gameplay::InventoryPolicy::ArenaKit
                         {
+                            // `BowItem`/`CrossbowItem` release →
+                            // `hurtAndBreak` → `processDurabilityChange`.
+                            let wear = crate::enchant::process_durability(
+                                game.inventory.slots[bow_slot],
+                                wear,
+                            );
                             game.inventory.slots[bow_slot].wear(wear);
                             game.inventory.changed();
                         }
@@ -8100,8 +8446,11 @@ impl InstanceDir {
                         {
                             // `FishingHook.retrieve` returns 5 for a hooked
                             // non-item entity; `FishingRodItem.use` applies
-                            // it via `hurtAndBreak`.
-                            g.inventory.slots[index].wear(5);
+                            // it via `hurtAndBreak` →
+                            // `processDurabilityChange` (Unbreaking).
+                            let wear =
+                                crate::enchant::process_durability(g.inventory.slots[index], 5);
+                            g.inventory.slots[index].wear(wear);
                             g.inventory.changed();
                             own_pkts.push(g.inventory_packet());
                             own_pkts.push(g.inventory.attributes(id));
@@ -8308,12 +8657,17 @@ impl InstanceDir {
                                     payload = super::entities::ArrowPayload::Flame;
                                 }
                                 // `ItemStack.processDurabilityChange`:
-                                // creative keeps its durability.
+                                // creative keeps its durability; Unbreaking
+                                // (`remove_binomial`) skips units.
                                 if game.mode != 1
                                     && game.item_config.policy
                                         != gameplay::InventoryPolicy::ArenaKit
                                 {
-                                    game.inventory.slots[bow_slot].wear(1);
+                                    let wear = crate::enchant::process_durability(
+                                        game.inventory.slots[bow_slot],
+                                        1,
+                                    );
+                                    game.inventory.slots[bow_slot].wear(wear);
                                 }
                                 game.inventory.changed();
                                 inv_changed = true;
@@ -8355,8 +8709,13 @@ impl InstanceDir {
                                         != gameplay::InventoryPolicy::ArenaKit
                                 {
                                     // `hurtWithoutBreaking(1)`: wear without
-                                    // consuming.
-                                    game.inventory.slots[hand_slot].wear(1);
+                                    // consuming; `processDurabilityChange`
+                                    // (Unbreaking) applies there too.
+                                    let wear = crate::enchant::process_durability(
+                                        game.inventory.slots[hand_slot],
+                                        1,
+                                    );
+                                    game.inventory.slots[hand_slot].wear(wear);
                                     game.inventory.changed();
                                     inv_changed = true;
                                 }
@@ -8395,8 +8754,10 @@ impl InstanceDir {
                                 thrown = game.inventory.slots[hand_slot];
                                 // `TridentItem.releaseUsing`:
                                 // `hurtWithoutBreaking(1)` — the throw wear
-                                // the pickup stack carries back.
-                                thrown.wear(1);
+                                // the pickup stack carries back;
+                                // `processDurabilityChange` (Unbreaking).
+                                let wear = crate::enchant::process_durability(thrown, 1);
+                                thrown.wear(wear);
                                 game.inventory.slots[hand_slot].take(1);
                                 game.inventory.changed();
                                 inv_changed = true;

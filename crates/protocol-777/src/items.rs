@@ -853,6 +853,12 @@ impl Item {
     pub fn unbreakable(self) -> bool {
         self.patch().is_some_and(|p| p.unbreakable())
     }
+    /// `DataComponents.DAMAGE_RESISTANT`: the decoded holder set
+    /// (`DamageResistant.STREAM_CODEC`); membership is resolved by the
+    /// sessions crate's damage catalog (tag tables live there).
+    pub fn damage_resistant(self) -> Option<&'static crate::components::HolderSetIds> {
+        self.patch().and_then(|p| p.damage_resistant())
+    }
     /// `max_damage`, with the patch's override.
     pub fn max_damage(self) -> u16 {
         self.patch()

@@ -37,6 +37,10 @@ pub mod ty {
     pub const ENCHANTMENT_GLINT_OVERRIDE: u16 = 21;
     pub const INTANGIBLE_PROJECTILE: u16 = 22;
     pub const DAMAGE_RESISTANT: u16 = 27;
+    /// `DataComponents` registration index 36 (between `tooltip_style` 35
+    /// and `blocks_attacks` 37): `DeathProtection`
+    /// (`DataComponents.java:225`).
+    pub const DEATH_PROTECTION: u16 = 36;
     pub const WEAPON: u16 = 29;
     pub const BLOCKS_ATTACKS: u16 = 37;
     pub const STORED_ENCHANTMENTS: u16 = 45;
@@ -236,6 +240,18 @@ pub fn enchantment_id(name: &str) -> Option<u8> {
     ENCHANTMENTS.binary_search(&path).ok().map(|i| i as u8)
 }
 
+/// A decoded `ByteBufCodecs.holderSet` (`network/codec/ByteBufCodecs.java:754`):
+/// VarInt count+1, where 0 means a named tag (Identifier) follows and
+/// otherwise `count` registry ids follow. Membership against a damage type
+/// is resolved by the sessions crate (tag tables live there).
+#[derive(Debug, PartialEq, Eq, Clone)]
+pub enum HolderSetIds {
+    /// The named tag (`#minecraft:is_explosion` etc.), namespace-qualified.
+    Tag(Box<str>),
+    /// Direct holder registry ids (synced registry order).
+    Ids(Box<[i32]>),
+}
+
 /// Largest wire value SmolMC accepts for one component.
 pub const MAX_VALUE_BYTES: usize = 4096;
 /// `ItemEnchantments` levels are 1..=255 (`Enchantment.MAX_LEVEL`).
@@ -255,6 +271,9 @@ pub struct Patch {
     max_stack_size: Option<u8>,
     rarity: Option<u8>,
     unbreakable: bool,
+    /// `minecraft:damage_resistant`: the decoded `HolderSet<DamageType>`
+    /// (`DamageResistant.STREAM_CODEC`), `None` without the component.
+    damage_resistant: Option<HolderSetIds>,
     /// `minecraft:fireworks`: the explosion count (`Fireworks.explosions`).
     firework_explosions: Option<i32>,
 }
@@ -300,6 +319,10 @@ impl Patch {
     }
     pub fn unbreakable(&self) -> bool {
         self.unbreakable
+    }
+    /// `minecraft:damage_resistant`: the decoded `HolderSet<DamageType>`.
+    pub fn damage_resistant(&self) -> Option<&HolderSetIds> {
+        self.damage_resistant.as_ref()
     }
     /// `minecraft:custom_name` as network NBT (an anonymous tag).
     pub fn custom_name(&self) -> Option<&[u8]> {
@@ -388,6 +411,24 @@ impl Builder {
             })
         };
         let varint = |ty: u16| read(ty).and_then(|v| Reader::new(v).varint().ok());
+        // `DamageResistant.STREAM_CODEC`: `ByteBufCodecs.holderSet` —
+        // VarInt count+1; 0 means a named tag (Identifier) follows,
+        // otherwise `count - 1` registry ids follow. `validate` already
+        // accepted the shape; malformed bytes degrade to `None`.
+        let damage_resistant = read(ty::DAMAGE_RESISTANT).and_then(|v| {
+            let mut r = Reader::new(v);
+            match r.varint().ok()? {
+                0 => Some(HolderSetIds::Tag(r.string(32767).ok()?.into())),
+                n if n > 0 => {
+                    let mut ids = Vec::with_capacity(usize::try_from(n - 1).ok()?);
+                    for _ in 0..n - 1 {
+                        ids.push(r.varint().ok()?);
+                    }
+                    Some(HolderSetIds::Ids(ids.into_boxed_slice()))
+                }
+                _ => None,
+            }
+        });
         // `Fireworks.STREAM_CODEC`: VarInt flight_duration, List<explosion>
         // — gameplay reads the count only.
         let fireworks = read(ty::FIREWORKS).and_then(|v| {
@@ -403,6 +444,7 @@ impl Builder {
             max_stack_size: varint(ty::MAX_STACK_SIZE).map(|v| v as u8),
             rarity: varint(ty::RARITY).map(|v| v as u8),
             unbreakable: read(ty::UNBREAKABLE).is_some(),
+            damage_resistant,
             firework_explosions: fireworks,
             added: self
                 .added
@@ -463,6 +505,22 @@ fn sound_event(r: &mut Reader<'_>) -> Result<(), E> {
         if boolean(r)? {
             float(r)?;
         }
+    }
+    Ok(())
+}
+
+/// `MobEffectInstance.Details.STREAM_CODEC` (`MobEffectInstance.java:399-405`):
+/// VarInt amplifier, VarInt duration, BOOLEAN ambient, BOOLEAN
+/// showParticles, BOOLEAN showIcon, optional nested hidden details (BOOL
+/// presence + recursion; `MAX_VALUE_BYTES` bounds the depth).
+fn effect_details(r: &mut Reader<'_>) -> Result<(), E> {
+    bounded(r, 0, 255)?;
+    r.varint()?;
+    boolean(r)?;
+    boolean(r)?;
+    boolean(r)?;
+    if boolean(r)? {
+        effect_details(r)?;
     }
     Ok(())
 }
@@ -626,6 +684,36 @@ fn validate(t: u16, r: &mut Reader<'_>) -> Result<(), E> {
             boolean(r)?;
         }
         ty::DAMAGE_RESISTANT => holder_set(r, DAMAGE_TYPE_COUNT)?,
+        ty::DEATH_PROTECTION => {
+            // `DeathProtection.STREAM_CODEC` (`DeathProtection.java:23`):
+            // `ByteBufCodecs.list()` of `ConsumeEffect`
+            // (`ConsumeEffect.java:22-36`: VarInt registry id in
+            // registration order, then the type's payload).
+            for _ in 0..bounded(r, 0, 256)? {
+                match bounded(r, 0, 4)? {
+                    0 => {
+                        // `ApplyStatusEffectsConsumeEffect.STREAM_CODEC`
+                        // (`ApplyStatusEffectsConsumeEffect.java:20`):
+                        // List<MobEffectInstance>, FLOAT probability.
+                        for _ in 0..bounded(r, 0, 256)? {
+                            bounded(r, 0, MOB_EFFECT_COUNT - 1)?;
+                            effect_details(r)?;
+                        }
+                        float(r)?;
+                    }
+                    1 => holder_set(r, MOB_EFFECT_COUNT)?,
+                    2 => {}
+                    3 => {
+                        // `TeleportRandomlyConsumeEffect.STREAM_CODEC`
+                        // (`TeleportRandomlyConsumeEffect.java:11-13`).
+                        float(r)?;
+                        boolean(r)?;
+                    }
+                    4 => sound_event(r)?,
+                    _ => return Err(E::UnexpectedPacket),
+                }
+            }
+        }
         ty::WEAPON => {
             bounded(r, 0, i32::MAX)?;
             if float(r)? < 0. {
@@ -715,6 +803,10 @@ fn validate(t: u16, r: &mut Reader<'_>) -> Result<(), E> {
 
 /// Entries of the synced `minecraft:damage_type` registry.
 pub const DAMAGE_TYPE_COUNT: i32 = 51;
+
+/// Entries of the `minecraft:effect` registry (`MobEffects.java` registers
+/// 40 effects, `register("...")` calls).
+pub const MOB_EFFECT_COUNT: i32 = 40;
 
 /// Default interner capacity (`smolmc-item-patch-capacity`).
 pub const DEFAULT_CAPACITY: usize = 4096;

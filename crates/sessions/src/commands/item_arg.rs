@@ -436,6 +436,180 @@ fn blocks_attacks(t: &Tag) -> Conv<Vec<u8>> {
     Ok(out)
 }
 
+/// An SNBT boolean (`true`/`false` parse to `Tag::Byte(1/0)`).
+fn bool_tag(t: &Tag) -> Conv<bool> {
+    match t {
+        Tag::Byte(0) => Ok(false),
+        Tag::Byte(1) => Ok(true),
+        _ => Err("Not a boolean".into()),
+    }
+}
+
+/// `MobEffectInstance.Details.MAP_CODEC`
+/// (`world/effect/MobEffectInstance.java:393-413`): amplifier (unsigned
+/// byte, default 0), duration (default 0), ambient (default false),
+/// show_particles (default true), show_icon (optional, defaults to
+/// show_particles), hidden_effect (optional nested). Encoded as
+/// `Details.STREAM_CODEC`: VarInt amplifier, VarInt duration, BOOLEAN
+/// ambient, BOOLEAN showParticles, BOOLEAN showIcon, optional nested
+/// details (BOOL presence + recursion).
+fn effect_details(t: &Tag) -> Conv<Vec<u8>> {
+    compound(t)?;
+    let amp = field(t, "amplifier").map_or(Ok(0i32), |v| int_in(v, 0, 255))?;
+    let dur = field(t, "duration").map_or(Ok::<i32, String>(0), |v| Ok(num(v)? as i32))?;
+    let amb = field(t, "ambient").map_or(Ok(false), bool_tag)?;
+    let sp = field(t, "show_particles").map_or(Ok(true), bool_tag)?;
+    let si = field(t, "show_icon").map_or(Ok(sp), bool_tag)?;
+    let mut out = Vec::new();
+    out.extend(varint(amp));
+    out.extend(varint(dur));
+    out.push(u8::from(amb));
+    out.push(u8::from(sp));
+    out.push(u8::from(si));
+    match field(t, "hidden_effect") {
+        Some(h) => {
+            out.push(1);
+            out.extend(effect_details(h)?);
+        }
+        None => out.push(0),
+    }
+    Ok(out)
+}
+
+/// `MobEffectInstance.STREAM_CODEC` (`MobEffectInstance.java:34`): MobEffect
+/// registry id (`id` key, `MobEffect.CODEC`) then [`effect_details`].
+fn effect_instance(t: &Tag) -> Conv<Vec<u8>> {
+    compound(t)?;
+    let name = field(t, "id").and_then(Tag::as_str).ok_or("No key id")?;
+    let id = crate::effects::EffectKind::from_name(name)
+        .map(|k| k.id())
+        .ok_or_else(|| format!("Unknown registry key: {name}"))?;
+    let mut out = varint(id);
+    out.extend(effect_details(t)?);
+    Ok(out)
+}
+
+/// `RegistryCodecs.holderSet(MOB_EFFECT)` (`RemoveStatusEffectsConsumeEffect
+/// .java:8`) → `ByteBufCodecs.holderSet`: same wire form as
+/// [`damage_types`] (VarInt count+1; count 0 carries the tag id).
+fn effect_holder_set(t: &Tag) -> Conv<Vec<u8>> {
+    let id = |s: &str| -> Conv<i32> {
+        crate::effects::EffectKind::from_name(s)
+            .map(|k| k.id())
+            .ok_or_else(|| format!("Unknown registry key: {s}"))
+    };
+    let mut out = Vec::new();
+    match t {
+        Tag::String(s) if s.starts_with('#') => {
+            let tag = super::args::normalize_identifier(&s[1..]).ok_or("Bad tag id")?;
+            encode_varint(0, &mut out);
+            put_str(&mut out, &tag);
+        }
+        Tag::String(s) => {
+            encode_varint(2, &mut out);
+            encode_varint(id(s)?, &mut out);
+        }
+        Tag::List(items) => {
+            encode_varint(items.len() as i32 + 1, &mut out);
+            for it in items {
+                let s = it.as_str().ok_or("Not a string")?;
+                encode_varint(id(s)?, &mut out);
+            }
+        }
+        _ => return Err("Not a holder set".into()),
+    }
+    Ok(out)
+}
+
+/// One `ConsumeEffect` (`world/item/consume_effects/ConsumeEffect.java:18-30`):
+/// VarInt registry id in `ConsumeEffect.Type` registration order, then the
+/// type's `STREAM_CODEC` payload.
+fn consume_effect(t: &Tag) -> Conv<Vec<u8>> {
+    compound(t)?;
+    let ty = field(t, "type")
+        .and_then(Tag::as_str)
+        .ok_or("No key type")?;
+    let mut out = Vec::new();
+    match ty.strip_prefix("minecraft:").unwrap_or(ty) {
+        "apply_effects" => {
+            // `ApplyStatusEffectsConsumeEffect.STREAM_CODEC`
+            // (`ApplyStatusEffectsConsumeEffect.java:20`): effects list,
+            // FLOAT probability (CODEC default 1.0, range [0, 1]).
+            out.extend(varint(0));
+            let items = match field(t, "effects") {
+                Some(Tag::List(items)) => items,
+                _ => return Err("Not a list".into()),
+            };
+            if items.len() > 256 {
+                return Err("List too long".into());
+            }
+            out.extend(varint(items.len() as i32));
+            for it in items {
+                out.extend(effect_instance(it)?);
+            }
+            let p = field(t, "probability").map_or(Ok(1.0f32), |v| {
+                let f = num(v)? as f32;
+                if !(0.0..=1.0).contains(&f) {
+                    return Err(format!("Value {f} outside of range [0.0:1.0]"));
+                }
+                Ok(f)
+            })?;
+            put_f32(&mut out, p);
+        }
+        "remove_effects" => {
+            out.extend(varint(1));
+            out.extend(effect_holder_set(
+                field(t, "effects").ok_or("No key effects")?,
+            )?);
+        }
+        "clear_all_effects" => out.extend(varint(2)),
+        "teleport_randomly" => {
+            // `TeleportRandomlyConsumeEffect.STREAM_CODEC`
+            // (`TeleportRandomlyConsumeEffect.java:9-14`): FLOAT diameter
+            // (CODEC: positive, default 16.0), BOOL directional_particles
+            // (default true).
+            out.extend(varint(3));
+            let d = field(t, "diameter").map_or(Ok(16.0f32), |v| {
+                let f = num(v)? as f32;
+                if !(f > 0.0) {
+                    return Err(format!("Value must be positive: {f}"));
+                }
+                Ok(f)
+            })?;
+            put_f32(&mut out, d);
+            let dp = field(t, "directional_particles").map_or(Ok(true), bool_tag)?;
+            out.push(u8::from(dp));
+        }
+        "play_sound" => {
+            out.extend(varint(4));
+            out.extend(sound(field(t, "sound").ok_or("No key sound")?)?);
+        }
+        other => return Err(format!("Unknown consume_effect_type: {other}")),
+    }
+    Ok(out)
+}
+
+/// `DeathProtection.STREAM_CODEC` (`world/item/component/
+/// DeathProtection.java:21-23`): `ByteBufCodecs.list()` of `ConsumeEffect` —
+/// VarInt count then each effect. CODEC: optional `death_effects` list
+/// (default empty).
+fn death_protection(t: &Tag) -> Conv<Vec<u8>> {
+    compound(t)?;
+    let items = match field(t, "death_effects") {
+        None => &[][..],
+        Some(Tag::List(items)) => items.as_slice(),
+        Some(_) => return Err("Not a list".into()),
+    };
+    if items.len() > 256 {
+        return Err("List too long".into());
+    }
+    let mut out = varint(items.len() as i32);
+    for it in items {
+        out.extend(consume_effect(it)?);
+    }
+    Ok(out)
+}
+
 /// Converts one component value. `Ok` without a patch entry means SmolMC
 /// drops the component (see the module LIMITS).
 fn encode(t: u16, v: &Tag) -> Conv<Option<Vec<u8>>> {
@@ -507,6 +681,7 @@ fn encode(t: u16, v: &Tag) -> Conv<Option<Vec<u8>>> {
             out
         }
         ty::BLOCKS_ATTACKS => blocks_attacks(v)?,
+        ty::DEATH_PROTECTION => death_protection(v)?,
         ty::ATTRIBUTE_MODIFIERS => attribute_modifiers(v)?,
         _ => return Ok(None),
     }))

@@ -185,6 +185,24 @@ pub fn localized(
     }
 }
 
+/// `ItemStack.canBeHurtBy` (`world/item/ItemStack.java:1211-1215`) with
+/// `DamageResistant.isResistantTo` (`world/item/component/DamageResistant.java:21-23`,
+/// `types.contains(source.typeHolder())`): false only when the stack
+/// carries `damage_resistant` whose holder set contains the damage type —
+/// direct registry ids, or a tag resolved through this catalog. A tag
+/// unknown to the catalog contains nothing (`HolderSet.Tag` over a missing
+/// tag is empty), so it never resists.
+pub fn can_be_hurt_by(item: smolmc_protocol_777::pvp::Item, type_id: i32) -> bool {
+    use smolmc_protocol_777::components::HolderSetIds;
+    match item.damage_resistant() {
+        None => true,
+        Some(HolderSetIds::Tag(name)) => {
+            !info(type_id).is_some_and(|t| tag_bit(name).is_some_and(|bit| t.is(bit)))
+        }
+        Some(HolderSetIds::Ids(ids)) => !ids.contains(&type_id),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

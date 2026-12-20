@@ -205,12 +205,18 @@ pub(crate) struct Mining {
 }
 /// Vanilla `BlockStateBase.getDestroyProgress` for the held item's `Tool` component
 /// (rules over the block's tool-set membership bits), with the airborne penalty.
+/// `Player.getDestroySpeed` (`Player.java:591-596`) adds the Efficiency
+/// `MINING_EFFICIENCY` attribute (`levels_squared`) only while the item's
+/// own speed is above `1.0F`.
 pub fn mining_progress(material: smolmc_world::Material, item: Item, grounded: bool) -> f32 {
     let info = material.info();
     if info.hardness < 0. {
         return 0.;
     }
     let mut speed = item.tool().map_or(1., |tool| tool.speed(info.tools));
+    if speed > 1.0 {
+        speed += crate::enchant::mining_efficiency(item);
+    }
     if !grounded {
         speed /= 5.;
     }
@@ -318,6 +324,13 @@ pub struct State {
     /// Health before the last accepted hit (`hurt_with_armor`): SetHealth
     /// and the health entity data only go out when it changed.
     pub health_before_hit: f32,
+    /// A totem pop deferred its SetHealth (`ServerPlayer.doTick` sends the
+    /// changed value on the next tick, after effects ran): the health the
+    /// pop left behind, or `None` when no pop health is pending.
+    pub pending_pop_health: Option<f32>,
+    /// Next tick boundary at which a deferred pop health is compared and
+    /// sent (`ServerPlayer.doTick`'s `lastSentHealth` compare), or `None`.
+    pub pending_pop_health_at: Option<Instant>,
     /// `CombatTracker` (entries only while taking damage).
     pub combat: crate::death::Tracker,
     /// Combat enter/end packets the owner has not been sent yet.
@@ -535,6 +548,8 @@ impl State {
             last_synced_absorption: 0.,
             absorption_sync_at: None,
             health_before_hit: 20.,
+            pending_pop_health: None,
+            pending_pop_health_at: None,
             combat: crate::death::Tracker::default(),
             combat_change: crate::death::Change::default(),
             last_hurt_by_player: None,
@@ -1009,7 +1024,7 @@ impl State {
         {
             // Vanilla wears armor before reading attributes, so a broken piece
             // no longer mitigates this hit. Raw iframe comparison stays intact.
-            self.inventory.hurt_armor(applied);
+            self.inventory.hurt_armor(applied, source.damage_type);
             let (armor, toughness) = self.inventory.armor();
             crate::inventory::after_armor(applied, armor, toughness)
         } else {
@@ -1235,6 +1250,7 @@ impl State {
             self.effects.next_due(),
             self.shield_cooldown_until,
             self.absorption_sync_at,
+            self.pending_pop_health_at,
             self.combat_recheck_at(),
         ]
         .into_iter()
