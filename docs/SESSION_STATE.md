@@ -1,5 +1,10 @@
 # Engineering Milestone & Test-Run Log
 
+## 2026-12-20 · unmask U3 (bee: 2 MISSING + 1 DISCREPANCY)
+
+Committed `d2a355e` (local, NOT pushed). Automated non-author review
+(NOT independent human review). See [HANDOFF.md](vanilla-likeness/HANDOFF.md).
+
 ## 2026-12-20 · remainder cluster (15 masked duals + 15 stock witnesses)
 
 Committed `e496eac` (local, NOT pushed). Mannequin/cushion/ominous/

@@ -1,5 +1,17 @@
 # vanilla-likeness HANDOFF (resume here)
 
+## Unmask U3 (bee) integrated, 2026-12-20
+
+Committed `d2a355e` — local, NOT pushed. 3 rows unmasked (emergent mask,
+zero test-body change): 2 MISSING (anger idx-19 has NO wire path; NBT
+tags unparsed) + 1 DISCREPANCY (stinger surface hardcodes constant 1 —
+vanilla accumulates Bee.java:242; LEG-1 passes coincidentally, LEG-2
+discriminates). Validator ACCEPT (automated non-author review; NOT
+independent human review); wire indices re-derived via ClassTreeIdRegistry
+declaration order (Animal extends AgeableMob → 18/19 confirmed). Stock-
+first 3/3; gate-2 reproduced (shard-415bq_g2 exact totals). Next: U4
+(witch) author in flight → U5 (blaze) next → U6+ → final re-inventory.
+
 ## Remainder cluster (mannequin/cushion/ominous/happyghast) integrated, 2026-12-20
 
 Committed `e496eac` — local, NOT pushed. 15 dual! rows + 15 stock
