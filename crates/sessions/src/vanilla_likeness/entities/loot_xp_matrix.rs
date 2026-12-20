@@ -284,10 +284,10 @@ async fn loot_matrix_sheep_player_kill_drops_mutton_1_to_2_and_one_white_wool() 
 /// whose condition (on fire / smelting attacker) is false here. EXPECT: a
 /// player-killed chicken drops exactly 1 raw `chicken` plus feather 0..=2.
 /// DETECTS: missing guaranteed chicken drop, cooked chicken instead of raw,
-/// out-of-range feathers. LIMITS: SmolMC's `MobKind::from_name`
-/// (crates/sessions/src/replication/mobs.rs) knows only cow/pig/sheep/zombie/
-/// skeleton/creeper, so this row is expected to fail with MISSING FUNCTIONALITY
-/// until chickens become spawnable; that failure is the report.
+/// out-of-range feathers. LIMITS: chicken IS rostered now (`MobKind::from_name`
+/// crates/sessions/src/replication/mobs.rs:190); the stale "knows only 6 kinds"
+/// premise is retired (re-inventory R6 bookkeeping fold). The row executes; any
+/// failure is still the defect report.
 #[tokio::test(start_paused = true)]
 async fn loot_matrix_chicken_player_kill_drops_one_raw_chicken_and_feathers_0_to_2() {
     loot_matrix_row("chicken", 4, &[("feather", 0, 2), ("chicken", 1, 1)], false).await;

@@ -1,4 +1,7 @@
 //! 26.3 Nautilus & ZombieNautilus taxonomy witnesses:
+//! NOTE (re-inventory R8): `zombie_nautilus` is ABSENT from the current
+//! `MobKind::from_name` roster, so every zombie_nautilus leg below is
+//! kind-masked (Ruling C); the stock witnesses carry the vanilla contract.
 //! - Taming (1/3 probability with `#nautilus_taming_items`, `pufferfish_bucket` -> `water_bucket`),
 //!   healing (`2.0F * nutrition`), and breeding (`Nautilus` inherits owner vs `ZombieNautilus`
 //!   `canBeABaby=false` + `getBreedOffspring=null`)

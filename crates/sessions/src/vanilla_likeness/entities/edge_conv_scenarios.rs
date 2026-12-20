@@ -1033,8 +1033,10 @@ async fn sc_pig_passenger_reboards_onto_the_converted_mob(b: &Backend) {
 /// [mooshroom] -> [cow] pins the takeover (`:46`).
 /// DETECTS: the vehicle left with the discarded source, the target not taking
 /// it over, the conversion not happening, the shear gate leaking a baby.
-/// LIMITS: SmolMC has no `/ride` command and cannot summon an oak_boat or a
-/// mooshroom (MobKind restriction — ENT-edge_conv-06 setup mask); the
+/// LIMITS: `/ride` exists (commands/mod.rs:419) and oak_boat IS summonable
+/// (mobs.rs:215) — those premises are retired (re-inventory R7 bookkeeping
+/// fold); the mooshroom leg alone keeps the ENT-edge_conv-06 setup mask (kind
+/// absent). The
 /// conversion's own `to.startRiding(boat, false, false)` (force=false, :991)
 /// must pass the dismount check (a cow fits a boat) — if stock refuses, the
 /// test fails and the branch is re-investigated, not weakened; the shearing
