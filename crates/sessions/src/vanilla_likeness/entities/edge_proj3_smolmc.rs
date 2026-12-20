@@ -1648,12 +1648,47 @@ async fn dragon_fireball_summon_smolmc_setup_mask(b: &Backend) {
     obs.assert_healthy();
 }
 
-/// MASK ROW (J24): the shulker-bullet homing contract is carried by the stock
-///   witness `stock_shulker_bullet_homes_and_applies_levitation`
-///   (`edge_proj3_stock.rs`). SmolMC's `MobKind` has no shulker
-///   (`replication/mobs.rs` — six kinds), so `fixture_mob("shulker")` panics
-///   MISSING FUNCTIONALITY: the mask, not a weakened test.
+/// U8 RE-MASK helper (2026-12-20, base ecbdab1) — the U4/U7
+/// `require_*_surface` pattern (the `edge_tax_monsters_witch_support` /
+/// `edge_tax_equine_support` precedents): NO-OP on stock, panics with the
+/// SETUP MASK text on SmolMC so the masked row never executes its
+/// unmaterializable contract there. Local to this file because the row
+/// lives in the proj3 lane; the U8 shulker/guardian/elder wave owns it.
+fn require_shulker_firing_source(b: &Backend, what: &str) {
+    if !b.is_stock() {
+        panic!(
+            "SETUP MASK (ENT-edge_tax_monsters_ranged_shulker_guardian-01, U8 re-\
+             mask): proj3 shulker-bullet {what} — the shulker IS summonable at the \
+             39-kind roster (replication/mobs.rs:97/:196; control API lib.rs:1471/1546), \
+             so the former 'MobKind has no shulker (six kinds)' premise is STALE; what \
+             REMAINS absent is the FIRING SOURCE the witness contract needs: the \
+             MobKind::Shulker arms are attribute-only (no AI — no aggro/attack goal, \
+             replication/mobs.rs whole-file grep) and ShulkerBullet exists only through \
+             the bare /summon surface (commands/handlers.rs:1346 -> replication/ui.rs:\
+             407). The bullet's flight/impact/homing laws are projl-lane owned (cite, \
+             don't re-derive); the stock witness \
+             stock_shulker_bullet_homes_onto_its_target_dealing_four_and_levitation \
+             carries the contract."
+        );
+    }
+}
+
+/// MASK ROW (J24, U8 RE-MASKED 2026-12-20): the shulker-bullet homing
+///   contract is carried by the stock witness
+///   `stock_shulker_bullet_homes_onto_its_target_dealing_four_and_levitation`
+///   (`edge_proj3_stock.rs`; the pre-U8 doc block cited it under a drifted
+///   name). The former mask premise — "SmolMC's `MobKind` has no shulker
+///   (six kinds)" — is STALE at the 39-kind roster (the shulker resolves via
+///   `replication/mobs.rs:97/:196` and the control API
+///   `Service::spawn_mob` lib.rs:1471/`spawn_mob_inner` :1546), which would
+///   make the old summon-precondition row pass VACUOUSLY. The contract's
+///   fixture surface — a shulker FIRING a homing bullet at a target — is
+///   absent (attribute-only `MobKind::Shulker`; bullet reachable only via
+///   the bare `/summon` surface), so the row is re-masked with the precise
+///   mechanism above instead of executing unmaterializably: the mask, not a
+///   weakened test.
 async fn shulker_bullet_witness_setup_mask(b: &Backend) {
+    require_shulker_firing_source(b, "witness setup");
     let obs = observer(b, "Obs3").await;
     place_observer(b, &obs, "Obs3", OBS).await;
     let _id = b.summon_mob(&obs, "shulker", [0.5, 64.0, -4.5]).await;

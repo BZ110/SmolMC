@@ -1,8 +1,10 @@
 //! `edge_tax_monsters_ranged_shulker_guardian` support — the SHULKER +
 //! GUARDIAN slice (`entities::edge_tax_monsters_ranged_shulker_guardian_*`).
 //! Status: AWAITING VALIDATION (every case; the stock witnesses carry the
-//! contract — SmolMC cannot create a shulker or a guardian at all, see the
-//! mask inventory below).
+//! contract). U8 UNMASK WAVE (2026-12-20, base ecbdab1): the former uniform
+//! setup mask was EMERGENT (the shared summon helper's success-reply
+//! precondition) and SELF-DISSOLVED — all three kinds are LIVE at the
+//! 39-kind roster; see the mask inventory below for the current surface.
 //!
 //! All paths are relative to `unz/net/minecraft/` (and `unz/data/` for tags
 //! and loot tables) unless marked `unz/data`. This module holds ONLY helpers,
@@ -74,26 +76,54 @@
 //! `edge_tax_golem_support` pattern); a mismatch fails the stock witness,
 //! never this inventory.
 //!
-//! # SmolMC mask inventory (why every row is red on SmolMC by design)
+//! # SmolMC surface — U8 UNMASK WAVE (re-verified 2026-12-20 at ecbdab1)
 //!
-//! - `Service::spawn_mob` (`crates/sessions/src/lib.rs:1291-1299`) resolves
-//!   the kind through `replication::mobs::MobKind::from_name`
-//!   (`replication/mobs.rs:44-99`, re-verified 2026-12-19): 21 kinds;
-//!   `shulker`/`guardian`/`elder_guardian` are not among them →
-//!   `ControlError::InvalidRequest` → `fixture_mob` panics
-//!   `MISSING FUNCTIONALITY` (`harness/mod.rs:853-859`).
-//! - `/summon minecraft:shulker ...` (and `guardian`, `elder_guardian`) →
-//!   `commands/handlers.rs` `summon` (verified 2026-12-19): `summoned()`
-//!   returns None for the path (`handlers.rs:1044-1068` — only tnt, lightning_bolt,
-//!   snowball, egg, ender_pearl, arrow), then `MobKind::from_name` is None
-//!   → `Err(CommandError::new("commands.summon.failed"))` (`handlers.rs:1199-1201`). The
-//!   support `cmd()` helper requires the vanilla `commands.summon.success`
-//!   reply, so the SmolMC side of every scenario fails at the summon
-//!   precondition with the MISSING FUNCTIONALITY message (the accepted D1
-//!   pattern; stock carries the contract).
-//! - SmolMC DOES implement `/summon minecraft:arrow` with Motion
-//!   (`commands/handlers.rs:875` `Summoned::Arrow { motion }`), but the
-//!   arrow rows need a shulker target, which cannot exist in a SmolMC world.
+//! The former mask was EMERGENT, not explicit (no require_*/SETUP MASK call
+//! exists in this slice — grep-verified): every row's precondition is the
+//! shared `edge_spawn_support::summon` helper, which requires the vanilla
+//! `commands.summon.success` reply. At the then-current 21-kind roster the
+//! three kinds missed `MobKind::from_name` → `commands.summon.failed` → the
+//! helper panicked (the D1 setup-mask pattern). At the CURRENT 39-kind
+//! roster (`replication/mobs.rs` enum :44-172, `from_name` :175-219) all
+//! three are LIVE — Shulker :94-97/:196, Guardian :58-61/:184 (is_hostile
+//! :450), ElderGuardian :134-138/:189 (is_hostile :455) — so `/summon`
+//! (`commands/handlers.rs summon()` :1482+) succeeds (reply :1535) and the
+//! mask SELF-DISSOLVED with zero test-body change (the U1/U3/U7 precedent).
+//! The control API agrees: `Service::spawn_mob` (`lib.rs:1471`,
+//! `spawn_mob_inner` :1546, from_name miss → `InvalidRequest` :1559-1560).
+//! Stale cites retired with this wave: lib.rs:1291-1299, mobs.rs:44-99
+//! (21 kinds), handlers.rs:1044-1068 (`summoned()`) / :1199-1201 (refusal),
+//! harness/mod.rs:853-859. The current refusal for an unknown kind is
+//! handlers.rs:1506 (`commands.summon.failed`); the peaceful refusal is
+//! :1510 (fixture worlds run normal difficulty); `shulker_bullet` is
+//! summonable bare via `summoned()` :1346.
+//!
+//! What the unmasked rows still find ABSENT on SmolMC (production greps at
+//! ecbdab1; each row's outcome class is recorded in the area doc):
+//! - No shulker synched data 16/17/18 and no `AttachFace`/`Peek`/`Color`
+//!   summon NBT: `spawn_packets` (mobs.rs:1002+) syncs index-9 health +
+//!   yaw/flags/equipment only (`pvp::metadata`, pvp.rs:574), and the
+//!   `SpawnMob` NBT field list (handlers.rs:1512-1532) carries no shulker
+//!   tags.
+//! - No shulker AI (no aggro/peek/open/shoot/close — the `MobKind::Shulker`
+//!   arms are attribute-only) and NO shulker loot (mobs.rs:670 `vec![]`);
+//!   no guardian/elder loot either (mobs.rs:650/:684).
+//! - No ambient-sound engine (no ambient path in `replication/mobs.rs`), so
+//!   the ambient rows time out on their first-ambient guarantee.
+//! - No elder 1200-tick effect cadence (no MINING_FATIGUE /
+//!   GUARDIAN_ELDER_EFFECT GameEvent path in production).
+//! - PRESENT (so the kill/removal rows execute to their first absent
+//!   surface): mob hurt/death sounds (`sim_mob_sound` entities.rs:634 →
+//!   `pvp::mob_sound`; the death sound rides mobs.rs:2080-2088),
+//!   EntityEvent 3 on death (`pvp::death` = `entity_event(id, 3)`,
+//!   pvp.rs:913), RemoveEntities at despawn (mobs.rs:1290, gated :2147),
+//!   the `/kill @e[type=...]` selector (handlers.rs:661+ → `KillMobs`,
+//!   since 560e196), ShulkerBullet homing + damage (entities.rs:397-402/
+//!   1427-1469/3282, combat.rs:6617 — the flight/impact laws stay
+//!   projl-lane owned) and the guardian/elder beam (mobs.rs:2549-2597 —
+//!   combat-lane owned).
+//! The stock witnesses carry the whole contract; every unmasked row flips
+//! to green parity or a genuine defect red (never weakened).
 //!
 //! # RNG surfaces and the asserted invariants
 //!

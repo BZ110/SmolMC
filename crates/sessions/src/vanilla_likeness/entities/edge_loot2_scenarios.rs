@@ -866,7 +866,15 @@ async fn sc_looting_cow(b: &Backend) {
 ///   the guarantee vanilla makes (and the only falsifiable one at this N).
 /// DETECTS: the pool always firing, never firing, wrong shell count, a
 ///   looting-scaled chance leaking without looting.
-/// LIMITS: SmolMC cannot summon a shulker (setup mask, recorded MISSING);
+/// LIMITS: U8 unmask (2026-12-20, base ecbdab1): the shulker IS summonable
+///   at the 39-kind roster (`replication/mobs.rs:97/:196`; `/summon`
+///   `commands/handlers.rs:1482+`), so this row executes on SmolMC — the
+///   former "cannot summon a shulker" setup mask was EMERGENT (the shared
+///   summon helper's success-reply precondition) and self-dissolved with
+///   zero assertion change. `{NoAI:1b}` is parsed (handlers.rs `no_ai`
+///   :927, SpawnMob field :1524); the per-row outcome is recorded in the
+///   area doc (the shulker loot table is not modeled in production —
+///   `mobs.rs:670`);
 ///   the rig is CREATIVE so the 20 ranged hostiles never target the player
 ///   on stock while the /kill batch runs (`Player.canBeSeenAsEnemy` /
 ///   `replication/mobs.rs:790-800`);

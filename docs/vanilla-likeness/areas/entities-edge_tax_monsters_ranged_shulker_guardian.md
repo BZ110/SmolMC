@@ -7,12 +7,40 @@ existing-test edits). Copy: local isolated copy under
 the vl-work dir (fresh rsync of main HEAD `d49ab9a`; `unz` symlinked
 read-only; NOT refreshed over unrecovered work). Staging: `staging/entities/`
 in the copy (manifest `staging/entities/MANIFEST.txt`, sha256). All tests
-are **Awaiting validation**. The SmolMC reds are the uniform
-`commands.summon.failed` D1 setup mask — shulker/guardian/elder_guardian are
-absent from BOTH summon rosters (`replication/mobs.rs` MobKind = 6 mobs;
-`commands/handlers.rs` `summoned()` = tnt/lightning_bolt/snowball/egg/
-ender_pearl/arrow), verified 2026-12-16 — not weakened; stock carries the
-contract.
+are **Awaiting validation**.
+
+> **SUPERSEDED (pre-U8, preserved for history).** The original authoring note
+> read: "The SmolMC reds are the uniform `commands.summon.failed` D1 setup
+> mask — shulker/guardian/elder_guardian are absent from BOTH summon rosters
+> (`replication/mobs.rs` MobKind = 6 mobs; `commands/handlers.rs`
+> `summoned()` = tnt/lightning_bolt/snowball/egg/ender_pearl/arrow), verified
+> 2026-12-16 — not weakened; stock carries the contract." This is STALE — see
+> the U8 UNMASK WAVE note below.
+
+## U8 UNMASK WAVE (2026-12-20, base `ecbdab1761f4573948b9aecd090eea2231143445`)
+
+The former uniform setup mask was **EMERGENT**, not explicit: no
+`require_*`/`SETUP MASK` call exists in this slice — every row's precondition
+is the shared `edge_spawn_support::summon` helper, which requires the vanilla
+`commands.summon.success` reply. At the then-current roster the three kinds
+missed `MobKind::from_name` → `commands.summon.failed` → helper panic (the D1
+pattern). At the **CURRENT 39-kind roster** (`replication/mobs.rs` enum
+:44-172, `from_name` :175-219) all three are LIVE — Shulker :94-97/:196,
+Guardian :58-61/:184 (is_hostile :450), ElderGuardian :134-138/:189 (is_hostile
+:455) — so `/summon` (`commands/handlers.rs summon()` :1482+, reply :1535)
+succeeds and the mask **SELF-DISSOLVED with zero test-body change** (the U1/U3/U7
+precedent). Control API agrees: `Service::spawn_mob` (`lib.rs:1471`,
+`spawn_mob_inner` :1546, from_name miss → `InvalidRequest` :1559-1560). Stale
+cites retired: `lib.rs:1291-1299`, `mobs.rs:44-99` (21 kinds),
+`handlers.rs:1044-1068`/`:1199-1201`, `harness/mod.rs:853-859`. Current
+unknown-kind refusal `handlers.rs:1506`; peaceful refusal `:1510`;
+`shulker_bullet` summonable bare via `summoned()` :1346.
+
+Per-row gate-2 outcomes (smolmc backend, FINAL bytes, shard-qbuvxgib /
+shard-3oylsllc / shard-z62p4sa5 / shard-2olzbvcl) are in **Gate evidence**
+below. Zero assertion weakening; comment-only refresh of the support mask
+inventory + core/loot2 headers + the J24 re-mask. All tests remain
+**Awaiting validation**; stock witnesses carry the contract.
 
 Files (all new; registered by inserting an alphabetical block in the copy's
 `entities/mod.rs` after the `edge_tax_monsters_ranged_enderman_*` block —
@@ -39,6 +67,12 @@ Each `dual!` entry generates one SmolMC test and one
 ## Feasibility trace (re-verified from unz/, 2026-12-16)
 
 **SmolMC summonability — NEGATIVE (verified, not assumed).**
+
+> **SUPERSEDED by the U8 UNMASK WAVE note above (2026-12-20).** The NEGATIVE
+> finding below was correct at the 2026-12-16 roster but is STALE: the three
+> kinds are LIVE at the 39-kind roster, so the uniform mask self-dissolved.
+> Preserved for history.
+
 `MobKind::from_name` (`replication/mobs.rs:52-67`): only `cow`, `pig`,
 `sheep`, `zombie`, `skeleton`, `creeper` → `shulker`/`guardian`/
 `elder_guardian` = `InvalidRequest` → `fixture_mob` panics
@@ -379,11 +413,85 @@ revert hash `22989b96` verified; expectation-constant form per §8.4 label).
 
 ## Negative / mutation validation evidence
 
-(filled after gate 4)
+NOT run for the U8 wave (task directive): the slice's law rows are
+pre-existing stock-backed witnesses and the U8 edits are comment-only + the
+J24 re-mask, so there is no new assertion to mutate against. The original
+authoring wave's negative/mutation evidence (if any) predates this note and
+is unchanged.
 
-## Gate evidence
+## Gate evidence (U8 UNMASK WAVE — 2026-12-20, base `ecbdab1`)
 
-(filled after gate runs)
+All tests **Awaiting validation**; no approval claimed; parent integrates
+alone. Evidence root: `.agent-state/agent/runs/unmask-u8-gates/`
+(MANIFEST.md, REPORT.txt, gate1-rustfmt-check.log, witnesses/).
+
+### Stock-first gate — 11/11 witnesses `1 passed` (threads=1, exact name)
+
+| witness | result | evidence |
+| --- | --- | --- |
+| core family 8/9 (G4 fail round 1) | 8 passed / 1 failed, rc=101, 682.56s | shard-qe1er47c → witnesses/core-family-stock-8of9-G4fail.log |
+| G4 rerun (suite-flaky, DIAG8/trap 15) | 1 passed, rc=0, 607.48s | shard-mzsetuxg → witnesses/G4-rerun-pass.log |
+| loot2 `shulker_shell_half_chance_band_over_20_kills` | 1 passed, rc=0, 12.15s | shard-pnv8_n6q → witnesses/loot2-band-pass.log |
+| proj3 J24 carrier `stock_shulker_bullet_homes_onto_its_target_dealing_four_and_levitation` | 1 passed, rc=0, 107.95s | shard-6z71ojxd → witnesses/proj3-bullet-pass.log |
+
+**G4 suite-flake note (DIAG8 / trap 15):** the elder-cadence stock witness is
+known suite-flaky — the secure-RNG hop wander escapes the static sealed shell
+and the elder is removed (opaque, observed at t=809 in a prior wave) before
+its t≈1198 firing. It FAILED round 1 here and PASSED on the exact-name rerun
+(607.48s). Lineage of up to 8 attempts is the accepted protocol; the rerun
+`1 passed` artifact is the gate witness.
+
+### Gate-1 — compile + rustfmt (pinned 1.99.1/58cf8f9c35; rustfmt 1.10.0-stable)
+
+`rustfmt --check --edition 2024` rc=0 on all 4 edited files
+(gate1-rustfmt-check.log). Compile proven fresh by every gate-2 shard
+(baseline build rc=0).
+
+### Gate-2 — smolmc on FINAL bytes (per-row outcomes, flips by NAME)
+
+Baseline (pre-U8) status of the 10 dual rows: RED (emergent summon-mask
+panic). Post-U8: the mask no longer masks the law — each row executes to its
+first absent production surface. **0 passed / 9 failed** on the core family
+(shard-qbuvxgib, rc=101) + loot2 band red (shard-3oylsllc) + J24 re-mask red
+(shard-z62p4sa5). Every red is a GENUINE DEFECT RED (or the intended J24
+mask); none is a weakened assertion.
+
+| row | test (short) | flip | first-failure surface (mechanism) |
+| --- | --- | --- | --- |
+| S1 | `sc_shulker_summon_nbt_face_peek_color_sync_wire_indices` | red→red | core.rs:206 — attach-face wire index 16 `Direction(2)` absent: no shulker synched-data 16/17/18, summon NBT `AttachFace`/`Peek`/`Color` dropped (spawn_packets mobs.rs:1002+ syncs index-9 health only; SpawnMob field list handlers.rs:1512-1532 has no shulker tags) → MISSING |
+| S2 | `sc_shulker_aggro_opens_shoots_closes_with_synched_peek_and_bullet` | red→red | core.rs:323 — CLOSED-shulker hurt replies generic `entity.shulker.hurt`, not `hurt_closed` (Shulker.java:142-144): no peek state / no shulker AI → MISSING |
+| S3 | `sc_shulker_closed_immune_to_arrow_open_takes_two_damage` | red→red | core.rs:465 — closed shulker TAKES arrow damage (`Float(28.0)` health row where immunity expects none): no closed-immunity branch (Shulker.java:452-456) → MISSING |
+| S4 | `sc_shulker_first_ambient_suppressed_when_closed_plays_when_open` | red→red | edge_breed_support.rs:220 — open-shulker ambient timeout 1010t: no ambient-sound engine → MISSING |
+| S5 | `sc_shulker_kill_drops_one_shell_stack_or_none_and_no_xp` | red→red | edge_drops_support.rs:193 — SETUP `/kill @e[type=minecraft:shulker,limit=1]` replies `commands.kill.success.multiple[1]`, not `…success.single`: the kill-selector path resolves no victim name (handlers.rs:700-712 `count==1 && name.is_some()` → single; name None → multiple) → genuine DEFECT at the kill-response surface, reached BEFORE the shell-loot assert (which would also be MISSING — no shulker loot, mobs.rs:670) |
+| G1 | `sc_guardian_first_ambient_is_land_variant_on_dry_land` | red→red | edge_breed_support.rs:220 — guardian land-ambient timeout 1010t: no ambient engine → MISSING |
+| G2 | `sc_guardian_ambient_is_water_variant_in_water` | red→red | edge_breed_support.rs:220 — guardian water-ambient timeout 1010t: no ambient engine → MISSING |
+| G3 | `sc_elder_guardian_player_kill_drops_wet_sponge_kill_drops_none` | red→red | core.rs:890 — player-kill wet-sponge assert: no elder loot (mobs.rs:684 `vec![]`; elder_guardian.json killed_by_player-only pool) → MISSING (removal leg passes) |
+| G4 | `sc_elder_guardian_emits_effect_and_minning_fatigue_once_per_1200_ticks` | red→red | edge_breed_support.rs:220 — elder-effect GameEvent timeout 1210t: no `(tickCount+id)%1200` cadence / no MINING_FATIGUE / GameEvent-10 production path → MISSING |
+| loot2 | `shulker_shell_half_chance_band_over_20_kills` | red→red | edge_loot2_scenarios.rs:904 — observed 0 shells vs Binomial(20,0.5) band [3,17]: no shulker loot table (mobs.rs:670) → MISSING |
+| J24 | `shulker_bullet_witness_is_a_documented_smolmc_setup_mask` | green-vacuous→red (MASK RESTORED) | edge_proj3_smolmc.rs:1659 — `require_shulker_firing_source` panics SETUP MASK: the shulker IS summonable (stale "six kinds" premise retired) but the FIRING SOURCE the contract needs is absent (attribute-only `MobKind::Shulker`; bullet reachable only via bare `/summon` handlers.rs:1346→ui.rs:407). NOT a regression — the prior vacuous pass was the stale-mask artifact. Carrier-name fix: the pre-U8 doc cited `…homes_and_applies_levitation`; the registered name is `…homes_onto_its_target_dealing_four_and_levitation` (corrected). Bullet flight/impact/homing laws stay projl-lane owned. |
+
+**Proj3-lane regression (shard-2olzbvcl, prefix `edge_proj3_smolmc`): 3
+passed / 9 failed / 7 ignored.** The 9 reds = J24 (intended mask restore) +
+8 PRE-EXISTING projl-lane reds already documented in
+`entities-edge_proj3.md` (DEFECT IDs ENT-edge_proj3-01/02/03, predating U8):
+`crit_arrow_embedding_resets_the_crit_flag`,
+`piercing_arrow_hits_three_zombies_and_discards_on_the_fourth`,
+`tipped_arrow_embed_expires_at_six_hundred_ticks_with_a_plain_pickup`,
+`lightning_bolt_charges_a_creeper_in_the_strike_box`,
+`lightning_bolt_powers_a_lightning_rod_and_releases_it_after_eight_ticks`,
+`lightning_bolt_cleans_oxidized_copper_at_the_strike_position`,
+`wind_charge_throw_flies_at_constant_velocity_without_self_ignition`,
+`wind_charge_throw_block_hit_explodes_a_quarter_block_off_the_face`. The U8
+edit touched ONLY the J24 doc block + J24 body (added `require_*` first line)
++ a new private helper called solely by J24; none of the 8 other rows call
+J24 or the helper, and the build is clean (no name collision) → no new red is
+attributable to U8. (No prior saved shard with this exact prefix exists, so
+the diff is against the documented area-doc baseline, not a byte-diff.)
+
+### Gate-4 — mutation round: NOT run (task directive)
+
+Pre-existing stock-backed law rows; U8 edits are comment-only + the J24
+re-mask. Assertions are byte-identical to the pinned base.
 
 ## Harness issues and requests
 

@@ -2,8 +2,12 @@
 //! slice scenarios (T1 shulker state wire/lifecycle/arrow-immunity/ambient +
 //! T2 guardian ambient dichotomy, elder `killed_by_player` loot gate and the
 //! elder 1200-tick effect cadence). Status: AWAITING VALIDATION (every case;
-//! the stock witnesses carry the contract — SmolMC cannot create a shulker,
-//! a guardian or an elder guardian, see the support mask inventory).
+//! the stock witnesses carry the contract). U8 UNMASK WAVE (2026-12-20, base
+//! ecbdab1): the uniform summon mask was EMERGENT (the shared summon
+//! helper's success-reply precondition) and SELF-DISSOLVED — all three
+//! kinds are LIVE at the 39-kind roster, so every row now executes to its
+//! first absent production surface (see the support mask inventory and the
+//! area doc's per-row outcomes). Zero assertion change (comment-only wave).
 //!
 //! All expectations come from `unz/net/minecraft/world/entity/monster/
 //! Shulker.java`, `Guardian.java`, `ElderGuardian.java`,
