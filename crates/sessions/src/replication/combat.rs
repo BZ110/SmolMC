@@ -979,6 +979,59 @@ impl InstanceDir {
 
     /// `LivingEntity.hurtServer` for a player. `packet_phase`: the hit is
     /// handled with the client's packets (fall damage from a move packet).
+    /// `LivingEntity.checkTotemDeathProtection` (`DeathProtection`): a
+    /// lethal hit whose damage type does not bypass invulnerability is
+    /// survived when the victim holds a `totem_of_undying` — main hand
+    /// first, then offhand. `ClearAllStatusEffectsConsumeEffect` clears
+    /// every effect BEFORE the totem's three apply. LIMIT: keyed on the
+    /// item id (vanilla keys on the `death_protection` component).
+    /// Returns the packets to deliver to the victim's trackers.
+    fn totem_death_protection(
+        target: i32,
+        game: &mut gameplay::State,
+        damage_type: i32,
+        now: Instant,
+    ) -> Vec<Vec<u8>> {
+        if !game.dead
+            || crate::damage::info(damage_type)
+                .is_some_and(|t| t.is(crate::damage::TAG_BYPASSES_INVULNERABILITY))
+        {
+            return Vec::new();
+        }
+        let totem_id =
+            smolmc_protocol_777::items::item_id("minecraft:totem_of_undying").unwrap_or(-1);
+        let Some(hand) = [36 + game.inventory.selected as usize, 45]
+            .into_iter()
+            .find(|&s| game.inventory.slots[s].id() == totem_id)
+        else {
+            return Vec::new();
+        };
+        let mut totem_pkts: Vec<Vec<u8>> = Vec::new();
+        game.inventory.slots[hand] = pvp::Item::Empty;
+        game.inventory.changed();
+        game.health = 1.0;
+        game.dead = false;
+        game.death_loc = None;
+        for eid in game.effects.clear() {
+            totem_pkts.push(smolmc_protocol_777::ui::remove_mob_effect(target, eid));
+        }
+        for (kind, amp, dur) in [
+            (crate::effects::EffectKind::Regeneration, 1u8, 900i32),
+            (crate::effects::EffectKind::Absorption, 1, 100),
+            (crate::effects::EffectKind::FireResistance, 0, 800),
+        ] {
+            let res = game.effects.apply(target, kind, amp, dur, true, true, now);
+            if let Some(pkt) = res.packet {
+                totem_pkts.push(pkt);
+            }
+            if res.absorption_changed {
+                game.defer_absorption_sync(now);
+            }
+        }
+        totem_pkts.push(pvp::entity_event(target, 35));
+        totem_pkts
+    }
+
     pub(super) fn apply_damage(
         &mut self,
         target: i32,
@@ -1059,7 +1112,7 @@ impl InstanceDir {
             None
         };
         let mut blocked = false;
-        let (old_inv, fresh, velocity) = {
+        let (old_inv, fresh, velocity, totem_pkts) = {
             let mut game = shared.lock().unwrap();
             if !game.item_active {
                 return false;
@@ -1120,59 +1173,69 @@ impl InstanceDir {
                 return false;
             };
             game.schedule_regen(now);
+            // `LivingEntity.checkTotemDeathProtection` runs on the shared
+            // lethal path too (fall, environment, drowning), not only the
+            // melee hit.
+            let totem_pkts = Self::totem_death_protection(target, &mut game, damage_type, now);
             // `dealDefaultKnockback` + `causeExtraKnockback` + the victim's
             // own travel step (`ServerPlayer.doTick`): the motion the next
             // `ChunkMap` pass syncs after a landed hit. `game.velocity` is
             // the victim's post-travel deltaMovement (a resting grounded
             // player carries `(0 - 0.08) * 0.98`). Only a located attacker
             // knocks back (environmental hits never did).
-            let velocity = (fresh && !game.dead && mob_source_pos.is_some()).then(|| {
-                let away = mob_source_pos.map_or([0., 0.], |s| {
-                    [
-                        target_pose.position[0] - s[0],
-                        target_pose.position[2] - s[2],
-                    ]
-                });
-                let mut v = gameplay::directed_knockback(
-                    game.velocity,
-                    away,
-                    target_pose.on_ground,
-                    0.4000000059604645,
+            let velocity =
+                (fresh && !game.dead && totem_pkts.is_empty() && mob_source_pos.is_some()).then(
+                    || {
+                        let away = mob_source_pos.map_or([0., 0.], |s| {
+                            [
+                                target_pose.position[0] - s[0],
+                                target_pose.position[2] - s[2],
+                            ]
+                        });
+                        let mut v = gameplay::directed_knockback(
+                            game.velocity,
+                            away,
+                            target_pose.on_ground,
+                            0.4000000059604645,
+                        );
+                        if let Some((dir, extra)) = mob_extra_knockback {
+                            v = gameplay::directed_knockback(
+                                v,
+                                dir,
+                                target_pose.on_ground,
+                                f64::from(extra),
+                            );
+                        }
+                        if golem_push {
+                            let resistance =
+                                if game.item_config.policy != gameplay::InventoryPolicy::ArenaKit {
+                                    game.inventory.resistance()
+                                } else {
+                                    0.
+                                };
+                            v[1] += 0.4000000059604645 * (1. - resistance);
+                        }
+                        if let Some(n) = sonic_push {
+                            let resistance =
+                                if game.item_config.policy != gameplay::InventoryPolicy::ArenaKit {
+                                    game.inventory.resistance()
+                                } else {
+                                    0.
+                                };
+                            v[0] += n[0] * 2.5 * (1. - resistance);
+                            v[1] += n[1] * 0.5 * (1. - resistance);
+                            v[2] += n[2] * 2.5 * (1. - resistance);
+                        }
+                        let v = gameplay::grounded_player_travel(v);
+                        game.velocity = v;
+                        v
+                    },
                 );
-                if let Some((dir, extra)) = mob_extra_knockback {
-                    v = gameplay::directed_knockback(
-                        v,
-                        dir,
-                        target_pose.on_ground,
-                        f64::from(extra),
-                    );
-                }
-                if golem_push {
-                    let resistance =
-                        if game.item_config.policy != gameplay::InventoryPolicy::ArenaKit {
-                            game.inventory.resistance()
-                        } else {
-                            0.
-                        };
-                    v[1] += 0.4000000059604645 * (1. - resistance);
-                }
-                if let Some(n) = sonic_push {
-                    let resistance =
-                        if game.item_config.policy != gameplay::InventoryPolicy::ArenaKit {
-                            game.inventory.resistance()
-                        } else {
-                            0.
-                        };
-                    v[0] += n[0] * 2.5 * (1. - resistance);
-                    v[1] += n[1] * 0.5 * (1. - resistance);
-                    v[2] += n[2] * 2.5 * (1. - resistance);
-                }
-                let v = gameplay::grounded_player_travel(v);
-                game.velocity = v;
-                v
-            });
-            (old_inv, fresh, velocity)
+            (old_inv, fresh, velocity, totem_pkts)
         };
+        if !totem_pkts.is_empty() {
+            self.critical(target, gameplay::Delivery::packets(None, totem_pkts));
+        }
         self.finish_direct_damage(
             shared,
             DirectDamage {
@@ -3610,38 +3673,9 @@ impl InstanceDir {
         // when the victim holds a `totem_of_undying` — main hand first, then
         // offhand. LIMIT: keyed on the item id (the fixture drops data-component
         // patches; vanilla keys on the `death_protection` component).
-        let mut totem_pkts: Vec<Vec<u8>> = Vec::new();
-        if game.dead
-            && !crate::damage::info(context.damage_type)
-                .is_some_and(|t| t.is(crate::damage::TAG_BYPASSES_INVULNERABILITY))
-        {
-            let totem_id =
-                smolmc_protocol_777::items::item_id("minecraft:totem_of_undying").unwrap_or(-1);
-            let hand = [36 + game.inventory.selected as usize, 45]
-                .into_iter()
-                .find(|&s| game.inventory.slots[s].id() == totem_id);
-            if let Some(hand) = hand {
-                game.inventory.slots[hand] = pvp::Item::Empty;
-                game.inventory.changed();
-                game.health = 1.0;
-                game.dead = false;
-                game.death_loc = None;
-                for (kind, amp, dur) in [
-                    (crate::effects::EffectKind::Regeneration, 1u8, 900i32),
-                    (crate::effects::EffectKind::Absorption, 1, 100),
-                    (crate::effects::EffectKind::FireResistance, 0, 800),
-                ] {
-                    let res = game.effects.apply(target, kind, amp, dur, true, true, now);
-                    if let Some(pkt) = res.packet {
-                        totem_pkts.push(pkt);
-                    }
-                    if res.absorption_changed {
-                        game.defer_absorption_sync(now);
-                    }
-                }
-                totem_pkts.push(pvp::entity_event(target, 35));
-            }
-        }
+        // `LivingEntity.checkTotemDeathProtection` — shared with the
+        // generic lethal path (`totem_death_protection`).
+        let totem_pkts = Self::totem_death_protection(target, &mut game, context.damage_type, now);
         let resistance = if game.item_config.policy != gameplay::InventoryPolicy::ArenaKit {
             // `Attributes.KNOCKBACK_RESISTANCE`: the `/attribute` base
             // replacement plus the equipment's modifiers.
