@@ -1,5 +1,21 @@
 # vanilla-likeness HANDOFF (resume here)
 
+## Unmask U6 (axolotl) integrated, 2026-12-20
+
+Committed `39bdb2b` — local, NOT pushed. 8 rows: 6 MISSING defect reds
+(air never wire-synced — index 1 absent from pairing; no rehydrate; no
+play-dead (lattice bound is the helper's own miss-bound, deterministic);
+no Bucketable) + A7/A8 re-masks (FromBucket NBT dropped — U2 ruling;
+tadpole absent — Ruling C). Comment/doc-only (assert parity 59/59 + 5/5).
+Validator ACCEPT_WITH_RESIDUALS (automated non-author review; NOT
+independent human review; blocking set EMPTY): air-wire classification
+MISSING confirmed (dry-out damage is a different observable); A4/A5
+lattice mechanism explained. Stock-first 8/8 (F-2 provenance accepted);
+flips none; gate-2 reproduced (shard-inonmfuu 0/8/8). F-1 fold (frog
+count 4). Backlog: summon-NBT row candidate (Q-1), A8 axolotl-only split
+(Q-3). Next: U7 (equine) validator in flight → integrate → U8+ → final
+re-inventory.
+
 ## Unmask U5 (blaze) integrated, 2026-12-20
 
 Committed `af1b120` — local, NOT pushed. 8 rows: 7 MISSING defect reds
