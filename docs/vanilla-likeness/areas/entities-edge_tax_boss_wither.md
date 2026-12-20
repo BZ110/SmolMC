@@ -3,10 +3,119 @@
 **Status: gate-1 validated — ACCEPT (2026-12-15, automated non-author review incl.
 changed-rows re-audit; NOT independent human review); integrated on main (`1566d74`,
 local, NOT pushed).** The 11 SmolMC reds are the documented defect reports
-(W1 summon masks + W2 placement reds), not weakened.
+(W1 summon masks + W2 placement reds), not weakened. **U10 UPDATE (2026-12-20):
+the W1 "no Wither MobKind" premise is SUPERSEDED (stale — 39-kind roster,
+WitherBoss :145/:191); see the "U10 UNMASK" section below for the per-row
+outcomes, the ENT-edge_wither-01 ritual re-masks and the 8 executed defect
+reds. Historical sections below are preserved as written.**
 
 Mode: EXPAND (test-only). Production untouched; all failures are defect reports.
 Delivered inside the isolated authoring copy; staged under `staging/` with a sha256 manifest.
+
+## U10 UNMASK (2026-12-20, author COMPLETE — validator pending)
+
+Base `ecbdab1` (re-pinned from the memo's `e9f2c1b`); copy
+`/tmp/vl-work/ent-unmask-u10`; **staging-only delivery** (parent integrates
+alone; every test remains Awaiting validation). Scope: the **11 rows** of
+this slice — the wave memo's "(10 rows)" is an UNDERCOUNT: all 11 enumerated
+line cites (bar :41/:135/:238, combat :51/:149/:239/:368/:479/:607, loot
+:39/:128) resolve to distinct `async fn` declarations, re-verified at pin.
+
+**SUPERSEDED (stale roster premise)**: the original W1 mask — "the Wither is
+NOT in the SmolMC `MobKind` roster (cow/pig/sheep/zombie/skeleton/creeper);
+every scenario fails at its first summon/setblock with the uniform
+`commands.summon.failed` SETUP mask" — is STALE. The CURRENT roster is 39
+kinds: `WitherBoss` IS rostered (replication/mobs.rs:145, `from_name` :191,
+hostile :456; attribute rows :339/:430/:517). `/summon minecraft:wither`
+SUCCEEDS on SmolMC (commands/handlers.rs:1482 → `WorldOp::SpawnMob`; the
+peaceful refusal :1509-1511 cannot fire — `DEFAULT_DIFFICULTY` = 1 easy,
+gamerules.rs:186). The 8 summon-based rows now EXECUTE; their reds are the
+genuine defect rows below. The W2 ritual rows stay SETUP-BLOCKED on the
+ABSENT ritual surface (no `WitherSkullBlock.checkSpawn` equivalent; the
+setblock/use_item_on placements ACK without materializing the skull blocks)
+— U2 ruling (never-execute rows = mask territory): RE-MASKED via
+`require_ritual_surface` (mask ID **ENT-edge_wither-01**,
+ritual-fixture-dependent; stock no-op). The kill fixture `kill_wither` lost
+its stale SmolMC panic: the client `/kill @e[type=minecraft:wither,limit=1]`
+surface is now used (`WorldOp::KillMobs` → `hurt_mob` with no attribution =
+no player credit = vanilla generic_kill semantics, mobs.rs:1839-1855).
+
+### Per-row outcomes (smolmc FINAL bytes, shard-9c6q9z2w, 0 passed / 11 failed, rc=101)
+
+| Row | SmolMC outcome | First failure (evidence) |
+| --- | --- | --- |
+| `wither_summon_adds_purple_progress_bar` | DEFECT RED (MISSING, W-U10-BOSSBAR) | boss-bar ADD wait timeout (edge_spawn_support.rs:203); summon + `(9, Float(300.0))` health row observed |
+| `wither_ritual_charge_progress_ramp_exact` | RE-MASK | ENT-edge_wither-01 SETUP MASK panic (support.rs:561) |
+| `wither_bar_removed_on_death` | DEFECT RED (MISSING, W-U10-BOSSBAR) | same ADD wait (edge_spawn_support.rs:203) |
+| `wither_charge_invulnerable_then_explodes` | RE-MASK | ENT-edge_wither-01 SETUP MASK panic (support.rs:561) |
+| `wither_charge_end_explosion_damages_a_nearby_player` | RE-MASK | ENT-edge_wither-01 SETUP MASK panic (support.rs:561) |
+| `wither_skull_volley_hits_player_with_wither_effect` | DEFECT RED (MISSING, W-U10-VOLLEY) | first WITHER_SKULL AddEntity 150-tick timeout (edge_spawn_support.rs:203) |
+| `wither_cannot_be_affected_by_any_effect` | DEFECT RED (MISSING, W-U10-EFFECT-TARGET) | SETUP reply key: `argument.entity.notfound.entity` observed vs `commands.effect.give.failed` (support.rs:631) |
+| `wither_hurt_triggers_block_destruction` | DEFECT RED (MISSING, W-U10-DESTRUCTION) | ≥3-drop precondition got 0 (combat.rs:542) AFTER successful summon + 12 setblocks + damage success reply |
+| `wither_powered_ignores_player_arrows` | DEFECT RED (**MISSING** — final label per validator U10 ruling: the snap-to-state surface is ABSENT, not implemented-differently; W-U10-USEITEM-ROT) | control leg: the arrow flew +Z along the stale facing and missed B (combat.rs:658); immunity leg downstream-masked |
+| `wither_death_drops_nether_star_at_its_position` | DEFECT RED (MISSING, W-U10-STAR) | star precondition got 0 ItemEntities (loot.rs:58) AFTER damage-kill success + RemoveEntities |
+| `wither_death_splits_50_xp_into_four_orbs` | DEFECT RED (MISSING, W-U10-XP) | 4-orb precondition got 0 orbs (loot.rs:143); leg 2 (console kill) unreachable |
+
+### U10 defect rows (SmolMC side; stock witnesses carry every contract)
+
+| ID | Class | Tests | Observed | Vanilla expectation (source) |
+| --- | --- | --- | --- | --- |
+| W-U10-BOSSBAR | MISSING | wither_summon_adds_purple_progress_bar, wither_bar_removed_on_death | ZERO boss-bar packets (the AddEntity + health row arrive; no ClientboundBossEvent at all) | ADD on tracking / REMOVE on untrack (`WitherBoss.java:87-89,372-375`; `ServerBossEvent`) |
+| W-U10-VOLLEY | MISSING | wither_skull_volley_hits_player_with_wither_effect | No WITHER_SKULL AddEntity within 150 ticks; WitherBoss has NO ranged-attack AI in production (mobs.rs WitherBoss refs are attribute/name/drops/hostile/rose-credit only) | `RangedAttackGoal(this, 1.0, 40, 20.0F)` (:107) + `performRangedAttack` (:425-455) |
+| W-U10-EFFECT-TARGET | MISSING | wither_cannot_be_affected_by_any_effect | `/effect give @e[type=minecraft:wither]` replies `argument.entity.notfound.entity` — `select()` models players only (`Filter::Type` :112), no mob-effect surface | `commands.effect.give.failed` via `addEffect()` false (`EffectCommands.java:29,86,90`; `WitherBoss.java:515-517`) |
+| W-U10-DESTRUCTION | MISSING | wither_hurt_triggers_block_destruction | 0 drop ItemEntities after a successful hurt; no destroyBlocksTick logic anywhere in the WitherBoss path | `destroyBlocksTick = 20` + box destruction (:478-480, :326-348) |
+| W-U10-STAR | MISSING | wither_death_drops_nether_star_at_its_position | 0 ItemEntities on death — `WitherBoss` drops `vec![]` (mobs.rs:690) and no custom death-drop path exists | `dropCustomDeathLoot` nether star at offset 0 (:495-503) |
+| W-U10-XP | MISSING | wither_death_splits_50_xp_into_four_orbs | 0 XP orbs on mob death (the orb code is PLAYER-death-only, combat.rs:1787+) | 50 → 37/7/3/3 orbs gated on player credit (`LivingEntity.java:1663-1668`; `ExperienceOrb.java:357-359`) |
+| W-U10-USEITEM-ROT | **MISSING** (final — validator U10 ruling: `handleUseItem` snaps packet rotation into state via `absSnapRotationTo` BEFORE useItem, but SmolMC has NO code path applying the decoded rotation to state → the surface is absent; U1/AUTHORING §6 precedent; the downstream-masked immunity law does NOT change the label — row 9 must not be counted as covering the immunity law on SmolMC) | wither_powered_ignores_player_arrows | The use_item packet's yRot/xRot IS decoded into `pvp::Action::Use { hand, sequence, rotation }` (combat.rs:7571) but the bow launch direction uses the tracked `source.state.rotation` (combat.rs:8156-8159) — the packet rotation is never applied → the arrow flew +Z along the stale facing and missed B; the CONTROL leg failed first, the immunity leg (the actual powered-arrow gate) is downstream-masked | `handleUseItem` applies the packet rotation via `absSnapRotationTo` BEFORE `useItem` (`ServerGamePacketListenerImpl.java:1645-1651`); stock witness passes with the identical body |
+
+### U10 hazards / observations (recorded, unresolved)
+
+1. **HashMap-order mob targeting hazard** (W-U10-USEITEM-ROT scene): the
+   `/damage` mob fallback ignores the selector's `limit`/`sort`
+   (`selector_mob` combat.rs:29-46 + "first living match"
+   apply_command_damage_mob combat.rs:1532-1539) — which of Wither A/B is
+   powered down by the 250-damage command is NONDETERMINISTIC per run
+   (HashMap iteration order). Recorded UNRESOLVED; moot for the current red
+   (the control leg fails first on the rotation divergence), but any future
+   green needs a deterministic target path.
+2. **kill_wither LIMITS** (fixture): the selector's `limit`/`sort` are NOT
+   honoured for mob targets — `/kill @e[type=minecraft:wither,limit=1]`
+   kills EVERY living Wither, not one by UUID; and the success reply falls
+   back to the player count when only mobs matched, so the reply is
+   `commands.kill.success.multiple` even for one Wither (vanilla counts mobs
+   and replies `.single`) — handlers.rs:672-676. Fixture-side observation
+   for the suite owner.
+3. **EASY-difficulty latent trap** (volley row): SmolMC runs easy
+   (`DEFAULT_DIFFICULTY` = 1); vanilla applies NO wither effect on EASY
+   (`WitherSkull.java:82-94` — NORMAL 10 s / HARD 40 s only) while the row
+   asserts NORMAL's 200 t. MOOT: the row fails at the absent volley AI
+   first; if that AI ever lands, the row's effect-duration leg needs a
+   difficulty pin (the stock witness pins NORMAL via `wither_setup`).
+4. **Wire-index chain re-derived** (ClassTreeIdRegistry.define:41-47):
+   Entity 0-7 (8 ids), LivingEntity 8-14 (7 ids, HEALTH = 9 FLOAT), Mob 15
+   (MOB_FLAGS BYTE), PathfinderMob/Monster 0, WitherBoss 16-19 (26.3 adds
+   DATA_TARGET_A/B/C INT + DATA_ID_INV INT, `WitherBoss.java:65-69`).
+   Runtime-confirmed: the AddEntity health row is `(9, Float(300.0))`.
+5. **Bare wither_skull reachability**: `summoned()` covers `wither_skull`
+   (the projl/combat lane owns its flight/impact laws — cited, NOT
+   re-derived here); W-U10-VOLLEY is about the Wither's OWN
+   `RangedAttackGoal` volley, not the projectile surface.
+
+### U10 gates (evidence `.agent-state/agent/runs/unmask-u10-gates/`)
+
+- **gate-1**: rustfmt 1.10.0-stable (58cf8f9c35 = rustc 1.99.1)
+  `--edition 2024 --check` clean rc=0; `cargo check --features
+  vanilla-likeness --tests` rc=0; ZERO warnings from the slice (the 9 crate
+  warnings are pre-existing production files). Logs `gate1/`.
+- **gate-2** (smolmc, FINAL bytes): `shard-9c6q9z2w` — 0 passed / 11 failed
+  / 11 ignored, rc=101 — matched the pre-registered `REPORT.txt` shape.
+- **gate-3** (stock, threads=1): FIRST on base bytes `shard-mqgkup5v` 11/11
+  rc=0 558.31 s; FINAL re-run (the kill_wither signature change touched the
+  test bodies) `shard-qn18d6df` 11/11 rc=0 549.80 s with overlay hashes ==
+  the gate-2 bytes. Logs under `unmask-u10-gates/witnesses/`.
+- **gate-4**: NOT PERFORMED per task (pre-existing stock-backed law rows).
+- **Flips by NAME**: no stock pass→fail (all 11 were masked-red before; the
+  3 re-masks stay red as SETUP MASKs).
 
 ## Scope
 

@@ -6,15 +6,35 @@
 //! volley, effect immunity, hurt-triggered block destruction and the
 //! custom nether-star drop + 50-XP split). Status: **Awaiting validation**.
 //!
-//! # Why most SmolMC runs of this slice are designed reds
+//! # U10 unmask note (2026-12-20) — the roster premise is STALE
 //!
-//! The Wither is NOT in the SmolMC `MobKind` roster
-//! (`replication/mobs.rs` — cow/pig/sheep/zombie/skeleton/creeper), so every
-//! scenario fails on SmolMC at its first `summon`/ritual-`setblock` with the
-//! uniform `commands.summon.failed` / `commands.setblock.failed` MISSING
-//! setup mask (the `cmd` helper's SETUP panic is the mask). The STOCK
-//! witnesses carry the contract (the established edge_breed2 / edge_raid
-//! pattern).
+//! The former uniform mask — "the Wither is NOT in the SmolMC `MobKind`
+//! roster (`replication/mobs.rs` — cow/pig/sheep/zombie/skeleton/creeper),
+//! so every scenario fails at its first `summon`/ritual-`setblock` with the
+//! uniform `commands.summon.failed` SETUP panic" — is STALE: the CURRENT
+//! roster is 39 kinds and `WitherBoss` IS rostered (replication/mobs.rs:145
+//! `WitherBoss`, `from_name` :191 "wither", hostile :456; attribute rows
+//! :339/:430/:517). `/summon minecraft:wither` SUCCEEDS on SmolMC
+//! (commands/handlers.rs:1482 `summon` → `WorldOp::SpawnMob`; the peaceful
+//! refusal :1509-1511 cannot fire — `DEFAULT_DIFFICULTY` = 1 easy,
+//! gamerules.rs:186), so the 8 summon-based rows EXECUTE unmasked and their
+//! reds are genuine defect reports (MISSING: boss bar, volley AI,
+//! powered-arrow gate, mob effect target, block destruction, nether-star
+//! drop, mob XP orbs — per-row evidence in the area doc). The 3
+//! ritual-based rows stay SETUP-BLOCKED on the ABSENT ritual surface (no
+//! `WitherSkullBlock.checkSpawn` equivalent — the U2 ruling: never-execute
+//! rows are mask territory): [`require_ritual_surface`] re-masks them with
+//! the precise mechanism (stock no-op). The STOCK witnesses carry the
+//! contract (the established edge_breed2 / edge_raid pattern).
+//!
+//! Wire-index mechanism (U3 precedent): declaration-order ids via
+//! `ClassTreeIdRegistry.define` (unz util/ClassTreeIdRegistry.java:41-47).
+//! The Wither chain re-derived at this build: Entity 0-7 (8 ids),
+//! LivingEntity 8-14 (7 ids, HEALTH = 9 FLOAT), Mob 15 (MOB_FLAGS BYTE),
+//! PathfinderMob/Monster 0, WitherBoss 16-19 (26.3 adds DATA_TARGET_A/B/C
+//! INT + DATA_ID_INV INT, WitherBoss.java:65-69). The rows' health-row
+//! legs filter `MetaValue::Float` (index 9); the drop legs read
+//! ItemEntity/ExperienceOrb DATA_ITEM/DATA_VALUE (own chains, index 8).
 //!
 //! # Expectation sources (only `unz/`; line numbers from this build)
 //!
@@ -71,8 +91,12 @@
 //!     (set on every successful hurt); at 0 with `MOB_GRIEFING` true
 //!     (default — `world/level/gamerules/GameRules.java:56`) destroys
 //!     `canDestroy` blocks (`!isAir && !WITHER_IMMUNE` — the block tag
-//!     `wither_immune_to` contains only wither_rose —
-//!     `data/minecraft/tags/block/wither_immune_to.json`) in the box
+//!     `wither_immune.json` holds 15 blocks: barrier/bedrock/end_portal/
+//!     end_portal_frame/end_gateway/command_block×3/structure_block/jigsaw/
+//!     moving_piston/light/reinforced_deepslate/test_block/test_instance_block;
+//!     validator U10 F1 fold — the wither_rose-ONLY tag is `wither_immune_to`,
+//!     the TYPE's `immuneTo` at `EntityTypes.java:344`, a different mechanism)
+//!     in the box
 //!     `[x±(floor(bbWidth/2)+1), y..y+floor(bbHeight), z±same]`.
 //!   - :495-503 `dropCustomDeathLoot`: `spawnAtLocation(Items.NETHER_STAR)`
 //!     — `Entity.spawnAtLocation(level, ItemLike)` (:2422-2424) uses offset
@@ -123,7 +147,8 @@
 //!     3-arg `MobEffectInstance` (ambient false, visible/showIcon true →
 //!     wire flags 14 — `MobEffectInstance.java:52-59`,
 //!     `ClientboundUpdateMobEffectPacket` flags bit0 ambient/bit1 visible/
-//!     bit2 showIcon/bit3 blend). :100-107 `onHit`: every impact also
+//!     bit2 showIcon/bit3 blend; the blend bit comes from `ServerPlayer.java:
+//!     1853` `onEffectAdded` → blend=true — validator U10 F2 fold). :100-107 `onHit`: every impact also
 //!     explodes with power 1.0F, `ExplosionInteraction.MOB`, then discards.
 //!   - `server/level/ServerLevel.explode` (:1277-1317): `MOB` interaction →
 //!     block destruction ONLY with `mob_griefing` true, drop decay per
@@ -321,11 +346,13 @@ pub(super) fn wither_sel() -> String {
 /// ticks, `WitherSkull.java:85-89`), and `checkDespawn` discards the
 /// notInPeaceful Wither on peaceful (`WitherBoss.java:506-512`,
 /// `EntityTypes.java:344`). On SmolMC the difficulty step is a NO-OP: the
-/// scenarios fail at their summon/setblock SETUP mask long before any
-/// difficulty-sensitive production could run (there is none — W1/W2), and
-/// the SmolMC control gate's reply contract differs (observed: the
-/// `commands.difficulty.success[` feedback wait times out), which would
-/// only mask the real defect class.
+/// world runs `DEFAULT_DIFFICULTY` = 1 easy (gamerules.rs:186). U10 note:
+/// the 8 summon-based rows now EXECUTE (the Wither is rostered) and their
+/// reds come from absent production mechanics, not from this fixture; the
+/// volley row's NORMAL-only effect duration (200 t) would additionally
+/// diverge on easy (vanilla applies NO wither effect on EASY,
+/// `WitherSkull.java:82-94`) — moot because the row fails at the absent
+/// volley AI first (recorded in the area doc).
 pub(super) async fn wither_setup(b: &Backend, env: Env) -> Client {
     let c = setup(b, env).await;
     if let Backend::Stock(s) = b {
@@ -335,11 +362,14 @@ pub(super) async fn wither_setup(b: &Backend, env: Env) -> Client {
     c
 }
 
-/// `/summon minecraft:wither [pos] [nbt]` + AddEntity wait. On SmolMC the
-/// summon fails first with the uniform SETUP mask (no Wither MobKind).
-/// `nbt` (e.g. `{NoAI:1b,NoGravity:1b}`) is appended verbatim —
-/// `SummonCommand` applies it to the spawned entity (`Mob.java:438-439`
-/// writes/reads the `NoAI` tag; `NoGravity` is the standard entity tag).
+/// `/summon minecraft:wither [pos] [nbt]` + AddEntity wait. U10: the
+/// summon SUCCEEDS on SmolMC (WitherBoss is rostered — mobs.rs:145/:191;
+/// handlers.rs:1482 `summon` → `WorldOp::SpawnMob`). `nbt` (e.g.
+/// `{NoAI:1b,NoGravity:1b}`) is appended verbatim — `SummonCommand` applies
+/// it to the spawned entity (`Mob.java:438-439` writes/reads the `NoAI`
+/// tag; `NoGravity` is the standard entity tag); SmolMC parses both
+/// (`commands/handlers.rs` no_ai/no_gravity NBT readers :927/:935, wired at
+/// `summon` :1524-1525).
 pub(super) async fn summon_wither_n(
     b: &Backend,
     c: &Client,
@@ -487,23 +517,63 @@ pub(super) async fn ritual_wither_placed(b: &Backend, c: &Client) -> (WitherInfo
     )
 }
 
-/// Kills the Wither by UUID through the stock console (`/kill <uuid>` —
-/// full damage path, `generic_kill` which bypasses the charge
-/// invulnerability). Unreachable on SmolMC (the fixture fails first); the
-/// panic names the mask.
-pub(super) async fn kill_wither(b: &Backend, uuid: [u8; 16]) {
+/// Kills the Wither through a generic_kill-equivalent path (no player
+/// credit — the loot row's leg-2 contract). Stock: the console `kill
+/// <uuid>` (full damage path; `generic_kill` bypasses any invulnerability).
+/// SmolMC (U10 fixture adaptation — there is no console): the client
+/// `/kill @e[type=minecraft:wither,limit=1]` — the same `KillCommand`
+/// surface. `WorldOp::KillMobs` → `kill_mobs_of_kind` →
+/// `hurt_mob(id, f32::MAX, false, now, None, ...)` (mobs.rs:1839-1855):
+/// no attribution = no player credit = no XP orbs (vanilla generic_kill
+/// semantics). LIMITS: the selector's `limit`/`sort` are NOT honoured for
+/// mob targets (the fallback matches the KIND — combat.rs:29-46 /
+/// mobs.rs:1840-1847), so this kills EVERY living Wither, not one by UUID;
+/// the success reply falls back to the player count when only mobs matched
+/// (handlers.rs:672-676): with no player target the reply is
+/// `commands.kill.success.multiple` even for one Wither (vanilla counts
+/// mobs and replies .single) — a fixture-side observation, recorded for
+/// the suite owner.
+pub(super) async fn kill_wither(b: &Backend, c: &Client, uuid: [u8; 16]) {
     let u = uuid_string(uuid);
     match b {
         Backend::Stock(s) => {
             s.run(&format!("kill {u}"), "Killed").await;
         }
         Backend::SmolMc(_) => {
-            panic!(
-                "MISSING FUNCTIONALITY: edge_tax_boss_wither kill_wither — \
-                 SmolMC has no Wither MobKind (the summon/ritual fixture \
-                 fails first with the uniform SETUP mask)"
-            );
+            cmd(
+                b,
+                c,
+                "kill @e[type=minecraft:wither,limit=1]",
+                "commands.kill.success.multiple",
+            )
+            .await;
         }
+    }
+}
+
+/// The SETUP mask of the 3 ritual-based rows (U10 re-mask, U2 ruling).
+/// The ritual spawn surface is ABSENT on SmolMC: there is no
+/// `WitherSkullBlock.checkSpawn` equivalent (unz
+/// `world/level/block/WitherSkullBlock.java:39,51-84`; `makeInvulnerable`
+/// 's ONLY production caller is :68) — the ritual's `setblock`/
+/// `use_item_on` placements ACK but never materialize the skull blocks
+/// (BlockUpdate state 0 = air; the W2 defect, area doc) and never spawn
+/// the charged Wither, so the rows NEVER EXECUTE their assertions — mask
+/// territory (never execute on an absent surface). Stock: no-op, the rows
+/// run the vanilla contract.
+pub(super) fn require_ritual_surface(b: &Backend, what: &str) {
+    if !b.is_stock() {
+        panic!(
+            "SETUP MASK (ENT-edge_wither-01, ritual-fixture-dependent): \
+             edge_tax_boss_wither {what} — the three-skull ritual surface is \
+             ABSENT on SmolMC: no WitherSkullBlock.checkSpawn equivalent (the \
+             setblock/use_item_on placements ACK without materializing the \
+             skull blocks — BlockUpdate state 0 air — and no charged Wither \
+             ever spawns; makeInvulnerable's only production caller is \
+             WitherSkullBlock.java:68). The row never executes (U2 ruling: \
+             setup-blocked on an absent surface = mask); the vanilla contract \
+             asserted below is stock-witnessed only"
+        );
     }
 }
 

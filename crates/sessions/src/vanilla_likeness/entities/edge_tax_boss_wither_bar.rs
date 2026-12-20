@@ -4,9 +4,12 @@
 //! **Awaiting validation**. Full source map and citations in
 //! `edge_tax_boss_wither_support.rs` (module header).
 //!
-//! SmolMC: every scenario fails at the first `summon`/ritual `setblock`
-//! with the uniform SETUP mask (no Wither MobKind); the stock witnesses
-//! carry the contract.
+//! SmolMC (U10, 2026-12-20): the roster premise is STALE — WitherBoss IS
+//! rostered (mobs.rs:145/:191), `/summon minecraft:wither` succeeds, and
+//! the summon-based rows EXECUTE (their reds are genuine defect reports);
+//! the ritual row is SETUP-masked via `require_ritual_surface` (the ritual
+//! spawn surface is absent — U2 ruling); the stock witnesses carry the
+//! contract.
 
 use super::edge_phys_support::dual;
 use super::edge_spawn_support::step_until;
@@ -133,6 +136,7 @@ async fn sc_wither_summon_adds_purple_progress_bar(b: &Backend) {
 /// (skull placements, pumpkin-free pattern) are not asserted beyond the
 /// AddEntity precondition.
 async fn sc_wither_ritual_charge_progress_ramp_exact(b: &Backend) {
+    require_ritual_surface(b, "wither_ritual_charge_progress_ramp_exact");
     let c = wither_setup(b, super::edge_spawn_support::Env::NIGHT_CREATIVE).await;
     let (w, mark) = ritual_wither_placed(b, &c).await;
     let (_p_tick, a) = single_add(&c.events_since(mark));
@@ -246,7 +250,7 @@ async fn sc_wither_bar_removed_on_death(b: &Backend) {
     .await;
     let (_, a) = single_add(&c.events_since(mark));
     let kill_mark = c.mark();
-    kill_wither(b, w.uuid).await;
+    kill_wither(b, &c, w.uuid).await;
     step_until(
         b,
         &c,

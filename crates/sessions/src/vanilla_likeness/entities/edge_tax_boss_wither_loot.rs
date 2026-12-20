@@ -4,8 +4,11 @@
 //! player-credited damage. Status: **Awaiting validation**. Full source
 //! map in `edge_tax_boss_wither_support.rs` (module header).
 //!
-//! SmolMC: every scenario fails at the first `summon` with the uniform
-//! SETUP mask (no Wither MobKind); the stock witnesses carry the contract.
+//! SmolMC (U10, 2026-12-20): the roster premise is STALE — WitherBoss IS
+//! rostered (mobs.rs:145/:191), `/summon minecraft:wither` succeeds, and
+//! both rows EXECUTE (their reds are genuine defect reports: no nether-star
+//! drop — mobs.rs:690 WitherBoss drops `vec![]`; no mob XP orbs); the stock
+//! witnesses carry the contract.
 
 use super::edge_phys_support::dual;
 use super::edge_spawn_support::step_until;
@@ -195,7 +198,7 @@ async fn sc_wither_death_splits_50_xp_into_four_orbs(b: &Backend) {
     // Leg 2: console kill (no player credit) → NO orbs, star still drops.
     let w2 = summon_wither(b, &c, [8.5, 65.0, 8.5]).await;
     let mark2 = c.mark();
-    kill_wither(b, w2.uuid).await;
+    kill_wither(b, &c, w2.uuid).await;
     step_until(b, &c, mark2, 40, "wither B RemoveEntities", |ev| {
         remove_ticks(ev, w2.id).first().copied().is_some()
     })

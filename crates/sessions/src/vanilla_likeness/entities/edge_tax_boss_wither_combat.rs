@@ -4,9 +4,12 @@
 //! hurt-triggered block destruction. Status: **Awaiting validation**.
 //! Full source map in `edge_tax_boss_wither_support.rs` (module header).
 //!
-//! SmolMC: every scenario fails at the first `summon`/ritual `setblock`
-//! with the uniform SETUP mask (no Wither MobKind); the stock witnesses
-//! carry the contract.
+//! SmolMC (U10, 2026-12-20): the roster premise is STALE — WitherBoss IS
+//! rostered (mobs.rs:145/:191), `/summon minecraft:wither` succeeds, and
+//! the summon-based rows EXECUTE (their reds are genuine defect reports);
+//! the two ritual rows are SETUP-masked via `require_ritual_surface` (the
+//! ritual spawn surface is absent — U2 ruling); the stock witnesses carry
+//! the contract.
 
 use super::edge_drops_support::cmd;
 use super::edge_phys_support::dual;
@@ -49,6 +52,7 @@ use crate::vanilla_likeness::vanilla;
 /// the full set); the BlockUpdate leg is NOT asserted (INFRA observation,
 /// area doc).
 async fn sc_wither_charge_invulnerable_then_explodes(b: &Backend) {
+    require_ritual_surface(b, "wither_charge_invulnerable_then_explodes");
     let c = wither_setup(b, super::edge_spawn_support::Env::NIGHT_CREATIVE).await;
     let (w, _mark) = ritual_wither_placed(b, &c).await;
     // Mid-charge: the gate must reject generic damage.
@@ -117,7 +121,7 @@ async fn sc_wither_charge_invulnerable_then_explodes(b: &Backend) {
             .any(|h| h.op == 2 && h.progress == Some(290.0f32 / 300.0f32))
     })
     .await;
-    kill_wither(b, w.uuid).await;
+    kill_wither(b, &c, w.uuid).await;
     c.assert_healthy();
 }
 
@@ -147,6 +151,7 @@ async fn sc_wither_charge_invulnerable_then_explodes(b: &Backend) {
 /// branch lives in the NON-charge branch of `customServerAiStep`,
 /// :272-355); the wither effect DoT is not relevant at this window.
 async fn sc_wither_charge_end_explosion_damages_a_nearby_player(b: &Backend) {
+    require_ritual_surface(b, "wither_charge_end_explosion_damages_a_nearby_player");
     let c = wither_setup(b, super::edge_spawn_support::Env::NIGHT_SURVIVAL).await;
     // Survival precondition: a 7.0 explosion at ~3 blocks is FATAL to a
     // 20-HP player (gate-3 v9: Health 0.0 at the charge-end tick) — the
@@ -201,7 +206,7 @@ async fn sc_wither_charge_end_explosion_damages_a_nearby_player(b: &Backend) {
         hits.iter().map(|(t, ..)| *t).collect::<Vec<_>>(),
         end_tick
     );
-    kill_wither(b, w.uuid).await;
+    kill_wither(b, &c, w.uuid).await;
     c.assert_healthy();
 }
 
@@ -213,8 +218,9 @@ async fn sc_wither_charge_end_explosion_damages_a_nearby_player(b: &Backend) {
 /// yBodyRot 0, :383-409). On hitting the player: `witherSkull` damage
 /// 8.0F (`WitherSkull.java:70`) → DamageEvent of type `wither_skull`; a
 /// successful hit applies WITHER amplifier 1 for 200 ticks on NORMAL
-/// (:82-94; 3-arg MobEffectInstance → wire flags 14 — visible+showIcon,
-/// `MobEffectInstance.java:52-59`).
+/// (:82-94; 3-arg MobEffectInstance → wire flags 14 — visible+showIcon
+/// +blend per `ServerPlayer.java:1853` onEffectAdded, validator U10 F2
+/// fold; `MobEffectInstance.java:52-59`).
 /// PATH: setup(NIGHT_SURVIVAL) → summon wither ~6 blocks from the player →
 /// wait the first skull AddEntity → wait the player DamageEvent (wither_
 /// skull) → wait the WITHER UpdateMobEffect → clear the effect → kill the
@@ -335,7 +341,7 @@ async fn sc_wither_skull_volley_hits_player_with_wither_effect(b: &Backend) {
         !effect_removals(&c.events_since(mark), me, wither_fx).is_empty(),
         "PRECONDITION: the Wither effect was removable (it was attached)"
     );
-    kill_wither(b, w.uuid).await;
+    kill_wither(b, &c, w.uuid).await;
     c.assert_healthy();
 }
 
@@ -440,14 +446,15 @@ async fn sc_wither_cannot_be_affected_by_any_effect(b: &Backend) {
         |ev| !effect_removals(ev, me, poison).is_empty(),
     )
     .await;
-    kill_wither(b, w.uuid).await;
+    kill_wither(b, &c, w.uuid).await;
     c.assert_healthy();
 }
 
 /// VANILLA: every successful hurt sets `destroyBlocksTick = 20`
 /// (`WitherBoss.hurtServer` :478-480); 20 ticks later (:326-348) with
 /// `MOB_GRIEFING` true (default) the Wither destroys every `canDestroy`
-/// block (`!isAir && !WITHER_IMMUNE` — the tag holds only wither_rose) in
+/// block (`!isAir && !WITHER_IMMUNE` — `wither_immune.json` = 15 blocks;
+/// validator U10 F1 fold) in
 /// the box `[x±(floor(bbWidth/2)+1), y..y+floor(bbHeight), z±same]` =
 /// x±1, y..y+3, z±1 for the 0.9×3.5 Wither, via `level.destroyBlock`
 /// (instant, no resistance check; `dropExtras = true` → one loot stack per
@@ -570,7 +577,7 @@ async fn sc_wither_hurt_triggers_block_destruction(b: &Backend) {
     // the stone placement and the hurt command, so every row is
     // post-hurt by construction (the 20-tick destroyBlocksTick phase is
     // inside the stepped window).
-    kill_wither(b, w.uuid).await;
+    kill_wither(b, &c, w.uuid).await;
     c.assert_healthy();
 }
 
@@ -719,8 +726,8 @@ async fn sc_wither_powered_ignores_player_arrows(b: &Backend) {
         hp_rows,
         fmt_events(&aev)
     );
-    kill_wither(b, a.uuid).await;
-    kill_wither(b, bw.uuid).await;
+    kill_wither(b, &c, a.uuid).await;
+    kill_wither(b, &c, bw.uuid).await;
     c.assert_healthy();
 }
 
