@@ -233,6 +233,13 @@ impl Drop for SessionLease {
 pub struct RegistrySet {
     packets: Vec<Arc<[u8]>>,
     dimension_id: i32,
+    /// Position of `minecraft:the_nether` in the synchronised
+    /// `dimension_type` order (the `Holder<DimensionType>` id a Respawn
+    /// packet carries for the Nether).
+    nether_dimension_id: i32,
+    /// The synchronised `dimension_type` names in registry order; index `i`
+    /// is the `ResourceKey<Level>`/dimension key of holder id `i`.
+    dimension_names: Vec<String>,
     pub encoded_bytes: usize,
     tags: Arc<[u8]>,
     biome_id: i32,
@@ -252,6 +259,8 @@ impl RegistrySet {
         }
         let mut packets = Vec::with_capacity(entries.len());
         let mut dimension_id = None;
+        let mut nether_dimension_id = None;
+        let mut dimension_names: Vec<String> = Vec::new();
         let mut biome_id = None;
         let mut clock_id = None;
         let mut player_damage_id = None;
@@ -311,6 +320,11 @@ impl RegistrySet {
                     .iter()
                     .position(|name| name == "minecraft:overworld")
                     .map(|index| index as i32);
+                nether_dimension_id = names
+                    .iter()
+                    .position(|name| name == "minecraft:the_nether")
+                    .map(|index| index as i32);
+                dimension_names = names.clone();
             }
             if name == "minecraft:worldgen/biome" {
                 biome_id = names
@@ -474,12 +488,26 @@ impl RegistrySet {
             packets,
             dimension_id: dimension_id
                 .ok_or_else(|| invalid("overworld dimension type missing"))?,
+            nether_dimension_id: nether_dimension_id
+                .ok_or_else(|| invalid("nether dimension type missing"))?,
+            dimension_names,
             encoded_bytes,
             tags,
             biome_id: biome_id.ok_or_else(|| invalid("plains biome missing"))?,
             clock_id: clock_id.ok_or_else(|| invalid("overworld clock missing"))?,
             damage_types,
         })
+    }
+    /// The synchronised `dimension_type` holder id of `minecraft:the_nether`.
+    pub fn nether_dimension_id(&self) -> i32 {
+        self.nether_dimension_id
+    }
+    /// The dimension key (`ResourceKey<Level>`) of a `dimension_type` holder id.
+    pub fn dimension_key(&self, id: i32) -> Option<&str> {
+        usize::try_from(id)
+            .ok()
+            .and_then(|i| self.dimension_names.get(i))
+            .map(String::as_str)
     }
 }
 
@@ -499,6 +527,10 @@ pub struct Service {
     replication: tokio::sync::OnceCell<replication::Hub>,
     worlds: Arc<worlds::Worlds>,
     seed: WorldId,
+    /// The eagerly provisioned Nether instance (`execute in
+    /// minecraft:the_nether` resolves to it). Not joinable: absent from
+    /// [`worlds::Worlds::routes`], so joins still land in the overworld.
+    nether: WorldHandle,
     next_route: AtomicUsize,
     gameplay: std::sync::OnceLock<gameplay::Config>,
     /// `--join-attack-charge`: attack-strength ticks credited to a player
@@ -665,6 +697,12 @@ impl Service {
         } else {
             None
         };
+        // The Nether instance: an eagerly provisioned second template with
+        // the nether dimension geometry (`data/minecraft/dimension_type/
+        // the_nether.json`: min_y 0, height 256), so `execute in
+        // minecraft:the_nether` resolves deterministically. Not joinable:
+        // `Worlds::routes` keeps only the seed.
+        let nether = Self::bootstrap_nether(&mut worlds, &registries, profile, imported.clone())?;
         Ok(Self {
             auth: Auth::new()?,
             registries,
@@ -683,6 +721,7 @@ impl Service {
             replication: tokio::sync::OnceCell::new(),
             worlds: Arc::new(worlds::Worlds::new(worlds, seed)),
             seed,
+            nether,
             next_route: AtomicUsize::new(0),
             gameplay: std::sync::OnceLock::new(),
             join_attack_charge: std::sync::atomic::AtomicU8::new(0),
@@ -979,6 +1018,59 @@ impl Service {
             .map_err(|e| io::Error::other(format!("world bootstrap failed: {e:?}")))?;
         Ok((worlds, seed))
     }
+    /// The Nether instance: template `TemplateId(2)` with the nether
+    /// dimension geometry (`data/minecraft/dimension_type/the_nether.json`:
+    /// min_y 0, height 256, key = the synchronised `minecraft:the_nether`
+    /// holder id) and one instance, created eagerly so
+    /// `execute in minecraft:the_nether` resolves deterministically. The
+    /// instance is NOT added to `Worlds::routes` (joins stay in the
+    /// overworld); callers reach it through [`Service::dimension_world`].
+    ///
+    /// LIMIT: when a shared imported base exists (every harness/arena
+    /// service), the nether template references it for bounds/materials/
+    /// lighting — the nether's own generator is not modelled, and the
+    /// harness already records nether chunk-section count mismatches as an
+    /// accepted decode gap (`assert_healthy_except_dimension_chunks`).
+    /// Without an imported base the template is declared terrain-less and
+    /// command block edits there stay unsupported.
+    fn bootstrap_nether(
+        worlds: &mut WorldManager,
+        registries: &RegistrySet,
+        profile: smolmc_world::WorldProfile,
+        terrain: Option<Arc<smolmc_world::terrain::ImportedTerrain>>,
+    ) -> io::Result<WorldHandle> {
+        let signature = TemplateSignature {
+            surface: SURFACE,
+            material_below: Material::Stone,
+            dimension: Dimension {
+                key: registries.nether_dimension_id(),
+                min_y: 0,
+                height: 256,
+                spawn: [0, 64, 0],
+            },
+        };
+        let declared = match terrain {
+            Some(base) => worlds.declare_imported(TemplateId(2), signature, base),
+            None => worlds.declare_template(TemplateId(2), signature),
+        };
+        declared.map_err(|e| io::Error::other(format!("nether template failed: {e:?}")))?;
+        let id = worlds
+            .create_profiled(TemplateId(2), signature.dimension.spawn, profile)
+            .map_err(|e| io::Error::other(format!("nether instance failed: {e:?}")))?;
+        worlds
+            .handle(id)
+            .map_err(|e| io::Error::other(format!("nether handle failed: {e:?}")))
+    }
+    /// The world `execute in <dimension>` targets: index into
+    /// [`commands::exec::DIMENSIONS`]. `0` (overworld) is the seed world,
+    /// `1` the provisioned Nether; the End has no instance.
+    pub fn dimension_world(&self, dimension: u8) -> Option<WorldHandle> {
+        match dimension {
+            0 => self.worlds.handle(self.seed).ok(),
+            1 => Some(self.nether),
+            _ => None,
+        }
+    }
     /// Trusted in-process control API; the optional bridge applies its own authorization.
     pub fn default_world(&self) -> Result<WorldHandle, WorldError> {
         self.worlds.handle(self.seed)
@@ -1008,6 +1100,18 @@ impl Service {
     /// A target destroyed/reset before commit causes safe session closure.
     pub fn switch_player(&self, entity: i32, world: WorldHandle) -> Result<(), WorldError> {
         self.worlds.switch(entity, world)
+    }
+    /// A cross-level command teleport (`execute in <dim> run tp`): the play
+    /// loop lands the player at `dest` (the command position) instead of
+    /// resolving a safe spawn, and the switch sends the target level's
+    /// Respawn packet with `dataToKeep = KEEP_ALL_DATA`.
+    pub fn switch_player_to(
+        &self,
+        entity: i32,
+        world: WorldHandle,
+        dest: [f64; 3],
+    ) -> Result<(), WorldError> {
+        self.worlds.switch_to(entity, world, dest)
     }
     pub fn create_world_with_profile(
         &self,
@@ -2410,10 +2514,14 @@ impl Service {
                     "slow replication/chat reader",
                 ));
             }
-            // Same-dimension switch: drain old batch/teleport ACKs, leave the old
-            // directory, remove old entities/Tab entries and chunks, then re-subscribe.
+            // World switch (same-dimension rejoin, respawn, or a
+            // cross-level command teleport): drain old batch/teleport ACKs,
+            // leave the old directory, remove old entities/Tab entries and
+            // chunks, then re-subscribe.
             let previous_world = membership.handle;
-            let target = *membership.target.borrow_and_update();
+            let request = *membership.target.borrow_and_update();
+            let target = request.world;
+            let switch_dest = request.dest;
             let switching = (target != membership.handle || respawning)
                 && (!player.dead || respawning)
                 && !game
@@ -2449,7 +2557,10 @@ impl Service {
                         deadline(5, connection.outbound.send(&tree)).await?;
                     }
                 }
-                if let Some(base) = &self.imported {
+                let cross_level = target != previous_world;
+                if !(cross_level && switch_dest.is_some())
+                    && let Some(base) = &self.imported
+                {
                     let current = smolmc_world::collision::TerrainSnapshot {
                         base: Arc::clone(base),
                         overlay: membership.terrain.borrow().clone(),
@@ -2494,7 +2605,9 @@ impl Service {
                 teleport_id = teleport_id
                     .checked_add(1)
                     .ok_or_else(|| invalid("teleport IDs exhausted"))?;
-                let mut spawn_point = config.spawn;
+                // A cross-level command teleport lands at the command
+                // position; every other switch resolves the safe spawn.
+                let mut spawn_point = switch_dest.unwrap_or(config.spawn);
                 let mut spawn_rotation = [0.0f32; 2];
                 let mut bed_missing = false;
                 terrain = membership.terrain.borrow_and_update().clone();
@@ -2633,9 +2746,46 @@ impl Service {
                         }
                     }
                 }
-                // A respawn carries the game mode in the Respawn packet only
-                // (`PlayerList.respawn` sends no CHANGE_GAME_MODE event).
-                if !respawning {
+                // `ServerPlayer.teleport` other-level branch: the Respawn
+                // packet carries the new level's spawn info with
+                // `dataToKeep = KEEP_ALL_DATA` (3), and the player becomes
+                // invulnerable (`isChangingDimension = true`,
+                // `ServerPlayer.java:1293`) until the teleport is
+                // acknowledged.
+                let cross_level_respawn = cross_level && !respawning;
+                if cross_level_respawn {
+                    let dim_key = self
+                        .worlds
+                        .template_dimension_key(target)
+                        .map_err(|_| invalid("switch target expired"))?;
+                    let dim_name = self
+                        .registries
+                        .dimension_key(dim_key)
+                        .ok_or_else(|| invalid("dimension key missing"))?
+                        .to_owned();
+                    let (previous, death_loc) = game
+                        .as_ref()
+                        .map(|g| {
+                            let g = g.lock().unwrap();
+                            (g.player.previous_mode.map(i32::from), g.death_loc)
+                        })
+                        .unwrap_or((None, None));
+                    deadline(
+                        5,
+                        connection.outbound.send(&wire::pvp::respawn_packet(
+                            dim_key, &dim_name, &dim_name, next_mode, previous, death_loc, 3,
+                        )),
+                    )
+                    .await?;
+                    if let Some(game) = &game {
+                        game.lock().unwrap().changing_dimension = true;
+                    }
+                }
+                // A respawn (and a cross-level switch) carries the game mode
+                // in the Respawn packet only (`PlayerList.respawn` sends no
+                // CHANGE_GAME_MODE event; `ServerPlayer.teleport` sends the
+                // mode inside the Respawn packet).
+                if !respawning && !cross_level_respawn {
                     deadline(5, connection.outbound.send(&play::game_mode(next_mode))).await?;
                 }
                 game_mode = next_mode.clamp(0, 3) as u8;
@@ -3561,6 +3711,12 @@ impl Service {
                         let packet = play::disconnect(play::Disconnect::Movement);
                         deadline(5, connection.outbound.send(&packet)).await?;
                         return Err(error);
+                    }
+                    // `handleAcceptTeleportPacket` → `player
+                    // .hasChangedDimension()`: the dimension-change
+                    // invulnerability ends with the matching acknowledgement.
+                    if let Some(game) = &game {
+                        game.lock().unwrap().changing_dimension = false;
                     }
                     replica_lease.pose(player.replica());
                     publish_dirty = true;

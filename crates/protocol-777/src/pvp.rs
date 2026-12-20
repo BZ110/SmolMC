@@ -988,9 +988,38 @@ pub fn respawn_with_previous(
     previous: Option<i32>,
     death_loc: Option<[i32; 3]>,
 ) -> Vec<u8> {
+    respawn_packet(
+        dimension,
+        "smolmc:bootstrap",
+        "smolmc:bootstrap",
+        mode,
+        previous,
+        death_loc,
+        0,
+    )
+}
+/// `ClientboundRespawnPacket` for a specific level
+/// (`ServerPlayer.teleport` other-level branch → `createCommonSpawnInfo`):
+/// `dimension_type` is the synchronised `dimension_type` holder id,
+/// `dimension` the `ResourceKey<Level>` the client resolves, `death_dim` the
+/// death-location dimension key, `keep` the `dataToKeep` mask (vanilla sends
+/// `KEEP_ALL_DATA` = 3 on a dimension change). Field order is
+/// `CommonPlayerSpawnInfo.STREAM_CODEC` (dimensionType, dimension, seed,
+/// gameType, previousGameType, isDebug, isFlat, lastDeathLocation,
+/// portalCooldown, seaLevel) then `ClientboundRespawnPacket` dataToKeep.
+#[allow(clippy::too_many_arguments)]
+pub fn respawn_packet(
+    dimension_type: i32,
+    dimension: &str,
+    death_dim: &str,
+    mode: i32,
+    previous: Option<i32>,
+    death_loc: Option<[i32; 3]>,
+    keep: u8,
+) -> Vec<u8> {
     let mut o = Encoder::new(0x54);
-    o.varint(dimension);
-    o.string("smolmc:bootstrap");
+    o.varint(dimension_type);
+    o.string(dimension);
     o.raw(&0i64.to_be_bytes());
     o.varint(mode);
     o.varint(previous.map_or(0, |m| m + 1));
@@ -998,12 +1027,12 @@ pub fn respawn_with_previous(
     o.boolean(false);
     o.boolean(death_loc.is_some());
     if let Some(loc) = death_loc {
-        o.string("smolmc:bootstrap");
+        o.string(death_dim);
         o.raw(&(crate::play::pack_block_pos(loc) as i64).to_be_bytes());
     }
     o.varint(0);
     o.varint(63);
-    o.byte(0);
+    o.byte(keep);
     o.finish()
 }
 pub fn abilities() -> Vec<u8> {

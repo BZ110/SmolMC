@@ -331,6 +331,12 @@ pub struct State {
     /// Next tick boundary at which a deferred pop health is compared and
     /// sent (`ServerPlayer.doTick`'s `lastSentHealth` compare), or `None`.
     pub pending_pop_health_at: Option<Instant>,
+    /// `ServerPlayer.isChangingDimension`: set by the cross-level teleport
+    /// (`teleport` other-level branch) and cleared only by the matching
+    /// teleport acknowledgement (`handleAcceptTeleportPacket` →
+    /// `hasChangedDimension`). While set, `isInvulnerableTo` rejects every
+    /// damage source except `minecraft:ender_pearl`.
+    pub(crate) changing_dimension: bool,
     /// `CombatTracker` (entries only while taking damage).
     pub combat: crate::death::Tracker,
     /// Combat enter/end packets the owner has not been sent yet.
@@ -550,6 +556,7 @@ impl State {
             health_before_hit: 20.,
             pending_pop_health: None,
             pending_pop_health_at: None,
+            changing_dimension: false,
             combat: crate::death::Tracker::default(),
             combat_change: crate::death::Change::default(),
             last_hurt_by_player: None,

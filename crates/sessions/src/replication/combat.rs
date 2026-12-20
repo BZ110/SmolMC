@@ -423,6 +423,9 @@ struct DirectDamage {
 struct Attributed {
     event: Vec<u8>,
     hurt_yaw: f32,
+    /// The command source's level differs from the target's world: the
+    /// DamageEvent is not broadcast (see [`PlayerOp::Damage`]).
+    suppress_event: bool,
 }
 
 impl InstanceDir {
@@ -1239,15 +1242,21 @@ impl InstanceDir {
             self.critical(target, gameplay::Delivery::packets(None, own));
             packets.push(pvp::entity_shared_flags(target, 0));
         }
-        let (event, hurt_yaw) = match attributed {
-            Some(a) => (a.event, a.hurt_yaw),
+        let (event, hurt_yaw, suppress_event) = match attributed {
+            Some(a) => (a.event, a.hurt_yaw, a.suppress_event),
             None => (
                 pvp::damage_from(target, info.damage_type, info.source, info.direct),
                 0.,
+                false,
             ),
         };
         if info.fresh && !info.blocked {
-            packets.push(event);
+            // A command run in another level broadcasts its DamageEvent on
+            // that level's ChunkMap, which does not track the moved player:
+            // nobody receives it (health and knockback are unaffected).
+            if !suppress_event {
+                packets.push(event);
+            }
             // `ServerPlayer.indicateDamage` (from `dealDefaultKnockback`)
             // goes to the player only; a blocked hit skips it.
             if !crate::death::no_knockback(info.damage_type) {
@@ -1736,6 +1745,7 @@ impl InstanceDir {
         amount: f32,
         cause: crate::damage::Cause,
         at: Option<[f64; 3]>,
+        suppress_event: bool,
         now: Instant,
     ) -> bool {
         use crate::damage as dmg;
@@ -1801,6 +1811,12 @@ impl InstanceDir {
             }
             // `ServerPlayer.isInvulnerableTo`: `!hasClientLoaded()`.
             if !game.client_loaded(now) {
+                return false;
+            }
+            // `ServerPlayer.isInvulnerableTo`: `isChangingDimension() &&
+            // !source.is(DamageTypes.ENDER_PEARL)` — a direct registry-key
+            // check (`DamageTypes.java:23`), not a tag.
+            if game.changing_dimension && Some(cause.type_id) != dmg::id("minecraft:ender_pearl") {
                 return false;
             }
             // `ServerPlayer.hurtServer` → `canHarmPlayer`: while the PvP rule
@@ -1965,6 +1981,7 @@ impl InstanceDir {
                     if direct.is_none() { at } else { None },
                 ),
                 hurt_yaw,
+                suppress_event,
             }),
         );
         true

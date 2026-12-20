@@ -605,6 +605,13 @@ pub enum PlayerOp {
         by_mob: Option<mobs::MobKind>,
         /// `damage ... at <location>`: the source position.
         at: Option<[f64; 3]>,
+        /// The command source's level differs from the target's world:
+        /// `hurtServer(level)` broadcasts the DamageEvent on the COMMAND
+        /// level's ChunkMap (`LivingEntity.hurtServer` →
+        /// `ServerLevel.broadcastDamageEvent`), which no longer tracks the
+        /// moved player, so no DamageEvent reaches anyone (health still
+        /// changes). Computed command-side.
+        suppress_event: bool,
         reply: oneshot::Sender<bool>,
     },
     /// `ServerboundPlayerCommandPacket` STOP_SLEEPING.

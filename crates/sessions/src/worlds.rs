@@ -16,6 +16,15 @@ use std::{
 use tokio::sync::{broadcast, mpsc, watch};
 
 pub type Terrain = InstanceOverlay;
+/// A requested world switch ([`Worlds::switch`] / [`Worlds::switch_to`]).
+/// `dest` is the exact landing position of a cross-level command teleport
+/// (`ServerPlayer.teleport` other-level branch); `None` lets the play loop
+/// resolve the safe spawn.
+#[derive(Clone, Copy, Debug)]
+pub struct SwitchRequest {
+    pub world: WorldHandle,
+    pub dest: Option<[f64; 3]>,
+}
 struct Runtime {
     terrain: watch::Sender<Terrain>,
     // Main player directory is global. Collision work visits only players
@@ -24,7 +33,7 @@ struct Runtime {
 }
 struct Player {
     world: WorldId,
-    target: watch::Sender<WorldHandle>,
+    target: watch::Sender<SwitchRequest>,
     control: Option<(Arc<Profile>, mpsc::Sender<String>)>,
     /// The joined profile's UUID, kept whether or not the control plane is
     /// enabled, so the in-process player API (`validate_player`) works
@@ -83,7 +92,7 @@ pub struct Membership {
     worlds: Arc<Worlds>,
     entity: i32,
     pub handle: WorldHandle,
-    pub target: watch::Receiver<WorldHandle>,
+    pub target: watch::Receiver<SwitchRequest>,
     pub terrain: watch::Receiver<Terrain>,
     pub messages: Option<mpsc::Receiver<String>>,
     pub commands: Option<watch::Receiver<()>>,
@@ -379,13 +388,38 @@ impl Worlds {
         Ok(())
     }
     pub fn switch(&self, entity: i32, target: WorldHandle) -> Result<(), WorldError> {
+        self.switch_request(
+            entity,
+            SwitchRequest {
+                world: target,
+                dest: None,
+            },
+        )
+    }
+    /// A cross-level command teleport (`execute in <dim> run tp`): the play
+    /// loop lands the player at `dest` instead of resolving a safe spawn.
+    pub fn switch_to(
+        &self,
+        entity: i32,
+        target: WorldHandle,
+        dest: [f64; 3],
+    ) -> Result<(), WorldError> {
+        self.switch_request(
+            entity,
+            SwitchRequest {
+                world: target,
+                dest: Some(dest),
+            },
+        )
+    }
+    fn switch_request(&self, entity: i32, request: SwitchRequest) -> Result<(), WorldError> {
         let c = self.catalog.lock().unwrap();
-        c.manager.validate(target)?;
+        c.manager.validate(request.world)?;
         c.players
             .get(&entity)
             .ok_or(WorldError::UnknownPlayer)?
             .target
-            .send_replace(target);
+            .send_replace(request);
         Ok(())
     }
     #[cfg(test)]
@@ -418,7 +452,10 @@ impl Worlds {
             return Err(WorldError::CapacityExceeded);
         }
         c.manager.enter(handle.id)?;
-        let (target, receiver) = watch::channel(handle);
+        let (target, receiver) = watch::channel(SwitchRequest {
+            world: handle,
+            dest: None,
+        });
         let terrain = subscribe(&mut c, handle.id, game.as_ref().map(|_| entity));
         let mut messages = None;
         let uuid = profile.as_ref().map(|p| p.uuid);
@@ -611,7 +648,10 @@ impl Worlds {
         }
         if let Some(target) = target {
             c.manager.validate(target)?;
-            p.target.send_replace(target);
+            p.target.send_replace(SwitchRequest {
+                world: target,
+                dest: None,
+            });
         }
         if let Some(message) = message {
             if message.len() > 1024 || message.chars().any(|c| c.is_control()) {

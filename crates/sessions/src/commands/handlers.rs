@@ -1577,8 +1577,18 @@ pub fn teleport(ctx: &mut Ctx<'_>) -> R {
         return Err(CommandError::new("commands.teleport.invalidPosition"));
     }
     for t in &targets {
-        player_op(ctx, t, PlayerOp::TeleportPos(pos))?;
-        t.cell.set_pos(pos);
+        // `TeleportCommand` on a source whose level differs from the
+        // target's: `ServerPlayer.teleport` takes the other-level branch
+        // (Respawn + position in the new level), not a same-level move.
+        let in_level = smolmc_world::WorldId(t.cell.world.load(Relaxed)) == ctx.src.world.id;
+        if in_level {
+            player_op(ctx, t, PlayerOp::TeleportPos(pos))?;
+            t.cell.set_pos(pos);
+        } else {
+            ctx.svc
+                .switch_player_to(t.entity, ctx.src.world, pos)
+                .map_err(|_| CommandError::new("command.failed"))?;
+        }
     }
     let coords = || -> Vec<Arg> { pos.iter().map(|v| Arg::Str(fmt_f(*v).into())).collect() };
     let msg = if targets.len() == 1 {

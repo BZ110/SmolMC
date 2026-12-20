@@ -877,6 +877,7 @@ impl InstanceDir {
                 cause,
                 by_mob,
                 at,
+                suppress_event,
                 reply,
             } => {
                 let mut cause = *cause;
@@ -900,7 +901,14 @@ impl InstanceDir {
                     cause.causing = Some(party.clone());
                     cause.direct = Some(party);
                 }
-                let hurt = self.apply_command_damage(entity, amount, cause, at, Instant::now());
+                let hurt = self.apply_command_damage(
+                    entity,
+                    amount,
+                    cause,
+                    at,
+                    suppress_event,
+                    Instant::now(),
+                );
                 let _ = reply.send(hurt);
             }
             PlayerOp::SetAttributeBase { attr, value, reply } => {

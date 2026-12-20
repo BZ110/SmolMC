@@ -536,13 +536,13 @@ pub fn seed(ctx: &mut Ctx<'_>) -> R {
 // ForceLoadCommand
 // ---------------------------------------------------------------------------
 
-const DIMENSION: &str = "minecraft:overworld";
-
 fn chunk_text(x: i32, z: i32) -> Arg {
     Component::literal(format!("[{x}, {z}]")).into()
 }
-fn dim() -> Arg {
-    Component::literal(DIMENSION).into()
+/// `ForceLoadCommand`'s feedback carries the command level's dimension
+/// identifier (`params.dimension().identifier()`), not a constant.
+fn dim(ctx: &Ctx<'_>) -> Arg {
+    Component::literal(super::exec::DIMENSIONS[usize::from(ctx.src.dimension)]).into()
 }
 
 /// `ColumnPosArgument.getColumnPos` (block x, z).
@@ -564,13 +564,13 @@ pub fn forceload(ctx: &mut Ctx<'_>) -> R {
             if !forced {
                 return Err(CommandError::with_args(
                     "commands.forceload.query.failure",
-                    vec![chunk_text(cx, cz), dim()],
+                    vec![chunk_text(cx, cz), dim(ctx)],
                 ));
             }
             ctx.success(
                 tr(
                     "commands.forceload.query.success",
-                    vec![chunk_text(cx, cz), dim()],
+                    vec![chunk_text(cx, cz), dim(ctx)],
                 ),
                 false,
             );
@@ -579,7 +579,7 @@ pub fn forceload(ctx: &mut Ctx<'_>) -> R {
         let list: Vec<i64> = env.with(now, &mut ignored, |st| st.forced.iter().copied().collect());
         let n = list.len() as i32;
         if n == 0 {
-            ctx.failure(tr("commands.forceload.added.none", vec![dim()]));
+            ctx.failure(tr("commands.forceload.added.none", vec![dim(ctx)]));
             return Ok(0);
         }
         let joined = list
@@ -591,11 +591,11 @@ pub fn forceload(ctx: &mut Ctx<'_>) -> R {
             .collect::<Vec<_>>()
             .join(", ");
         let msg = if n == 1 {
-            tr("commands.forceload.list.single", vec![dim(), s(joined)])
+            tr("commands.forceload.list.single", vec![dim(ctx), s(joined)])
         } else {
             tr(
                 "commands.forceload.list.multiple",
-                vec![n.into(), dim(), s(joined)],
+                vec![n.into(), dim(ctx), s(joined)],
             )
         };
         ctx.success(msg, false);
@@ -603,7 +603,7 @@ pub fn forceload(ctx: &mut Ctx<'_>) -> R {
     }
     if ctx.literal("all") {
         env.with(now, &mut ignored, |st| st.forced.clear());
-        ctx.success(tr("commands.forceload.removed.all", vec![dim()]), true);
+        ctx.success(tr("commands.forceload.removed.all", vec![dim(ctx)]), true);
         return Ok(0);
     }
     let add = ctx.literal("add");
@@ -657,12 +657,12 @@ pub fn forceload(ctx: &mut Ctx<'_>) -> R {
     };
     let msg = match (changed, only) {
         (0, _) => return Err(CommandError::new(fail)),
-        (1, Some((x, z))) => tr(single, vec![chunk_text(x, z), dim()]),
+        (1, Some((x, z))) => tr(single, vec![chunk_text(x, z), dim(ctx)]),
         _ => tr(
             multiple,
             vec![
                 changed.into(),
-                dim(),
+                dim(ctx),
                 chunk_text(cx0, cz0),
                 chunk_text(cx1, cz1),
             ],

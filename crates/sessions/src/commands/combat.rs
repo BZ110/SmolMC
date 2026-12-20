@@ -142,6 +142,11 @@ pub fn damage(ctx: &mut Ctx<'_>) -> R {
                 cause: Box::new(cause),
                 by_mob,
                 at,
+                // `hurtServer(stack.getLevel(), ...)`: the DamageEvent goes
+                // out on the COMMAND source's level; when that level is not
+                // the target's world, its ChunkMap does not track the target
+                // and nobody receives the event.
+                suppress_event: ctx.src.world.id != world,
                 reply: tx,
             },
         )

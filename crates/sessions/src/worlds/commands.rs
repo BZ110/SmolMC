@@ -11,8 +11,9 @@ pub(crate) enum Extent {
     /// bounds (min inclusive, max exclusive).
     Bounded { min: [i32; 3], max: [i32; 3] },
     /// The procedural flat template: every column within the horizontal
-    /// bound exists; edits are limited to air/stone below the surface.
-    Flat,
+    /// bound exists; edits are allowed inside the template dimension's y
+    /// range (`min_y` inclusive, `min_y + height` exclusive).
+    Flat { min_y: i32, max_y: i32 },
 }
 
 impl Extent {
@@ -30,14 +31,18 @@ impl Extent {
                     && cz >= min[2].div_euclid(16)
                     && cz <= (max[2] - 1).div_euclid(16)
             }
-            Extent::Flat => true,
+            Extent::Flat { .. } => true,
         }
     }
     /// SmolMC can store a block at `pos`.
     pub(crate) fn editable(self, pos: [i32; 3]) -> bool {
+        let bound = smolmc_world::HORIZONTAL_BOUND as i32;
+        if pos[0].unsigned_abs() > bound as u32 || pos[2].unsigned_abs() > bound as u32 {
+            return false;
+        }
         match self {
             Extent::Bounded { min, max } => (0..3).all(|i| pos[i] >= min[i] && pos[i] < max[i]),
-            Extent::Flat => false,
+            Extent::Flat { min_y, max_y } => pos[1] >= min_y && pos[1] < max_y,
         }
     }
 }
@@ -52,8 +57,21 @@ impl Worlds {
                 min: t.bounds.min,
                 max: t.bounds.max,
             },
-            None => Extent::Flat,
+            None => {
+                let dim = i.template.signature.dimension;
+                Extent::Flat {
+                    min_y: dim.min_y,
+                    max_y: dim.min_y + dim.height,
+                }
+            }
         })
+    }
+
+    /// The synchronised `dimension_type` holder id of the world's template
+    /// (`ServerPlayer.createCommonSpawnInfo`'s `dimensionTypeRegistration`).
+    pub(crate) fn template_dimension_key(&self, handle: WorldHandle) -> Result<i32, WorldError> {
+        let c = self.catalog.lock().unwrap();
+        Ok(c.manager.validate(handle)?.template.signature.dimension.key)
     }
 
     /// Committed blocks of each inclusive box, x fastest, then y, then z

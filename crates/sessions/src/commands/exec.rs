@@ -442,6 +442,13 @@ fn modify(ctx: &mut Ctx<'_>, names: &[&str], s: &Exec) -> R<Vec<Exec>> {
             };
             let mut n = src.clone();
             n.dimension = d;
+            // `ExecuteCommand.java` `in` → `source.withLevel(dim)`: the
+            // command source's level becomes the target dimension's world,
+            // so block/env/tp handlers below act on it. LIMIT: the vanilla
+            // position teleport-scale (`coordinate_scale`) is not applied.
+            if let Some(world) = ctx.svc.dimension_world(d) {
+                n.world = world;
+            }
             Ok(vec![with(s, n)])
         }
         "store" => {

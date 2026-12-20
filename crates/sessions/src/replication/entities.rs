@@ -1199,7 +1199,7 @@ impl InstanceDir {
                         causing: None,
                         direct: None,
                     };
-                    self.apply_command_damage(target, 5.0, cause, None, now);
+                    self.apply_command_damage(target, 5.0, cause, None, false, now);
                 }
             }
             self.sim.lightning.insert(id, bolt);

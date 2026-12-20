@@ -40,8 +40,8 @@ fn failed() -> CommandError {
 
 /// Loaded chunk columns of a level (`ServerLevel.hasChunkAt`). SmolMC
 /// holds every chunk of its stored terrain, and streams an empty chunk for
-/// every other column within `VIEW_RADIUS` of a player in the world.
-/// SmolMC worlds are overworlds: the nether and the end load nothing.
+/// every other column within `VIEW_RADIUS` of a player in the world. The
+/// overworld and the provisioned Nether hold chunks; the End loads nothing.
 #[derive(Clone, Default)]
 pub(super) struct Chunks {
     ext: Option<Extent>,
@@ -105,9 +105,10 @@ pub(super) fn chunks_of(ctx: &Ctx<'_>, overworld: bool) -> R<Chunks> {
     })
 }
 
-/// The loaded chunks of the source level.
+/// The loaded chunks of the source level. The overworld and the Nether are
+/// both provisioned instances; another level (the End) is unloaded.
 pub(super) fn chunks(ctx: &Ctx<'_>) -> R<Chunks> {
-    chunks_of(ctx, ctx.src.dimension == 0)
+    chunks_of(ctx, ctx.src.dimension <= 1)
 }
 
 /// `BlockPosArgument.getBlockPos`: `BlockPos.containing` of the position.
