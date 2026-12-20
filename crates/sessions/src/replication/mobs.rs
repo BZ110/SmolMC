@@ -139,6 +139,14 @@ pub enum MobKind {
     /// `EntityTypes.CHICKEN`: a `CREATURE` animal — 4 health, 0.4×0.7,
     /// not hostile; no registered row asserts its egg/feather drops.
     Chicken,
+    /// `EntityTypes.PARROT` (`EntityTypes.java:286`): a `CREATURE`
+    /// `ShoulderRidingEntity` — 6 health, `sized(0.5F, 0.9F)`,
+    /// `ATTACK_DAMAGE` 3 (`Parrot.createAttributes`).
+    /// `LandOnOwnersShoulderGoal` sits it on its owner once
+    /// `rideCooldownCounter > 100` and the two boxes intersect;
+    /// `ServerPlayer.removeEntitiesOnShoulder` (via `Player.hurtServer`)
+    /// respawns it only when `timeEntitySatOnShoulder + 20 < gameTime`.
+    Parrot,
     /// `EntityTypes.WITHER`: the boss — 300 health, `ARMOR` 4, 0.9×3.5,
     /// `fireImmune`, `notInPeaceful`; its attack is the wither-skull
     /// barrage (no registered row asserts the barrage).
@@ -188,6 +196,7 @@ impl MobKind {
             "evoker" => Some(Self::Evoker),
             "elder_guardian" => Some(Self::ElderGuardian),
             "chicken" => Some(Self::Chicken),
+            "parrot" => Some(Self::Parrot),
             "wither" => Some(Self::WitherBoss),
             "witch" => Some(Self::Witch),
             "sulfur_cube" => Some(Self::SulfurCube),
@@ -233,6 +242,7 @@ impl MobKind {
             pvp::ENTITY_EVOKER => Some(Self::Evoker),
             pvp::ENTITY_ELDER_GUARDIAN => Some(Self::ElderGuardian),
             pvp::ENTITY_CHICKEN => Some(Self::Chicken),
+            pvp::ENTITY_PARROT => Some(Self::Parrot),
             pvp::ENTITY_WITHER => Some(Self::WitherBoss),
             pvp::ENTITY_WITCH => Some(Self::Witch),
             pvp::ENTITY_SULFUR_CUBE => Some(Self::SulfurCube),
@@ -273,6 +283,7 @@ impl MobKind {
             Self::Evoker => pvp::ENTITY_EVOKER,
             Self::ElderGuardian => pvp::ENTITY_ELDER_GUARDIAN,
             Self::Chicken => pvp::ENTITY_CHICKEN,
+            Self::Parrot => pvp::ENTITY_PARROT,
             Self::WitherBoss => pvp::ENTITY_WITHER,
             Self::Witch => pvp::ENTITY_WITCH,
             Self::SulfurCube => pvp::ENTITY_SULFUR_CUBE,
@@ -335,6 +346,8 @@ impl MobKind {
             Self::ElderGuardian => 80.0,
             // `Chicken.createAttributes`: MAX_HEALTH 4.
             Self::Chicken => 4.0,
+            // `Parrot.createAttributes` (Parrot.java:176): MAX_HEALTH 6.
+            Self::Parrot => 6.0,
             // `WitherBoss.createAttributes`: MAX_HEALTH 300.
             Self::WitherBoss => 300.0,
             // `Witch.createAttributes`: MAX_HEALTH 26.
@@ -426,6 +439,8 @@ impl MobKind {
             Self::ElderGuardian => (1.9975, 1.9975),
             // `EntityTypes.CHICKEN`: `sized(0.4F, 0.7F)`.
             Self::Chicken => (0.4, 0.7),
+            // `EntityTypes.PARROT` (EntityTypes.java:286): `sized(0.5F, 0.9F)`.
+            Self::Parrot => (0.5, 0.9),
             // `EntityTypes.WITHER`: `sized(0.9F, 3.5F)`.
             Self::WitherBoss => (0.9, 3.5),
             Self::Skeleton => (0.3, 1.99),
@@ -553,6 +568,8 @@ impl MobKind {
             Self::Dolphin => 3.0,
             // `Warden.createAttributes`: ATTACK_DAMAGE 30 (Warden.java:180).
             Self::Warden => 30.0,
+            // `Parrot.createAttributes` (Parrot.java:176): ATTACK_DAMAGE 3.
+            Self::Parrot => 3.0,
             // `AbstractNautilus.createAttributes`: ATTACK_DAMAGE 3.
             Self::Nautilus => 3.0,
             _ => 0.0,
@@ -574,6 +591,7 @@ impl MobKind {
             Self::Evoker => "evoker",
             Self::ElderGuardian => "elder_guardian",
             Self::Chicken => "chicken",
+            Self::Parrot => "parrot",
             Self::WitherBoss => "wither",
             Self::Witch => "witch",
             Self::SulfurCube => "sulfur_cube",
@@ -685,6 +703,9 @@ impl MobKind {
             // LIMIT: the chicken egg/feather drops are the drops lane's;
             // no combat row asserts them.
             Self::Chicken => vec![],
+            // LIMIT: the parrot feather drops (1–2, `loot_table/entities/
+            // parrot.json`) are the drops lane's; no combat row asserts them.
+            Self::Parrot => vec![],
             // LIMIT: the wither nether-star drops are the drops lane's;
             // no combat row asserts them.
             Self::WitherBoss => vec![],
@@ -731,6 +752,10 @@ pub(super) struct Mob {
     /// summon NBT. Only a tamed wolf retaliates for its owner, so this is
     /// set at spawn and never changes.
     pub owner: Option<i32>,
+    /// `ShoulderRidingEntity.rideCooldownCounter`: incremented once per
+    /// entity tick (`ShoulderRidingEntity.tick`); `canSitOnShoulder()` is
+    /// `counter > 100` (RIDE_COOLDOWN = 100).
+    pub ride_cooldown: u32,
     /// `Entity.noAi` (`NoAI:1b`): the mob never runs AI goals (no chase,
     /// attack or wander); physics, fire and damage still tick.
     pub no_ai: bool,
@@ -1128,6 +1153,7 @@ impl InstanceDir {
             ticks_frozen: 0,
             hazard_tick: 0,
             owner: None,
+            ride_cooldown: 0,
             no_ai: false,
             no_gravity: false,
             uuid: None,
@@ -2119,6 +2145,98 @@ impl InstanceDir {
         true
     }
 
+    /// `Player.hurtServer` → `ServerPlayer.removeEntitiesOnShoulder`,
+    /// queued by [`crate::gameplay::State::hurt_phase`] and drained with
+    /// the world tick: `timeEntitySatOnShoulder + 20 < gameTime` respawns
+    /// the shoulder entity at the player (`respawnEntityOnShoulder` →
+    /// `AddEntity`, `EntitySpawnReason.LOAD`, `setOwner`); inside the
+    /// window the parrot stays on the shoulder.
+    pub(super) fn sim_tick_shoulders(&mut self, now: Instant) {
+        let ids: Vec<i32> = self.members.keys().copied().collect();
+        for pid in ids {
+            let Some(member) = self.members.get(&pid) else {
+                continue;
+            };
+            let Some(shared) = member.game.clone() else {
+                continue;
+            };
+            let owner_pos = member.pending.lock().unwrap().latest.state.position;
+            let expired = {
+                let mut game = shared.lock().unwrap();
+                if !game.shoulder_drop_pending {
+                    continue;
+                }
+                game.shoulder_drop_pending = false;
+                game.shoulder
+                    .is_some_and(|sh| sh.sat_tick + 20 < game.tick(now))
+            };
+            if !expired {
+                // `removeEntitiesOnShoulder`'s guard fails: the parrot
+                // keeps the shoulder (no `AddEntity`, no clear).
+                continue;
+            }
+            let taken = {
+                let mut game = shared.lock().unwrap();
+                game.shoulder.take()
+            };
+            let Some(sh) = taken else {
+                continue;
+            };
+            // The sitting entity left the world when it sat; the respawn is
+            // a fresh `AddEntity` at the player's position.
+            if let Some(new_id) = self.sim_spawn_mob(sh.kind, owner_pos, None, None, now)
+                && let Some(m) = self.mobs.entities.get_mut(&new_id)
+            {
+                // `respawnEntityOnShoulder`: `tamed.setOwner(this)`.
+                m.owner = Some(pid);
+            }
+        }
+    }
+
+    /// `/tp @e[type=<mob>,limit=1] <player>` (`TeleportCommand` →
+    /// `Entity.teleportTo`): the entity moves to the destination and the
+    /// chunk trackers resync — trackers that no longer see it receive
+    /// `RemoveEntities`, new ones `AddEntity` (`sync_mob_viewers`).
+    /// LIMIT: no passengers, look or dimension handling; the motion reset
+    /// follows `TeleportTransition(..., Vec3.ZERO, ...)`.
+    pub(super) fn sim_teleport_mob(&mut self, kind: MobKind, from: [f64; 3], dest: i32) -> bool {
+        let d2 = |p: [f64; 3]| (0..3).map(|i| (p[i] - from[i]).powi(2)).sum::<f64>();
+        let Some((&id, _)) = self
+            .mobs
+            .entities
+            .iter()
+            .filter(|(_, m)| m.kind == kind)
+            .min_by(|(_, a), (_, b)| d2(a.position).total_cmp(&d2(b.position)))
+        else {
+            return false;
+        };
+        let Some(member) = self.members.get(&dest) else {
+            return false;
+        };
+        let pos = member.pending.lock().unwrap().latest.state.position;
+        let Some(mut mob) = self.mobs.entities.remove(&id) else {
+            return false;
+        };
+        mob.position = pos;
+        mob.velocity = [0.0; 3];
+        mob.motion_sync.tracker = presence::MoveTracker::new(
+            EntitySnapshot {
+                position: pos,
+                rotation: [0.0; 2],
+                on_ground: false,
+                crouching: false,
+                sprinting: false,
+            },
+            0.0,
+        );
+        let mut viewers = std::mem::take(&mut mob.viewers);
+        let spawn = mob.spawn_packets(id);
+        self.sync_mob_viewers(id, pos, &mut viewers, &spawn, &[]);
+        mob.viewers = viewers;
+        self.mobs.entities.insert(id, mob);
+        true
+    }
+
     pub(super) fn sim_tick_mobs(&mut self, ctx: &WorldCtx, now: Instant) {
         if self.members.is_empty() || self.mobs.entities.is_empty() {
             return;
@@ -2169,6 +2287,56 @@ impl InstanceDir {
                     (m.velocity, Vec::new())
                 });
                 continue;
+            }
+
+            if mob.kind == MobKind::Parrot {
+                // `ShoulderRidingEntity.tick`: `++rideCooldownCounter` runs
+                // every entity tick, before `super.tick`'s goal pass.
+                mob.ride_cooldown = mob.ride_cooldown.saturating_add(1);
+                // `LandOnOwnersShoulderGoal`: `canUse` — the owner is a
+                // player, not ordered to sit, and `canSitOnShoulder()`
+                // (`rideCooldownCounter > RIDE_COOLDOWN` = 100); `tick` —
+                // the two bounding boxes intersect →
+                // `ShoulderRidingEntity.setEntityOnShoulder` → `discard`
+                // (`RemoveEntities`). `ServerPlayer.setEntityOnShoulder`
+                // stores the tag on a free side and sets
+                // `timeEntitySatOnShoulder = gameTime`.
+                // LIMIT: the owner-side `canUse` conditions SmolMC never
+                // varies here (spectator, flying, in-water, powder snow,
+                // `isOrderedToSit`) and the goal's leash/sitting-pose
+                // guards are not modelled; the box intersection is the
+                // observable the shoulder rows assert.
+                if !mob.no_ai
+                    && mob.ride_cooldown > 100
+                    && let Some(pid) = mob.owner
+                {
+                    let mut landed = false;
+                    if let Some(member) = self.members.get(&pid) {
+                        let owner_pos = member.pending.lock().unwrap().latest.state.position;
+                        if mob.aabb().intersects(Aabb::player(owner_pos, false))
+                            && let Some(shared) = member.game.clone()
+                        {
+                            let mut game = shared.lock().unwrap();
+                            if !game.dead && game.shoulder.is_none() {
+                                game.shoulder = Some(gameplay::Shoulder {
+                                    mob: id,
+                                    kind: mob.kind,
+                                    sat_tick: game.tick(now),
+                                });
+                                landed = true;
+                            }
+                        }
+                    }
+                    if landed {
+                        // `ShoulderRidingEntity.setEntityOnShoulder`:
+                        // `player.setEntityOnShoulder(nbt)` then
+                        // `this.discard()` → `RemoveEntities` to the
+                        // trackers.
+                        let viewers = std::mem::take(&mut mob.viewers);
+                        self.mob_despawn(id, viewers);
+                        continue;
+                    }
+                }
             }
 
             if mob.kind == MobKind::ArmorStand {

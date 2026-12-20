@@ -423,6 +423,12 @@ pub struct State {
     /// damage is non-zero, so the queue is fed from `hurt_phase`'s
     /// `remaining != 0.` branch (the port's `actuallyHurt` gate).
     pub damage_vibrations: std::collections::VecDeque<([f64; 3], Instant)>,
+    /// `ServerPlayer.getShoulderEntityLeft/Right` (minimal single-side
+    /// storage): the sitting `ShoulderRidingEntity`, if any.
+    pub shoulder: Option<Shoulder>,
+    /// `Player.hurtServer` → `removeEntitiesOnShoulder`, queued by
+    /// `hurt_phase` for the world tick's `sim_tick_shoulders` pass.
+    pub shoulder_drop_pending: bool,
     /// The entity this player rides (`Entity.isPassenger`): the vehicle id.
     pub vehicle: Option<i32>,
     /// When the ride started: `Player.tick` clears `onGround` for passengers
@@ -432,6 +438,20 @@ pub struct State {
     /// `ServerPlayer.getKnownMovement` of a passenger whose vehicle it does
     /// not control: the vehicle's delta movement (the sweep speed source).
     pub vehicle_motion: [f64; 3],
+}
+
+/// `ServerPlayer` shoulder storage (minimal: one side — `setShoulderEntity-
+/// Left/Right` hold the entity tag, `timeEntitySatOnShoulder` the sit game
+/// time). `respawnEntityOnShoulder` needs the kind for its `AddEntity`.
+#[derive(Clone, Copy)]
+pub struct Shoulder {
+    /// The sitting mob's entity id.
+    pub mob: i32,
+    /// `ShoulderRidingEntity` kind recorded at sit time.
+    pub kind: crate::replication::mobs::MobKind,
+    /// `timeEntitySatOnShoulder`: `level().getGameTime()` at
+    /// `setEntityOnShoulder`.
+    pub sat_tick: u64,
 }
 
 pub(crate) enum OpenMenu {
@@ -607,6 +627,8 @@ impl State {
             block_at: now,
             known_position: spawn,
             damage_vibrations: std::collections::VecDeque::new(),
+            shoulder: None,
+            shoulder_drop_pending: false,
             vehicle: None,
             mounted_at: None,
             vehicle_motion: [0.; 3],
@@ -1008,7 +1030,22 @@ impl State {
         packet_phase: bool,
         source: HitSource,
     ) -> Option<(f32, bool)> {
-        if self.dead || !damage.is_finite() || damage <= 0. {
+        if self.dead {
+            return None;
+        }
+        // `Player.hurtServer`: `removeEntitiesOnShoulder()` runs for every
+        // hit that passes the invulnerability and death checks, before
+        // difficulty scaling and the hurt-cooldown window (even a
+        // cooldown-rejected hit drops the shoulder entities). The world
+        // tick's `sim_tick_shoulders` applies the
+        // `timeEntitySatOnShoulder + 20 < gameTime` rule. LIMIT: the
+        // blocked/zero-damage paths (`hurt_zero`, `blocked_hit`) do not
+        // pass through `hurt_phase`, where vanilla's `hurtServer` would
+        // still run the shoulder removal.
+        if self.shoulder.is_some() {
+            self.shoulder_drop_pending = true;
+        }
+        if !damage.is_finite() || damage <= 0. {
             return None;
         }
         let tick = self.cooldown_tick(now, packet_phase);

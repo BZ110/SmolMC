@@ -280,6 +280,15 @@ pub enum WorldOp {
         kind: mobs::MobKind,
         reply: Option<oneshot::Sender<usize>>,
     },
+    /// `/tp @e[type=<mob>,limit=1] <player>` (`TeleportCommand`): moves the
+    /// nearest mob of `kind` (from the command source position `from`) onto
+    /// the `dest` player; the reply says whether a mob existed.
+    TeleportMob {
+        kind: mobs::MobKind,
+        from: [f64; 3],
+        dest: i32,
+        reply: Option<oneshot::Sender<bool>>,
+    },
     WorldInfo {
         reply: oneshot::Sender<(usize, usize, i64)>,
     },
@@ -1036,6 +1045,11 @@ impl Directory {
                                 if let Some(ctx) = index.world_ctx() {
                                     index.sim_tick_mobs(&ctx, now);
                                 }
+                                // `Player.hurtServer` → `removeEntitiesOnShoulder`
+                                // queued by `hurt_phase`: the
+                                // `timeEntitySatOnShoulder + 20 < gameTime`
+                                // window is evaluated with the world tick.
+                                index.sim_tick_shoulders(now);
                                 // `tickChildren`: packets after the entity
                                 // ticks, then one `sendChanges` pass for the
                                 // batched `VehicleEntity` data.
@@ -1105,7 +1119,12 @@ impl Directory {
                 || i.vibration.has_sensors()
                 // `LivingEntity.updateUsingItem`: a spear in use runs its
                 // contact pass every tick, so the instance must keep ticking.
-                || i.has_active_spear_use())
+                || i.has_active_spear_use()
+                // `Player.hurtServer` queued a `removeEntitiesOnShoulder`
+                // removal: the 20-tick window is evaluated with the world
+                // tick, so the instance keeps ticking even though the
+                // sitting parrot is no longer in the mob list.
+                || i.has_pending_shoulder_drop())
             .then_some(i.item_next);
             let fluid = i.fluids.next_due();
             let block = i.block_deadlines.first().map(|e| e.0);

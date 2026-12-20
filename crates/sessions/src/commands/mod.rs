@@ -45,7 +45,8 @@ pub use combat::finish_damage;
 use dispatch::{Level, parse_error_messages};
 pub(crate) use handlers::stack_display;
 pub use handlers::{
-    ClockOp, finish_clock, finish_dismount, finish_ride, finish_summon, finish_world_info,
+    ClockOp, finish_clock, finish_dismount, finish_ride, finish_summon, finish_teleport_mob,
+    finish_world_info,
 };
 use ops::{Operators, Target};
 pub use reader::CommandError;
@@ -142,6 +143,12 @@ pub enum Deferred {
         attr: Component,
         target: Component,
         value: f64,
+    },
+    /// `/tp @e[type=<mob>,limit=1] <player>`: whether the mob existed.
+    TeleportMob {
+        rx: tokio::sync::oneshot::Receiver<bool>,
+        target: Component,
+        dest: Component,
     },
 }
 

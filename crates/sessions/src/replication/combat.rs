@@ -3296,6 +3296,18 @@ impl InstanceDir {
         })
     }
 
+    /// `Player.hurtServer` → `removeEntitiesOnShoulder` queued by
+    /// `hurt_phase`: the instance must keep ticking to evaluate the
+    /// `timeEntitySatOnShoulder + 20 < gameTime` window, even though the
+    /// sitting parrot is no longer in the mob list.
+    pub(super) fn has_pending_shoulder_drop(&self) -> bool {
+        self.members.values().any(|m| {
+            m.game
+                .as_ref()
+                .is_some_and(|g| g.lock().unwrap().shoulder_drop_pending)
+        })
+    }
+
     pub(super) fn has_active_hazards(&self) -> bool {
         if self.members.is_empty() {
             return false;
@@ -9711,6 +9723,7 @@ pub(super) fn mob_type_name(kind: super::mobs::MobKind) -> &'static str {
         MobKind::Evoker => "evoker",
         MobKind::ElderGuardian => "elder_guardian",
         MobKind::Chicken => "chicken",
+        MobKind::Parrot => "parrot",
         MobKind::WitherBoss => "wither",
         MobKind::Witch => "witch",
         MobKind::SulfurCube => "sulfur_cube",

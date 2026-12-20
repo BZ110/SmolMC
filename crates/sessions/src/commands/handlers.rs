@@ -1547,7 +1547,18 @@ fn fmt_f(v: f64) -> String {
 
 pub fn teleport(ctx: &mut Ctx<'_>) -> R {
     let targets = if ctx.arg("targets").is_some() {
-        ctx.entities("targets")?
+        match ctx.entities("targets") {
+            Ok(targets) => targets,
+            // `EntityArgument` selects mobs too (`EntitySelectorOptions`
+            // `type=`): SmolMC resolves players only, so the mob path runs
+            // when no player matched a non-player `type=` filter.
+            Err(notfound) => {
+                return match mob_type_filter(ctx, "targets") {
+                    Some((kind, path)) => teleport_mob(ctx, kind, &path),
+                    None => Err(notfound),
+                };
+            }
+        }
     } else {
         vec![ctx.source_player()?]
     };
@@ -1602,6 +1613,70 @@ pub fn teleport(ctx: &mut Ctx<'_>) -> R {
     };
     ctx.success(msg, true);
     Ok(targets.len() as i32)
+}
+
+/// The `@e[type=<mob>]` kind and registry path a selector carries (the
+/// `kill` pattern); `None` when every `type=` filter is `player` or unknown.
+fn mob_type_filter(
+    ctx: &Ctx<'_>,
+    name: &str,
+) -> Option<(crate::replication::mobs::MobKind, String)> {
+    let sel = ctx.selector(name)?;
+    for f in &sel.filters {
+        if let Filter::Type(path, false) = f
+            && path.as_str() != "player"
+            && let Some(kind) = crate::replication::mobs::MobKind::from_name(path)
+        {
+            return Some((kind, path.as_str().to_owned()));
+        }
+    }
+    None
+}
+
+/// `/tp @e[type=<mob>,limit=1] <player>` (`TeleportCommand.teleportToEntity`
+/// on mobs): `EntityArgument.entity` resolves the destination, then
+/// `WorldOp::TeleportMob` moves the nearest mob of the kind from the source
+/// position. The success message names the entity type
+/// (`entity.getDisplayName`); a missing mob reports the target error
+/// vanilla's `EntityArgument.getEntities` would have thrown. LIMIT: only the
+/// single-kind `type=` selector — no mixed player+mob target lists.
+fn teleport_mob(ctx: &mut Ctx<'_>, kind: crate::replication::mobs::MobKind, path: &str) -> R {
+    let dest = ctx.entity("destination")?;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    world_op(
+        ctx,
+        WorldOp::TeleportMob {
+            kind,
+            from: ctx.src.pos,
+            dest: dest.entity,
+            reply: Some(tx),
+        },
+    )?;
+    ctx.deferred.push(Deferred::TeleportMob {
+        rx,
+        target: Component::translatable(format!("entity.minecraft.{path}"), Vec::new()),
+        dest: dest.display_name(),
+    });
+    Ok(1)
+}
+
+pub fn finish_teleport_mob(ctx: &mut Ctx<'_>, moved: bool, target: Component, dest: Component) {
+    if moved {
+        ctx.success(
+            tr(
+                "commands.teleport.success.entity.single",
+                vec![target.into(), dest.into()],
+            ),
+            true,
+        );
+    } else {
+        // `EntityArgument.getEntities` threw `argument.entity.notfound.entity`
+        // before the teleport ran.
+        ctx.failure(Component::translatable(
+            "argument.entity.notfound.entity",
+            Vec::new(),
+        ));
+    }
 }
 
 // ---------------------------------------------------------------------------

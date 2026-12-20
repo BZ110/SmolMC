@@ -1438,6 +1438,16 @@ impl Service {
                     Ok(Ok(set)) => commands::finish_attribute(&mut ctx, set, attr, target, value),
                     _ => ctx.failure(smolmc_protocol_777::text::Component::key("command.failed")),
                 },
+                commands::Deferred::TeleportMob { rx, target, dest } => {
+                    match tokio::time::timeout(Duration::from_secs(2), rx).await {
+                        Ok(Ok(moved)) => {
+                            commands::finish_teleport_mob(&mut ctx, moved, target, dest)
+                        }
+                        _ => {
+                            ctx.failure(smolmc_protocol_777::text::Component::key("command.failed"))
+                        }
+                    }
+                }
             }
         }
     }

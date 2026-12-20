@@ -540,6 +540,9 @@ pub const ENTITY_BLAZE: i32 = 14;
 /// `minecraft:wither_skeleton` network id (harness `ENTITY_TYPES` index 150).
 pub const ENTITY_WITHER_SKELETON: i32 = 150;
 pub const ENTITY_FISHING_BOBBER: i32 = 160;
+/// `EntityTypes.PARROT` (generated ENTITY_TYPES index 99, verified against
+/// `vanilla_likeness::generated::ids::ENTITY_TYPES`).
+pub const ENTITY_PARROT: i32 = 99;
 
 pub const EFFECT_SPEED: i32 = 0;
 pub const EFFECT_SLOWNESS: i32 = 1;

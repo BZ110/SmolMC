@@ -644,6 +644,17 @@ impl InstanceDir {
                     let _ = tx.send(killed);
                 }
             }
+            WorldOp::TeleportMob {
+                kind,
+                from,
+                dest,
+                reply,
+            } => {
+                let moved = self.sim_teleport_mob(kind, from, dest);
+                if let Some(tx) = reply {
+                    let _ = tx.send(moved);
+                }
+            }
             // `ServerClockManager.tick` stops while `advance_time` is
             // false; `onGameRuleChanged` broadcasts a full clock sync.
             WorldOp::AdvanceTime { enabled } => {
