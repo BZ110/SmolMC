@@ -1,5 +1,16 @@
 # Engineering Milestone & Test-Run Log
 
+## 2026-12-19 · phantom/ghast family (13 stock witnesses + 9 masked duals + self-check)
+
+Committed `725da6f` + fold `5d41364` on `666291e` (local, NOT pushed).
+Cadence/size/swoop/burn/cat/reflected-kill laws; tolerant keep_ghast
+fixture; ~17% env-flake residual documented with retry protocol. Gate-1
+automated non-author review ACCEPT_WITH_RESIDUALS (NOT independent human
+review) → F1-F3 coordinator fold; live SmolMC 9 uniform
+ENT-edge_phantom_ghast-01 reds + self-check rc=101 reproduced on folded
+bytes; live unmodified Stock 26.3 13/13 threads=1; Gate-4 M1-M4 + anchor
+rejection. See [HANDOFF.md](vanilla-likeness/HANDOFF.md).
+
 ## 2026-12-19 · trio family polar bear/panda/parrot (16 dual scenarios + self-check)
 
 Committed `d3f3207` on `536b52d` (local, NOT pushed). Attack cadence/

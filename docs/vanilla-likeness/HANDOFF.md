@@ -1,5 +1,27 @@
 # vanilla-likeness HANDOFF (resume here)
 
+## edge_tax_phgh_* (phantom + ghast) integrated, 2026-12-19
+
+Based on `666291e`, committed `725da6f` (tests) + `5d41364` (validator
+fold; checkpoints now) — local, NOT pushed. **Gate-1 fresh validator
+ACCEPT_WITH_RESIDUALS (automated non-author review; NOT independent human
+review)**: all 9 law rows + 4 probes re-derive from `unz/`. Ghost
+charge-cadence 1015@T+9 / 1016+fireball@T+19 / re-fire +60 (tolerant
+keep_ghast fixture — stock @e intermittently misses a living ghast,
+plain ~40% / tolerant ~17%, loud-failing retry-stable residual);
+phantom size-NBT idx-16 INT clamp [0,64] + attack 6+size; swoop strike
+(vol 10.0, levelEvent 1039, creative rejection, midnight pin); burn-daylight
+(P3-verified feasible); cat fear (CLASSIC pinned, position-based hiss);
+reflected kill (disc loot chain). Fold: F1 `/summon fireball` IS live
+(handlers.rs:1272) — BARE entity, mask conclusion unaffected; F2 citations;
+F3 env-flake note shipped. Gate-2 reproduced twice on committed/folded
+bytes (shard-lz_6jirc / shard-pczw7y75); Gate-3 stock 13/13 threads=1
+(author) + 11/13+2 transient re-run greens (validator independent); Gate-4
+M1-M4 killed + pitch anchor rejected. ORDERING DEVIATION: gate-1 ran AFTER
+integration this wave (disclosed; fix-forward). Next: projl/AEC author IN
+FLIGHT (op-gate blocker under classification), then remainder cluster →
+final re-inventory.
+
 ## edge_tax_land_polarbear/panda/parrot trio integrated, 2026-12-19
 
 Based on `536b52d`, committed `d3f3207` (local, NOT pushed). **Gate-1
