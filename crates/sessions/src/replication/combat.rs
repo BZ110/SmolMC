@@ -9417,9 +9417,12 @@ impl InstanceDir {
         }
         // `Player.tick`: the attack ticker resets only when the held stack is
         // no longer the same item (`!ItemStack.isSameItem(last, mainHand)`);
-        // a damage/count/component delta keeps the charge.
+        // a damage/count/component delta keeps the charge. The reset runs
+        // AFTER the tick's `++attackStrengthTicker`, consuming the first
+        // post-switch tick (`reset_charge_item_switch`, k ticks → ticker
+        // k - 1); it is not the immediate `onAttack`/`handlePunch` reset.
         if old.id() != game.inventory.main().id() {
-            game.reset_charge(now);
+            game.reset_charge_item_switch(now);
         }
     }
 }

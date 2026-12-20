@@ -859,6 +859,22 @@ impl State {
     pub fn reset_charge(&mut self, now: Instant) {
         self.last_attack = self.tick(now) + 1;
     }
+    /// `Player.tick` item-switch reset. Vanilla increments
+    /// `attackStrengthTicker` FIRST and only then checks
+    /// `!ItemStack.isSameItem(lastItemInMainHand, mainHand)` and calls
+    /// `resetAttackStrengthTicker()`, so the first tick after a main-hand
+    /// change consumes its increment: k ticks after the switch the ticker is
+    /// `k - 1` (`getAttackStrengthScale(0.5F)` reads `(ticker + 0.5) /
+    /// delay`). A `+2` baseline makes `charge` report `k - 1` elapsed ticks
+    /// (saturating at 0), unlike `reset_charge` whose `+1` baseline credits
+    /// the reset tick itself (correct for `onAttack`/`handlePunch`, which
+    /// reset the ticker immediately at packet time). LIMIT: an attack at the
+    /// same packet boundary as the switch (k = 0) is not vanilla-pinned —
+    /// vanilla has not reset yet there (the previous item's carried ticker
+    /// still applies), while this baseline clamps the elapsed time to 0.
+    pub fn reset_charge_item_switch(&mut self, now: Instant) {
+        self.last_attack = self.tick(now) + 2;
+    }
     /// `ServerGamePacketListenerImpl.hasClientLoaded`:
     /// `!waitingForRespawn && clientLoadTimeoutTimer <= 0`.
     pub fn client_loaded(&self, now: Instant) -> bool {
