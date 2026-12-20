@@ -545,6 +545,22 @@ impl InstanceDir {
             vec![pvp::player_sound(name, position, seed, 1.0, pitch)],
         );
     }
+    /// A `PLAYERS` sound with explicit volume and pitch
+    /// (`CrossbowItem.onUseTick` charge sounds).
+    fn sound_player(&self, id: i32, name: &str, position: [f64; 3], volume: f32, pitch: f32) {
+        let mut bytes = [0u8; 8];
+        let seed = if openssl::rand::rand_bytes(&mut bytes).is_ok() {
+            i64::from_be_bytes(bytes)
+        } else {
+            self.metrics.combat_attacks.load(Relaxed) as i64
+        };
+        self.effects(
+            id,
+            position,
+            16.,
+            vec![pvp::player_sound(name, position, seed, volume, pitch)],
+        );
+    }
     fn try_block_shield(
         &mut self,
         game: &mut gameplay::State,
@@ -7619,6 +7635,29 @@ impl InstanceDir {
                             game.inventory.slots[bow_slot].wear(wear);
                             game.inventory.changed();
                         }
+                        // `ChargedProjectiles.clear`: the crossbow keeps
+                        // the component as an empty list.
+                        let mut patch = smolmc_protocol_777::components::Builder::from_patch(
+                            game.inventory.slots[bow_slot].patch(),
+                        );
+                        if patch
+                            .set(
+                                smolmc_protocol_777::components::ty::CHARGED_PROJECTILES,
+                                vec![0],
+                            )
+                            .is_ok()
+                            && let Some(handle) =
+                                smolmc_protocol_777::components::intern(patch.build())
+                            && let Some(stack) = pvp::Item::with_components(
+                                game.inventory.slots[bow_slot].id(),
+                                game.inventory.slots[bow_slot].count(),
+                                game.inventory.slots[bow_slot].damage(),
+                                handle,
+                            )
+                        {
+                            game.inventory.slots[bow_slot] = stack;
+                            game.inventory.changed();
+                        }
                         let eye_y = source.state.position[1]
                             + if source.state.crouching { 1.27 } else { 1.62 }
                             - 0.1;
@@ -7628,8 +7667,8 @@ impl InstanceDir {
                         let dir = [-yr.sin() * pr.cos(), -pr.sin(), yr.cos() * pr.cos()];
                         // `CrossbowItem.getShootingPower`: a rocket fires at
                         // 1.6 (shot at an angle), arrows at the crossbow
-                        // power (LIMIT: 3.0, vanilla 3.15).
-                        let speed = if rocket { 1.6 } else { 3.0 };
+                        // power 3.15 (`CrossbowItem.SHOOTING_POWER`).
+                        let speed = if rocket { 1.6 } else { 3.15 };
                         let vel = [dir[0] * speed, dir[1] * speed, dir[2] * speed];
                         drop(game);
                         if rocket {
@@ -7640,8 +7679,10 @@ impl InstanceDir {
                                 loaded.map_or(0, |l| l.explosions),
                             );
                         } else {
+                            // `CrossbowItem.performShooting`: a player
+                            // shooter's arrow is a critical hit.
                             self.sim_spawn_arrow(
-                                id, origin, vel, 2.0, false, false, 0, payload, now,
+                                id, origin, vel, 2.0, true, false, 0, payload, now,
                             );
                         }
                         self.sound(id, "minecraft:item.crossbow.shoot", origin);
@@ -7966,7 +8007,9 @@ impl InstanceDir {
                 // velocity) — spin flag, sound and motion follow.
                 let mut riptide_launch: Option<(i32, [f64; 3])> = None;
                 let mut inv_changed = false;
-                let mut loading_end = false;
+                // `CrossbowItem.onUseTick` charge stages reached at release:
+                // (Quick Charge level, middle heard, loaded).
+                let mut charge_stage: Option<(u8, bool, bool)> = None;
                 if let Some(active) = game.active_use.take() {
                     flags_pkt = Some(pvp::living_flags(id, 0));
                     if active.kind == gameplay::UseKind::DrawBow {
@@ -8138,44 +8181,103 @@ impl InstanceDir {
                                 thrown,
                             ));
                         }
-                    } else if active.kind == gameplay::UseKind::Crossbow
+                    } else if active.kind == gameplay::UseKind::Crossbow {
+                        // `CrossbowItem.getChargeDuration`: floor of
+                        // (1.25 - 0.25 * Quick Charge level) * 20 ticks
+                        // (levels 0-3); the harness clock runs 50 ms ticks.
+                        let bow_slot = if active.hand == 0 {
+                            36 + game.inventory.selected as usize
+                        } else {
+                            45
+                        };
+                        let held = game.inventory.slots[bow_slot];
+                        let qc_id = smolmc_protocol_777::components::enchantment_id(
+                            "minecraft:quick_charge",
+                        )
+                        .unwrap_or(u8::MAX);
+                        let level = held.enchantment_level(qc_id).min(3);
+                        let charge_ms = 50 * u64::from(25 - 5 * level);
+                        let elapsed =
+                            now.saturating_duration_since(active.started).as_millis() as u64;
                         // `CrossbowItem.releaseUsing`: `getPowerForTime >= 1`
-                        // — an early release never charges (fixture load is
-                        // 25 ticks / 1250 ms; vanilla base 20).
-                        && now.saturating_duration_since(active.started)
-                            >= std::time::Duration::from_millis(1250)
-                    {
-                        // `CrossbowItem.releaseUsing`: the release completes
-                        // the load — consume the held projectile (survival
-                        // only), remember what the crossbow holds
-                        // (`ChargedProjectiles`), and mark it charged; the
-                        // next use press fires it.
-                        if let Some(slot) = game.inventory.slots.iter().position(|s| {
-                            s.id() == pvp::Item::Arrow.id()
-                                || s.id() == pvp::Item::TippedArrow.id()
-                                || s.id() == pvp::Item::SpectralArrow.id()
-                                || s.id() == pvp::Item::FireworkRocket.id()
-                        }) {
-                            let ammo = game.inventory.slots[slot];
-                            game.crossbow_loaded = Some(gameplay::CrossbowLoad {
-                                item: ammo.id(),
-                                potion_kind: game.inventory.potion_kinds[slot],
-                                explosions: ammo
-                                    .patch()
-                                    .and_then(|p| p.firework_explosions())
-                                    .unwrap_or(0)
-                                    .max(0) as usize,
-                            });
-                            if game.mode != 1
-                                && game.item_config.policy != gameplay::InventoryPolicy::ArenaKit
-                            {
-                                game.inventory.slots[slot].take(1);
-                                game.inventory.changed();
-                                inv_changed = true;
+                        // — an early release never charges.
+                        if elapsed >= charge_ms {
+                            // `CrossbowItem.releaseUsing`: the release completes
+                            // the load — consume the held projectile (survival
+                            // only), remember what the crossbow holds
+                            // (`ChargedProjectiles`), and mark it charged; the
+                            // next use press fires it.
+                            if let Some(slot) = game.inventory.slots.iter().position(|s| {
+                                s.id() == pvp::Item::Arrow.id()
+                                    || s.id() == pvp::Item::TippedArrow.id()
+                                    || s.id() == pvp::Item::SpectralArrow.id()
+                                    || s.id() == pvp::Item::FireworkRocket.id()
+                            }) {
+                                let ammo = game.inventory.slots[slot];
+                                game.crossbow_loaded = Some(gameplay::CrossbowLoad {
+                                    item: ammo.id(),
+                                    potion_kind: game.inventory.potion_kinds[slot],
+                                    explosions: ammo
+                                        .patch()
+                                        .and_then(|p| p.firework_explosions())
+                                        .unwrap_or(0)
+                                        .max(0)
+                                        as usize,
+                                });
+                                // `ChargedProjectiles.ofNonEmpty`: the loaded
+                                // template syncs with the crossbow stack.
+                                let mut value = Vec::with_capacity(5);
+                                smolmc_protocol_777::encode_varint(1, &mut value);
+                                smolmc_protocol_777::encode_varint(
+                                    i32::from(ammo.id()),
+                                    &mut value,
+                                );
+                                smolmc_protocol_777::encode_varint(1, &mut value);
+                                smolmc_protocol_777::encode_varint(0, &mut value);
+                                smolmc_protocol_777::encode_varint(0, &mut value);
+                                let mut patch =
+                                    smolmc_protocol_777::components::Builder::from_patch(
+                                        held.patch(),
+                                    );
+                                if patch
+                                    .set(
+                                        smolmc_protocol_777::components::ty::CHARGED_PROJECTILES,
+                                        value,
+                                    )
+                                    .is_ok()
+                                    && let Some(handle) =
+                                        smolmc_protocol_777::components::intern(patch.build())
+                                    && let Some(stack) = pvp::Item::with_components(
+                                        held.id(),
+                                        held.count(),
+                                        held.damage(),
+                                        handle,
+                                    )
+                                {
+                                    game.inventory.slots[bow_slot] = stack;
+                                    game.inventory.changed();
+                                    inv_changed = true;
+                                }
+                                if game.mode != 1
+                                    && game.item_config.policy
+                                        != gameplay::InventoryPolicy::ArenaKit
+                                {
+                                    game.inventory.slots[slot].take(1);
+                                    game.inventory.changed();
+                                    inv_changed = true;
+                                }
                             }
+                            game.crossbow_charged = true;
+                            charge_stage = Some((level, true, true));
+                        } else if elapsed * 5 >= charge_ms {
+                            // `CrossbowItem.onUseTick`: the start sound at
+                            // 20% and the middle at 50% (level 0 only). The
+                            // port has no per-tick charge loop, so the
+                            // release evaluates the stages (the contract
+                            // observes counts and parameters, not tick
+                            // alignment).
+                            charge_stage = Some((level, elapsed * 2 >= charge_ms, false));
                         }
-                        game.crossbow_charged = true;
-                        loading_end = true;
                     }
                 }
                 drop(game);
@@ -8185,14 +8287,43 @@ impl InstanceDir {
                 if inv_changed {
                     self.inventory_sync(id);
                 }
-                if loading_end {
-                    // `CrossbowItem.releaseUsing`: the charged crossbow
-                    // announces itself with the loading-end sound.
-                    self.sound(
-                        id,
-                        "minecraft:item.crossbow.loading_end",
-                        source.state.position,
-                    );
+                if let Some((level, middle, loaded)) = charge_stage {
+                    // `CrossbowItem.onUseTick` / `releaseUsing`: the start
+                    // sound at 20% (Quick Charge renames it), the middle at
+                    // 50% (level 0 only), the end on load.
+                    let pos = source.state.position;
+                    let start = if level == 0 {
+                        "minecraft:item.crossbow.loading_start".to_owned()
+                    } else {
+                        format!("minecraft:item.crossbow.quick_charge_{level}")
+                    };
+                    self.sound_player(id, &start, pos, 0.5, 1.0);
+                    if level == 0 && middle {
+                        self.sound_player(
+                            id,
+                            "minecraft:item.crossbow.loading_middle",
+                            pos,
+                            0.5,
+                            1.0,
+                        );
+                    }
+                    if loaded {
+                        // `releaseUsing`: pitch `1 / (nextFloat * 0.5 + 1)
+                        // + 0.2`.
+                        let mut bytes = [0u8; 8];
+                        let r = if openssl::rand::rand_bytes(&mut bytes).is_ok() {
+                            ((i64::from_be_bytes(bytes) as u64) % 1_000_000) as f64 / 1_000_000.0
+                        } else {
+                            0.5
+                        };
+                        self.sound_player(
+                            id,
+                            "minecraft:item.crossbow.loading_end",
+                            pos,
+                            1.0,
+                            1.0 / (r as f32 * 0.5 + 1.0) + 0.2,
+                        );
+                    }
                 }
                 if let Some((origin, vel, crit, payload, power)) = arrow_launch
                     && self

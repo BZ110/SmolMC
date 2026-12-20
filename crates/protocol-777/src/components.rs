@@ -42,6 +42,8 @@ pub mod ty {
     pub const STORED_ENCHANTMENTS: u16 = 45;
     /// `DataComponents.POTION_CONTENTS` (`TYPE_NAMES` index 53).
     pub const POTION_CONTENTS: u16 = 53;
+    /// `DataComponents.CHARGED_PROJECTILES` (`TYPE_NAMES` index 51).
+    pub const CHARGED_PROJECTILES: u16 = 51;
     /// `DataComponents.FIREWORKS` (`TYPE_NAMES` index 71).
     pub const FIREWORKS: u16 = 71;
     /// Number of registered component types.
@@ -671,6 +673,20 @@ fn validate(t: u16, r: &mut Reader<'_>) -> Result<(), E> {
             }
             if boolean(r)? {
                 component(r)?;
+            }
+        }
+        ty::CHARGED_PROJECTILES => {
+            // `ChargedProjectiles.STREAM_CODEC`: List<StackTemplate> —
+            // item id, count, then the added/removed component lists.
+            // LIMIT: a nested patch value is refused (SmolMC writes bare
+            // templates only).
+            let count = bounded(r, 0, 1024)?;
+            for _ in 0..count {
+                bounded(r, 0, i32::from(u16::MAX))?;
+                bounded(r, 1, i32::from(u16::MAX))?;
+                if bounded(r, 0, 0)? != 0 || bounded(r, 0, 0)? != 0 {
+                    return Err(E::UnexpectedPacket);
+                }
             }
         }
         _ => return Err(E::UnexpectedPacket),
