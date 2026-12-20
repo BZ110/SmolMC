@@ -1031,6 +1031,32 @@ impl InstanceDir {
             .entities
             .get(&source.causing)
             .is_some_and(|m| m.kind == crate::replication::mobs::MobKind::IronGolem);
+        // `SonicBoom.tick`: a landed boom pushes the victim along the unit
+        // vector from the warden's chest (attachment (0, 1.6, 0)) to the
+        // victim's eye (1.62).
+        let sonic_push = if damage_type == crate::damage::id("minecraft:sonic_boom").unwrap_or(-2)
+            && self
+                .mobs
+                .entities
+                .get(&source.causing)
+                .is_some_and(|m| m.kind == crate::replication::mobs::MobKind::Warden)
+            && let Some(chest) = self
+                .mobs
+                .entities
+                .get(&source.causing)
+                .map(|m| [m.position[0], m.position[1] + 1.6, m.position[2]])
+        {
+            let eye = [
+                target_pose.position[0],
+                target_pose.position[1] + 1.62,
+                target_pose.position[2],
+            ];
+            let d = [eye[0] - chest[0], eye[1] - chest[1], eye[2] - chest[2]];
+            let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+            (len > 1e-6).then(|| [d[0] / len, d[1] / len, d[2] / len])
+        } else {
+            None
+        };
         let mut blocked = false;
         let (old_inv, fresh, velocity) = {
             let mut game = shared.lock().unwrap();
@@ -1128,6 +1154,17 @@ impl InstanceDir {
                             0.
                         };
                     v[1] += 0.4000000059604645 * (1. - resistance);
+                }
+                if let Some(n) = sonic_push {
+                    let resistance =
+                        if game.item_config.policy != gameplay::InventoryPolicy::ArenaKit {
+                            game.inventory.resistance()
+                        } else {
+                            0.
+                        };
+                    v[0] += n[0] * 2.5 * (1. - resistance);
+                    v[1] += n[1] * 0.5 * (1. - resistance);
+                    v[2] += n[2] * 2.5 * (1. - resistance);
                 }
                 let v = gameplay::grounded_player_travel(v);
                 game.velocity = v;
@@ -1503,6 +1540,25 @@ impl InstanceDir {
             [0.0; 3]
         };
         let hurt = self.mob_hurt_attribution(target, amount, impulse, attribution, now);
+        // `Warden.hurtServer`: a direct hit raises anger (+100) and, while
+        // no attack target is set, `setAttackTarget` (the attacker is a
+        // living player and the source is direct) — erasing the roar
+        // target and starting the 200-tick sonic-boom cooldown. The boom
+        // lands 234 ticks out: 200 cooldown + 34 charge ticks.
+        if hurt
+            && target_kind == super::mobs::MobKind::Warden
+            && self
+                .mobs
+                .entities
+                .get(&target)
+                .is_some_and(|m| m.anger_target.is_none())
+            && let Some(causing) = causing
+            && self.members.contains_key(&causing)
+            && let Some(mob) = self.mobs.entities.get_mut(&target)
+        {
+            mob.anger_target = Some((causing, now + std::time::Duration::from_secs(3600)));
+            mob.sonic_boom_at = Some(now + std::time::Duration::from_millis(234 * 50));
+        }
         // `Guardian.hurtServer`: a stationary guardian reflects 2.0 thorns
         // at the direct living attacker unless the damage type avoids
         // `#avoids_guardian_thorns` — thorns itself carries that tag, so
@@ -8418,6 +8474,9 @@ fn mob_type_name(kind: super::mobs::MobKind) -> &'static str {
         MobKind::Shulker => "shulker",
         MobKind::Goat => "goat",
         MobKind::Bee => "bee",
+        MobKind::Axolotl => "axolotl",
+        MobKind::Dolphin => "dolphin",
+        MobKind::Warden => "warden",
         MobKind::Nautilus => "nautilus",
         MobKind::EnderDragon => "ender_dragon",
         MobKind::Stray => "stray",

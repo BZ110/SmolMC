@@ -250,6 +250,10 @@ pub enum WorldOp {
         /// `NeutralMob.readPersistentAngerSaveData`: `AngerTime` (ticks) +
         /// `angry_at` UUID — a summoned bee arrives angry at that entity.
         anger: Option<([u8; 16], i32)>,
+        /// `Axolotl` `Air` summon NBT — the starting air supply.
+        air: Option<i32>,
+        /// `Dolphin` `Moistness` summon NBT — the starting moistness level.
+        moistness: Option<i32>,
         reply: Option<oneshot::Sender<i32>>,
     },
     /// `/kill @e[type=<mob>]`: `Entity.kill` on every mob of `kind`.

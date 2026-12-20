@@ -439,6 +439,12 @@ pub const ENTITY_SHULKER: i32 = 115;
 pub const ENTITY_GOAT: i32 = 63;
 /// `bee` — generated ENTITY_TYPES index.
 pub const ENTITY_BEE: i32 = 11;
+/// `axolotl` — generated ENTITY_TYPES index.
+pub const ENTITY_AXOLOTL: i32 = 7;
+/// `dolphin` — generated ENTITY_TYPES index.
+pub const ENTITY_DOLPHIN: i32 = 36;
+/// `warden` — generated ENTITY_TYPES index.
+pub const ENTITY_WARDEN: i32 = 146;
 /// `block_display` — generated ENTITY_TYPES index.
 pub const ENTITY_BLOCK_DISPLAY: i32 = 15;
 /// `item_display` — generated ENTITY_TYPES index.

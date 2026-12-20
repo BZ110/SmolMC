@@ -1565,6 +1565,8 @@ impl Service {
                     uuid,
                     health,
                     anger: None,
+                    air: None,
+                    moistness: None,
                     reply: Some(tx),
                 },
             )

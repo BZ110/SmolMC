@@ -483,6 +483,8 @@ impl InstanceDir {
                 uuid,
                 health,
                 anger,
+                air,
+                moistness,
                 reply,
             } => {
                 let spawned = self
@@ -541,6 +543,14 @@ impl InstanceDir {
                         pid,
                         Instant::now() + std::time::Duration::from_millis(ticks.max(0) as u64 * 50),
                     ));
+                }
+                // `Axolotl`/`Dolphin` water-state summon NBT.
+                if spawned != 0 && (air.is_some() || moistness.is_some()) {
+                    let Some(mob) = self.mobs.entities.get_mut(&spawned) else {
+                        unreachable!()
+                    };
+                    mob.air = air;
+                    mob.moistness = moistness;
                 }
                 // The spawn packets went out before the NBT flags landed;
                 // a frame's content follows as its own `DATA_ITEM` update.

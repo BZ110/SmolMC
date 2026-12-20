@@ -103,6 +103,19 @@ pub enum MobKind {
     /// ATTACK_DAMAGE 2 (Bee.java:548); `doHurtTarget` stings with
     /// `sting` + poison, and the stung bee dies within 1200 ticks.
     Bee,
+    /// `EntityTypes.AXOLOTL`: `sized(0.75F, 0.42F)`, MAX_HEALTH 14
+    /// (Axolotl.java:415); out of water its air supply drains and at
+    /// `<= -20` it takes `dry_out` 2.0 every 20 ticks.
+    Axolotl,
+    /// `EntityTypes.DOLPHIN`: `sized(0.9F, 0.6F)`, MAX_HEALTH 10
+    /// (Dolphin.java:178); out of water its moistness drains and at
+    /// `<= 0` it takes `dry_out` 1.0 (full hit every 10 ticks).
+    Dolphin,
+    /// `EntityTypes.WARDEN`: `sized(0.9F, 2.9F)`, MAX_HEALTH 500,
+    /// ATTACK_DAMAGE 30 (Warden.java:180); a direct hurt sets the attack
+    /// target with a 200-tick sonic-boom cooldown, then the boom hits for
+    /// `sonic_boom` 10.0 and pushes the victim.
+    Warden,
     /// `EntityTypes.NAUTILUS`: `AbstractNautilus.createAttributes` MAX_HEALTH
     /// 15, `sized(0.875F, 0.95F)`; BODY slot carries nautilus armor.
     Nautilus,
@@ -183,6 +196,9 @@ impl MobKind {
             "shulker" => Some(Self::Shulker),
             "goat" => Some(Self::Goat),
             "bee" => Some(Self::Bee),
+            "axolotl" => Some(Self::Axolotl),
+            "dolphin" => Some(Self::Dolphin),
+            "warden" => Some(Self::Warden),
             "nautilus" => Some(Self::Nautilus),
             "ender_dragon" => Some(Self::EnderDragon),
             "strider" => Some(Self::Strider),
@@ -225,6 +241,9 @@ impl MobKind {
             pvp::ENTITY_SHULKER => Some(Self::Shulker),
             pvp::ENTITY_GOAT => Some(Self::Goat),
             pvp::ENTITY_BEE => Some(Self::Bee),
+            pvp::ENTITY_AXOLOTL => Some(Self::Axolotl),
+            pvp::ENTITY_DOLPHIN => Some(Self::Dolphin),
+            pvp::ENTITY_WARDEN => Some(Self::Warden),
             pvp::ENTITY_NAUTILUS => Some(Self::Nautilus),
             pvp::ENTITY_ENDER_DRAGON => Some(Self::EnderDragon),
             pvp::ENTITY_STRAY => Some(Self::Stray),
@@ -262,6 +281,9 @@ impl MobKind {
             Self::Shulker => pvp::ENTITY_SHULKER,
             Self::Goat => pvp::ENTITY_GOAT,
             Self::Bee => pvp::ENTITY_BEE,
+            Self::Axolotl => pvp::ENTITY_AXOLOTL,
+            Self::Dolphin => pvp::ENTITY_DOLPHIN,
+            Self::Warden => pvp::ENTITY_WARDEN,
             Self::Nautilus => pvp::ENTITY_NAUTILUS,
             Self::EnderDragon => pvp::ENTITY_ENDER_DRAGON,
             Self::Stray => pvp::ENTITY_STRAY,
@@ -331,6 +353,12 @@ impl MobKind {
             Self::Goat => 10.0,
             // `Bee.createAttributes`: MAX_HEALTH 10 (Bee.java:548).
             Self::Bee => 10.0,
+            // `Axolotl.createAttributes`: MAX_HEALTH 14 (Axolotl.java:415).
+            Self::Axolotl => 14.0,
+            // `Dolphin.createAttributes`: MAX_HEALTH 10 (Dolphin.java:178).
+            Self::Dolphin => 10.0,
+            // `Warden.createAttributes`: MAX_HEALTH 500 (Warden.java:180).
+            Self::Warden => 500.0,
             // `AbstractNautilus.createAttributes`: MAX_HEALTH 15.
             Self::Nautilus => 15.0,
             // `EnderDragon.createAttributes`: MAX_HEALTH 200.
@@ -380,6 +408,12 @@ impl MobKind {
             Self::Goat => (0.9, 1.3),
             // `EntityTypes.BEE`: `sized(0.55F, 0.5F)`.
             Self::Bee => (0.55, 0.5),
+            // `EntityTypes.AXOLOTL`: `sized(0.75F, 0.42F)`.
+            Self::Axolotl => (0.75, 0.42),
+            // `EntityTypes.DOLPHIN`: `sized(0.9F, 0.6F)`.
+            Self::Dolphin => (0.9, 0.6),
+            // `EntityTypes.WARDEN`: `sized(0.9F, 2.9F)`.
+            Self::Warden => (0.9, 2.9),
             // `EntityTypes.NAUTILUS`: `sized(0.875F, 0.95F)`.
             Self::Nautilus => (0.875, 0.95),
             // `EntityTypes.ENDER_DRAGON`: `sized(16.0F, 8.0F)`.
@@ -425,6 +459,7 @@ impl MobKind {
                 | Self::Blaze
                 | Self::WitherSkeleton
                 | Self::EnderDragon
+                | Self::Warden
         )
     }
 
@@ -445,6 +480,7 @@ impl MobKind {
                 | Self::WitherBoss
                 | Self::EnderDragon
                 | Self::Strider
+                | Self::Warden
         )
     }
 
@@ -511,6 +547,12 @@ impl MobKind {
             Self::Goat => 2.0,
             // `Bee.createAttributes`: ATTACK_DAMAGE 2 (Bee.java:548).
             Self::Bee => 2.0,
+            // `Axolotl.createAttributes`: ATTACK_DAMAGE 2 (Axolotl.java:415).
+            Self::Axolotl => 2.0,
+            // `Dolphin.createAttributes`: ATTACK_DAMAGE 3 (Dolphin.java:178).
+            Self::Dolphin => 3.0,
+            // `Warden.createAttributes`: ATTACK_DAMAGE 30 (Warden.java:180).
+            Self::Warden => 30.0,
             // `AbstractNautilus.createAttributes`: ATTACK_DAMAGE 3.
             Self::Nautilus => 3.0,
             _ => 0.0,
@@ -540,6 +582,9 @@ impl MobKind {
             Self::Shulker => "shulker",
             Self::Goat => "goat",
             Self::Bee => "bee",
+            Self::Axolotl => "axolotl",
+            Self::Dolphin => "dolphin",
+            Self::Warden => "warden",
             Self::Nautilus => "nautilus",
             Self::EnderDragon => "ender_dragon",
             Self::Stray => "stray",
@@ -556,6 +601,9 @@ impl MobKind {
             Self::OakBoat => "boat",
             Self::Minecart => "minecart",
             Self::Bee => "bee",
+            Self::Axolotl => "axolotl",
+            Self::Dolphin => "dolphin",
+            Self::Warden => "warden",
         }
     }
 
@@ -622,6 +670,9 @@ impl MobKind {
             Self::Shulker => vec![],
             Self::Goat => vec![],
             Self::Bee => vec![],
+            Self::Axolotl => vec![],
+            Self::Dolphin => vec![],
+            Self::Warden => vec![],
             Self::Nautilus => vec![],
             Self::EnderDragon => vec![],
             // LIMIT: the strider/stray loot tables are the drops lane's;
@@ -744,6 +795,16 @@ pub(super) struct Mob {
     /// `Bee.timeSinceSting`: `Some(t)` once the bee has stung — the death
     /// roll counts up and kills the bee with `generic` within 1200 ticks.
     pub(super) stung_time: Option<i32>,
+    /// `Axolotl` air supply (`Air` summon NBT): out of water it drains and
+    /// at `<= -20` the axolotl takes `dry_out` 2.0 and resets to 0.
+    pub(super) air: Option<i32>,
+    /// `Dolphin` moistness level (`Moistness` summon NBT): out of water it
+    /// drains and at `<= 0` the dolphin takes `dry_out` 1.0.
+    pub(super) moistness: Option<i32>,
+    /// `Warden.setAttackTarget` → `SonicBoom.setCooldown(200)`: the boom
+    /// fires 234 ticks later (200 cooldown + 34 charge); after firing the
+    /// next boom is 134 ticks out (60 duration + 40 cooldown + 34 charge).
+    pub(super) sonic_boom_at: Option<Instant>,
     bow: Option<BowGoal>,
     swell_ticks: i32,
     swelling: bool,
@@ -1108,6 +1169,9 @@ impl InstanceDir {
             aggressive: false,
             anger_target: None,
             stung_time: None,
+            air: None,
+            moistness: None,
+            sonic_boom_at: None,
             bow: (kind == MobKind::Skeleton).then(BowGoal::default),
             swell_ticks: 0,
             swelling: false,
@@ -2132,6 +2196,71 @@ impl InstanceDir {
             // (`Mob.isSunBurnTick`).
             let in_rain =
                 raining && super::environment::entity_in_rain(&ctx.terrain, mob.position, height);
+            // `Axolotl.handleAirSupply` / `Dolphin.tick`: out of water the
+            // air supply / moistness drains one per tick; at the threshold
+            // (`air <= -20` resets to 0, `moistness <= 0`) the mob takes
+            // `dry_out` (2.0 axolotl / 1.0 dolphin) with no cause/direct.
+            // The `hurt_mob` damage window (500 ms) spaces the axolotl hits
+            // 20 ticks apart and the dolphin's every 10. LIMIT: no
+            // water/rain recovery (the arena is dry).
+            if !in_water && !in_rain && mob.death_at.is_none() {
+                let dry_damage = match mob.kind {
+                    MobKind::Axolotl => mob.air.as_mut().and_then(|air| {
+                        *air -= 1;
+                        if *air <= -20 {
+                            *air = 0;
+                            Some(2.0f32)
+                        } else {
+                            None
+                        }
+                    }),
+                    MobKind::Dolphin => mob.moistness.as_mut().and_then(|m| {
+                        *m -= 1;
+                        if *m <= 0 { Some(1.0f32) } else { None }
+                    }),
+                    _ => None,
+                };
+                if let Some(damage) = dry_damage {
+                    // The loop holds the mob out of the map; put it back
+                    // before `hurt_mob` (same pattern as the bee death
+                    // roll) and skip the rest of this tick.
+                    self.mobs.entities.insert(id, mob);
+                    let dtype = crate::damage::id("minecraft:dry_out").unwrap_or(0);
+                    self.hurt_mob(id, damage, false, now, Some((dtype, 0, 0)), |m, _fresh| {
+                        (m.velocity, Vec::new())
+                    });
+                    continue;
+                }
+            }
+
+            // `SonicBoom`: at the scheduled boom time the warden hurts its
+            // attack target with `sonic_boom` 10.0 (scaling always,
+            // bypasses armor) — the push rides `apply_damage`'s velocity
+            // path (chest-to-eye unit vector, 2.5 horizontal / 0.5
+            // vertical, × (1 - knockback resistance)). The next boom is
+            // 134 ticks out: 60 duration + 40 cooldown + 34 charge.
+            if mob.kind == MobKind::Warden
+                && mob.death_at.is_none()
+                && mob.sonic_boom_at.is_some_and(|at| now >= at)
+                && let Some((pid, _)) = mob.anger_target
+            {
+                let at = mob.sonic_boom_at.expect("boom gate");
+                mob.sonic_boom_at = Some(at + Duration::from_millis(134 * 50));
+                self.mobs.entities.insert(id, mob);
+                self.apply_damage_from(
+                    pid,
+                    self.rules.scale_damage(10.0),
+                    gameplay::HitSource {
+                        damage_type: crate::damage::id("minecraft:sonic_boom").unwrap_or(0),
+                        causing: id,
+                        direct: id,
+                        by_player: false,
+                        living: true,
+                    },
+                    true,
+                );
+                continue;
+            }
             let sun = mob.death_at.is_none()
                 && daytime
                 && mob.kind.burns_in_daylight()

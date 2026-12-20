@@ -972,6 +972,21 @@ fn anger_nbt(nbt: Option<&Value>) -> Option<([u8; 16], i32)> {
     Some((target, ticks))
 }
 
+/// Reads an integer NBT tag (`Air`, `Moistness`) across the numeric tag
+/// widths. `None` when absent.
+fn nbt_int(tag_key: &str, nbt: Option<&Value>) -> Option<i32> {
+    let Some(Value::Nbt(tag)) = nbt else {
+        return None;
+    };
+    match tag.get(tag_key) {
+        Some(super::snbt::Tag::Int(v)) => Some(*v),
+        Some(super::snbt::Tag::Short(v)) => Some(i32::from(*v)),
+        Some(super::snbt::Tag::Byte(v)) => Some(i32::from(*v)),
+        Some(super::snbt::Tag::Long(v)) => Some(*v as i32),
+        _ => None,
+    }
+}
+
 /// `AbstractHurtingProjectile.accelerationPower` (`acceleration_power`, a
 /// double; default 0). Clamped to the finite `±10` range like `motion`.
 fn acceleration_power(nbt: Option<&Value>) -> f64 {
@@ -1449,6 +1464,8 @@ pub fn summon(ctx: &mut Ctx<'_>) -> R {
             uuid: fixed_uuid(ctx.arg("nbt")),
             health: health(ctx.arg("nbt")),
             anger: anger_nbt(ctx.arg("nbt")),
+            air: nbt_int("Air", ctx.arg("nbt")),
+            moistness: nbt_int("Moistness", ctx.arg("nbt")),
             reply: None,
         },
     )?;
