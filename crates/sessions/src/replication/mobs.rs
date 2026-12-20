@@ -1504,16 +1504,32 @@ impl InstanceDir {
         if !mob.kind.is_vehicle() || mob.passengers.contains(&player) {
             return false;
         }
+        let veh_pos = mob.position;
+        let veh_height = mob.kind.dims().1;
         if let Some(m) = self.mobs.entities.get_mut(&vehicle) {
             m.passengers.push(player);
         }
         // The `SetPassengers` waits for the next tick's flush (a `/ride`
         // command's feedback precedes the packet).
         self.ride_sync_pending.push((player, vehicle));
+        // `Entity.positionRider`: the rider sits at the vehicle position
+        // plus one third of its height (boat `rideHeight`). LIMIT: a
+        // one-time snap; vanilla re-positions every entity tick. Only the
+        // position moves — `onGround` keeps the last reported value (a
+        // standing rider stays grounded for attack classification).
+        let seat = [veh_pos[0], veh_pos[1] + veh_height / 3.0, veh_pos[2]];
         if let Some(shared) = self.members.get(&player).and_then(|m| m.game.clone()) {
             let mut game = shared.lock().unwrap();
             game.vehicle = Some(vehicle);
             game.mounted_at = Some(now);
+        }
+        // `Entity.positionRider` replica sync: the riding entity's tracked
+        // position becomes the vehicle seat (so rays/targeting hit the
+        // seated entity). The gameplay physics State keeps its pre-mount
+        // ground/motion — vanilla's `setPos` does not recompute onGround,
+        // and `Player.tick` clears it only a full player tick into the ride.
+        if let Some(m) = self.members.get(&player) {
+            m.pending.lock().unwrap().latest.state.position = seat;
         }
         true
     }
@@ -1603,7 +1619,19 @@ impl InstanceDir {
                 .is_some_and(|m| m.passengers.contains(&rider));
             if still {
                 let pkt = pvp::set_passengers(veh, &[rider]);
-                self.critical(rider, gameplay::Delivery::packets(None, vec![pkt]));
+                // `ServerLevel.sendChanges`: every player tracking the
+                // vehicle learns of the new passenger, not just the rider.
+                let mut recipients: Vec<i32> = self
+                    .mobs
+                    .entities
+                    .get(&veh)
+                    .map_or_else(Vec::new, |m| m.viewers.iter().copied().collect());
+                if !recipients.contains(&rider) {
+                    recipients.push(rider);
+                }
+                for pid in recipients {
+                    self.critical(pid, gameplay::Delivery::packets(None, vec![pkt.clone()]));
+                }
             }
         }
     }

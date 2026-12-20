@@ -2571,6 +2571,20 @@ impl InstanceDir {
         self.publish_clocks(now);
     }
 
+    /// `LivingEntity.updateUsingItem` runs for a spear in use, so the
+    /// instance keeps its 50 ms tick while any member holds one.
+    pub(super) fn has_active_spear_use(&self) -> bool {
+        self.members.values().any(|m| {
+            m.game.as_ref().is_some_and(|g| {
+                g.lock()
+                    .unwrap()
+                    .active_use
+                    .as_ref()
+                    .is_some_and(|u| u.kind == gameplay::UseKind::Spear)
+            })
+        })
+    }
+
     pub(super) fn has_active_hazards(&self) -> bool {
         if self.members.is_empty() {
             return false;
@@ -3522,23 +3536,28 @@ impl InstanceDir {
         }
         let mut velocity = old_velocity;
         if fresh {
-            // `positionRider`: a ridden victim travels with its vehicle, so
-            // the knockback direction leaves the vehicle's position.
-            let mut knockback_target = context.target;
-            if let Some(veh) = game.vehicle
-                && let Some(mob) = self.mobs.entities.get(&veh)
-            {
-                knockback_target.position = mob.position;
+            // `dealDefaultKnockback` only runs when the damage type is not
+            // in `#no_knockback`; a spear hit leaves the base motion and
+            // lets `causeExtraKnockback` (the extra path below) decide.
+            if !crate::death::no_knockback(context.damage_type) {
+                // `positionRider`: a ridden victim travels with its vehicle,
+                // so the knockback direction leaves the vehicle's position.
+                let mut knockback_target = context.target;
+                if let Some(veh) = game.vehicle
+                    && let Some(mob) = self.mobs.entities.get(&veh)
+                {
+                    knockback_target.position = mob.position;
+                }
+                velocity = gameplay::knockback(
+                    velocity,
+                    context.source,
+                    EntitySnapshot {
+                        on_ground: grounded,
+                        ..knockback_target
+                    },
+                    0.4000000059604645 * (1. - resistance),
+                );
             }
-            velocity = gameplay::knockback(
-                velocity,
-                context.source,
-                EntitySnapshot {
-                    on_ground: grounded,
-                    ..knockback_target
-                },
-                0.4000000059604645 * (1. - resistance),
-            );
         }
         let extra = if context.secondary {
             0.4000000059604645
@@ -7698,6 +7717,44 @@ impl InstanceDir {
                 drop(game);
                 self.stab(id, source.state, movement, creative, damage, main, now);
             }
+            pvp::Action::MoveVehicle { pos, on_ground, .. } => {
+                // `ServerGamePacketListenerImpl.handleMoveVehicle`: a
+                // vehicle the player controls snaps to the reported
+                // position and its delta becomes the player's known
+                // movement (`handlePlayerKnownMovement`). LIMIT: no
+                // "moved too quickly/wrongly" teleport corrections and no
+                // vehicle rotation sync.
+                let veh = game.vehicle;
+                if game.mode == 3 || veh.is_none() {
+                    return;
+                }
+                let veh = veh.unwrap();
+                let Some(old) = self.mobs.entities.get(&veh).map(|m| m.position) else {
+                    return;
+                };
+                let delta = [pos[0] - old[0], pos[1] - old[1], pos[2] - old[2]];
+                drop(game);
+                if let Some(mob) = self.mobs.entities.get_mut(&veh) {
+                    mob.position = pos;
+                    mob.velocity = delta;
+                }
+                if let Some(shared) = self.members.get(&id).and_then(|m| m.game.clone()) {
+                    shared.lock().unwrap().vehicle_motion = delta;
+                }
+                let d4096: [i16; 3] = delta.map(|v| (v * 4096.0).round() as i16);
+                let pkt = pvp::move_entity_pos(veh, d4096, on_ground);
+                let mut recipients: Vec<i32> = self
+                    .mobs
+                    .entities
+                    .get(&veh)
+                    .map_or_else(Vec::new, |m| m.viewers.iter().copied().collect());
+                if !recipients.contains(&id) {
+                    recipients.push(id);
+                }
+                for pid in recipients {
+                    self.critical(pid, gameplay::Delivery::packets(None, vec![pkt.clone()]));
+                }
+            }
             pvp::Action::Release => {
                 let mut flags_pkt = None;
                 let mut arrow_launch = None;
@@ -8153,6 +8210,190 @@ impl InstanceDir {
                 },
                 source.position,
             );
+        }
+    }
+
+    /// `KineticWeapon.damageEntities` via `Item.onUseTick` /
+    /// `LivingEntity.updateUsingItem`: while a spear is held in use, every
+    /// tick past the windup (`delayTicks` 15) the along-ray contact
+    /// conditions decide `Player.stabAttack` damage / knockback / dismount.
+    /// Wooden spear constants: damage `1 + floor(relative * 0.7)` within 300
+    /// ticks at relative >= 4.6 b/s; knockback within 200 at >= 5.1 b/s;
+    /// dismount within 100 at >= 14 b/s. Speeds are the look-vector
+    /// projections of `getKnownSpeed * 20`.
+    pub(super) fn sim_tick_spear_use(&mut self, now: Instant) {
+        let wielders: Vec<i32> = self
+            .members
+            .iter()
+            .filter_map(|(&pid, m)| {
+                let g = m.game.as_ref()?.lock().unwrap();
+                g.active_use
+                    .as_ref()
+                    .filter(|u| u.kind == gameplay::UseKind::Spear)
+                    .map(|_| pid)
+            })
+            .collect();
+        for id in wielders {
+            self.spear_contact(id, now);
+        }
+    }
+
+    fn spear_contact(&mut self, id: i32, now: Instant) {
+        let Some(m) = self.members.get(&id) else {
+            return;
+        };
+        let pose = m.pending.lock().unwrap().latest.state;
+        let (started, motion) = {
+            let g = m.game.as_ref().unwrap().lock().unwrap();
+            let started = g.active_use.as_ref().map(|u| u.started).unwrap_or(now);
+            let motion = if g.vehicle.is_some() {
+                g.vehicle_motion
+            } else {
+                g.known_movement
+            };
+            (started, motion)
+        };
+        let visible: Vec<i32> = m.visible.iter().copied().filter(|&t| t != id).collect();
+        // `LivingEntity.updateUsingItem` calls `onUseTick` once per tick
+        // after the use starts, so the Nth 50 ms block past `started`
+        // carries `ticksUsed = N − 1`; the windup gate is `delayTicks` 15.
+        let ticks_used = now.saturating_duration_since(started).as_millis() as i64 / 50;
+        let used = ticks_used.saturating_sub(1) - 15;
+        if used < 0 {
+            return;
+        }
+        let yaw = f64::from(pose.rotation[0]).to_radians();
+        let pitch = f64::from(pose.rotation[1]).to_radians();
+        let look = [
+            -yaw.sin() * pitch.cos(),
+            -pitch.sin(),
+            yaw.cos() * pitch.cos(),
+        ];
+        let mut eye = pose.position;
+        eye[1] += if pose.crouching { 1.27 } else { 1.62 };
+        let (min, max) = (2.0, 4.5);
+        let from: [f64; 3] = std::array::from_fn(|i| eye[i] + look[i] * min);
+        let to: [f64; 3] = std::array::from_fn(|i| eye[i] + look[i] * max);
+        let hits_box = |lo_c: [f64; 3], hi_c: [f64; 3]| {
+            segment_hits(from, to, lo_c.map(|v| v - 0.125), hi_c.map(|v| v + 0.125))
+        };
+        let proj = |v: [f64; 3]| (look[0] * v[0] + look[1] * v[1] + look[2] * v[2]) * 20.0;
+        let attacker_speed = proj(motion);
+        let spear_type = crate::death::damage_type_id("spear").unwrap_or(0);
+        let cooldown_until = |t: i32| -> bool {
+            self.spear_stabbed
+                .get(&(id, t))
+                .is_some_and(|at| now.saturating_duration_since(*at).as_millis() < 500)
+        };
+        let targets: Vec<(i32, EntitySnapshot, f64)> = visible
+            .iter()
+            .filter(|&&t| !cooldown_until(t))
+            .filter_map(|&t| {
+                let tm = self.members.get(&t)?;
+                let latest = tm.pending.lock().unwrap().latest;
+                let p = latest.state.position;
+                let h = if latest.state.crouching { 1.5 } else { 1.8 };
+                if !(latest.ready
+                    && hits_box(
+                        [p[0] - 0.3, p[1], p[2] - 0.3],
+                        [p[0] + 0.3, p[1] + h, p[2] + 0.3],
+                    ))
+                {
+                    return None;
+                }
+                let tmotion = tm.game.as_ref()?.lock().unwrap().known_movement;
+                Some((t, latest.state, proj(tmotion)))
+            })
+            .collect();
+        let mut affected = false;
+        for (target, tpose, target_speed) in targets {
+            // `KineticWeapon.damageEntities`: `rememberStabbedEntity` guards
+            // the 10-tick restab cooldown. Vanilla's head-yaw lag means the
+            // first ray hit is the contact fire; SmolMC's pose turns at once,
+            // so the memory lands with the deciding evaluation instead.
+            let relative = (attacker_speed - target_speed).max(0.0);
+            let deals_dismount = used <= 100 && attacker_speed >= 14.0;
+            let deals_knockback = used <= 200 && attacker_speed >= 5.1;
+            let deals_damage = used <= 300 && relative >= 4.6;
+            if !(deals_dismount || deals_knockback || deals_damage) {
+                continue;
+            }
+            self.spear_stabbed.insert((id, target), now);
+            let damage_dealt = 1.0 + (relative * 0.7).floor() as f32;
+            let was_hurt = if deals_damage {
+                self.damage_target(
+                    id,
+                    target,
+                    damage_dealt,
+                    DamageContext {
+                        source: pose,
+                        target: tpose,
+                        damage_type: spear_type,
+                        kind: gameplay::AttackKind::Strong,
+                        secondary: false,
+                        // `Player.stabAttack`: `causeExtraKnockback(0.4)`
+                        // rides the yaw-directed extra path when the
+                        // knockback condition holds.
+                        knockback: if deals_knockback { 0.4 } else { 0. },
+                    },
+                )
+            } else {
+                false
+            };
+            if deals_dismount {
+                self.spear_dismount(target);
+            }
+            // The `causeExtraKnockback` motion packet travels with the hurt
+            // delivery (`syncVelocity`): an unhurt victim keeps its motion.
+            affected |= was_hurt || deals_knockback || deals_dismount;
+        }
+        if affected {
+            if let Some(shared) = self.members.get(&id).and_then(|m| m.game.clone()) {
+                let mut g = shared.lock().unwrap();
+                if g.mode != 1 {
+                    let cost = g.inventory.main().info().map_or(1, |i| i.attack_cost);
+                    g.inventory.wear_main(cost);
+                }
+            }
+            // `KineticWeapon.damageEntities`: `broadcastEntityEvent(body, 2)`.
+            self.broadcast_critical(id, vec![pvp::entity_event(id, 2)], false);
+        }
+    }
+
+    /// `Player.stabAttack`'s `dismounts` branch: `target.stopRiding()` for a
+    /// seated victim, with the empty `SetPassengers` going to everyone
+    /// tracking the vehicle.
+    fn spear_dismount(&mut self, target: i32) {
+        let boat = self
+            .members
+            .get(&target)
+            .and_then(|m| m.game.as_ref())
+            .and_then(|g| g.lock().unwrap().vehicle);
+        let Some(boat) = boat else {
+            return;
+        };
+        let Some(mob) = self.mobs.entities.get_mut(&boat) else {
+            return;
+        };
+        if !mob.passengers.contains(&target) {
+            return;
+        }
+        mob.passengers.retain(|&p| p != target);
+        if let Some(shared) = self.members.get(&target).and_then(|m| m.game.clone()) {
+            let mut g = shared.lock().unwrap();
+            g.vehicle = None;
+        }
+        let pkt = pvp::set_passengers(boat, &[]);
+        let mut recipients: Vec<i32> = self
+            .mobs
+            .entities
+            .get(&boat)
+            .map_or_else(Vec::new, |m| m.viewers.iter().copied().collect());
+        if !recipients.contains(&target) {
+            recipients.push(target);
+        }
+        for pid in recipients {
+            self.critical(pid, gameplay::Delivery::packets(None, vec![pkt.clone()]));
         }
     }
 

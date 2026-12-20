@@ -878,6 +878,9 @@ struct InstanceDir {
     /// world tick's flush: a `/ride` command's success feedback precedes
     /// the packet (the fixture reads it after the feedback mark).
     ride_sync_pending: Vec<(i32, i32)>,
+    /// `LivingEntity.recentKineticEnemies`: per-wielder stab memory for the
+    /// kinetic contact cooldown (`wasRecentlyStabbed`, 10 ticks).
+    spear_stabbed: HashMap<(i32, i32), Instant>,
     ui: ui::UiState,
     day_time: i64,
     time_rate: f32,
@@ -995,6 +998,7 @@ impl Directory {
                             if now>=index.item_next{
                                 index.item_tick(now);
                                 index.sim_tick(now);
+                                index.sim_tick_spear_use(now);
                                 if let Some(ctx) = index.world_ctx() {
                                     index.sim_tick_mobs(&ctx, now);
                                 }
@@ -1053,7 +1057,10 @@ impl Directory {
             let items = (!i.drops.entities.is_empty()
                 || !i.sim.is_empty()
                 || !i.mobs.is_empty()
-                || i.has_active_hazards())
+                || i.has_active_hazards()
+                // `LivingEntity.updateUsingItem`: a spear in use runs its
+                // contact pass every tick, so the instance must keep ticking.
+                || i.has_active_spear_use())
             .then_some(i.item_next);
             let fluid = i.fluids.next_due();
             let block = i.block_deadlines.first().map(|e| e.0);
@@ -1363,6 +1370,7 @@ impl InstanceDir {
             arrow_counts: HashMap::new(),
             dragon_parts: HashMap::new(),
             ride_sync_pending: Vec::new(),
+            spear_stabbed: HashMap::new(),
             ui: ui::UiState::default(),
             day_time: 6000,
             time_rate: 0.0,

@@ -61,6 +61,13 @@ pub enum Action {
     },
     /// `ServerboundPlayerActionPacket.Action.STAB` (piercing weapons).
     Stab,
+    /// `ServerboundMoveVehiclePacket`: PositionAndRotation then onGround.
+    MoveVehicle {
+        pos: [f64; 3],
+        yaw: f32,
+        pitch: f32,
+        on_ground: bool,
+    },
 }
 fn bounded(r: &mut Reader<'_>, max: i32) -> Result<i32, E> {
     let n = r.varint()?;
@@ -100,6 +107,24 @@ pub fn decode(bytes: &[u8]) -> Result<Option<Action>, E> {
     let a = match id {
         1 => Action::Attack(bounded(&mut r, i32::MAX)?),
         0x2e => Action::Punch,
+        0x22 => {
+            // `ServerboundMoveVehiclePacket`: three doubles, two floats,
+            // the onGround boolean.
+            let pos = [
+                f64::from_be_bytes(r.take(8)?.try_into().unwrap()),
+                f64::from_be_bytes(r.take(8)?.try_into().unwrap()),
+                f64::from_be_bytes(r.take(8)?.try_into().unwrap()),
+            ];
+            let yaw = f32::from_be_bytes(r.take(4)?.try_into().unwrap());
+            let pitch = f32::from_be_bytes(r.take(4)?.try_into().unwrap());
+            let on_ground = r.boolean()?;
+            Action::MoveVehicle {
+                pos,
+                yaw,
+                pitch,
+                on_ground,
+            }
+        }
         0x36 => {
             let v = i16::from_be_bytes(r.take(2)?.try_into().unwrap());
             // `handleSetCarriedItem` logs and ignores a slot outside 0..9.
@@ -881,6 +906,17 @@ pub fn entity_event(id: i32, event: u8) -> Vec<u8> {
     let mut out = Encoder::new(0x22);
     out.raw(&id.to_be_bytes());
     out.byte(event);
+    out.finish()
+}
+/// `ClientboundMoveEntityPacket` (0x36): entity id, props byte (bit 0 =
+/// onGround; `props >> 1` = 0 steps → a single 1/4096 delta), three i16s.
+pub fn move_entity_pos(id: i32, delta: [i16; 3], on_ground: bool) -> Vec<u8> {
+    let mut out = Encoder::new(0x36);
+    out.varint(id);
+    out.varint(if on_ground { 1 } else { 0 });
+    for component in delta {
+        out.raw(&component.to_be_bytes());
+    }
     out.finish()
 }
 pub fn killed(id: i32) -> Vec<u8> {
