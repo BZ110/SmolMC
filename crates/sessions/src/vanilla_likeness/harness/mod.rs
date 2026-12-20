@@ -152,8 +152,9 @@ const SETTLE_LIMIT: Duration = Duration::from_secs(30);
 /// Real-time limit for each login/configuration read.
 const PHASE_LIMIT: Duration = Duration::from_secs(30);
 /// Process-level backstop per test (overridable with VL_TEST_TIMEOUT_SECS).
-/// Only reached if something blocks outside the harness's bounded waits,
-/// e.g. a deadlock inside server code; it aborts with the test name.
+/// Bounds tests with no observed client traffic (no progress signal to poll);
+/// a test whose client traffic is moving is gated by `WATCHDOG_STALL` instead,
+/// so a legitimately slow fast-forward is never aborted merely for being slow.
 fn watchdog_limit() -> Duration {
     Duration::from_secs(
         std::env::var("VL_TEST_TIMEOUT_SECS")
@@ -162,6 +163,12 @@ fn watchdog_limit() -> Duration {
             .unwrap_or(600),
     )
 }
+
+/// A test that has produced client traffic counts as deadlocked only once
+/// `activity` (incremented by the client pump on every packet; SetTime alone
+/// arrives every 20 ticks) has been frozen this long. Healthy sprints move it
+/// every ~20 ticks, so this never trips on a slow-but-progressing test.
+const WATCHDOG_STALL: Duration = Duration::from_secs(300);
 
 pub const TICK: Duration = Duration::from_millis(vanilla::TICK_MS);
 const SHARED_KEY: [u8; 16] = [7; 16];
@@ -588,12 +595,41 @@ impl Server {
             .to_owned();
         let (watchdog, released) = std::sync::mpsc::channel::<()>();
         let limit = watchdog_limit();
+        let shared_wd = Arc::clone(&shared);
         std::thread::spawn(move || {
-            if let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = released.recv_timeout(limit) {
-                eprintln!(
-                    "VANILLA-LIKENESS WATCHDOG: test `{test}` exceeded {limit:?} of real time; aborting the test process (unbounded wait outside the harness, e.g. a server-side deadlock)"
-                );
-                std::process::abort();
+            // Progress-aware backstop. `activity` counts packets the client pump
+            // has processed; a connected client receives SetTime every 20 ticks,
+            // so a healthy (even very slow) fast-forward keeps moving it. Abort on
+            // a frozen counter (server-side deadlock) once traffic was observed,
+            // or on the absolute cap while no traffic was ever seen.
+            let mut last = shared_wd.activity.load(Relaxed);
+            let mut moved = std::time::Instant::now();
+            let started = std::time::Instant::now();
+            loop {
+                match released.recv_timeout(Duration::from_secs(1)) {
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                        let now = shared_wd.activity.load(Relaxed);
+                        if now != last {
+                            last = now;
+                            moved = std::time::Instant::now();
+                        }
+                        if last != 0 {
+                            if moved.elapsed() > WATCHDOG_STALL {
+                                eprintln!(
+                                    "VANILLA-LIKENESS WATCHDOG: test `{test}` made no client-packet progress for {WATCHDOG_STALL:?}; aborting the test process (server-side deadlock outside the harness's bounded waits)"
+                                );
+                                std::process::abort();
+                            }
+                        } else if started.elapsed() > limit {
+                            eprintln!(
+                                "VANILLA-LIKENESS WATCHDOG: test `{test}` exceeded {limit:?} of real time with no client traffic; aborting the test process (unbounded wait outside the harness, e.g. a server-side deadlock)"
+                            );
+                            std::process::abort();
+                        }
+                    }
+                    // Server dropped (test finished) or channel disconnected: release.
+                    _ => return,
+                }
             }
         });
         let s = Self {
