@@ -392,32 +392,55 @@
 //!   candidates (`:279-328`) + RESIN_PLACE `level.playSound(..., 1.0F, 1.0F)`
 //!   EXACT + BLOCK_PLACE game event (`:266-267`).
 //!
-//! # SmolMC surface (the mask class — evidence-based, per the slice brief)
+//! # SmolMC surface (the mask class — evidence-based, per the slice brief;
+//! # WARDEN leg UNMASKED by wave U9, re-verified 2026-12-20 at HEAD ecbdab1)
 //!
-//! - `MobKind` = 21 kinds (`crates/sessions/src/replication/mobs.rs:44-99`,
-//!   `from_name` :102-127); it returns None for warden/creaking. `/summon` special
-//!   roster (`commands/handlers.rs:1044-1068` `summoned`): tnt/lightning_bolt/
-//!   snowball/egg/ender_pearl/arrow ONLY; everything else → `MobKind::from_name` →
-//!   None → `CommandError::new("commands.summon.failed")` (handlers.rs
-//!   `summon` fallback). EVERY warden `/summon` leg is a SETUP MASK
-//!   (uniform `commands.summon.failed`; the equine/small_animals pattern).
-//! - No warden/creaking/sculk-shrieker/heart BE/vibration/anger/darkness-aura
-//!   mechanic exists in SmolMC production code (grep-verified 2026-12-13:
+//! - `MobKind` = 39 kinds (`crates/sessions/src/replication/mobs.rs:44-172`
+//!   enum; `from_name` :175, arms :178-216). WARDEN IS ROSTERED: variant
+//!   :114-118, `from_name` "warden" :201, `is_hostile` :462, `fire_immune`
+//!   :483; MAX_HEALTH 500 :361, ATTACK_DAMAGE 30 :555, size (0.9, 2.9) :416.
+//!   CREAKING IS ABSENT (no `Creaking` variant, no `"creaking"` arm — grep
+//!   rc=1). `/summon` dispatch (`commands/handlers.rs`): mob-roster miss →
+//!   `CommandError::new("commands.summon.failed")` :1505-1507; peaceful +
+//!   hostile → `commands.summon.failed.peaceful` :1509-1511 (harness
+//!   difficulty = EASY id 1, `gamerules.rs:185` — NOT peaceful, so the
+//!   warden summon is ALLOWED). The non-mob special roster `summoned()` is
+//!   :1284-1365 (tnt/lightning/snowball/egg/pearl/arrow/small_fireball/
+//!   wither_skull/evoker_fangs/fireball/dragon_fireball/wind_charge/
+//!   breeze_wind_charge/llama_spit/shulker_bullet/displays/interaction/
+//!   end_crystal); `tnt` fuse NBT supported (:1288-1300).
+//! - UNMASK U9 (warden): the warden `/summon` legs are NO LONGER a setup
+//!   mask — `/summon minecraft:warden` SUCCEEDS at the 39-kind roster, so the
+//!   EMERGENT `ok()` precondition (`edge_spawn_support.rs:353-362`) lifts with
+//!   ZERO test-body change (U1 precedent). The six
+//!   `edge_tax_monsters_melee_warden` rows now execute their real assertions
+//!   and land as DEFECT REDS: the warden mechanics they test (vibration
+//!   system, anger ladder / CLIENT_ANGER_LEVEL index-16 sync, darkness aura,
+//!   FIGHT/melee AI, dig/emerge poses, sculk-shrieker BE + triggered spawn)
+//!   are ABSENT from production — classified MISSING per row (the stock
+//!   witnesses carry the contract). The ONLY warden behaviour present is the
+//!   combat-lane sonic boom on a DIRECT hurt (`replication/combat.rs:1641`
+//!   sets anger_target + sonic_boom_at 234t; `replication/mobs.rs:2303-2329`
+//!   fires `sonic_boom` 10.0) — deduped by `combat/edge_residual_mobs.rs::
+//!   sonic_boom`, not asserted by these rows.
+//! - No creaking/sculk-shrieker/heart BE/vibration/anger/darkness-aura
+//!   mechanic exists in SmolMC production code (re-verified 2026-12-20:
 //!   `damage_catalog.rs:114` carries the sonic_boom damage-type DATA row;
-//!   `effects.rs:61,106,150` the darkness EFFECT registry row;
-//!   `gamerules.rs:125` the spawn_wardens rule; `commands/block_tags.rs` +
-//!   `commands/registries.rs` + `commands/data.rs` block/tag/entity NAME
-//!   catalogs only; `world/src/block_catalog.rs` data rows for
-//!   sculk_shrieker/creaking_heart with their property tables — NO behaviour
-//!   anywhere: zero shriek/heart/vibration/anger logic outside
-//!   `vanilla_likeness/`). The creaking rows need NO summon (natural
-//!   heart-spawn) → their SmolMC mask point is the first missing mechanic
-//!   observation (state transition / AddEntity), classified MISSING per row.
-//! - Classification: warden rows = SETUP MASK at `/summon minecraft:warden`;
-//!   creaking rows = MISSING (mechanic absent; blocks may place but never
+//!   `effects.rs:150` the darkness EFFECT registry row; `gamerules.rs:125`
+//!   the spawn_wardens rule; `commands/block_tags.rs` + `commands/registries.rs`
+//!   + `commands/data.rs` block/tag/entity NAME catalogs only;
+//!   `world/src/block_catalog.rs` data rows for sculk_shrieker/creaking_heart
+//!   with their property tables — NO behaviour anywhere: zero shriek/heart/
+//!   vibration/anger logic outside `vanilla_likeness/`). The creaking rows
+//!   need NO summon (natural heart-spawn) → their SmolMC mask point is the
+//!   first missing mechanic observation (state transition / AddEntity),
+//!   classified MISSING per row. Creaking STAYS masked (absent from roster).
+//! - Classification (U9): warden rows = MISSING defect reds (summon SUCCEEDS;
+//!   mechanic absent in-assertion — NOT setup-blocked, U2 ruling); creaking
+//!   rows = MISSING (mechanic absent; blocks may place but never
 //!   transition/spawn). The stock witnesses carry the contract.
 //! - `tnt` IS in the SmolMC special-summon roster (fuse NBT supported —
-//!   `commands/handlers.rs:1044-1068`) → the C-4 TNT leg's summon step is NOT
+//!   `commands/handlers.rs:1288-1300`) → the C-4 TNT leg's summon step is NOT
 //!   the mask point there (the mask lands on the heart-state/spawn
 //!   observations before it).
 
