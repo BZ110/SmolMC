@@ -1,5 +1,19 @@
 # vanilla-likeness HANDOFF (resume here)
 
+## Unmask U7 (equine) integrated, 2026-12-20
+
+Committed `9ecc6bd` — local, NOT pushed. 11 rows: 8 re-masks (U2 ruling —
+taming/saddle/flags/eating/attribute/caravan fixture mechanisms, all
+validator-confirmed absent) + L3/L4 GENUINE defect reds (no llama spit
+retaliation; player-owner projectile damage broken — Owner UUID resolved
+only against mobs.entities, vanilla resolves ANY entity) + L5 GREEN
+(non-vacuous ownerless-spit parity). Validator ACCEPT_WITH_RESIDUALS
+(automated non-author review; NOT independent human review); F1-F3
+discharged at integration (4-file-only hash-verified copy — stale
+non-equine base NOT rsynced). Stock 11/11; gate-2 reproduced (shard-
+k84ubt4e + shard-mba09sa3 = 1/10 exact). Next: U8 shulker/guardian →
+warden/wither/dragon/patrol (mechanics-gap risk) → final re-inventory.
+
 ## Unmask U6 (axolotl) integrated, 2026-12-20
 
 Committed `39bdb2b` — local, NOT pushed. 8 rows: 6 MISSING defect reds

@@ -1,5 +1,12 @@
 # Engineering Milestone & Test-Run Log
 
+## 2026-12-20 · unmask U7 (equine: 8 re-masks + 2 defects + 1 GREEN)
+
+Committed `9ecc6bd` (local, NOT pushed). F1 note: H1 absent from the
+stock-FIRST summary trail (gate-3 FINAL-bytes run covers it — diagnostic
+gap only, per validator). Automated non-author review (NOT independent
+human review). See [HANDOFF.md](vanilla-likeness/HANDOFF.md).
+
 ## 2026-12-20 · unmask U6 (axolotl: 6 MISSING + 2 re-masks)
 
 Committed `39bdb2b` (local, NOT pushed). Automated non-author review
