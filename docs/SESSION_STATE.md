@@ -1,5 +1,10 @@
 # Engineering Milestone & Test-Run Log
 
+## 2026-12-20 · unmask U9 (warden: 6 MISSING defect reds)
+
+Committed `be93a83` (local, NOT pushed). Automated non-author review
+(NOT independent human review). See [HANDOFF.md](vanilla-likeness/HANDOFF.md).
+
 ## 2026-12-20 · unmask U7 (equine: 8 re-masks + 2 defects + 1 GREEN)
 
 Committed `9ecc6bd` (local, NOT pushed). F1 note: H1 absent from the

@@ -1,5 +1,17 @@
 # vanilla-likeness HANDOFF (resume here)
 
+## Unmask U9 (warden) integrated, 2026-12-20
+
+Committed `be93a83` — local, NOT pushed. 6 rows: ALL MISSING defect reds
+(vibration/anger-ladder-16/darkness/melee-impact/dig/shrieker absent —
+sonic-boom overlap ruled out by validator). Emergent mask self-lifted
+with zero test-body change (warden.rs content-identical). Validator
+ACCEPT (automated non-author review; NOT independent human review);
+six laws independently re-derived from unz/; index-16 chain confirmed.
+Stock-first 6/6; gate-2 reproduced (shard-co5qvq4t 0/6/6). Creaking mask
+stands (absent). Next: U8 (shulker/guardian) + U10 (wither) authors in
+flight → U11 dragon → U12 patrol → final re-inventory.
+
 ## Unmask U7 (equine) integrated, 2026-12-20
 
 Committed `9ecc6bd` — local, NOT pushed. 11 rows: 8 re-masks (U2 ruling —
