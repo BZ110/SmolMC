@@ -1,5 +1,11 @@
 # Engineering Milestone & Test-Run Log
 
+## 2026-12-20 · unmask U10 (wither: 7 MISSING + 3 ritual re-masks)
+
+Committed `be1d80c` (local, NOT pushed). Row 9 ruled MISSING.
+Automated non-author review (NOT independent human review). See
+[HANDOFF.md](vanilla-likeness/HANDOFF.md).
+
 ## 2026-12-20 · unmask U8 (shulker/guardian: 10 defects + J24 re-mask)
 
 Committed `ff28896` (local, NOT pushed). S5 ruled DISCREPANCY.

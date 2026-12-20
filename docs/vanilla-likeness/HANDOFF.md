@@ -1,5 +1,20 @@
 # vanilla-likeness HANDOFF (resume here)
 
+## Unmask U10 (wither) integrated, 2026-12-20
+
+Committed `be1d80c` — local, NOT pushed. 11 rows: 3 ritual re-masks
+(ENT-edge_wither-01 — surface verified truly absent) + 7 MISSING defect
+reds (boss-bar producer, volley AI, effect-target, destruction, nether
+star, XP) + row 9 FINAL LABEL MISSING (rotation snap-to-state surface
+absent — parent adopts validator ruling). Validator ACCEPT_WITH_RESIDUALS
+(automated non-author review; NOT independent human review); F1/F2 doc
+folds applied (comment-only, validator-authorized). Stock proven on base
+AND FINAL bytes (11/11 each); gate-2 reproduced (shard-co_kwfca 0/11/11).
+Hazards carried: HashMap-order 250-damage targeting, kill_wither
+.multiple fallback, EASY latent trap, damage-type-id wire 35 vs registry
+9. Next: U12 (patrol) validator — author delivered 0 unmasked / 8 re-
+masked (pillager premise overturned).
+
 ## Unmask U8 (shulker/guardian) integrated, 2026-12-20
 
 Committed `ff28896` — local, NOT pushed. 10 MISSING defect reds (no
