@@ -446,9 +446,15 @@ fn encode(t: u16, v: &Tag) -> Conv<Option<Vec<u8>>> {
         }
         ty::MAX_STACK_SIZE => varint(int_in(v, 1, 99)?),
         ty::MAX_DAMAGE => varint(int_in(v, 1, i32::from(u16::MAX))?),
-        ty::UNBREAKABLE | ty::INTANGIBLE_PROJECTILE => {
+        ty::UNBREAKABLE => {
             compound(v)?;
             Vec::new()
+        }
+        // `fromCodecWithRegistries` network form: an anonymous NBT
+        // compound — tag kind 10 terminated by END 0.
+        ty::INTANGIBLE_PROJECTILE => {
+            compound(v)?;
+            vec![10, 0]
         }
         ty::CUSTOM_NAME | ty::ITEM_NAME => text(v)?,
         ty::MINIMUM_ATTACK_CHARGE => {

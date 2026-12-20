@@ -1903,6 +1903,7 @@ impl InstanceDir {
         damage: f32,
         trident: bool,
         payload: super::entities::ArrowPayload,
+        pierce: u8,
         now: Instant,
     ) -> (bool, bool) {
         let Some(shared) = self.members.get(&target).and_then(|m| m.game.clone()) else {
@@ -1941,20 +1942,25 @@ impl InstanceDir {
                 game.damage_types.arrow
             };
             let mut damage = damage;
-            if let Some(outcome) = self.try_block_shield(
-                &mut game,
-                ShieldHit {
-                    target,
-                    source_pos: Some([hit_pos[0] - vel[0], hit_pos[1], hit_pos[2] - vel[2]]),
-                    target_pose: target_pose.state,
-                    damage,
-                    attacker_is_axe: false,
-                    damage_type: arrow_type,
-                    source: shooter,
-                    packet_phase: false,
-                },
-                now,
-            ) {
+            // `LivingEntity.applyItemBlocking`: a direct `AbstractArrow`
+            // with `getPierceLevel() > 0` blocks nothing — the shield is
+            // bypassed.
+            if pierce == 0
+                && let Some(outcome) = self.try_block_shield(
+                    &mut game,
+                    ShieldHit {
+                        target,
+                        source_pos: Some([hit_pos[0] - vel[0], hit_pos[1], hit_pos[2] - vel[2]]),
+                        target_pose: target_pose.state,
+                        damage,
+                        attacker_is_axe: false,
+                        damage_type: arrow_type,
+                        source: shooter,
+                        packet_phase: false,
+                    },
+                    now,
+                )
+            {
                 match outcome {
                     BlockOutcome::Full => return (true, false),
                     BlockOutcome::Partial(remaining) => {
@@ -2013,22 +2019,25 @@ impl InstanceDir {
         // `AbstractArrow.doPostHurtEffects`: the payload applies only to a
         // hit that dealt damage.
         self.apply_arrow_payload(target, payload, now);
-        // `AbstractArrow.onHitEntity`: the victim's synced arrow count grows.
-        let count = {
-            let n = self.arrow_counts.entry(target).or_insert(0);
-            *n += 1;
-            *n
-        };
-        let pkt = pvp::entity_data_int(target, 12, count);
-        self.critical(target, gameplay::Delivery::packets(None, vec![pkt.clone()]));
-        let observers: Vec<i32> = self
-            .members
-            .iter()
-            .filter(|(mid, m)| **mid != target && m.visible.contains(&target))
-            .map(|(mid, _)| *mid)
-            .collect();
-        for mid in observers {
-            self.critical(mid, gameplay::Delivery::packets(None, vec![pkt.clone()]));
+        // `AbstractArrow.onHitEntity`: the victim's synced arrow count
+        // grows — only for a non-piercing arrow (`pierceLevel <= 0`).
+        if pierce == 0 {
+            let count = {
+                let n = self.arrow_counts.entry(target).or_insert(0);
+                *n += 1;
+                *n
+            };
+            let pkt = pvp::entity_data_int(target, 12, count);
+            self.critical(target, gameplay::Delivery::packets(None, vec![pkt.clone()]));
+            let observers: Vec<i32> = self
+                .members
+                .iter()
+                .filter(|(mid, m)| **mid != target && m.visible.contains(&target))
+                .map(|(mid, _)| *mid)
+                .collect();
+            for mid in observers {
+                self.critical(mid, gameplay::Delivery::packets(None, vec![pkt.clone()]));
+            }
         }
         // `AbstractArrow.onHitEntity`: `PLAY_ARROW_HIT_SOUND` (game event
         // 6) goes to the owner when a player shoots a different player.
@@ -7621,13 +7630,27 @@ impl InstanceDir {
                             }
                             _ => super::entities::ArrowPayload::None,
                         };
-                        // `CrossbowItem.getDurabilityUse`: a rocket costs 3,
-                        // an arrow 1; creative takes no wear.
-                        let wear = if rocket { 3 } else { 1 };
                         let bow_slot = if hand == 0 {
                             36 + game.inventory.selected as usize
                         } else {
                             45
+                        };
+                        // `ProjectileWeaponItem.shoot`: the wear applies
+                        // per launched projectile — a rocket costs 3,
+                        // Multishot launches 3 arrows, a plain arrow 1;
+                        // creative takes no wear.
+                        let multi_id =
+                            smolmc_protocol_777::components::enchantment_id("minecraft:multishot")
+                                .unwrap_or(u8::MAX);
+                        let multi = game.inventory.slots[bow_slot]
+                            .enchantment_level(multi_id)
+                            .min(1);
+                        let wear = if rocket {
+                            3
+                        } else if multi > 0 {
+                            3
+                        } else {
+                            1
                         };
                         if game.mode != 1
                             && game.item_config.policy != gameplay::InventoryPolicy::ArenaKit
@@ -7658,6 +7681,14 @@ impl InstanceDir {
                             game.inventory.slots[bow_slot] = stack;
                             game.inventory.changed();
                         }
+                        // `AbstractArrow` constructor: `getPiercingCount`
+                        // reads the weapon's `piercing` level (max 4).
+                        let pierce_id =
+                            smolmc_protocol_777::components::enchantment_id("minecraft:piercing")
+                                .unwrap_or(u8::MAX);
+                        let pierce = game.inventory.slots[bow_slot]
+                            .enchantment_level(pierce_id)
+                            .min(4);
                         let eye_y = source.state.position[1]
                             + if source.state.crouching { 1.27 } else { 1.62 }
                             - 0.1;
@@ -7681,9 +7712,26 @@ impl InstanceDir {
                         } else {
                             // `CrossbowItem.performShooting`: a player
                             // shooter's arrow is a critical hit.
-                            self.sim_spawn_arrow(
-                                id, origin, vel, 2.0, true, false, 0, payload, now,
-                            );
+                            // `ProjectileWeaponItem.shoot`: Multishot
+                            // fans the arrows ±10° around the view vector
+                            // (centre, +step, -step).
+                            if multi > 0 {
+                                for deg in [0.0_f64, 10.0, -10.0] {
+                                    let t = deg.to_radians();
+                                    let v = [
+                                        vel[0] * t.cos() - vel[2] * t.sin(),
+                                        vel[1],
+                                        vel[0] * t.sin() + vel[2] * t.cos(),
+                                    ];
+                                    self.sim_spawn_arrow(
+                                        id, origin, v, 2.0, true, false, 0, pierce, payload, now,
+                                    );
+                                }
+                            } else {
+                                self.sim_spawn_arrow(
+                                    id, origin, vel, 2.0, true, false, 0, pierce, payload, now,
+                                );
+                            }
                         }
                         self.sound(id, "minecraft:item.crossbow.shoot", origin);
                         self.critical(
@@ -8224,17 +8272,47 @@ impl InstanceDir {
                                         .max(0)
                                         as usize,
                                 });
-                                // `ChargedProjectiles.ofNonEmpty`: the loaded
-                                // template syncs with the crossbow stack.
-                                let mut value = Vec::with_capacity(5);
-                                smolmc_protocol_777::encode_varint(1, &mut value);
+                                // `ChargedProjectiles.ofNonEmpty`: the
+                                // loaded templates sync with the crossbow
+                                // stack — `processProjectileCount` draws
+                                // one extra intangible copy per Multishot
+                                // level (max 1 → 3 total).
+                                let multi_id = smolmc_protocol_777::components::enchantment_id(
+                                    "minecraft:multishot",
+                                )
+                                .unwrap_or(u8::MAX);
+                                let copies =
+                                    2 * usize::from(held.enchantment_level(multi_id).min(1));
+                                let mut value = Vec::with_capacity(5 + 6 * copies);
                                 smolmc_protocol_777::encode_varint(
-                                    i32::from(ammo.id()),
+                                    1 + i32::try_from(copies).unwrap_or(0),
                                     &mut value,
                                 );
-                                smolmc_protocol_777::encode_varint(1, &mut value);
-                                smolmc_protocol_777::encode_varint(0, &mut value);
-                                smolmc_protocol_777::encode_varint(0, &mut value);
+                                for copy in 0..=copies {
+                                    smolmc_protocol_777::encode_varint(
+                                        i32::from(ammo.id()),
+                                        &mut value,
+                                    );
+                                    smolmc_protocol_777::encode_varint(1, &mut value);
+                                    smolmc_protocol_777::encode_varint(
+                                        i32::from(copy > 0),
+                                        &mut value,
+                                    );
+                                    smolmc_protocol_777::encode_varint(0, &mut value);
+                                    if copy > 0 {
+                                        smolmc_protocol_777::encode_varint(
+                                            i32::from(
+                                                smolmc_protocol_777::components::ty::
+                                                    INTANGIBLE_PROJECTILE,
+                                            ),
+                                            &mut value,
+                                        );
+                                        // `fromCodecWithRegistries` network
+                                        // form: an anonymous NBT compound —
+                                        // tag kind 10 terminated by END 0.
+                                        value.extend_from_slice(&[10, 0]);
+                                    }
+                                }
                                 let mut patch =
                                     smolmc_protocol_777::components::Builder::from_patch(
                                         held.patch(),
@@ -8327,7 +8405,7 @@ impl InstanceDir {
                 }
                 if let Some((origin, vel, crit, payload, power)) = arrow_launch
                     && self
-                        .sim_spawn_arrow(id, origin, vel, 2.0, crit, false, 0, payload, now)
+                        .sim_spawn_arrow(id, origin, vel, 2.0, crit, false, 0, 0, payload, now)
                         .is_some()
                 {
                     // `BowItem.releaseUsing`: ARROW_SHOOT at the player's
@@ -8357,6 +8435,7 @@ impl InstanceDir {
                         false,
                         true,
                         loyalty,
+                        0,
                         super::entities::ArrowPayload::None,
                         now,
                     ) {

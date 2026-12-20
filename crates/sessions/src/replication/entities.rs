@@ -221,6 +221,13 @@ pub(super) struct Arrow {
     /// hit deals damage (`AbstractArrow.doPostHurtEffects`).
     payload: ArrowPayload,
     crit: bool,
+    /// `AbstractArrow.pierceLevel` (the crossbow's `piercing.json` level):
+    /// the arrow hits `pierceLevel + 1` entities, never lodges or deflects
+    /// off them, and is discarded on the last hit.
+    pierce_level: u8,
+    /// `piercingIgnoreEntityIds`: entities this arrow already hit
+    /// (`canHitEntity` excludes them from further collisions).
+    pierced: Vec<i32>,
     stuck: bool,
     stuck_pos: [i32; 3],
     /// `AbstractArrow.shakeTime`: `onHitBlock` sets 7 at landing and
@@ -744,6 +751,7 @@ impl InstanceDir {
         crit: bool,
         trident: bool,
         loyalty: u8,
+        pierce: u8,
         payload: ArrowPayload,
         now: Instant,
     ) -> Option<i32> {
@@ -818,6 +826,8 @@ impl InstanceDir {
                 fresh: self.members.contains_key(&shooter) && self.item_next <= now,
                 payload,
                 crit,
+                pierce_level: pierce,
+                pierced: Vec::new(),
                 stuck: false,
                 stuck_pos: [0; 3],
                 shake: 0,
@@ -2654,6 +2664,18 @@ impl InstanceDir {
                     self.sim.arrows.insert(id, arrow);
                     continue;
                 }
+                // `AbstractArrow.canHitEntity`: a piercing arrow never
+                // collides with an entity it already hit
+                // (`piercingIgnoreEntityIds`).
+                if arrow.pierce_level > 0 && arrow.pierced.contains(&target) {
+                    for i in 0..3 {
+                        arrow.position[i] += arrow.velocity[i];
+                        arrow.velocity[i] *= 0.99;
+                    }
+                    arrow.velocity[1] -= 0.05;
+                    self.sim.arrows.insert(id, arrow);
+                    continue;
+                }
                 let spd = (arrow.velocity[0].powi(2)
                     + arrow.velocity[1].powi(2)
                     + arrow.velocity[2].powi(2))
@@ -2712,6 +2734,19 @@ impl InstanceDir {
                         },
                         1.0,
                     );
+                    // `AbstractArrow.onHitEntity` + `canHitEntity`: a
+                    // piercing arrow passes through the mob and is
+                    // discarded once it has hit `pierceLevel + 1`
+                    // entities.
+                    if arrow.pierce_level > 0 {
+                        arrow.pierced.push(target);
+                        if (arrow.pierced.len() as u8) >= arrow.pierce_level + 1 {
+                            self.sim_despawn(id, arrow.viewers);
+                        } else {
+                            self.sim.arrows.insert(id, arrow);
+                        }
+                        continue;
+                    }
                 } else {
                     let (_blocked, damaged) = self.apply_arrow_hit(
                         arrow.shooter,
@@ -2722,8 +2757,26 @@ impl InstanceDir {
                         dmg,
                         arrow.trident,
                         arrow.payload,
+                        arrow.pierce_level,
                         now,
                     );
+                    // `AbstractArrow.onHitEntity` + `canHitEntity`: a
+                    // piercing arrow hits its target (the shield is
+                    // bypassed), never lodges or deflects, and is
+                    // discarded once it has hit `pierceLevel + 1`
+                    // entities.
+                    if arrow.pierce_level > 0 {
+                        if damaged {
+                            self.sim_sound_near(probe, "minecraft:entity.arrow.hit", 1.0);
+                        }
+                        arrow.pierced.push(target);
+                        if (arrow.pierced.len() as u8) >= arrow.pierce_level + 1 {
+                            self.sim_despawn(id, arrow.viewers);
+                        } else {
+                            self.sim.arrows.insert(id, arrow);
+                        }
+                        continue;
+                    }
                     if !damaged {
                         // `hurtOrSimulate` false (full shield block,
                         // creative player, PvP off, invulnerability

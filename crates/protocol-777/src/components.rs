@@ -678,14 +678,33 @@ fn validate(t: u16, r: &mut Reader<'_>) -> Result<(), E> {
         ty::CHARGED_PROJECTILES => {
             // `ChargedProjectiles.STREAM_CODEC`: List<StackTemplate> —
             // item id, count, then the added/removed component lists.
-            // LIMIT: a nested patch value is refused (SmolMC writes bare
-            // templates only).
+            // LIMIT: removed entries and non-Unit added components are
+            // refused (SmolMC writes bare and intangible-copy templates
+            // only).
             let count = bounded(r, 0, 1024)?;
             for _ in 0..count {
                 bounded(r, 0, i32::from(u16::MAX))?;
                 bounded(r, 1, i32::from(u16::MAX))?;
-                if bounded(r, 0, 0)? != 0 || bounded(r, 0, 0)? != 0 {
+                let added = bounded(r, 0, 8)?;
+                if bounded(r, 0, 0)? != 0 {
                     return Err(E::UnexpectedPacket);
+                }
+                for _ in 0..added {
+                    let ty = r.varint()?;
+                    match ty {
+                        // Unit component (no wire bytes).
+                        t if t == i32::from(ty::UNBREAKABLE) => {}
+                        // `intangible_projectile`: `fromCodecWithRegistries`
+                        // network form — an anonymous NBT compound; only
+                        // the empty map is accepted.
+                        t if t == i32::from(ty::INTANGIBLE_PROJECTILE) => {
+                            // Anonymous NBT compound: tag kind 10 + END 0.
+                            if r.take(1)?[0] != 10 || r.take(1)?[0] != 0 {
+                                return Err(E::UnexpectedPacket);
+                            }
+                        }
+                        _ => return Err(E::UnexpectedPacket),
+                    }
                 }
             }
         }
