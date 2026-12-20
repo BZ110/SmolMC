@@ -13,13 +13,17 @@
 //! (`replication/mobs.rs:44-146`, 32 kinds — cow/pig/sheep/wolf/.../minecart
 //! with NO `Phantom` and NO `Ghast`) makes `/summon phantom` and
 //! `/summon ghast` reply `commands.summon.failed` (the `MobKind::from_name`
-//! refusal, `commands/handlers.rs:1345-1347`), the control API refuses too
+//! refusal, `commands/handlers.rs:1321`/`:1445-1446`), the control API refuses too
 //! (`spawn_mob_inner` → `InvalidRequest`, `lib.rs:1542-1545`), and
 //! `summoned()` (`commands/handlers.rs:1168-1218`) covers the world-simulated
 //! projectiles tnt/lightning_bolt/snowball/egg/ender_pearl/arrow/
-//! small_fireball/wither_skull/evoker_fangs — but NOT the ghast's `fireball`
-//! (`ENTITY_FIREBALL=53` exists in `protocol-777/pvp.rs:418` yet is unused in
-//! production; grep-verified). The combat-lane s16 additions made blaze
+//! small_fireball/wither_skull/evoker_fangs. NOTE (validator F1 fold):
+//! `/summon fireball` IS live (`handlers.rs:1272` -> `Summoned::Fireball`
+//! -> `entities.rs:229` -> `pvp::ENTITY_FIREBALL=53`; simulated spawn
+//! `ui.rs:372-374`) — a BARE fireball entity with no ghast owner/charging/
+//! deflection context; no shipped row reduces to it (ghast laws require
+//! owner/charge/reflect/loot), so the mask conclusion is unaffected. The
+//! combat-lane s16 additions made blaze
 //! `small_fireball` and `wither_skull` summonable, which does NOT reach the
 //! ghast fireball family. Every row is therefore a stock-only witness + the
 //! uniform mask [`require_phgh_surface`].
@@ -116,10 +120,12 @@ pub(super) fn require_phgh_surface(b: &Backend, what: &str) {
             "SETUP MASK (ENT-edge_phantom_ghast-01): edge_tax_phgh {what} — \
              SmolMC has no phantom/ghast surface: /summon has no MobKind for \
              either family (replication/mobs.rs roster 32 kinds; the \
-             from_name refusal commands/handlers.rs:1345-1347 replies \
-             commands.summon.failed), summoned() covers no ghast fireball \
-             (commands/handlers.rs:1168-1218; ENTITY_FIREBALL=53 unused in \
-             production), and the control API refuses too; the vanilla \
+             from_name refusal commands/handlers.rs:1321/:1445-1446 replies \
+             commands.summon.failed; /summon fireball IS live
+             (handlers.rs:1272 -> Summoned::Fireball -> entities.rs:229) but
+             is a BARE entity — no ghast owner/charging/deflection context
+             and no row reduces to it (validator F1 fold); the control API
+             refuses too; the vanilla \
              contract asserted below is stock-witnessed only"
         );
     }

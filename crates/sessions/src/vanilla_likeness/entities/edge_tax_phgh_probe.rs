@@ -26,7 +26,7 @@
 //!   punch-the-fireball mid-flight, aim at the ghast, measure whether the
 //!   ghast dies in one hit and drops `music_disc_tears` (the disc's
 //!   condition chain — direct fireball + killed_by_player,
-//!   `ghast.json` pool 3 — IS the mechanism proof that a player-owned
+//!   `ghast.json` pool idx 2 — IS the mechanism proof that a player-owned
 //!   fireball landed the kill).
 //!
 //! Status: AWAITING VALIDATION.
@@ -315,7 +315,7 @@ async fn phgh_probe_phantom_burn_feasibility() {
         flags
             .iter()
             .any(|(_, v)| matches!(v, MetaValue::Byte(x) if x & 0x01 != 0)),
-        "the FLAG_ONFIRE bit must ride idx-0 (Entity.java:264-265):\n{}",
+        "the FLAG_ONFIRE bit must ride idx-0 (Entity.java:258):\n{}",
         fmt_events(&ev)
     );
     c.assert_healthy();
@@ -341,11 +341,11 @@ fn aim_at(c: &Client, from: [f64; 3], to: [f64; 3]) {
 /// (`ProjectileDeflection.java:24-31`: velocity = lookAngle × 1.0) + owner
 /// flip to the player (`Projectile.java:312-319`) + the NODAMAGE sound; the
 /// interact gate is `isWithinEntityInteractionRange(bounds, 3.0)`
-/// (`ServerGamePacketListenerImpl.java:2138`). The deflected fireball hits
+/// (`ServerGamePacketListenerImpl.java:2091` attack gate; :2138 is the interact gate). The deflected fireball hits
 /// the ghast: `LargeFireball.onHitEntity` 6.0 `fireball(fb, player)` →
 /// `Ghast.hurtServer` isReflectedFireball → `super.hurtServer(1000.0F)`
 /// (`Ghast.java:105-112`) → death (10 max health) → the disc pool (ghast.json
-/// pool 3: direct fireball + #is_projectile + killed_by_player) drops
+/// pool idx 2: direct fireball + #is_projectile + killed_by_player) drops
 /// `music_disc_tears` ×1 — the disc IS the mechanism proof.
 /// PATH: frozen stock → ghast at GH_POS (keep-alive) → first fireball →
 /// punch the fireball EVERY tick while aiming at the ghast's live synced
