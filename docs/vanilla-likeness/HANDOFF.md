@@ -1,5 +1,17 @@
 # vanilla-likeness HANDOFF (resume here)
 
+## OP-14A residual refresh integrated (wolf/breed/proj3), 2026-12-20
+
+Committed `d3ae85e` — local, NOT pushed. 3 stale-premise rows executed:
+R1 wolf **DISCREPANCY** (retaliation LOS at bite not acquisition — combat-
+lane candidate), R2a/R2b breed_transform **MISSING** ×2 (no lightning
+conversion; bolt cannot damage mobs — strike scan members-only), R5 J25
+llama-spit **GREEN parity** (renamed flight-law row; mutation K1 kill).
+Validator ACCEPT_WITH_RESIDUALS (automated non-author review; NOT
+independent human review); stock 4/4; Finding-1/2 folds applied +
+disclosed. Gate-2 reproduced (shard-xs72ssct/1orme7nl/i2sictde). Next:
+OP-14B validator verdict → integrate → final campaign closure.
+
 ## Final entities re-inventory: COMPLETE — no remaining testable gaps, 2026-12-20
 
 Scout verdict (automated source cartography): **RE-INVENTORY COMPLETE —
