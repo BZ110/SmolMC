@@ -4,9 +4,12 @@
 //! Feasibility trace, exclusions and dedup in
 //! `edge_tax_decoration_armorstand_support.rs`.
 //!
-//! SmolMC note: the stand is not in the SmolMC summon roster, so every SmolMC
-//! leg fails at its first `summon` with the uniform `commands.summon.failed`
-//! MISSING setup mask (stock witnesses carry the contract).
+//! SmolMC note (UNMASK U1, 2026-12-20): the uniform `commands.summon.failed`
+//! setup mask is RETIRED — `armor_stand` is rostered (mobs.rs:157/:210) and
+//! `/summon` succeeds; all three legs below stay RED on the command-layer
+//! entity-selector gap (`@e[type=minecraft:armor_stand]` →
+//! `argument.entity.notfound.entity`; defect AS-01, area doc); stock
+//! witnesses re-verified exact first.
 
 use super::edge_drops_support::{added, dual};
 use super::edge_spawn_support::{Env, NOON, exec_fail, ok, setup, summon};
@@ -308,10 +311,11 @@ async fn sc_survival_break_drops_equipment_and_named_stand_item(b: &Backend) {
 /// `brokenByPlayer`, so NO `armor_stand` item drops. The stand is not
 /// invisible and not a marker, and a TNT explosion is a blocklike-affecting
 /// explosion (`ignoreExplosion:488-491` → false for a visible stand), so it
-/// is hit. The `explosion` damage type is in `#minecraft:is_explosion` ⊆
-/// `can_break_armor_stand`
-/// (`data/minecraft/tags/damage_type/can_break_armor_stand.json`,
-/// `is_explosion.json`).
+/// is hit. The `explosion` damage type is in `#minecraft:is_explosion`
+/// (`is_explosion.json`) but is NOT in `can_break_armor_stand`
+/// (`can_break_armor_stand.json` tag); the no-stand-item contract holds via
+/// the IS_EXPLOSION source-check branch ordering (`hurtServer:309` precedes
+/// the tag checks), not via the tag relation (validator R3 fold).
 /// PATH: equip chest+head on a stand at (8.5, 64, 0.5); owner-less primed
 /// TNT `{fuse:0s}` at (8.5, 64, 2.5) explodes on its first tick; 3 bounded
 /// ticks.

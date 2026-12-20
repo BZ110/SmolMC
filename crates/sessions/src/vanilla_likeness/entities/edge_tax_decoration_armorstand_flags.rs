@@ -3,9 +3,11 @@
 //! Status: **Awaiting validation**. Feasibility trace, exclusions and dedup
 //! in `edge_tax_decoration_armorstand_support.rs`.
 //!
-//! SmolMC note: the stand is not in the SmolMC summon roster, so every SmolMC
-//! leg fails at its first `summon` with the uniform `commands.summon.failed`
-//! MISSING setup mask (stock witnesses carry the contract).
+//! SmolMC note (UNMASK U1, 2026-12-20): the uniform `commands.summon.failed`
+//! setup mask is RETIRED — `armor_stand` is rostered (mobs.rs:157/:210) and
+//! `/summon` succeeds; both legs below stay RED as genuine defects (AS-01
+//! selector gap / AS-02 no gravity — area doc); stock witnesses re-verified
+//! exact first.
 
 use super::edge_drops_support::{dual, track};
 use super::edge_spawn_support::{Env, NOON, ok, setup, summon};

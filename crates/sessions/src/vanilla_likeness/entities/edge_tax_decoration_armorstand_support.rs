@@ -8,22 +8,34 @@
 //!
 //! # Feasibility trace (STEP 1)
 //!
-//! ## SmolMC summonability — NOT REACHABLE (uniform setup mask)
+//! ## SmolMC summonability — UNMASKED (UNMASK U1, 2026-12-20)
 //!
-//! `/summon` in SmolMC resolves through two rosters only:
-//! `commands/handlers.rs:1044-1068` (`summoned`: tnt, lightning_bolt, snowball,
-//! egg, ender_pearl, arrow) and `replication/mobs.rs:44-99`
-//! (`MobKind::from_name` :102-127 — 21 kinds). NOTE (2026-12-19 bookkeeping):
-//! `armor_stand` IS in the current roster (`from_name` maps it, mobs.rs:84);
-//! the family mask's unresummonable premise is stale for this kind. The mask
-//! remains the family-level coordinator decision (stock witnesses carry the
-//! contract); VERIFY the full summon path + unmask = ledger FOLLOW-UP. The
-//! historical refusal path was `handlers.rs:1199-1201` →
+//! The historical uniform `commands.summon.failed` setup mask for this family
+//! is RETIRED: `armor_stand` is in the live roster. Re-verified at HEAD
+//! `e9f2c1b` (+ combat-lane working tree): `MobKind::ArmorStand`
+//! (`replication/mobs.rs:157`, non-hostile — absent from `is_hostile`
+//! :445-464), `MobKind::from_name` maps `"armor_stand"` (:210; 39-arm
+//! `from_name` :175-219), `/summon` dispatch `commands/handlers.rs summon()`
+//! :1472-1525 (unknown-kind refusal :1495-1497; peaceful-refusal :1499-1501
+//! cannot fire — the kind is non-hostile; StandFlags NBT `stand_flags`
+//! :1203; `finish_summon` :1367). The uniform mask was emergent (the
+//! shared `summon` helper's `ok()` precondition panic), not an explicit
+//! invocation, so unmasking required no test-body change: every scenario
+//! below now executes its real assertions on SmolMC.
+//!
+//! U1 dual-flip outcome (smolmc shard evidence
+//! `.agent-state/agent/runs/unmask-u1-gates/`): NO row flipped to green
+//! parity — all 5 legs stay RED as genuine defects (contracts carried, none
+//! weakened): the command-layer entity selector resolves only online players
+//! (`handlers.rs select()` :65-149; `Filter::Type` models `"player"` :112),
+//! so `@e[type=minecraft:armor_stand]` replies `argument.entity.notfound.entity`
+//! for the `/data merge` / `/item replace` legs (MISSING, defect AS-01), and
+//! armor stands get no gravity/fall simulation (`tick_armor_stand` models
+//! fire only), so the falling control stand never moves (MISSING, defect
+//! AS-02). Stock witnesses re-verified exact FIRST (7/7 `1 passed`,
+//! threads=1). Family mask fully retired — no masked legs remain in this
+//! family. Historical refusal cite (superseded): `handlers.rs:1199-1201` →
 //! `CommandError::new("commands.summon.failed")`.
-//! Every scenario below therefore fails its first `summon` on SmolMC with the
-//! uniform `commands.summon.failed` MISSING setup mask (the `ok` helper's
-//! SETUP panic naming the vanilla success key); the stock witnesses carry the
-//! executed contract (the `edge_tax_boss_dragon` / `edge_evt_stock` pattern).
 //!
 //! ## Stock-reachable surfaces (tested)
 //!

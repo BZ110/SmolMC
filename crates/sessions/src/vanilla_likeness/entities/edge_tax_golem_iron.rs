@@ -1,9 +1,12 @@
 //! `edge_tax_golem_iron` — the IRON GOLEM slice (T2): the iron-ingot repair
 //! lattice (full-health PASS, +25 heal, cap, consume) and the crackiness
-//! damage-sound thresholds. Status: AWAITING VALIDATION (stock witnesses
-//! carry the contract — SmolMC cannot summon golems, see the support mask
-//! inventory). Flower-offer and persistent-anger rows are source-backed
-//! exclusions in `edge_tax_golem_support.rs`.
+//! damage-sound thresholds. Status: AWAITING VALIDATION. SmolMC note
+//! (UNMASK U1, 2026-12-20): the uniform `commands.summon.failed` setup mask
+//! is RETIRED for this leg — iron_golem is rostered (mobs.rs:66/:185) and
+//! `/summon` succeeds; both rows below stay RED as genuine defects (IG-01
+//! heal/repair MISSING, IG-02 crackiness sound MISSING — area doc); stock
+//! witnesses re-verified exact first. Flower-offer and persistent-anger rows
+//! are source-backed exclusions in `edge_tax_golem_support.rs`.
 //!
 //! All expectations come from `unz/net/minecraft/world/entity/animal/golem/
 //! IronGolem.java` and `LivingEntity`/`Crackiness`; citations inline.
@@ -17,7 +20,7 @@ use crate::vanilla_likeness::harness::{Spec, fmt_events};
 const OP_IRON: &str = "TaxGoIr";
 const IRON_POS: [f64; 3] = [10.5, 64.0, 8.5];
 
-/// The last health row (index 13, FLOAT) of entity `id` in `ev`, or `None`.
+/// The last health row (index 9, FLOAT — IDX_HEALTH) of entity `id` in `ev`, or `None`.
 fn last_health(ev: &[crate::vanilla_likeness::harness::Event], id: i32) -> Option<f32> {
     meta_reports(ev, id, IDX_HEALTH)
         .pop()

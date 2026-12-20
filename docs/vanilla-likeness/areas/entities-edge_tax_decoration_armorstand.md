@@ -2,12 +2,18 @@
 
 Status of every test: **gate-1 validated — ACCEPT (2026-12-16, automated
 non-author review; NOT independent human review); integrated on main
-(`0721dbc`, local, NOT pushed).** The 5 SmolMC reds are the uniform D1
-`commands.summon.failed` MISSING mask (armor stand absent from both summon
-rosters — trace-verified), not weakened. Pose-via-data-merge exclusion
-rationale corrected at integration (validator finding); three citation
-drifts folded comment-only. Mutation M1 (expectation-constant form, labeled)
-killed.
+(`0721dbc`, local, NOT pushed).** Mutation M1 (expectation-constant form,
+labeled) killed.
+
+**UNMASK U1 (2026-12-20, this lane)**: the historical uniform D1
+`commands.summon.failed` MISSING setup mask is **RETIRED** — `armor_stand`
+is rostered (`MobKind::ArmorStand` `replication/mobs.rs:157`,
+`from_name` :210; `/summon` dispatch `commands/handlers.rs:1472-1525`) and
+every SmolMC leg now executes its real assertions. Dual-flip outcome:
+**0/5 green parity — all 5 legs stay RED as genuine defects** (AS-01/AS-02
+below; contracts carried, none weakened). Stock witnesses re-verified exact
+FIRST (5/5 `1 passed`, threads=1, before the unmasked smolmc runs). See the
+U1 section below for per-row outcomes and evidence.
 
 Module: `crates/sessions/src/vanilla_likeness/entities/`
 Run: `cargo test -p smolmc-sessions --features vanilla-likeness vanilla_likeness::entities::edge_tax_decoration_armorstand_`
@@ -20,15 +26,19 @@ New files (copy only, prefix `edge_tax_decoration_armorstand_`):
 
 ## Feasibility trace (summary)
 
-`/summon minecraft:armor_stand` is **not reachable in SmolMC**: the summon
-path resolves only `commands/handlers.rs:854-878` (`summoned`: tnt,
-lightning_bolt, snowball, egg, ender_pearl, arrow) and
-`replication/mobs.rs:53-64` (`MobKind`: cow, pig, sheep, zombie, skeleton,
-creeper); `armor_stand` is in neither → `handlers.rs:912-914`
-`commands.summon.failed`. All five scenarios therefore fail their first
-`summon` on SmolMC with that uniform MISSING setup mask (the `ok` helper's
-SETUP panic); the stock witnesses carry the executed contract
-(`edge_tax_boss_dragon` / `edge_evt_stock` pattern).
+`/summon minecraft:armor_stand` **IS reachable in SmolMC** (UNMASK U1,
+2026-12-20, re-verified at HEAD `e9f2c1b` + combat-lane working tree):
+`MobKind::ArmorStand` (`replication/mobs.rs:157`, non-hostile — absent from
+`is_hostile` :445-464, so no peaceful refusal), `from_name` "armor_stand"
+(:210, 39-arm `from_name` :175-219), `/summon` dispatch
+`commands/handlers.rs summon()` :1472-1525 (StandFlags NBT `stand_flags`
+:1203; refusal :1495-1497; `finish_summon` :1367). The historical
+uniform mask (6-kind roster era, refusal `handlers.rs:912-914` → later
+:1199-1201) is superseded. The mask was emergent (the shared `summon`
+helper's `ok()` precondition panic), so unmasking required no test-body
+change; the stock witnesses still carry the executed contract. The rows
+now surface two SmolMC production gaps (AS-01 command-layer entity
+selector; AS-02 no armor-stand gravity) — see Defects.
 
 | Mechanic | Source | Test |
 | --- | --- | --- |
@@ -80,7 +90,18 @@ against the pig pairing rows (health 9, mob flags 15) pinned in
 
 | ID | Class | Test(s) | Vanilla expectation (source) | Observed | Repro |
 | --- | --- | --- | --- | --- | --- |
-| D1 | MISSING | all 5 SmolMC legs | `/summon minecraft:armor_stand` succeeds (`SummonCommand.java`; `EntityTypes.java:160`) | `commands.summon.failed` uniform setup mask — armor stand absent from SmolMC `Summoned` + `MobKind` rosters (`handlers.rs:854-878`, `mobs.rs:53-64`) | `scripts/vanilla_likeness/test.sh vanilla_likeness::entities::edge_tax_decoration_armorstand_` |
+| D1 | MISSING (setup mask) — **RETIRED by UNMASK U1** | all 5 SmolMC legs | `/summon minecraft:armor_stand` succeeds (`SummonCommand.java`; `EntityTypes.java:160`) | was: `commands.summon.failed` uniform setup mask. Now: summon succeeds (`commands.summon.success[entity.minecraft.armor_stand]` observed) — mask superseded by AS-01/AS-02 | `scripts/vanilla_likeness/test.sh vanilla_likeness::entities::edge_tax_decoration_armorstand_` |
+| AS-01 | MISSING (unmask U1) | `flag_merge_cycle_syncs_client_flags_byte`, `item_replace_equips_stand_slots_and_rejects_body`, `survival_break_drops_equipment_and_named_stand_item`, `explosion_breaks_dropping_equipment_only` | `EntityArgument.getEntities`/`getEntity` resolve ANY loaded entity matching the selector (`server/commands/arguments/EntityArgument.java`; `EntitySelector.findEntities` matches non-player entities — `ArmorStand.java:160` `EntityTypes.ARMOR_STAND` is summonable and selectable) | the command-layer entity selector resolves ONLY online players: `handlers.rs select()` :65-149 iterates `ops.online()` and `Filter::Type(ty)` models `"player"` (:112) → `@e[type=minecraft:armor_stand,limit=1]` in `/data merge entity` and `/item replace entity` replies `argument.entity.notfound.entity` at the first selector use (summon itself succeeds and pairs) | same shard repro; log `.agent-state/agent/runs/unmask-u1-gates/` |
+| AS-02 | MISSING (unmask U1) | `marker_stand_ignores_gravity_control_falls` | a normal (non-marker) stand summoned in mid-air falls under gravity until its box rests on the ground (`ArmorStand.hasPhysics()` :133-135 + `travel` :448-453 → `Entity.travel` gravity branch); the falling control stand is the positive trigger for the marker negative | the control stand NEVER moves: over 40 ticks zero position-carrying packets for it (only `SetTime` events) — `tick_armor_stand` (`replication/mobs.rs:1688-1747+`) models fire damage only, no gravity/travel; the marker no-drift leg passes but is vacuous on SmolMC (the stand emits no position packets at all — downstream mask recorded) | same shard repro |
+
+Classification note (test-only lane — production untouched): AS-01 is a
+selector-surface gap (mob-type selectors work on the separate
+`combat::damage` `selector_mob` path — proven by the iron-golem `/damage`
+leg in the U1 golem shard — but NOT on the generic `select()` path used by
+`/data` and `/item`); AS-02 is an entity-simulation gap. Both are
+DISCREPANCY-adjacent by wording but classified MISSING (the surfaces —
+non-player entity selection in `select()`, armor-stand gravity — are absent,
+not behaving differently).
 
 ## Gate results
 
@@ -114,6 +135,29 @@ against the pig pairing rows (health 9, mob flags 15) pinned in
   inverse, constant back to 15) → target re-run PASS
   (`staging/mutation_revert_verify.log`, 16.52 s). Staged hashes in
   `staging/MANIFEST.sha256`.
+
+## UNMASK U1 (2026-12-20) — dual-flip outcome per row
+
+Operation: remove the stale uniform SETUP mask premise (emergent — the
+`summon` helper precondition), re-verify the summon path, run stock FIRST,
+then the unmasked smolmc side. No assertion touched (comment-only text
+corrections; assert-occurrence parity preserved). Base `e9f2c1b` +
+combat-lane working tree; copy `/tmp/vl-work/ent-unmask-u1`.
+
+| Row | Stock witness (exact, threads=1) | SmolMC leg after unmask | Classification |
+| --- | --- | --- | --- |
+| `flag_merge_cycle_syncs_client_flags_byte` | PASS `1 passed` (18.10 s, `test-yc6wbf18`) | RED — `/data merge entity @e[type=minecraft:armor_stand,limit=1] {Small:1b}` → `argument.entity.notfound.entity` | AS-01 MISSING |
+| `marker_stand_ignores_gravity_control_falls` | PASS `1 passed` (25.07 s, `test-lzhaqakm`) | RED — control stand never moved (marker leg passes vacuously) | AS-02 MISSING |
+| `item_replace_equips_stand_slots_and_rejects_body` | PASS `1 passed` (17.75 s, `test-4jvfkkan`) | RED — `/item replace entity @e[...] armor.head ...` → `argument.entity.notfound.entity` | AS-01 MISSING |
+| `survival_break_drops_equipment_and_named_stand_item` | PASS `1 passed` (14.19 s, `test-w3pd8pvv`) | RED — same selector gap at the first `/item replace` equip | AS-01 MISSING |
+| `explosion_breaks_dropping_equipment_only` | PASS `1 passed` (16.10 s, `test-whq30tym`) | RED — same selector gap at the first `/item replace` equip | AS-01 MISSING |
+
+Shape: **0 green parity / 5 defect reds**, all carrying their contracts
+(none masked, none weakened). Evidence: `.agent-state/agent/runs/unmask-u1-gates/`
+(MANIFEST/REPORT/witnesses/ + shard logs `shard-11x0t9et`, `shard-e2kyi1da`;
+stock logs `witnesses/stock-1..5`). No gate-4 mutation round (task
+directive: pre-existing law rows, stock-backed). Remaining masked legs in
+this family: **none** — the family mask is fully retired.
 
 ## Gate-3 traps found while tracing (stock differential evidence)
 

@@ -78,21 +78,31 @@
 //! `"COPPER_GOLEM_STATE" | "WEATHERING_COPPER_STATE" => MetaValue::Int(r.varint()?),`
 //! saved as `docs/vanilla-likeness/areas/entities-edge_tax_golem-harness.patch`.
 //!
-//! # SmolMC surface (the mask class — evidence-based, re-verified 2026-12-19)
+//! # SmolMC surface (mask inventory — re-verified 2026-12-20, UNMASK U1)
 //!
-//! - `MobKind` = 21 kinds (`crates/sessions/src/replication/mobs.rs:44-99`,
-//!   `from_name` :102-127); no snow_golem/copper_golem kind (NOTE 2026-12-19:
-//!   iron_golem IS — :66; the iron-golem leg's unresummonable premise is stale —
-//!   ledger FOLLOW-UP).
-//! - `/summon` (`crates/sessions/src/commands/handlers.rs:1044-1068`): the
-//!   special roster covers tnt/lightning_bolt/snowball/egg/ender_pearl/arrow
-//!   ONLY; `snow_golem`/`copper_golem` fall to
-//!   `MobKind::from_name` → None → `commands.summon.failed`. EVERY golem
-//!   summon replies `commands.summon.failed` → the shared `summon` helper
-//!   panics at the precondition (the documented MISSING FUNCTIONALITY
-//!   setup-mask class, ENT-edge_tame2-01 family).
-//! - Classification: every SmolMC leg is a SETUP MASK (uniform
-//!   `commands.summon.failed`); the stock witnesses carry the contract.
+//! - `MobKind` = 39 kinds (`crates/sessions/src/replication/mobs.rs:44-172`,
+//!   `from_name` :175-219). `snow_golem`/`copper_golem` remain ABSENT → the
+//!   family mask STANDS for those legs (mechanism: `from_name` miss →
+//!   `commands.summon.failed`).
+//! - **iron_golem leg UNMASKED (UNMASK U1, 2026-12-20)**: `MobKind::IronGolem`
+//!   is rostered (:66, hostile `is_hostile` :451; `from_name` "iron_golem"
+//!   :185) and `/summon` succeeds — dispatch `handlers.rs summon()` :1472-1525,
+//!   refusal :1495-1497, peaceful gate :1499-1501 (`difficulty()==0` only;
+//!   fixture default EASY=1, `gamerules.rs:185 DEFAULT_DIFFICULTY`, so the
+//!   hostile kind is NOT refused), NoAI NBT parsed :1500. The uniform mask
+//!   was emergent (the shared `summon` helper's `ok()` precondition panic);
+//!   unmasking needed no test-body change. U1 dual-flip outcome: both iron
+//!   legs stay RED as genuine defects — IG-01 ingot-heal/repair MISSING
+//!   (`IronGolem.mobInteract` :268-287 unmodelled; repair sound never
+//!   observed), IG-02 crackiness damage-sound MISSING (`IronGolem.hurtServer`
+//!   :212-225 unmodelled; health syncs but `entity.iron_golem.damage` rows
+//!   are [] at every crossing) — area doc carries the contracts; stock
+//!   witnesses re-verified exact first (2/2 `1 passed`, threads=1).
+//! - Classification: the SNOW + COPPER SmolMC legs remain SETUP MASKS
+//!   (uniform `commands.summon.failed` at the shared `summon` precondition —
+//!   kinds absent from the roster; the copper row is additionally INFRA-
+//!   blocked by the harness codec gap above); the IRON legs are unmasked and
+//!   defect-red; the stock witnesses carry the executed contract.
 //!
 //! # Source-backed exclusions (traced, NOT authored)
 //!

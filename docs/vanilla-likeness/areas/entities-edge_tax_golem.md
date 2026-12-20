@@ -8,10 +8,18 @@ read-only; NOT refreshed over unrecovered work). Staging: `staging/` in the
 copy (manifest `staging/MANIFEST.sha256`, sha256). All tests are
 **gate-1 validated — ACCEPT (2026-12-16, automated non-author review; NOT
 independent human review); integrated on main (`aba8a73`, local, NOT
-pushed)** (gate results below). The 7 SmolMC reds are the uniform
-`commands.summon.failed` D1 setup mask (golems absent from `MobKind` + the
-summon roster), not weakened;
-the unit self-check leg passes (pure local constants).
+pushed)** (gate results below).
+
+**UNMASK U1 (2026-12-20, this lane)**: the 2 IRON-golem rows are UNMASKED —
+the uniform `commands.summon.failed` setup mask premise is stale (iron_golem
+is rostered: `MobKind::IronGolem` `replication/mobs.rs:66`, `from_name`
+:185; `/summon` succeeds, non-peaceful difficulty — fixture default EASY=1,
+`gamerules.rs:185`; hostile :451 is irrelevant at difficulty>0). Dual-flip
+outcome: **0/2 green parity — both iron legs stay RED as genuine defects**
+(IG-01 heal/repair MISSING, IG-02 crackiness sound MISSING below). The 5
+snow/copper legs STAY MASKED (kinds absent from the roster; copper
+additionally INFRA-blocked by the harness codec gap). Stock witnesses
+re-verified exact FIRST (2/2 `1 passed`, threads=1). See the U1 section.
 
 Files (all new; registered by inserting an alphabetical block in the copy's
 `entities/mod.rs` between the equine and land blocks — `equine` < `golem` <
@@ -49,18 +57,27 @@ tests**.
 
 ## Feasibility trace (re-verified from unz/, 2026-12-16)
 
-### SmolMC summonability — SETUP MASK (uniform `commands.summon.failed`)
+### SmolMC summonability — MASK INVENTORY (re-verified 2026-12-20, UNMASK U1)
 
-- `MobKind` = exactly 6 kinds (cow/pig/sheep/zombie/skeleton/creeper —
-  `crates/sessions/src/replication/mobs.rs:43-50`); NO golem kind.
-- `/summon` special roster (`crates/sessions/src/commands/handlers.rs:854-877`)
-  = tnt/lightning_bolt/snowball/egg/ender_pearl/arrow ONLY; `snow_golem`,
-  `iron_golem`, `copper_golem` fall to `MobKind::from_name` → None →
-  `commands.summon.failed`. EVERY golem summon replies `commands.summon.failed`
-  → the shared `summon` helper panics at the precondition (the documented
-  MISSING FUNCTIONALITY setup-mask class, ENT-edge_tame2-01 family).
-  Verified by the gate-2 run (all 8 legs fail at the summon with the exact
-  `commands.summon.failed` reply).
+- `MobKind` = 39 kinds (`crates/sessions/src/replication/mobs.rs:44-172`;
+  `from_name` :175-219). Historical text below (6-kind era) is SUPERSEDED.
+- **iron_golem: UNMASKED.** `MobKind::IronGolem` (:66, hostile `is_hostile`
+  :451; `from_name` :185); `/summon` dispatch `handlers.rs summon()`
+  :1472-1525 (unknown-kind refusal :1495-1497; peaceful-refusal :1499-1501
+  gates on `difficulty()==0` only — the fixture default is EASY=1
+  (`gamerules.rs:185 DEFAULT_DIFFICULTY`, cited at the time as "normal" in
+  the scout memo; either way not peaceful), NoAI NBT parsed :1500). Summon
+  observed `commands.summon.success[entity.minecraft.iron_golem]`; the
+  `/damage @e[type=minecraft:iron_golem]` selector leg works (the
+  `combat::damage` `selector_mob` path, `commands/combat.rs:29-46` — health
+  rows 74.0/70.0 sync). Both iron legs now execute their real assertions
+  and stay RED as defects IG-01/IG-02 below.
+- **snow_golem / copper_golem: mask STANDS.** Kinds absent from `from_name`
+  → `commands.summon.failed` → the shared `summon` helper panics at the
+  precondition (uniform MISSING setup mask class, ENT-edge_tame2-01 family).
+  The copper row is additionally INFRA-blocked by the harness codec gap
+  below. Verified by the original gate-2 run (all masked legs fail at the
+  summon with the exact `commands.summon.failed` reply).
 
 ### Stock reachability (all server-side, unz/-cited)
 
@@ -106,11 +123,35 @@ tests**.
 | I2 crackiness | `IronGolem.java:212-225` + `Crackiness.java:7,18-21` | damage-sound counts 1,0,1,0,1 at health 74,65,45,25,24 (exact 0.25 boundary) | gate-3 below |
 | C1 wax/scrape | `CopperGolem.java:208-289` | 3003/wax_on/consume → PASS → 3004/scrape → 3003/wax_on/consume-to-0 | gate-3 below |
 
+## UNMASK U1 (2026-12-20) — dual-flip outcome per row (iron leg)
+
+Operation: remove the stale uniform SETUP mask premise (emergent — the
+`summon` helper precondition), re-verify the summon path (difficulty ≠
+peaceful: fixture default EASY=1, `gamerules.rs:185`; synced spawn health
+reads: phase-A health rows observed), run stock FIRST, then the unmasked
+smolmc side. No assertion touched (comment-only text corrections). Base
+`e9f2c1b` + combat-lane working tree; copy `/tmp/vl-work/ent-unmask-u1`.
+
+| Row | Stock witness (exact, threads=1) | SmolMC leg after unmask | Classification |
+| --- | --- | --- | --- |
+| `iron_golem_ingot_heal_lattice` | PASS `1 passed` (17.25 s, `test-j4__5w8h`) | RED — phase A (full-health PASS) + `/damage 30`→70.0 pass; ingot interact never produces the repair sound/health change | IG-01 MISSING |
+| `iron_golem_crackiness_damage_sound_thresholds` | PASS `1 passed` (45.61 s, `test-g1c0smt2`) | RED — phase-0 health 74.0 exact; `entity.iron_golem.damage` rows `[]` at the crossing | IG-02 MISSING |
+
+Shape: **0 green parity / 2 defect reds**, contracts carried (none masked,
+none weakened). Evidence: `.agent-state/agent/runs/unmask-u1-gates/`
+(stock logs `witnesses/stock-6..7`; smolmc shard `shard-pekm01kp`). No
+gate-4 mutation round (task directive). Remaining masked legs: snow (4) +
+copper (1) keep the family mask (kinds absent from the roster; copper
+additionally INFRA-blocked by the codec gap below) — mechanism wording in
+`edge_tax_golem_support.rs` mask inventory.
+
 ## Defects
 
 | ID | Class | Vanilla expectation and source | Observed | Test |
 | --- | --- | --- | --- | --- |
-| GOLEM-01 | MISSING (setup mask) | golems summonable + full behaviour (all rows above) | `/summon minecraft:<golem>` replies `commands.summon.failed` (no golem in `MobKind`/roster) — all 8 SmolMC legs fail at the precondition | all 8 `edge_tax_golem_*` SmolMC tests |
+| GOLEM-01 | MISSING (setup mask) — **PARTIALLY RETIRED by UNMASK U1** | golems summonable + full behaviour (all rows above) | was: `/summon minecraft:<golem>` replies `commands.summon.failed` (no golem kind) — all masked legs fail at the precondition. Now: iron_golem IS summonable (`commands.summon.success[entity.minecraft.iron_golem]` observed) → superseded by IG-01/IG-02; the 5 snow/copper legs keep the mask (kinds absent from `from_name` :175-219) | the 5 `edge_tax_golem_snow_*`/`edge_tax_golem_copper_*` SmolMC legs |
+| IG-01 | MISSING (unmask U1) | `IronGolem.mobInteract` (`IronGolem.java:268-287`): iron ingot → `heal(25)` + `entity.iron_golem.repair` sound (pitch band (0.8,1.2)) + `consume(1)`; PASS-before-consume at full health | after `/damage 30` (health 70.0 synced — the damage leg works) the interact with an ingot produces NO repair sound and NO health change within the bounded window (`the repair` not observed within 6 ticks); phase A (full-health PASS) passes — interact surface exists generally (breed family), the golem heal path is absent | `iron_golem_ingot_heal_lattice` |
+| IG-02 | MISSING (unmask U1) | `IronGolem.hurtServer` (`IronGolem.java:212-225`) + `Crackiness.GOLEM` (0.75/0.5/0.25, strict `<`): `entity.iron_golem.damage` (1.0/1.0) on every crackiness CHANGE | health rows sync exactly (74.0 at phase 0 — `/damage` + health metadata work) but the crackiness sound rows are `[]` at the NONE→LOW crossing (and every later phase is downstream-masked by the first assert) | `iron_golem_crackiness_damage_sound_thresholds` |
 
 ## Exclusions (source-backed, traced)
 
@@ -242,3 +283,9 @@ contradiction was resolved on reproduced evidence (per-call window
 semantics; docblock corrected comment-only) and WITHDRAWN; the
 WEATHERING_COPPER_STATE/COPPER_GOLEM_STATE harness patch rides as a
 recorded proposal (not applied) for the de-oxidation follow-up.
+
+**UNMASK U1 update (2026-12-20)**: the iron-golem leg (I1/I2) is unmasked —
+stock 2/2 re-verified exact first, smolmc legs 0/2 green / 2/2 defect red
+(IG-01/IG-02, above); snow/copper legs remain masked (roster-absent; copper
+INFRA-blocked). All rows remain **Awaiting validation** (independent review
+pending); no production change; no assertion weakened.
