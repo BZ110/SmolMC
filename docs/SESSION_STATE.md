@@ -1,5 +1,12 @@
 # Engineering Milestone & Test-Run Log
 
+## 2026-12-20 · remainder cluster (15 masked duals + 15 stock witnesses)
+
+Committed `e496eac` (local, NOT pushed). Mannequin/cushion/ominous/
+happyghast laws; disclosed harness patch (3 decode arms) included;
+automated non-author review (NOT independent human review). See
+[HANDOFF.md](vanilla-likeness/HANDOFF.md).
+
 ## 2026-12-20 · unmask U2 (evoker/vindicator: 5 mask reds + 6 defect reds)
 
 Committed `8454f07` (local, NOT pushed). BARE_R8 relocated (mutation

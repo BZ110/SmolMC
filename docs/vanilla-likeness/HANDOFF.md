@@ -1,5 +1,22 @@
 # vanilla-likeness HANDOFF (resume here)
 
+## Remainder cluster (mannequin/cushion/ominous/happyghast) integrated, 2026-12-20
+
+Committed `e496eac` — local, NOT pushed. 15 dual! rows + 15 stock
+witnesses + self-check; uniform ENT-edge_remn-01 (39-kind roster).
+Validator ACCEPT_WITH_RESIDUALS (automated non-author review; NOT
+independent human review): all rows re-derived; DISCLOSED HARNESS PATCH
+INCLUDED (packets.rs +3 meta-decode arms: HUMANOID_ARM varint,
+RESOLVABLE_PROFILE canonical string — defensive, no shipped row pairs
+idx-17 — cushion/color VarInt; strictly additive proven, VILLAGER_DATA
+precedent). Laws incl. omin N−36 sound timing, mann sword-kill 7.0
+ladder zero-orbs, cush attack-break zero-DamageEvents, HG STAYS_STILL
+removePassenger flip (R-D1 memo supersession). Gate-3 15/15, gate-4 4/4;
+F-1..F-3 folds doc-only; gate-2 reproduced on integrated bytes
+(shard-gp_q1e37/hpa73lc_/int2ve87/ay0w1lil). Next: U3 (bee) validator
+in flight → integrate; then U4+ (witch/blaze/axolotl/equine/…) → final
+source-backed re-inventory.
+
 ## Unmask U2 (evoker/vindicator) integrated, 2026-12-20
 
 Committed `8454f07` — local, NOT pushed. BARE_R8 relocation discharged
