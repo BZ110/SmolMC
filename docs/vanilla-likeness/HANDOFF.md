@@ -1,5 +1,27 @@
 # vanilla-likeness HANDOFF (resume here)
 
+## ENTITIES CAMPAIGN FULLY CLOSED — OP-14B integrated, 2026-12-20
+
+Committed `5b11a3b` — local, NOT pushed. OP-14B ride-lane residual
+refresh: 7 comment-only edits; validator ACCEPT_WITH_RESIDUALS (auto-
+mated non-author review; NOT independent human review). Q1 ADJUDICATED:
+all 12 x≥32 setblock rows = **INFRA** (fixture-world template bound
+ImportBounds x∈[−32,31], `submit` editable gate blocks.rs:385-386; NOT
+production defect; same 12 pass 12/12 stock) — remedy (enlarge fixture
+world / move coords) queued as infra follow-up. 35 reds = 7 kind-absent
++ 12 INFRA + 16 mechanic-gap (production candidates); GREEN ride_command
+non-vacuous; mutation KILL. Zero flips. R1 doc fold applied+disclosed.
+
+**CAMPAIGN TOTAL (all local, NOT pushed):** unmask U1–U12 + remainder
+(~90 rows, 7 GREEN parity, ~23 re-masks, ~60 defect-reds carrying
+contracts) + final re-inventory COMPLETE (no testable gaps) + bookkeeping
+R6/R7/R8 + OP-14A (wolf DISCREPANCY, breed ×2 MISSING, J25 GREEN) +
+OP-14B (ride INFRA). Queued follow-ups (out of test-only scope): 12-row
+INFRA remediation; R3 combat-lane stale comment; dragon_fireball mask-
+pass observation; wither hazards; EV6/G4/W6 witness stability; W4
+unblock; summon-NBT row; A8 split; burns_in_daylight vindicator;
+PersistenceRequired row.
+
 ## OP-14A residual refresh integrated (wolf/breed/proj3), 2026-12-20
 
 Committed `d3ae85e` — local, NOT pushed. 3 stale-premise rows executed:

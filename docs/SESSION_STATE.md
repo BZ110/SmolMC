@@ -1,5 +1,10 @@
 # Engineering Milestone & Test-Run Log
 
+## 2026-12-20 · ENTITIES CAMPAIGN FULLY CLOSED (OP-14B integrated)
+
+Committed `5b11a3b` (local, NOT pushed). Automated non-author review
+(NOT independent human review). See [HANDOFF.md](vanilla-likeness/HANDOFF.md).
+
 ## 2026-12-20 · OP-14A integrated (1 GREEN + 3 defect reds)
 
 Committed `d3ae85e` (local, NOT pushed). Automated non-author review
