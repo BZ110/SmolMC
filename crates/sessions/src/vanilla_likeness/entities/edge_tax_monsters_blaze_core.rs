@@ -2,8 +2,11 @@
 //! pairing, S2 charge cycle + 3-fireball volley, S3 melee `doHurtTarget`,
 //! S4 hover impulse, S5 slow-fall damping, S6 water sensitivity, S7 death
 //! loot + XP split, S8 ambient/hurt sounds). Status: AWAITING VALIDATION
-//! (every case; the stock witnesses carry the contract — SmolMC cannot create
-//! a blaze, see the support mask inventory).
+//! (every case; the stock witnesses carry the contract). UNMASKED 2026-12-20
+//! (U5 wave): the blaze IS summonable on SmolMC (39-kind roster,
+//! `replication/mobs.rs:208`) — the former emergent summon mask is retired
+//! and every row executes its real assertions; blaze mechanics absent from
+//! production surface as genuine defect reds (per-row outcomes in the area doc).
 //!
 //! All expectations come from `unz/net/minecraft/world/entity/monster/
 //! Blaze.java`, `world/entity/Mob.java`, `LivingEntity.java`, `Entity.java`,
@@ -711,6 +714,7 @@ async fn blaze_hover_impulse_moves_up_toward_high_target(b: &Backend) {
 /// the window by design; the blaze is fire-immune but that is irrelevant
 /// here (no fire/lava in the path).
 async fn blaze_slow_fall_damps_to_derived_terminal_velocity(b: &Backend) {
+    require_blaze_fall_tracking_window(b, "S5 slow-fall damping");
     b.freeze().await;
     let a = op_player(b, OP_BZ, OP_FALL).await;
     let s = summon(

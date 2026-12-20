@@ -1,8 +1,9 @@
 //! `edge_tax_monsters_blaze` support — the BLAZE slice
 //! (`entities::edge_tax_monsters_blaze_*`).
 //! Status: AWAITING VALIDATION (every case; the stock witnesses carry the
-//! contract — SmolMC cannot create a blaze at all, see the mask inventory
-//! below).
+//! contract). UNMASKED 2026-12-20 (U5 wave): the blaze IS summonable on
+//! SmolMC (39-kind roster — see the retired-mask note below); the former
+//! emergent summon mask is gone and every row executes its real assertions.
 //!
 //! All paths are relative to `unz/net/minecraft/` (and `unz/data/` for tags,
 //! damage types and loot tables) unless marked `unz/data`. This module holds
@@ -64,23 +65,53 @@
 //! so each run doubles as the live index probe (the shulker-slice pattern);
 //! a mismatch fails the stock witness, never this inventory.
 //!
-//! # SmolMC mask inventory (why every row is red on SmolMC by design)
+//! # SmolMC mask inventory — RETIRED (U5 unmask, 2026-12-20 @ 1f246bd)
 //!
-//! - `Service::spawn_mob` (`crates/sessions/src/lib.rs:1291-1299`) resolves
-//!   the kind through `replication::mobs::MobKind::from_name`
-//!   (`replication/mobs.rs:44-99`, re-verified 2026-12-19): 21 kinds;
-//!   `blaze` is not among them →
-//!   `ControlError::InvalidRequest` → `fixture_mob` panics
-//!   `MISSING FUNCTIONALITY` (`harness/mod.rs:853-859`).
-//! - `/summon minecraft:blaze ...` → `commands/handlers.rs` `summon`:
-//!   `summoned()` returns None for the path (`handlers.rs:1044-1068` — only tnt,
-//!   lightning_bolt, snowball, egg, ender_pearl, arrow), then
-//!   `MobKind::from_name` is None → `Err(CommandError::new(
-//!   "commands.summon.failed"))` (`handlers.rs:1199-1201`). The support `cmd()` helper
-//!   requires the vanilla `commands.summon.success` reply, so the SmolMC side
-//!   of every scenario fails at the summon precondition with the MISSING
-//!   FUNCTIONALITY message (the accepted D1 pattern; stock carries the
-//!   contract).
+//! The former uniform D1 mask ("SmolMC cannot create a blaze at all") is
+//! STALE and RETIRED. Current facts (re-verified at pin 1f246bd):
+//!
+//! - Roster = **39 kinds**: `replication/mobs.rs` enum `:44-172`,
+//!   `from_name` `:175-219`; `"blaze" => Some(Self::Blaze)` `:208` and the
+//!   `Blaze` variant `:148-149` ARE present. `is_hostile` includes Blaze
+//!   `:459`, `fire_immune` includes Blaze `:478`.
+//! - `/summon minecraft:blaze ...` → `commands/handlers.rs` `summon()`
+//!   `:1482`: `summoned()` `:1284` covers bare projectiles (small_fireball
+//!   `:1306`, wither_skull `:1313` — combat-lane s16; NOT used by any blaze
+//!   row setup), then `MobKind::from_name` resolves `blaze` → the summon
+//!   SUCCEEDS with `commands.summon.success` `:1535`. (Unknown-kind refusal
+//!   is now `:1506`; peaceful `:1510` — n/a, difficulty is normal here.)
+//! - Control API: `lib.rs` `spawn_mob` `:1471` / `spawn_mob_configured`
+//!   `:1495` / `spawn_mob_inner` `:1546` resolve via `MobKind::from_name`.
+//! - Summon NBT: `mob_nbt_from_snbt` `handlers.rs:1026-1050` parses
+//!   Owner/UUID/NoAI/NoGravity/health/CreeperFlags; `Silent`/
+//!   `PersistenceRequired` are DROPPED (relevant to S1's silent control).
+//!
+//! Consequence: the emergent mask was the shared `summon` helper's
+//! `commands.summon.success` precondition (`edge_spawn_support.rs:455` →
+//! `ok()` `:353`). With the blaze rostered, the precondition PASSES and every
+//! row executes its real assertions. The rows are NO LONGER masked-red; any
+//! SmolMC red is now a GENUINE defect red (the blaze goal/mechanics —
+//! attack goal, fireball volley, hover, slow-fall damping, water
+//! sensitivity, loot/XP, ambient — are absent from production at this pin),
+//! and the stock witnesses carry the contract. Zero assertion was weakened.
+//!
+//! ## S5 re-mask (ENT-edge_blaze-01, U5 setup-blocked ruling)
+//!
+//! S5 (slow-fall damping) is the ONE row that stays setup-blocked on SmolMC
+//! after the unmask. Its pure-fall design parks the observer at `OP_FALL` 60
+//! blocks out (outside FOLLOW_RANGE 48 → the blaze has NO target: no hover,
+//! no volley — the control S4 needs). The harness fixture pins
+//! `view_distance = 3` (`harness/mod.rs:517-523`), so the entity tracker
+//! (`replication.rs` `tracks_entity` = `min(MOB_TRACKING_CHUNKS*16,
+//! view*16)` = 48) never replicates a blaze 60 blocks away — the `summon`
+//! AddEntity never pairs and the row never executes a behavioral assertion.
+//! This is a harness-fixture limit (INFRA), NOT a production tracking defect
+//! (at `view_distance >= 4` SmolMC's `MOB_TRACKING_CHUNKS = 10` covers 60).
+//! Stock runs the vanilla default `view-distance=10` (replicates at 60), so
+//! the stock witness carries the contract. Per the U2 ruling (setup-blocked
+//! rows are mask territory) the SmolMC side is re-masked via
+//! [`require_blaze_fall_tracking_window`]; the S5 assertions are untouched.
+//! The other 7 rows are genuine defect reds (no mask — see the area doc).
 //!
 //! # RNG surfaces and the asserted invariants
 //!
@@ -181,9 +212,40 @@
 //!   surface (attribute modifiers have no on-change sync — shulker-slice
 //!   trap 4 applies).
 
+use crate::vanilla_likeness::harness::backend::Backend;
 use crate::vanilla_likeness::harness::packets::MetaValue;
 
 pub(super) use super::edge_tax_monsters_ranged_shulker_guardian_support::*;
+
+/// S5 setup mask (ENT-edge_blaze-01, U5 re-mask ruling). The slow-fall row
+/// parks the observer at `OP_FALL` 60 blocks out — REQUIRED by the pure-fall
+/// design (outside FOLLOW_RANGE 48 the blaze has NO target: no hover, no
+/// volley — the control S4 needs). The harness fixture pins
+/// `service.settings.view_distance = 3` (`harness/mod.rs:517-523` — the
+/// join cannot stream the 10-chunk volume in its fixture window), so the
+/// entity tracker (`replication.rs` `tracks_entity` =
+/// `min(MOB_TRACKING_CHUNKS*16, view*16)` = `min(160, 48)` = 48) never
+/// replicates a blaze 60 blocks away: the `summon` AddEntity pairing never
+/// arrives and the row is BLOCKED AT SETUP — never a behavioral verdict.
+/// Stock runs the vanilla default `view-distance=10` (replicates at 60), so
+/// the stock witness carries the contract. This is a harness-fixture limit
+/// (INFRA), NOT a production tracking defect — at `view_distance >= 4`
+/// SmolMC's `MOB_TRACKING_CHUNKS = 10` covers 60 blocks. Per the U2 ruling
+/// (setup-blocked rows are mask territory) the SmolMC side is re-masked
+/// here; the assertions below are untouched and stock-witnessed.
+pub(super) fn require_blaze_fall_tracking_window(b: &Backend, what: &str) {
+    if !b.is_stock() {
+        panic!(
+            "SETUP MASK (ENT-edge_blaze-01, fall-geometry tracking window): \
+             edge_tax_monsters_blaze {what} — the 60-block OP_FALL pure-fall \
+             geometry exceeds the harness entity-tracking window (view_distance \
+             = 3 -> 48 blocks, harness/mod.rs:517-523; replication.rs \
+             tracks_entity min(160,48)=48 < 60), so the summon AddEntity never \
+             pairs and the row never executes; stock witnesses carry the \
+             contract (vanilla default view-distance=10 replicates at 60)"
+        );
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Wire indices (derivation in the module header)

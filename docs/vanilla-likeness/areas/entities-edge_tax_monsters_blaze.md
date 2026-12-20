@@ -14,6 +14,45 @@ mobs cow/pig/sheep/zombie/skeleton/creeper; `commands/handlers.rs`
 `summoned()` = tnt/lightning_bolt/snowball/egg/ender_pearl/arrow), verified
 2026-12-16 — not weakened; stock carries the contract.
 
+## UNMASK U5 (2026-12-20, candidate #8 of SCOUT_UNMASK_MEMO)
+
+The D1 premise above is **STALE and RETIRED**. At pin `1f246bd` the blaze IS
+in the 39-kind `MobKind` roster (`replication/mobs.rs` Blaze variant
+`:148-149`, `from_name` `"blaze" => Some(Self::Blaze)` `:208`, `is_hostile`
+`:459`, `fire_immune` `:478`), `/summon minecraft:blaze` SUCCEEDS
+(`commands/handlers.rs` `summon()` `:1482` → `commands.summon.success`
+`:1535`; refusal for unknown kinds is now `:1506`), and the control API
+resolves it (`lib.rs` `spawn_mob_inner` `:1546`). The mask was EMERGENT (the
+shared `edge_spawn_support::summon` → `ok(..., "commands.summon.success")`
+precondition); with the blaze rostered the precondition PASSES and every row
+executes its real assertions with ZERO test-body change. Unmask = stale
+mask-text correction + area doc. Copy `ent-unmask-u5` (base = working tree
+@ `1f246bd`); evidence `.agent-state/agent/runs/unmask-u5-gates/`.
+
+**Per-row outcome (SmolMC backend, FINAL bytes `shard-dwpxztjb`, rc=101;
+stock 8/8 FINAL bytes `shard-wmaufek0`, rc=0, threads=1, rustc 1.99.1):**
+
+| Row | SmolMC outcome | First false observation | Class |
+| --- | --- | --- | --- |
+| S1 flags/silent/health | defect red @ core.rs:207 | `Silent:1b` not applied — `mob_nbt_from_snbt` (handlers.rs:1026-1050) has NO Silent slot; DATA_SILENT (wire 4) never set | MISSING (parent ruling 2026-12-20, precedent U3-BEE-NBT-TAGS — unparsed NBT tag = surface absent; flagged for validator) |
+| S2 charge cycle + volley | defect red @ breed_support:220 | `blaze charged flag (wire 16 = 1)` not observed within 45t — no `BlazeAttackGoal` | MISSING (attack goal absent) |
+| S3 melee doHurtTarget | defect red @ breed_support:220 | `melee hit (op health 20.0 → 14.0)` not observed within 45t — no blaze melee arm (mobs.rs:2492-2697) | MISSING (melee absent) |
+| S4 hover impulse | defect red @ breed_support:220 | `blaze rising (hover impulse)` not observed within 120t — no `customServerAiStep` hover | MISSING (hover absent) |
+| S5 slow-fall damping | **RE-MASKED** @ support.rs:238 (ENT-edge_blaze-01) | setup-blocked: OP_FALL 60-block pure-fall geometry exceeds the harness view_distance=3 tracking window (replication.rs `tracks_entity` = min(MOB_TRACKING_CHUNKS·16, view·16) = min(160, 48) = 48 < 60; harness/mod.rs:517-523) — the summon AddEntity never pairs; stock (vanilla default view-distance=10) carries the contract | INFRA/setup-mask (U2 ruling; suite-level harness note: ALL long-geometry rows hit the 48-block window at view_distance=3) |
+| S6 water sensitivity | defect red @ core.rs:890 | NO health row — blaze ignores water (no `isSensitiveToWater`/drown) | MISSING (water sensitivity absent) |
+| S7 loot + XP split | defect red @ core.rs:1051 | `orbs ... got 0` — no mob XP award; blaze loot table empty (mobs.rs:695) | MISSING (mob XP + loot absent) |
+| S8 ambient + hurt sounds | defect red @ breed_support:220 | `blaze ambient sound ... at cell A` not observed within 300t (phase-1 hurt sound PASSED) — no ambient mechanism | MISSING (ambient absent) |
+
+**Flips by NAME:** 0 pass→fail, 0 fail→pass (all 8 were masked-red before,
+all 8 red after). 7 rows changed failure MODE from the summon mask to a
+genuine behavioral assertion (the unmask working as intended); S5 remains
+setup-blocked (now by the tracking window, formerly by the roster). No row
+weakened; the 7 defect reds stay red (contract carried), S5 re-masked per the
+U2 ruling.
+
+**No gate-4 mutation round** (pre-existing stock-backed law rows; the stock
+witnesses carry the contract). All 8 remain **Awaiting validation**.
+
 Files (all new; registered by inserting an alphabetical block in the copy's
 `entities/mod.rs` between the `edge_tax_livestock_support` block and the
 `edge_tax_monsters_melee_creaking` line — `blaze` < `melee` < `ranged`):
@@ -39,7 +78,15 @@ Each `dual!` entry generates one SmolMC test and one
 
 ## Feasibility trace (re-verified from unz/, 2026-12-16)
 
-**SmolMC summonability — NEGATIVE (verified, not assumed).**
+> **SUPERSEDED 2026-12-20 (U5 unmask, pin `1f246bd`)** — the SmolMC
+> summonability NEGATIVE below held only at the 6-kind era (`069765c`). At
+> the 39-kind roster the blaze IS summonable (`replication/mobs.rs` Blaze
+> `:148-149`, `from_name` `:208`; `/summon` success `handlers.rs:1535`);
+> the stock-reachability paragraph below remains valid. See the UNMASK U5
+> section at the top. History preserved, not deleted.
+
+**SmolMC summonability — NEGATIVE (verified, not assumed; SUPERSEDED — see
+banner above).**
 `MobKind::from_name` (`replication/mobs.rs:52-67`): only `cow`, `pig`,
 `sheep`, `zombie`, `skeleton`, `creeper` → `blaze` = `InvalidRequest` →
 `fixture_mob` panics `MISSING FUNCTIONALITY` (`harness/mod.rs:853-859`).
@@ -192,7 +239,9 @@ sound surfaces.
    `triangle(0.5, 6.891)` ∈ (−6.391, 7.391) (`RandomSource.java:62-64` —
    `mean + spread·(nextDouble() − nextDouble())`) — the S4 geometry keeps the
    observer eye line above `blazeEyeY + 7.391` for the WHOLE analysis window
-   for ANY draw (rise ≤ 50·0.03121 = 1.56 → margin ≥ 1.0), so the hover
+   for ANY draw (rise ≤ 45·0.1118 = 5.03 < margin 5.61 AT THE WIRE
+   DISPLACEMENT RATE — trap 14; validator U5 R1 fold supersedes the
+   round-1 velocity-rate bound), so the hover
    branch is deterministic GIVEN the draw; the asserted band is the
    fixed point, not the draw.
 4. **Ambient is NOT AI-gated** (`Mob.baseTick :322-331` runs regardless of
@@ -286,9 +335,26 @@ sound surfaces.
 
 ## Defects
 
+UNMASK U5 (2026-12-20, pin `1f246bd`): the former "none so far" held only
+while every row was summon-masked. After the unmask the 7 rows below ran
+their real assertions and found genuine defect reds (stock witnesses carry
+the contract; all stay red — never weakened). S5 is NOT a defect row — it is
+setup-masked (ENT-edge_blaze-01, tracking window; see the UNMASK U5 section).
+All classes are parent-ruling EXPAND-lane proposals flagged for validator
+confirmation.
+
 | ID | Class | Test(s) | Vanilla expectation (source) | Observed | Repro |
 | --- | --- | --- | --- | --- | --- |
-| — none so far — | | | | | |
+| BLZ-U5-1 | MISSING (parent ruling 2026-12-20; precedent U3-BEE-NBT-TAGS — unparsed NBT tag = surface absent; flagged for validator) | sc_blaze_summon_flags_wire_pairing_default_nosync_silent_and_health_controls | `Silent:1b` applied at `Entity.java:2358` → DATA_SILENT (wire 4) = true (`Entity.java:268`) | `mob_nbt_from_snbt` (`commands/handlers.rs:1026-1050`) has NO Silent slot — the tag is simply unparsed; no `Bool(true)` row at wire 4 (core.rs:207) | `shard-dwpxztjb` smolmc run |
+| BLZ-U5-2 | MISSING | sc_blaze_charge_cycle_three_fireballs_1018_and_wire_flags | `BlazeAttackGoal` charge cycle 60/6/6/6/100 + 3 `SmallFireball` + levelEvent 1018 (`Blaze.java:187-255`) | no blaze attack-goal arm in the production AI match (`replication/mobs.rs:2492-2697` covers Zombie/Husk/Vindicator/IronGolem/WitherSkeleton/Wolf/Guardians/Skeleton/Creeper/Drowned/Goat/Bee); no charge `Byte(1)` in 45t | `shard-dwpxztjb` smolmc run |
+| BLZ-U5-3 | MISSING | sc_blaze_melee_within_four_dos_hurt_target_six_damage | d²<4 melee → `Mob.doHurtTarget` 6.0 `mob_attack` (`Blaze.java:202-212`, `Mob.java:1494-1502`) | no blaze melee arm; no `Float(14.0)` / `DamageEvent` in 45t | `shard-dwpxztjb` smolmc run |
+| BLZ-U5-4 | MISSING | sc_blaze_hover_impulse_moves_up_toward_high_target | `customServerAiStep` hover impulse `(0.3−vy)·0.3` toward a high target (`Blaze.java:111-128`) | no hover implementation; no rising MoveEntity rows in 120t | `shard-dwpxztjb` smolmc run |
+| BLZ-U5-6 | MISSING | sc_blaze_water_sensitivity_deals_one_drown_damage_per_cooldown_hit | `isSensitiveToWater` (`Blaze.java:106-108`) → drown 1.0 per cooldown hit (`LivingEntity.java:3357-3361`) | blaze ignores water; zero health rows in 25t (core.rs:890) | `shard-dwpxztjb` smolmc run |
+| BLZ-U5-7 | MISSING | sc_blaze_player_kill_drops_rod_and_splits_ten_xp_kill_drops_none | player-kill rod (`loot_table/entities/blaze.json`) + xpReward 10 → deterministic 7+3 orbs (`Blaze.java:42`, `ExperienceOrb.java:357-359`) | blaze loot EMPTY (`replication/mobs.rs:695 Self::Blaze => vec![]`) and no mob XP award; 0 orbs (core.rs:1051); rod leg vacuous | `shard-dwpxztjb` smolmc run |
+| BLZ-U5-8 | MISSING | sc_blaze_ambient_and_hurt_sounds_positional | ambient `entity.blaze.ambient` via `Mob.baseTick` (`Mob.java:322-331`, `Blaze.java:67-69`) | no ambient-sound mechanism in production; ambient window 300t times out (phase-1 hurt sound PASSED via `sim_mob_sound`) | `shard-dwpxztjb` smolmc run |
+
+History (pre-unmask, preserved): the table read "— none so far —" because
+every row was summon-masked (D1) and never reached an assertion.
 
 Round 1 (2026-12-16): 3/8 stock witnesses passed (S1, S7, S8); the 5
 failures were ALL author-side fixture/derivation issues, traced live and
@@ -419,6 +485,31 @@ overwritten).
   diagnostics used temporary in-copy diag tests
   (`diag-s3-full.log`, `diag-s5-fall.log`), removed before staging.
 - **Gate 4 — mutation control**: see the section above (final).
+
+### U5 unmask gate evidence (2026-12-20, pin `1f246bd`, copy `ent-unmask-u5`)
+
+The round-1..5 numbers above are the ORIGINAL slice history (base `069765c`,
+masked era) — preserved, not deleted. Current U5 gates (evidence dir
+`.agent-state/agent/runs/unmask-u5-gates/`; toolchain rustc 1.99.1 pinned,
+rustfmt 1.10.0-stable — ledger ruling: toolchain binary authoritative):
+
+- **gate-1**: `rustfmt --edition 2024 --check` clean on both edited files;
+  `cargo check -p smolmc-sessions --tests` 0 errors, 0 blaze-file warnings
+  (the mobs.rs:2408 unused-doc warning is pre-existing). Format-only proof:
+  non-comment diff = the S5 gate fn/call + `Backend` import ONLY; assert
+  parity core 45/45, support 11/11.
+- **stock-first** (`shard-git27tft`): 8/8 exact witnesses `1 passed` each,
+  rc=0, threads=1, 200.13 s — on BASE bytes (pre-edit).
+- **SmolMC FINAL bytes** (`shard-dwpxztjb`): 0 passed / 8 failed / 8
+  ignored, rc=101, threads=1 — 7 genuine defect reds (BLZ-U5-1..8 below) +
+  S5 re-masked (ENT-edge_blaze-01, clean SETUP MASK panic @ support.rs:238).
+  The pre-gate run (`shard-9oyzfz73`, rc=101, same 8/0/8 shape) is preserved
+  as lineage (S5 there failed with the raw AddEntity harness panic; the gate
+  replaced it with the documented SETUP MASK — no assertion change).
+- **stock FINAL bytes** (`shard-wmaufek0`): 8/8, rc=0, threads=1, 221.65 s —
+  overlay hashes == final file hashes (core af0b18b7…, support b6625ab1…).
+- **gate-4**: NOT PERFORMED by task design (pre-existing stock-backed law
+  rows; the stock witnesses carry the contract).
 
 ## Harness issues and requests
 
