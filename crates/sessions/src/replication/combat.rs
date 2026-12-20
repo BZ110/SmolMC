@@ -921,6 +921,7 @@ impl InstanceDir {
         }
         if let Some(death) = death {
             let killer = death.killer;
+            self.drop_death_loot(target);
             self.deliver_death(target, death);
             self.critical(target, gameplay::Delivery::Died);
             self.score_death(target, killer, scores);
@@ -1690,6 +1691,109 @@ impl InstanceDir {
         if let Some((packet, recipients)) = death.chat {
             for id in recipients {
                 self.deliver(id, Arc::clone(&packet));
+            }
+        }
+    }
+
+    /// `ServerPlayer.die` → `dropAllDeathLoot`: `dropEquipment` (unless
+    /// KEEP_INVENTORY: `destroyVanishingCursedItems` destroys
+    /// PREVENT_EQUIPMENT_DROP stacks, then `Inventory.dropAll` drops every
+    /// non-empty slot) and `dropExperience` (`isAlwaysExperienceDropper` —
+    /// always for players; MOB_DROPS gates only the loot table, which
+    /// players do not have). The award is `min(level * 7, 100)` split by
+    /// `ExperienceOrb.getExperienceValue`; each stack spawns at
+    /// `(x, eyeY - 0.3, z)` with a 0.2 vertical toss and a horizontal
+    /// speed below 0.5. Spectators drop nothing (`!isSpectator`).
+    fn drop_death_loot(&mut self, target: i32) {
+        let Some(shared) = self.members.get(&target).and_then(|m| m.game.clone()) else {
+            return;
+        };
+        let Some(pos) = self
+            .members
+            .get(&target)
+            .map(|m| m.pending.lock().unwrap().latest.state.position)
+        else {
+            return;
+        };
+        let viewers: Vec<i32> = self.members[&target].viewers.iter().copied().collect();
+        if viewers.is_empty() {
+            return;
+        }
+        let (drops, orbs) = {
+            let mut game = shared.lock().unwrap();
+            if game.mode == 3 || self.rules.bool(crate::gamerules::Rule::KeepInventory) {
+                return;
+            }
+            let mut drops = Vec::new();
+            for slot in game.inventory.slots.iter_mut() {
+                if slot.count() == 0 {
+                    continue;
+                }
+                // `destroyVanishingCursedItems`: the cursed stack is
+                // destroyed, not dropped.
+                if slot.enchantment_level(crate::enchant::VANISHING_CURSE) > 0 {
+                    *slot = pvp::Item::Empty;
+                    continue;
+                }
+                drops.push(*slot);
+                *slot = pvp::Item::Empty;
+            }
+            // `getBaseExperienceReward` caps at 100; `award` resets the
+            // dropper's experience.
+            let reward = (game.player.xp.level * 7).min(100);
+            game.player.xp = crate::commands::player::Experience::default();
+            let mut orbs = Vec::new();
+            let mut rem = reward;
+            for t in [2477, 1237, 617, 307, 149, 73, 37, 17, 7, 3, 1] {
+                while rem >= t {
+                    orbs.push(t);
+                    rem -= t;
+                }
+            }
+            (drops, orbs)
+        };
+        // `createItemStackToDrop`: origin (x, eyeY − 0.3, z) of the
+        // standing victim, toss (−sin(dir)·pow, 0.2, cos(dir)·pow) with
+        // pow < 0.5; DATA_ITEM/DATA_VALUE are entity data index 8.
+        let origin = [
+            pos[0],
+            pos[1] + f64::from(1.62f32) - 0.30000001192092896,
+            pos[2],
+        ];
+        let mut pkts: Vec<Vec<u8>> = Vec::new();
+        for stack in drops {
+            let Some(id) = super::entities::alloc_sim_id() else {
+                continue;
+            };
+            pkts.push(pvp::spawn_entity(
+                id,
+                pvp::ENTITY_ITEM,
+                origin,
+                [0.0, 0.2, 0.25],
+                0,
+                0,
+                0,
+            ));
+            pkts.push(pvp::entity_data_stack(id, 8, stack));
+        }
+        for value in orbs {
+            let Some(id) = super::entities::alloc_sim_id() else {
+                continue;
+            };
+            pkts.push(pvp::spawn_entity(
+                id,
+                pvp::ENTITY_EXPERIENCE_ORB,
+                origin,
+                [0.0; 3],
+                0,
+                0,
+                0,
+            ));
+            pkts.push(pvp::entity_data_int(id, 8, value));
+        }
+        if !pkts.is_empty() {
+            for viewer in viewers {
+                self.critical(viewer, gameplay::Delivery::packets(None, pkts.clone()));
             }
         }
     }
@@ -3710,6 +3814,7 @@ impl InstanceDir {
         }
         if let Some(death) = death {
             let killer = death.killer;
+            self.drop_death_loot(target);
             self.deliver_death(target, death);
             self.critical(target, gameplay::Delivery::Died);
             self.score_death(target, killer, death_scores);

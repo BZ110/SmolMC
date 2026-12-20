@@ -77,6 +77,10 @@ pub const KNOCKBACK: u8 = 17;
 pub const RIPTIDE: u8 = 32;
 /// `enchantment/channeling.json` — registry index 5 (alphabetical order).
 pub const CHANNELING: u8 = 5;
+/// `enchantment/vanishing_curse.json` — registry index 41 (alphabetical
+/// order). `Player.destroyVanishingCursedItems` removes PREVENT_EQUIPMENT_DROP
+/// stacks on death (unless KEEP_INVENTORY).
+pub const VANISHING_CURSE: u8 = 41;
 pub const PROJECTILE_PROTECTION: u8 = 27;
 pub const PROTECTION: u8 = 28;
 pub const SHARPNESS: u8 = 33;

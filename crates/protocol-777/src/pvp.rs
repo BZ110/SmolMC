@@ -435,6 +435,12 @@ pub const ENTITY_OAK_BOAT: i32 = 90;
 pub const ENTITY_TRIDENT: i32 = 139;
 /// `minecraft:wind_charge` network id (harness `ENTITY_TYPES` index 147).
 pub const ENTITY_WIND_CHARGE: i32 = 147;
+/// `EntityType` registry indices for the player death drops — generated,
+/// consistent across `vanilla_likeness::generated::ids::ENTITY_TYPES` and
+/// `commands::registries::ENTITY_TYPES` (both list item at 72 and
+/// experience_orb at 50).
+pub const ENTITY_ITEM: i32 = 72;
+pub const ENTITY_EXPERIENCE_ORB: i32 = 50;
 pub const ENTITY_COW: i32 = 30;
 pub const ENTITY_CREEPER: i32 = 32;
 pub const ENTITY_EGG: i32 = 40;
@@ -632,6 +638,18 @@ pub fn entity_data_byte(id: i32, index: u8, value: u8) -> Vec<u8> {
     o.byte(index);
     o.varint(0);
     o.byte(value);
+    o.byte(255);
+    o.finish()
+}
+/// ITEM_STACK metadata entry at an arbitrary index (serializer 7,
+/// `EntityDataSerializers.ITEM_STACK`): `ItemEntity.DATA_ITEM` (index 8,
+/// the dropped stack) is the user.
+pub fn entity_data_stack(id: i32, index: u8, item: Item) -> Vec<u8> {
+    let mut o = Encoder::new(0x65);
+    o.varint(id);
+    o.byte(index);
+    o.varint(7);
+    stack(&mut o, item);
     o.byte(255);
     o.finish()
 }

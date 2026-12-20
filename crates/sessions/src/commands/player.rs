@@ -336,15 +336,15 @@ impl PlayerState {
     /// previous game mode and respawn config always; experience only for a
     /// spectator (`KEEP_INVENTORY` is not modelled); `lastSentExp = -1`.
     pub fn respawned(&self, now: Instant, spectator: bool) -> Self {
-        let mut xp = if spectator {
-            Experience {
-                last_level_up: 0,
-                ..self.xp
-            }
-        } else {
-            Experience::default()
-        };
+        // `ServerPlayer` respawn: experience persists (the death path
+        // already zeroed it via the `award` reset when KEEP_INVENTORY is
+        // off and the orbs dropped); `lastSentExp` resets so the respawn
+        // sync re-sends the current experience.
+        let mut xp = self.xp;
         xp.last_sent = -1;
+        if spectator {
+            xp.last_level_up = 0;
+        }
         Self {
             xp,
             previous_mode: self.previous_mode,

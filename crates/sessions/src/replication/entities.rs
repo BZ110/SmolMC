@@ -30,7 +30,7 @@ const MAX_HURTING: usize = 16;
 const MAX_FANGS: usize = 16;
 const MAX_GRAVITY_QUEUE: usize = 256;
 
-fn alloc_sim_id() -> Option<i32> {
+pub(super) fn alloc_sim_id() -> Option<i32> {
     NEXT_SIM
         .try_update(Relaxed, Relaxed, |n| n.checked_add(1))
         .ok()
