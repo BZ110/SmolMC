@@ -1,5 +1,11 @@
 # Engineering Milestone & Test-Run Log
 
+## 2026-12-20 · final entities re-inventory — COMPLETE (no testable gaps)
+
+Automated source cartography verdict: no remaining reasonably-testable
+gaps; R1–R8 stale-premise residual queue logged; OP-14 refresh wave
+launched. See [HANDOFF.md](vanilla-likeness/HANDOFF.md).
+
 ## 2026-12-20 · unmask U12 (patrol) — CAMPAIGN COMPLETE
 
 Committed `71177d5` (local, NOT pushed). 8 re-masks (pillager premise

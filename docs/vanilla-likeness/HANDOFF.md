@@ -1,5 +1,19 @@
 # vanilla-likeness HANDOFF (resume here)
 
+## Final entities re-inventory: COMPLETE — no remaining testable gaps, 2026-12-20
+
+Scout verdict (automated source cartography): **RE-INVENTORY COMPLETE —
+no remaining reasonably-testable gaps.** All 39 rostered kinds covered by
+live law rows / campaign defect-reds / stock-witness contracts / traced
+exclusions after combat-lane dedup. (C) TRUE GAPS: NONE (4 candidates
+eliminated by dedup). Persisted `.agent-state/REINVENTORY_FINAL_MEMO.md`.
+Residual queue R1–R8 logged (stale-premise refresh; NOT law gaps): R1
+(edge_targets_wolf stale "no wolf" — UNADJUDICATED, OP-14), R2/R4/R5
+(execution-class premise refresh → OP-14 dual-flip), R3/R6/R7/R8
+(comment/bookkeeping → next pass). OP-14 residual-refresh wave launched
+(capacity 2/4). Unmask campaign U1–U12 + remainder remains CLOSED and
+integrated (all local, NOT pushed).
+
 ## Unmask U12 (patrol) integrated + unmask campaign COMPLETE, 2026-12-20
 
 Committed `71177d5` — local, NOT pushed. FINAL WAVE: premise
