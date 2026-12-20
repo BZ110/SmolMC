@@ -1,5 +1,20 @@
 # vanilla-likeness HANDOFF (resume here)
 
+## Unmask U1 (armor_stand + iron_golem) integrated, 2026-12-20
+
+Committed `f63fd34` — local, NOT pushed. First UNMASK-wave of the expanded
+cluster: the 39-kind roster made the armor_stand/iron_golem summon surfaces
+LIVE; the masks were EMERGENT (shared summon-helper `ok()` — zero test-body
+change), so all 7 rows ran real assertions: **0 green parity / 7 defect
+reds, all MISSING** (AS-01 ×4 selector player-only; AS-02 ×1 fire-only
+no-gravity, marker leg vacuous; IG-01/02 ×2 golem crackiness absent).
+Validator ACCEPT (automated non-author review; NOT independent human
+review) with R1-R6 residuals folded comment-only (cite refresh to 89feb69,
+R2/R3 doc fixes). Gate-2 reproduced on integrated bytes (shard-vtvesmwu +
+shard-92bn1k3p); snow×4/copper×1 golem legs stay masked (roster absence).
+Next: U2 = OP-3 evoker EV1-EV6+EV2b + vindicator R8/R9a gated by BARE_R8
+relocation, then U3+ (OP-4..OP-13) → final source-backed re-inventory.
+
 ## edge_tax_projl_* (projectile + AreaEffectCloud) integrated, 2026-12-19
 
 Based on `841f1f0` (main had moved through the combat lane), committed

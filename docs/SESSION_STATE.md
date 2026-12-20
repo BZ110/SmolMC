@@ -1,5 +1,13 @@
 # Engineering Milestone & Test-Run Log
 
+## 2026-12-20 · unmask U1 (armor_stand mask retired + iron_golem unmasked)
+
+Committed `f63fd34` (local, NOT pushed). 7 rows unmasked → 7 defect reds
+all MISSING (selector player-only / fire-only no-gravity / golem
+crackiness absent); stock-first 7/7; comment-only edits + validator R1-R6
+folds; gate-2 reproduced on integrated bytes. Automated non-author review
+(NOT independent human review). See [HANDOFF.md](vanilla-likeness/HANDOFF.md).
+
 ## 2026-12-19 · projl family (12 stock witnesses + 4 duals + self-check)
 
 Committed `98f61de` on `841f1f0` (local, NOT pushed). AEC radius/particle,
