@@ -1017,20 +1017,47 @@ fn acceleration_power(nbt: Option<&Value>) -> f64 {
 /// string: `Owner` UUID, fixed `UUID`, and `NoAI`.
 pub(crate) fn mob_nbt_from_snbt(
     nbt: Option<&str>,
-) -> (Option<[u8; 16]>, Option<[u8; 16]>, bool, Option<f32>) {
+) -> (
+    Option<[u8; 16]>,
+    Option<[u8; 16]>,
+    bool,
+    Option<f32>,
+    crate::replication::CreeperFlags,
+) {
     let Some(s) = nbt else {
-        return (None, None, false, None);
+        return (None, None, false, None, Default::default());
     };
     let mut r = super::reader::Reader::new(s);
     let Ok(tag) = super::snbt::parse_compound(&mut r) else {
-        return (None, None, false, None);
+        return (None, None, false, None, Default::default());
     };
     (
         uuid_from_tag_key(&tag, "Owner"),
         uuid_from_tag_key(&tag, "UUID"),
         tag.get("NoAI").is_some_and(snbt_nonzero),
         health_from_tag(&tag),
+        creeper_flags_from_tag(&tag),
     )
+}
+
+/// `Creeper.readAdditionalSaveData`: `powered`, `ignited`, `Fuse` →
+/// `maxSwell` and `ExplosionRadius` → blast radius.
+fn creeper_flags_from_tag(tag: &super::snbt::Tag) -> crate::replication::CreeperFlags {
+    let int_of = |t: Option<&super::snbt::Tag>| -> Option<i32> {
+        match t {
+            Some(super::snbt::Tag::Byte(b)) => Some(i32::from(*b)),
+            Some(super::snbt::Tag::Short(s)) => Some(i32::from(*s)),
+            Some(super::snbt::Tag::Int(i)) => Some(*i),
+            Some(super::snbt::Tag::Long(l)) => Some(*l as i32),
+            _ => None,
+        }
+    };
+    crate::replication::CreeperFlags {
+        powered: tag.get("powered").is_some_and(snbt_nonzero),
+        ignited: tag.get("ignited").is_some_and(snbt_nonzero),
+        fuse: int_of(tag.get("Fuse")),
+        radius: int_of(tag.get("ExplosionRadius")).map(|r| r as f32),
+    }
 }
 
 /// `Entity.readAdditionalSaveData`: `Health` (a float; absent keeps the
@@ -1168,6 +1195,15 @@ fn stand_flags(nbt: Option<&Value>) -> crate::replication::StandFlags {
         marker: tag.get("Marker").is_some_and(snbt_nonzero),
         invulnerable: tag.get("Invulnerable").is_some_and(snbt_nonzero),
     }
+}
+
+/// `Creeper` `/summon` flags: `powered`, `ignited`, `Fuse`,
+/// `ExplosionRadius`.
+fn creeper_flags(nbt: Option<&Value>) -> crate::replication::CreeperFlags {
+    let Some(Value::Nbt(tag)) = nbt else {
+        return crate::replication::CreeperFlags::default();
+    };
+    creeper_flags_from_tag(tag)
 }
 
 /// `BlockAttachedEntity` `/summon` flags: `Fixed`, `Invulnerable` (numeric,
@@ -1459,6 +1495,7 @@ pub fn summon(ctx: &mut Ctx<'_>) -> R {
             stand: stand_flags(ctx.arg("nbt")),
             hang: hang_flags(ctx.arg("nbt")),
             veh: veh_flags(ctx.arg("nbt")),
+            creeper: creeper_flags(ctx.arg("nbt")),
             owner: owner_uuid(ctx.arg("nbt")),
             no_ai: no_ai(ctx.arg("nbt")),
             uuid: fixed_uuid(ctx.arg("nbt")),

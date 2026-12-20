@@ -479,6 +479,7 @@ impl InstanceDir {
                 stand,
                 hang,
                 veh,
+                creeper,
                 owner,
                 no_ai,
                 uuid,
@@ -552,6 +553,26 @@ impl InstanceDir {
                     };
                     mob.air = air;
                     mob.moistness = moistness;
+                }
+                // `Creeper.readAdditionalSaveData`: `powered` →
+                // DATA_IS_POWERED (17), `Fuse` → maxSwell, `ExplosionRadius`
+                // → blast radius, `ignited` → swell dir 1 from the first
+                // tick.
+                if spawned != 0 && creeper != CreeperFlags::default() {
+                    let Some(mob) = self.mobs.entities.get_mut(&spawned) else {
+                        unreachable!()
+                    };
+                    mob.apply_creeper_nbt(creeper);
+                    let viewers = mob.viewers.clone();
+                    self.broadcast_mob(
+                        &viewers,
+                        vec![smolmc_protocol_777::pvp::creeper_meta(
+                            spawned,
+                            i32::from(creeper.ignited),
+                            creeper.powered,
+                            creeper.ignited,
+                        )],
+                    );
                 }
                 // The spawn packets went out before the NBT flags landed;
                 // a frame's content follows as its own `DATA_ITEM` update.

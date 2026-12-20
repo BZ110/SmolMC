@@ -232,6 +232,8 @@ pub enum WorldOp {
         hang: HangFlags,
         /// `VehicleEntity` NBT flags; ignored by every other kind.
         veh: VehFlags,
+        /// `Creeper` NBT flags; ignored by every other kind.
+        creeper: CreeperFlags,
         /// `TamableAnimal` owner UUID from `Owner:[I;..]` summon NBT;
         /// resolved to the owner's entity id at spawn (ignored by other
         /// kinds). `None` when the tag carries no owner.
@@ -326,6 +328,21 @@ pub struct StandFlags {
     pub marker: bool,
     /// `Invulnerable:1b`: refuses non-creative, non-bypassing hits.
     pub invulnerable: bool,
+}
+
+/// `Creeper.readAdditionalSaveData` `/summon` NBT SmolMC honours; ignored
+/// by every other kind.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CreeperFlags {
+    /// `powered`: DATA_IS_POWERED (entity data 17); doubles the blast radius.
+    pub powered: bool,
+    /// `ignited`: `ignite()` — the creeper starts swelling (swell dir 1).
+    pub ignited: bool,
+    /// `Fuse` → `maxSwell` (default 30); the explosion comes
+    /// `maxSwell - 1` ticks after the primed sound.
+    pub fuse: Option<i32>,
+    /// `ExplosionRadius` → blast radius (default 3).
+    pub radius: Option<f32>,
 }
 
 /// `BlockAttachedEntity` `/summon` NBT SmolMC honours (`Fixed`,

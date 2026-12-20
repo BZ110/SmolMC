@@ -808,6 +808,12 @@ pub(super) struct Mob {
     bow: Option<BowGoal>,
     swell_ticks: i32,
     swelling: bool,
+    /// `Creeper.DATA_IS_POWERED` (entity data 17): doubles the blast radius.
+    powered: bool,
+    /// `Creeper.maxSwell` (`Fuse` NBT, default 30).
+    max_swell: i32,
+    /// `Creeper.explosionRadius` (`ExplosionRadius` NBT, default 3).
+    blast_radius: f32,
     pub viewers: HashSet<i32>,
     /// `Entity.passengers`: entity ids riding this one (a `VehicleEntity`
     /// holds at most one player).
@@ -921,6 +927,19 @@ impl Mob {
     /// `Entity.isAlive`: not yet inside the death window.
     pub fn is_alive(&self) -> bool {
         self.death_at.is_none()
+    }
+
+    /// `Creeper.readAdditionalSaveData` applied at summon time: `powered`
+    /// → DATA_IS_POWERED, `Fuse` → `maxSwell`, `ExplosionRadius` → blast
+    /// radius, `ignited` → the creeper starts swelling (swell dir 1).
+    pub(super) fn apply_creeper_nbt(&mut self, flags: crate::replication::CreeperFlags) {
+        self.powered = flags.powered;
+        self.max_swell = flags.fuse.unwrap_or(30).max(1);
+        self.blast_radius = flags.radius.unwrap_or(3.0).max(0.0);
+        if flags.ignited {
+            self.swelling = true;
+            self.swell_ticks = 0;
+        }
     }
 
     fn accepts_damage(&self, damage: f32, now: Instant) -> bool {
@@ -1175,6 +1194,9 @@ impl InstanceDir {
             bow: (kind == MobKind::Skeleton).then(BowGoal::default),
             swell_ticks: 0,
             swelling: false,
+            powered: false,
+            max_swell: 30,
+            blast_radius: 3.0,
             viewers: HashSet::new(),
             passengers: Vec::new(),
             rng,
@@ -2369,7 +2391,7 @@ impl InstanceDir {
             /// `Drowned` throws a trident (not an arrow) — picks the
             /// projectile kind and sound at the spawn site.
             let mut throw_trident = false;
-            let mut explode_pos: Option<[f64; 3]> = None;
+            let mut explode_pos: Option<([f64; 3], f32)> = None;
             let mut acting = Vec::new();
 
             let mut navigation_goal = None;
@@ -2696,7 +2718,7 @@ impl InstanceDir {
                 acting.push(pvp::creeper_meta(
                     id,
                     if swelling { 1 } else { -1 },
-                    false,
+                    mob.powered,
                     false,
                 ));
             }
@@ -2705,19 +2727,24 @@ impl InstanceDir {
                     self.sim_mob_sound(mob.position, "minecraft:entity.creeper.primed", true, 0.5);
                 }
                 mob.swell_ticks += 1;
-                if mob.swell_ticks >= 30 {
-                    explode_pos = Some(mob.position);
+                if mob.swell_ticks >= mob.max_swell {
+                    // `Creeper.explodeCreeper`: `level.explode(this, x, y, z,
+                    // explosionRadius · (powered ? 2 : 1), MOB)` at the feet.
+                    explode_pos = Some((
+                        mob.position,
+                        mob.blast_radius * if mob.powered { 2.0 } else { 1.0 },
+                    ));
                 }
             } else {
                 mob.swell_ticks = (mob.swell_ticks - 1).max(0);
             }
-            if let Some(ep) = explode_pos {
+            if let Some((ep, radius)) = explode_pos {
                 self.mob_despawn(id, mob.viewers);
                 let griefing = self.rules.bool(crate::gamerules::Rule::MobGriefing);
                 // `Creeper.explodeCreeper` → `level.explode(this, ...)`:
                 // the blast attributes to the creeper itself
                 // (`Explosion.getIndirectSourceEntity`).
-                self.sim_explode_radius(ep, 3.0, griefing, ctx, now, None, Some((id, id)));
+                self.sim_explode_radius(ep, radius, griefing, ctx, now, None, Some((id, id)));
                 continue;
             }
             let drawing = mob

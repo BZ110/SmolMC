@@ -1474,8 +1474,18 @@ impl Service {
         kind: &str,
         pos: [f64; 3],
     ) -> Result<i32, control::ControlError> {
-        self.spawn_mob_inner(world, kind, pos, None, None, false, None, None)
-            .await
+        self.spawn_mob_inner(
+            world,
+            kind,
+            pos,
+            None,
+            None,
+            false,
+            None,
+            None,
+            Default::default(),
+        )
+        .await
     }
     /// `/summon`-style spawn with an SNBT tag (equipment mainhand, owner,
     /// `NoAI`, fixed `UUID`). Hurting projectiles (`small_fireball`,
@@ -1515,7 +1525,7 @@ impl Service {
                 .map_err(|_| control::ControlError::Backpressure)?;
             return Ok(rx.await.unwrap_or(0));
         }
-        let (owner, uuid, no_ai, health) = commands::handlers::mob_nbt_from_snbt(nbt);
+        let (owner, uuid, no_ai, health, creeper) = commands::handlers::mob_nbt_from_snbt(nbt);
         self.spawn_mob_inner(
             world,
             kind,
@@ -1525,6 +1535,7 @@ impl Service {
             no_ai,
             uuid,
             health,
+            creeper,
         )
         .await
     }
@@ -1539,6 +1550,7 @@ impl Service {
         no_ai: bool,
         uuid: Option<[u8; 16]>,
         health: Option<f32>,
+        creeper: replication::CreeperFlags,
     ) -> Result<i32, control::ControlError> {
         let Some(mob_kind) = replication::mobs::MobKind::from_name(kind) else {
             return Err(control::ControlError::InvalidRequest);
@@ -1560,6 +1572,7 @@ impl Service {
                     stand: replication::StandFlags::default(),
                     hang: replication::HangFlags::default(),
                     veh: replication::VehFlags::default(),
+                    creeper,
                     owner,
                     no_ai,
                     uuid,
