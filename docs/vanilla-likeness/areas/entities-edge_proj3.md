@@ -220,7 +220,7 @@ this slice. Already covered and NOT repeated:
 | Llama spit flight law | J25 | `stock_llama_spit_follows_the_drag_point_nine_nine_gravity_law` | real angered llama (punch + 12-block repositioning before the ~41-tick first shot); >= 3 server-side samples forming >= 2 pairs of d' = 0.99·d + (0,-0.06,0) +-1e-9 (LlamaSpit.java:35-67); removal <= 16 steps after spawn |
 | Dragon-fireball SmolMC mask | J21 | `dragon_fireball_motion_summon_is_a_documented_smolmc_setup_mask` | `/summon` rejected (`commands.summon.failed` — `Summoned` enum has no variant, handlers.rs:854-912) -> feedback timeout panic = the mask |
 | Shulker SmolMC mask | J24 | `shulker_bullet_witness_is_a_documented_smolmc_setup_mask` | `fixture_mob("shulker")` -> MISSING FUNCTIONALITY panic (MobKind has no shulker) |
-| Llama SmolMC mask | J25 | `llama_spit_witness_is_a_documented_smolmc_setup_mask` | `fixture_mob("llama")` -> MISSING FUNCTIONALITY panic |
+| Llama spit flight law (former mask) | J25 | `llama_spit_witness_flight_law_executes_on_smolmc` | former `fixture_mob("llama")` MISSING mask RENAMED/CONVERTED (OP-14A/R5, 2026-12-20): llama IS rostered (mobs.rs:91-93/:195) + bare `llama_spit` summon (handlers.rs:1342); the row now EXECUTES the drag×0.99 / gravity−0.06 recurrence on SmolMC — GREEN parity; removal terminal stock-carried |
 
 ## STATUS (SmolMC side, run 2026-12-11 12:21, log `edge_proj3_run_smolmc.log`, exit 101)
 
@@ -240,7 +240,7 @@ INTENDED assertion or precondition; no fixture/harness accidents.
 | `wind_charge_throw_block_hit_explodes_a_quarter_block_off_the_face` | red | SETUP MASK — same gap -> ENT-edge_proj3-02 |
 | `dragon_fireball_motion_summon_is_a_documented_smolmc_setup_mask` | red (by design) | documented mask — `/summon` feedback timeout |
 | `shulker_bullet_witness_is_a_documented_smolmc_setup_mask` | red (by design) | documented mask — fixture_mob MISSING FUNCTIONALITY |
-| `llama_spit_witness_is_a_documented_smolmc_setup_mask` | red (by design) | documented mask — fixture_mob MISSING FUNCTIONALITY |
+| `llama_spit_witness_flight_law_executes_on_smolmc` | **PASS** | executed GREEN parity (OP-14A/R5 2026-12-20 — former vacuous mask converted; llama rostered mobs.rs:195 + bare llama_spit summon handlers.rs:1342; recurrence delta'=0.99·d−0.06 within quantisation bound 3/4096; mutation K1 kill `mutation-oc_lup1y`) |
 
 Stock-side results: see the STOCK RESULTS section below (filled from
 `edge_proj3_run_stockA4.log` / `edge_proj3_run_stockB.log`).

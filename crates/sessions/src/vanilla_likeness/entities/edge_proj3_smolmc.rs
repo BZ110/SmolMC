@@ -8,13 +8,17 @@
 //! explode geometry (J23), lightning-bolt AddEntity sync + flash-discard
 //! lifecycle + creeper charge + rod power + copper cleaning (J27), and the
 //! stock-first dragon-fireball / shulker-bullet / llama-spit contracts
-//! (J21/J24/J25) whose SmolMC rows here record the setup mask.
+//! (J21/J24/J25). OP-14 premise refresh (2026-12-20): the J25 llama-spit
+//! row NO LONGER records a setup mask — llama is rostered
+//! (`replication/mobs.rs:91-93`/`:195`) and the row now executes the spit
+//! flight law on SmolMC via the bare `llama_spit` summon surface (see the
+//! J25 block); J21/J24 remain setup masks.
 //!
 //! The `dual!` rows run the SAME scenario body on both backends; stock
 //! witnesses that need backend-specific observation (server-side `data get`
 //! sampling, exact explode geometry at summon Motion) live in
 //! `edge_proj3_stock.rs`. Rows whose trigger is not representable on SmolMC
-//! (dragon-fireball summon, shulker/llama spawn, wind-charge item throw —
+//! (dragon-fireball summon, shulker FIRING source, wind-charge item throw —
 //! grep-verified absent from the use-item throwable branch,
 //! `replication/combat.rs:4523-4531`, and from `ThrowableKind`,
 //! `replication/entities.rs:66-72`) are documented setup masks: the scenario
@@ -1695,14 +1699,149 @@ async fn shulker_bullet_witness_setup_mask(b: &Backend) {
     obs.assert_healthy();
 }
 
-/// MASK ROW (J25): the llama-spit flight contract is carried by the stock
-///   witness `stock_llama_spit_follows_the_drag_gravity_law`
-///   (`edge_proj3_stock.rs`). SmolMC's `MobKind` has no llama, so
-///   `fixture_mob("llama")` panics MISSING FUNCTIONALITY: the mask.
-async fn llama_spit_witness_setup_mask(b: &Backend) {
+/// MASK ROW (J25) — OP-14 PREMISE REFRESH (2026-12-20): the former mask
+///   premise "SmolMC's `MobKind` has no llama, so `fixture_mob(\"llama\")`
+///   panics MISSING FUNCTIONALITY" is REFUTED — `MobKind::Llama` is rostered
+///   (`replication/mobs.rs:91-93` enum + :195 `from_name`, 39-kind roster;
+///   U8 F1 follow-up), the mask SELF-DISSOLVED, and the row previously
+///   degenerated into a vacuous summon+healthy pass. What REMAINS absent is
+///   the witness trigger (a real AI-enabled llama that gets angry and spits —
+///   `LlamaHurtByTargetGoal`/`RangedAttackGoal`/`didSpit`; the U7 equine
+///   lane owns that surface: "no llama spit-retaliation sim",
+///   `edge_tax_equine_support.rs` U7 mask class). But the CONTRACT itself —
+///   the spit's per-tick flight law — is materializable on SmolMC through
+///   the bare summon surface (`commands/handlers.rs:1342`
+///   `"llama_spit" => Summoned::LlamaSpit { motion, owner }` ->
+///   `replication/ui.rs:356-364` -> `sim_spawn_hurting`) with a deterministic
+///   `Motion` NBT (the equine L4 precedent: explicit Pos+Motion removes the
+///   aim RNG), and the physics ARE implemented in source-verbatim order
+///   (`replication/entities.rs:3151-3159`: move with the OLD velocity, then
+///   drag x0.99, then gravity -0.06). So the row EXECUTES the flight law
+///   here (U2 ruling: an executed row reports, it does not re-mask).
+/// VANILLA: `LlamaSpit.tick` (`world/entity/projectile/
+///   LlamaSpit.java:35-37,58,65-67`): `setDeltaMovement(movement.scale(
+///   getAirDrag()))` with `getAirDrag() = 0.99F` (:58) — the scale happens
+///   AFTER the position was already updated with the OLD velocity by
+///   `LlamaSpit.tick` (:46-48, :60 — Projectile.tick:136-145 does NOT move) —
+///   then `applyGravity()` (`Entity.java:1642-1647`:
+///   `v += (0, -0.06, 0)` for `getDefaultGravity()`). Hence consecutive
+///   server-side positions satisfy `delta_{n+1} = 0.99·delta_n + (0,-0.06,0)`
+///   exactly; the float 0.99 widened to double is 0.9900000095367432 — the
+///   stock witness asserts that widening at ±1e-9; the SmolMC side samples
+///   the WIRE position (MoveEntity delta quantisation: round(v·4096), error
+///   <= 1/8192 per component — the `TOL` precedent), so the recurrence is
+///   asserted within the quantisation bound (derived in the code).
+/// PATH: observer at OBS [10.5,64,0.5]; `/summon minecraft:llama_spit
+///   10.5 65.5 0.5 {Motion:[0.1d,0.25d,0.0d]}` (ownerless — the hit branch
+///   is the equine L5 contract, not this row); per-tick tracked-position
+///   samples, bounded 8-tick window.
+/// EXPECT: the spit AddEntity within the `summon` helper's bounded wait
+///   (3 ticks — `edge_phys_support::summon`); >= 3 position samples forming
+///   >= 2 consecutive per-tick deltas satisfying the recurrence (y:
+///   0.99·d−0.06; x/z: 0.99·d) within 3/4096 (bound: two quantised samples
+///   per delta <= 2/8192 = 1/4096, residual <= (1+0.99)/4096 < 2/4096,
+///   margin to 3/4096); a real +x drift (Motion reflected — the spit is not
+///   resting); the observer unharmed (ownerless spit hurts nobody —
+///   `LlamaSpit.onHitEntity` :70-86 owner gate).
+/// WHY: the recurrence is exact double arithmetic on the wire positions
+///   modulo the documented quantisation; the order (position with the OLD
+///   velocity, THEN drag+gravity) is the source-verbatim order — the
+///   wrong-order variant predicts delta_{n+1} = 0.99·(delta_n + g), off by
+///   0.0006 on y per step and growing, which the 3/4096 band still separates
+///   over >= 2 consecutive deltas.
+/// DETECTS: gravity 0.05 (the arrow value) or drag 0.99 in the wrong order,
+///   missing gravity (y deltas constant), a drag applied before the move
+///   (x/z deltas constant instead of decaying — needs >= 3 deltas to see),
+///   or a Motion NBT that never spawns.
+/// LIMITS: the removal terminal (flat-ground/water contact — vanilla
+///   `LlamaSpit.tick` :51-57) is NOT asserted on SmolMC (the water/no-air
+///   discard checks are unmodelled — `replication/entities.rs` LIMITS; the
+///   stock witness `stock_llama_spit_follows_the_drag_point_nine_nine_
+///   gravity_law` in `edge_proj3_stock.rs` carries the full contract
+///   including the 1e-9 float widening and the removal bound); the aim
+///   spread is bypassed by construction (direct Motion NBT, equine L4
+///   precedent). Stock wall-time estimate: unchanged (~30-60 s).
+async fn llama_spit_witness_flight_law(b: &Backend) {
     let obs = observer(b, "Obs3").await;
     place_observer(b, &obs, "Obs3", OBS).await;
-    let _id = b.summon_mob(&obs, "llama", [0.5, 64.0, -4.5]).await;
+    // The bare summon surface (equine L4 precedent): explicit Pos + Motion
+    // NBT -> deterministic flight, no aim RNG; finalizeSpawn is skipped
+    // (SummonCommand NBT path), which is exactly what this row needs.
+    let spit = summon(
+        b,
+        &obs,
+        "llama_spit",
+        [10.5, 65.5, 0.5],
+        "{Motion:[0.1d,0.25d,0.0d]}",
+    )
+    .await;
+
+    // Sample the tracked position once per tick, bounded 8-tick window
+    // (the wind_charge row's sampling pattern; the loop breaks early if the
+    // spit terminates — the removal terminal is NOT asserted, see LIMITS).
+    let mut samples: Vec<[f64; 3]> = Vec::new();
+    for _ in 0..8 {
+        b.tick(1).await;
+        b.quiet().await;
+        let pos = { obs.st().entities.get(&spit).map(|e| e.pos) };
+        match pos {
+            Some(p) => samples.push(p),
+            None => break,
+        }
+    }
+    assert!(
+        samples.len() >= 3,
+        "expected >= 3 per-tick position samples of llama_spit #{spit}; \
+         got {} from {samples:?}",
+        samples.len()
+    );
+    let deltas: Vec<[f64; 3]> = samples
+        .windows(2)
+        .map(|w| [w[1][0] - w[0][0], w[1][1] - w[0][1], w[1][2] - w[0][2]])
+        .collect();
+    assert!(
+        deltas.len() >= 2,
+        "expected >= 2 per-tick deltas; got {deltas:?}"
+    );
+    // Quantisation bound (derived in the doc block): per-sample position
+    // error <= 1/8192 (MoveEntity delta, round(v·4096)); per-delta <= 1/4096;
+    // recurrence residual <= (1 + 0.99)/4096 < 2/4096 — margin to 3/4096.
+    const RESID_TOL: f64 = 3.0 / 4096.0;
+    for pair in deltas.windows(2) {
+        let (d, next) = (pair[0], pair[1]);
+        for axis in [0usize, 2] {
+            let resid = (next[axis] - 0.99 * d[axis]).abs();
+            assert!(
+                resid <= RESID_TOL,
+                "llama_spit x/z flight law broken: delta_{{n+1}}[{axis}] = {} \
+                 vs 0.99·{} = {} (resid {resid} > {RESID_TOL}) — \
+                 LlamaSpit.java:58/65-67 getAirDrag() 0.99F after the move \
+                 (deltas {deltas:?})",
+                next[axis],
+                d[axis],
+                0.99 * d[axis]
+            );
+        }
+        let resid = (next[1] - (0.99 * d[1] - 0.06)).abs();
+        assert!(
+            resid <= RESID_TOL,
+            "llama_spit y flight law broken: delta_{{n+1}}[y] = {} vs \
+             0.99·{} − 0.06 = {} (resid {resid} > {RESID_TOL}) — \
+             Entity.java:1642-1647 applyGravity (0, -0.06, 0) after the \
+             drag (deltas {deltas:?})",
+            next[1],
+            d[1],
+            0.99 * d[1] - 0.06
+        );
+    }
+    // Liveness: the Motion NBT was reflected (real +x drift — the spit is
+    // not resting; 0.1/tick decaying by 0.99 each tick).
+    let drift: f64 = deltas.iter().map(|d| d[0]).sum();
+    assert!(
+        drift > 0.05,
+        "the Motion [0.1,0.25,0] NBT must reflect as real +x drift; \
+         observed {drift} over {deltas:?}"
+    );
     obs.assert_healthy();
 }
 
@@ -1755,7 +1894,7 @@ async fn shulker_bullet_witness_is_a_documented_smolmc_setup_mask() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn llama_spit_witness_is_a_documented_smolmc_setup_mask() {
+async fn llama_spit_witness_flight_law_executes_on_smolmc() {
     let b = Backend::smolmc(Spec::survival()).await;
-    llama_spit_witness_setup_mask(&b).await;
+    llama_spit_witness_flight_law(&b).await;
 }

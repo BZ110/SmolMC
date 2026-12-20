@@ -59,33 +59,30 @@ use crate::vanilla_likeness::harness::packets::out;
 ///   bites through the wall); a backend whose retaliation is range-limited
 ///   below the (unbounded) vanilla rule in a way that also blocks this
 ///   short-range case; a backend whose wolves never retaliate.
-/// LIMITS: SmolMC cannot summon a wolf at all (21-kind roster,
-///   `replication/mobs.rs:44-99` — no wolf): the scenario panics at the top with an
-///   explicit MISSING FUNCTIONALITY fixture failure (the combat slice's
-///   `summon_configured` pattern; same root cause as CMB-edge_mobs-07
-///   (extended)) — a documented setup mask, not a range result; the stock
-///   witness validates the whole scenario. The wall
-///   blocks only the wolf->striker ray; the striker->owner punch is
+/// LIMITS (OP-14 premise refresh, 2026-12-20): the former "SmolMC cannot
+///   summon a wolf (no wolf in the roster)" mask is REFUTED — `MobKind::Wolf`
+///   is rostered (`replication/mobs.rs:52` enum; `from_name` :181
+///   `"wolf" => Some(Self::Wolf)`, 39-kind roster) and the owner-retaliation
+///   chain is mirrored in production: the `Owner` UUID summon NBT is parsed
+///   (`commands/handlers.rs:888-918` `uuid_from_tag_key(tag, "Owner")` +
+///   :1044), a hurt owner enrages its wolves (`replication/combat.rs:3710-3718`
+///   — every `MobKind::Wolf` with `owner == victim` gets an anger target for
+///   60 s), and the bite is LOS-gated (`replication/mobs.rs` melee arm —
+///   `can_see = visible_line(eye, target_eye)`; the bite needs
+///   `angry && can_see && dist <= 1.7`). Scenario margins inside both
+///   backends' limits: the striker is 6 blocks from the wolf (the
+///   100-tick damage-source window vs the 60 s anger timer — the wall comes
+///   down at ~60 ticks, inside both), and the geometry is far inside any
+///   range bound (SmolMC's `d2 <= 256` target filter vs vanilla's unbounded
+///   retaliation range — this short-range case does not separate them).
+///   The wall blocks only the wolf->striker ray; the striker->owner punch is
 ///   range-checked, not raycast-checked. EASY: the bite scales to 3 damage
 ///   (ATTACK_DAMAGE 4.0), the striker survives one bite.
 async fn scenario_owner_retaliation_los(b: &Backend) {
-    // Documented setup mask (MISSING class, same root cause as
-    // CMB-edge_mobs-07 (extended) in the combat slice): SmolMC cannot spawn
-    // a wolf at all — `/summon minecraft:wolf` replies
-    // `commands.summon.failed` because `MobKind`
-    // (`crates/sessions/src/replication/mobs.rs:44-99`) covers 21 kinds
-    // and no wolf, and `Service::spawn_mob` takes
-    // only kind + position. The full scenario below (the owner-hurt LOS
-    // gate) runs unchanged on stock.
-    if !b.is_stock() {
-        panic!(
-            "MISSING FUNCTIONALITY: cannot summon wolf (vanilla `/summon minecraft:wolf ... {{Owner NBT}}`, SummonCommand.createEntity -> EntityType.loadEntityRecursive; SmolMC replies commands.summon.failed — MobKind has no wolf; the owner-retaliation LOS gate is untestable on SmolMC until wolf spawning exists)"
-        );
-    }
     let owner = setup(b, Env::NIGHT_SURVIVAL).await;
-    // F-10: EASY is load-bearing for the bite's damage scale; asserted on the
-    // stock side (the SmolMC side is fixture-masked above, so it never
-    // reaches here).
+    // F-10: EASY is load-bearing for the bite's damage scale; asserted on
+    // both backends (the join-time EASY pin is a harness fact — see the
+    // U1-era ledger trap notes).
     assert_eq!(
         owner.observed_difficulty(),
         Some(1),

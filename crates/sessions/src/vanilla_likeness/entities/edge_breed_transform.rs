@@ -418,8 +418,17 @@ async fn sc_charged_creeper_blast_drops_zombie_head(b: &Backend) {
 ///   branch of `Pig.thunderHit`.
 /// DETECTS: missing conversion, pig surviving alongside the piglin,
 ///   lightning damage applied on conversion, wrong blast scan radius.
-/// LIMITS: SmolMC cannot summon `lightning_bolt` (MobKind restriction ->
-///   `commands.summon.failed` = recorded setup mask); the zombified
+/// LIMITS (OP-14 premise refresh, 2026-12-20): the former "SmolMC cannot
+///   summon `lightning_bolt`" mask is STALE — `lightning_bolt` resolves
+///   through the live summon surface (`commands/handlers.rs:1301`
+///   `"lightning_bolt" => Summoned::Lightning` -> `replication/ui.rs:311`
+///   `sim_summon_lightning`), so this row EXECUTES on SmolMC. What SmolMC's
+///   bolt does NOT implement is the mob CONVERSION the contract pins
+///   (`replication/entities.rs` `sim_tick_lightning` LIMITS — "no lightning
+///   rods, copper or mob conversions"; the strike scan applies only the
+///   5.0 `lightning_bolt` damage, `Pig.thunderHit`'s convert-and-skip-
+///   damage branch has no counterpart) — a genuine absence the executed row
+///   reports as a defect red, not a setup mask (U2 ruling). The zombified
 ///   piglin's equipment (a chance golden sword from
 ///   `populateDefaultEquipmentSlots`) and its full-20 health (no health
 ///   copy in `convertCommon`) are not asserted — the sword chance is
@@ -493,8 +502,13 @@ async fn sc_lightning_converts_pig_to_zombified_piglin_without_damage(b: &Backen
 ///   tick); the pig's survival is therefore unassertable, and neither is
 ///   the fire flag (`thunderHit`'s `igniteForSeconds` only fires when the
 ///   incremented fire ticks equal 0 — Entity.java:3117-3120 — i.e. never
-///   on a non-burning entity). SmolMC cannot summon `lightning_bolt`
-///   (recorded setup mask).
+///   on a non-burning entity). (OP-14 premise refresh, 2026-12-20): the
+///   former "SmolMC cannot summon `lightning_bolt` (recorded setup mask)"
+///   claim is STALE — the bolt summon is live (`commands/handlers.rs:1301`),
+///   so this row executes on SmolMC too; its no-conversion negative is
+///   trivially true there (the bolt has no conversion sim at all —
+///   `replication/entities.rs` `sim_tick_lightning` LIMITS), while the
+///   positive DamageEvent leg is the real test of the peaceful branch.
 async fn sc_peaceful_lightning_pig_takes_damage_without_converting(b: &Backend) {
     let a = rig(b, [12.5, 64.0, 0.5]).await;
     set_difficulty(b, &a, "peaceful", 0).await;
