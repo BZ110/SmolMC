@@ -431,7 +431,12 @@ fn read_component(r: &mut Rd<'_>, ty: i32, depth: usize) -> R<Component> {
         | "salmon/size"
         | "tropical_fish/pattern"
         | "tropical_fish/base_color"
-        | "tropical_fish/pattern_color" => Component::VarInt(r.varint()?),
+        | "tropical_fish/pattern_color"
+        // remn slice (disclosed): `CUSHION_COLOR` (DataComponents.java:480-482)
+        // networkSynchronized(DyeColor.STREAM_CODEC) = idMapper VarInt
+        // (DyeColor.java:45). Needed to decode the colored cushion item a
+        // broken cushion drops (Cushion.java:304-309).
+        | "cushion/color" => Component::VarInt(r.varint()?),
         // DyedItemColor.STREAM_CODEC wraps a single ByteBufCodecs.INT.
         "dyed_color" => Component::DyedColor(r.i32()?),
         // `world/item/enchantment/ItemEnchantments.java:39` + `Enchantment.java:67`
@@ -1000,6 +1005,73 @@ fn read_meta(r: &mut Rd<'_>, serializer: i32) -> R<MetaValue> {
         // `Armadillo.ArmadilloState.STREAM_CODEC` (`Armadillo.java:433`),
         // `DyeColor.STREAM_CODEC` (`DyeColor.java:45`): `ByteBufCodecs.idMapper` VarInt.
         "SNIFFER_STATE" | "ARMADILLO_STATE" | "DYE_COLOR" => MetaValue::Int(r.varint()?),
+        // remn slice (edge_tax_remn; disclosed harness patch — parent
+        // adjudicates at integration): `HumanoidArm.STREAM_CODEC`
+        // (`world/entity/HumanoidArm.java:18`: `ByteBufCodecs.idMapper` on the
+        // enum id, LEFT=0/RIGHT=1) — VarInt. Needed by the mannequin
+        // MAIN_HAND idx-15 rows (`Avatar.java:24`).
+        "HUMANOID_ARM" => MetaValue::Int(r.varint()?),
+        // remn slice: `ResolvableProfile.STREAM_CODEC`
+        // (`world/item/component/ResolvableProfile.java:33`):
+        // `either(GAME_PROFILE, Partial.STREAM_CODEC)` (`ByteBufCodecs.java:601-609`:
+        // bool true = left/full profile) then `PlayerSkin.Patch.STREAM_CODEC`
+        // (`world/entity/player/PlayerSkin.java:28`: four optionals — body/
+        // elytra/cape ResourceTexture = Identifier strings, model varint).
+        // GAME_PROFILE (`ByteBufCodecs.java:265`): UUID + PLAYER_NAME +
+        // property map (count + name/value/nullable-signature); Partial
+        // (`ResolvableProfile.java:223`): optional name/id/properties. The
+        // profile CONTENT is not asserted by any remn row — only that a
+        // non-default idx-17 paired — so this arm consumes the exact layout
+        // and exposes a canonical marker string.
+        "RESOLVABLE_PROFILE" => {
+            let full = r.bool()?;
+            let mut marker = String::new();
+            if full {
+                let _uuid = r.uuid()?;
+                let name = r.string()?;
+                marker = format!("full:{name}");
+                let count = r.varint()?;
+                for _ in 0..count.max(0) {
+                    let _n = r.string()?;
+                    let _v = r.string()?;
+                    if r.bool()? {
+                        let _sig = r.string()?;
+                    }
+                }
+            } else {
+                let name = if r.bool()? { Some(r.string()?) } else { None };
+                let has_id = r.bool()?;
+                if has_id {
+                    let _id = r.uuid()?;
+                }
+                if r.bool()? {
+                    let count = r.varint()?;
+                    for _ in 0..count.max(0) {
+                        let _n = r.string()?;
+                        let _v = r.string()?;
+                        if r.bool()? {
+                            let _sig = r.string()?;
+                        }
+                    }
+                }
+                marker = match name {
+                    Some(n) => format!("partial:{n}"),
+                    None if has_id => "partial-id".to_string(),
+                    None => "partial-empty".to_string(),
+                };
+            }
+            // PlayerSkin.Patch: body/cape/elytra ResourceTexture optionals +
+            // model optional (varint).
+            for _ in 0..3 {
+                if r.bool()? {
+                    let _tex = r.string()?;
+                }
+            }
+            if r.bool()? {
+                let _model = r.varint()?;
+            }
+            MetaValue::String(marker)
+        }
         // `EntityDataSerializers.java:130-131`, `ByteBufCodecs.java:202-219`,
         // `FriendlyByteBuf.java:370,388`: 3x f32 / 4x f32 BE.
         "VECTOR3" => MetaValue::Vec3f([r.f32()?, r.f32()?, r.f32()?]),

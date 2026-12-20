@@ -216,6 +216,9 @@ mod edge_tax_cubes_loot_sound;
 mod edge_tax_cubes_size_core;
 mod edge_tax_cubes_support;
 
+mod edge_tax_decor_cush;
+mod edge_tax_decor_mann;
+
 mod edge_tax_decoration_armorstand_equipment;
 mod edge_tax_decoration_armorstand_flags;
 mod edge_tax_decoration_armorstand_support;
@@ -229,6 +232,8 @@ mod edge_tax_golem_copper;
 mod edge_tax_golem_iron;
 mod edge_tax_golem_snow;
 mod edge_tax_golem_support;
+
+mod edge_tax_happyghast;
 
 mod edge_tax_illager_loot_core;
 mod edge_tax_illagers_support;
@@ -285,6 +290,8 @@ mod edge_tax_monsters_vindicator_core;
 mod edge_tax_monsters_witch_core;
 mod edge_tax_monsters_witch_support;
 
+mod edge_tax_omin;
+
 mod edge_tax_phgh_combat;
 mod edge_tax_phgh_probe;
 mod edge_tax_phgh_state;
@@ -296,6 +303,8 @@ mod edge_tax_projl_probe;
 mod edge_tax_projl_spectral;
 mod edge_tax_projl_support;
 mod edge_tax_projl_trident;
+
+mod edge_tax_remn_support;
 
 mod edge_tax_small_animals_bee;
 mod edge_tax_small_animals_cat;
