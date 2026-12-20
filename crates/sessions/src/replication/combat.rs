@@ -403,6 +403,36 @@ impl InstanceDir {
             }
         };
         self.voice(id, name);
+        // `LivingEntity.playSecondaryHurtSound`: a `minecraft:thorns` source
+        // (`source.is(DamageTypes.THORNS)`) also plays `enchant.thorns.hit`
+        // through `Level.playSound(null, ...)`: `PlayerList.broadcast` with
+        // `except = null` reaches every player in range INCLUDING the victim
+        // (PLAYERS, volume 1, pitch 1, at the hurt entity). Both the lethal
+        // (`makeSound(getDeathSound())` then the secondary) and the survived
+        // (`playHurtSound` then the secondary) branches run it.
+        if crate::damage::info(damage_type).is_some_and(|t| t.name == "thorns") {
+            let position = self.members[&id]
+                .pending
+                .lock()
+                .unwrap()
+                .latest
+                .state
+                .position;
+            let mut bytes = [0u8; 8];
+            let _ = openssl::rand::rand_bytes(&mut bytes);
+            self.effects(
+                id,
+                position,
+                16.,
+                vec![pvp::player_sound(
+                    "minecraft:enchant.thorns.hit",
+                    position,
+                    i64::from_be_bytes(bytes),
+                    1.0,
+                    1.0,
+                )],
+            );
+        }
     }
     /// A `PLAYERS` sound with `volume` and pitch `0.8 + random * 0.4`.
     fn sound_with(&self, id: i32, name: &str, position: [f64; 3], volume: f32) {
@@ -517,6 +547,103 @@ impl InstanceDir {
             false,
             now,
         );
+    }
+
+    /// `RandomSource.nextFloat` precision (24 bits), like the sound seeds.
+    fn rand_f24(&self) -> f32 {
+        let mut bytes = [0u8; 4];
+        if openssl::rand::rand_bytes(&mut bytes).is_ok() {
+            (u32::from_be_bytes(bytes) >> 8) as f32 / (1u32 << 24) as f32
+        } else {
+            ((self.metrics.combat_attacks.load(Relaxed) as u32) >> 8) as f32 / (1u32 << 24) as f32
+        }
+    }
+
+    /// `data/minecraft/enchantment/thorns.json` — registry index 39
+    /// (alphabetical `minecraft:enchantment` order), `max_level` 3.
+    const ENCH_THORNS: u8 = 39;
+
+    /// `Player.attack` → `itemAttackInteraction` →
+    /// `EnchantmentHelper.doPostAttackEffectsWithItemSourceOnBreak`: the
+    /// victim's equipment `post_attack` effects with `enchanted: victim`
+    /// (Thorns) run before the attacker's own weapon effects.
+    /// `runIterationOnEquipment` visits every `EquipmentSlot.VALUES` stack
+    /// (a player: MAINHAND, OFFHAND, FEET, LEGS, CHEST, HEAD), so a held
+    /// Thorns item procs too (`slots: ["any"]`); each stack rolls its own
+    /// `random_chance` (`linear(0.15, 0.15)` × level = `0.15 × level`).
+    /// A proc is `all_of[damage_entity, change_item_damage]`:
+    /// `Mth.randomBetween(1, 5)` `minecraft:thorns` damage at the attacker
+    /// with `DamageSource(thorns, item.owner())` — cause = the victim; the
+    /// recoil runs the plain hurt path, which never runs post-attack
+    /// effects, so Thorns never reflects Thorns — then +2 durability on
+    /// that exact stack (`hurtAndBreak`).
+    fn post_attack_thorns(&mut self, victim: i32, attacker: i32) {
+        let shared = match self.members.get(&victim).and_then(|m| m.game.clone()) {
+            Some(shared) => shared,
+            None => return,
+        };
+        let (thorns_dtype, slots) = {
+            let game = shared.lock().unwrap();
+            let inv = &game.inventory;
+            // `EquipmentSlot.VALUES` order: main hand, off hand, feet,
+            // legs, chest, head (a player has no BODY/SADDLE slot).
+            let slots = [
+                (36 + inv.selected as usize, 47u8),
+                (45, 48),
+                (8, 52),
+                (7, 51),
+                (6, 50),
+                (5, 49),
+            ];
+            (game.damage_types.thorns, slots)
+        };
+        let victim_pose = self.members[&victim].pending.lock().unwrap().latest.state;
+        let attacker_pose = self.members[&attacker].pending.lock().unwrap().latest.state;
+        for (slot, break_code) in slots {
+            let level = {
+                let game = shared.lock().unwrap();
+                game.inventory.slots[slot].enchantment_level(Self::ENCH_THORNS)
+            };
+            if level == 0 {
+                continue;
+            }
+            // `LootItemRandomChanceCondition.test`:
+            // `random.nextFloat() < linear(0.15, 0.15).calculate(level)`.
+            if self.rand_f24() >= 0.15 * f32::from(level) {
+                continue;
+            }
+            // `DamageEntity.apply`: `Mth.randomBetween(random, 1.0, 5.0)`.
+            let damage = self.rand_f24() * 4.0 + 1.0;
+            self.damage_target(
+                victim,
+                attacker,
+                damage,
+                DamageContext {
+                    source: victim_pose,
+                    target: attacker_pose,
+                    damage_type: thorns_dtype,
+                    kind: gameplay::AttackKind::Weak,
+                    secondary: false,
+                    knockback: 0.,
+                },
+            );
+            // `ChangeItemDamage.apply`: `hurtAndBreak(2)` on the proccing
+            // stack; the break entity event codes are `EntityEvent` 47-52
+            // (main hand, off hand, head, chest, legs, feet).
+            let broke = {
+                let mut game = shared.lock().unwrap();
+                let item = &mut game.inventory.slots[slot];
+                let broke = item.wear(2);
+                game.inventory.changed();
+                broke
+            };
+            if broke {
+                // Every other `take_broken` consumer broadcasts the break
+                // entity event to the victim's trackers.
+                self.broadcast_critical(victim, vec![pvp::entity_event(victim, break_code)], true);
+            }
+            self.inventory_sync(victim);
+        }
     }
 
     fn sound(&self, id: i32, name: &str, position: [f64; 3]) {
@@ -4052,7 +4179,12 @@ impl InstanceDir {
                     knockback: 0.,
                 },
             );
-            // `EnchantmentHelper.doPostAttackEffects` for each swept entity.
+            // `EnchantmentHelper.doPostAttackEffects` for each swept entity:
+            // the swept entity's own equipment `post_attack` effects (Thorns)
+            // run before the attacker's weapon effects (Fire Aspect).
+            if hurt {
+                self.post_attack_thorns(candidate, id);
+            }
             if hurt && fire > 0 {
                 self.ignite_player(candidate, fire);
             }
@@ -7454,6 +7586,10 @@ impl InstanceDir {
                 if magic > 0. {
                     self.broadcast_critical(id, vec![pvp::magic_critical(target)], true);
                 }
+                // `Player.attack` → `itemAttackInteraction`: the victim's
+                // equipment `post_attack` effects (Thorns, `enchanted:
+                // victim`) run before the attacker's own weapon effects.
+                self.post_attack_thorns(target, id);
                 // Fire Aspect (`post_attack` `ignite`).
                 if fire > 0 {
                     self.ignite_player(target, fire);
