@@ -1342,14 +1342,15 @@ impl InstanceDir {
                 bypass_cooldown: t.is(dmg::TAG_BYPASSES_COOLDOWN),
             };
             // The combat tracker records the source and
-            // `resolvePlayerResponsibleForDamage` keeps the kill credit (the
-            // only command-visible entities are players).
+            // `resolvePlayerResponsibleForDamage` keeps the kill credit. A
+            // mob `by` is living but not a player: `lastHurtByMob`, never
+            // `lastHurtByPlayer`.
             let causing = cause.causing.as_ref().map_or(0, |c| c.entity);
             let source = gameplay::HitSource {
                 damage_type: cause.type_id,
                 causing,
                 direct: cause.direct.as_ref().map_or(0, |d| d.entity),
-                by_player: causing != 0,
+                by_player: self.members.contains_key(&causing),
                 living: causing != 0,
             };
             let Some((_, fresh)) = game.hurt_by(amount, now, spec, source) else {
@@ -1613,7 +1614,16 @@ impl InstanceDir {
                     format!("entity.minecraft.{}", mob_type_name(mob.kind)),
                     Vec::new(),
                 ),
-                held_custom_name: None,
+                // `CombatTracker.getDeathMessage` reads the attacker's
+                // main hand at message time; `.item` only when the stack
+                // carries `custom_name`.
+                held_custom_name: mob
+                    .equipment
+                    .filter(|it| it.custom_name().is_some())
+                    .map(|it| {
+                        let id = it.info().map_or("minecraft:air", |i| i.name);
+                        crate::commands::stack_display(id, it)
+                    }),
             })
     }
 
@@ -8872,7 +8882,7 @@ fn take_combat_packets(game: &mut gameplay::State) -> Vec<Vec<u8>> {
 }
 
 /// `EntityType` registry path of a SmolMC mob (`entity.minecraft.<path>`).
-fn mob_type_name(kind: super::mobs::MobKind) -> &'static str {
+pub(super) fn mob_type_name(kind: super::mobs::MobKind) -> &'static str {
     use super::mobs::MobKind;
     match kind {
         MobKind::Cow => "cow",

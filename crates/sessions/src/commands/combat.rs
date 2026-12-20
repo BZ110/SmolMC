@@ -104,17 +104,24 @@ pub fn damage(ctx: &mut Ctx<'_>) -> R {
         }
     };
     // `new DamageSource(type, direct, causing)`: `by e` is both, `from c`
-    // replaces the causing entity.
-    let (direct, causing) = if ctx.literal("by") {
-        let direct = party(&ctx.entity("entity")?);
-        let causing = if ctx.literal("from") {
-            party(&ctx.entity("cause")?)
-        } else {
-            direct.clone()
-        };
-        (Some(direct), Some(causing))
+    // replaces the causing entity. A mob `by` resolves hub-side (the
+    // command side has no mob entity ids); `from` after a mob `by` is
+    // not modelled (mirrors the mob-target path LIMIT).
+    let (direct, causing, by_mob) = if ctx.literal("by") {
+        match ctx.entity("entity") {
+            Ok(t) => {
+                let direct = party(&t);
+                let causing = if ctx.literal("from") {
+                    party(&ctx.entity("cause")?)
+                } else {
+                    direct.clone()
+                };
+                (Some(direct), Some(causing), None)
+            }
+            Err(_) => (None, None, Some(selector_mob(ctx, "entity")?.0)),
+        }
     } else {
-        (None, None)
+        (None, None, None)
     };
     let cause = Cause {
         type_id,
@@ -133,6 +140,7 @@ pub fn damage(ctx: &mut Ctx<'_>) -> R {
             PlayerOp::Damage {
                 amount,
                 cause: Box::new(cause),
+                by_mob,
                 at,
                 reply: tx,
             },

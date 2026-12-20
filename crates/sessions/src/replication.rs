@@ -595,6 +595,10 @@ pub enum PlayerOp {
     Damage {
         amount: f32,
         cause: Box<crate::damage::Cause>,
+        /// `by <mob>` for a player target: the hub resolves the kind to
+        /// the first living match and fills `cause.causing`/`direct`
+        /// (`EntityArgument.getEntity`).
+        by_mob: Option<mobs::MobKind>,
         /// `damage ... at <location>`: the source position.
         at: Option<[f64; 3]>,
         reply: oneshot::Sender<bool>,

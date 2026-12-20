@@ -870,10 +870,32 @@ impl InstanceDir {
             PlayerOp::Damage {
                 amount,
                 cause,
+                by_mob,
                 at,
                 reply,
             } => {
-                let hurt = self.apply_command_damage(entity, amount, *cause, at, Instant::now());
+                let mut cause = *cause;
+                // `EntityArgument.getEntity` mob cause: the first living
+                // match of the selector's type filter — the same
+                // resolution the mob-target damage path uses. The mob is
+                // direct and causing alike.
+                if let Some(kind) = by_mob
+                    && let Some((&id, mob)) = self
+                        .mobs
+                        .entities
+                        .iter()
+                        .find(|(_, m)| m.kind == kind && m.is_alive())
+                {
+                    let party = crate::damage::Party {
+                        entity: id,
+                        name: super::combat::mob_type_name(mob.kind).into(),
+                        uuid: [0; 16],
+                        held_name: None,
+                    };
+                    cause.causing = Some(party.clone());
+                    cause.direct = Some(party);
+                }
+                let hurt = self.apply_command_damage(entity, amount, cause, at, Instant::now());
                 let _ = reply.send(hurt);
             }
             PlayerOp::SetAttributeBase { attr, value, reply } => {

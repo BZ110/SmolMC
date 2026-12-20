@@ -1114,9 +1114,8 @@ pub(crate) fn equipment_from_nbt(nbt: Option<&Value>) -> Option<Item> {
         _ => 1,
     };
     let item = Item::named(id, count.max(1) as u8)?;
-    let ench = main
-        .get("components")
-        .and_then(|c| c.get("minecraft:enchantments"));
+    let comps = main.get("components");
+    let ench = comps.and_then(|c| c.get("minecraft:enchantments"));
     let mut list: Vec<(u8, u8)> = Vec::new();
     if let Some(super::snbt::Tag::Compound(kv)) = ench {
         for (k, v) in kv {
@@ -1131,19 +1130,34 @@ pub(crate) fn equipment_from_nbt(nbt: Option<&Value>) -> Option<Item> {
             list.push((eid, level.max(1)));
         }
     }
-    if list.is_empty() {
+    let mut patch = smolmc_protocol_777::components::Builder::from_patch(item.patch());
+    let mut changed = false;
+    if !list.is_empty() {
+        let mut value = Vec::with_capacity(1 + list.len() * 3);
+        smolmc_protocol_777::encode_varint(list.len() as i32, &mut value);
+        for (e, l) in list {
+            smolmc_protocol_777::encode_varint(i32::from(e), &mut value);
+            smolmc_protocol_777::encode_varint(i32::from(l), &mut value);
+        }
+        patch
+            .set(smolmc_protocol_777::components::ty::ENCHANTMENTS, value)
+            .ok()?;
+        changed = true;
+    }
+    // `minecraft:custom_name`: the death message's `.item` reads it from
+    // the attacker's main hand (`CombatTracker.getDeathMessage`).
+    if let Some(name) = comps.and_then(|c| c.get("minecraft:custom_name")) {
+        patch
+            .set(
+                smolmc_protocol_777::components::ty::CUSTOM_NAME,
+                name.encode(),
+            )
+            .ok()?;
+        changed = true;
+    }
+    if !changed {
         return Some(item);
     }
-    let mut value = Vec::with_capacity(1 + list.len() * 3);
-    smolmc_protocol_777::encode_varint(list.len() as i32, &mut value);
-    for (e, l) in list {
-        smolmc_protocol_777::encode_varint(i32::from(e), &mut value);
-        smolmc_protocol_777::encode_varint(i32::from(l), &mut value);
-    }
-    let mut patch = smolmc_protocol_777::components::Builder::from_patch(item.patch());
-    patch
-        .set(smolmc_protocol_777::components::ty::ENCHANTMENTS, value)
-        .ok()?;
     let handle = smolmc_protocol_777::components::intern(patch.build())?;
     Item::with_components(item.id(), item.count(), item.damage(), handle)
 }

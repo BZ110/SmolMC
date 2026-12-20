@@ -587,6 +587,19 @@ impl State {
         if let (Some(owner), Some(terrain)) = (&self.blocks, &mut self.terrain) {
             terrain.overlay = owner.terrain.borrow().clone();
         }
+        // `Entity.baseTick` keeps `wasTouchingWater` fresh every tick; the
+        // port refreshes it wherever the terrain snapshot is refreshed, so
+        // non-movement damage (`/damage`, environment, lightning) records
+        // the live water fall-location
+        // (`FallLocation.getCurrentFallLocation`).
+        if let Some(t) = &self.terrain {
+            let feet = [
+                self.known_position[0].floor() as i32,
+                self.known_position[1].floor() as i32,
+                self.known_position[2].floor() as i32,
+            ];
+            self.in_water = t.block(feet).is_water();
+        }
     }
     pub(crate) fn occupies_boxes(&self, pos: [i32; 3], boxes: &[[f64; 6]]) -> bool {
         let body = smolmc_world::collision::Aabb::player(self.known_position, false);
