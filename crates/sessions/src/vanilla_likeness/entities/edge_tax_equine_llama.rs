@@ -77,6 +77,7 @@ fn dist3(a: [f64; 3], b: [f64; 3]) -> f64 {
 /// bounded (120 ticks) — "forever" beyond the window is a source fact
 /// (no other clear path exists for a stationary unmounted NoAI llama).
 async fn sc_llama_eating_haystack_flag_never_clears(b: &Backend) {
+    require_eating_flags_surface(b, "llama eating-flag never-clears");
     let a = rig(b, OP_EATL, [1.5, 64.0, 0.5]).await;
     let (_, llama, _, _) = summon_wait_frac(
         b,
@@ -191,9 +192,10 @@ async fn sc_llama_eating_haystack_flag_never_clears(b: &Backend) {
 /// (no such gate in the source — but the 2-block delta target forbids
 /// closing), a head that moves on its own, or a second joiner that
 /// attaches to the head instead of the tail (the pass-1 preference).
-/// LIMITS: the convergence read is STOCK-only console data-get (the SmolMC
-/// leg is masked at the first llama summon — the documented setup-mask
-/// class); navigation pathfinding carries per-seed variance (the bounds
+/// LIMITS: the convergence read is STOCK-only console data-get (U7 RE-MASK:
+/// the SmolMC leg is masked at the explicit stock-console guard below — the
+/// old first-summon `commands.summon.failed` mask self-dissolved since llama
+/// now summons); navigation pathfinding carries per-seed variance (the bounds
 /// above are the invariant, not the exact path); the `LeashFenceKnotEntity`
 /// exemption (118 — a knot-headed caravan does NOT follow) needs a fence
 /// knot fixture this slice does not build; the CARAVAN_LIMIT constant
@@ -203,14 +205,22 @@ async fn sc_llama_caravan_chain_follows_leashed_head(b: &Backend) {
     inventory(b, &a, OP_CARAVAN, &[(0, "lead", 2)]).await;
 
     // ---- The head: a NoAI llama, leashed to the player. ----
-    // (The SmolMC leg masks HERE — the first llama summon replies
-    // `commands.summon.failed`; the stock-only handle is extracted after.)
+    // (U7 RE-MASK: the SmolMC leg masks HERE — the caravan observables are
+    // stock-console data-get; the old first-summon `commands.summon.failed`
+    // mask self-dissolved since llama now summons.)
     let head_nbt = "{NoAI:1b,CustomName:\"taxeq_head\"}";
     let (_, head, head_pos, _) = summon_wait_frac(b, &a, "llama", [6.0, 64.0, 2.0], head_nbt).await;
     steps(b, SETTLE).await;
     let head_sel = "@e[type=minecraft:llama,name=taxeq_head,limit=1]";
     let Backend::Stock(s) = &b else {
-        panic!("stock only: the caravan observables are console data-get");
+        panic!(
+            "SETUP MASK (ENT-edge_tax_equine-01, caravan-console-dependent): edge_tax \
+             llama caravan chain — the caravan observables (positions / leash state) \
+             are STOCK-CONSOLE data-get only; SmolMC has no equivalent wire surface, \
+             the leash attach needs serverbound INTERACT (0x1a, accepted-and-ignored, \
+             lib.rs:3481) which is absent, and no caravan-follow AI is simulated. The \
+             vanilla contract asserted below is stock-witnessed only."
+        );
     };
 
     let ml = a.mark();

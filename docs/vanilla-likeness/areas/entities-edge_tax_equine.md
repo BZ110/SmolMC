@@ -199,6 +199,9 @@ what the integrated slices already pin. Per-family disposition:
   adjacent entity is summonable on SmolMC.
 - Classification: every SmolMC leg is a SETUP MASK (uniform
   `commands.summon.failed`); the stock witnesses carry the contract.
+  **SUPERSEDED by the U7 wave (2026-12-20) — see "U7 UNMASK STATUS": horse/
+  llama/llama_spit now summon; the 11 in-scope rows re-classify to 8 setup-mask
+  + 2 genuine defect reds + 1 green.**
 
 ## The mechanism (source inventory — all verified in `unz/`)
 
@@ -383,7 +386,9 @@ what the integrated slices already pin. Per-family disposition:
 
 | ID | Class | Test(s) | Vanilla expectation (source) | Observed on SmolMC | Repro |
 | --- | --- | --- | --- | --- | --- |
-| ENT-edge_tax_equine-01 | MISSING (setup mask — the ENT-edge_tame2-01 class) | all 14 SmolMC tests | horse/llama/donkey/mule/llama_spit summonable + the whole contract above | `MobKind` roster 6 (replication/mobs.rs:43-63); `/summon` special roster excludes equines (commands/handlers.rs `summoned`); `MobKind::from_name` → None → `commands.summon.failed` (handlers.rs:912-914) → the cmd helper panics with the vanilla key at the FIRST equine summon (L4/L5 at the llama_spit summon). The STOCK witnesses carry the contract. | `scripts/vanilla_likeness/test.sh vanilla_likeness::entities::edge_tax_equine` |
+| ENT-edge_tax_equine-01 | MISSING (setup mask — the ENT-edge_tame2-01 class) — **SUPERSEDED for the 11 U7-in-scope rows by U7 UNMASK STATUS; remains the uniform-mask record for the out-of-scope chested C1-C3 + U1 rows** | all 14 SmolMC tests | horse/llama/donkey/mule/llama_spit summonable + the whole contract above | (original slice, 2026-12-13) `MobKind::from_name` → None → `commands.summon.failed` → the cmd helper panics at the FIRST equine summon. **U7 (2026-12-20): horse/llama/llama_spit now summon (39-kind roster) — the uniform mask self-dissolved; the 11 in-scope rows re-classify to 8 setup-mask (per-row fixture surfaces) + 2 genuine defect reds (ENT-edge_tax_equine-02/-03 below) + 1 green (L5).** | `scripts/vanilla_likeness/test.sh vanilla_likeness::entities::edge_tax_equine` |
+| ENT-edge_tax_equine-02 | MISSING (genuine defect red — U7) | `angered_llama_spits_exactly_once` (L3) | An angered llama spits EXACTLY ONCE per provocation (Llama.java:349-366, 504-523; `didSpit` → LlamaHurtByTargetGoal.canContinueToUse false → TargetGoal.stop) | The punch landed (player_attack DamageEvent observed) and the FULL 150-tick window ran, but `llama_spit AddEntities = []` — no llama spit retaliation is simulated (no LlamaHurtByTargetGoal/RangedAttackMob, no spit spawn from an angered llama). | `vanilla_likeness::entities::edge_tax_equine_llama::angered_llama_spits_exactly_once` |
+| ENT-edge_tax_equine-03 | MISSING (genuine defect red — U7) | `llama_spit_owner_hit_deals_one` (L4) | An owned spit hit deals 1.0F with the OWNER as causing entity (LlamaSpit.java:70-86; `Projectile.getOwner` Projectile.java:92-94 resolves ANY entity UUID through the level) | `sim_spawn_hurting` (entities.rs:678-684) resolves the Owner UUID ONLY against `mobs.entities` (inert blaze/zombie owners) — a PLAYER never appears there → `owner = None` → the owner gate (entities.rs:3103) fails → NO DamageEvent. The spit flies THROUGH the cow bbox (t6 probe [4.0, 64.82, 0.53]) with unchanged health. | `vanilla_likeness::entities::edge_tax_equine_llama::llama_spit_owner_hit_deals_one` |
 
 ## Run results
 
@@ -875,3 +880,78 @@ byte-identical). The full correction arc C-1..C-11 + the four gates are complete
 - Two open questions recorded (OQ-2: the H3 standing-flag clear timing;
   OQ-3: the L2 long-approach caravan stall) — both are observed-vs-source
   divergences pinned by bounded invariants, never weakened assertions.
+
+## U7 UNMASK STATUS (2026-12-20, base `5a7a3d0`, copy `ent-unmask-u7`)
+
+**Supersedes the SmolMC-leg classification above for the 11 in-scope rows**
+(horse H1-H6 + llama L1-L5; the chested C1-C3 + U1 rows are NOT in scope).
+Staging: `.agent-state/agent/runs/unmask-u7-gates/`. All tests remain
+**Awaiting validation** — no approval claimed.
+
+### What changed
+
+The old emergent mask (every equine/spit summon replying
+`commands.summon.failed`) has **self-dissolved**: the roster is now 39 kinds,
+horse/llama are LIVE (`MobKind::from_name` mobs.rs:194-195), and llama_spit is
+reachable via the generic summon path (handlers.rs:1342-1345 → ui.rs:356-364 →
+`sim_spawn_hurting`). The stale mask text was refreshed (support header
+:305-335, horse :927-941, llama :195-224) to the current production facts.
+
+### Per-row outcome (U2 ruling applied)
+
+| Row | Outcome | Terminal state on SmolMC |
+| --- | --- | --- |
+| H1 temper-negative | SETUP-BLOCKED | RE-MASK `require_horse_taming_surface` |
+| H2 temper-over-max | SETUP-BLOCKED | RE-MASK `require_horse_taming_surface` |
+| H3 ridden-jump saddled | SETUP-BLOCKED | RE-MASK `require_horse_saddle_surface` |
+| H4 ridden-jump unsaddled | SETUP-BLOCKED | RE-MASK `require_horse_flags_surface` |
+| H5 eating (horse) | SETUP-BLOCKED | RE-MASK `require_eating_flags_surface` |
+| H6 jump-strength | SETUP-BLOCKED | RE-MASK (stock-console guard, text refreshed) |
+| L1 eating (llama) | SETUP-BLOCKED | RE-MASK `require_eating_flags_surface` |
+| L2 caravan | SETUP-BLOCKED | RE-MASK (stock-console guard, text refreshed) |
+| L3 angered-spit | **GENUINE DEFECT RED** | MISSING: no llama spit retaliation |
+| L4 spit-owner-hit | **GENUINE DEFECT RED** | MISSING: player-owner resolution |
+| L5 spit-ownerless | **GREEN PARITY** | passes |
+
+The setup-blocked rows' first unmaterializable fixtures: **mount/leash**
+(serverbound INTERACT 0x1a accepted-and-ignored, lib.rs:3481-3483 — no
+SetPassengers/mobInteract/lead), **Temper/Tame/EatingHaystack/Bred summon NBT**
+(dropped — vanilla AbstractHorse.readAdditionalSaveData :841-848 reads them),
+**saddle equipment NBT** (`equipment_from_nbt` parses only `equipment.mainhand`,
+handlers.rs:1114-1117), **index-18 flags wire** (`spawn_packets` emits only the
+index-9 health metadata, mobs.rs:1028 → protocol-777/pvp.rs:577), and
+**attribute-base / caravan data-get** (stock-console observables only). No
+temper/tame roll, caravan-follow, or spit-retaliation simulation exists.
+
+### The two genuine defect reds (fixture IS realizable; law violated)
+
+- **L3 `angered_llama_spits_exactly_once`** — MISSING llama spit retaliation.
+  The punch landed (the player_attack DamageEvent on the llama was observed —
+  the `await_event` precondition passed), the FULL 150-tick retaliation window
+  ran, and `llama_spit AddEntities = []`: SmolMC simulates no
+  `LlamaHurtByTargetGoal`/`RangedAttackMob` and never spawns a llama_spit from
+  an angered llama (Llama.java:349-366, 504-523). Repro:
+  `vanilla_likeness::entities::edge_tax_equine_llama::angered_llama_spits_exactly_once`.
+- **L4 `llama_spit_owner_hit_deals_one`** — MISSING player-owner resolution.
+  `sim_spawn_hurting` (entities.rs:678-684) resolves the `Owner` UUID ONLY
+  against `mobs.entities` (the inert blaze/zombie owners); a PLAYER lives in
+  `members` and never appears there, so an owned spit summoned with a player
+  Owner gets `owner = None` → the owner gate (`if !spit || owned`,
+  entities.rs:3103) fails → NO DamageEvent. Vanilla `Projectile.getOwner()`
+  (Projectile.java:92-94) resolves ANY entity UUID through the level. Wire
+  evidence: the spit flies deterministically THROUGH the cow's bbox (t6 probe
+  [4.0, 64.82, 0.53] inside the cow box) with zero DamageEvent and unchanged
+  health. Repro:
+  `vanilla_likeness::entities::edge_tax_equine_llama::llama_spit_owner_hit_deals_one`.
+
+### Gate evidence
+
+- **Stock-first 11/11 PASS** (threads=1, exact names, each `1 passed`, rc=0;
+  logs `witnesses/stock-*.log`, summary `witnesses/stock-first-summary.log`).
+- **Exploratory smolmc run** (base bytes, `witnesses/explor-*.log`): L5 GREEN;
+  L3/L4 genuine defect reds; H1-H6/L1/L2 failed at their first unmaterializable
+  precondition (re-masked above).
+- gate-1 compile + rustfmt and the final smolmc shard on FINAL bytes: see
+  `REPORT.txt` (expected shape pre-registered before the run).
+- **No gate-4 mutation round** (task directive — these are pre-existing
+  stock-backed law rows).

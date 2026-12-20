@@ -302,24 +302,36 @@
 //!   the owner gate are NOT covered anywhere (edge_proj3 J25 explicitly
 //!   left the hit branch unasserted as RNG) — L4/L5 pin them deterministically.
 //!
-//! # SmolMC surface (the mask class — evidence-based, per the slice brief)
+//! # SmolMC surface (the U7 mask class — evidence-based, re-verified 2026-12-20)
 //!
-//! - `MobKind` = 21 kinds (`crates/sessions/src/replication/mobs.rs:44-99`,
-//!   `from_name` :102-127); `from_name` returns None for horse/llama/donkey/mule/
-//!   llama_spit (no equine kind).
-//! - `/summon` (commands/handlers.rs `summon` + `summoned`): the special
-//!   roster is tnt/lightning_bolt/snowball/egg/ender_pearl/arrow ONLY;
-//!   everything else falls to `MobKind::from_name` → None →
-//!   `CommandError::new("commands.summon.failed")` (handlers.rs:1199-1201).
-//!   So EVERY equine/spit summon replies `commands.summon.failed` on
-//!   SmolMC — the `cmd` helper panics with the vanilla key (the documented
-//!   MISSING FUNCTIONALITY setup-mask class, ENT-edge_tame2-01 family).
-//! - No temper/caravan/jump_strength concept exists anywhere in SmolMC
-//!   production code (grep-verified 2026-12-13: zero matches outside
-//!   `vanilla_likeness/`), and the projectile roster has no spit
-//!   (`replication/entities.rs` — ENTITY_ARROW only). The stock witnesses
-//!   carry the whole contract.
+//! U7 UNMASK WAVE (base 5a7a3d0): the old emergent mask — every equine/spit
+//! summon replying `commands.summon.failed` — has SELF-DISSOLVED. The roster
+//! is now 39 kinds and horse/llama are LIVE (`MobKind::from_name`
+//! replication/mobs.rs:194-195), and llama_spit is reachable through the
+//! generic summon path (commands/handlers.rs:1342-1345 → replication/ui.rs:356-364
+//! → `sim_spawn_hurting`). The `cmd` helper's `commands.summon.success`
+//! assertion now PASSES for horse/llama/llama_spit. What REMAINS absent are
+//! the PER-ROW fixture surfaces — the U7 SETUP masks (the [`require_*_surface`]
+//! helpers below, the U4 witch precedent):
+//!
+//! - Summon NBT parse surface ABSENT: Temper/Tame/EatingHaystack/Bred are
+//!   NOT parsed (vanilla reads them at AbstractHorse.readAdditionalSaveData
+//!   :841-848), and `equipment_from_nbt` parses ONLY `equipment.mainhand`
+//!   (handlers.rs:1114-1117) — no saddle slot.
+//! - Index-18 flags wire ABSENT: `spawn_packets` emits ONLY the index-9
+//!   health metadata for horse/llama (mobs.rs:1028 → `pvp::metadata` writes
+//!   index 9, protocol-777/pvp.rs:577) — no AbstractHorse.DATA_ID_FLAGS byte.
+//! - Mount/leash ABSENT: serverbound INTERACT (0x1a) is accepted-and-ignored
+//!   (lib.rs:3481-3483) — no mount/SetPassengers/mobInteract/lead.
+//! - Attribute base / caravan data-get are STOCK-CONSOLE observables only.
+//! - No temper/tame roll, no caravan-follow, no llama spit-retaliation sim.
+//!
+//! The per-row outcome classification (U7): H1-H6 + L1/L2 are SETUP-BLOCKED
+//! (re-masked); L3/L4 are genuine DEFECT reds (the fixture IS realizable and
+//! the law is violated); L5 is GREEN parity. The stock witnesses carry the
+//! whole contract.
 
+use crate::vanilla_likeness::harness::backend::Backend;
 use crate::vanilla_likeness::harness::packets::{Cb, MetaValue};
 use crate::vanilla_likeness::harness::{Client, Event};
 
@@ -522,4 +534,85 @@ pub(super) fn assert_one_sound_volume_range(
 /// tame2-proven `horse_flags` reader.
 pub(super) fn flags_of(c: &Client, id: i32) -> Option<i8> {
     horse_flags(c, id)
+}
+
+// ---------------------------------------------------------------------------
+// U7 (2026-12-20) PRECISE per-row SETUP masks — the U4
+// `require_pillager_surface` / `require_fire_fixture_surface` precedent
+// (`edge_tax_monsters_witch_support.rs:457-500`). Each helper is a NO-OP on
+// stock and panics with the SETUP MASK text on SmolMC, so the setup-blocked
+// equine rows never execute their (unmaterializable) contract on SmolMC —
+// MASK territory (the stock witnesses carry the contract), NOT defect-red
+// territory. The 39-kind roster makes horse/llama/llama_spit SUMMONABLE (the
+// old `commands.summon.failed` emergent mask self-dissolved); what REMAINS
+// absent are the per-row fixture surfaces cited in each mask.
+// ---------------------------------------------------------------------------
+
+/// The SETUP mask of the horse taming-roll rows (H1/H2): the mount-and-roll
+/// fixture requires the ABSENT mount surface AND the Temper NBT, and no
+/// temper/tame roll simulation exists. No-op on stock.
+pub(super) fn require_horse_taming_surface(b: &Backend, what: &str) {
+    if !b.is_stock() {
+        panic!(
+            "SETUP MASK (ENT-edge_tax_equine-01, taming-fixture-dependent): edge_tax \
+             horse {what} — the mount-and-roll fixture requires surfaces SmolMC does \
+             not have: serverbound INTERACT (0x1a) is accepted-and-ignored \
+             (lib.rs:3481-3483 `link.act`), so NO mount/SetPassengers/mobInteract; \
+             the {{Temper:...}} summon NBT is DROPPED (no Temper parse — vanilla \
+             AbstractHorse.java:845 `getIntOr(\"Temper\", 0)` reads it); and no \
+             temper/tame roll simulation exists. The vanilla contract asserted below \
+             is stock-witnessed only."
+        );
+    }
+}
+
+/// The SETUP mask of the horse ridden-jump SADDLED row (H3): the saddle
+/// equipment fixture requires the ABSENT equipment-NBT surface. No-op on stock.
+pub(super) fn require_horse_saddle_surface(b: &Backend, what: &str) {
+    if !b.is_stock() {
+        panic!(
+            "SETUP MASK (ENT-edge_tax_equine-01, saddle-fixture-dependent): edge_tax \
+             horse {what} — the saddle fixture requires the absent equipment-NBT \
+             surface: `equipment_from_nbt` parses ONLY `equipment.mainhand` \
+             (handlers.rs:1114-1117), so the {{equipment:{{saddle:...}}}} key is \
+             DROPPED and no SADDLE slot syncs (ServerEntity.java:353+ → \
+             ClientboundSetEquipmentPacket slot 7); the {{Tame:...}} NBT is DROPPED \
+             too (AbstractHorse.java:846); and the mount (INTERACT 0x1a, \
+             lib.rs:3481) is absent. The vanilla contract asserted below is \
+             stock-witnessed only."
+        );
+    }
+}
+
+/// The SETUP mask of the horse ridden-jump UNSADDLED row (H4): the law reads
+/// the index-18 flags byte, which SmolMC never syncs. No-op on stock.
+pub(super) fn require_horse_flags_surface(b: &Backend, what: &str) {
+    if !b.is_stock() {
+        panic!(
+            "SETUP MASK (ENT-edge_tax_equine-01, flags-fixture-dependent): edge_tax \
+             horse {what} — the law reads the index-18 flags byte, which SmolMC \
+             never syncs for horse/llama (`spawn_packets` emits ONLY the index-9 \
+             health metadata, mobs.rs:1028 → protocol-777/pvp.rs:577 — no \
+             AbstractHorse.DATA_ID_FLAGS index 18); the {{Tame:...}} NBT is DROPPED \
+             (AbstractHorse.java:846); and the mount (INTERACT 0x1a, lib.rs:3481) is \
+             absent. The vanilla contract asserted below is stock-witnessed only."
+        );
+    }
+}
+
+/// The SETUP mask of the eating-flag rows (H5 horse / L1 llama): the eating
+/// premise requires the ABSENT EatingHaystack NBT AND index-18 wire surface.
+/// No-op on stock.
+pub(super) fn require_eating_flags_surface(b: &Backend, what: &str) {
+    if !b.is_stock() {
+        panic!(
+            "SETUP MASK (ENT-edge_tax_equine-01, eating-fixture-dependent): edge_tax \
+             {what} — the eating premise requires two absent surfaces: the \
+             {{EatingHaystack:...}} summon NBT is DROPPED (no EatingHaystack parse — \
+             vanilla AbstractHorse.java:843 `getBooleanOr(\"EatingHaystack\", false)` \
+             reads it), and the index-18 flags byte it loads is never synced for \
+             horse/llama (`spawn_packets` emits ONLY index-9 health, mobs.rs:1028). \
+             The vanilla contract asserted below is stock-witnessed only."
+        );
+    }
 }

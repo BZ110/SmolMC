@@ -78,6 +78,7 @@ const ROLL_CHUNK: u64 = 25;
 /// tame2-ramp pen2 corner fit (response-based assertions, no position
 /// claims); the roll cadence arithmetic is the shared tame2 derivation.
 async fn sc_horse_temper_nbt_negative_never_tames(b: &Backend) {
+    require_horse_taming_surface(b, "temper-negative never-tames");
     let a = rig(b, OP_NEG, [8.5, 64.0, 8.5]).await;
     pen2(b, 8, 8).await;
     let (_, horse, _, _) = summon_wait_trim(b, &a, "horse", [9.5, 64.0, 9.5], "{Temper:-5}").await;
@@ -189,6 +190,7 @@ async fn sc_horse_temper_nbt_negative_never_tames(b: &Backend) {
 /// fit (response-based assertions); the feeding-saturation path to the
 /// same outcome is `edge_tame2` (cited, not repeated).
 async fn sc_horse_temper_nbt_over_max_first_roll_tames(b: &Backend) {
+    require_horse_taming_surface(b, "temper-over-max first-roll tames");
     let a = rig(b, OP_HI, [8.5, 64.0, 8.5]).await;
     pen2(b, 8, 8).await;
     let (_, horse, _, _) = summon_wait_trim(b, &a, "horse", [9.5, 64.0, 9.5], "{Temper:150}").await;
@@ -347,6 +349,7 @@ async fn sc_horse_temper_nbt_over_max_first_roll_tames(b: &Backend) {
 /// own jump-charge UI (how `data` is produced) is client-side and out of
 /// scope — the server contract is the `data > 0` gate.
 async fn sc_horse_ridden_jump_saddled_gate_and_no_impulse(b: &Backend) {
+    require_horse_saddle_surface(b, "ridden-jump saddled gate + no impulse");
     let a = rig(b, OP_JUMP, [2.5, 64.0, 0.5]).await;
     inventory(b, &a, OP_JUMP, &[]).await; // empty hand — tame2 trap 18.
     let nbt = "{Tame:1b,NoAI:1b,equipment:{saddle:{id:\"minecraft:saddle\",count:1}}}";
@@ -603,6 +606,7 @@ async fn sc_horse_ridden_jump_saddled_gate_and_no_impulse(b: &Backend) {
 /// entity — LivingEntity.java:3094-3098 collectEquipmentChanges); one
 /// rider; NoAI fixture (goals frozen; the jump path is packet-driven).
 async fn sc_horse_ridden_jump_unsaddled_control(b: &Backend) {
+    require_horse_flags_surface(b, "ridden-jump unsaddled control");
     let a = rig(b, OP_UNSADDLE, [2.5, 64.0, 0.5]).await;
     inventory(b, &a, OP_UNSADDLE, &[]).await;
     let (summon_tick, horse, _, _) =
@@ -736,6 +740,7 @@ async fn sc_horse_ridden_jump_unsaddled_control(b: &Backend) {
 /// horse stands on flat-world grass but the CLEAR path has no grass
 /// requirement (only the SET path does — 575).
 async fn sc_horse_eating_haystack_flag_lifecycle(b: &Backend) {
+    require_eating_flags_surface(b, "horse eating-flag lifecycle");
     let a = rig(b, OP_EAT, [1.5, 64.0, 0.5]).await;
     let (summon_tick, horse, _, _) = summon_wait_frac(
         b,
@@ -919,10 +924,23 @@ async fn sc_equine_jump_strength_attribute_sync(b: &Backend) {
     let nbt_h = "{CustomName:\"taxeq_attr_h1\"}";
     let (_, _horse, _, _) = summon_wait_frac(b, &a, "horse", [3.0, 64.0, 0.5], nbt_h).await;
     steps(b, SETTLE).await;
-    // The SmolMC leg masks HERE (the first equine summon replies
-    // `commands.summon.failed`); the stock-only handle is extracted after.
+    // U7 RE-MASK: the attribute bases are STOCK-CONSOLE observables only
+    // (`/attribute ... base get`) — SmolMC has no attribute wire surface for
+    // the horse family (spawn_packets syncs index-9 health only, mobs.rs:1028),
+    // and the donkey row additionally needs the ABSENT donkey kind. The old
+    // `commands.summon.failed` emergent mask self-dissolved (horse/llama now
+    // summon); this explicit stock-only guard is the remaining mask.
     let Backend::Stock(s) = &b else {
-        panic!("stock only: the attribute bases are console reads");
+        panic!(
+            "SETUP MASK (ENT-edge_tax_equine-01, attribute-console-dependent): edge_tax \
+             horse jump-strength attribute sync — the attribute BASES are stock-console \
+             observables only (`/attribute ... base get`, the SummonCommand supplier \
+             fallback); SmolMC has no attribute wire surface for the horse family \
+             (`spawn_packets` syncs ONLY index-9 health, mobs.rs:1028), and the donkey \
+             row additionally needs the ABSENT donkey kind (not in the 39-kind roster, \
+             mobs.rs from_name). The vanilla contract asserted below is stock-witnessed \
+             only."
+        );
     };
     let h_base = attr_base_console(
         s,
