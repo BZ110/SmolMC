@@ -1,5 +1,28 @@
 # vanilla-likeness HANDOFF (resume here)
 
+## edge_tax_projl_* (projectile + AreaEffectCloud) integrated, 2026-12-19
+
+Based on `841f1f0` (main had moved through the combat lane), committed
+`98f61de` (tests; checkpoints now) — local, NOT pushed. **Gate-1 fresh
+validator ACCEPT_WITH_RESIDUALS → bounded re-audit ACCEPT (automated
+non-author review; NOT independent human review)**; R4 tautological X1
+pair-assertion strengthened (rows[0]==rows[1], stock re-run green) before
+integration — proper review-before-integrate order this wave. 17 registered
+= self-check + 12 stock witnesses + 4 dual smolmc sides. C1 radius ladder
+f32-pinned (4 kept rows T+20..T+23, discard T+24, validator bit-exact
+confirm); C2 particle idx-10 ×2 kind 28 [255,56,93,198]; T1 in-ground +
+embed+1200 despawn; T2 loyalty Byte(3)×2 / foil absent; S1 glow ladder
+(D9 own-connection observability); X1 shatter/orb laws. Gate-2 reproduced
+on integrated bytes (shard-pdjon7wk): C1/C2 masked ENT-edge_projl-01 +
+T2/X1 defect reports (PROJL-D1 grounding law missing — surface exists;
+PROJL-D2 no bottle-orb surface), both reproduce over combat-lane
+loyalty-trident work. Gate-3 12/12 threads=1 + persist2 dedup re-exec;
+gate-4 4/4 KILLED. D-ledger D1-D13 (ItemStack reference-identity pairing,
+ItemEnchantments plain-map codec, start_paused macro trap, tick-step stamp
+smear, Q2 AEC syntax). Next: remainder cluster author IN FLIGHT (mannequin/
+cushion/ominous/happy_ghast rest, disclosed harness patch pending parent
+adjudication), then final source-backed re-inventory.
+
 ## edge_tax_phgh_* (phantom + ghast) integrated, 2026-12-19
 
 Based on `666291e`, committed `725da6f` (tests) + `5d41364` (validator

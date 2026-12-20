@@ -1,5 +1,15 @@
 # Engineering Milestone & Test-Run Log
 
+## 2026-12-19 · projl family (12 stock witnesses + 4 duals + self-check)
+
+Committed `98f61de` on `841f1f0` (local, NOT pushed). AEC radius/particle,
+trident ground/despawn/loyalty, spectral glow, bottle shatter/orb laws.
+Gate-1 automated non-author review ACCEPT_WITH_RESIDUALS → R4 fix round
+(strengthen-only) → bounded re-audit ACCEPT. Live SmolMC: C1/C2 uniform
+ENT-edge_projl-01 reds + T2/X1 defect reports, rc=101 (shard-pdjon7wk);
+live unmodified Stock 26.3 12/12 threads=1; Gate-4 4/4 KILLED. See
+[HANDOFF.md](vanilla-likeness/HANDOFF.md).
+
 ## 2026-12-19 · phantom/ghast family (13 stock witnesses + 9 masked duals + self-check)
 
 Committed `725da6f` + fold `5d41364` on `666291e` (local, NOT pushed).
