@@ -1,5 +1,18 @@
 # vanilla-likeness HANDOFF (resume here)
 
+## Unmask U12 (patrol) integrated + unmask campaign COMPLETE, 2026-12-20
+
+Committed `71177d5` — local, NOT pushed. FINAL WAVE: premise
+overturned — 0 unmasked, 8 re-masked (every row summons pillager —
+absent from every surface; vindicator/evoker additions don't unmask;
+patrol NBT unparsed; worldgen claims verified TRUE). Validator
+ACCEPT_WITH_RESIDUALS (automated non-author review; NOT independent
+human review); F1 witch-overclaim fold applied (captain header + area
+doc), smolmc FINAL gate re-run on corrected bytes (shard-23ajxpcd
+0/8/8), stock doc-only drift recorded per validator alternative. Memo
+candidate #13 CLOSED. ALL 13 UNMASK WAVES + REMAINDER NOW INTEGRATED.
+Remaining: final source-backed re-inventory (completion criterion).
+
 ## Unmask U10 (wither) integrated, 2026-12-20
 
 Committed `be1d80c` — local, NOT pushed. 11 rows: 3 ritual re-masks

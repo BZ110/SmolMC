@@ -1,5 +1,11 @@
 # Engineering Milestone & Test-Run Log
 
+## 2026-12-20 · unmask U12 (patrol) — CAMPAIGN COMPLETE
+
+Committed `71177d5` (local, NOT pushed). 8 re-masks (pillager premise
+overturned). Automated non-author review (NOT independent human review).
+See [HANDOFF.md](vanilla-likeness/HANDOFF.md).
+
 ## 2026-12-20 · unmask U10 (wither: 7 MISSING + 3 ritual re-masks)
 
 Committed `be1d80c` (local, NOT pushed). Row 9 ruled MISSING.
