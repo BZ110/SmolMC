@@ -285,6 +285,11 @@ mod edge_tax_monsters_vindicator_core;
 mod edge_tax_monsters_witch_core;
 mod edge_tax_monsters_witch_support;
 
+mod edge_tax_phgh_combat;
+mod edge_tax_phgh_probe;
+mod edge_tax_phgh_state;
+mod edge_tax_phgh_support;
+
 mod edge_tax_small_animals_bee;
 mod edge_tax_small_animals_cat;
 mod edge_tax_small_animals_fox;
