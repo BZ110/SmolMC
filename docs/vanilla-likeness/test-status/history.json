@@ -291,5 +291,29 @@
       }
     },
     "results": "runs/main-83576f5.tsv"
+  },
+  {
+    "id": "main-watchdog-fix",
+    "date": "2026-12-20",
+    "label": "Entity campaign + progress-aware watchdog fix",
+    "passed": 6745,
+    "failed": 6354,
+    "missing": 131,
+    "ignored": 2551,
+    "evidence": {
+      "log": {
+        "path": "target/vl-status/run.log",
+        "sha256": "ff16c4f17411fd629ece760a3246adb98db70d4358d5148c0f24047c5b6dff79"
+      },
+      "failure_index": {
+        "path": "target/vl-status/failures.tsv",
+        "sha256": "ca164bff424c89ec46c45f3b015f19b348f0ffec69d425fac74257e627842cbd"
+      },
+      "registrations": {
+        "path": "target/vl-status/tests.txt",
+        "sha256": "d2a9e8f27b7cd3be4678323c67bbcf9bf40465c16946bd40f29913d66ea671dd"
+      }
+    },
+    "results": "runs/main-watchdog-fix.tsv"
   }
 ]

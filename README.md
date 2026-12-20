@@ -17,20 +17,19 @@
 
 **Green** Passed · **Red** Re-implementation required · **Gray** Failed, possible missing functionality
 
-The December 10 main snapshot (`83576f5`) passed **5,939 of 12,680** executed
-tests (**46.8%**), up from **4,786 of 12,325 (38.8%)**. The run accounted
-for all **14,649 registrations**, including **1,969 ignored** cases. All
-three long weather tests skipped in the previous snapshot passed.
+The December 20 snapshot (`main-watchdog-fix`) passed **6,745 of 13,230**
+executed tests (**51.0%**), up from **5,939 of 12,680 (46.8%)**. The run
+accounted for all **15,781 registrations**, including **2,551 ignored** cases.
+Among the **14,649** tests in both snapshots, **742** previously failing tests
+now pass and **17** previously passing tests now fail. The three long natural
+weather fast-forwards -- interrupted in earlier runs by a per-test watchdog --
+now pass after the harness watchdog became progress-aware.
 
-Combat rose from **33.2% to 66.9%**, World from **55.9% to 65.9%**, and
-Survival from **28.5% to 46.6%**. Among tests in both snapshots,
-**1,092** previously failing tests passed and **5** previously passing
-tests failed.
-
-Since that snapshot, the entity suite has added coverage for fishing loot,
-entity persistence, conversions, projectile behavior, and targeting, alongside
-additional stock-server witnesses. The chart reflects the December 10
-full run and will incorporate the new tests in the next full snapshot.
+Combat rose to **93.3%**, World held at **66.2%**, and Survival at **46.9%**.
+The entity suite grew to **1,143** executed cases (18.6% passing); its **891**
+re-implementation reds, most added by the entity unmask campaign, record known
+vanilla-parity gaps, so the low entity rate reflects documented work remaining
+rather than regressions.
 
 [Open run history and individual test results](docs/vanilla-likeness/test-status/README.md)
 
