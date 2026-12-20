@@ -1,5 +1,19 @@
 # vanilla-likeness HANDOFF (resume here)
 
+## Unmask U4 (witch) integrated, 2026-12-20
+
+Committed `ddcbbfd` — local, NOT pushed. First unmasked GREEN parity (W1
+strict set-equality pairing, non-vacuity confirmed) + 3 MISSING defect
+reds (U4-D1/D3 `/damage` name-selector surface absent — U1 AS-01
+precedent label; U4-D2 witch ranged AI absent) + 2 re-masks (W4 pillager
+absent; W6 Fire-NBT dropped → vacuous window; U2 ruling). Validator
+ACCEPT (automated non-author review; NOT independent human review); zero
+assertion change proven (44 lines both versions). Stock-first 6/6 +
+W4/W6 final re-runs. Gate-2 reproduced (shard-rdhevsvi: 2/5/6 rc=101,
+overlay hashes = candidate). Follow-up queued: W4 combined unblock
+(pillager roster + /damage name selector). Next: U5 (blaze) + U6
+(axolotl) authors in flight → validators → U7+ → final re-inventory.
+
 ## Unmask U3 (bee) integrated, 2026-12-20
 
 Committed `d2a355e` — local, NOT pushed. 3 rows unmasked (emergent mask,

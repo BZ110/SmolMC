@@ -1,5 +1,10 @@
 # Engineering Milestone & Test-Run Log
 
+## 2026-12-20 · unmask U4 (witch: 1 GREEN + 3 MISSING + 2 re-masks)
+
+Committed `ddcbbfd` (local, NOT pushed). Automated non-author review
+(NOT independent human review). See [HANDOFF.md](vanilla-likeness/HANDOFF.md).
+
 ## 2026-12-20 · unmask U3 (bee: 2 MISSING + 1 DISCREPANCY)
 
 Committed `d2a355e` (local, NOT pushed). Automated non-author review
