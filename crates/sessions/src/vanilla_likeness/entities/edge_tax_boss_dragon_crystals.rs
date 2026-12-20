@@ -7,10 +7,17 @@
 //! Status: **Awaiting validation**. Full feasibility trace, exclusions and
 //! dedup in `edge_tax_boss_dragon_support.rs`.
 //!
-//! SmolMC note: the dragon/crystal are not in the SmolMC `MobKind` roster,
-//! so every SmolMC run fails at its first `summon` with the uniform
-//! `commands.summon.failed` MISSING setup mask (stock witness carries the
-//! contract).
+//! SmolMC note (UNMASK U11, base `0e4e320`): the dragon IS in the current
+//! 39-kind `MobKind` roster (`replication/mobs.rs:123-126/:203`) and
+//! `end_crystal` summons via `summoned()` (`commands/handlers.rs:1361-1363`),
+//! so the old uniform `commands.summon.failed` setup mask is RETIRED: the
+//! heal row runs its real assertions and stays DEFECT RED (the
+//! `checkCrystals` heal mechanic is absent from SmolMC — grep-verified);
+//! the out-of-range row is a U2 re-mask (CRYSTAL_FAR beyond the 48-block
+//! harness tracking window) and the destruction row a U2 re-mask (the
+//! EN_CRYSTAL `/damage`-targeting gap — `selector_mob` resolves MobKind
+//! only). Both re-masks are stock no-ops; the stock witnesses carry the
+//! contract for all three rows.
 
 use super::edge_drops_support::{cmd, dual};
 use super::edge_tax_boss_dragon_support::*;
@@ -121,6 +128,10 @@ async fn sc_dragon_crystal_heals_1_per_10_ticks(b: &Backend) {
 /// LIMITS: single crystal; multi-crystal nearest-selection (`:384-398`) is
 /// RNG-order dependent and excluded.
 async fn sc_dragon_crystal_out_of_range_no_heal(b: &Backend) {
+    // U2 re-mask (UNMASK U11): CRYSTAL_FAR 60.5 exceeds the 48-block
+    // harness tracking window — the crystal AddEntity (the row's positive
+    // trigger) never pairs on SmolMC; setup-blocked, stock carries it.
+    require_dragon_far_tracking_window(b, "out-of-range negative (CRYSTAL_FAR)");
     let c = dragon_setup(b).await;
     let d = summon(b, &c, "ender_dragon", CELL).await;
     let mark = c.mark();
@@ -199,6 +210,10 @@ async fn sc_dragon_crystal_out_of_range_no_heal(b: &Backend) {
 /// (`ServerExplosion.java:208-211`), which the `EnderDragon.knockback`
 /// override (`:532-537`) does NOT intercept — not asserted here.
 async fn sc_dragon_crystal_destruction_explodes_and_hurts_dragon(b: &Backend) {
+    // U2 re-mask (UNMASK U11, EN_CRYSTAL gap): SmolMC's `/damage` mob
+    // targeting resolves MobKind only — a crystal is not targetable —
+    // so the row's action is not issuable; setup-blocked, stock carries it.
+    require_crystal_damage_targeting(b, "destruction explosion");
     let c = dragon_setup(b).await;
     let d = summon(b, &c, "ender_dragon", CELL).await;
 

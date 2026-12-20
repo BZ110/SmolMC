@@ -153,11 +153,27 @@
 //!
 //! # Limits
 //!
-//! - The dragon is NOT in the SmolMC `MobKind` roster, so every SmolMC run
-//!   of this slice fails at its first `summon` with the uniform
-//!   `commands.summon.failed` MISSING setup mask (the `cmd` helper's SETUP
-//!   panic IS the mask; established edge_breed2/edge_raid/wither pattern).
-//!   The STOCK witnesses carry the contract.
+//! - UNMASK U11 (2026-12-20, base `0e4e320`): the dragon IS in the current
+//!   39-kind `MobKind` roster (`replication/mobs.rs:123-126` variant,
+//!   `from_name` :203, hostile :461; max_health 200 :364-365), so
+//!   `/summon minecraft:ender_dragon` SUCCEEDS on SmolMC (refusal for
+//!   unknown kinds is `commands.summon.failed` `commands/handlers.rs:1505-1507`;
+//!   peaceful refusal :1509-1511 — default difficulty 1 = EASY,
+//!   `gamerules.rs:185`, does not trigger). The old uniform
+//!   `commands.summon.failed` setup mask (2026-12-15 D1) is RETIRED: the
+//!   emergent `summon()`-helper mask self-lifts with zero test-body change
+//!   (U1 precedent). What remains on the SmolMC side:
+//!   - mechanic-absent rows stay DEFECT RED (contract carried; e.g. the
+//!     DATA_PHASE/sitting-threshold/death-sequence/crystal-heal mechanics
+//!     have no SmolMC implementation — grep-verified absent at the pin);
+//!   - three rows are SETUP-BLOCKED on an absent surface and carry U2
+//!     re-masks (stock no-ops, assertions untouched): `dragon_dying_phase_
+//!     gates_damage` (CELL_FAR 80.5 > the 48-block harness tracking window)
+//!     and `dragon_crystal_out_of_range_no_heal` (CRYSTAL_FAR 60.5 > 48) via
+//!     [`require_dragon_far_tracking_window`], and
+//!     `dragon_crystal_destruction_explodes_and_hurts_dragon` (the EN_CRYSTAL
+//!     gap: `/damage` cannot target a crystal — [`require_crystal_damage_targeting`]).
+//!   The STOCK witnesses carry the contract for all 13 rows.
 //! - Single-RNG outcomes are never asserted: crystal `nearestCrystal`
 //!   discovery (10%/tick), orb merge counts (`scanForMerges`), takeoff
 //!   flight paths. Bounded windows + invariants only.
@@ -349,9 +365,69 @@ pub(super) async fn dragon_setup(b: &Backend) -> Client {
     setup(b, env()).await
 }
 
+/// U2 setup mask (UNMASK U11): the far-cell rows. The harness fixture pins
+/// `service.settings.view_distance = 3` (`harness/mod.rs:523`), so the
+/// entity tracker (`replication.rs` `tracks_entity` :81-93 =
+/// `min(MOB_TRACKING_CHUNKS*16, view*16)` = `min(160, 48)` = 48 blocks,
+/// `replication.rs:71`) never replicates an entity beyond it: `CELL_FAR`
+/// 80.5 / `CRYSTAL_FAR` 60.5 blocks from HOME `(0.5, 64.0, 0.5)`
+/// (`edge_spawn_support.rs:41-43`) never pair an AddEntity, so the
+/// `summon` helper's bounded wait fails — BLOCKED AT SETUP, never a
+/// behavioral verdict (U5 blaze S5 precedent, same formula; stock runs
+/// the vanilla default `view-distance=10` → 128 ≥ 80, replicating fine).
+/// This is a harness-fixture limit (INFRA), NOT a production tracking
+/// defect — at `view_distance >= 6` the 48-block window grows past 80.
+/// Per the U2 ruling (setup-blocked rows are mask territory) the SmolMC
+/// side is re-masked here; the assertions are untouched and
+/// stock-witnessed.
+pub(super) fn require_dragon_far_tracking_window(b: &Backend, what: &str) {
+    if !b.is_stock() {
+        panic!(
+            "SETUP MASK (ENT-edge_dragon-u11, far-cell tracking window): \
+             edge_tax_boss_dragon {what} — the far geometry exceeds the \
+             harness entity-tracking window (view_distance = 3 -> 48 \
+             blocks, harness/mod.rs:523; replication.rs tracks_entity \
+             min(160,48)=48 < 80/60), so the summon AddEntity never pairs \
+             and the row never executes; stock witnesses carry the \
+             contract (vanilla default view-distance=10 replicates)"
+        );
+    }
+}
+
+/// U2 setup mask (UNMASK U11, EN_CRYSTAL gap): the crystal-destruction
+/// row's action is `/damage @e[type=minecraft:end_crystal,limit=1] 1`,
+/// which SmolMC CANNOT issue against a crystal: `/damage` target
+/// resolution for mobs (`commands/combat.rs` `selector_mob` :29-46)
+/// resolves `Filter::Type` via `MobKind::from_name` ONLY, and
+/// `end_crystal` is a `Summoned::EndCrystal` special
+/// (`commands/handlers.rs:1361-1363`), absent from the 39-kind roster;
+/// the control API routes only SmallFireball/WitherSkull/EvokerFangs
+/// (`lib.rs` `spawn_mob_configured` :1504-1506) — no end_crystal path.
+/// The crystal summons and simulates fine; only the damage TARGETING
+/// surface is absent, so the row never executes on SmolMC — BLOCKED AT
+/// SETUP (U2 ruling). Stock witnesses carry the contract
+/// (`EndCrystal.hurtServer` removal + explosion, `EndCrystal.java:87-105`).
+pub(super) fn require_crystal_damage_targeting(b: &Backend, what: &str) {
+    if !b.is_stock() {
+        panic!(
+            "SETUP MASK (ENT-edge_dragon-u11, EN_CRYSTAL /damage targeting \
+             gap): edge_tax_boss_dragon {what} — /damage mob-target \
+             resolution is MobKind-only (commands/combat.rs selector_mob \
+             :29-46) and end_crystal is a Summoned special outside the \
+             roster (commands/handlers.rs:1361-1363); the control API \
+             routes only 3 projectile types (lib.rs:1504-1506), so the \
+             row's action is not issuable on SmolMC and the row never \
+             executes; stock witnesses carry the contract"
+        );
+    }
+}
+
 /// `/summon minecraft:<kind> <pos>` + AddEntity wait; returns the first
-/// observed specimen. On SmolMC the summon fails first with the uniform
-/// SETUP mask (no dragon MobKind).
+/// observed specimen. Since UNMASK U11 both `ender_dragon` (MobKind roster,
+/// `mobs.rs:123-126/:203`) and `end_crystal` (`summoned()` surface,
+/// `commands/handlers.rs:1361-1363`) summon successfully on SmolMC; the
+/// AddEntity wait still enforces the 48-block harness tracking window
+/// (U2 re-mask territory beyond it — see [`require_dragon_far_tracking_window`]).
 pub(super) async fn summon(b: &Backend, c: &Client, kind: &str, pos: [f64; 3]) -> DragonInfo {
     let mark = c.mark();
     cmd(

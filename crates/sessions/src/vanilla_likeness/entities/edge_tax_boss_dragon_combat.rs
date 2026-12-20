@@ -12,10 +12,17 @@
 //! block; the full feasibility trace, exclusions and dedup list live in
 //! `edge_tax_boss_dragon_support.rs` (module doc).
 //!
-//! SmolMC note: the dragon is not in the SmolMC `MobKind` roster, so every
-//! SmolMC run fails at the first `summon` with the uniform
-//! `commands.summon.failed` MISSING setup mask (accepted defect-report
-//! pattern; the stock witness carries the contract).
+//! SmolMC note (UNMASK U11, base `0e4e320`): the dragon IS in the current
+//! 39-kind `MobKind` roster (`replication/mobs.rs:123-126/:203`), so the
+//! old uniform `commands.summon.failed` setup mask is RETIRED and the
+//! SmolMC legs run their real assertions: five rows are GREEN parity
+//! (pairing, non-player gate, body scaling, zero-damage refusal, no boss
+//! bar), four stay DEFECT RED with the contract carried (sitting threshold,
+//! death sequence, `/kill` response, `/effect` mob-target surface — see
+//! the area doc), and `dragon_dying_phase_gates_damage` is a U2 re-mask
+//! (CELL_FAR beyond the 48-block harness tracking window —
+//! `require_dragon_far_tracking_window`, stock no-op). The stock witness
+//! carries the contract for every row.
 
 use super::edge_drops_support::{cmd, dual};
 use super::edge_spawn_support::{OP, exec_fail};
@@ -462,6 +469,10 @@ async fn sc_dragon_lethal_while_sitting_death_sequence(b: &Backend) {
 /// LIMITS: asserts only while distSq stays in [100, 22500] (the dragon
 /// flies toward the podium; the window is bounded and short).
 async fn sc_dragon_dying_phase_gates_damage(b: &Backend) {
+    // U2 re-mask (UNMASK U11): CELL_FAR 80.5 exceeds the 48-block harness
+    // tracking window — setup-blocked on SmolMC, never executes; stock
+    // (view-distance=10 → 128) carries the contract.
+    require_dragon_far_tracking_window(b, "dying-phase gates (CELL_FAR)");
     let c = dragon_setup(b).await;
     let d = summon(b, &c, "ender_dragon", CELL_FAR).await;
     let sel = dragon_sel();
