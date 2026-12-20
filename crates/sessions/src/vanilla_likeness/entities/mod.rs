@@ -290,6 +290,13 @@ mod edge_tax_phgh_probe;
 mod edge_tax_phgh_state;
 mod edge_tax_phgh_support;
 
+mod edge_tax_projl_bottle;
+mod edge_tax_projl_cloud;
+mod edge_tax_projl_probe;
+mod edge_tax_projl_spectral;
+mod edge_tax_projl_support;
+mod edge_tax_projl_trident;
+
 mod edge_tax_small_animals_bee;
 mod edge_tax_small_animals_cat;
 mod edge_tax_small_animals_fox;
