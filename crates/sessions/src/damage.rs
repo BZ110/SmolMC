@@ -185,17 +185,49 @@ pub fn localized(
     }
 }
 
+/// `Item.Properties.fireResistant()` (`world/item/Item.java:472-476`): the
+/// item definition's default `DamageResistant` component over
+/// `DamageTypeTags.IS_FIRE`, present on every stack of the item.
+/// `world/item/Items.java` is the only user (`.fireResistant()` on exactly
+/// these registrations; `registerBlock` items carry it as a block item):
+const FIRE_RESISTANT_ITEMS: [&str; 16] = [
+    "minecraft:ancient_debris",
+    "minecraft:netherite_block",
+    "minecraft:netherite_ingot",
+    "minecraft:netherite_scrap",
+    "minecraft:netherite_sword",
+    "minecraft:netherite_shovel",
+    "minecraft:netherite_pickaxe",
+    "minecraft:netherite_axe",
+    "minecraft:netherite_hoe",
+    "minecraft:netherite_helmet",
+    "minecraft:netherite_chestplate",
+    "minecraft:netherite_leggings",
+    "minecraft:netherite_boots",
+    "minecraft:netherite_horse_armor",
+    "minecraft:netherite_spear",
+    "minecraft:netherite_nautilus_armor",
+];
+
 /// `ItemStack.canBeHurtBy` (`world/item/ItemStack.java:1211-1215`) with
 /// `DamageResistant.isResistantTo` (`world/item/component/DamageResistant.java:21-23`,
-/// `types.contains(source.typeHolder())`): false only when the stack
-/// carries `damage_resistant` whose holder set contains the damage type —
+/// `types.contains(source.typeHolder())`): false only when the stack's
+/// effective `damage_resistant` holder set contains the damage type —
 /// direct registry ids, or a tag resolved through this catalog. A tag
 /// unknown to the catalog contains nothing (`HolderSet.Tag` over a missing
-/// tag is empty), so it never resists.
+/// tag is empty), so it never resists. A stack without an explicit
+/// component keeps the item definition's default (`fireResistant()`:
+/// [`FIRE_RESISTANT_ITEMS`] resist `#is_fire`), matching vanilla, where
+/// the component lives on the item definition itself.
 pub fn can_be_hurt_by(item: smolmc_protocol_777::pvp::Item, type_id: i32) -> bool {
     use smolmc_protocol_777::components::HolderSetIds;
     match item.damage_resistant() {
-        None => true,
+        None => {
+            !(item
+                .info()
+                .is_some_and(|i| FIRE_RESISTANT_ITEMS.contains(&i.name))
+                && info(type_id).is_some_and(|t| t.is(TAG_IS_FIRE)))
+        }
         Some(HolderSetIds::Tag(name)) => {
             !info(type_id).is_some_and(|t| tag_bit(name).is_some_and(|bit| t.is(bit)))
         }
