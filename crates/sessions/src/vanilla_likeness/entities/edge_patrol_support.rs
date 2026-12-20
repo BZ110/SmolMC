@@ -241,18 +241,46 @@
 //!
 //! # SmolMC surface reality (the uniform SETUP mask ENT-edge_patrol-01)
 //!
-//! SmolMC has NO patrol surface: the `/summon` roster is tnt/lightning/
-//! projectiles + the 21-kind MobKind
-//! (`replication/mobs.rs:44-99`; `commands/handlers.rs:1044-1068` — anything
-//! else replies `commands.summon.failed`); mob NBT is never applied
-//! (`replication.rs:245-260` `Summoned` — position/fuse only); there is no
-//! PatrolSpawner, no village/POI/structure/jigsaw generation anywhere
-//! (grep: `worlds/`, `replication/`, `world_save/`); the `spawn_patrols`
-//! gamerule exists only as a stored value (`gamerules.rs:122`, owned by
-//! `world::gamerules_catalog`). The whole family is therefore a structure/
-//! roster-surface mask, NOT a reachable-path parity failure: every scenario
-//! is stock-first (`dual!`), the SmolMC twin panics at [`require_surface`]
-//! with the uniform mask, and the stock witness carries the contract.
+//! RE-VERIFIED AT UNMASK WAVE U12 (pin `0e4e320`, 2026-12-20) — the mask
+//! STANDS for every row of this family; the old blanket claims were stale
+//! and are corrected here (mask-ID-identical text edit, moving-target
+//! ruling):
+//!
+//! - **PILLAGER is absent from the 39-kind roster.** `MobKind`
+//!   (`replication/mobs.rs:44`) + `from_name` (:175-219, 39 arms) roster
+//!   vindicator (:187), evoker (:188) and witch (:192) — the old "no illager
+//!   MobKind" claim is stale AS WRITTEN — but NOT pillager (grep "pillager"
+//!   over mobs.rs/handlers.rs/lib.rs: zero hits) and not ravager. Every row
+//!   of this family summons pillager (C5's in-scenario control batch
+//!   included), so `/summon minecraft:pillager` misses the roster and
+//!   replies `commands.summon.failed` (`commands/handlers.rs:1505-1506`,
+//!   the check that PRECEDES the peaceful gate :1509-1510). The non-mob
+//!   surface (`handlers.rs:1284` `summoned()` — tnt/lightning_bolt/
+//!   projectiles/displays) has no pillager either.
+//! - **The patrol NBT fields are still dropped.** Summon NBT is parsed
+//!   broadly now (handlers.rs:1512-1533: equipment/body/stand/hang/veh/
+//!   creeper flags, owner, NoAI, fixed UUID, health, anger, Air,
+//!   Moistness) — the old "mob NBT is never applied" claim is stale — but
+//!   NONE of `patrol_target`/`Patrolling`/`PatrolLeader`/`OnGround` is in
+//!   the field list (grep over handlers.rs + replication*: zero hits), so
+//!   the group rows' setup premise stays unestablishable (U2 ruling:
+//!   dropped-NBT premise = setup-blocked).
+//! - **The worldgen claims hold** (scout-unverified — verified at this
+//!   pin): no PatrolSpawner code anywhere (grep: zero hits); `spawn_patrols`
+//!   exists only as a stored gamerule value (`gamerules.rs:122`, no
+//!   consumer, owned by `world::gamerules_catalog`); no village/POI/
+//!   structure/jigsaw generation (grep matches are false positives:
+//!   timeline ids, the HeroOfTheVillage effect, scoreboard criteria,
+//!   block-tag lists).
+//! - **C2's kill driver is also absent**: `/kill` (handlers.rs:661) kills
+//!   players + `@e[type=<mob>]` selector mobs; there is no per-entity UUID
+//!   kill (the U1 `/damage @e` player-only selector + U2 R9a notfound
+//!   precedent class).
+//!
+//! The family is therefore a roster/NBT/structure-surface mask, NOT a
+//! reachable-path parity failure: every scenario is stock-first (`dual!`),
+//! the SmolMC twin panics at [`require_surface`] with the uniform mask, and
+//! the stock witness carries the contract.
 //!
 //! # Stock-side unwitnessability of the PatrolSpawner cycle (cost exclusion)
 //!
@@ -288,19 +316,30 @@ pub(super) const PATROL_ENV: Env = Env {
 
 /// The uniform SETUP mask of the whole patrol family (ENT-edge_patrol-01).
 /// Every scenario calls this FIRST: on SmolMC it panics with the mask
-/// (the documented roster/NBT/worldgen surface limit — see the module header),
-/// on stock it is a no-op and the scenario runs the vanilla contract.
+/// (the documented roster/NBT/worldgen surface limit — see the module
+/// header's U12 re-verification), on stock it is a no-op and the scenario
+/// runs the vanilla contract. U12 ruling: every row of this family is
+/// setup-blocked at the PILLAGER roster surface (the rows summon pillager —
+/// NOT the rostered vindicator/evoker/witch — and C5's positive control is
+/// pillagers too), so the mask re-masks with the corrected pin wording.
 pub(super) fn require_surface(b: &Backend, what: &str) {
     if !b.is_stock() {
         panic!(
             "SETUP MASK (ENT-edge_patrol-01): edge_patrol {what} — SmolMC \
-             has no patrol surface: /summon has no illager MobKind \
-             (replication/mobs.rs:44-99 — 21-kind roster, no illager kinds;\
-             commands/handlers.rs:1199-1200 — other kinds reply \
-             commands.summon.failed), mob NBT is never applied \
-             (replication.rs:245-260 Summoned), and there is no \
-             PatrolSpawner/village/POI/structure worldgen; the vanilla \
-             contract asserted below is stock-witnessed only"
+             has no patrol surface: /summon has no PILLAGER MobKind \
+             (replication/mobs.rs:44 + from_name :175-219 — 39-kind roster \
+             that DOES roster vindicator :187/evoker :188/witch :192, so \
+             the old blanket 'no illager' claim was stale; pillager/ravager \
+             are absent → commands.summon.failed at \
+             commands/handlers.rs:1505-1506, the check preceding the \
+             peaceful gate :1509-1510), the patrol NBT fields \
+             (patrol_target/Patrolling/PatrolLeader/OnGround) are not in \
+             the (otherwise broad, handlers.rs:1512-1533) summon-NBT field \
+             list — still dropped (U2 ruling), and there is no \
+             PatrolSpawner/village/POI/structure worldgen (spawn_patrols is \
+             a stored gamerule value only, gamerules.rs:122 — verified at \
+             pin 0e4e320); the vanilla contract asserted below is \
+             stock-witnessed only"
         );
     }
 }

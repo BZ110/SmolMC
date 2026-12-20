@@ -5,9 +5,14 @@
 //! coverage matrix + traps: `docs/vanilla-likeness/areas/entities-edge_patrol.md`.
 //!
 //! Every scenario is stock-first (`dual!`): the SmolMC twin panics at
-//! `require_surface` with the uniform SETUP mask ENT-edge_patrol-01 (no
-//! illager MobKind, no mob NBT, no patrol worldgen), the ignored stock
-//! witness carries the vanilla contract against unmodified 26.3.
+//! `require_surface` with the uniform SETUP mask ENT-edge_patrol-01 (U12
+//! re-verification at pin `0e4e320`: pillager is absent from the 39-kind
+//! roster — no row summons vindicator or evoker (both rostered); C5's witch
+//! batch IS summonable (witch rostered) but the row stays blocked by its
+//! 200-pillager positive control (row atomicity; validator U12 F1 fold);
+//! the patrol NBT fields are dropped; no patrol worldgen —
+//! see the support module header), the ignored stock witness carries the
+//! vanilla contract against unmodified 26.3.
 
 use super::edge_patrol_support::{
     banner_patch_component_ids, dropped_stack, equipment_map, kill_uuid_stock, patrol_setup,
@@ -451,10 +456,11 @@ async fn sc_nbt_captain_flags_alone_grant_no_banner_or_weapon(b: &Backend) {
 /// DETECTS: a summon that succeeds on peaceful, a wrong failure key (which
 /// would conflate the roster failure with the peaceful gate), a gate that
 /// never lifts.
-/// LIMITS: SmolMC's own peaceful check (handlers.rs:918-921) sits AFTER the
-/// MobKind roster check — for a pillager it is unreachable (the roster fails
-/// first with `commands.summon.failed`); the mask fires before any of this
-/// runs (`require_surface`).
+/// LIMITS: SmolMC's own peaceful check (handlers.rs:1509-1510 at pin
+/// `0e4e320`) sits AFTER the MobKind roster check (:1505-1506) — for a
+/// pillager it is unreachable (the roster fails first with
+/// `commands.summon.failed`); the mask fires before any of this runs
+/// (`require_surface`).
 async fn sc_peaceful_difficulty_blocks_illager_summon(b: &Backend) {
     let c = patrol_setup(b, "peaceful_summon_gate").await;
     set_difficulty(b, &c, OP, "peaceful", 0).await;

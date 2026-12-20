@@ -3,7 +3,7 @@
 Module: `crates/sessions/src/vanilla_likeness/entities/` (files `edge_patrol_support.rs`,
 `edge_patrol_captain.rs`, `edge_patrol_group.rs`)
 Run: `cargo test -p smolmc-sessions --features vanilla-likeness vanilla_likeness::entities::edge_patrol`
-Status of every test: **gate-1 validated — ACCEPT_WITH_RESIDUALS blocking EMPTY, INTEGRATED in `d012ddc` (automated review, 2026-12-12)**; see STATUS below.
+Status of every test: **gate-1 validated — ACCEPT_WITH_RESIDUALS blocking EMPTY, INTEGRATED in `d012ddc` (automated review, 2026-12-12)**; see STATUS below. UNMASK wave U12 (2026-12-20, pin `0e4e320`): all 8 rows re-verified setup-blocked at the pillager roster surface → mask STANDS with corrected pin wording (see "Unmask wave U12").
 
 Coverage-ledger slot: Tier 2 #2 (G5 patrol family), M81-M82 — the family after G4
 raid (`edge_raid` integrated `d9ef2b3` + `d14cc30`).
@@ -159,18 +159,35 @@ Summary:
 
 ## SmolMC surface investigation (the classification evidence)
 
-SmolMC has NO patrol surface — verified by grep in the copy:
+**RE-VERIFIED AT UNMASK WAVE U12 (pin `0e4e320`, 2026-12-20)** — the uniform
+mask STANDS for all 8 rows; the investigation below was refreshed with pin
+cites and the stale blanket claims corrected (details: the support module
+header's "SmolMC surface reality" section + `unmask-u12-gates/REPORT.txt`):
 
-- `/summon` roster: tnt/lightning/snowball/egg/ender_pearl/arrow
-  (`commands/handlers.rs:854-878` `summoned()`) + MobKind
-  cow/pig/sheep/zombie/skeleton/creeper (`replication/mobs.rs:43-63`); anything
-  else → `commands.summon.failed` (`handlers.rs:915-917`). No pillager/
-  vindicator/evoker/witch/ravager; mob NBT is never applied (`replication.rs:245-260`
-  `Summoned` — position/fuse only).
+- `/summon` roster: tnt/lightning_bolt/projectile+display surface
+  (`commands/handlers.rs:1284` `summoned()`) + the **39-kind** MobKind
+  (`replication/mobs.rs:44`; `from_name` :175-219). Rostered illagers:
+  vindicator (:187), evoker (:188), witch (:192) — the original
+  "no pillager/vindicator/evoker/witch/ravager" claim is stale for
+  vindicator/evoker/witch; **PILLAGER and ravager remain absent** (grep
+  "pillager" over mobs.rs/handlers.rs/lib.rs: zero hits). Every row of
+  this family summons pillager (C5's in-scenario control batch included),
+  so the summon misses the roster → `commands.summon.failed`
+  (`handlers.rs:1505-1506`; the check PRECEDES the peaceful gate
+  :1509-1510).
+- The patrol NBT fields (`patrol_target`/`Patrolling`/`PatrolLeader`/
+  `OnGround`) are parsed NOWHERE in production (grep over handlers.rs +
+  replication*: zero hits) — summon NBT is parsed broadly now
+  (handlers.rs:1512-1533 field list) but the patrol fields are dropped
+  (U2 ruling: dropped-NBT premise = setup-blocked).
 - No PatrolSpawner, no village/POI/structure/jigsaw generation anywhere
-  (grep `patrol|village|structure|jigsaw` over `worlds/`, `replication/`,
-  `world_save/` — only the gamerule name `spawn_patrols` at `gamerules.rs:122`).
-- No `/place` structure command (grep over `commands/handlers.rs`).
+  (grep at pin: zero hits; `spawn_patrols` exists only as a stored gamerule
+  value `gamerules.rs:122`, no consumer; other grep matches are false
+  positives — timeline ids, the HeroOfTheVillage effect, scoreboard
+  criteria, block-tag lists). No `/place` structure command.
+- C2's kill driver is also absent: `/kill` (handlers.rs:661) kills players
+  + `@e[type=<mob>]` selector mobs — no per-entity UUID kill (U1 `/damage @e`
+  player-only + U2 R9a notfound precedent class).
 
 Classification per the task rules: the family is a **roster/NBT/command/
 structure-surface limit → uniform SETUP MASK (ENT-edge_patrol-01)** — NOT a
@@ -211,7 +228,7 @@ reachable on SmolMC. Stock-side results: see "Stock witness results".
 
 | ID | Class | Test(s) | Vanilla expectation (source) | Observed | Repro |
 | --- | --- | --- | --- | --- | --- |
-| ENT-edge_patrol-01 | SETUP (uniform mask — roster/NBT/worldgen surface) | all 8 scenarios | any illager summon / patrol surface exists on SmolMC | SmolMC twin panics at `require_surface`: no illager MobKind (`replication/mobs.rs:43-63`; `commands/handlers.rs:915-917` → `commands.summon.failed`), no mob NBT (`replication.rs:245-260`), no PatrolSpawner/village/POI/structure worldgen (grep evidence above) | the SmolMC shard run (see below) |
+| ENT-edge_patrol-01 | SETUP (uniform mask — roster/NBT/worldgen surface; U12-corrected wording, mask ID unchanged) | all 8 scenarios | any pillager summon / patrol surface exists on SmolMC | SmolMC twin panics at `require_surface`: pillager absent from the 39-kind roster (`replication/mobs.rs:44` + `from_name` :175-219 — vindicator :187/evoker :188/witch :192 ARE rostered; `commands/handlers.rs:1505-1506` → `commands.summon.failed`), patrol NBT fields dropped (parser field list handlers.rs:1512-1533 lacks them), no PatrolSpawner/village/POI/structure worldgen (grep evidence above, pin `0e4e320`) | the SmolMC shard run (see below) |
 
 (Stock-side defect rows are appended here if any stock witness fails — the
 stock-failure discipline applies: root-cause in `unz/` before any expectation
@@ -591,6 +608,57 @@ preventive codecs — all present in the shared harness at `d14cc30`) and the
 pre-existing `banner_patterns`/`item_name`/`enchantments` codecs. If a witness
 hits a DecodeError on a component NOT in that set, it is documented here as a
 NEW harness gap (blocker + proposal pattern), not patched in the copy.
+
+## Unmask wave U12 (2026-12-20) — candidate #13 (patrol, partial)
+
+Task: ENTITIES EXPAND unmask wave U12 (FINAL wave), TEST-ONLY staging. Copy
+`/tmp/vl-work/ent-unmask-u12` @ base `0e4e32019afd1ac17ed7f9173788cee161ffa578`.
+Evidence: `.agent-state/agent/runs/unmask-u12-gates/` (MANIFEST/REPORT/witnesses/).
+
+**Scope undercount**: the task headline said "7 rows"; the enumeration
+(`edge_patrol_captain.rs` :154,:253,:395,:458,:520 + `edge_patrol_group.rs`
+:211,:336,:494) is **8** (memo line 191 enumerates the same 8). Scope = 8
+enumerated rows (U10 precedent: "memo said 10, 11 enumerated").
+
+**Pin re-verification outcome**: memo candidate #13's stale-mask premise was
+correct (the mask cited a 21-kind "no illager" roster) BUT the enumerated
+rows are NOT unmaskable: every row summons **pillager** — absent from the
+39-kind roster (`from_name` mobs.rs:175-219; vindicator :187/evoker :188/
+witch :192 are rostered — no row summons vindicator or evoker; C5's witch
+batch IS summonable but the row stays blocked by its 200-pillager positive
+control, row-atomicity; validator U12 F1 fold; exclusion "Not covered" 18
+covers evoker/vindicator as patrol members) — and C5's in-scenario positive
+control is a 200-pillager batch. The group rows additionally need patrol NBT fields the
+summon parser drops (U2 ruling). U2 ruling applies: setup-blocked rows are
+MASK territory → the mask helper (`require_surface`, stock no-op) STAYS and
+its text was corrected to pin facts (mask-ID-identical ENT-edge_patrol-01
+text edit; module header + captain header + C4 LIMITS cite + area doc
+investigation/defect row). Wire-index mechanism (task point 8): NOT
+APPLICABLE — no row asserts a synched-data index (observations are
+AddEntity/Equipment/EntityData packets + console `/data get` reads).
+
+| # | row (file:line) | setup-block mechanism (pin cites) | dual-flip outcome |
+|---|---|---|---|
+| 1 | captain :154 roll | pillager roster-miss → `commands.summon.failed` handlers.rs:1505-1506 | re-mask (setup-blocked) |
+| 2 | captain :253 drop | same + UUID-kill surface absent (kill() handlers.rs:661) | re-mask (setup-blocked) |
+| 3 | captain :395 nbt-boundary | same + patrol NBT fields unparsed (handlers.rs:1512-1533) | re-mask (setup-blocked) |
+| 4 | captain :458 peaceful | roster check :1505-1506 precedes peaceful :1509-1510 → exact `.peaceful` key unreachable for pillager (row's own LIMITS) | re-mask (setup-blocked) |
+| 5 | captain :520 witch-exclusion | witch rostered (:192) but the 200-pillager control batch is roster-blocked; row atomic | re-mask (setup-blocked) |
+| 6 | group :211 waypoint | pillager absent + patrol_target/Patrolling/OnGround dropped | re-mask (setup-blocked) |
+| 7 | group :336 routing | same | re-mask (setup-blocked) |
+| 8 | group :494 companion-gate | same | re-mask (setup-blocked) |
+
+**Gates** (all evidence `.agent-state/agent/runs/unmask-u12-gates/` unless
+noted): gate-1 compile + rustfmt (pinned rustc 1.99.1 / rustfmt
+1.10.0-stable 58cf8f9c35) — see REPORT; stock-first 8/8 threads=1 base
+bytes (`shard-su_xptll`, 259.54s, exit 0, named results all ok —
+`witnesses/stock-first-base-bytes.log`); smolmc FINAL shape pre-registered
+in REPORT.txt BEFORE the run; gate-4 mutation EXEMPT per task (pre-existing
+stock-backed law rows). All 8 smolmc rows remain uniform SETUP-mask reds —
+no row reaches assertions, so no defect-class red arises; the stock
+witnesses carry the contracts. Status of the family contracts: unchanged,
+**Awaiting validation** per the standing gate-1 record above (the U12 pass
+added no new contracts — text-only mask correction).
 
 ## STATUS
 
