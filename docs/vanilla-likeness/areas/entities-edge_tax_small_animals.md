@@ -219,6 +219,13 @@ disposition:
 
 ## SmolMC surface investigation (evidence-based, per the brief)
 
+**U3 SUPERSESSION NOTE (2026-12-20)**: this section records the
+2026-12-13 census (6-kind roster era). It is superseded for the BEE leg —
+Bee IS rostered at HEAD `8eb336b` (39 kinds; mobs.rs:102-105/:198) and the
+3 bee rows UNMASKED in wave U3 (defect reds carried; see "U3 unmask
+outcomes" + the support-file SmolMC-surface section, corrected in place).
+The cat/ocelot/fox/rabbit census stands (kinds still absent).
+
 - **Spawnable roster**: `MobKind` = exactly 6 kinds
   (cow/pig/sheep/zombie/skeleton/creeper —
   `crates/sessions/src/replication/mobs.rs:43-63`); `MobKind::from_name`
@@ -367,6 +374,14 @@ line citations the scenarios depend on:
 | SA-07 | FIXTURE-REVISION (root-caused via the stock world log — fixed) | S-F1 trusted-list wire matrix | `{Trusted:[[I;a,b,c,d]]}` (4-int elements, single wrap) | run 1+2: index 20 paired NOTHING; the stock server's world log (`smolmc-flat-52263/logs/latest.log`) showed `Failed to decode value '[[[I;...]]]' from field 'Trusted': Some elements are not ints` — the scenario's `format!` DOUBLE-WRAPPED the list (trusted_nbt already emits the brackets) | fixed: `{{Trusted:{}}}` (single wrap); trap 17 records the diagnosis path |
 | SA-08 | STOCK-REFUTATION → CONTRACT REDESIGN | S-C4 (renamed `cat_same_level_bed_not_lying_target`) | a same-level bed is NOT a lying target: the scan offsets {-3,2,-4,3,-5,4,-6,5,-7} skip 0/+1 (CatLieOnBlockGoal.java:17 + MoveToBlockGoal.java:113) | the draft's positive expectation (IS_LYING ≤ 200 ticks + ≥3 purrs) never fired: two stock runs, cat stationary, zero rows, bed confirmed placed | redesigned as the negative contract (zero lying rows + zero purrs + wild control); refutation 7 + trap list record the derivation |
 | SA-09 | FIXTURE-REVISION (window leak — fixed) | S-B1/S-R2 (and S-B2 leg 2 for robustness) | the setup broadcasts (`chat.type.admin[Server,commands.difficulty.success[...]]`) can land in the NEXT command's reply window — `ok` takes `texts.first()` | run 2: the bee/rabbit summons saw the difficulty broadcast as the first text → the exact-key assert failed with a vanilla-correct summon behind it | fixed: `steps(b, 10)` drains after every setup command before the next mark; trap 16 |
+
+**SA-01 SUPERSESSION NOTE (U3, 2026-12-20)**: the SA-01 census (15/15
+uniform `commands.summon.failed` SETUP masks) was TRUE at integration
+(`de79a81`, 6-kind roster era) but is superseded for the 3 BEE legs: Bee
+IS rostered at HEAD `8eb336b` (39 kinds) → the bee rows UNMASKED in wave
+U3 and now carry genuine defect reds (U3-BEE-ANGER-WIRE /
+U3-BEE-STINGER-ACCUM / U3-BEE-NBT-TAGS — see "U3 unmask outcomes" below).
+The 12 cat/ocelot/fox/rabbit legs keep the SA-01 mask (kinds still absent).
 
 ## Open questions
 
@@ -652,6 +667,81 @@ sanitized out of the staged bytes per the census). Isolated copy:
   (or refuted BY stock and the row redesigned to the real contract); no
   parity test was weakened or skipped; all tests remain AWAITING
   VALIDATION.
+
+## U3 unmask outcomes (bee family, 2026-12-20 — AWAITING VALIDATION)
+
+Wave U3 (`.agent-state/SCOUT_UNMASK_MEMO.md` candidate #12) UNMASKED the 3
+BEE rows. Copy `/tmp/vl-work/ent-unmask-u3` @ base `8eb336b`; staging
+`.agent-state/agent/runs/unmask-u3-gates/` (MANIFEST-baseline/MANIFEST-final/
+REPORT/witnesses/). Mask class was EMERGENT (the shared `summon` helper's
+`commands.summon.success` assert — U1 precedent): ZERO test-body change;
+the unmask is the support-file mask-text correction + this section.
+
+Basis (re-verified at pinned HEAD): the roster is 39 kinds
+(`replication/mobs.rs:44-172`, `from_name` :175-219) and includes BEE
+(:102-105; `"bee"` arm :198); the bee is NOT hostile (`is_hostile`
+:445-464 → no peaceful refusal); `/summon minecraft:bee` succeeds
+(`commands/handlers.rs` summon() :1482-1537). The AngerTime+angry_at NBT
+IS parsed (handlers.rs `anger_nbt` :968-981; spawn wiring
+`replication/ui.rs` :539-554) and partial bee mechanics EXIST (angry
+targeting mobs.rs :2439-2440; sting melee :2696-2711; sting tail :2931-2967
+— stinger idx 13 = 1 hardcoded, poison {NORMAL 200 / HARD 360 / EASY none},
+flag idx 18 = 4, `entity.bee.sting`, anger clear; post-sting death clock
+:2239-2254; damage scaling `gamerules.rs` scale_damage :249-256).
+
+### Gate results (all logs under unmask-u3-gates/witnesses/)
+
+- **Stock-first 3/3 GREEN** (threads=1, exact names, `1 passed` accepted
+  only): S-B1 shard-hd1pvpxk 71.06s; S-B2 shard-lvc6n9sq 54.95s; S-B3
+  shard-9u5lryms 23.95s — all exit 0.
+- **Gate-1**: rustfmt --check --edition 2024 CLEAN (support file);
+  cargo check rc=0, 9 warnings ALL pre-existing in production files
+  (zero in any small_animals file).
+- **smolmc family run on FINAL bytes** (shard-0ukwljod, threads=1):
+  16 selected = 1 passed / 15 failed / 15 ignored, exit 101. Per name:
+  - **S-B1 `bee_sting_player_full_contract_normal`: DEFECT RED** at
+    bee.rs:170 PRECONDITION — "the AngerTime fixture must pair a positive
+    anger end (index 19): []". Class **U3-BEE-ANGER-WIRE (MISSING)**: the
+    anger NBT IS parsed and `anger_target` set server-side (the summon
+    succeeded — the log shows `commands.summon.success[entity.minecraft.bee]`),
+    but production NEVER syncs index 19 (no SetEntityData path for the
+    anger end time). Downstream asserts (rolling pre-state, final flags,
+    quiet window) masked behind the precondition per AGENT_DEBRIEF §7.
+  - **S-B2 `bee_sting_difficulty_poison_legs`: DEFECT RED** at bee.rs:466 —
+    "LEG 2 — the stinger count steps to 2". Class **U3-BEE-STINGER-ACCUM
+    (DISCREPANCY)**: LEG 1 (EASY) PASSED EVERY assert (drop 18.0, no
+    poison, stinger Int(1), one sting); LEG 2 (HARD) passed drop 15.0
+    (scale_damage ×1.5) + poison 360 (proven: the poison-clear replied
+    `commands.effect.clear.specific.success.single`, which requires the
+    effect) then failed at the stinger count — production hardcodes
+    `entity_data_int(pid, 13, 1)` (mobs.rs:2937) and never accumulates;
+    vanilla `LivingEntity.setStingerCount(getStingerCount()+1)` steps 1→2.
+  - **S-B3 `bee_anger_and_nectar_flag_wire_matrix`: DEFECT RED** at
+    bee.rs:552 — "{anger_end_time:1000000} — index 19 must pair at least
+    once, got []". Class **U3-BEE-NBT-TAGS (MISSING)**: the
+    `anger_end_time` summon tag is NOT parsed (`anger_nbt` requires
+    AngerTime+angry_at; `HasNectar`/`HasStung` likewise unparsed) AND
+    index 19 has no wire sync. Bees 2-5 masked behind bee 1.
+  - 12 cat/ocelot/fox/rabbit legs: UNCHANGED SETUP MASKS
+    (`commands.summon.failed` — kinds absent from the roster;
+    edge_drops_support.rs:193 / edge_spawn_support.rs:356).
+  - Support unit self-check: GREEN (1 passed).
+- **Flips by name**: NONE pass→fail. The 3 bee rows were SETUP-mask reds
+  before and are DEFECT reds now (red→red, failure site moved deeper =
+  the unmask executed); the 12 non-bee legs stayed masked; self-check
+  stayed green. Totals identical to the integrated census
+  (1/15/15 rc=101) with the 3 bee failure MODES converted mask→defect.
+- **Gate-4 mutation**: NONE by design (pre-existing stock-backed law
+  rows — U1/U2 precedent).
+
+### Cat/fox/rabbit leg verification (task requirement)
+
+Cat, ocelot, fox and rabbit are ABSENT from the 39-kind roster (grep: no
+`from_name` arms; no enum variants) → their small-animals legs KEEP their
+mask claims with mechanism wording (from_name miss →
+`commands.summon.failed`, handlers.rs:1505-1506). The support-file mask
+text now states this split explicitly; scout Ruling C confirmed for this
+family.
 
 ## Revision trail
 

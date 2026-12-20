@@ -3,6 +3,14 @@
 //! flags / spawn-egg + breeding trust; bee anger / nectar / sting; rabbit
 //! killer-rabbit contract). Status: AWAITING VALIDATION.
 //!
+//! U3 2026-12-20 (unmask wave): the BEE leg is UNMASKED — Bee IS rostered
+//! (39 kinds; `"bee"` arm mobs.rs:198) and the bee rows' mask was EMERGENT
+//! (the shared `summon` helper's success assert), so the 3 bee rows now
+//! execute real assertions (defect reds carried where the wire surface is
+//! missing — never re-masked). The cat/ocelot/fox/rabbit legs KEEP their
+//! setup mask (those kinds are verified ABSENT from the roster — mechanism
+//! wording in the SmolMC-surface section below).
+//!
 //! All paths below are relative to `unz/net/minecraft/` (and `unz/data/` for
 //! tags/loot). This module holds ONLY helpers + constants + the wire-shape
 //! inventory; every scenario lives in `edge_tax_small_animals_cat.rs` /
@@ -292,29 +300,48 @@
 //!   1.0/1.0 (`Fox.java:378-381`). `fox_food.json` = sweet_berries +
 //!   glow_berries.
 //!
-//! # SmolMC surface (the mask class — evidence-based, per the slice brief)
+//! # SmolMC surface (the mask class — evidence-based; U3 refresh 2026-12-20)
 //!
-//! - `MobKind` = 21 kinds (`crates/sessions/src/replication/mobs.rs:44-99`,
-//!   `from_name` :102-127); it returns None for cat/ocelot/fox/bee/rabbit
-//!   (NOT even chicken — no small-animal-adjacent kind in the 21).
-//! - `/summon` (`commands/handlers.rs`): the special roster
-//!   (`summoned`, handlers.rs:1044-1068) covers tnt/lightning_bolt/snowball/egg/
-//!   ender_pearl/arrow ONLY; everything else falls to `MobKind::from_name` → None →
-//!   `CommandError::new("commands.summon.failed")` (handlers.rs:1199-1201). EVERY
-//!   small-animal summon replies `commands.summon.failed` → the shared `cmd`
-//!   helper panics with the vanilla key (the documented MISSING FUNCTIONALITY
-//!   setup-mask class, ENT-edge_tame2-01 family).
-//! - `commands/registries.rs:387+` ENTITY_TYPES (161 entries) lists
+//! - **BEE leg UNMASKED (U3)**: `MobKind` is 39 kinds at HEAD
+//!   `8eb336b` (`crates/sessions/src/replication/mobs.rs:44-172`,
+//!   `from_name` :175-219) and includes BEE (:102-105; `"bee"` arm :198)
+//!   — the bee leg's unresummonable premise is STALE. `/summon
+//!   minecraft:bee` SUCCEEDS (handlers.rs `summon()` :1482-1537; the bee
+//!   is NOT in `is_hostile` :445-464 → no peaceful refusal :1509-1510;
+//!   success reply :1536). The mask was EMERGENT (the shared `summon`
+//!   helper's `commands.summon.success` assert — U1 precedent): ZERO
+//!   test-body change; the 3 bee rows execute real assertions.
+//! - **Bee production mechanics PARTIALLY exist** at this HEAD: anger NBT
+//!   (`AngerTime` + `angry_at` BOTH required — handlers.rs `anger_nbt`
+//!   :968-981; spawn wiring replication/ui.rs :539-554 resolves the UUID
+//!   to `anger_target` at ticks·50 ms); angry targeting + sting melee
+//!   (mobs.rs :2439-2440 gate, :2696-2711 `minecraft:sting`); the sting
+//!   tail (mobs.rs :2931-2967: victim stinger count idx 13 = 1 HARDCODED,
+//!   poison {NORMAL 200, HARD 360, EASY none} via `scale_damage`
+//!   gamerules.rs:249-256, bee flag idx 18 = 4, `entity.bee.sting`
+//!   pitch 1.0, `stopBeingAngry`, death clock :2239-2254). WIRE GAPS
+//!   (defect-red territory, NOT masks): index 19 (anger end) is NEVER
+//!   synced (no SetEntityData path for it); no rolling (0x02) / nectar
+//!   (0x08) flag sync; `anger_end_time`/`HasNectar`/`HasStung` summon NBT
+//!   tags are NOT parsed; the stinger count does not accumulate.
+//! - **Cat/ocelot/fox/rabbit legs KEEP their mask** (kinds verified
+//!   ABSENT from the 39-kind roster — no `from_name` arms, grep 2026-12-20):
+//!   `/summon` falls to `MobKind::from_name` → None →
+//!   `CommandError::new("commands.summon.failed")` (handlers.rs
+//!   :1505-1506) → the shared `summon` helper panics with the vanilla key
+//!   (the documented MISSING FUNCTIONALITY setup-mask class,
+//!   ENT-edge_tame2-01 family). No trust/collar/lying/killer-rabbit
+//!   concept exists in production (re-grep 2026-12-20: zero matches
+//!   outside `vanilla_likeness/` beyond the bee paths above + the wolf
+//!   anger; `registries.rs:749` `falling_nectar` is a PARTICLE name).
+//! - `commands/registries.rs:388+` ENTITY_TYPES (161 entries) lists
 //!   cat/fox/bee/rabbit for COMMAND-ARGUMENT parsing only — no spawn path.
-//! - No trust/nectar/sting/pollinate/collar/lying/killer-rabbit concept
-//!   exists anywhere in SmolMC production code (grep-verified 2026-12-13:
-//!   zero matches outside `vanilla_likeness/` in `crates/sessions/src/`;
-//!   `replication/entities.rs` has no bee/projectile-sting roster).
 //! - `red_bed` IS representable (`crates/world/src/block_catalog.rs`) — the
 //!   bed fixture may succeed on SmolMC; the mask still lands on the cat
 //!   summon (the first unsupported step) for every cat row.
-//! - Classification: every SmolMC leg is a SETUP MASK (uniform
-//!   `commands.summon.failed`); the stock witnesses carry the contract.
+//! - Classification: the 3 BEE legs are UNMASKED (defect reds carried —
+//!   the stock witnesses keep the full contract); the 12 cat/ocelot/fox/
+//!   rabbit legs remain SETUP MASKS (uniform `commands.summon.failed`).
 
 use crate::vanilla_likeness::harness::packets::{Cb, MetaValue};
 use crate::vanilla_likeness::harness::{Client, Event};

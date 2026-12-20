@@ -58,9 +58,11 @@ async fn pin_damage_fixture(b: &Backend, a: &crate::vanilla_likeness::harness::C
 
 /// The EASY-leg difficulty pin: on stock, a joining player receives
 /// `ClientboundChangeDifficultyPacket(EASY = 1)` (`PlayerList.java:168`) —
-/// observed on the wire. SmolMC NEVER sends ChangeDifficulty (the combat-area
-/// finding — gating an EASY result on that packet would hide it behind one
-/// protocol defect), so its leg relies on the vanilla default and an
+/// observed on the wire. SmolMC does not send ChangeDifficulty at join (the
+/// combat-area finding — gating an EASY result on that packet would hide it
+/// behind one protocol defect); it DOES emit one after an explicit
+/// `/difficulty`, so the claim holds for the join-time pin only
+/// (validator U3 finding 1), and its leg relies on the vanilla default and an
 /// internal non-EASY difficulty would surface as a damage discrepancy.
 fn pin_easy_leg(b: &Backend, a: &crate::vanilla_likeness::harness::Client) {
     if b.is_stock() {
