@@ -1,5 +1,11 @@
 # Engineering Milestone & Test-Run Log
 
+## 2026-12-20 · unmask U8 (shulker/guardian: 10 defects + J24 re-mask)
+
+Committed `ff28896` (local, NOT pushed). S5 ruled DISCREPANCY.
+Automated non-author review (NOT independent human review). See
+[HANDOFF.md](vanilla-likeness/HANDOFF.md).
+
 ## 2026-12-20 · unmask U11 (dragon: 5 GREEN + 5 defects + 3 re-masks)
 
 Committed `e15472b` (local, NOT pushed). Automated non-author review

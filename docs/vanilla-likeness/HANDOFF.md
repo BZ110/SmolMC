@@ -1,5 +1,18 @@
 # vanilla-likeness HANDOFF (resume here)
 
+## Unmask U8 (shulker/guardian) integrated, 2026-12-20
+
+Committed `ff28896` — local, NOT pushed. 10 MISSING defect reds (no
+synched 16/17/18, no peek AI/immunity, no ambient engine, no elder
+loot/cadence, no shulker loot) + J24 mask-restored (vacuous pass was a
+stale-mask artifact). S5 PARENT RULING: DISCREPANCY (mob-branch kill
+never builds a victim list → multiple[1] vs count-keyed single;
+cross-ref U11 D-U11-3). Validator ACCEPT_WITH_RESIDUALS (automated
+non-author review; NOT independent human review). Follow-ups filed:
+J25/J23 stale premises (projl-lane cleanup), G4 epsilon/tautology,
+kill_all key-only check + loot2 stale notes (suite-owner), G4 ENV label.
+Gate-2 reproduced (shard-ca3b7xse + test-1atc3d3f + test-lwsi6yi6).
+
 ## Unmask U11 (ender_dragon) integrated, 2026-12-20
 
 Committed `e15472b` — local, NOT pushed. FIRST wave with GREEN parity
