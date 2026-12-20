@@ -997,10 +997,10 @@ impl InstanceDir {
     /// handled with the client's packets (fall damage from a move packet).
     /// `LivingEntity.checkTotemDeathProtection` (`DeathProtection`): a
     /// lethal hit whose damage type does not bypass invulnerability is
-    /// survived when the victim holds a `totem_of_undying` — main hand
-    /// first, then offhand. `ClearAllStatusEffectsConsumeEffect` clears
-    /// every effect BEFORE the totem's three apply. LIMIT: keyed on the
-    /// item id (vanilla keys on the `death_protection` component).
+    /// survived when a hand's stack carries the `minecraft:death_protection`
+    /// data component — main hand first, then offhand (`InteractionHand
+    /// .values()`, `LivingEntity.java:1516-1529`). `ClearAllStatusEffects
+    /// ConsumeEffect` clears every effect BEFORE the totem's three apply.
     /// Returns the packets to deliver to the victim's trackers.
     fn totem_death_protection(
         target: i32,
@@ -1014,11 +1014,9 @@ impl InstanceDir {
         {
             return Vec::new();
         }
-        let totem_id =
-            smolmc_protocol_777::items::item_id("minecraft:totem_of_undying").unwrap_or(-1);
         let Some(hand) = [36 + game.inventory.selected as usize, 45]
             .into_iter()
-            .find(|&s| game.inventory.slots[s].id() == totem_id)
+            .find(|&s| Self::has_death_protection(game.inventory.slots[s]))
         else {
             return Vec::new();
         };
@@ -1046,6 +1044,33 @@ impl InstanceDir {
         }
         totem_pkts.push(pvp::entity_event(target, 35));
         totem_pkts
+    }
+
+    /// `LivingEntity.checkTotemDeathProtection` (`LivingEntity.java:1519-1529`)
+    /// reads `itemStack.get(DataComponents.DEATH_PROTECTION)` — protection
+    /// keys on the effective `minecraft:death_protection` data component,
+    /// not the item id. The base default is carried only by
+    /// `totem_of_undying` (`Items.java:1769`
+    /// `.component(DataComponents.DEATH_PROTECTION, DeathProtection
+    /// .TOTEM_OF_UNDYING)`); a component patch adds it to any stack
+    /// (`stick[death_protection={}]`) or removes it
+    /// (`totem_of_undying[!death_protection]`). A stack protects exactly
+    /// when the patch does not remove the component and either adds it or
+    /// the base item default carries it.
+    fn has_death_protection(item: pvp::Item) -> bool {
+        let Some(ty) = smolmc_protocol_777::components::type_id("death_protection") else {
+            return false;
+        };
+        if let Some(patch) = item.patch() {
+            if patch.is_removed(ty) {
+                return false;
+            }
+            if patch.get(ty).is_some() {
+                return true;
+            }
+        }
+        // Base default: only `totem_of_undying` registers DEATH_PROTECTION.
+        item.id() == smolmc_protocol_777::items::item_id("minecraft:totem_of_undying").unwrap_or(-1)
     }
 
     pub(super) fn apply_damage(
@@ -3817,8 +3842,15 @@ impl InstanceDir {
         if context.secondary {
             game.velocity = velocity;
         }
-        // `ServerPlayer.doTick` sends SetHealth only for a changed value.
-        let health_pkt = (health != old_health).then(|| game.health_packet());
+        // `ServerPlayer.doTick` sends SetHealth only for a changed value, and
+        // only AFTER `super.tick()` has run the effects. A totem pop defers
+        // the first SetHealth (and the paired health entity data, which
+        // `ServerEntity.sendChanges` also batches to the tick) to the next
+        // player tick, where Regeneration II (`900 % 25 == 0`, +1.0) heals
+        // 1.0 -> 2.0 before the `lastSentHealth` compare sends. So the first
+        // synced health after a pop reads 2.0, never 1.0 or 0.0.
+        let health_pkt =
+            (health != old_health && totem_pkts.is_empty()).then(|| game.health_packet());
         // `Player.DATA_PLAYER_ABSORPTION_ID` changed in `actuallyHurt`; the
         // tracker sends it on the next tick.
         if game.effects.absorption != game.last_synced_absorption && !dead {

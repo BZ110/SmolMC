@@ -237,6 +237,10 @@ impl super::InstanceDir {
         let Some(ctx) = self.world_ctx() else {
             return;
         };
+        // `Level.setBlock` registration of the sculk-sensor listeners
+        // (`replication/vibration.rs`): every committed edit re-registers
+        // the position; non-sensor materials drop the listener.
+        self.vibration_track(placed, removed, &ctx.terrain);
         let mut edits: Vec<([i32; 3], Material)> = Vec::new();
         for &(pos, material) in placed {
             if material.is_fire()

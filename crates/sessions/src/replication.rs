@@ -38,6 +38,7 @@ mod portal;
 mod sleep;
 mod social;
 pub(crate) mod ui;
+mod vibration;
 
 const COMMAND_CAPACITY: usize = PLAYER_CAPACITY * 4;
 const CHAT_CAPACITY: usize = 64;
@@ -934,6 +935,8 @@ struct InstanceDir {
     bed_edits: Vec<([i32; 3], bool)>,
     /// Portal blocks lit or broken by command edits, waiting likewise.
     portal_edits: Vec<([i32; 3], smolmc_world::Material)>,
+    /// `SculkSensorBlockEntity` listener registry (`replication/vibration.rs`).
+    vibration: vibration::VibrationSim,
     sync_next: Instant,
     item_packets: HashMap<i32, Vec<Vec<u8>>>,
     item_dirty: HashSet<i32>,
@@ -1034,6 +1037,10 @@ impl Directory {
                                 index.flush_ride_sync();
                                 index.tick_ride_state();
                                 index.sim_tick_hazards(now);
+                                // `ServerLevel.tickChildren`: the sculk
+                                // sensors' vibration pass runs with the
+                                // world tick.
+                                index.vibration_tick(now);
                                 index.item_next=now+std::time::Duration::from_millis(50);
                             }
                             index.sleep_tick(now);
@@ -1075,13 +1082,20 @@ impl Directory {
         let desired = self.instances.get(&world).and_then(|i| {
             if i.members.is_empty() {
                 // Furnace drops wait at rest for players or expiry. No physics
-                // or pickup ticks are needed while the instance is empty.
-                return i.drops.next_expiry();
+                // or pickup ticks are needed while the instance is empty; a
+                // scheduled sensor transition still keeps it ticking.
+                let drops = i.drops.next_expiry();
+                let vibration = i.vibration.next_due();
+                return Some([drops, vibration].into_iter().flatten().min()?);
             }
             let items = (!i.drops.entities.is_empty()
                 || !i.sim.is_empty()
                 || !i.mobs.is_empty()
                 || i.has_active_hazards()
+                // `SculkSensorBlock.getTicker`: a registered sculk sensor
+                // ticks its vibration queue every tick, so the instance
+                // keeps ticking while a listener exists.
+                || i.vibration.has_sensors()
                 // `LivingEntity.updateUsingItem`: a spear in use runs its
                 // contact pass every tick, so the instance must keep ticking.
                 || i.has_active_spear_use())
@@ -1090,7 +1104,10 @@ impl Directory {
             let block = i.block_deadlines.first().map(|e| e.0);
             let env = i.env_next_due();
             let sleep = i.sleep_next_due();
-            [items, fluid, block, env, sleep]
+            // A sensor's activation travel time or phase deadline keeps the
+            // instance ticking (`SculkSensorBlock.scheduleTick`).
+            let vibration = i.vibration.next_due();
+            [items, fluid, block, env, sleep, vibration]
                 .into_iter()
                 .flatten()
                 .min()
@@ -1155,6 +1172,7 @@ impl Directory {
         if self.instances.get(&world).is_some_and(|i| {
             i.members.is_empty()
                 && !i.drops.keeps_instance()
+                && !i.vibration.keeps_instance()
                 && i.ui.is_empty()
                 && i.mobs.is_empty()
                 && i.day_time == 6000
@@ -1415,6 +1433,7 @@ impl InstanceDir {
             sleep_due: None,
             bed_edits: Vec::new(),
             portal_edits: Vec::new(),
+            vibration: vibration::VibrationSim::new(),
             sync_next: Instant::now() + std::time::Duration::from_secs(1),
             item_packets: HashMap::new(),
             item_dirty: HashSet::new(),

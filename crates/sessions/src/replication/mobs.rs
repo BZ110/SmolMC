@@ -2015,6 +2015,13 @@ impl InstanceDir {
         let health_before = mob.health;
         mob.health = (mob.health - actual_damage).max(0.0);
         let health_changed = mob.health != health_before;
+        // `LivingEntity.actuallyHurt`'s `gameEvent(GameEvent.ENTITY_DAMAGE)`:
+        // a mob has no absorption pool, so the applied damage is the final
+        // one (a fully absorbed wolf-armor hit is 0 and emits none); a
+        // non-zero hit vibrates at the mob's position.
+        if actual_damage > 0. {
+            self.vibration.emit(mob.position, now);
+        }
         if mob.velocity != velocity {
             mob.velocity = velocity;
             mob.motion_sync.impact = true;

@@ -398,6 +398,12 @@ pub struct State {
     block_credit: f64,
     block_at: Instant,
     known_position: [f64; 3],
+    /// `gameEvent(GameEvent.ENTITY_DAMAGE)`: vibration origins queued for
+    /// the world directory's sculk-sensor pass. `Player.actuallyHurt` /
+    /// `LivingEntity.actuallyHurt` emit only when the post-absorption
+    /// damage is non-zero, so the queue is fed from `hurt_phase`'s
+    /// `remaining != 0.` branch (the port's `actuallyHurt` gate).
+    pub damage_vibrations: std::collections::VecDeque<([f64; 3], Instant)>,
     /// The entity this player rides (`Entity.isPassenger`): the vehicle id.
     pub vehicle: Option<i32>,
     /// When the ride started: `Player.tick` clears `onGround` for passengers
@@ -578,6 +584,7 @@ impl State {
             block_credit: 16.,
             block_at: now,
             known_position: spawn,
+            damage_vibrations: std::collections::VecDeque::new(),
             vehicle: None,
             mounted_at: None,
             vehicle_motion: [0.; 3],
@@ -1044,6 +1051,15 @@ impl State {
         let remaining = (applied - absorbed).max(0.);
         self.last_hit_pos = tick;
         if remaining != 0. {
+            // `Player.actuallyHurt`'s `gameEvent(GameEvent.ENTITY_DAMAGE)`:
+            // the vibration origin is the entity's position, emitted only
+            // for a non-zero post-absorption hit. Bounded: the directory
+            // drains it every tick; a burst beyond the cap drops the
+            // oldest (the sensor processes one vibration at a time).
+            if self.damage_vibrations.len() >= 8 {
+                self.damage_vibrations.pop_front();
+            }
+            self.damage_vibrations.push_back((self.known_position, now));
             // `Player.actuallyHurt`: `causeFoodExhaustion(type.exhaustion)`.
             let exhaustion = crate::damage::info(source.damage_type).map_or(0., |t| t.exhaustion);
             if exhaustion > 0. {
