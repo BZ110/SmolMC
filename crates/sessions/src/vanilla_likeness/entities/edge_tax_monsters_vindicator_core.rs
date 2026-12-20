@@ -1,15 +1,21 @@
 //! `edge_tax_monsters_vindicator_core` — the VINDICATOR slice scenarios
 //! (`entities::edge_tax_monsters_vindicator_*`). Wave 3/3 of the illager
 //! family (R8, R14 of `SCOUT_ILLAGER_MAP.md` §6): the Johnny differential
-//! and the raid door-break gates. Status: AWAITING VALIDATION (every case;
-//! uniform D1 `MISSING FUNCTIONALITY` mask ENT-edge_illager-01 via
-//! `require_illager_surface` UNCHANGED (family-level coordinator decision —
-//! every wave-3 scenario is dual and the SmolMC side fails at the mask; the
-//! vindicator twins are limited to roster/health-deviation facts, recorded
-//! in the area doc DEFECTS table as DISCREPANCY candidates — SmolMC health
-//! 20.0 replication/mobs.rs:157 vs vanilla 24.0 Vindicator.java:94, and the
-//! empty death loot replication/mobs.rs:293-295 — NEVER vanilla expectations
-//! asserted here); the stock witnesses carry the contract).
+//! and the raid door-break gates. Status: AWAITING VALIDATION (every case).
+//! UNMASK U2 (2026-12-20, coordinator OP-3): the R8 mask ENT-edge_illager-01
+//! is RETIRED for this row — the vindicator IS in the current MobKind roster
+//! (replication/mobs.rs Vindicator :72, from_name :187) and the family mask
+//! survives ONLY for the still-absent kinds (illusioner/vex/ravager/pillager;
+//! corrected mechanism wording at `require_illager_surface`). The BARE_R8
+//! relocation precondition landed first: BARE_R8 moved 20.0 → 8.0 north of
+//! the cow (within FOLLOW_RANGE 12.0 — Vindicator.java:94 — so the
+//! bare-silence negative is now mutation-sensitive; the shipped expectation
+//! is source-correct and was NOT weakened; M6/probe mutation-nwv3kvjn proved
+//! the Johnny positive). The vindicator twins' roster/health-deviation facts
+//! (SmolMC health 20.0 replication/mobs.rs vs vanilla 24.0 Vindicator.java:94,
+//! empty death loot — a DISCREPANCY candidate recorded in the area doc, NEVER
+//! a vanilla expectation asserted here) are unchanged; the stock witnesses
+//! carry the contract.
 //!
 //! All expectations come from `unz/net/minecraft/world/entity/monster/
 //! illager/Vindicator.java` (read fully — Johnny :52-57/:97-104/:142-149/
@@ -68,22 +74,23 @@ dual!(
 // R8 — the Johnny differential
 // ---------------------------------------------------------------------------
 
-/// The R8 scene cells (F1 arithmetic): the Johnny vindicator 5.0 east of the
-/// cow (cow [10.5,64,10.5], Johnny [15.5,64,10.5] — INSIDE the Johnny goal's
-/// any-LivingEntity targeting and inside FOLLOW_RANGE 12.0 — Vindicator.java
-/// :94); the bare vindicator 20.0 north of the cow ([10.5,64,-9.5] — the cow
-/// is NOT in its target set regardless: player/villager/iron_golem only,
-/// Vindicator.java:72-75 — re-audit F1 NOTE: at 20.0 the bare vindicator is
-/// ALSO outside FOLLOW_RANGE 12.0, so a target-set-widening mutant cannot
-/// fire here; the bare-silence negative is not mutation-sensitive at this
-/// geometry — UNMASK PRECONDITION: relocate BARE_R8 within 12.0 of the cow
-/// before unmasking the family on SmolMC); the op 25.0 away ([10.5,64,35.5]
-/// — OUTSIDE the
-/// 12.0 FOLLOW_RANGE so neither vindicator targets the player; retention
-/// band arithmetic asserted non-vacuous below: 25.0 > 12.0).
+/// The R8 scene cells (F1 arithmetic, U2 RELOCATED): the Johnny vindicator
+/// 5.0 east of the cow (cow [10.5,64,10.5], Johnny [15.5,64,10.5] — INSIDE
+/// the Johnny goal's any-LivingEntity targeting and inside FOLLOW_RANGE
+/// 12.0 — Vindicator.java:94); the bare vindicator 8.0 north of the cow
+/// ([10.5,64,2.5] — U2 relocation from the shipped 20.0: the cow is NOT in
+/// its target set (player/villager/iron_golem only, Vindicator.java:73-75),
+/// and at 8.0 < FOLLOW_RANGE 12.0 a target-set-widening mutant CAN now fire
+/// here — the bare-silence negative is mutation-sensitive at this geometry
+/// (the shipped 20.0 > 12.0 form was NOT; wave-3 re-audit F1 precondition,
+/// discharged by U2)); the op 25.0 away ([10.5,64,35.5] — OUTSIDE the
+/// 12.0 FOLLOW_RANGE from the cow AND from BARE_R8 (33.0) so neither
+/// vindicator targets the player; retention band arithmetic asserted
+/// non-vacuous below: 25.0 > 12.0). All cells sit within the 128-block
+/// tracking of the world origin.
 const COW_R8: [f64; 3] = [10.5, 64.0, 10.5];
 const JOHNNY_R8: [f64; 3] = [15.5, 64.0, 10.5];
-const BARE_R8: [f64; 3] = [10.5, 64.0, -9.5];
+const BARE_R8: [f64; 3] = [10.5, 64.0, 2.5];
 const OP_R8: [f64; 3] = [10.5, 64.0, 35.5];
 
 /// VANILLA: world/entity/monster/illager/Vindicator.java TAG_JOHNNY="Johnny"
@@ -107,9 +114,9 @@ const OP_R8: [f64; 3] = [10.5, 64.0, 35.5];
 /// AbstractCow) survives the first hit (the DamageEvent is the law, not the
 /// kill).
 /// DETECTS: a Johnny flag that never applies, a Johnny vindicator that
-/// ignores the cow (re-audit F1: the bare-silence leg is NOT mutation-
-/// sensitive at the shipped geometry — BARE_R8 20.0 > FOLLOW_RANGE 12.0;
-/// see the scene-cell note — relocate before unmasking).
+/// ignores the cow (U2: the bare-silence leg IS now mutation-sensitive —
+/// BARE_R8 8.0 < FOLLOW_RANGE 12.0 after the relocation; a target-set-
+/// widening mutant CAN fire at this geometry — see the scene-cell note).
 /// LIMITS: Q1 RESOLVED (probe-lcs90oei, 2026-12-19): the setCustomName
 /// "Johnny"→isJohnny heuristic (:143-148) does NOT fire through the harness
 /// NBT summon (the witness failed red — the Johnny vindicator stayed idle);
@@ -120,7 +127,6 @@ const OP_R8: [f64; 3] = [10.5, 64.0, 35.5];
 /// roll, parity only — re-audit F6; the 1/5 roll gates the BARE goals);
 /// the op is a bystander (out of range).
 async fn vindicator_johnny(b: &Backend) {
-    require_illager_surface(b, "Johnny differential (R8)");
     b.freeze().await;
     let a = op_player(b, OP, OP_R8).await;
     let m0 = a.mark();

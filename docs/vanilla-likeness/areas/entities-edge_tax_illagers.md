@@ -1,7 +1,14 @@
 # Area: entities — edge_tax_illagers (evoker / illusioner / vex / evoker_fangs)
 
 Slice `ent-illager`, base main@`414fae2`. Status: **AWAITING VALIDATION** (every
-case). New files (copy `/tmp/vl-work/ent-illager`):
+case). **U2 unmask fix-round (2026-12-20, copy `/tmp/vl-work/ent-unmask-u2`,
+base `a353865`):** EV2b/EV3a/EV5/EV6 UNMASKED (evoker IS rostered — their rows
+ran real assertions and found genuine MISSING defect reds: no evoker spell AI);
+EV1/EV2/EV4 RE-MASKED via the precise `require_vex_surface` (coordinator
+ruling: their gate-blocker setup needs the ABSENT vex surface — they never
+execute, MASK territory, contract carried by the stock witnesses); EV7/EV8
+STAY MASKED (family mask — vex absent). Per-row outcomes + defect entries in
+the U2 section below. New files (copy `/tmp/vl-work/ent-illager`):
 
 - `crates/sessions/src/vanilla_likeness/entities/edge_tax_illagers_support.rs`
 - `crates/sessions/src/vanilla_likeness/entities/edge_tax_monsters_evoker_core.rs`
@@ -56,6 +63,47 @@ ravager/pillager EXCLUDED; R10 XP DEFERRED — [H2] untraced).
 | R11 mirror | IL1 | byte 4, idx-0 bit-5 flip @ T_s+18 (parity-gated), 1200 self-effect (recast double-blocked) |
 | R12 blindness | IL2a hard-positive; IL2b normal-negative | UpdateMobEffect (blindness, 400) on the player @ T_s+38 (parity-gated); HARD-only; lastTargetId recast block |
 | R13 bow | IL3 (minimal) | mainhand BOW precondition; first arrow; SKELETON_SHOOT pitch ∈ (0.8333…, 1.25] |
+
+## U2 unmask outcomes (2026-12-20, rev `a353865`, copy ent-unmask-u2)
+
+Gate-2 re-run on FINAL bytes (smolmc backend, threads=1) — shape recorded in
+`.agent-state/agent/runs/unmask-u2-gates/REPORT.txt` BEFORE the run, then
+reproduced exactly. Flips by name; no pass→fail (all rows were baseline
+mask-reds).
+
+| row | test | U2 smolmc outcome |
+|---|---|---|
+| EV1 | `sc_evoker_fangs_close_pattern_lifecycle_summon_gate_blocked` | RE-MASKED — mask red (`require_vex_surface`: setup needs the absent vex surface; never executes). Stock contract carried: test-l0fvo7sl GREEN |
+| EV2 | `sc_evoker_cast_interval_byte_choreography_two_batches` | RE-MASKED — same precise vex mask. Stock: test-_ugroyor GREEN |
+| EV2b | `sc_evoker_summon_serializes_ahead_of_fangs_at_zero_vexes` | UNMASKED — DEFECT RED: byte-1 (summon) timeout 130t (no evoker spell AI; fangs surface live, summons succeed). Stock: test-_ugroyor family witness GREEN |
+| EV3a | `sc_evoker_wololo_blue_to_red_gamerule_gated` | UNMASKED — DEFECT RED: byte-3 (wololo) timeout 130t. Stock: test-ov2w9og0 GREEN |
+| EV4 | `sc_evoker_wololo_negative_target_present_blocks` | RE-MASKED — precise vex mask (gate blockers need vex). Stock: test-xjpt8lwp GREEN |
+| EV5 | `sc_evoker_wololo_negative_gamerule_off_then_on_contrast` | UNMASKED — DEFECT RED: byte-3 after gamerule flip timeout 180t. Stock: test-e83y1q8q GREEN |
+| EV6 | `sc_evoker_wololo_negative_white_sheep_control_blue_addition_fires` | UNMASKED — DEFECT RED: byte-3 after blue addition timeout 130t. Stock witness ENV-flake lineage RED/RED/GREEN (see stability note) |
+| EV7 | `sc_evoker_vex_summon_contract_limited_life_sword_never_drops` | STAYS MASKED (family text, corrected) — mask red |
+| EV8 | `sc_evoker_summon_never_fires_with_eight_nearby_vexes` | STAYS MASKED (family text) — mask red |
+
+Evidence: shard-m1w007v_ (9 named evoker failures + 9 ignored), pre-fix single
+runs test-njlj6zgr (EV2b), test-a3y0but6 (EV3a), test-34gg0ekp (EV5),
+test-zzd_5wcz (EV6) — all reproduced by the final shard. W3 rows R8/R9a: see
+`entities-edge_tax_illagers_w3.md` U2 section + defects ledger.
+
+### U2 defect entries (MISSING — deviations, NEVER asserted as vanilla law)
+
+- **U2-EV-SPELL (MISSING candidate)**: evoker SPELL AI absent. SmolMC
+  simulates `evoker_fangs` (commands/handlers.rs:1306-1321 + full sim) and
+  summon commands succeed, but NO spell-casting goals run — every evoker-cast
+  row times out on the spell byte. Rows: EV2b (byte 1), EV3a (byte 3), EV5
+  (byte 3 after flip), EV6 (byte 3 after blue addition). Vanilla source:
+  `SpellcasterIllager.java:137-141` (one spell slot, serialized casts),
+  `Evoker.java` wololo/spawn goals. Contract carried by the stock witnesses
+  (rows above); the reds stay, never weakened.
+- **WITNESS-STABILITY follow-up (NOT a defect, NOT a contract change)**: EV6
+  stock witness stroll-drift flake — the evoker's RandomStroll can carry it
+  out of the wololo bbox before the blue-sheep addition; observed lineage
+  RED/RED/GREEN (test-6z6urudy + test-xsujf600 red; test-e2rqt3vv GREEN
+  35.73s). Same class as the round-13e documented drift. Contract unchanged;
+  witness stability is a known follow-up for the parent.
 
 ## Per-test blocks
 

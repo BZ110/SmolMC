@@ -13,9 +13,21 @@
 //! 600..2380 → starve 1.0/20t → death ≤ +2670, sword never drops,
 //! charging-flag invariant), EV8 the ≥8-vex never-fire invariant with a
 //! fangs positive trigger.
-//! Status: AWAITING VALIDATION (every case; the evoker is absent from
-//! SmolMC's MobKind roster — uniform D1 `MISSING FUNCTIONALITY` mask at
-//! the summon precondition; the stock witnesses carry the contract).
+//! Status: AWAITING VALIDATION (every case). UNMASK U2 (2026-12-20,
+//! coordinator OP-3 + fix-round ruling): the evoker IS in the current
+//! MobKind roster (replication/mobs.rs Evoker :75-76, from_name :188) and
+//! `evoker_fangs` IS a summonable surface with full simulation
+//! (commands/handlers.rs:1306-1321; replication/entities.rs:414/:735/
+//! :3117, combat.rs:2345, ui.rs:391/467) — the family mask's evoker/fangs
+//! premise is STALE. EV2b/EV3a/EV5/EV6 are UNMASKED (their rows ran real
+//! assertions on SmolMC and found genuine MISSING defect reds — the evoker
+//! spell AI is absent). EV1/EV2/EV4 were RE-MASKED via the precise
+//! [`require_vex_surface`] (coordinator ruling: their gate-blocker setup
+//! requires the ABSENT vex surface — they never execute, which is MASK
+//! territory; the stock witnesses carry the contract). EV7/EV8 STAY MASKED
+//! (family mask — vex absent). The family mask ENT-edge_illager-01 survives
+//! for the still-absent kinds — illusioner/vex/ravager/pillager — with
+//! corrected mechanism wording.
 //!
 //! All expectations come from `unz/net/minecraft/world/entity/monster/
 //! illager/{Evoker,SpellcasterIllager,AbstractIllager}.java`,
@@ -110,7 +122,7 @@ dual!(
 /// geometry laws hold either way
 /// locks MOVE at T_s+1 and stops navigation — SpellcasterIllager.java:203-206).
 async fn evoker_fangs_close_pattern_lifecycle_summon_gate_blocked(b: &Backend) {
-    require_illager_surface(b, "EV1 fangs close pattern");
+    require_vex_surface(b, "EV1 fangs close pattern");
     b.freeze().await;
     let a = op_player(b, OP, OP_FANGS).await;
     // The 8 gate blockers (NoAI → stationary, no goals).
@@ -333,7 +345,7 @@ async fn evoker_fangs_close_pattern_lifecycle_summon_gate_blocked(b: &Backend) {
 /// LIMITS: the op's fang damage is not asserted (dedup); the gate-vex
 /// geometry is the EV1 one.
 async fn evoker_cast_interval_byte_choreography_two_batches(b: &Backend) {
-    require_illager_surface(b, "EV2 cast interval");
+    require_vex_surface(b, "EV2 cast interval");
     b.freeze().await;
     let a = op_player(b, OP, OP_SCAN).await;
     for cell in VEX_GATE_CELLS {
@@ -513,7 +525,6 @@ async fn evoker_cast_interval_byte_choreography_two_batches(b: &Backend) {
 /// a missing vex batch. LIMITS: the byte-1 value IS observable here
 /// (single spell); the fang ring split is EV1's.
 async fn evoker_summon_serializes_ahead_of_fangs_at_zero_vexes(b: &Backend) {
-    require_illager_surface(b, "EV2b serialization");
     b.freeze().await;
     let a = op_player(b, OP, OP_SCAN).await;
     // Damage immunity: the 3 summoned vexes copy-owner-target the op
@@ -729,7 +740,6 @@ async fn evoker_summon_serializes_ahead_of_fangs_at_zero_vexes(b: &Backend) {
 /// BLUE sheep (one here → deterministic); the wool byte's HIGH nibble
 /// (sheared flag, bits 4-7) is untouched by setColor (:229 `& 240`).
 async fn evoker_wololo_blue_to_red_gamerule_gated(b: &Backend) {
-    require_illager_surface(b, "EV3a wololo");
     b.freeze().await;
     let a = op_player(b, OP, OP_WOLOLO).await;
     let sheep = summon(b, &a, "sheep", SHEEP_BLUE[0], "{Color:11b}").await;
@@ -874,7 +884,7 @@ async fn evoker_wololo_blue_to_red_gamerule_gated(b: &Backend) {
 /// (no resistance here — harmless: the assertions read bytes/wool, not
 /// op health); the 1.0 damage on the evoker is the targeting mechanism.
 async fn evoker_wololo_negative_target_present_blocks(b: &Backend) {
-    require_illager_surface(b, "EV4 wololo target negative");
+    require_vex_surface(b, "EV4 wololo target negative");
     b.freeze().await;
     // Round-14 (F1): OP_SCAN (10.0 east ∈ (8.0, 12.0]) per the docstring
     // retention band — the shipped OP_FANGS (14.0 > FOLLOW_RANGE 12.0)
@@ -1041,7 +1051,6 @@ async fn evoker_wololo_negative_target_present_blocks(b: &Backend) {
 /// the rule flips. LIMITS: the gamerule is world-global (no other actor
 /// consumes it in this scene).
 async fn evoker_wololo_negative_gamerule_off_then_on_contrast(b: &Backend) {
-    require_illager_surface(b, "EV5 gamerule negative");
     b.freeze().await;
     let a = op_player(b, OP, OP_WOLOLO).await;
     cmd(
@@ -1147,7 +1156,6 @@ async fn evoker_wololo_negative_gamerule_off_then_on_contrast(b: &Backend) {
 /// "no flip" leg is the ABSENCE of a 14 row, anchored by the blue
 /// addition's positive fire.
 async fn evoker_wololo_negative_white_sheep_control_blue_addition_fires(b: &Backend) {
-    require_illager_surface(b, "EV6 white-sheep negative");
     b.freeze().await;
     let a = op_player(b, OP, OP_WOLOLO).await;
     let _white = summon(b, &a, "sheep", SHEEP_WHITE, "{}").await;

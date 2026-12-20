@@ -3,26 +3,31 @@
 //!
 //! # Status
 //!
-//! AWAITING VALIDATION (every case). NONE of evoker / illusioner / vex /
-//! evoker_fangs is in SmolMC's CURRENT `MobKind` roster — `replication/
-//! mobs.rs:44-99` (21 variants: Cow, Pig, Sheep, Wolf, Zombie, Husk,
-//! Guardian, IronGolem, Drowned, Vindicator, Skeleton, Creeper, Blaze,
-//! WitherSkeleton, ArmorStand, ItemFrame, GlowItemFrame, Painting,
-//! LeashKnot, OakBoat, Minecart) and
-//! `MobKind::from_name` (:102-127) refuses every other name; the `/summon`
-//! path replies `commands.summon.failed` (`commands/handlers.rs:1199-1200`).
-//! NOTE (2026-12-19 bookkeeping): the roster citations across the WHOLE
-//! entities suite were re-verified against the CURRENT sources (enum
-//! `mobs.rs:44-99` 21 kinds, `from_name` :102-127, `MAX_MOBS` :23,
-//! `summoned()` `commands/handlers.rs:1044-1068`, refusal :1199-1201,
-//! `finish_summon` :1071-1077); earlier waves cited intermediate 16/6-kind
-//! rosters and shifted line numbers. Two mask-premise follow-ups are
-//! recorded in the ledger (iron_golem IS resummonable — golem slice;
-//! armor_stand IS resummonable — armor-stand slice).
-//! Every SmolMC-side test
-//! fails at [`require_illager_surface`] (or, without it, at the first
-//! `/summon` via `edge_spawn_support::ok` — the uniform D1 red at
+//! AWAITING VALIDATION (every case). U2 STATUS (2026-12-20): the CURRENT
+//! `MobKind` roster is 39 kinds (`replication/mobs.rs` enum :44-172,
+//! `from_name` :175-219) and it INCLUDES Evoker (:75-76/:188);
+//! `evoker_fangs` is a summonable surface with full simulation
+//! (`commands/handlers.rs:1306-1321`; `replication/entities.rs:414/:735/
+//! :3117`, `combat.rs:2345`, `ui.rs:391/467`); NBT parsing is broad
+//! (`handlers.rs` summon() :1488-1508). ILLUSIONER and VEX remain ABSENT
+//! from the roster — [`require_illager_surface`] (ENT-edge_illager-01) now
+//! masks ONLY the still-absent kinds (illusioner/vex/ravager/pillager);
+//! refusal of unknown kinds is `commands.summon.failed` at
+//! `commands/handlers.rs:1496`. U2 (2026-12-20): EV2b/EV3a/EV5/EV6, R8 and
+//! R9a were unmasked (the evoker/vindicator ARE rostered — their rows ran
+//! real assertions and found genuine MISSING defect reds); EV1/EV2/EV4 were
+//! RE-MASKED via the precise [`require_vex_surface`] (their gate-blocker
+//! setup needs the ABSENT vex surface — they never execute, MASK territory);
+//! every other SmolMC-side test of the family fails at
+//! [`require_illager_surface`] (or, without it, at the first `/summon`
+//! via `edge_spawn_support::ok` — the uniform D1 red at
 //! `edge_spawn_support.rs:356`); the stock witnesses carry the contract.
+//! NOTE (2026-12-19 bookkeeping): the roster citations across the WHOLE
+//! entities suite were re-verified against the THEN-CURRENT sources; the
+//! combat lane keeps adding MobKinds — mask-count citations are a
+//! MOVING TARGET, refreshed at integration only (ledger ruling). Two
+//! mask-premise follow-ups were recorded in the ledger and DISCHARGED at
+//! U1 (iron_golem and armor_stand unmasked).
 //!
 //! All paths are relative to `unz/net/minecraft/` unless marked
 //! `unz/data`. This module holds ONLY helpers, constants and the
@@ -552,24 +557,64 @@ pub(super) const OP_BOW: [f64; 3] = [18.5, 64.0, 10.5];
 // Helpers
 // ---------------------------------------------------------------------------
 
-/// The uniform SETUP mask of the whole illager wave-1 family
-/// (ENT-edge_illager-01). Every scenario calls this FIRST: on SmolMC it
-/// panics with the mask (the documented roster/NBT surface limit — see the
-/// module header), on stock it is a no-op and the scenario runs the vanilla
-/// contract.
+/// The uniform SETUP mask of the STILL-MASKED illager rows
+/// (ENT-edge_illager-01). Every remaining masked scenario calls this
+/// FIRST: on SmolMC it panics with the mask, on stock it is a no-op and
+/// the scenario runs the vanilla contract.
+///
+/// U2 correction (2026-12-20): the former premise — "no evoker /
+/// illusioner / vex / evoker_fangs surface, 21-kind roster, refusal at
+/// handlers.rs:1199-1200, mob NBT beyond equipment.mainhand never
+/// applied" — is STALE. The CURRENT roster is 39 kinds (replication/
+/// mobs.rs enum :44-172, `from_name` :175-219): Evoker IS rostered
+/// (:75-76/:188) and `evoker_fangs` IS summonable with full simulation
+/// (commands/handlers.rs:1306-1321; replication/entities.rs:414/:735/
+/// :3117, combat.rs:2345, ui.rs:391/467); NBT parsing is broad
+/// (handlers.rs summon() :1488-1508 — equipment/body/stand/hang/veh/
+/// creeper flags, owner, NoAI, UUID, health, anger, Air, Moistness;
+/// Fire/home_radius/home_pos still dropped); unknown-kind refusal is
+/// handlers.rs:1496 (`commands.summon.failed`). This mask now applies
+/// ONLY to the kinds still ABSENT from the roster — illusioner, vex,
+/// ravager, pillager. U2 (2026-12-20): EV2b/EV3a/EV5/EV6, R8 and R9a
+/// were unmasked (the evoker/vindicator ARE rostered — their rows ran
+/// real assertions and found genuine MISSING reds); EV1/EV2/EV4 were
+/// RE-MASKED via the precise [`require_vex_surface`] below (their
+/// gate-blocker setup needs the ABSENT vex surface — they never
+/// execute, which is MASK territory); EV7/EV8, IL*, VX*, R5*/R6*, R7*
+/// stay masked.
 pub(super) fn require_illager_surface(b: &Backend, what: &str) {
     if !b.is_stock() {
         panic!(
             "SETUP MASK (ENT-edge_illager-01): edge_tax illager {what} — SmolMC \
-             has no spellcaster surface: /summon has no evoker/illusioner/vex/\
-             evoker_fangs MobKind (replication/mobs.rs:44-99 — the CURRENT \
-              21-kind roster cow/pig/sheep/wolf/zombie/husk/guardian/\
-              iron_golem/drowned/vindicator/skeleton/creeper/blaze/\
-              wither_skeleton/armor_stand/item_frame/glow_item_frame/\
-              painting/leash_knot/oak_boat/minecart; commands/handlers.\
-              rs:1199-1200 — other kinds reply commands.summon.failed), and mob NBT beyond \
-             equipment.mainhand is never applied; the vanilla contract \
-             asserted below is stock-witnessed only"
+             has no spellcaster surface for the STILL-ABSENT kinds: \
+             /summon has no illusioner/vex/ravager/pillager MobKind \
+             (replication/mobs.rs `from_name` — the CURRENT 39-kind roster; \
+             commands/handlers.rs:1496 — other kinds reply \
+             commands.summon.failed). NOTE (U2): evoker + evoker_fangs ARE \
+             LIVE (mobs.rs Evoker :75-76/:188; handlers.rs:1306-1321 + full \
+             simulation) — this mask covers ONLY the absent kinds above; the \
+             vanilla contract asserted below is stock-witnessed only"
+        );
+    }
+}
+
+/// The PRECISE per-row SETUP mask of the vex-DEPENDENT evoker rows
+/// (EV1/EV2/EV4 — coordinator ruling U2 fix-round, 2026-12-20): their
+/// gate-blocker / witness setup requires the ABSENT vex surface, so they
+/// never execute on SmolMC — MASK territory (the stock witnesses carry
+/// the contract), NOT defect-red territory. On stock this is a no-op.
+/// Consistent with [`require_illager_surface`] (vex is one of the
+/// still-absent kinds; these rows get the precise wording because the
+/// blocking surface is vex specifically, not the whole spellcaster
+/// family).
+pub(super) fn require_vex_surface(b: &Backend, what: &str) {
+    if !b.is_stock() {
+        panic!(
+            "SETUP MASK (ENT-edge_illager-01, vex-dependent): edge_tax illager \
+             {what} — setup requires the absent vex surface (not in the \
+             39-kind roster: replication/mobs.rs `from_name` :175-219 has no \
+             vex; commands/handlers.rs:1496 replies commands.summon.failed); \
+             the vanilla contract asserted below is stock-witnessed only"
         );
     }
 }
@@ -1077,8 +1122,11 @@ fn edge_tax_illagers_support_self_check() {
 // scenarios live in `edge_tax_monsters_ravager_core.rs`. The uniform mask
 // [`require_illager_surface`] (ENT-edge_illager-01) is REUSED UNCHANGED —
 // family-level decision (coordinator 2026-12-18): the ravager belongs to the
-// illager family; the roster/refusal citations are the CURRENT ones
-// (replication/mobs.rs:44-99 + commands/handlers.rs:1199-1200).
+// illager family; the ravager/pillager kinds are STILL absent from the
+// CURRENT 39-kind roster (U2 refresh 2026-12-20: replication/mobs.rs
+// `from_name` :175-219 + commands/handlers.rs:1496 refusal — the mask text
+// carries the corrected mechanism; evoker/evoker_fangs are LIVE and their
+// rows were unmasked at U2, the ravager rows stay masked).
 //
 // # Ravager derivation (unz/net/minecraft/world/entity/monster/
 // Ravager.java — read fully 2026-12-18, base fb4ee7e)
@@ -1524,12 +1572,14 @@ fn edge_tax_illagers_ravager_self_check() {
 // `edge_tax_monsters_pillager_core.rs` / `edge_tax_monsters_vindicator_core.rs`
 // / `edge_tax_illager_loot_core.rs`. The uniform mask
 // [`require_illager_surface`] (ENT-edge_illager-01) is REUSED UNCHANGED —
-// family-level decision (coordinator wave-3 memo header): every wave-3
-// scenario is dual (sc_ + ignored stock_) and the SmolMC side fails at the
-// mask; the vindicator twins are limited to roster/health-deviation facts
-// (SmolMC health 20.0 replication/mobs.rs:157 vs vanilla 24.0
+// family-level decision (coordinator wave-3 memo header): the pillager
+// rows stay masked (pillager STILL absent from the CURRENT 39-kind roster);
+// U2 unmasked ONLY R8/R9a (the vindicator IS rostered — mobs.rs :72/:187),
+// the pillager twins' SmolMC side still fails at the mask; the vindicator
+// twins' roster/health-deviation facts
+// (SmolMC health 20.0 replication/mobs.rs vs vanilla 24.0
 // Vindicator.java:94 — a DISCREPANCY CANDIDATE recorded in the area doc,
-// NEVER a vanilla expectation asserted here).
+// NEVER a vanilla expectation asserted here) are unchanged.
 //
 // # Pillager crossbow charge meta (R7) — derivation summary
 //

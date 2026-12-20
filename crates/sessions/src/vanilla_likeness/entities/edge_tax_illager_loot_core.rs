@@ -1,12 +1,16 @@
 //! `edge_tax_illager_loot_core` — the ILLAGER LOOT slice scenarios
 //! (`entities::edge_tax_illager_loot_*`). Wave 3/3 of the illager family
 //! (R9 of `SCOUT_ILLAGER_MAP.md` §6): the vindicator emerald kill-source row.
-//! Status: AWAITING VALIDATION (every case; uniform D1 `MISSING FUNCTIONALITY`
-//! mask ENT-edge_illager-01 via `require_illager_surface` UNCHANGED
-//! (family-level coordinator decision); the stock witnesses carry the
-//! contract. SmolMC vindicator death loot = `vec![]` — replication/mobs.rs:
-//! 293-295 ("no illager loot table yet") — a DISCREPANCY candidate recorded
-//! in the area doc, NEVER a vanilla expectation asserted here).
+//! Status: AWAITING VALIDATION (every case). UNMASK U2 (2026-12-20,
+//! coordinator OP-3): the R9a mask ENT-edge_illager-01 is RETIRED for this
+//! row — the vindicator IS in the current MobKind roster (replication/
+//! mobs.rs Vindicator :72, from_name :187); the family mask survives ONLY
+//! for the still-absent kinds (illusioner/vex/ravager/pillager; corrected
+//! mechanism wording at `require_illager_surface`). The stock witnesses
+//! carry the contract. SmolMC vindicator death loot = `vec![]` —
+//! replication/mobs.rs ("no illager loot table yet") — a DISCREPANCY
+//! candidate recorded in the area doc, NEVER a vanilla expectation asserted
+//! here (the row's positive leg is count-law-on-what-spawns by design).
 //!
 //! The pillager captain bottle row (R9b) was EXCLUDED from
 //! `edge_tax_monsters_pillager_core.rs` (genuine quirk: the stock witness
@@ -67,7 +71,6 @@ const OP_R9A: [f64; 3] = [14.5, 64.0, 10.5];
 /// owned by edge_spawn_nbt/edge_drops2 (the bare summon's axe is NOT this
 /// row's subject — the emerald NAME filter isolates the loot table).
 async fn vindicator_loot_emerald(b: &Backend) {
-    require_illager_surface(b, "vindicator loot (R9a)");
     b.freeze().await;
     let a = op_player(b, OP, OP_R9A).await;
     let emerald = |ev: &[Event]| -> Vec<(u64, i32)> {

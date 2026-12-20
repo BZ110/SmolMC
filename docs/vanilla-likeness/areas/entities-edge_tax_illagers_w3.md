@@ -2,6 +2,10 @@
 
 Slice `ent-illager-w3`, base main@`b74ad96`. Status: **AWAITING VALIDATION**
 (every case). Staging-only authoring; the parent integrates alone.
+**U2 UNMASK UPDATE (2026-12-20, copy `/tmp/vl-work/ent-unmask-u2`, base
+`a353865`):** R8 + R9a unmasked (BARE_R8 relocation precondition discharged;
+outcomes in the coverage matrix + gate evidence below); the pillager rows
+stay masked with the corrected mechanism wording.
 
 Files (copy `/tmp/vl-work/ent-illager-w3`):
 
@@ -49,14 +53,17 @@ entities/{pillager,vindicator}.json`. Every number re-derived from source
 Map rows R7–R9, R14–R16 of the wave-3 scout memo. Registration: **11 tests =
 4 sc_ + 4 ignored stock_ + 3 self-checks** (wave1/wave3/ravager self-checks in
 `edge_tax_illagers_support`). Mask: `require_illager_surface` (ENT-edge_illager-01)
-reused UNCHANGED from wave-1/2.
+reused from wave-1/2 — **U2 (2026-12-20): the mask is RETIRED for R8/R9a
+(vindicator IS rostered, mobs.rs :72/:187; the mask text was corrected to
+mask ONLY the still-absent illusioner/vex/ravager/pillager kinds); the
+pillager rows R7a/R7b STAY masked** (pillager still absent).
 
 | row | test (sc_/stock_) | status | expectation core |
 |---|---|---|---|
 | R7a charge chain | `pillager_crossbow_charge_chain_exact_offsets` | DELIVERED (probe-mgrn5mpc; shard-jgdvprwx) | idx-17 rise/fall interval==25±1; START/MIDDLE/END at T0+6/+14/+25; shot window; re-charge S+1; idx-8 bit 0 |
 | R7b charge interrupt | `pillager_charge_interrupt_target_lost_reset` | DELIVERED (probe-bs3hnvk_; shard-jgdvprwx) | op tp beyond FOLLOW_RANGE 32.0 → idx-17 fall within [F, F+4]; NO LOADING_END in [F, F+25] |
-| R8 Johnny differential | `vindicator_johnny_cow_differential` | DELIVERED (probe-juuvec69; shard-oawtbnaq) | cow DamageEvent cause==Johnny vindicator ≥1; ZERO from the bare vindicator in the same window (disjunctive pair). **Re-audit F1 (unmask precondition):** BARE_R8 sits 20.0 from the cow > FOLLOW_RANGE 12.0, so a target-set-widening mutant cannot fire at this geometry — the bare-silence negative is NOT mutation-sensitive as shipped; relocate BARE_R8 within 12.0 BEFORE unmasking the family on SmolMC (shipped expectation is source-correct; M6 proves the Johnny positive) |
-| R9a emerald kill source | `vindicator_loot_emerald_kill_source` | DELIVERED (probe-jrn5_ij9; shard-qvh8w09c) | emerald drop + kill-source attribution on the vindicator kill |
+| R8 Johnny differential | `vindicator_johnny_cow_differential` | DELIVERED (probe-juuvec69; shard-oawtbnaq); **U2 UNMASKED 2026-12-20** | cow DamageEvent cause==Johnny vindicator ≥1; ZERO from the bare vindicator in the same window (disjunctive pair). **Re-audit F1 DISCHARGED (U2):** BARE_R8 RELOCATED [10.5,64,-9.5] → [10.5,64,2.5] — 8.0 from the cow, INSIDE FOLLOW_RANGE 12.0 (Vindicator.java:94), so the bare-silence negative is now mutation-sensitive (a target-set-widening mutant CAN fire); geometry-constant change ONLY, assertions byte-identical; op stays 33.0 from BARE_R8 (> 12.0, bystander retained); stock witness re-run GREEN on the relocated bytes (U2 gate-3, test-tcfex4l2, 29.60s). SmolMC side: defect RED — the Johnny positive never lands (no vindicator attack AI in replication; 300-tick timeout; U2 gate-2 test-0dgonibw). Shipped expectation source-correct; M6/probe mutation-nwv3kvjn proved the Johnny positive. |
+| R9a emerald kill source | `vindicator_loot_emerald_kill_source` | DELIVERED (probe-jrn5_ij9; shard-qvh8w09c); **U2 UNMASKED 2026-12-20** | emerald drop + kill-source attribution on the vindicator kill. SmolMC side: defect RED at the kill driver — `/damage <uuid> 100 minecraft:generic by <op>` replies `argument.entity.notfound.entity` instead of `commands.damage.success` (edge_drops_support.rs:193; U2 gate-2 test-a7j1dmty); the emerald law never executes. Class MISSING; contract carried by the stock witness (U2 gate-3 test-n_6sa7i1 GREEN). |
 | R9b captain bottle | — | EXCLUDED | see exclusion note below |
 | R14 raid door-break | — | EXCLUDED | see exclusion note below |
 | R15 raid-loss celebration | — | EXCLUDED | see exclusion note below |
@@ -239,11 +246,44 @@ key is `commands.gamerule.set` (`:58`) — there is NO
   Controls (mutation-invariant, all pass baseline+mutant):
   `stock_vindicator_loot_emerald_kill_source` (R9a).
 
+## U2 unmask gate evidence (rev a353865, copy ent-unmask-u2, 2026-12-20)
+
+- gate-1: compile GREEN (rustc 1.99.1 pinned); rustfmt --edition 2024 --check
+  CLEAN 4/4 files (toolchain rustfmt 1.10.0-stable 58cf8f9c35).
+- BARE_R8 relocation: [10.5,64.0,-9.5] → [10.5,64.0,2.5]; geometry proof in
+  the R8 row + vindicator_core scene-cell doc (8.0 < FOLLOW_RANGE 12.0; op
+  33.0 > 12.0; Johnny nearest-target unchanged — cow 5.0). Mutation
+  sensitivity of the bare-silence leg RESTORED (no gate-4 round by task
+  design; M6 already proved the Johnny positive).
+- gate-3 stock-first (threads=1, exact names, `1 passed` only): R8
+  test-tcfex4l2 GREEN 29.60s ON THE RELOCATED BYTES; R9a test-n_6sa7i1
+  GREEN 15.37s. Logs: `.agent-state/agent/runs/unmask-u2-gates/witnesses/`.
+- gate-2 smolmc on FINAL bytes: R8 defect RED (Johnny positive never lands —
+  no vindicator attack AI; test-0dgonibw); R9a defect RED at the kill driver
+  (`/damage <uuid> … by` → `argument.entity.notfound.entity`;
+  test-a7j1dmty — prediction of vacuous-green was OVERTURNED by this run;
+  the red stays, contract carried). Self-checks 3/3 GREEN (shard-h2dpfdg9);
+  EV7 mask spot-check: corrected mask text fires (test-9a555kjl).
+- Flips by name: no pass→fail (both rows were mask-reds at baseline).
+
 ## Defects ledger (deviations — NEVER asserted as vanilla law)
 
 - Vindicator MAX_HEALTH deviation: SmolMC 20.0 vs vanilla 24.0
   (`Vindicator.createAttributes` ADDS MAX_HEALTH 24.0) — candidate DEFECT,
   recorded, never asserted (out of wave-3 test scope).
+- **U2-VIND-AI (MISSING candidate)**: vindicator attack/Johnny AI absent —
+  `Vindicator.java:209-227` (Johnny target-selection goal) and the melee
+  attack goal are not simulated (vindicator IS rostered, mobs.rs :72/:187,
+  but no goal AI). R8's Johnny positive never lands within 300 ticks
+  (edge_breed_support.rs:220). Evidence: shard-qsp82yhc (reproduces
+  test-0dgonibw). Contract carried by the stock witness test-tcfex4l2
+  GREEN on the relocated BARE_R8 bytes; the red stays.
+- **U2-DAMAGE-UUID-BY (MISSING candidate)**: the `/damage <uuid> <amount>
+  <type> by <player>` kill driver is rejected — SmolMC replies
+  `argument.entity.notfound.entity` for the UUID-by form; R9a's emerald
+  kill-source law never executes (failure site edge_drops_support.rs:193).
+  Evidence: shard-ucaz8t81 (reproduces test-a7j1dmty). Contract carried by
+  the stock witness test-n_6sa7i1 GREEN; the red stays.
 
 ## Not yet covered / open [H]
 
