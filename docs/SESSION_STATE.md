@@ -1,5 +1,10 @@
 # Engineering Milestone & Test-Run Log
 
+## 2026-12-20 · unmask U11 (dragon: 5 GREEN + 5 defects + 3 re-masks)
+
+Committed `e15472b` (local, NOT pushed). Automated non-author review
+(NOT independent human review). See [HANDOFF.md](vanilla-likeness/HANDOFF.md).
+
 ## 2026-12-20 · unmask U9 (warden: 6 MISSING defect reds)
 
 Committed `be93a83` (local, NOT pushed). Automated non-author review

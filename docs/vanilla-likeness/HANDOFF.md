@@ -1,5 +1,21 @@
 # vanilla-likeness HANDOFF (resume here)
 
+## Unmask U11 (ender_dragon) integrated, 2026-12-20
+
+Committed `e15472b` — local, NOT pushed. FIRST wave with GREEN parity
+mass: 5 GREEN (pairing 200.0 idx-9, non-player-ignored, body-scaling
+174.0 formula-discriminating, zero-damage invuln, no-boss-bar) + 5
+defect reds (D-U11-3 kill DISCREPANCY confirmed — reply multiple[1] vs
+single + hurt_mob→EE3 vs vanilla kill bypassing die(); D-U11-4
+effect-give MISSING — select() player-only; D-U11-1/2/5 phase/sitting +
+checkCrystals MISSING) + 3 re-masks (far-cell tracking window ×2,
+EN_CRYSTAL control-API gap). Validator ACCEPT_WITH_RESIDUALS (P3 only;
+automated non-author review; NOT independent human review); zero-body-
+change verified; stock-first 13/13 (W6 ATT1 ENV stranded-orb trap 7,
+ATT2 passed); flips zero pass→fail; gate-2 reproduced (shard-f1rai1i1
+5/8/13). Next: U8 integration (validator ACCEPT_WITH_RESIDUALS, rulings
+recorded) → U10 verdict → U12 patrol → final re-inventory.
+
 ## Unmask U9 (warden) integrated, 2026-12-20
 
 Committed `be93a83` — local, NOT pushed. 6 rows: ALL MISSING defect reds
