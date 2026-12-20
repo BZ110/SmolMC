@@ -1,5 +1,21 @@
 # vanilla-likeness HANDOFF (resume here)
 
+## Unmask U5 (blaze) integrated, 2026-12-20
+
+Committed `af1b120` — local, NOT pushed. 8 rows: 7 MISSING defect reds
+(S1 Silent-NBT surface absent — parent ruling upheld; S2 charge, S3
+melee, S4 hover, S6 water, S7 XP/loot, S8 ambient — all absent) + S5
+setup-mask ENT-edge_blaze-01 (OP_FALL 60-block setup > 48-block tracking
+window @ view_distance=3; stock view-distance=10 carries contract;
+ChunkMap.java:1605-1614 cross-check). Validator ACCEPT (automated
+non-author review; NOT independent human review); wire index 16 re-derived
+(S2 observes it live); zero assertion change proven (45/45 + 11/11);
+stock-first 8/8 + FINAL re-run 8/8; gate-2 reproduced (shard-fuq5n238).
+R1 doc fold (trap-3 bound). Ledger: tracking-chunk divergence deduped to
+edge_sync2_rows; PersistenceRequired future-row candidate. Next: U6
+(axolotl) validator in flight → U7 (equine) author in flight → U8+ →
+final re-inventory.
+
 ## Unmask U4 (witch) integrated, 2026-12-20
 
 Committed `ddcbbfd` — local, NOT pushed. First unmasked GREEN parity (W1

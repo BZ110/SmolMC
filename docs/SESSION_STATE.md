@@ -1,5 +1,10 @@
 # Engineering Milestone & Test-Run Log
 
+## 2026-12-20 · unmask U5 (blaze: 7 MISSING + 1 setup-mask)
+
+Committed `af1b120` (local, NOT pushed). Automated non-author review
+(NOT independent human review). See [HANDOFF.md](vanilla-likeness/HANDOFF.md).
+
 ## 2026-12-20 · unmask U4 (witch: 1 GREEN + 3 MISSING + 2 re-masks)
 
 Committed `ddcbbfd` (local, NOT pushed). Automated non-author review
