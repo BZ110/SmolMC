@@ -1799,6 +1799,11 @@ impl InstanceDir {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// Returns `(blocked, damaged)`: `blocked` is a full shield block;
+    /// `damaged` says `hurtOrSimulate` succeeded (the arrow is then
+    /// discarded at pierce 0 — `AbstractArrow.onHitEntity`). A
+    /// non-damaging hit takes the `projectileReceivesSideEffectsOnHit`
+    /// else-branch: REVERSE deflection, the arrow survives.
     pub(super) fn apply_arrow_hit(
         &mut self,
         shooter: i32,
@@ -1810,20 +1815,20 @@ impl InstanceDir {
         trident: bool,
         payload: super::entities::ArrowPayload,
         now: Instant,
-    ) -> bool {
+    ) -> (bool, bool) {
         let Some(shared) = self.members.get(&target).and_then(|m| m.game.clone()) else {
-            return false;
+            return (false, false);
         };
         // `ServerPlayer.hurtServer` → `canHarmPlayer`: while the PvP rule is
         // off, a player-caused arrow is rejected.
         if !self.rules.bool(crate::gamerules::Rule::Pvp) && self.members.contains_key(&shooter) {
-            return false;
+            return (false, false);
         }
         // `Player.isInvulnerableTo`: a creative player takes no arrow
         // damage; `hitTargetOrDeflectSelf` still deflects it (the caller
         // reverses the surviving arrow).
         if shared.lock().unwrap().mode == 1 {
-            return false;
+            return (false, false);
         }
         // `arrow` scales `when_caused_by_living_non_player`: a mob's shot.
         let damage = if self.mobs.entities.contains_key(&shooter) {
@@ -1832,14 +1837,14 @@ impl InstanceDir {
             damage
         };
         if damage <= 0.0 {
-            return false;
+            return (false, false);
         }
         let target_pose = self.members[&target].pending.lock().unwrap().latest;
         let mut blocked = false;
         let (old_inv, dmg_type, fresh, next_vel) = {
             let mut game = shared.lock().unwrap();
             if !game.item_active {
-                return false;
+                return (false, false);
             }
             let arrow_type = if trident {
                 game.damage_types.trident
@@ -1862,7 +1867,7 @@ impl InstanceDir {
                 now,
             ) {
                 match outcome {
-                    BlockOutcome::Full => return true,
+                    BlockOutcome::Full => return (true, false),
                     BlockOutcome::Partial(remaining) => {
                         blocked = true;
                         damage = remaining;
@@ -1886,7 +1891,7 @@ impl InstanceDir {
                     || self.mobs.entities.contains_key(&shooter),
             };
             let Some((_, fresh)) = game.hurt_with_armor(damage, now, true, hit_source) else {
-                return false;
+                return (false, false);
             };
             game.schedule_regen(now);
             let resistance = if game.item_config.policy != gameplay::InventoryPolicy::ArenaKit {
@@ -1942,7 +1947,7 @@ impl InstanceDir {
             let pkt = pvp::game_event(6, 0.0);
             self.critical(shooter, gameplay::Delivery::packets(None, vec![pkt]));
         }
-        false
+        (blocked, true)
     }
 
     /// `AbstractArrow.doPostHurtEffects`: a tipped arrow applies its
@@ -7591,7 +7596,9 @@ impl InstanceDir {
                                 loaded.map_or(0, |l| l.explosions),
                             );
                         } else {
-                            self.sim_spawn_arrow(id, origin, vel, 2.0, false, false, payload, now);
+                            self.sim_spawn_arrow(
+                                id, origin, vel, 2.0, false, false, 0, payload, now,
+                            );
                         }
                         self.sound(id, "minecraft:item.crossbow.shoot", origin);
                         self.critical(
@@ -8055,9 +8062,15 @@ impl InstanceDir {
                             } else {
                                 45
                             };
+                            let mut thrown = pvp::Item::Empty;
                             if game.mode != 1
                                 && game.item_config.policy != gameplay::InventoryPolicy::ArenaKit
                             {
+                                thrown = game.inventory.slots[hand_slot];
+                                // `TridentItem.releaseUsing`:
+                                // `hurtWithoutBreaking(1)` — the throw wear
+                                // the pickup stack carries back.
+                                thrown.wear(1);
                                 game.inventory.slots[hand_slot].take(1);
                                 game.inventory.changed();
                                 inv_changed = true;
@@ -8077,6 +8090,8 @@ impl InstanceDir {
                                 origin,
                                 vel,
                                 active.item.enchantment_level(crate::enchant::CHANNELING),
+                                active.item.enchantment_level(crate::enchant::LOYALTY),
+                                thrown,
                             ));
                         }
                     } else if active.kind == gameplay::UseKind::Crossbow
@@ -8137,7 +8152,7 @@ impl InstanceDir {
                 }
                 if let Some((origin, vel, crit, payload, power)) = arrow_launch
                     && self
-                        .sim_spawn_arrow(id, origin, vel, 2.0, crit, false, payload, now)
+                        .sim_spawn_arrow(id, origin, vel, 2.0, crit, false, 0, payload, now)
                         .is_some()
                 {
                     // `BowItem.releaseUsing`: ARROW_SHOOT at the player's
@@ -8156,7 +8171,7 @@ impl InstanceDir {
                         pitch,
                     );
                 }
-                if let Some((origin, vel, channeling)) = trident_launch {
+                if let Some((origin, vel, channeling, loyalty, thrown)) = trident_launch {
                     // `TridentItem.releaseUsing` plays the throw sound at the
                     // trident entity (`PLAYERS`, 1, 1).
                     if let Some(trident_id) = self.sim_spawn_arrow(
@@ -8166,11 +8181,13 @@ impl InstanceDir {
                         8.0,
                         false,
                         true,
+                        loyalty,
                         super::entities::ArrowPayload::None,
                         now,
                     ) {
                         if let Some(proj) = self.sim.arrows.get_mut(&trident_id) {
                             proj.trident_channeling = channeling;
+                            proj.pickup_item = thrown;
                         }
                         let mut bytes = [0u8; 8];
                         let _ = openssl::rand::rand_bytes(&mut bytes);

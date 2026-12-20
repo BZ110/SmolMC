@@ -77,6 +77,10 @@ pub const KNOCKBACK: u8 = 17;
 pub const RIPTIDE: u8 = 32;
 /// `enchantment/channeling.json` — registry index 5 (alphabetical order).
 pub const CHANNELING: u8 = 5;
+/// `enchantment/loyalty.json` — registry index 19 (alphabetical order).
+/// `ThrownTrident.ID_LOYALTY` (entity data index 11) carries the level;
+/// `ThrownTrident.tick` returns the trident to its owner once dealt.
+pub const LOYALTY: u8 = 19;
 /// `enchantment/vanishing_curse.json` — registry index 41 (alphabetical
 /// order). `Player.destroyVanishingCursedItems` removes PREVENT_EQUIPMENT_DROP
 /// stacks on death (unless KEEP_INVENTORY).

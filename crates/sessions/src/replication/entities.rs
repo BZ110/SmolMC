@@ -36,6 +36,40 @@ pub(super) fn alloc_sim_id() -> Option<i32> {
         .ok()
 }
 
+/// `AABB.clip` entry point of the segment `from -> to` through the box
+/// (slab method), or None when the segment misses the box.
+fn clip_entry(b: ([f64; 3], [f64; 3]), from: [f64; 3], to: [f64; 3]) -> Option<[f64; 3]> {
+    let mut t0 = 0.0f64;
+    let mut t1 = 1.0f64;
+    for i in 0..3 {
+        let d = to[i] - from[i];
+        if d.abs() < 1e-12 {
+            if from[i] < b.0[i] || from[i] > b.1[i] {
+                return None;
+            }
+        } else {
+            let mut ta = (b.0[i] - from[i]) / d;
+            let mut tb = (b.1[i] - from[i]) / d;
+            if ta > tb {
+                std::mem::swap(&mut ta, &mut tb);
+            }
+            t0 = t0.max(ta);
+            t1 = t1.min(tb);
+            if t0 > t1 {
+                return None;
+            }
+        }
+    }
+    if t0 <= 0.0 || t0 > 1.0 {
+        return None;
+    }
+    Some([
+        from[0] + t0 * (to[0] - from[0]),
+        from[1] + t0 * (to[1] - from[1]),
+        from[2] + t0 * (to[2] - from[2]),
+    ])
+}
+
 fn sim_cell(pos: [f64; 3]) -> ChunkPos {
     ChunkPos {
         x: (pos[0].floor() as i32).div_euclid(16),
@@ -158,13 +192,41 @@ pub(super) struct Arrow {
     /// release (post-attack: bolt + thunder on a thundering, sky-visible
     /// victim that took the hit).
     pub(super) trident_channeling: u8,
+    /// `ThrownTrident.ID_LOYALTY` (entity data index 11), captured from the
+    /// thrown stack at release.
+    loyalty: u8,
+    /// `ThrownTrident.dealtDamage`: set by `onHitEntity` (and by the
+    /// in-ground timeout, not modelled). A Loyalty trident starts its
+    /// return on the next tick once dealt.
+    dealt: bool,
+    /// `clientSideReturnTridentTickCount != 0`: the single
+    /// `item.trident.return` sound has played.
+    return_sound: bool,
+    /// `AbstractArrow.pickupItemStack`: the thrown stack with the throw
+    /// wear (`TridentItem.releaseUsing` `hurtWithoutBreaking(1)`), handed
+    /// to the owner by `player.take` on pickup or dropped at +0.1 y for a
+    /// spectator owner.
+    pub(super) pickup_item: pvp::Item,
+    /// Physics passes completed (`Entity.tickCount`; the outbound hit
+    /// margin keys off it).
+    age: u32,
+    /// Player-fired projectile spawned while a scheduled pass was already
+    /// due: that pass (vanilla's connection phase applies the packet AFTER
+    /// the level phase) is a no-op physics tick. Spawned with a future
+    /// deadline, the first scheduled pass is the true first tick.
+    /// Mob/dispenser fire happens inside the pass, already after the
+    /// arrow tick phase.
+    fresh: bool,
     /// `TippedArrowItem`/`SpectralArrowItem` payload, applied only when the
     /// hit deals damage (`AbstractArrow.doPostHurtEffects`).
     payload: ArrowPayload,
     crit: bool,
     stuck: bool,
     stuck_pos: [i32; 3],
-    stuck_at: Instant,
+    /// `AbstractArrow.shakeTime`: `onHitBlock` sets 7 at landing and
+    /// `tick` decrements it on every stuck pass; `playerTouch` only takes
+    /// the arrow once it reaches 0 (pickup at landing tick + 7 exactly).
+    shake: u8,
     despawn_at: Instant,
     viewers: HashSet<i32>,
 }
@@ -681,6 +743,7 @@ impl InstanceDir {
         damage: f32,
         crit: bool,
         trident: bool,
+        loyalty: u8,
         payload: ArrowPayload,
         now: Instant,
     ) -> Option<i32> {
@@ -716,6 +779,11 @@ impl InstanceDir {
         if let Some(pkt) = crit_pkt {
             initial.push(pkt);
         }
+        // `ThrownTrident.ID_LOYALTY` (index 11): a Loyalty trident carries
+        // its level in the spawn data; the return physics read it back.
+        if trident && loyalty > 0 {
+            initial.push(pvp::entity_data_byte(id, 11, loyalty));
+        }
         if payload == ArrowPayload::Flame {
             initial.push(pvp::entity_shared_flags(id, 1));
         }
@@ -724,17 +792,35 @@ impl InstanceDir {
             id,
             Arrow {
                 shooter,
-                pickup_allowed: self.members.contains_key(&shooter),
+                // `setOwner` upgrades DISALLOWED to ALLOWED for a Player
+                // owner; `ArrowItem.asProjectile` sets ALLOWED directly for
+                // a dispensed (owner-less) arrow; a mob shot keeps
+                // DISALLOWED.
+                pickup_allowed: shooter == 0 || self.members.contains_key(&shooter),
                 position,
                 velocity,
                 damage,
                 trident,
                 trident_channeling: 0,
+                loyalty,
+                dealt: false,
+                return_sound: false,
+                pickup_item: pvp::Item::Empty,
+                age: 0,
+                // Player-fired projectiles spawn between ticks; vanilla
+                // applies the packet in the tick's connection phase (AFTER
+                // the level phase), so a scheduled pass that is already due
+                // (it fires before the next clock advance) must not move
+                // the arrow — skip it. When the next deadline is still
+                // future, the first scheduled pass is the projectile's true
+                // first tick (no skip). Mob/dispenser fire happens inside
+                // the pass, already after the arrow tick phase.
+                fresh: self.members.contains_key(&shooter) && self.item_next <= now,
                 payload,
                 crit,
                 stuck: false,
                 stuck_pos: [0; 3],
-                stuck_at: now,
+                shake: 0,
                 despawn_at: now + Duration::from_secs(60),
                 viewers,
             },
@@ -2286,9 +2372,17 @@ impl InstanceDir {
                 if ctx.terrain.block(arrow.stuck_pos).info().boxes.is_empty() {
                     arrow.stuck = false;
                     arrow.velocity = [0., -0.05, 0.];
-                } else if now >= arrow.stuck_at + Duration::from_millis(500) {
-                    if arrow.pickup_allowed
-                        && let Some(picker) = self.sim_try_pickup_arrow(arrow.position)
+                } else {
+                    // `AbstractArrow.tick`: `if (shakeTime > 0) --shakeTime`
+                    // on every stuck pass. The touch loop runs in the
+                    // player's own tick, after this entity phase, and only
+                    // takes the arrow once shakeTime reaches 0.
+                    if arrow.shake > 0 {
+                        arrow.shake -= 1;
+                    }
+                    if arrow.shake == 0
+                        && arrow.pickup_allowed
+                        && let Some(picker) = self.sim_try_pickup_arrow(&arrow)
                     {
                         let viewers = std::mem::take(&mut arrow.viewers);
                         for v in &viewers {
@@ -2303,7 +2397,164 @@ impl InstanceDir {
                     }
                     self.sim.arrows.insert(id, arrow);
                     continue;
-                } else {
+                }
+            }
+            // `MinecraftServer.tickChildren`: player packets run in the
+            // connection phase AFTER the level phase, so a player-fired
+            // projectile's first scheduled pass is a no-op physics tick
+            // (the spawn packet lands after this tick's entity iteration).
+            if arrow.fresh {
+                arrow.fresh = false;
+                self.sim.arrows.insert(id, arrow);
+                continue;
+            }
+            arrow.age += 1;
+            // `ThrownTrident.tick`: the Loyalty return once the trident
+            // dealt damage; `Player.aiStep` picks it up in the same pass.
+            if arrow.trident && arrow.loyalty > 0 && arrow.dealt {
+                let owner = self.members.get(&arrow.shooter);
+                let shared = owner.and_then(|m| m.game.clone());
+                let pose = owner.map(|m| m.pending.lock().unwrap().latest);
+                let (dead, mode) = shared.as_ref().map_or((true, 0), |g| {
+                    let g = g.lock().unwrap();
+                    (g.dead, g.mode)
+                });
+                if shared.is_some() && (dead || mode == 3) {
+                    // `isAcceptibleReturnOwner` false (dead or spectator
+                    // owner): `spawnAtLocation(level, getPickupItem(),
+                    // 0.1F)` at the trident, then `discard()`; no return
+                    // sound.
+                    let pos = arrow.position;
+                    let lift = [pos[0], pos[1] + f64::from(0.1f32), pos[2]];
+                    let stack = arrow.pickup_item;
+                    let mut pkts = Vec::new();
+                    if let Some(nid) = alloc_sim_id() {
+                        pkts.push(pvp::spawn_entity(
+                            nid,
+                            pvp::ENTITY_ITEM,
+                            lift,
+                            [0.0; 3],
+                            0,
+                            0,
+                            0,
+                        ));
+                        pkts.push(pvp::entity_data_stack(nid, 8, stack));
+                    }
+                    if !pkts.is_empty() {
+                        let recipients: HashSet<i32> = arrow
+                            .viewers
+                            .iter()
+                            .copied()
+                            .chain(std::iter::once(arrow.shooter))
+                            .collect();
+                        for v in recipients {
+                            self.critical(v, gameplay::Delivery::packets(None, pkts.clone()));
+                        }
+                    }
+                    self.sim_despawn(id, std::mem::take(&mut arrow.viewers));
+                    continue;
+                }
+                if let (Some(shared), Some(pose)) = (shared, pose) {
+                    let feet = pose.state.position;
+                    let eye_y = feet[1] + if pose.state.crouching { 1.27 } else { 1.62 };
+                    let vec = [
+                        feet[0] - arrow.position[0],
+                        eye_y - arrow.position[1],
+                        feet[2] - arrow.position[2],
+                    ];
+                    // `setPosRaw(x, y + vec.y * 0.015 * loyalty, z)` then
+                    // `setDeltaMovement(delta.scale(0.95) +
+                    // normalize(vec) * 0.05 * loyalty)`.
+                    arrow.position[1] += vec[1] * 0.015 * f64::from(arrow.loyalty);
+                    let len = (vec[0] * vec[0] + vec[1] * vec[1] + vec[2] * vec[2])
+                        .sqrt()
+                        .max(1e-9);
+                    let acc = 0.05 * f64::from(arrow.loyalty);
+                    for i in 0..3 {
+                        arrow.velocity[i] = arrow.velocity[i] * 0.95 + vec[i] / len * acc;
+                    }
+                    if !arrow.return_sound {
+                        arrow.return_sound = true;
+                        let mut seed = [0u8; 8];
+                        let _ = openssl::rand::rand_bytes(&mut seed);
+                        self.sim_send_sound(
+                            arrow.position,
+                            pvp::positioned_sound(
+                                "minecraft:item.trident.return",
+                                arrow.position,
+                                i64::from_be_bytes(seed),
+                                6,
+                                10.0,
+                                1.0,
+                            ),
+                        );
+                    }
+                    // `AbstractArrow.tick` without physics: move, inertia.
+                    for i in 0..3 {
+                        arrow.position[i] += arrow.velocity[i];
+                    }
+                    for i in 0..3 {
+                        arrow.velocity[i] *= 0.99;
+                    }
+                    let snap = EntitySnapshot {
+                        position: arrow.position,
+                        rotation: [0.; 2],
+                        on_ground: false,
+                        crouching: false,
+                        sprinting: false,
+                    };
+                    let update = vec![
+                        presence::position(id, snap),
+                        pvp::velocity(id, arrow.velocity),
+                    ];
+                    self.sim_sync_viewers(id, arrow.position, &mut arrow.viewers, &[], &update);
+                    // `Player.aiStep`: the owner's pickup area is its box
+                    // inflated (1.0, 0.5, 1.0); the trident box is
+                    // ±0.25 wide and 0.5 tall from its position.
+                    let area = (
+                        [feet[0] - 1.3, feet[1] - 0.5, feet[2] - 1.3],
+                        [feet[0] + 1.3, feet[1] + 2.3, feet[2] + 1.3],
+                    );
+                    let tbox = (
+                        [
+                            arrow.position[0] - 0.25,
+                            arrow.position[1],
+                            arrow.position[2] - 0.25,
+                        ],
+                        [
+                            arrow.position[0] + 0.25,
+                            arrow.position[1] + 0.5,
+                            arrow.position[2] + 0.25,
+                        ],
+                    );
+                    let hit_area = (0..3).all(|i| tbox.0[i] < area.1[i] && tbox.1[i] > area.0[i]);
+                    if hit_area {
+                        let taken = {
+                            let mut g = shared.lock().unwrap();
+                            g.inventory.insert(arrow.pickup_item).count() == 0
+                        };
+                        if taken {
+                            // `player.take(this, 1)` + `discard()`.
+                            let recipients: HashSet<i32> = arrow
+                                .viewers
+                                .iter()
+                                .copied()
+                                .chain(std::iter::once(arrow.shooter))
+                                .collect();
+                            for v in recipients {
+                                self.critical(
+                                    v,
+                                    gameplay::Delivery::packets(
+                                        None,
+                                        vec![wire::take(id, arrow.shooter, 1)],
+                                    ),
+                                );
+                            }
+                            self.inventory_sync(arrow.shooter);
+                            self.sim_despawn(id, std::mem::take(&mut arrow.viewers));
+                            continue;
+                        }
+                    }
                     self.sim.arrows.insert(id, arrow);
                     continue;
                 }
@@ -2339,13 +2590,19 @@ impl InstanceDir {
                     arrow.position[1] + arrow.velocity[1] * frac,
                     arrow.position[2] + arrow.velocity[2] * frac,
                 ];
-                let found = self
-                    .sim_find_arrow_target(arrow.shooter, probe)
-                    .or_else(|| self.sim_find_mob_target(arrow.shooter, probe))
-                    // `Projectile.canHitEntity` → `Entity.canBeHitByProjectile`
-                    // → `Player.isPickable`: a spectator is never hit, the
-                    // projectile passes through.
-                    .filter(|&t| self.player_hit_by_projectile(t));
+                let found = if arrow.trident && arrow.dealt {
+                    // `ThrownTrident.findHitEntity`: a trident that already
+                    // dealt damage no longer hits entities — it keeps
+                    // flying after its hit.
+                    None
+                } else {
+                    self.sim_find_arrow_target(arrow.shooter, probe)
+                        .or_else(|| self.sim_find_mob_target(arrow.shooter, probe))
+                        // `Projectile.canHitEntity` → `Entity.canBeHitByProjectile`
+                        // → `Player.isPickable`: a spectator is never hit, the
+                        // projectile passes through.
+                        .filter(|&t| self.player_hit_by_projectile(t))
+                };
                 if let Some(target) = found {
                     hit_player = Some((target, probe));
                     break;
@@ -2456,7 +2713,7 @@ impl InstanceDir {
                         1.0,
                     );
                 } else {
-                    let blocked = self.apply_arrow_hit(
+                    let (_blocked, damaged) = self.apply_arrow_hit(
                         arrow.shooter,
                         id,
                         target,
@@ -2467,42 +2724,79 @@ impl InstanceDir {
                         arrow.payload,
                         now,
                     );
-                    if !blocked
-                        && self.members.get(&target).is_some_and(|m| {
-                            m.game.as_ref().is_some_and(|g| g.lock().unwrap().mode == 1)
-                        })
-                    {
-                        // `hitTargetOrDeflectSelf` →
-                        // `projectileReceivesSideEffectsOnHit` else-branch:
-                        // a creative player reverses the arrow (REVERSE,
-                        // power 0.2 → delta × −0.1); it survives the hit
-                        // and never passes the target.
-                        arrow.velocity = [
-                            arrow.velocity[0] * -0.1,
-                            arrow.velocity[1] * -0.1,
-                            arrow.velocity[2] * -0.1,
-                        ];
-                        self.sim.arrows.insert(id, arrow);
-                        continue;
+                    if !damaged {
+                        // `hurtOrSimulate` false (full shield block,
+                        // creative player, PvP off, invulnerability
+                        // window): the
+                        // `projectileReceivesSideEffectsOnHit` else-branch —
+                        // REVERSE deflection (power 0.2 → delta × −0.1);
+                        // the arrow survives the hit and never passes the
+                        // target. A trident's REVERSE powers are
+                        // (0.02, 0.2, 0.02) and it counts as dealt
+                        // (Loyalty returns) — the trident branch below
+                        // handles it.
+                        if !arrow.trident {
+                            arrow.velocity = [
+                                arrow.velocity[0] * -0.1,
+                                arrow.velocity[1] * -0.1,
+                                arrow.velocity[2] * -0.1,
+                            ];
+                            self.sim.arrows.insert(id, arrow);
+                            continue;
+                        }
                     }
-                    if !blocked {
-                        self.sim_sound_near(
-                            probe,
-                            if arrow.trident {
-                                "minecraft:item.trident.hit"
-                            } else {
-                                "minecraft:entity.arrow.hit"
-                            },
-                            1.0,
-                        );
+                    if arrow.trident {
+                        // `ThrownTrident.onHitEntity`: TRIDENT_HIT plays
+                        // whether or not the hurt succeeded
+                        // (`projectileReceivesSideEffectsOnHit` is true for
+                        // players either way).
+                        self.sim_sound_near(probe, "minecraft:item.trident.hit", 1.0);
+                    } else if damaged {
+                        self.sim_sound_near(probe, "minecraft:entity.arrow.hit", 1.0);
                     }
-                    if !blocked && arrow.trident && arrow.trident_channeling > 0 {
+                    if damaged && arrow.trident && arrow.trident_channeling > 0 {
                         // `ThrownTrident.onHitEntity` post-attack effects
                         // (hurt succeeded): `channeling.json`. LIMIT: player
                         // victims only (the audited rows); mob victims take
                         // the trident damage without the bolt.
                         self.channeling_strike(target, &ctx.terrain);
                     }
+                }
+                if arrow.trident {
+                    // `ThrownTrident.onHitEntity`: `dealtDamage` is set on
+                    // any entity hit; the REVERSE deflection keeps the
+                    // trident flying (no despawn). For a player victim the
+                    // hit point is the clip entry through the target box
+                    // inflated by the age margin (ported
+                    // `getEntityHitResult`), which the return sound and
+                    // the spectator drop key off.
+                    arrow.dealt = true;
+                    if let Some(pose) = self
+                        .members
+                        .get(&target)
+                        .map(|m| m.pending.lock().unwrap().latest)
+                    {
+                        let m =
+                            f64::from(0.0f32.max(0.3f32.min(((arrow.age as f32) - 2.0) / 20.0)));
+                        let p = pose.state.position;
+                        let box_ = (
+                            [p[0] - 0.3 - m, p[1] - m, p[2] - 0.3 - m],
+                            [p[0] + 0.3 + m, p[1] + 1.8 + m, p[2] + 0.3 + m],
+                        );
+                        let from = arrow.position;
+                        let to = [
+                            from[0] + arrow.velocity[0],
+                            from[1] + arrow.velocity[1],
+                            from[2] + arrow.velocity[2],
+                        ];
+                        if let Some(entry) = clip_entry(box_, from, to) {
+                            arrow.position = entry;
+                        }
+                    }
+                    let v = arrow.velocity;
+                    arrow.velocity = [v[0] * -0.01, v[1] * -0.1, v[2] * -0.01];
+                    self.sim.arrows.insert(id, arrow);
+                    continue;
                 }
                 self.sim_despawn(id, arrow.viewers);
                 continue;
@@ -2512,7 +2806,9 @@ impl InstanceDir {
                 arrow.velocity = [0.; 3];
                 arrow.stuck = true;
                 arrow.stuck_pos = bp;
-                arrow.stuck_at = now;
+                // `AbstractArrow.onHitBlock`: `setInGround(true)`,
+                // `shakeTime = 7`, position backed off 0.05 from the face.
+                arrow.shake = 7;
                 self.sim_sound_near(probe, "minecraft:entity.arrow.hit", 1.0);
                 let (pitch, yaw) = dir_angles([0., 0., 1.]);
                 let spawn = vec![pvp::spawn_entity(
@@ -2534,6 +2830,9 @@ impl InstanceDir {
                 let update = vec![
                     presence::position(id, snap),
                     pvp::velocity(id, arrow.velocity),
+                    // `IN_GROUND` (index 10, BOOLEAN): `setInGround(true)`
+                    // syncs to every tracked viewer.
+                    pvp::entity_data_bool(id, 10, true),
                 ];
                 self.sim_sync_viewers(id, arrow.position, &mut arrow.viewers, &spawn, &update);
                 self.sim.arrows.insert(id, arrow);
@@ -2944,8 +3243,18 @@ impl InstanceDir {
         None
     }
 
-    fn sim_try_pickup_arrow(&self, pos: [f64; 3]) -> Option<i32> {
+    /// `Player.aiStep` touch loop into `AbstractArrow.playerTouch`: a stuck
+    /// arrow is taken by any player whose pickup query box covers it.
+    /// `ThrownTrident.playerTouch` additionally gates by ownership
+    /// (`ownedBy(player) || getOwner() == null`), so a bystanding player
+    /// can never collect someone else's trident. `tryPickup` hands over
+    /// `getPickupItem()` — the captured thrown stack for tridents, a plain
+    /// arrow otherwise.
+    fn sim_try_pickup_arrow(&self, arrow: &Arrow) -> Option<i32> {
         for (&pid, member) in &self.members {
+            if arrow.trident && arrow.shooter != 0 && pid != arrow.shooter {
+                continue;
+            }
             let Some(game) = &member.game else {
                 continue;
             };
@@ -2954,10 +3263,10 @@ impl InstanceDir {
                 continue;
             }
             let p = pose.state.position;
-            if (pos[0] - p[0]).abs() > 1.2
-                || (pos[2] - p[2]).abs() > 1.2
-                || pos[1] < p[1] - 0.5
-                || pos[1] > p[1] + 2.1
+            if (arrow.position[0] - p[0]).abs() > 1.2
+                || (arrow.position[2] - p[2]).abs() > 1.2
+                || arrow.position[1] < p[1] - 0.5
+                || arrow.position[1] > p[1] + 2.1
             {
                 continue;
             }
@@ -2969,7 +3278,12 @@ impl InstanceDir {
             {
                 continue;
             }
-            if g.inventory.insert(Item::Arrow) == Item::Empty {
+            let held = if arrow.pickup_item != Item::Empty {
+                arrow.pickup_item
+            } else {
+                Item::Arrow
+            };
+            if g.inventory.insert(held) == Item::Empty {
                 return Some(pid);
             }
         }

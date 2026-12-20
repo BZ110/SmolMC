@@ -338,6 +338,7 @@ impl InstanceDir {
                             2.0,
                             false,
                             false,
+                            0,
                             super::entities::ArrowPayload::None,
                             now,
                         )

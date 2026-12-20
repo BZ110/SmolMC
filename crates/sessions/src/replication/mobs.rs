@@ -2930,6 +2930,7 @@ impl InstanceDir {
                         2.0,
                         false,
                         throw_trident,
+                        0,
                         super::entities::ArrowPayload::None,
                         now,
                     )

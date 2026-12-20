@@ -641,6 +641,18 @@ pub fn entity_data_byte(id: i32, index: u8, value: u8) -> Vec<u8> {
     o.byte(255);
     o.finish()
 }
+/// BOOLEAN metadata entry at an arbitrary index (serializer 8,
+/// `EntityDataSerializers.BOOLEAN`): `AbstractArrow.IN_GROUND` (index 10,
+/// set by `onHitBlock`) is the user.
+pub fn entity_data_bool(id: i32, index: u8, value: bool) -> Vec<u8> {
+    let mut o = Encoder::new(0x65);
+    o.varint(id);
+    o.byte(index);
+    o.varint(8);
+    o.byte(u8::from(value));
+    o.byte(255);
+    o.finish()
+}
 /// ITEM_STACK metadata entry at an arbitrary index (serializer 7,
 /// `EntityDataSerializers.ITEM_STACK`): `ItemEntity.DATA_ITEM` (index 8,
 /// the dropped stack) is the user.
