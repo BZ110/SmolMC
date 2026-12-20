@@ -28,12 +28,22 @@
 //!   summonable-kind rows; amphibians were NOT covered there — grep) —
 //!   mechanism CITED, species rows NEW here.
 //!
-//! SmolMC mask ordering: every scenario runs its terrain fixtures and then
-//! its FIRST `/summon` — on SmolMC that summon answers the uniform
-//! `commands.summon.failed` (MobKind roster, `handlers.rs:1199-1201`), so the
-//! designed-red mask point is identical per row (the `edge_tax_equine`
-//! pattern). `weather clear` / gamerule hygiene therefore run AFTER the
-//! summon (they are stock-side contamination guards, never mask points).
+//! SmolMC mask ordering (HISTORY — superseded by U6, 2026-12-20): every
+//! scenario used to run its terrain fixtures and then its FIRST `/summon`,
+//! which answered the uniform `commands.summon.failed` (the
+//! `edge_tax_equine` pattern, old `handlers.rs:1199-1201` cite). At main
+//! `1f246bd` the axolotl IS rostered (`mobs.rs:109`/:199; the CURRENT
+//! roster-miss refusal is `handlers.rs:1506`) so the summons succeed and
+//! every row now runs its real assertions: A1-A3 defect reds (the mob air
+//! value is never wire-synced — pairing `mobs.rs spawn_packets` :1002-1058
+//! carries no index 1), A4/A5 defect reds (no play-dead concept), A6
+//! defect red (no Bucketable/mob-capture). A7/A8 are RE-MASKED setup rows
+//! (A7: `FromBucket:1b` is dropped by the SpawnMob field list
+//! `handlers.rs:1514-1531` — U2 ruling; A8: the tadpole summon is refused
+//! at `handlers.rs:1506` — Ruling C). Per-row outcome notes sit above each
+//! fn; the support-module SmolMC-surface block carries the family record.
+//! `weather clear` / gamerule hygiene still run AFTER the summon (they are
+//! stock-side contamination guards, never mask points).
 
 use super::edge_tax_amphibian_support::*;
 use crate::vanilla_likeness::harness::Spec;
@@ -114,6 +124,12 @@ async fn summon_schedule_axolotls(b: &Backend, c: &Client) -> Vec<i32> {
 /// the wanderer into the reset branch inside the window); the dry-out
 /// DAMAGE side at `{Air:-15}` is the `edge_residual_mobs` contract
 /// (CITED), not re-pinned here.
+// U6 UNMASKED — genuine defect red (MISSING): the summon succeeds (the
+// axolotl is rostered, mobs.rs:199) and the row runs to the air-sequence
+// assertion; production never syncs the mob air value (the pairing
+// mobs.rs spawn_packets :1002-1058 carries no index 1; a plain summon
+// leaves air = None, mobs.rs:1196), so the 30-update dry-land stream
+// never exists. No assertion change — the contract is carried by this red.
 async fn sc_axolotl_air_supply_wire_decrements_on_dry_land(b: &Backend) {
     let c = rig(b, OP_AXO, [8.5, 64.0, 8.5]).await;
     // The sealed dry cell pins the subject's land state: the IDLE
@@ -231,6 +247,12 @@ async fn sc_axolotl_air_supply_wire_decrements_on_dry_land(b: &Backend) {
 /// (a fresh world cannot rain within the window anyway,
 /// `ServerLevel.java:195`); the dry-out damage side is `edge_residual_mobs`
 /// (CITED).
+// U6 UNMASKED — genuine defect red (MISSING): `{Air:100}` IS parsed
+// (handlers.rs:1529) so the summon-side premise holds, but the air value
+// is never wire-synced (no index 1 in the mob pairing, mobs.rs
+// spawn_packets :1002-1058) and there is no in-water reset (mobs.rs:2269
+// "LIMIT: no water/rain recovery") — the row fails at its pairing-air
+// anchor. No assertion change.
 async fn sc_axolotl_air_resets_to_max_in_water_once(b: &Backend) {
     let c = rig(b, OP_AIR, [2.5, 64.0, 2.5]).await;
     water_pen(b, &c, POOL_X0, POOL_Z0).await;
@@ -325,6 +347,12 @@ async fn sc_axolotl_air_resets_to_max_in_water_once(b: &Backend) {
 /// with ≥ 1.5 margin for both targets (disclosed lattice); a direct
 /// ENTITY hit would run the same `affectEntitiesAround` (:82-90) so the
 /// row is hit-type agnostic.
+// U6 UNMASKED — genuine defect red (MISSING): NoAI + Air NBT parse
+// (handlers.rs:1524/:1529) and splash potions ARE thrown
+// (combat.rs:7821-7900), but the air pairing anchors (3000/5000/2000)
+// never arrive (mob air never wire-synced, mobs.rs spawn_packets
+// :1002-1058) and `rehydrate` is absent (grep at `1f246bd`) — the row
+// fails at its first pairing anchor. No assertion change.
 async fn sc_axolotl_rehydrate_splash_water_clamped_at_max(b: &Backend) {
     let c = rig(b, OP_HYDRATE, [8.5, 64.0, 8.5]).await;
     let m = c.mark();
@@ -648,6 +676,14 @@ async fn phase2_punches(b: &Backend, c: &Client, mark: usize, x: i32) -> usize {
 /// are disclosed, not asserted; the move/look-control halt is
 /// NOT wire-assertable without a swim-physics port (documented exclusion
 /// in the area doc).
+// U6 UNMASKED — genuine defect red (MISSING): the 5 axolotl summons
+// succeed (Silent:1b is dropped by the SpawnMob field list
+// handlers.rs:1514-1531 — a SECONDARY limit: were play-dead ever
+// implemented, the un-silenced candidates would contaminate the
+// suppression window; recorded, not asserted here). The punches execute,
+// but NO play-dead concept exists (grep at `1f246bd`), so index 19 never
+// appears and the schedule panics at its lattice bound. No assertion
+// change.
 async fn sc_axolotl_play_dead_trigger_heal_and_ambient_suppression(b: &Backend) {
     let c = rig(b, OP_DEAD, [6.5, 64.0, 6.5]).await;
     water_pen(b, &c, POOL_X0, POOL_Z0).await;
@@ -929,6 +965,11 @@ async fn sc_axolotl_play_dead_trigger_heal_and_ambient_suppression(b: &Backend) 
 /// decrement, early erasure.
 /// LIMITS: the trigger is probabilistic (disclosed lattice); the FALSE
 /// packet is observed via a bounded await (T+230 worst case).
+// U6 UNMASKED — genuine defect red (MISSING): same surface as the A4 row
+// (summons succeed; Silent:1b dropped — secondary limit). NO play-dead
+// concept exists (grep at `1f246bd`), so index 19 never appears and the
+// schedule panics at its lattice bound before the duration assertions.
+// No assertion change.
 async fn sc_axolotl_play_dead_duration_exactly_199_ticks(b: &Backend) {
     let c = rig(b, OP_DUR, [6.5, 64.0, 6.5]).await;
     water_pen(b, &c, POOL_X0, POOL_Z0).await;
@@ -1031,6 +1072,15 @@ async fn sc_axolotl_play_dead_duration_exactly_199_ticks(b: &Backend) {
 /// the released axolotl's pairing is asserted at spawn (its later swimming
 /// is irrelevant); the FILLED_BUCKET advancement toast is noise-filtered
 /// by the harness.
+// U6 UNMASKED — stays red as a genuine defect (MISSING): every summon
+// succeeds at the 39-kind roster, the pen/inventory fixtures run, and the
+// capture poke executes — but production has NO Bucketable/mob-capture
+// concept (grep at `1f246bd`: only cow-milk buckets, mobs/husbandry.rs:
+// 185+), so the capture discard never arrives and the row fails at its
+// first asserted phase. Downstream (secondary) limits: `Variant:2` and
+// `Age:-24000` are ALSO dropped by the SpawnMob field list
+// (handlers.rs:1514-1531), so even with Bucketable the variant/baby
+// assertions would need the NBT leg first. No assertion change.
 async fn sc_axolotl_bucket_round_trip_preserves_variant_and_baby(b: &Backend) {
     let c = rig(b, OP_BUCKET, [8.5, 64.0, 8.5]).await;
     pen2(b, 8, 8).await;
@@ -1193,6 +1243,16 @@ async fn sc_axolotl_bucket_round_trip_preserves_variant_and_baby(b: &Backend) {
 /// the flag pairing as false.
 /// LIMITS: the 38-tick window is the `edge_spawn_despawn` instant-despawn
 /// cadence (CITED); random despawn (Mob.checkDespawn) is out of scope here.
+// U6 RE-MASK — setup-blocked (U2 ruling; do NOT ship as a defect red):
+// this row's subject state requires `FromBucket:1b` at summon, and the
+// SpawnMob field list (handlers.rs:1514-1531 at `1f246bd`) has NO
+// from_bucket field (the parser keys are explicit — Air :1529 /
+// Moistness :1530 are the only extra int keys), so the NBT is silently
+// dropped: the FB subject can never pair index 20 = true and the row's
+// first assertion fails on the SETUP premise, not on production
+// behaviour. The axolotl summon itself succeeds (roster miss refusal
+// handlers.rs:1506 does NOT fire here). Re-masked per U2; family mask
+// text in the support module carries the mechanism. No assertion change.
 async fn sc_axolotl_from_bucket_nbt_blocks_instant_despawn(b: &Backend) {
     let c = rig(b, OP_DESPAWN, [0.5, 64.0, 0.5]).await;
     let m = c.mark();
@@ -1286,6 +1346,16 @@ async fn sc_axolotl_from_bucket_nbt_blocks_instant_despawn(b: &Backend) {
 /// axolotl_hunt_targets tag contains tadpole; positions not asserted); the per-id gap
 /// check mixes the two subjects only if a build crossed the ids (the
 /// global per-id count assertions catch that).
+// U6 RE-MASK — setup-blocked (do NOT ship as a defect red): the scene's
+// third summon is `minecraft:tadpole`, ABSENT from the 39-kind roster
+// (`from_name` mobs.rs:175-219 — no Tadpole arm at `1f246bd`; Ruling C
+// stands), so `summon_wait_trim`'s `cmd(..., "commands.summon.success")`
+// panics at `commands.summon.failed` (handlers.rs:1506) — the row never
+// executes. The axolotl W/D legs are unmasked, but the tadpole
+// null-ambient negative is part of THIS row's contract, so the row stays
+// masked as a unit (Ruling C). A future split row (axolotl-only
+// ambients) would be unmaskable — recorded, not shipped. No assertion
+// change.
 async fn sc_axolotl_ambient_variants_water_air_and_tadpole_null(b: &Backend) {
     let c = rig(b, OP_SND, [2.5, 64.0, 2.5]).await;
     water_pen(b, &c, POOL_X0, POOL_Z0).await;

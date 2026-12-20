@@ -334,33 +334,65 @@
 //!   the air-sensitive legs, and T2/T3 keep age-locked/stationary subjects
 //!   in water regardless).
 //!
-//! # SmolMC surface (investigated 2026-12-13, main `58a946a`)
+//! # SmolMC surface (investigated 2026-12-13 at main `58a946a`;
+//! RE-VERIFIED + PARTIALLY UNMASKED 2026-12-20 at main `1f246bd` — U6 wave)
 //!
-//! - `/summon` roster: `MobKind` = 21 kinds
-//!   (`replication/mobs.rs:44-99`); the special-summon roster is
-//!   tnt/lightning_bolt/snowball/egg/ender_pearl/arrow
-//!   (`commands/handlers.rs:1044-1068`); EVERYTHING else →
-//!   `commands.summon.failed` (`handlers.rs:1199-1201`) — the uniform
-//!   setup-mask shape `edge_tax_equine` confirmed (14/14). `/summon`
-//!   carries NO mob NBT (`WorldOp::SpawnMob { kind, pos }`,
-//!   `handlers.rs:920-927` — the ENT-LIFE-01 family).
-//! - No amphibian-adjacent spawn: no natural-spawn pipeline at all
-//!   (edge_natspawn ENT mask), no axolotl/frog/tadpole MobKind.
-//! - Air/breath: PLAYER-only (`gameplay.rs:228-231` `air_supply`/
-//!   `last_synced_air`, initial 300) + a drowning damage class; NO mob air
-//!   system, no `dry_out` applier (the type is registered,
-//!   `damage_catalog.rs:85`, but nothing mob-side applies it — grep).
+//! - `/summon` roster: `MobKind` = 39 kinds (`replication/mobs.rs` enum
+//!   :44-172, `from_name` :175-219); the special-summon roster
+//!   (`commands/handlers.rs summoned()` :1284+) covers 15+ projectiles
+//!   (tnt/lightning_bolt/snowball/egg/ender_pearl/arrow/small_fireball/
+//!   wither_skull/evoker_fangs/fireball/dragon_fireball/wind_charge/...);
+//!   mob-roster MISS → `commands.summon.failed` (`handlers.rs:1506`);
+//!   peaceful + hostile → `commands.summon.failed.peaceful`
+//!   (`handlers.rs:1510`). `/summon` NOW CARRIES mob NBT
+//!   (`WorldOp::SpawnMob` field list `handlers.rs:1514-1531`):
+//!   equipment/body/stand/hang/veh/creeper/owner/NoAI(:1524)/no_gravity/
+//!   uuid/health/anger/**Air**(:1529)/**Moistness**(:1530). Still dropped
+//!   (field-list grep — the parser keys are explicit): Fire,
+//!   home_radius, home_pos, Silent, Variant, Age, FromBucket. The old
+//!   "carries NO mob NBT" claim is STALE.
+//! - **Axolotl IS rostered** (U6 at `1f246bd`): enum `mobs.rs:109`,
+//!   `from_name` :199 `"axolotl"`, NOT hostile (`is_hostile` :445-464
+//!   omits it — no peaceful refusal); max_health 14.0 (:356-357),
+//!   attack 2.0 (:550-551), dims (0.75, 0.42) (:412). The 2026-12-13
+//!   "no axolotl MobKind" claim is STALE for the axolotl leg.
+//! - **FROG/TADPOLE remain ABSENT** (Ruling C stands at `1f246bd`: no
+//!   Frog/Tadpole arm in `from_name` :175-219 — grep) → their rows STAY
+//!   MASKED (uniform setup-mask shape, `edge_tax_equine` precedent).
+//! - Air/breath: the PLAYER air_supply remains (combat.rs:3012-3033,
+//!   initial 300). NEW vs 2026-12-13: a MOB air field exists
+//!   (`mobs.rs:802-804` `pub(super) air: Option<i32>`, default None
+//!   :1196) and axolotl dry-out DAMAGE is implemented (`mobs.rs:2266-
+//!   2300`: out of water `air -= 1`; at `<= -20` → reset 0 + 2.0
+//!   `dry_out`) — but the air value is NEVER wire-synced: the mob
+//!   pairing (`mobs.rs spawn_packets` :1002-1058) carries
+//!   health/flags/equipment only (no index 1), grep finds no other
+//!   mob-air packet path, and there is NO in-water reset
+//!   (`mobs.rs:2269` comment "LIMIT: no water/rain recovery"). The old
+//!   "NO mob air system, no dry_out applier" claim is STALE for the
+//!   damage leg, TRUE for the WIRE leg.
 //! - No play-dead / tongue / metamorphosis / convertTo / age-lock concept
-//!   anywhere in production (grep-verified: `play_dead|tongue|metamorph|
-//!   convert_to|ageUp` → zero hits outside vanilla_likeness).
-//! - Buckets: WaterBucket exists as a fluid item (m1d_probe fluid tests);
-//!   NO Bucketable/mob-capture concept (grep-verified).
-//! - Fall damage: PLAYER-only (`lib.rs:3467-3480` `pose_survival`); mob
-//!   fall damage absent (ENT-edge_phys-06 contract).
-//! => every SmolMC leg of this slice fails at its first `/summon` with the
-//!    uniform `commands.summon.failed` key (a SETUP MASK, recorded per row;
-//!    masks are never omission grounds). Stock witnesses carry the
-//!    contracts.
+//!   anywhere in production (grep RE-verified at `1f246bd`: `play_dead|
+//!   tongue|metamorph|convert_to|ageUp` → zero hits outside
+//!   vanilla_likeness).
+//! - Buckets: NO Bucketable/mob-capture concept (grep RE-verified at
+//!   `1f246bd`: only cow-milk buckets — `mobs/husbandry.rs:185+`,
+//!   combat.rs MilkBucket).
+//! - Splash potions ARE thrown (`combat.rs:7821-7900`
+//!   `ThrowableKind::SplashPotion` + throw sound :7899-7900);
+//!   `rehydrate` ABSENT (grep at `1f246bd`).
+//! - Fall damage: PLAYER-only; mob fall damage absent (ENT-edge_phys-06).
+//! => U6 OUTCOME (2026-12-20, `1f246bd`): the axolotl rows UNMASK (the
+//!    summons succeed at the 39-kind roster) and run real assertions —
+//!    A1-A3 defect reds (mob air never wire-synced), A4/A5 defect reds
+//!    (no play-dead), A6 defect red (no Bucketable) — all MISSING per
+//!    the per-row evidence notes. A7 RE-MASKED (setup requires
+//!    `FromBucket:1b`, which the SpawnMob field list drops — U2 ruling)
+//!    and A8 RE-MASKED (setup requires a tadpole summon, refused at
+//!    `handlers.rs:1506` — Ruling C). The frog/tadpole legs STAY MASKED
+//!    (kinds absent). Mask ID ENT-edge_tax_amphibian-01 UNCHANGED;
+//!    masks are never omission grounds. Stock witnesses carry the
+//!    contracts (axolotl 8/8 stock-first, threads=1, rc=0 at `1f246bd`).
 //!
 //! # Weather (air-row fixtures)
 //!

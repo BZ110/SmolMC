@@ -27,6 +27,49 @@
 
 | ID | Class | Test name(s) | Vanilla expectation & source | Observed behaviour | Minimal reproduction |
 | --- | --- | --- | --- | --- | --- |
-| ENT-edge_tax_amphibian-01 | `MISSING` | All 17 `edge_tax_amphibian_*` scenarios | `SummonCommand` spawns `axolotl`, `frog`, `tadpole` with NBT | `/summon` fails with `commands.summon.failed` (non-`MobKind` roster mask) | `scripts/vanilla_likeness/test.sh vanilla_likeness::entities::edge_tax_amphibian_ -- --test-threads=4` |
+| ENT-edge_tax_amphibian-01 | `MISSING` | All 17 `edge_tax_amphibian_*` scenarios | `SummonCommand` spawns `axolotl`, `frog`, `tadpole` with NBT | `/summon` fails with `commands.summon.failed` (non-`MobKind` roster mask) — **SUPERSEDED for the 8 axolotl rows by the U6 section below (2026-12-20)**; frog/tadpole legs + A7/A8 remain masked | `scripts/vanilla_likeness/test.sh vanilla_likeness::entities::edge_tax_amphibian_ -- --test-threads=4` |
 
-Run `scripts/vanilla_likeness/test.sh vanilla_likeness::entities::edge_tax_amphibian_ -- --test-threads=1`. For stock use the same filter with `VL_REFERENCE_ROOT="$PWD" ... -- --ignored --test-threads=1`.
+## U6 unmask wave (2026-12-20, author — AWAITING VALIDATION)
+
+Scope: the 8 axolotl rows (`edge_tax_amphibian_axolotl.rs`), unmask candidate #11 of
+`.agent-state/SCOUT_UNMASK_MEMO.md`. Base pin: main `1f246bd` (memo cites mapped at
+`e9f2c1b` — all re-verified at the pin; see `.agent-state/agent/runs/unmask-u6-gates/MANIFEST.md`).
+Isolated copy `/tmp/vl-work/ent-unmask-u6`. Edits are COMMENT-ONLY (assert parity 59/59 +
+5/5, assert lines byte-identical; mask ID ENT-edge_tax_amphibian-01 unchanged).
+
+**Surface re-verification at `1f246bd`**: roster = 39 kinds (`mobs.rs` enum :44-172,
+`from_name` :175-219); Axolotl rostered (:109/:199, NOT hostile — no peaceful refusal);
+`/summon` NBT now parsed (`handlers.rs:1514-1531`: equipment/body/stand/hang/veh/creeper/
+owner/NoAI/uuid/health/anger/**Air :1529**/Moistness :1530); roster-miss refusal `handlers.rs:1506`.
+Still dropped: Silent, Variant, Age, **FromBucket**, Fire, home_radius, home_pos.
+Mob dry-out DAMAGE implemented (`mobs.rs:2266-2300`) but the mob air value is NEVER
+wire-synced (pairing `mobs.rs spawn_packets` :1002-1058 — no index 1; no in-water reset).
+No play-dead / Bucketable / rehydrate concepts (grep-verified). Frog/tadpole ABSENT
+(Ruling C stands).
+
+**Stock-first gate**: 8/8 axolotl stock witnesses PASS (threads=1, rc=0, 812.27 s,
+exact named results — `shard-o3k_o34a`; evidence copied to
+`.agent-state/agent/runs/unmask-u6-gates/witnesses/`).
+
+**Per-row outcomes (dual-flip by NAME; flips = 8 reds at the summon setup → 8 reds at
+real assertions/setup masks; no pass→fail flips):**
+
+| Row | Test (smolmc name) | Outcome at `1f246bd` | Class |
+|---|---|---|---|
+| A1 | `axolotl_air_supply_wire_decrements_on_dry_land` | UNMASKED → runs; fails at the 30-update air stream (mob air never wire-synced; plain summon leaves air = None, `mobs.rs:1196`) | MISSING (defect red) |
+| A2 | `axolotl_air_resets_to_max_in_water_once` | UNMASKED → runs; fails at the pairing-air anchor (Air NBT parsed `handlers.rs:1529` but never synced; no water reset `mobs.rs:2269`) | MISSING (defect red) |
+| A3 | `axolotl_rehydrate_splash_water_clamped_at_max` | UNMASKED → runs; fails at the pairing anchors (air never synced; rehydrate absent; splash throw itself LIVE `combat.rs:7821-7900`) | MISSING (defect red) |
+| A4 | `axolotl_play_dead_trigger_heal_and_ambient_suppression` | UNMASKED → runs; schedule panics at its lattice bound (no play-dead; index 19 never appears). Secondary limit: Silent:1b dropped (`handlers.rs:1514-1531`) | MISSING (defect red) |
+| A5 | `axolotl_play_dead_duration_exactly_199_ticks` | UNMASKED → runs; same surface as A4 (schedule panic) | MISSING (defect red) |
+| A6 | `axolotl_bucket_round_trip_preserves_variant_and_baby` | UNMASKED → runs; fails at the capture discard (no Bucketable/mob-capture; scene builds, poke executes). Secondary limits: Variant:2/Age:-24000 dropped | MISSING (defect red) |
+| A7 | `axolotl_from_bucket_nbt_blocks_instant_despawn` | **RE-MASKED** (U2 ruling): setup requires `FromBucket:1b`, which the SpawnMob field list drops (`handlers.rs:1514-1531`; Air precedent :1529 shows explicit keys) — never executes a real assertion | SETUP MASK (re-mask, mechanism cited) |
+| A8 | `axolotl_ambient_variants_water_air_and_tadpole_null` | **RE-MASKED**: third summon `minecraft:tadpole` refused (`handlers.rs:1506` — absent from the 39-kind roster; Ruling C) — row never executes; tadpole null-ambient negative is part of this row's contract | SETUP MASK (re-mask, mechanism cited) |
+
+Frog (4 rows — validator U6 F-1 fold; was miscounted 5) + tadpole (5 rows) legs: STAY MASKED (kinds absent at `1f246bd`; Ruling C).
+The 2 arithmetic self-checks unaffected.
+
+Gates: gate-1 compile + rustfmt (copy toolchain); stock-first 8/8 above; smolmc run on
+FINAL bytes (expected shape pre-registered in `unmask-u6-gates/REPORT.txt`); NO gate-4
+mutation round (pre-existing stock-backed law rows). All rows remain AWAITING VALIDATION.
+
+Run: `scripts/vanilla_likeness/test.sh vanilla_likeness::entities::edge_tax_amphibian_ -- --test-threads=1`. For stock use the same filter with `VL_REFERENCE_ROOT="$PWD" ... -- --ignored --test-threads=1`.
