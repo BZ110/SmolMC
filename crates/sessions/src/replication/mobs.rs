@@ -99,6 +99,10 @@ pub enum MobKind {
     /// ATTACK_DAMAGE 2 (Goat.java:106); `RamTarget` rams with
     /// `mob_attack_no_aggro`.
     Goat,
+    /// `EntityTypes.BEE`: `sized(0.55F, 0.5F)`, MAX_HEALTH 10,
+    /// ATTACK_DAMAGE 2 (Bee.java:548); `doHurtTarget` stings with
+    /// `sting` + poison, and the stung bee dies within 1200 ticks.
+    Bee,
     /// `EntityTypes.NAUTILUS`: `AbstractNautilus.createAttributes` MAX_HEALTH
     /// 15, `sized(0.875F, 0.95F)`; BODY slot carries nautilus armor.
     Nautilus,
@@ -178,6 +182,7 @@ impl MobKind {
             "llama" => Some(Self::Llama),
             "shulker" => Some(Self::Shulker),
             "goat" => Some(Self::Goat),
+            "bee" => Some(Self::Bee),
             "nautilus" => Some(Self::Nautilus),
             "ender_dragon" => Some(Self::EnderDragon),
             "strider" => Some(Self::Strider),
@@ -219,6 +224,7 @@ impl MobKind {
             pvp::ENTITY_LLAMA => Some(Self::Llama),
             pvp::ENTITY_SHULKER => Some(Self::Shulker),
             pvp::ENTITY_GOAT => Some(Self::Goat),
+            pvp::ENTITY_BEE => Some(Self::Bee),
             pvp::ENTITY_NAUTILUS => Some(Self::Nautilus),
             pvp::ENTITY_ENDER_DRAGON => Some(Self::EnderDragon),
             pvp::ENTITY_STRAY => Some(Self::Stray),
@@ -255,6 +261,7 @@ impl MobKind {
             Self::Llama => pvp::ENTITY_LLAMA,
             Self::Shulker => pvp::ENTITY_SHULKER,
             Self::Goat => pvp::ENTITY_GOAT,
+            Self::Bee => pvp::ENTITY_BEE,
             Self::Nautilus => pvp::ENTITY_NAUTILUS,
             Self::EnderDragon => pvp::ENTITY_ENDER_DRAGON,
             Self::Stray => pvp::ENTITY_STRAY,
@@ -322,6 +329,8 @@ impl MobKind {
             Self::Shulker => 30.0,
             // `Goat.createAttributes`: MAX_HEALTH 10 (Goat.java:106).
             Self::Goat => 10.0,
+            // `Bee.createAttributes`: MAX_HEALTH 10 (Bee.java:548).
+            Self::Bee => 10.0,
             // `AbstractNautilus.createAttributes`: MAX_HEALTH 15.
             Self::Nautilus => 15.0,
             // `EnderDragon.createAttributes`: MAX_HEALTH 200.
@@ -369,6 +378,8 @@ impl MobKind {
             Self::Shulker => (1.0, 1.0),
             // `EntityTypes.GOAT`: `sized(0.9F, 1.3F)`.
             Self::Goat => (0.9, 1.3),
+            // `EntityTypes.BEE`: `sized(0.55F, 0.5F)`.
+            Self::Bee => (0.55, 0.5),
             // `EntityTypes.NAUTILUS`: `sized(0.875F, 0.95F)`.
             Self::Nautilus => (0.875, 0.95),
             // `EntityTypes.ENDER_DRAGON`: `sized(16.0F, 8.0F)`.
@@ -498,6 +509,8 @@ impl MobKind {
             Self::Wolf => 4.0,
             // `Goat.createAttributes`: ATTACK_DAMAGE 2 (Goat.java:106).
             Self::Goat => 2.0,
+            // `Bee.createAttributes`: ATTACK_DAMAGE 2 (Bee.java:548).
+            Self::Bee => 2.0,
             // `AbstractNautilus.createAttributes`: ATTACK_DAMAGE 3.
             Self::Nautilus => 3.0,
             _ => 0.0,
@@ -526,6 +539,7 @@ impl MobKind {
             Self::Llama => "llama",
             Self::Shulker => "shulker",
             Self::Goat => "goat",
+            Self::Bee => "bee",
             Self::Nautilus => "nautilus",
             Self::EnderDragon => "ender_dragon",
             Self::Stray => "stray",
@@ -541,6 +555,7 @@ impl MobKind {
             Self::LeashKnot => "leash_knot",
             Self::OakBoat => "boat",
             Self::Minecart => "minecart",
+            Self::Bee => "bee",
         }
     }
 
@@ -606,6 +621,7 @@ impl MobKind {
             Self::Llama => vec![],
             Self::Shulker => vec![],
             Self::Goat => vec![],
+            Self::Bee => vec![],
             Self::Nautilus => vec![],
             Self::EnderDragon => vec![],
             // LIMIT: the strider/stray loot tables are the drops lane's;
@@ -725,6 +741,9 @@ pub(super) struct Mob {
     /// `(attacker, expiry)`; `None` until a golem takes a hit. A tamed
     /// `Wolf` uses the same field for `OwnerHurtByTargetGoal` retaliation.
     pub(super) anger_target: Option<(i32, Instant)>,
+    /// `Bee.timeSinceSting`: `Some(t)` once the bee has stung — the death
+    /// roll counts up and kills the bee with `generic` within 1200 ticks.
+    pub(super) stung_time: Option<i32>,
     bow: Option<BowGoal>,
     swell_ticks: i32,
     swelling: bool,
@@ -1088,6 +1107,7 @@ impl InstanceDir {
             chasing_since: None,
             aggressive: false,
             anger_target: None,
+            stung_time: None,
             bow: (kind == MobKind::Skeleton).then(BowGoal::default),
             swell_ticks: 0,
             swelling: false,
@@ -2079,6 +2099,29 @@ impl InstanceDir {
                 }
             }
 
+            // `Bee.customServerAiStep`: after a sting `timeSinceSting`
+            // counts up; every 5th tick a `nextInt(clamp(1200 - t, 1,
+            // 1200))` roll kills the bee with `generic` = its health (at
+            // t = 1200 the bound is 1, so death is guaranteed within
+            // 1200 ticks). The death animation (entity event 3) rides the
+            // impact packets.
+            if mob.kind == MobKind::Bee && mob.death_at.is_none() {
+                if let Some(t) = mob.stung_time {
+                    let t = t + 1;
+                    if t % 5 == 0
+                        && super::entities::random_below((1200 - t).clamp(1, 1200) as u32) == 0
+                    {
+                        let health = mob.health;
+                        self.mobs.entities.insert(id, mob);
+                        self.hurt_mob(id, health, false, now, None, |m, _fresh| {
+                            (m.velocity, vec![pvp::entity_event(id, 3)])
+                        });
+                        continue;
+                    }
+                    mob.stung_time = Some(t);
+                }
+            }
+
             let (half_width, height) = mob.kind.dims();
             let [water, lava] =
                 gameplay::fluid_depths(&ctx.terrain, mob.position, half_width, height);
@@ -2195,18 +2238,24 @@ impl InstanceDir {
             // lasts. It is not `is_hostile`, so gate it on the anger target.
             let wolf_angry =
                 mob.kind == MobKind::Wolf && mob.anger_target.is_some_and(|(_, until)| now < until);
+            // `NeutralMob`: a summoned bee with `AngerTime`/`angry_at` is
+            // angry at that entity and targets it.
+            let bee_angry =
+                mob.kind == MobKind::Bee && mob.anger_target.is_some_and(|(_, until)| now < until);
             if able_to_move
                 && (mob.kind.is_hostile()
                     || wolf_angry
+                    || bee_angry
                     // `RamTarget`: a goat rams the nearest living entity
                     // unconditionally — not `is_hostile` (the peaceful
                     // despawn/summon/sleep gates must not include it).
                     || mob.kind == MobKind::Goat)
             {
-                let nearest = if mob.kind == MobKind::Wolf {
+                let nearest = if mob.kind == MobKind::Wolf || bee_angry {
                     // The anger target is the only candidate; skip the
-                    // nearest-player scan (the wolf does not mob-aggro).
-                    let (aid, _) = mob.anger_target.expect("wolf_angry gate");
+                    // nearest-player scan (neither the wolf nor an angry
+                    // bee mob-aggro).
+                    let (aid, _) = mob.anger_target.expect("anger gate");
                     targets
                         .iter()
                         .find(|&&(pid, _, _)| pid == aid)
@@ -2443,6 +2492,24 @@ impl InstanceDir {
                                 ));
                             }
                         }
+                        // `Bee.doHurtTarget` — the sting: ATTACK_DAMAGE 2
+                        // as `sting` (cause = direct = the bee). The landed
+                        // tail (stinger count, poison, HAS_STUNG, sound,
+                        // `stopBeingAngry`) lands at the melee application
+                        // site below.
+                        MobKind::Bee => {
+                            if dist > 1.2 || !can_see {
+                                navigation_goal = Some((tp, 0.13));
+                            }
+                            if bee_angry && can_see && dist <= 1.7 && now >= mob.attack_cd_until {
+                                mob.attack_cd_until = now + Duration::from_millis(1000);
+                                melee_hit = Some((
+                                    pid,
+                                    mob.kind.attack_damage(),
+                                    crate::damage::id("minecraft:sting").unwrap_or(0),
+                                ));
+                            }
+                        }
                         _ => {}
                     }
                 } else {
@@ -2651,6 +2718,49 @@ impl InstanceDir {
                     }) {
                         let eff = (self.rules.difficulty() as f32 * 0.75) as i32;
                         self.apply_hunger_effect(pid, 140 * eff, now);
+                    }
+                    // `Bee.doHurtTarget` tail: a landed sting syncs the
+                    // victim's stinger count (`LivingEntity`
+                    // `DATA_STINGER_COUNT` 13), poisons per difficulty
+                    // (10 s NORMAL / 18 s HARD, amp 0 — EASY none), sets
+                    // the bee's `HAS_STUNG` flag (Bee data index 18,
+                    // bit 4), plays the sting sound and clears the anger
+                    // (`stopBeingAngry`); the death clock starts.
+                    if self
+                        .mobs
+                        .entities
+                        .get(&id)
+                        .is_some_and(|m| m.kind == MobKind::Bee)
+                    {
+                        self.critical(
+                            pid,
+                            gameplay::Delivery::packets(
+                                None,
+                                vec![pvp::entity_data_int(pid, 13, 1)],
+                            ),
+                        );
+                        let dur = match self.rules.difficulty() {
+                            2 => 200,
+                            3 => 360,
+                            _ => 0,
+                        };
+                        if dur > 0 {
+                            self.apply_potion_effect(
+                                pid,
+                                crate::effects::EffectKind::Poison,
+                                0,
+                                dur,
+                                now,
+                            );
+                        }
+                        if let Some((viewers, pos)) = self.mobs.entities.get_mut(&id).map(|m| {
+                            m.stung_time = Some(0);
+                            m.anger_target = None;
+                            (m.viewers.clone(), m.position)
+                        }) {
+                            self.broadcast_mob(&viewers, vec![pvp::entity_data_byte(id, 18, 4)]);
+                            self.sim_mob_sound(pos, "minecraft:entity.bee.sting", false, 1.0);
+                        }
                     }
                 }
             }

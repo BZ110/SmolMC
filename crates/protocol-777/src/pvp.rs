@@ -437,6 +437,8 @@ pub const ENTITY_LLAMA_SPIT: i32 = 80;
 pub const ENTITY_SHULKER: i32 = 115;
 /// `goat` — generated ENTITY_TYPES index.
 pub const ENTITY_GOAT: i32 = 63;
+/// `bee` — generated ENTITY_TYPES index.
+pub const ENTITY_BEE: i32 = 11;
 /// `block_display` — generated ENTITY_TYPES index.
 pub const ENTITY_BLOCK_DISPLAY: i32 = 15;
 /// `item_display` — generated ENTITY_TYPES index.

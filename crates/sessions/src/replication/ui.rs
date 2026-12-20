@@ -482,6 +482,7 @@ impl InstanceDir {
                 no_ai,
                 uuid,
                 health,
+                anger,
                 reply,
             } => {
                 let spawned = self
@@ -524,6 +525,22 @@ impl InstanceDir {
                     if let Some(h) = health {
                         mob.health = h.max(0.0);
                     }
+                }
+                // `NeutralMob.readPersistentAngerSaveData`: resolve the
+                // `angry_at` UUID to the member; `AngerTime` ticks at 20 TPS.
+                if let Some((uuid, ticks)) = anger
+                    && spawned != 0
+                    && let Some(pid) = self
+                        .members
+                        .iter()
+                        .find(|(_, m)| m.profile.uuid == uuid)
+                        .map(|(id, _)| *id)
+                    && let Some(mob) = self.mobs.entities.get_mut(&spawned)
+                {
+                    mob.anger_target = Some((
+                        pid,
+                        Instant::now() + std::time::Duration::from_millis(ticks.max(0) as u64 * 50),
+                    ));
                 }
                 // The spawn packets went out before the NBT flags landed;
                 // a frame's content follows as its own `DATA_ITEM` update.

@@ -955,6 +955,23 @@ fn bullet_target_delta(nbt: Option<&Value>) -> [f64; 3] {
     [read("TXD"), read("TYD"), read("TZD")]
 }
 
+/// `NeutralMob.readPersistentAngerSaveData`: `AngerTime` (int ticks) +
+/// `angry_at` (UUID). `None` when either is absent.
+fn anger_nbt(nbt: Option<&Value>) -> Option<([u8; 16], i32)> {
+    let Some(Value::Nbt(tag)) = nbt else {
+        return None;
+    };
+    let ticks = match tag.get("AngerTime") {
+        Some(super::snbt::Tag::Int(v)) => *v,
+        Some(super::snbt::Tag::Short(v)) => i32::from(*v),
+        Some(super::snbt::Tag::Byte(v)) => i32::from(*v),
+        Some(super::snbt::Tag::Long(v)) => *v as i32,
+        _ => return None,
+    };
+    let target = uuid_from_tag_key(tag, "angry_at")?;
+    Some((target, ticks))
+}
+
 /// `AbstractHurtingProjectile.accelerationPower` (`acceleration_power`, a
 /// double; default 0). Clamped to the finite `±10` range like `motion`.
 fn acceleration_power(nbt: Option<&Value>) -> f64 {
@@ -1431,6 +1448,7 @@ pub fn summon(ctx: &mut Ctx<'_>) -> R {
             no_ai: no_ai(ctx.arg("nbt")),
             uuid: fixed_uuid(ctx.arg("nbt")),
             health: health(ctx.arg("nbt")),
+            anger: anger_nbt(ctx.arg("nbt")),
             reply: None,
         },
     )?;

@@ -247,6 +247,9 @@ pub enum WorldOp {
         /// `Entity` `Health:[float]` summon NBT — the spawn health (absent
         /// keeps the `Attributes` max).
         health: Option<f32>,
+        /// `NeutralMob.readPersistentAngerSaveData`: `AngerTime` (ticks) +
+        /// `angry_at` UUID — a summoned bee arrives angry at that entity.
+        anger: Option<([u8; 16], i32)>,
         reply: Option<oneshot::Sender<i32>>,
     },
     /// `/kill @e[type=<mob>]`: `Entity.kill` on every mob of `kind`.

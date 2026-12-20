@@ -1564,6 +1564,7 @@ impl Service {
                     no_ai,
                     uuid,
                     health,
+                    anger: None,
                     reply: Some(tx),
                 },
             )

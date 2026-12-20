@@ -8417,6 +8417,7 @@ fn mob_type_name(kind: super::mobs::MobKind) -> &'static str {
         MobKind::Llama => "llama",
         MobKind::Shulker => "shulker",
         MobKind::Goat => "goat",
+        MobKind::Bee => "bee",
         MobKind::Nautilus => "nautilus",
         MobKind::EnderDragon => "ender_dragon",
         MobKind::Stray => "stray",
