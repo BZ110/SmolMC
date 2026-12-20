@@ -1889,6 +1889,35 @@ impl InstanceDir {
         if !self.rules.bool(crate::gamerules::Rule::Pvp) && self.members.contains_key(&shooter) {
             return;
         }
+        // `ServerPlayer.hurtServer`: the causing entity (the shooter) must
+        // be able to harm the target (`canHarmPlayer`), and a creative
+        // target is invulnerable (`Player.hurtServer` → `isInvulnerableTo`).
+        let team_of = |pid: i32| {
+            self.members
+                .get(&pid)
+                .and_then(|m| m.game.as_ref())
+                .and_then(|g| {
+                    g.lock()
+                        .unwrap()
+                        .team_cell
+                        .as_ref()
+                        .map(|c| c.team.load(Relaxed))
+                })
+        };
+        let can = team_of(shooter).map_or(true, |s| {
+            crate::commands::scoreboard::word::can_harm(s, team_of(target).unwrap_or(0))
+        });
+        let hurttable = self
+            .members
+            .get(&target)
+            .and_then(|m| m.game.as_ref())
+            .is_some_and(|g| {
+                let g = g.lock().unwrap();
+                !g.dead && g.mode != 1
+            });
+        if !can || !hurttable {
+            return;
+        }
         let target_pose = self.members[&target].pending.lock().unwrap().latest;
         let mut blocked = false;
         let (old_inv, dmg_type, fresh) = {
@@ -7633,7 +7662,10 @@ impl InstanceDir {
                         if g.mode == 0
                             && g.item_config.policy != gameplay::InventoryPolicy::ArenaKit
                         {
-                            g.inventory.slots[index].wear(1);
+                            // `FishingHook.retrieve` returns 5 for a hooked
+                            // non-item entity; `FishingRodItem.use` applies
+                            // it via `hurtAndBreak`.
+                            g.inventory.slots[index].wear(5);
                             g.inventory.changed();
                             own_pkts.push(g.inventory_packet());
                             own_pkts.push(g.inventory.attributes(id));

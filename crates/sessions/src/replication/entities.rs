@@ -807,7 +807,12 @@ impl InstanceDir {
                     rocket.position[1] + rocket.velocity[1] * frac,
                     rocket.position[2] + rocket.velocity[2] * frac,
                 ];
-                if self.sim_find_arrow_target(rocket.shooter, probe).is_some() {
+                // `FireworkRocketEntity` inherits `Projectile.canHitEntity`:
+                // no team filter; a spectator is not `isPickable`.
+                if self
+                    .sim_find_projectile_target(rocket.shooter, probe)
+                    .is_some()
+                {
                     hit = Some(probe);
                     break;
                 }
@@ -1366,6 +1371,19 @@ impl InstanceDir {
         if let Some(bid) = existing_id
             && let Some(b) = self.sim.bobbers.remove(&bid)
         {
+            // `FishingHook.retrieve`: a hooked entity broadcasts entity
+            // event 31 before the discard; `FishingRodItem.use` then wears
+            // the rod by the returned damage (5 for a non-item hook — the
+            // caller applies it).
+            if b.hooked.is_some() {
+                let pkt = pvp::entity_event(bid, 31);
+                for viewer in &b.viewers {
+                    self.critical(
+                        *viewer,
+                        gameplay::Delivery::packets(None, vec![pkt.clone()]),
+                    );
+                }
+            }
             self.sim_despawn(bid, b.viewers);
             self.sim_sound_near(position, "minecraft:entity.fishing_bobber.retrieve", 1.0);
             if let Some(target) = b.hooked
@@ -1457,6 +1475,15 @@ impl InstanceDir {
             // `Entity.tickCount` advances every server tick; the splash
             // margin reads it at impact.
             t.age += 1;
+            // `ThrowableProjectile.tick`: `applyGravity` (0.03) then
+            // `applyInertia` (drag 0.99) run before the move, and the hit
+            // check reads that same delta; FireCharge has neither.
+            if !matches!(t.kind, ThrowableKind::FireCharge) {
+                t.velocity[1] -= 0.03;
+                for i in 0..3 {
+                    t.velocity[i] *= 0.99;
+                }
+            }
             let mut hit: Option<([f64; 3], [i32; 3], Option<i32>)> = None;
             // `CollisionGetter.clipIncludingBorder`: a projectile leaving the
             // border hits its plane.
@@ -1479,7 +1506,7 @@ impl InstanceDir {
                     t.position[2] + t.velocity[2] * frac,
                 ];
                 if let Some(target) = self
-                    .sim_find_arrow_target(t.owner, probe)
+                    .sim_find_projectile_target(t.owner, probe)
                     .or_else(|| self.sim_find_mob_target(t.owner, probe))
                 {
                     hit = Some((probe, prev_air, Some(target)));
@@ -1520,23 +1547,31 @@ impl InstanceDir {
             if let Some((impact, air_cell, target_player)) = hit {
                 match t.kind {
                     ThrowableKind::EnderPearl => {
-                        let land = [
-                            impact[0],
-                            impact[1].max(f64::from(ctx.terrain.base.bounds.min[1]) + 1.0),
-                            impact[2],
-                        ];
-                        if let Some(member) = self.members.get(&t.owner) {
-                            let dmg_type = member
-                                .game
-                                .as_ref()
-                                .map_or(0, |g| g.lock().unwrap().damage_types.fall);
-                            self.critical(t.owner, gameplay::Delivery::Teleport(land));
+                        // `ThrownEnderpearl.onHit`: the owner teleports to the
+                        // pearl's `oldPosition()` — the pre-move position of
+                        // the hit tick — via `Relative.ROTATION` (relatives
+                        // 24, the `CommandTeleport` encoding), then takes 5
+                        // `minecraft:ender_pearl` damage with no cause or
+                        // direct entity.
+                        let land = t.position;
+                        if self.members.contains_key(&t.owner) {
+                            let dmg_type = crate::damage::id("minecraft:ender_pearl").unwrap_or(0);
+                            self.critical(t.owner, gameplay::Delivery::CommandTeleport(land));
                             self.sim_sound_near(land, "minecraft:entity.player.teleport", 1.0);
                             self.apply_survival_damage(t.owner, 5.0, dmg_type, false);
                         }
                     }
                     ThrowableKind::Snowball | ThrowableKind::Egg => {
-                        if let Some(target) = target_player {
+                        // `Snowball.onHitEntity`/`ThrownEgg.onHitEntity`:
+                        // 0 damage (non-Blaze). A player target returns
+                        // before `LivingEntity.hurtServer` (`Player.
+                        // hurtServer`: `damage == 0.0F ? false`), so no
+                        // DamageEvent, hurt animation, knockback or window;
+                        // mobs keep the modelled hurt. `onHit`: entity event
+                        // 3, then discard.
+                        if let Some(target) = target_player
+                            && self.mobs.entities.contains_key(&target)
+                        {
                             let horiz = (t.velocity[0].powi(2) + t.velocity[2].powi(2))
                                 .sqrt()
                                 .max(0.01);
@@ -1545,30 +1580,17 @@ impl InstanceDir {
                                 0.32,
                                 t.velocity[2] / horiz * 0.4,
                             ];
-                            if self.mobs.entities.contains_key(&target) {
-                                self.mob_hurt(target, 0.01, kb, now);
-                            } else {
-                                let thrown_type = self
-                                    .members
-                                    .get(&target)
-                                    .and_then(|m| m.game.as_ref())
-                                    .map_or(0, |g| g.lock().unwrap().damage_types.thrown);
-                                self.broadcast_critical(
-                                    target,
-                                    vec![
-                                        pvp::damage(target, t.owner, thrown_type),
-                                        pvp::hurt(target, 0.),
-                                    ],
-                                    true,
-                                );
-                                self.critical(
-                                    target,
-                                    gameplay::Delivery::packets(
-                                        None,
-                                        vec![pvp::velocity(target, gameplay::classic_velocity(kb))],
-                                    ),
-                                );
-                            }
+                            self.mob_hurt(target, 0.01, kb, now);
+                        }
+                        let pkt = pvp::entity_event(id, 3);
+                        for viewer in &t.viewers {
+                            // `entity: None` — the projectile is already
+                            // out of the sim map, and a `Some` entity is
+                            // dropped unless the viewer still tracks it.
+                            self.critical(
+                                *viewer,
+                                gameplay::Delivery::packets(None, vec![pkt.clone()]),
+                            );
                         }
                     }
                     ThrowableKind::SplashPotion(kind) => {
@@ -1720,23 +1742,58 @@ impl InstanceDir {
                             if self.mobs.entities.contains_key(&target) {
                                 self.mob_hurt(target, 1.0, [0.0, 0.35, 0.0], now);
                             } else {
-                                let dtype = self
+                                // `DamageSource.getEntity` is the causing
+                                // entity — the owner — so
+                                // `ServerPlayer.hurtServer`'s `canHarmPlayer`
+                                // team gate applies; a creative target is
+                                // invulnerable (`Player.hurtServer` →
+                                // `isInvulnerableTo`). The burst itself is
+                                // unconditional and deals no damage.
+                                let team_of = |pid: i32| {
+                                    self.members
+                                        .get(&pid)
+                                        .and_then(|m| m.game.as_ref())
+                                        .and_then(|g| {
+                                            g.lock()
+                                                .unwrap()
+                                                .team_cell
+                                                .as_ref()
+                                                .map(|c| c.team.load(Relaxed))
+                                        })
+                                };
+                                let can_harm = team_of(t.owner).map_or(true, |owner| {
+                                    crate::commands::scoreboard::word::can_harm(
+                                        owner,
+                                        team_of(target).unwrap_or(0),
+                                    )
+                                });
+                                let hurttable = self
                                     .members
                                     .get(&target)
                                     .and_then(|m| m.game.as_ref())
-                                    .map_or(0, |g| g.lock().unwrap().damage_types.wind_charge);
-                                self.apply_damage_from(
-                                    target,
-                                    1.0,
-                                    gameplay::HitSource {
-                                        damage_type: dtype,
-                                        causing: t.owner,
-                                        direct: id,
-                                        by_player: self.members.contains_key(&t.owner),
-                                        living: true,
-                                    },
-                                    true,
-                                );
+                                    .is_some_and(|g| {
+                                        let g = g.lock().unwrap();
+                                        !g.dead && g.mode != 1
+                                    });
+                                if can_harm && hurttable {
+                                    let dtype = self
+                                        .members
+                                        .get(&target)
+                                        .and_then(|m| m.game.as_ref())
+                                        .map_or(0, |g| g.lock().unwrap().damage_types.wind_charge);
+                                    self.apply_damage_from(
+                                        target,
+                                        1.0,
+                                        gameplay::HitSource {
+                                            damage_type: dtype,
+                                            causing: t.owner,
+                                            direct: id,
+                                            by_player: self.members.contains_key(&t.owner),
+                                            living: true,
+                                        },
+                                        true,
+                                    );
+                                }
                             }
                         }
                         let candidates: Vec<i32> = self.members.keys().copied().collect();
@@ -1783,12 +1840,6 @@ impl InstanceDir {
             }
             for i in 0..3 {
                 t.position[i] += t.velocity[i];
-                if !matches!(t.kind, ThrowableKind::FireCharge) {
-                    t.velocity[i] *= 0.99;
-                }
-            }
-            if !matches!(t.kind, ThrowableKind::FireCharge) {
-                t.velocity[1] -= 0.03;
             }
             let (pitch, yaw) = dir_angles(t.velocity);
             let mut spawn = vec![pvp::spawn_entity(
@@ -1950,7 +2001,9 @@ impl InstanceDir {
                     (b.position[1] + b.velocity[1]).floor() as i32,
                     (b.position[2] + b.velocity[2]).floor() as i32,
                 ];
-                if let Some(target) = self.sim_find_arrow_target(b.caster, b.position) {
+                // `FishingHook` inherits `Projectile.canHitEntity`: no
+                // team filter, and a spectator is not `isPickable`.
+                if let Some(target) = self.sim_find_projectile_target(b.caster, b.position) {
                     b.hooked = Some(target);
                     b.velocity = [0.; 3];
                     hook_meta = Some(pvp::fishing_hook_meta(id, target + 1));
@@ -2806,6 +2859,39 @@ impl InstanceDir {
                 let g = g.lock().unwrap();
                 !g.dead && g.mode != 3
             })
+    }
+
+    /// `Projectile.canHitEntity`: no PvP or team filter — only
+    /// `AbstractArrow.canHitEntity` consults `canHarmPlayer`. A spectator
+    /// is not `isPickable`, so throwables pass through.
+    fn sim_find_projectile_target(&self, shooter: i32, probe: [f64; 3]) -> Option<i32> {
+        for (&pid, member) in &self.members {
+            if pid == shooter {
+                continue;
+            }
+            let Some(game) = &member.game else {
+                continue;
+            };
+            let g = game.lock().unwrap();
+            if g.dead || g.mode == 3 {
+                continue;
+            }
+            drop(g);
+            let pose = member.pending.lock().unwrap().latest;
+            if !pose.ready {
+                continue;
+            }
+            let h = if pose.state.crouching { 1.5 } else { 1.8 };
+            let p = pose.state.position;
+            if (probe[0] - p[0]).abs() <= 0.35
+                && (probe[2] - p[2]).abs() <= 0.35
+                && probe[1] >= p[1]
+                && probe[1] <= p[1] + h
+            {
+                return Some(pid);
+            }
+        }
+        None
     }
 
     fn sim_find_arrow_target(&self, shooter: i32, probe: [f64; 3]) -> Option<i32> {
