@@ -7621,6 +7621,18 @@ impl InstanceDir {
                     }
                     self.critical(id, gameplay::Delivery::packets(None, own_pkts));
                     return;
+                } else if is_spear(held) {
+                    // `Item.spear` / `KineticWeapon`: the use tick starts the
+                    // windup; the contact conditions run while the use is
+                    // held (the tick loop resolves `damageEntities`).
+                    game.active_use = Some(gameplay::ActiveUse {
+                        hand,
+                        item: held,
+                        kind: gameplay::UseKind::Spear,
+                        started: now,
+                        finish_at: None,
+                    });
+                    flags_pkt = Some(pvp::living_flags(id, if hand == 1 { 0x03 } else { 0x01 }));
                 } else if held.patch().is_some_and(|p| {
                     p.get(smolmc_protocol_777::components::ty::BLOCKS_ATTACKS)
                         .is_some()

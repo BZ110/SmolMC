@@ -147,6 +147,9 @@ pub enum UseKind {
     DrawBow,
     Crossbow,
     Trident,
+    /// `KineticWeapon` (the spears): the use tick runs the windup and the
+    /// contact conditions (`damageEntities`).
+    Spear,
 }
 #[derive(Clone, Copy, Debug)]
 pub struct ActiveUse {
