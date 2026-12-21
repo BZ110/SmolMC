@@ -17,6 +17,7 @@ mod packet_hurt;
 mod packet_map_tablist;
 mod packet_sb_abilities;
 mod packet_sb_ignore_paths;
+mod packet_sb_ping;
 mod packet_sign_editor;
 mod saved_position;
 mod state_transitions;

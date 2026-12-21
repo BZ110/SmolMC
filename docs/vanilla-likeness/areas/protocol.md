@@ -28,6 +28,7 @@ four failures. Their independent source review is pending. See
 | SB ignore paths | `ServerboundSetBeaconPacket` (0x35, menu-gated no-op / invalid-effect disconnect), `ServerboundContainerSlotStateChangedPacket` (0x14, slotId-FIRST wire, crafter-only + spectator gate) | Menu-closed silent no-op ×2 payloads, id-mismatch, inventory-menu-id, spectator, invalid-effect decode throw, truncated-body fault; menu-open no-payment → generic disconnect (stock-only) (`protocol::packet_sb_ignore_paths`, 15 tests, 8 stock-verified) |
 | Intention hostname + trailing bytes | `ClientIntentionPacket.readUtf(255)`, `Utf8String.read` reject order (bytes > 765 → negative → available > UTF-16 units > 255), `PacketDecoder:41-44` trailing | 6 fault rows (both limits pinned from both sides, negative, truncated-declared) + 3 boundary-accept rows (STATUS → StatusResponse id 0) + trailing-bytes rows + open control; INTENTION-stage faults close silently on BOTH backends (NON-DIVERGENCE: genericReason never reaches the wire pre-config) (`protocol::lifecycle_preplay` extension, 3 tests, 1 stock-verified) |
 | Saved-position restore on rejoin | `PrepareSpawnTask` fallback chain (saved→respawnData→findSpawn), `PlayerList.java:188` first teleport exact doubles/floats | Client-driven walk + watcher AddEntity proof + restart + rejoin → first teleport carries saved pose/rotation; DUPLICATES `WLD-edge_dims-01` root cause (cross-linked); incremental = no-op-free walk + latest-pose ordering + exact-float rotation (`protocol::saved_position`, 4 tests, 2 stock-verified) |
+| Play ping echo | `ServerboundPingRequestPacket` (id 0x26, BE i64 body), `ServerGamePacketListenerImpl:2074-2077` unconditional `ClientboundPongResponsePacket` echo (SOLE play-side pong send site) | Interleaved ordering + i64::MIN/MAX extremes + bounded-window durability; CB 0x3f zero-server-send-site absence recorded (§6) (`protocol::packet_sb_ping`, 4 tests, 2 stock-verified) |
 
 ## Campaign wave 1 (2026-12-20, protocol expansion)
 
@@ -394,6 +395,31 @@ world-tick driven (ChunkMap.tick ← ServerLevel.tick:387 — frozen stock needs
 | ID | Class | Vanilla expectation and source | Observed | Tests |
 | --- | --- | --- | --- | --- |
 | SP-01 | MISSING | Rejoin after restart delivers the saved pose as the first `ClientboundPlayerPositionPacket` (`PrepareSpawnTask.java:55-71,241` + `PlayerList.java:188`); DUPLICATES `WLD-edge_dims-01` (same root cause, `/tp`-setup variant, recorded in `areas/world-edge_dims.md`) | Rejoin teleport is `([0.5, 64.0, 0.5], 0.0, 0.0)` — the arena spawn; the world save has no live-position field (`PlayerSave`, `SavedPlayerState`), and join assigns `spawn_at(config.spawn)` (`lib.rs:2357,2462`) | `saved_position_and_rotation_restore_on_rejoin_smolmc`, `latest_position_before_restart_is_the_restored_one_smolmc`; repro filter `vanilla_likeness::protocol::saved_position::` |
+
+## Play-ping echo defects (wave 3, 2026-12-21)
+
+`protocol::packet_sb_ping` integrated from gate-1 ACCEPT (automated non-author
+review; all 8 areas; validator INDEPENDENTLY reproduced execution on the exact
+bytes — shard-tpeqzcm3 smolmc 0p/2f/2i + shard-fu3fst7w stock 2/2 exit 0;
+sole play-side pong send site AND zero `ClientboundPingPacket` server send
+sites verified by exhaustive grep). Final: 4 tests (2 scenarios × {smolmc,
+stock}); smolmc shard-xxnh_8bj 0 passed / 2 failed / 2 ignored exit 101; stock
+shard-9qzc9ka5 2/2 exit 0. Negative controls author-provided (throwaway N1:
+minimal correct handler → both GREEN = genuine MISSING; N2: +1 mutant → both
+RED = value sensitivity; records deleted, reasoning source-audited + stock-
+green corroborated — formal mutation kill DEFERRED with no production arm to
+mutate, rerun trigger = a 0x26 implementation slice; cursor/sign precedent).
+ABSENCE RECORD: CB `ClientboundPingPacket` (0x3e) has zero server construction
+sites in unz → the optional "no pong arrives" negative row is a forbidden
+empty-event exclusion (§6) and was skipped with evidence. Three no-severity
+nits logged (doc line-cite 75-82→76-83; incomplete pre-dispatch arm
+enumeration; hand-rolled frame vs existing `out::ping_request`). Accepted
+bytes: `packet_sb_ping.rs` sha256 `4cdf90e5…`, registration between
+`packet_sb_ignore_paths` and `packet_sign_editor`.
+
+| ID | Class | Vanilla expectation and source | Observed | Tests |
+| --- | --- | --- | --- | --- |
+| SBP-01 | MISSING | SB 0x26 `[0x26][BE i64]` → unconditional `ClientboundPongResponsePacket(time)` echo to the same connection (SGPLI:2074-2077, sole play-side pong site); connection kept | No 0x26 arm in any SB layer (pre-dispatch lib.rs:3974-4204, pvp.rs:104-295, play.rs:243) → bare close with NO disconnect packet (lib.rs:4252-4274); no CB 0x3f encoder in protocol-777 (only STATUS pong() lib.rs:232); stock witnesses green prove the vanilla side | `ping_interleaved_with_status_moves_keeps_exact_pong_order`, `ping_echoes_across_bounded_idle_window` (both `_smolmc`; `_stock` twins) |
 
 ## Stock reference cross-check (setup-blocked, Awaiting validation)
 
