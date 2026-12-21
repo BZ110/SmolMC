@@ -876,9 +876,13 @@ impl State {
         // only once per tick, so a switch handled between two ticks still
         // attacks with the previous hand's delay (`detectEquipmentUpdates`).
         let hand = self.attack_hand();
+        // The component contribution resolves the synchronized hand too:
+        // vanilla swaps item attribute modifiers only at the tick boundary
+        // (`detectEquipmentUpdates`), so a mid-gap swap must not change the
+        // delay's modifier sum until `sync_equip` consumes it.
         let comp = self
             .inventory
-            .equipment_bonus(crate::item_attrs::ATTR_ATTACK_SPEED);
+            .equipment_bonus_synced_main(crate::item_attrs::ATTR_ATTACK_SPEED, hand);
         let speed_mod = if crate::item_attrs::has_component(hand) {
             comp
         } else {
@@ -911,10 +915,11 @@ impl State {
     /// static default (base 1 + the component's modifier); items without
     /// it keep the static registry value.
     pub fn attack_attribute(&self) -> f32 {
-        // The base reads the synchronized hand (`equip_hand`): vanilla swaps
-        // the main-hand attribute modifiers in `LivingEntity.tick`
-        // (`detectEquipmentUpdates`), so a switch handled between two ticks
-        // still attacks with the previous hand's ATTACK_DAMAGE.
+        // The base AND the component contribution read the synchronized
+        // hand (`equip_hand`): vanilla swaps the main-hand attribute
+        // modifiers in `LivingEntity.tick` (`detectEquipmentUpdates`), so a
+        // switch handled between two ticks still attacks with the previous
+        // hand's ATTACK_DAMAGE.
         let main = self.attack_hand();
         let base = if crate::item_attrs::has_component(main) {
             1.0
@@ -924,7 +929,7 @@ impl State {
         (base
             + self
                 .inventory
-                .equipment_bonus(crate::item_attrs::ATTR_ATTACK_DAMAGE)
+                .equipment_bonus_synced_main(crate::item_attrs::ATTR_ATTACK_DAMAGE, main)
             + f64::from(self.effects.melee_bonus()))
         .max(0.) as f32
     }

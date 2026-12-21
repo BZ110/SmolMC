@@ -4328,8 +4328,15 @@ impl Service {
                 {
                     return Err(invalid("unexpected container window"));
                 }
-                // `handleAttack`: attacking oneself is an invalid entity.
-                if action == wire::pvp::Action::Attack(entity) {
+                // `handleAttack` (ServerGamePacketListenerImpl.java:2080):
+                // the whole handler is gated on `hasClientLoaded() &&
+                // !isSpectator()` (:2082) — a spectator's attack packet is
+                // silently ignored — and only a non-spectator that resolves
+                // its own id as the target falls through to the
+                // `invalid_entity_attacked` disconnect (:2116).
+                if action == wire::pvp::Action::Attack(entity)
+                    && !game.as_ref().is_some_and(|g| g.lock().unwrap().mode == 3)
+                {
                     let packet = social::kicked("multiplayer.disconnect.invalid_entity_attacked");
                     deadline(5, connection.outbound.send(&packet)).await?;
                     return Err(social::closed("attacked itself"));

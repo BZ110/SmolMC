@@ -545,6 +545,28 @@ impl Inventory {
     pub(crate) fn equipment_bonus(&self, attr: i32) -> f64 {
         crate::item_attrs::bonus(&self.equipment_slots(), attr)
     }
+    /// `equipment_bonus` with the main-hand slot resolved from `main` instead
+    /// of the live hand: vanilla applies equipment attribute modifiers only
+    /// at the tick boundary (`LivingEntity.tick` :2943 →
+    /// `detectEquipmentUpdates` :3093 → `collectEquipmentChanges`), so a
+    /// main-hand swap handled between two ticks must not change the
+    /// resolution until `sync_equip` consumes it (the attribute-deferral
+    /// contract). The off-hand slot still reads the live hand: SmolMC has
+    /// no off-hand synchronization contract (LIMIT).
+    pub(crate) fn equipment_bonus_synced_main(&self, attr: i32, main: Item) -> f64 {
+        let slots: Vec<(crate::item_attrs::Slot, Item)> = self
+            .equipment_slots()
+            .into_iter()
+            .map(|(slot, item)| {
+                if slot == crate::item_attrs::Slot::MainHand {
+                    (slot, main)
+                } else {
+                    (slot, item)
+                }
+            })
+            .collect();
+        crate::item_attrs::bonus(&slots, attr)
+    }
     pub fn hurt_armor(&mut self, damage: f32, type_id: i32) {
         self.hurt_equipment(damage, 5..9, type_id);
     }
