@@ -2249,12 +2249,32 @@ impl InstanceDir {
         hurt
     }
 
+    /// The main-hand stack's `getDisplayName` when it carries
+    /// `DataComponents.CUSTOM_NAME` (`ItemStack.has`), else `None` — the
+    /// `.item` death-message gate (`DamageSource.java:82-92`,
+    /// `CombatTracker.java:58-70` read the causing entity's main hand at
+    /// message time).
+    fn main_hand_display(game: &gameplay::State) -> Option<smolmc_protocol_777::text::Component> {
+        let main = game.inventory.main();
+        main.custom_name().map(|_| {
+            let id = main.info().map_or("minecraft:air", |i| i.name);
+            crate::commands::stack_display(id, main)
+        })
+    }
+
     /// `Entity.getDisplayName` for a death message: a player's team-
-    /// formatted name, or a mob's type name.
+    /// formatted name, or a mob's type name. `held_custom_name` is the
+    /// entity's live main-hand display name when it carries a custom
+    /// name — `DamageSource.getLocalizedDeathMessage` and
+    /// `CombatTracker.getMessageForAssistedFall` read the main hand at
+    /// message time, not at hit time. `borrowed` is the victim's
+    /// already-locked state (`death_outcome`'s caller holds its
+    /// non-reentrant `Mutex`), so naming the victim never re-locks it.
     fn death_name(
         &self,
         entity: i32,
         board: Option<&crate::commands::scoreboard::Board>,
+        borrowed: Option<(i32, &gameplay::State)>,
     ) -> Option<crate::death::Named> {
         use smolmc_protocol_777::text::Component;
         if let Some(m) = self.members.get(&entity) {
@@ -2263,9 +2283,16 @@ impl InstanceDir {
                 Some(b) => b.read(|st| st.player_name(name, uuid, false)),
                 None => crate::commands::ops::display_name(name, uuid),
             };
+            let held_custom_name = match borrowed {
+                Some((id, state)) if id == entity => Self::main_hand_display(state),
+                _ => m
+                    .game
+                    .as_ref()
+                    .and_then(|g| Self::main_hand_display(&g.lock().unwrap())),
+            };
             return Some(crate::death::Named {
                 name,
-                held_custom_name: None,
+                held_custom_name,
             });
         }
         self.mobs
@@ -2293,31 +2320,37 @@ impl InstanceDir {
     /// to the victim and, by the team's death-message visibility, to the
     /// other players; `CommonComponents.EMPTY` while `show_death_messages`
     /// is off. Then `recheckStatus` ends combat.
-    fn death_outcome(&self, target: i32, game: &mut gameplay::State) -> DeathOutcome {
+    fn death_outcome(&mut self, target: i32, game: &mut gameplay::State) -> DeathOutcome {
         let pos = game.last_hit_pos;
         let killer = game.kill_credit(pos);
         let board = game.scores.clone();
         let mut own = Vec::with_capacity(2);
         let mut chat = None;
+        // `ServerPlayer.die`: FORGIVE_DEAD_PLAYERS → `tellNeutralMobsThatIDied`
+        // (block position ±32/10/32): neutral mobs angry at the victim calm
+        // down (`NeutralMob.playerDied` → `stopBeingAngry`, anger end time
+        // -1). The rule is re-checked inside `playerDied` in vanilla; the
+        // outer gate is what decides whether the sweep runs at all.
+        if self.rules.bool(crate::gamerules::Rule::ForgiveDeadPlayers) {
+            self.forgive_dead_player(target);
+        }
         if self.rules.bool(crate::gamerules::Rule::ShowDeathMessages)
             && let Some(victim) = self.members.get(&target)
         {
             let (name, uuid) = (victim.profile.name.as_str(), victim.profile.uuid);
+            // The victim's game state is already locked by this function's
+            // caller; pass it through so naming the victim (or a self-caused
+            // entry) never re-locks the non-reentrant `Mutex`.
+            let borrowed = Some((target, &*game));
             let victim_name = self
-                .death_name(target, board.as_deref())
+                .death_name(target, board.as_deref(), borrowed)
                 .map(|n| n.name)
                 .unwrap_or_else(|| crate::commands::ops::display_name(name, uuid));
-            let credit = killer.and_then(|k| self.death_name(k, board.as_deref()));
-            let held = game.last_cause.take();
-            let name_of = |e: i32| {
-                let mut named = self.death_name(e, board.as_deref())?;
-                if let Some(party) = held.as_ref().and_then(|c| c.causing.as_ref())
-                    && party.entity == e
-                {
-                    named.held_custom_name = party.held_name.clone();
-                }
-                Some(named)
-            };
+            let credit = killer.and_then(|k| self.death_name(k, board.as_deref(), borrowed));
+            // `getMessageForAssistedFall` / `getLocalizedDeathMessage` read
+            // the entity's main hand at message time — `death_name` does
+            // that live read, so no hit-time capture is needed.
+            let name_of = |e: i32| self.death_name(e, board.as_deref(), borrowed);
             let message = crate::death::death_message(&game.combat, &victim_name, credit, &name_of);
             own.push(pvp::killed_component(target, &message));
             // `PlayerList.broadcastSystemMessage` / `broadcastSystemToTeam` /

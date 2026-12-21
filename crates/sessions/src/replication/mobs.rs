@@ -1226,7 +1226,70 @@ impl MobStore {
     }
 }
 
+/// `ClientboundSetEntityData` for `Wolf.DATA_ANGER_END_TIME` — entity
+/// data index 22, `EntityDataSerializers.LONG` (id 2; `Wolf.java:98`,
+/// declared after Entity 0-7, LivingEntity 8-14, Mob 15, AgeableMob
+/// 16-17 and TamableAnimal 18-19; default -1L, `Wolf.java:223`). The
+/// value is a VarLong (unsigned LEB128 of the two's-complement 64-bit
+/// value; -1 is nine 0xFF bytes then 0x01), entry terminated by 255.
+fn wolf_anger_end(id: i32, end: i64) -> Vec<u8> {
+    let mut o = smolmc_protocol_777::login::Encoder::new(0x65);
+    o.varint(id);
+    o.byte(22);
+    o.varint(2);
+    let mut v = end as u64;
+    loop {
+        if v & !0x7f == 0 {
+            o.byte(v as u8);
+            break;
+        }
+        o.byte((v as u8 & 0x7f) | 0x80);
+        v >>= 7;
+    }
+    o.byte(255);
+    o.finish()
+}
+
 impl InstanceDir {
+    /// `ServerPlayer.die` → `tellNeutralMobsThatIDied`
+    /// (`ServerPlayer.java:1027-1029, 1056-1064`, gated by
+    /// FORGIVE_DEAD_PLAYERS): neutral mobs within the victim's block
+    /// position ±(32, 10, 32) that are angry at the victim stop being
+    /// angry — `NeutralMob.playerDied` → `stopBeingAngry`
+    /// (`NeutralMob.java:143-151, 160-165`): the anger target is cleared
+    /// and the persistent anger end time set to -1, synced to the
+    /// wolf's viewers as index 22. LIMIT: only wolf anger is tracked and
+    /// synced; bee / iron-golem anger-end indices are not modelled.
+    pub(super) fn forgive_dead_player(&mut self, dead: i32) {
+        let Some(member) = self.members.get(&dead) else {
+            return;
+        };
+        let pos = member.pending.lock().unwrap().latest.state.position;
+        let bp = [
+            pos[0].floor() as i32,
+            pos[1].floor() as i32,
+            pos[2].floor() as i32,
+        ];
+        let mut angry: Vec<i32> = Vec::new();
+        for (id, mob) in self.mobs.entities.iter() {
+            if mob.kind == MobKind::Wolf
+                && mob.anger_target.is_some_and(|(t, _)| t == dead)
+                && (bp[0] - 32..bp[0] + 33).contains(&(mob.position[0].floor() as i32))
+                && (bp[1] - 10..bp[1] + 11).contains(&(mob.position[1].floor() as i32))
+                && (bp[2] - 32..bp[2] + 33).contains(&(mob.position[2].floor() as i32))
+            {
+                angry.push(*id);
+            }
+        }
+        for id in angry {
+            let Some(mob) = self.mobs.entities.get_mut(&id) else {
+                continue;
+            };
+            mob.anger_target = None;
+            let viewers = mob.viewers.clone();
+            self.broadcast_mob(&viewers, vec![wolf_anger_end(id, -1)]);
+        }
+    }
     pub(super) fn sim_spawn_mob(
         &mut self,
         kind: MobKind,
@@ -1945,6 +2008,29 @@ impl InstanceDir {
             // attacker (it ignores an unprovoked player otherwise).
             if let Some(mob) = self.mobs.entities.get_mut(&id) {
                 mob.anger_target = Some((attacker, now + Duration::from_secs(60)));
+            }
+        }
+        // `Wolf` is a `NeutralMob`: a landed punch records
+        // `lastHurtByMob` (`LivingEntity.hurtServer`), `HurtByTargetGoal`
+        // (goal 3, `Wolf.java:146`) targets the attacker, and `aiStep`'s
+        // `updatePersistentAnger(level, true)` (`Wolf.java:300-302`) arms
+        // `startPersistentAngerTimer` — `DATA_ANGER_END_TIME` (index 22)
+        // := gameTime + 400..780 ticks (`TimeUtil.rangeOfSeconds(20, 39)`,
+        // `Wolf.java:116, 557-559`). SmolMC pins the mid-range 600 and
+        // mirrors the retaliation the anger gate reads (the `anger_target`
+        // pattern above).
+        if hurt
+            && self
+                .mobs
+                .entities
+                .get(&id)
+                .is_some_and(|m| m.kind == MobKind::Wolf)
+        {
+            let game_time = self.current_game_time(now);
+            if let Some(mob) = self.mobs.entities.get_mut(&id) {
+                mob.anger_target = Some((attacker, now + Duration::from_secs(60)));
+                let viewers = mob.viewers.clone();
+                self.broadcast_mob(&viewers, vec![wolf_anger_end(id, game_time + 600)]);
             }
         }
         hurt
