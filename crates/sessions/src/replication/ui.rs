@@ -445,6 +445,9 @@ impl InstanceDir {
                         [0.; 3],
                         true,
                     ),
+                    super::Summoned::ExperienceOrb { value } => {
+                        self.sim_spawn_experience_orb(pos, value)
+                    }
                 };
                 let _ = reply.send(ok);
             }

@@ -28,6 +28,7 @@ const MAX_SPECIALS: usize = 64;
 const MAX_BOBBERS: usize = 32;
 const MAX_HURTING: usize = 16;
 const MAX_FANGS: usize = 16;
+const MAX_ORBS: usize = 64;
 const MAX_GRAVITY_QUEUE: usize = 256;
 
 pub(super) fn alloc_sim_id() -> Option<i32> {
@@ -101,6 +102,9 @@ pub(super) struct SimEntities {
     pub lightning: HashMap<i32, Lightning>,
     pub hurting: HashMap<i32, HurtingProjectile>,
     pub fangs: HashMap<i32, Fangs>,
+    /// `ExperienceOrb` entities (`/summon minecraft:experience_orb`):
+    /// attraction, gravity and `playerTouch` Mending pickup.
+    pub orbs: HashMap<i32, ExperienceOrbSim>,
     /// `FallingBlock.getDelayAfterPlace` scheduling: each position carries
     /// the virtual time its scheduled block tick fires (placed + 2 ticks).
     pub pending_gravity: VecDeque<(Instant, [i32; 3])>,
@@ -439,6 +443,26 @@ pub(super) struct Fangs {
     pub viewers: HashSet<i32>,
 }
 
+/// `ExperienceOrb` (`ExperienceOrb.java`): a value-carrying orb that is
+/// attracted to the nearest player within 8 blocks
+/// (`followNearbyPlayer`) and collected by `Player.aiStep`
+/// (`playerTouch` → Mending repair + leftover experience).
+#[derive(Clone)]
+pub(super) struct ExperienceOrbSim {
+    pub position: [f64; 3],
+    pub velocity: [f64; 3],
+    /// `DATA_VALUE` — the orb's experience value (entity data index 8).
+    pub value: i32,
+    /// `count` — orbs stack by value (`merge`); one pickup per count.
+    pub count: i32,
+    /// `age` — `tick` increments once per tick; `>= 6000` discards.
+    pub age: i32,
+    /// `followingPlayer` member id cache (`followNearbyPlayer` keeps it
+    /// while within 8 blocks).
+    pub follower: Option<i32>,
+    pub viewers: HashSet<i32>,
+}
+
 /// `FireworkRocketEntity`: a `shotAtAngle` crossbow rocket — straight
 /// motion, explodes on contact (`onHitEntity`) or when `life > lifetime`
 /// (the item constructor: `10 * flightCount + nextInt(6) + nextInt(7)`).
@@ -532,6 +556,7 @@ impl SimEntities {
             && self.lightning.is_empty()
             && self.hurting.is_empty()
             && self.fangs.is_empty()
+            && self.orbs.is_empty()
             && self.pending_gravity.is_empty()
             && self.detaching.is_empty()
             && self.arrow_decay.is_empty()
@@ -565,6 +590,9 @@ impl SimEntities {
             e.viewers.remove(&viewer);
         }
         for e in self.bobbers.values_mut() {
+            e.viewers.remove(&viewer);
+        }
+        for e in self.orbs.values_mut() {
             e.viewers.remove(&viewer);
         }
     }
@@ -1159,6 +1187,376 @@ impl InstanceDir {
         self.sim_tick_bobbers(&ctx, now);
         self.sim_tick_tnts(&ctx, now);
         self.sim_tick_lightning(now);
+        self.sim_tick_experience_orbs(&ctx, now);
+    }
+
+    /// `SummonCommand.createEntity` → `ExperienceOrb` constructor: the orb
+    /// spawns at the exact position with `Value` from the summon tag
+    /// (`readAdditionalSaveData`: `getShortOr("Value", 0)`). LIMIT: the
+    /// vanilla constructor adds a small random toss and unsticks
+    /// overlapping orbs; this orb starts at rest — attraction and the
+    /// pickup window dominate the bounded scenarios.
+    pub(super) fn sim_spawn_experience_orb(&mut self, pos: [f64; 3], value: i32) -> bool {
+        if self.sim.orbs.len() >= MAX_ORBS {
+            return false;
+        }
+        let Some(id) = alloc_sim_id() else {
+            return false;
+        };
+        // `EntityTypes.EXPERIENCE_ORB` (id 50): `DATA_VALUE` is entity
+        // data index 8 — `Entity` defines the shared flags 0-7 first
+        // (`Entity.java:257-271`), matching the player-death orb spawn.
+        let spawn = vec![
+            pvp::spawn_entity(id, pvp::ENTITY_EXPERIENCE_ORB, pos, [0.; 3], 0, 0, 0),
+            pvp::entity_data_int(id, 8, value),
+        ];
+        let mut viewers = HashSet::new();
+        self.sim_sync_viewers(id, pos, &mut viewers, &spawn, &[]);
+        self.sim.orbs.insert(
+            id,
+            ExperienceOrbSim {
+                position: pos,
+                velocity: [0.; 3],
+                value,
+                count: 1,
+                age: 0,
+                follower: None,
+                viewers,
+            },
+        );
+        true
+    }
+
+    /// Per-tick pass for every orb: `ExperienceOrb.tick` (age, gravity,
+    /// `followNearbyPlayer` attraction, move, drag) then the `Player.aiStep`
+    /// collection (`playerTouch` → Mending repair + leftover experience).
+    /// LIMIT: `scanForMerges`/`merge` stacking is not modelled (one summon
+    /// = one count-1 orb); fluid drag, underwater movement and the lava
+    /// kick are not modelled either.
+    pub(super) fn sim_tick_experience_orbs(&mut self, ctx: &WorldCtx, now: Instant) {
+        let ids: Vec<i32> = self.sim.orbs.keys().copied().collect();
+        for id in ids {
+            let Some(mut orb) = self.sim.orbs.get(&id).cloned() else {
+                continue;
+            };
+            // `ExperienceOrb.tick` (lines 153-156): `age` increments once
+            // per tick; `age >= 6000` (LIFETIME) discards the orb.
+            orb.age += 1;
+            if orb.age >= 6000 {
+                self.sim.orbs.remove(&id);
+                self.sim_despawn(id, orb.viewers);
+                continue;
+            }
+            // `followNearbyPlayer` (lines 166-185): keep the cached
+            // follower while it stays a tracked, non-spectator, alive
+            // player within 8 blocks (`distanceToSqr > 64` rescans via
+            // `getNearestPlayer(this, 8.0)`); steer toward the player's
+            // eye line with `normalize(delta) * power² * 0.1`,
+            // `power = 1 - distance / 8`.
+            orb.follower = orb
+                .follower
+                .filter(|&f| self.orb_follower_ok(f, orb.position));
+            if orb.follower.is_none() {
+                orb.follower = self.orb_nearest_player(orb.position);
+            }
+            if let Some(f) = orb.follower {
+                let p = self.members[&f]
+                    .pending
+                    .lock()
+                    .unwrap()
+                    .latest
+                    .state
+                    .position;
+                let delta = [
+                    p[0] - orb.position[0],
+                    p[1] + 0.81 - orb.position[1],
+                    p[2] - orb.position[2],
+                ];
+                let len = delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2];
+                if len > 0.0 {
+                    let dist = len.sqrt();
+                    let power = 1.0 - dist / 8.0;
+                    let k = power * power * 0.1 / dist;
+                    for axis in 0..3 {
+                        orb.velocity[axis] += delta[axis] * k;
+                    }
+                }
+            }
+            // `tick` (lines 112-148): gravity 0.03 while not colliding
+            // (`Entity.applyGravity` + `getDefaultGravity` 0.03), move with
+            // ground resolution, then the 0.98 air drag. LIMIT: the
+            // ground-friction multiplier and the fall-speed bounce are not
+            // modelled.
+            orb.velocity[1] -= 0.03;
+            let b = Aabb {
+                min: [
+                    orb.position[0] - 0.25,
+                    orb.position[1],
+                    orb.position[2] - 0.25,
+                ],
+                max: [
+                    orb.position[0] + 0.25,
+                    orb.position[1] + 0.5,
+                    orb.position[2] + 0.25,
+                ],
+            };
+            let moved = match smolmc_world::collision::resolve_box(b, orb.velocity, false, |p| {
+                ctx.terrain.block(p)
+            }) {
+                Some(r) => {
+                    let mut moved = false;
+                    for axis in 0..3 {
+                        orb.position[axis] += r.delta[axis];
+                        moved |= r.delta[axis] != 0.0;
+                        if (r.delta[axis] - orb.velocity[axis]).abs() > 1e-7 {
+                            orb.velocity[axis] = 0.;
+                        }
+                    }
+                    moved
+                }
+                None => false,
+            };
+            for axis in 0..3 {
+                orb.velocity[axis] *= 0.98;
+            }
+            // `Player.aiStep` (lines 458-484) collection: the first
+            // eligible player whose box inflated by (1.0, 0.5, 1.0)
+            // intersects the orb box collects it (`playerTouch`). LIMIT:
+            // the standing player box only (the crouching 1.5 height is
+            // not modelled); the collection consumes the count-1 orb.
+            if self.orb_pickup(id, orb.position, orb.value, now) {
+                self.sim.orbs.remove(&id);
+                self.sim_despawn(id, orb.viewers);
+                continue;
+            }
+            if moved {
+                let snapshot = EntitySnapshot {
+                    position: orb.position,
+                    rotation: [0.; 2],
+                    on_ground: orb.velocity == [0.; 3],
+                    crouching: false,
+                    sprinting: false,
+                };
+                let pkts = vec![
+                    presence::position(id, snapshot),
+                    pvp::velocity(id, orb.velocity),
+                ];
+                self.sim_sync_viewers(id, orb.position, &mut orb.viewers, &[], &pkts);
+            }
+            self.sim.orbs.insert(id, orb);
+        }
+    }
+
+    /// `followNearbyPlayer`'s rescan gate: the cached follower must stay a
+    /// tracked, non-spectator, alive player within 8 blocks.
+    fn orb_follower_ok(&self, f: i32, pos: [f64; 3]) -> bool {
+        let Some(member) = self.members.get(&f) else {
+            return false;
+        };
+        let pose = member.pending.lock().unwrap().latest;
+        if !pose.ready {
+            return false;
+        }
+        let Some(shared) = member.game.as_ref() else {
+            return false;
+        };
+        if !shared
+            .try_lock()
+            .ok()
+            .is_some_and(|g| !g.dead && g.mode != 3 && g.health > 0.0)
+        {
+            return false;
+        }
+        let p = pose.state.position;
+        let d2 = (pos[0] - p[0]) * (pos[0] - p[0])
+            + (pos[1] - p[1]) * (pos[1] - p[1])
+            + (pos[2] - p[2]) * (pos[2] - p[2]);
+        d2 <= 64.0
+    }
+
+    /// `Level.getNearestPlayer(this, 8.0)`: the nearest tracked,
+    /// non-spectator, alive player within 8 blocks; `None` when nobody is.
+    fn orb_nearest_player(&self, pos: [f64; 3]) -> Option<i32> {
+        let mut best: Option<(f64, i32)> = None;
+        for (&pid, member) in &self.members {
+            let pose = member.pending.lock().unwrap().latest;
+            if !pose.ready {
+                continue;
+            }
+            let Some(shared) = member.game.as_ref() else {
+                continue;
+            };
+            if !shared
+                .try_lock()
+                .ok()
+                .is_some_and(|g| !g.dead && g.mode != 3 && g.health > 0.0)
+            {
+                continue;
+            }
+            let p = pose.state.position;
+            let d2 = (pos[0] - p[0]) * (pos[0] - p[0])
+                + (pos[1] - p[1]) * (pos[1] - p[1])
+                + (pos[2] - p[2]) * (pos[2] - p[2]);
+            if d2 > 64.0 {
+                continue;
+            }
+            if best.map_or(true, |(bd, _)| d2 < bd) {
+                best = Some((d2, pid));
+            }
+        }
+        best.map(|(_, pid)| pid)
+    }
+
+    /// `Player.aiStep` (lines 458-484) + `ExperienceOrb.playerTouch`
+    /// (lines 300-318): the collector's box inflated by (1.0, 0.5, 1.0)
+    /// intersects the orb box (0.5 × 0.5) and `takeXpDelay` is 0. The orb
+    /// value first repairs Mending equipment (`orb_repair_items`), the
+    /// leftover goes to `giveExperiencePoints`; `takeXpDelay = 2` virtual
+    /// ticks (100 ms) blocks the next collection. LIMIT: one orb per
+    /// count (no `merge`), so the first collection consumes the orb.
+    fn orb_pickup(&mut self, id: i32, pos: [f64; 3], value: i32, now: Instant) -> bool {
+        let mut collector: Option<i32> = None;
+        for (&pid, member) in &self.members {
+            let pose = member.pending.lock().unwrap().latest;
+            if !pose.ready {
+                continue;
+            }
+            let p = pose.state.position;
+            if (pos[0] - p[0]).abs() > 1.55 || (pos[2] - p[2]).abs() > 1.55 {
+                continue;
+            }
+            if pos[1] > p[1] + 2.3 || pos[1] + 0.5 < p[1] - 0.5 {
+                continue;
+            }
+            let Some(shared) = member.game.as_ref() else {
+                continue;
+            };
+            if !shared.try_lock().ok().is_some_and(|g| {
+                !g.dead
+                    && g.mode != 3
+                    && g.health > 0.0
+                    && g.xp_pickup_ready_at.map_or(true, |t| now >= t)
+            }) {
+                continue;
+            }
+            collector = Some(pid);
+            break;
+        }
+        let Some(pid) = collector else {
+            return false;
+        };
+        let Some(shared) = self.members.get(&pid).and_then(|m| m.game.clone()) else {
+            return false;
+        };
+        {
+            let mut g = shared.lock().unwrap();
+            g.xp_pickup_ready_at = Some(now + Duration::from_millis(100));
+        }
+        // `LivingEntity.take` → `ClientboundTakeItemEntityPacket` to the
+        // tracking players (the harness does not decode 0x7f; it is sent
+        // like the item-pickup path does).
+        let viewers = self
+            .sim
+            .orbs
+            .get(&id)
+            .map(|o| o.viewers.clone())
+            .unwrap_or_default();
+        for v in viewers {
+            self.critical(
+                v,
+                gameplay::Delivery::packets(None, vec![wire::take(id, pid, 1)]),
+            );
+        }
+        // `playerTouch` (lines 305-309): repair first, then grant the
+        // leftover points.
+        let remaining = self.orb_repair_items(pid, value);
+        let mut xp_pkt = None;
+        {
+            let mut g = shared.lock().unwrap();
+            if remaining > 0 {
+                let tick = g.player.tick(now);
+                // LIMIT: the `giveExperienceLevels` level-up sound is not
+                // played from the orb path (the /xp command path owns it).
+                let _sound = g.player.xp.give_points(remaining, tick);
+                xp_pkt = g.player.xp.take_packet();
+            }
+        }
+        if let Some(p) = xp_pkt {
+            self.critical(pid, gameplay::Delivery::packets(None, vec![p]));
+        }
+        // The repaired stack must reach the client (the repair changed the
+        // slot; `ServerPlayer` resends the inventory on the change).
+        self.inventory_sync(pid);
+        true
+    }
+
+    /// `ExperienceOrb.repairPlayerItems` (lines 320-341): pick a random
+    /// damaged item with a `repair_with_xp` enchantment
+    /// (`EnchantmentHelper.getRandomItemWith` over `EquipmentSlot.VALUES`
+    /// — main hand, off hand, feet, legs, chest, head), repair
+    /// `min(value * 2, damage)` durability, return the leftover
+    /// `value - repair * value / (value * 2)` (Java integer arithmetic)
+    /// and recurse over the remaining amount. `None` candidates return
+    /// the full amount. LIMIT: `BODY`/`SADDLE` slots have no player
+    /// inventory counterpart; the uniform candidate draw uses
+    /// `rand_unit` (no per-orb RNG stream).
+    fn orb_repair_items(&mut self, player: i32, amount: i32) -> i32 {
+        if amount <= 0 {
+            return 0;
+        }
+        let Some(shared) = self.members.get(&player).and_then(|m| m.game.clone()) else {
+            return amount;
+        };
+        let mut g = shared.lock().unwrap();
+        // `EquipmentSlot.VALUES` order: main hand, off hand, feet, legs,
+        // chest, head (`EquipmentSlot.java:13`).
+        let slots = [36 + usize::from(g.inventory.selected), 45, 8, 7, 6, 5];
+        let mut amount = amount;
+        // The vanilla recursion re-runs `getRandomItemWith` per leftover;
+        // the loop re-scans the same way under one lock (std Mutex is not
+        // reentrant).
+        loop {
+            let mut candidates: Vec<usize> = Vec::new();
+            for &slot in &slots {
+                let item = g.inventory.slots[slot];
+                // `ItemStack.isDamaged` + `matchingSlot` (mending `slots:
+                // any`) + the `repair_with_xp` effect component.
+                if item.damage() > 0 && item.enchantment_level(crate::enchant::MENDING) > 0 {
+                    candidates.push(slot);
+                }
+            }
+            if candidates.is_empty() {
+                return amount;
+            }
+            // `Util.getRandomSafe(items, random)` — uniform over candidates.
+            let idx = (crate::enchant::rand_unit() * candidates.len() as f32)
+                .floor()
+                .clamp(0.0, candidates.len() as f32 - 1.0) as usize;
+            let slot = candidates[idx];
+            let item = g.inventory.slots[slot];
+            // `modifyDurabilityToRepairFromXp` (mending multiply 2.0) then
+            // `repair = min(toRepair, damage)`.
+            let to_repair = crate::enchant::mending_repair_capacity(item, amount);
+            let damage = i32::from(item.damage());
+            let repair = to_repair.min(damage);
+            if repair > 0 {
+                let new_damage = (damage - repair).max(0) as u16;
+                g.inventory.slots[slot] =
+                    Item::with_components(item.id(), item.count(), new_damage, item.patch_handle())
+                        .unwrap_or(item);
+                g.inventory.changed();
+            }
+            if repair > 0 {
+                // `remaining = amount - repair * amount / toRepair` (Java
+                // integer arithmetic: multiply, then truncate-divide).
+                let remaining = amount - repair * amount / to_repair;
+                if remaining > 0 {
+                    amount = remaining;
+                    continue;
+                }
+            }
+            return 0;
+        }
     }
 
     /// `LivingEntity.tick` (`LivingEntity.java:2917-2928`): while the synced

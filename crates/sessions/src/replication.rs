@@ -506,6 +506,11 @@ pub enum Summoned {
     EndCrystal {
         invulnerable: bool,
     },
+    /// `experience_orb`: `Value` NBT (short, default 0) —
+    /// `ExperienceOrb.readAdditionalSaveData` `getShortOr("Value", 0)`.
+    ExperienceOrb {
+        value: i32,
+    },
 }
 
 /// A world's clock as `/time` sees it.

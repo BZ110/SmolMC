@@ -100,6 +100,9 @@ pub const DENSITY: u8 = 6;
 pub const WIND_BURST: u8 = 42;
 /// `enchantment/breach.json` — registry index 4 (alphabetical order).
 pub const BREACH: u8 = 4;
+/// `enchantment/mending.json` — registry index 23 (alphabetical order).
+/// `slots: any`, `repair_with_xp` `multiply` factor 2.0.
+pub const MENDING: u8 = 23;
 
 /// `minecraft:mace_smash_extra_damage` (Density): +0.5 per level per block
 /// of fall, added to the smash bonus.
@@ -267,6 +270,18 @@ pub(crate) fn rand_unit() -> f32 {
     }
 }
 
+/// `EnchantmentHelper.modifyDurabilityToRepairFromXp` for a Mending stack:
+/// the only `REPAIR_WITH_XP` effect in 26.3 is `mending.json`'s `multiply`
+/// factor 2.0 (`MutableFloat(amount) * 2.0f`, `Math.max(0, intValue())` —
+/// exact for int amounts), so the capacity is `amount * 2`; 0 without the
+/// enchantment (`runIterationOnItem` finds nothing).
+pub fn mending_repair_capacity(item: Item, amount: i32) -> i32 {
+    if item.enchantment_level(MENDING) == 0 {
+        return 0;
+    }
+    amount.saturating_mul(2)
+}
+
 /// `EnchantmentHelper.processDurabilityChange` (`EnchantmentHelper.java:98-105`)
 /// → `RemoveBinomial.process` (`effects/RemoveBinomial.java:15-34`), the
 /// Unbreaking `item_damage` effect (`unbreaking.json`): each unit of wear
@@ -322,6 +337,28 @@ mod tests {
         assert_eq!(linear(1.0, 0.5, 5), 3.0);
         assert_eq!(linear(2.5, 2.5, 3), 7.5);
         assert_eq!(linear(1.0, 1.0, 3) / linear(2.0, 1.0, 3), 0.75);
+    }
+
+    #[test]
+    fn mending_id_and_repair_capacity() {
+        assert_eq!(enchantment_id("mending"), Some(MENDING));
+        let sword = Item::DiamondSword;
+        // A plain stack has no capacity.
+        assert_eq!(mending_repair_capacity(sword, 10), 0);
+        // `mending.json` multiply 2.0: capacity = 2 * amount.
+        let mut patch = smolmc_protocol_777::components::Builder::from_patch(sword.patch());
+        let mut value = Vec::new();
+        smolmc_protocol_777::encode_varint(1, &mut value);
+        smolmc_protocol_777::encode_varint(i32::from(MENDING), &mut value);
+        smolmc_protocol_777::encode_varint(1, &mut value);
+        patch
+            .set(smolmc_protocol_777::components::ty::ENCHANTMENTS, value)
+            .unwrap();
+        let handle = smolmc_protocol_777::components::intern(patch.build()).unwrap();
+        let mending = Item::with_components(sword.id(), 1, 0, handle).unwrap();
+        assert_eq!(mending.enchantment_level(MENDING), 1);
+        assert_eq!(mending_repair_capacity(mending, 10), 20);
+        assert_eq!(mending_repair_capacity(mending, 0), 0);
     }
 
     #[test]

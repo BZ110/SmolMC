@@ -1363,6 +1363,11 @@ fn summoned(path: &str, nbt: Option<&Value>) -> Option<crate::replication::Summo
         "end_crystal" => Summoned::EndCrystal {
             invulnerable: nbt_flag(nbt, "Invulnerable", false),
         },
+        // `ExperienceOrb.readAdditionalSaveData`: `Value` (short, default 0).
+        // LIMIT: `Count` (default 1), `Health` (5) and `Age` (0) are not read.
+        "experience_orb" => Summoned::ExperienceOrb {
+            value: nbt_int("Value", nbt).unwrap_or(0),
+        },
         _ => return None,
     })
 }
