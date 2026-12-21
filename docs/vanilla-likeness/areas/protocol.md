@@ -17,6 +17,7 @@ four failures. Their independent source review is pending. See
 | Hurt animation | `ServerPlayer.indicateDamage`, `LivingEntity.indicateDamage` (no-op), `Mth.atan2` fast table, `dealDefaultKnockback`, `hurtServer` cooldown, `no_knockback.json` | Victim-only packet with vanilla yaw formula; 15-row geometry matrix incl. unwrapped west, third-party recipient rule, mob non-emission rule, shield/cooldown/crit gates (`protocol::packet_hurt`, 9 tests) |
 | Cursor sync | `ServerPlayer.sendCarriedChange`, `AbstractContainerMenu.synchronizeCarriedToRemote`, `handleContainerClick` prediction seeding, `doClick` branches, `removed()`/`placeItemBackInInventory` | Pickup/swap/merge/outside-click/wrong-prediction/close/quick-move cursor contracts; diff-gated `SetCursorItem` + `ContainerSetSlot` (`protocol::packet_cursor`, 16 tests, 8 stock-verified) |
 | Configuration lifecycle | `ServerConfigurationPacketListenerImpl.startConfiguration`, `SynchronizeRegistriesTask`, `RegistrySynchronization`, `TagNetworkSerialization`, `RegistryDataLoader`, `Connection.exceptionCaught` | Brand-first start sequence, known-pack mismatch continuation, registry/tag payload shape (passing), out-of-order rejection with `genericReason` disconnects (`protocol::lifecycle_configuration`, 5 tests, 1 passing) |
+| Play-state entry | `ServerGamePacketListenerImpl.handleAcceptTeleportPacket`, `containsInvalidValues`, `tickPlayer` fly-kick (`getMaximumFlyingTicks`), `IdDispatchCodec` → `Connection.exceptionCaught` | Accept-teleport id gate / duplicate / invalid-values rows, fly-kick 80/81 threshold with packet-before-tick ordering, fault-reason `genericReason` disconnects (`protocol::lifecycle_play_entry`, 7 tests, 2 defect-reds) |
 
 ## Campaign wave 1 (2026-12-20, protocol expansion)
 
@@ -80,6 +81,32 @@ WITHDRAWN (invalid expectation); see CFG-01–04 below.
 | CFG-02 | DISCREPANCY | Known-pack mismatch → continue with EMPTY negotiated set + full contents (`SynchronizeRegistriesTask.handleResponse:45-52`, `RegistrySynchronization.packRegistry:44-55`) | Exact-match reject + error close (`protocol-777/src/login.rs:159-177`); connection closes without registries | `known_pack_mismatch_still_syncs_registries_and_continues` |
 | CFG-03 | MISSING | Second SELECT_KNOWN_PACKS → task-field resend + ISE → `Connection.exceptionCaught:110-153` → `ClientboundDisconnect(genericReason)` (id 2) | Connection closes with bare EOF; no DISCONNECT packet | `out_of_order_double_select_known_packs_rejected_with_generic_reason` |
 | CFG-04 | MISSING | Early FINISH_CONFIGURATION while synchronize_registries is current → same ISE → `genericReason` DISCONNECT packet | Connection closes with bare EOF; no DISCONNECT packet | `out_of_order_early_finish_configuration_rejected_with_generic_reason` |
+
+## Play-state entry defects (wave 1, 2026-12-20)
+
+`protocol::lifecycle_play_entry` integrated from gate-1 ACCEPT (automated
+non-author review; all claims re-derived from unz/, mutation kill genuine —
+`movecheck.rs` `MAX_FLYING_TICKS` 80→79, control green, restored `eb5d2154…`).
+Final: 5 passed / 2 failed exit 101 (shard-zxsotvlu); stock witness N/A per
+task (Track B/C synthetic transport; vanilla behavior source-confirmed, not
+stock-witnessed). Accepted bytes: `lifecycle_play_entry.rs` sha256 `628c7e26…`.
+Gate-1 LOW/INFO findings recorded (no correction required before integration):
+(1) NaN/Inf rejection shares `containsInvalidValues` with the move path
+(`handleMovePlayer:1225`), partly covered by `world/session.rs` — incremental
+value is the accept-teleport entry wiring; (2) the large-finite valid boundary
+is described, not asserted; (3) test 4 WHY conflates the two `movedDist`
+computations (conclusion correct); (4) gate-1 claim prose cited
+`Connection.java:455` (client site) — the candidate doc-block is correct, the
+server construction site is `ServerConnectionListener:88/109`; (5) test 7 row 2
+(invalid-UTF-8 chat) masked by row-1 abort — honestly documented. Cross-area
+DISCREPANCY candidate flagged (not tested here): SmolMC hides entity visibility
+while a teleport is pending vs vanilla `placeNewPlayer`→`addNewPlayer` exposes
+before ack — join/replication area owner.
+
+| ID | Class | Vanilla expectation and source | Observed | Tests |
+| --- | --- | --- | --- | --- |
+| PLY-01 | MISSING | Unknown serverbound play packet id → `IdDispatchCodec:43` DecoderException → `Connection.exceptionCaught:110-153` with `getSending()==CLIENTBOUND` (server: `ServerConnectionListener:88/109`) → `ClientboundDisconnect(disconnect.genericReason)` before close | Silent close (EOF, zero Disconnect events); no disconnect packet | `connection_fault_unknown_play_packet_id_sends_generic_reason` |
+| PLY-02 | MISSING | Malformed codec (overlong varint id) → same fault path → `genericReason` DISCONNECT packet | Silent close; row 2 (invalid-UTF-8 chat) masked by row-1 abort | `connection_fault_malformed_packet_sends_generic_reason` |
 
 ## Stock reference cross-check (setup-blocked, Awaiting validation)
 

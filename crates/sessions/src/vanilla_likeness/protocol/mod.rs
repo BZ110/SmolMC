@@ -7,6 +7,7 @@ mod differential;
 mod handshake;
 mod join;
 mod lifecycle_configuration;
+mod lifecycle_play_entry;
 mod packet_cursor;
 mod packet_hurt;
 mod state_transitions;
