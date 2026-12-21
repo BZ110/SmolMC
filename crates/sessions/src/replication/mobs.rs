@@ -1647,7 +1647,7 @@ impl InstanceDir {
         impulse: [f64; 3],
         now: Instant,
     ) -> bool {
-        self.hurt_mob(id, damage, false, now, None, |mob, fresh| {
+        self.hurt_mob(id, damage, false, false, now, None, |mob, fresh| {
             let velocity = if fresh {
                 std::array::from_fn(|i| mob.velocity[i] + impulse[i])
             } else {
@@ -1669,14 +1669,22 @@ impl InstanceDir {
         attribution: (i32, i32, i32),
         now: Instant,
     ) -> bool {
-        self.hurt_mob(id, damage, true, now, Some(attribution), |mob, fresh| {
-            let velocity = if fresh {
-                std::array::from_fn(|i| mob.velocity[i] + impulse[i])
-            } else {
-                mob.velocity
-            };
-            (velocity, Vec::new())
-        })
+        self.hurt_mob(
+            id,
+            damage,
+            true,
+            false,
+            now,
+            Some(attribution),
+            |mob, fresh| {
+                let velocity = if fresh {
+                    std::array::from_fn(|i| mob.velocity[i] + impulse[i])
+                } else {
+                    mob.velocity
+                };
+                (velocity, Vec::new())
+            },
+        )
     }
 
     /// `ArmorStand.brokenByAnything` (+ `brokenByPlayer`'s item when
@@ -2077,6 +2085,9 @@ impl InstanceDir {
         damage_type: i32,
         kind: gameplay::AttackKind,
         extra_knockback: f32,
+        // `#minecraft:smelts_loot` (fire_aspect) on the attacker's main
+        // hand: forwarded to [`Self::hurt_mob`]'s `furnace_smelt` branch.
+        smelt_loot: bool,
     ) -> bool {
         let now = Instant::now();
         // `Player.attack`: `oldLivingEntityHealth` for the damage indicator,
@@ -2093,7 +2104,7 @@ impl InstanceDir {
         if will_process && let Some(mob) = self.mobs.entities.get_mut(&id) {
             mob.last_hurt_by_player_at = Some(now);
         }
-        let hurt = self.hurt_mob(id, damage, true, now, None, |mob, fresh| {
+        let hurt = self.hurt_mob(id, damage, true, smelt_loot, now, None, |mob, fresh| {
             let mut velocity = mob.velocity;
             if fresh {
                 velocity = gameplay::directed_knockback(
@@ -2237,7 +2248,7 @@ impl InstanceDir {
             .collect();
         let mut killed = 0;
         for id in ids {
-            if self.hurt_mob(id, f32::MAX, false, now, None, |_, _| {
+            if self.hurt_mob(id, f32::MAX, false, false, now, None, |_, _| {
                 ([0.0; 3], Vec::new())
             }) {
                 killed += 1;
@@ -2251,6 +2262,11 @@ impl InstanceDir {
         id: i32,
         damage: f32,
         armor: bool,
+        // `loot_table/entities/*.json` `furnace_smelt` second branch:
+        // the direct attacker's main hand holds `#minecraft:smelts_loot`
+        // (= fire_aspect), smelting the drop even when the victim is not
+        // on fire at death (the kill happens before the ignite).
+        smelt_loot: bool,
         now: Instant,
         attribution: Option<(i32, i32, i32)>,
         impact: impl FnOnce(&Mob, bool) -> ([f64; 3], Vec<Vec<u8>>),
@@ -2470,7 +2486,15 @@ impl InstanceDir {
             // `shouldDropLoot` (`mob_drops`).
             let mut drops = Vec::new();
             if self.rules.bool(crate::gamerules::Rule::MobDrops) {
-                drops = mob.kind.drops(mob.next_random(), mob.on_fire_flag);
+                // `loot_table/entities/{pig,cow,sheep}.json` `furnace_smelt`:
+                // any_of(victim `is_on_fire`, direct_attacker main hand in
+                // `#minecraft:smelts_loot` = fire_aspect). The killing blow
+                // lands before the Fire Aspect ignite (`itemAttackInteraction`
+                // runs after `hurtOrSimulate`), so a one-hit kill needs the
+                // enchantment branch.
+                drops = mob
+                    .kind
+                    .drops(mob.next_random(), mob.on_fire_flag || smelt_loot);
                 if let Some(wool) = mob.coat.as_ref().and_then(husbandry::SheepCoat::wool) {
                     drops.push(wool);
                 }
@@ -2777,9 +2801,15 @@ impl InstanceDir {
                 // `hurt_mob` (same pattern as the dry_out damage below).
                 self.mobs.entities.insert(id, mob);
                 let dtype = crate::damage::id("minecraft:out_of_world").unwrap_or(0);
-                self.hurt_mob(id, 4.0, false, now, Some((dtype, 0, 0)), |m, _fresh| {
-                    (m.velocity, Vec::new())
-                });
+                self.hurt_mob(
+                    id,
+                    4.0,
+                    false,
+                    false,
+                    now,
+                    Some((dtype, 0, 0)),
+                    |m, _fresh| (m.velocity, Vec::new()),
+                );
                 continue;
             }
 
@@ -2913,7 +2943,7 @@ impl InstanceDir {
                     {
                         let health = mob.health;
                         self.mobs.entities.insert(id, mob);
-                        self.hurt_mob(id, health, false, now, None, |m, _fresh| {
+                        self.hurt_mob(id, health, false, false, now, None, |m, _fresh| {
                             (m.velocity, vec![pvp::entity_event(id, 3)])
                         });
                         continue;
@@ -2962,9 +2992,15 @@ impl InstanceDir {
                     // roll) and skip the rest of this tick.
                     self.mobs.entities.insert(id, mob);
                     let dtype = crate::damage::id("minecraft:dry_out").unwrap_or(0);
-                    self.hurt_mob(id, damage, false, now, Some((dtype, 0, 0)), |m, _fresh| {
-                        (m.velocity, Vec::new())
-                    });
+                    self.hurt_mob(
+                        id,
+                        damage,
+                        false,
+                        false,
+                        now,
+                        Some((dtype, 0, 0)),
+                        |m, _fresh| (m.velocity, Vec::new()),
+                    );
                     continue;
                 }
             }
@@ -3021,7 +3057,7 @@ impl InstanceDir {
                 // `hurtServer` → `broadcastDamageEvent` (`on_fire` / `lava`).
                 let damage_type =
                     crate::damage::id(if in_lava { "lava" } else { "on_fire" }).unwrap_or(0);
-                self.hurt_mob(id, damage, false, now, None, |mob, fresh| {
+                self.hurt_mob(id, damage, false, false, now, None, |mob, fresh| {
                     let event = if fresh {
                         vec![pvp::damage(id, 0, damage_type)]
                     } else {
@@ -3059,7 +3095,7 @@ impl InstanceDir {
                 let damage = if mob.kind.freeze_extra() { 5.0 } else { 1.0 };
                 let freeze_type = crate::damage::id("freeze").unwrap_or(0);
                 self.mobs.entities.insert(id, mob);
-                self.hurt_mob(id, damage, false, now, None, |mob, fresh| {
+                self.hurt_mob(id, damage, false, false, now, None, |mob, fresh| {
                     let event = if fresh {
                         vec![pvp::damage(id, 0, freeze_type)]
                     } else {
@@ -3088,7 +3124,7 @@ impl InstanceDir {
             if let Some(damage) = drown_damage.filter(|&d| mob.accepts_damage(d, now)) {
                 self.mobs.entities.insert(id, mob);
                 let damage_type = crate::damage::id("drown").unwrap_or(0);
-                self.hurt_mob(id, damage, false, now, None, |mob, fresh| {
+                self.hurt_mob(id, damage, false, false, now, None, |mob, fresh| {
                     let event = if fresh {
                         vec![pvp::damage(id, 0, damage_type)]
                     } else {
@@ -3685,9 +3721,15 @@ impl InstanceDir {
                     // `broadcastDamageEvent` on the victim carries the
                     // `mob_attack` event. LIMIT: no knockback integration
                     // and no equipment post-attack effects on mob victims.
-                    self.hurt_mob(pid, dmg, true, now, Some((dtype, id, id)), |m, _fresh| {
-                        (m.velocity, Vec::new())
-                    });
+                    self.hurt_mob(
+                        pid,
+                        dmg,
+                        true,
+                        false,
+                        now,
+                        Some((dtype, id, id)),
+                        |m, _fresh| (m.velocity, Vec::new()),
+                    );
                 // Player victim: `apply_damage` sends the
                 // `dealDefaultKnockback` + `causeExtraKnockback` +
                 // travel-step velocity itself.
@@ -4130,7 +4172,16 @@ async fn grounded_hit_uses_ground_drag_and_sends_the_first_displacement_promptly
         crouching: false,
         sprinting: false,
     };
-    assert!(index.mob_melee(id, 1, source, 2.0, 0, gameplay::AttackKind::Strong, 0.));
+    assert!(index.mob_melee(
+        id,
+        1,
+        source,
+        2.0,
+        0,
+        gameplay::AttackKind::Strong,
+        0.,
+        false
+    ));
     let mob = index.mobs.entities.get_mut(&id).unwrap();
     assert!(mob.motion_sync.impact);
     assert!((mob.velocity[1] - 0.3608).abs() < 1e-7);

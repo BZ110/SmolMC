@@ -4992,6 +4992,8 @@ impl InstanceDir {
                 candidate,
                 dmg,
                 true,
+                // `#minecraft:smelts_loot` (fire_aspect) second branch.
+                fire > 0,
                 sweep_now,
                 Some((damage_type, id, 1)),
                 |m, _fresh| (m.velocity, Vec::new()),
@@ -7575,7 +7577,7 @@ impl InstanceDir {
             );
             return;
         }
-        let hurt = self.hurt_mob(dragon, dealt, true, now, None, |mob, fresh| {
+        let hurt = self.hurt_mob(dragon, dealt, true, false, now, None, |mob, fresh| {
             let mut velocity = mob.velocity;
             if fresh {
                 velocity = gameplay::directed_knockback(
@@ -8262,7 +8264,16 @@ impl InstanceDir {
                         } else {
                             0.
                         };
-                    if self.mob_melee(target, id, source.state, damage, damage_type, kind, extra) {
+                    if self.mob_melee(
+                        target,
+                        id,
+                        source.state,
+                        damage,
+                        damage_type,
+                        kind,
+                        extra,
+                        fire > 0,
+                    ) {
                         // `Guardian.hurtServer`: a stationary guardian
                         // reflects 2.0 thorns damage at the direct living
                         // attacker unless the damage type avoids
@@ -9878,6 +9889,9 @@ impl InstanceDir {
                 spear_type,
                 gameplay::AttackKind::Strong,
                 0.,
+                // `#minecraft:smelts_loot` second branch: the stab weapon's
+                // fire_aspect (the stab path has no separate ignite step).
+                crate::enchant::fire_aspect_ticks(weapon) > 0,
             );
         }
         if hit_any {
