@@ -14,7 +14,7 @@ four failures. Their independent source review is pending. See
 | Play bootstrap | `server/players/PlayerList.java` `placeNewPlayer`, `sendLevelInfo` | Login identity, game mode/rules, abilities, initial slot and permissions, teleport, dimensions, spawn, server data, initial time and world border |
 | Initial synchronization | `ServerPlayer.initInventoryMenu`, `AbstractContainerMenu.sendAllDataToRemote`, `ServerRecipeBook.sendInitialRecipeBook` | Initial inventory shape/state, recipe book order, initial ticking state and effects |
 | Joining a peer | `PlayerList.placeNewPlayer`, `ClientboundPlayerInfoUpdatePacket.createPlayerInitializing` | Join announcement recipient and player info actions |
-| Hurt animation | `ServerPlayer.indicateDamage`, `LivingEntity.indicateDamage` (no-op), `Mth.atan2` fast table, `dealDefaultKnockback`, `hurtServer` cooldown, `no_knockback.json` | Victim-only packet with vanilla yaw formula; 15-row geometry matrix incl. unwrapped west, third-party recipient rule, mob non-emission rule, shield/cooldown/crit gates (`protocol::packet_hurt`, 9 tests) |
+| Hurt animation | `ServerPlayer.indicateDamage`, `LivingEntity.indicateDamage` (no-op), `Mth.atan2` fast table, `dealDefaultKnockback`, `hurtServer` cooldown, `no_knockback.json` | Victim-only packet with vanilla yaw formula; 15-row geometry matrix incl. unwrapped west, third-party recipient rule, mob non-emission rule, shield/cooldown/crit gates + F6 extension (arrow −deltaMovement yaw attribution, partial-damage no-feedback path) (`protocol::packet_hurt`, 13 tests) |
 | Cursor sync | `ServerPlayer.sendCarriedChange`, `AbstractContainerMenu.synchronizeCarriedToRemote`, `handleContainerClick` prediction seeding, `doClick` branches, `removed()`/`placeItemBackInInventory` | Pickup/swap/merge/outside-click/wrong-prediction/close/quick-move cursor contracts; diff-gated `SetCursorItem` + `ContainerSetSlot` (`protocol::packet_cursor`, 16 tests, 8 stock-verified) |
 | Configuration lifecycle | `ServerConfigurationPacketListenerImpl.startConfiguration`, `SynchronizeRegistriesTask`, `RegistrySynchronization`, `TagNetworkSerialization`, `RegistryDataLoader`, `Connection.exceptionCaught` | Brand-first start sequence, known-pack mismatch continuation, registry/tag payload shape (passing), out-of-order rejection with `genericReason` disconnects (`protocol::lifecycle_configuration`, 5 tests, 1 passing) |
 | Play-state entry | `ServerGamePacketListenerImpl.handleAcceptTeleportPacket`, `containsInvalidValues`, `tickPlayer` fly-kick (`getMaximumFlyingTicks`), `IdDispatchCodec` → `Connection.exceptionCaught` | Accept-teleport id gate / duplicate / invalid-values rows, fly-kick 80/81 threshold with packet-before-tick ordering, fault-reason `genericReason` disconnects (`protocol::lifecycle_play_entry`, 7 tests, 2 defect-reds) |
@@ -524,6 +524,42 @@ Accepted bytes: original `fcf949e2…` → corrected (re-audit ACCEPT)
 | --- | --- | --- | --- | --- |
 | SBC-01 | MISSING | Unconditional Disconnect `multiplayer.disconnect.unexpected_query_response` + close for ANY valid play-stage cookie_response (`SCPLI:118-121`, `:40`, `:186-199`), including empty key (`Identifier.isValidPath("")` true, `Identifier.java:243-251`), 5120-byte payload, and after a benign `client_tick_end` (`SGPLI:2510-2516`) | Connection closes BARE — no Disconnect packet at all (`left: []` in every red) | `cookie_empty_key_disconnects_smolmc`, `cookie_after_tick_end_ordering_smolmc`, `cookie_payload_at_5120_disconnects_smolmc`, `cookie_disconnects_only_sender_smolmc`; repro filter `vanilla_likeness::protocol::packet_sb_cookie::` |
 | SBC-02 | MISSING | Body-decode faults on 0x15 (truncated frame; identifier with invalid path char `Identifier.java:283-289`; payload size > 5120) render `disconnect.genericReason[Internal Exception: io.netty.handler.codec.DecoderException: Failed to decode packet 'serverbound/minecraft:cookie_response']` (`IdDispatchCodec.java:33-40` + `Connection.java:122`); trailing bytes render the `PacketDecoder.java:44` IOException text | Bare close with NO reason packet. Refinement (gate-1 F2): `protocol-777` has zero fault rendering (grep-confirmed), but the SESSION layer does wire `social::decode_failure` (`social.rs:285-295`) for six NON-cookie ids (`lib.rs:3978, 4039, 4048, 4094, 4125, 4159` — chat, chat_ack, chat_session_update, change_game_mode, client_command, pick_item_from_block); 0x15's path is UNWIRED → MISSING class holds (empirically all 4 fault reds `left: []`) | `cookie_truncated_body_fails_decode_smolmc`, `cookie_invalid_key_fails_decode_smolmc`, `cookie_payload_over_5120_fails_decode_smolmc`, `cookie_trailing_bytes_fails_packet_decoder_smolmc` |
+
+## Hurt-animation F6 extension defects (wave 3, 2026-12-21)
+
+`protocol::packet_hurt` F6 extension integrated from gate-1 ACCEPT (automated
+non-author review; all 9 areas; source-first unz reconstruction — yaw window
+re-derived by hand from `dealDefaultKnockback` :1380-1400 + `indicateDamage`
+:2312-2315 + `getMovementToShoot` spread, atan2 ∈ [−95.0705°, −92.9632°],
+constants widened 2e-4° in the correct directions). Final: 13 tests (8 existing
+byte-identical + 2 F6 scenarios × {smolmc, stock}); smolmc shard-qfc5biih 9
+passed / 1 failed / 3 ignored exit 101 — sole red = projectile yaw :678
+"vanilla yaw window [-95.0707, -92.963] … got 0" = **HRT-01 DISCREPANCY**
+(`replication/combat.rs` unattributed branch hardcodes `hurt_yaw = 0.` vs
+vanilla `indicateDamage(−dx,−dz)`; s71 fixed knockback direction only —
+committed-tree shard settles any s74 impact; production's own arrow velocity
+(0.2093, 0, 2.9927) ⇒ vanilla yaw ≈ −93.96 INSIDE the window); stock
+shard-pvcdc8tb 3/3 exit 0 threads=1 (derivation independently confirmed;
+regen-flake did NOT reproduce). Controls: non-vacuity flip PASS (widened window
+admits 0 — red is solely the yaw value) + PRODUCTION-GATE MUTATION KILLED
+(mutation-b7csupsc, gameplay.rs `>= 10` → `< 10`, matched behavioral assertion,
+control passes, source restored). TEST-BUG fixes (never weakenings): Equipment
+self-exclusion re-target (ChunkMap.updatePlayer:1605-1606; witness = presence at
+tracker V, self-exclusion pinned by existing items/hands.rs — not duplicated) +
+E2 attribute lag (modifiers register per ENTITY tick, detectEquipmentUpdates
+:2943/:3139-3146 → v3 detect-tick witness gate; FIFO-batch reliance replaced).
+HARNESS FINDINGS: quiet() free-runs PLAYER ticks via ungated tickConnection
+(MinecraftServer:1234/:1274-1276 → ServerPlayer.tick:669-671 cooldown decrement)
+while receipt stamps = WORLD ticks — second mechanism of the frozen-stock
+ungated family; per-step ≥150 ms ≈ 3 player ticks. Motion-sign NON-DIVERGENCE
+cited (.agent-state/SCOUT_PROTOCOL_RESIDUAL.md §3). Post-acceptance delta
+(gate-1 F-1, doc-only — WHY band arithmetic: partial sync = base − damage_2 +
+1.0; regen bases need ticker ≥ 3/≥ 4, unreachable in-window): original
+`2a709b86…` → corrected `a9bd3826…`; registration unchanged (pre-existing).
+
+| ID | Class | Vanilla expectation and source | Observed | Tests |
+| --- | --- | --- | --- | --- |
+| HRT-01 | DISCREPANCY | Arrow-hit HurtAnimation yaw = `Mth.atan2(−dz,−dx)`-derived from the projectile's launch deltaMovement (`LivingEntity.dealDefaultKnockback:1385-1389` + `ServerPlayer.indicateDamage:2312-2315`; window [−95.0707, −92.963] for the fixture geometry) | Unattributed-branch `hurt_yaw = 0.` hardcoded (`replication/combat.rs` `finish_damage(…, None)` path; s71 fixed knockback direction, not the attribution) — red at the yaw-window assertion | `hurt_animation_projectile_arrow_minus_delta_movement` (`_smolmc` + `_stock` twin green); repro filter `vanilla_likeness::protocol::packet_hurt::` |
 
 ## Stock reference cross-check (setup-blocked, Awaiting validation)
 
