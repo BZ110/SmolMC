@@ -29,6 +29,11 @@ static NEXT_MOB: AtomicI32 = AtomicI32::new(1_800_000_000);
 /// cow 30, iron_golem 71, zombie 154). `pvp.rs` has no spider constant.
 const ENTITY_SPIDER: i32 = 127;
 
+/// `experience_orb` wire id: the synced registry index in
+/// `commands/registries.rs` `ENTITY_TYPES` (index 50, generated
+/// `ids.rs` `ENTITY_TYPES`).
+const ENTITY_EXPERIENCE_ORB: i32 = 50;
+
 fn alloc_mob_id() -> Option<i32> {
     NEXT_MOB
         .try_update(Relaxed, Relaxed, |n| n.checked_add(1))
@@ -549,6 +554,36 @@ impl MobKind {
         )
     }
 
+    /// `LivingEntity.dropExperience` animal family: `Animal` (and its
+    /// `TamableAnimal` / `AbstractHorse` / `ShoulderRidingEntity`
+    /// subclasses) plus `AgeableWaterCreature` override
+    /// `getBaseExperienceReward` to `1 + random.nextInt(3)`
+    /// (`animal/Animal.java:137`, `animal/AgeableWaterCreature.java`).
+    /// `shouldDropExperience()` is `!isBaby()`; summoned animals are
+    /// adults (`AgeableMob.finalizeSpawn`: the first of a group never
+    /// spawns as a baby). LIMIT: the monster `Mob.xpReward` NBT family
+    /// (default 0), the `SulfurCube` 1..2 override and the chicken
+    /// jockey's 10 are separate families with no row here.
+    pub const fn animal_experience(self) -> bool {
+        matches!(
+            self,
+            Self::Cow
+                | Self::Pig
+                | Self::Sheep
+                | Self::Wolf
+                | Self::Horse
+                | Self::Llama
+                | Self::Goat
+                | Self::Bee
+                | Self::Chicken
+                | Self::Parrot
+                | Self::Axolotl
+                | Self::Dolphin
+                | Self::Nautilus
+                | Self::Strider
+        )
+    }
+
     /// `#minecraft:undead` (`#sensitive_to_smite`).
     pub const fn undead(self) -> bool {
         matches!(
@@ -915,8 +950,25 @@ pub(super) struct Mob {
     /// `HurtByTargetGoal` / `Mob.lastHurtByMob`: an `IronGolem` only
     /// engages the entity that hurt it (it is otherwise neutral). Holds
     /// `(attacker, expiry)`; `None` until a golem takes a hit. A tamed
-    /// `Wolf` uses the same field for `OwnerHurtByTargetGoal` retaliation.
+    /// `Wolf` uses the same field for `OwnerHurtByTargetGoal` retaliation
+    /// and the `universal_anger`-off `HurtByTargetGoal` persistent target.
     pub(super) anger_target: Option<(i32, Instant)>,
+    /// `NeutralMob.isAngryAtAllPlayers` window: `universal_anger` on +
+    /// a player attacker makes `ResetUniversalAngerTargetGoal.start`
+    /// (`Wolf.java:147`) run `forgetCurrentTargetAndRefreshUniversalAnger`
+    /// — no persistent target — plus `startPersistentAngerTimer`
+    /// (`TimeUtil.rangeOfSeconds(20, 39)` = 400..780 ticks; SmolMC pins
+    /// the mid-range 600). While it holds, the wolf's
+    /// `NearestAttackableTargetGoal<Player>` (`isAngryAt`) hates every
+    /// valid player.
+    anger_players_until: Option<Instant>,
+    /// `OwnerHurtByTargetGoal.timestamp`: the owner `lastHurtByMob`
+    /// timestamp this wolf already retaliated for (`ts != this.timestamp`).
+    owner_hurt_seen: u64,
+    /// `LivingEntity.lastHurtByPlayerMemoryTime` mirror (100-tick memory,
+    /// `resolvePlayerResponsibleForDamage`): `dropExperience` requires
+    /// `> 0` at death for a player kill credit.
+    last_hurt_by_player_at: Option<Instant>,
     /// `Bee.timeSinceSting`: `Some(t)` once the bee has stung — the death
     /// roll counts up and kills the bee with `generic` within 1200 ticks.
     pub(super) stung_time: Option<i32>,
@@ -1199,9 +1251,10 @@ impl Mob {
         terrain: Option<&TerrainSnapshot>,
         reach: f64,
     ) -> bool {
-        if self.death_at.is_some() {
-            return false;
-        }
+        // LIMIT: a dying mob stays reachable — `Player.attack` reaches
+        // `hurtServer`, whose `isDeadOrDying()` early return makes
+        // `hurtOrSimulate` false and plays PLAYER_ATTACK_NODAMAGE; the
+        // damage itself stays gated by `accepts_damage`'s `death_at`.
         let mut eye = source.position;
         eye[1] += if source.crouching { 1.27 } else { 1.62 };
         let bounds = self.aabb();
@@ -1389,6 +1442,9 @@ impl InstanceDir {
             chasing_since: None,
             aggressive: false,
             anger_target: None,
+            anger_players_until: None,
+            owner_hurt_seen: 0,
+            last_hurt_by_player_at: None,
             stung_time: None,
             air: None,
             moistness: None,
@@ -1977,6 +2033,40 @@ impl InstanceDir {
         true
     }
 
+    /// `Wolf` is a `NeutralMob`; a landed hit records `lastHurtByMob`
+    /// (`LivingEntity.hurtServer` → `resolveMobResponsibleForDamage`) and
+    /// the target goals decide whom it hates:
+    /// - `universal_anger` on + a player attacker: `HurtByTargetGoal.canUse`
+    ///   returns false for a player (`HurtByTargetGoal.java`), and
+    ///   `ResetUniversalAngerTargetGoal.start` runs
+    ///   `forgetCurrentTargetAndRefreshUniversalAnger` — no persistent
+    ///   target — plus `startPersistentAngerTimer`
+    ///   (`TimeUtil.rangeOfSeconds(20, 39)` = 400..780 ticks; SmolMC pins
+    ///   the mid-range 600). `NeutralMob.isAngryAtAllPlayers` then arms
+    ///   the wolf's `NearestAttackableTargetGoal<Player>` (`isAngryAt`).
+    /// - otherwise: `HurtByTargetGoal` (goal 3, `Wolf.java:142`) targets
+    ///   the attacker and `aiStep`'s `updatePersistentAnger(level, true)`
+    ///   (`Wolf.java:300-302`) arms the same 400..780-tick timer.
+    /// `DATA_ANGER_END_TIME` (index 22) mirrors the timer to viewers.
+    fn set_wolf_anger(&mut self, id: i32, attacker: i32, now: Instant) {
+        let universal = self.members.contains_key(&attacker)
+            && self.rules.bool(crate::gamerules::Rule::UniversalAnger);
+        let game_time = self.current_game_time(now);
+        if let Some(mob) = self.mobs.entities.get_mut(&id) {
+            if universal {
+                mob.anger_target = None;
+                mob.anger_players_until = Some(now + Duration::from_secs(30));
+            } else {
+                // `updatePersistentAnger` keeps the wolf angry at the
+                // persistent target only: the universal window ends.
+                mob.anger_players_until = None;
+                mob.anger_target = Some((attacker, now + Duration::from_secs(60)));
+            }
+            let viewers = mob.viewers.clone();
+            self.broadcast_mob(&viewers, vec![wolf_anger_end(id, game_time + 600)]);
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn mob_melee(
         &mut self,
@@ -1989,6 +2079,20 @@ impl InstanceDir {
         extra_knockback: f32,
     ) -> bool {
         let now = Instant::now();
+        // `Player.attack`: `oldLivingEntityHealth` for the damage indicator,
+        // and `resolvePlayerResponsibleForDamage`'s 100-tick player memory
+        // that gates `dropExperience` — `hurtServer`'s early gates
+        // (`isDeadOrDying`, the hurt-cooldown window) precede the resolve,
+        // so the memory is recorded only for a hit that will be processed.
+        let health_before = self.mobs.entities.get(&id).map(|m| m.health);
+        let will_process = self
+            .mobs
+            .entities
+            .get(&id)
+            .is_some_and(|m| m.accepts_damage(damage, now));
+        if will_process && let Some(mob) = self.mobs.entities.get_mut(&id) {
+            mob.last_hurt_by_player_at = Some(now);
+        }
         let hurt = self.hurt_mob(id, damage, true, now, None, |mob, fresh| {
             let mut velocity = mob.velocity;
             if fresh {
@@ -2033,15 +2137,8 @@ impl InstanceDir {
                 mob.anger_target = Some((attacker, now + Duration::from_secs(60)));
             }
         }
-        // `Wolf` is a `NeutralMob`: a landed punch records
-        // `lastHurtByMob` (`LivingEntity.hurtServer`), `HurtByTargetGoal`
-        // (goal 3, `Wolf.java:146`) targets the attacker, and `aiStep`'s
-        // `updatePersistentAnger(level, true)` (`Wolf.java:300-302`) arms
-        // `startPersistentAngerTimer` — `DATA_ANGER_END_TIME` (index 22)
-        // := gameTime + 400..780 ticks (`TimeUtil.rangeOfSeconds(20, 39)`,
-        // `Wolf.java:116, 557-559`). SmolMC pins the mid-range 600 and
-        // mirrors the retaliation the anger gate reads (the `anger_target`
-        // pattern above).
+        // `Wolf` is a `NeutralMob`: the anger split lives in
+        // [`Self::set_wolf_anger`] (universal_anger rule + player memory).
         if hurt
             && self
                 .mobs
@@ -2049,11 +2146,39 @@ impl InstanceDir {
                 .get(&id)
                 .is_some_and(|m| m.kind == MobKind::Wolf)
         {
-            let game_time = self.current_game_time(now);
-            if let Some(mob) = self.mobs.entities.get_mut(&id) {
-                mob.anger_target = Some((attacker, now + Duration::from_secs(60)));
-                let viewers = mob.viewers.clone();
-                self.broadcast_mob(&viewers, vec![wolf_anger_end(id, game_time + 600)]);
+            self.set_wolf_anger(id, attacker, now);
+        }
+        // `Player.damageStatsAndHearts` (`Player.java:1038-1049`): the
+        // health actually lost (`oldLivingEntityHealth - getHealth()`) —
+        // a 10.5 crit on an 8-health sheep loses 8 — over 2.0 spawns
+        // `damage_indicator` with count `(int)(lost * 0.5)` at
+        // `entity.getY(0.5)` = pos + bbHeight/2, spread (0.1, 0, 0.1),
+        // speed 0.2 (`ServerLevel.sendParticles` broadcast; SmolMC routes
+        // it to the attacker's trackers, LIMIT: all chunk trackers).
+        if let (Some(before), true) = (health_before, hurt) {
+            let after = self.mobs.entities.get(&id).map_or(0.0, |m| m.health);
+            let actual = before - after;
+            if actual > 2.0 {
+                if let Some(mob) = self.mobs.entities.get(&id) {
+                    let pos = [
+                        mob.position[0],
+                        mob.position[1] + mob.kind.dims().1 * 0.5,
+                        mob.position[2],
+                    ];
+                    self.critical(
+                        attacker,
+                        gameplay::Delivery::packets(
+                            None,
+                            vec![pvp::particles(
+                                14,
+                                pos,
+                                [0.1, 0., 0.1],
+                                0.2,
+                                (actual * 0.5) as i32,
+                            )],
+                        ),
+                    );
+                }
             }
         }
         hurt
@@ -2270,6 +2395,11 @@ impl InstanceDir {
             // hit inside the window sends none.
             if causing != 0 {
                 mob.last_hurt_by = Some(causing);
+                // `resolvePlayerResponsibleForDamage`: a player cause
+                // arms the 100-tick memory `dropExperience` reads.
+                if self.members.contains_key(&causing) {
+                    mob.last_hurt_by_player_at = Some(now);
+                }
             }
             if fresh {
                 packets.insert(
@@ -2345,6 +2475,23 @@ impl InstanceDir {
                     drops.push(wool);
                 }
             }
+            // `LivingEntity.dropExperience` (`LivingEntity.java:1663-1668`):
+            // a player kill credit within the 100-tick
+            // `lastHurtByPlayerMemoryTime` window + `mob_drops` +
+            // `shouldDropExperience()` (adults; summoned animals are
+            // adults) → `ExperienceOrb.award(level, position,
+            // getExperienceReward)`. The animal family's base reward is
+            // `1 + random.nextInt(3)` (`Animal.java:137`), which
+            // `ExperienceOrb.getExperienceValue` keeps as one orb
+            // (`< 3` → 1, `< 7` → 3 — one AddEntity either way).
+            // LIMIT: the orb is a visible AddEntity at the victim —
+            // value metadata, pickup, merging and the mending redirect
+            // (`processMobExperience`) are the entities.rs orb lane.
+            let orb_due = mob.kind.animal_experience()
+                && self.rules.bool(crate::gamerules::Rule::MobDrops)
+                && mob
+                    .last_hurt_by_player_at
+                    .is_some_and(|at| at.elapsed() < Duration::from_secs(5));
             // `LivingEntity.createWitherRose(getKillCredit())`: a
             // `WitherBoss` killer plants a wither rose at the victim's
             // block when `mob_griefing` allows it and the substrate
@@ -2374,6 +2521,18 @@ impl InstanceDir {
                     );
                 }
             }
+            // `LivingEntity.dropExperience` (`LivingEntity.java:1663-1668`):
+            // a player kill credit within the 100-tick
+            // `lastHurtByPlayerMemoryTime` window + `mob_drops` +
+            // `shouldDropExperience()` (adults; summoned animals are
+            // adults) → `ExperienceOrb.award(level, position,
+            // getExperienceReward)`. The animal family's base reward is
+            // `1 + random.nextInt(3)` (`Animal.java:137`), which
+            // `ExperienceOrb.getExperienceValue` keeps as one orb
+            // (`< 3` → 1, `< 7` → 3 — one AddEntity either way).
+            // LIMIT: the orb is a visible AddEntity at the victim —
+            // value metadata, pickup, merging and the mending redirect
+            // (`processMobExperience`) are the entities.rs orb lane.
             packets.push(pvp::death(id));
             self.broadcast_mob(&viewers, packets);
             self.sim_mob_sound(
@@ -2417,6 +2576,20 @@ impl InstanceDir {
                     }
                 }
             }
+            if orb_due && let Some(orb) = alloc_mob_id() {
+                self.broadcast_mob(
+                    &viewers,
+                    vec![pvp::spawn_entity(
+                        orb,
+                        ENTITY_EXPERIENCE_ORB,
+                        [pos[0], pos[1] + 0.5, pos[2]],
+                        [0.0, 0.2, 0.0],
+                        0,
+                        0,
+                        0,
+                    )],
+                );
+            }
         } else {
             self.broadcast_mob(&viewers, packets);
             if fresh {
@@ -2427,6 +2600,20 @@ impl InstanceDir {
                     1.0,
                 );
             }
+        }
+        // `Wolf` + an attributed living cause (the `/damage … by` command
+        // path, a hurting projectile, a sweep): the same anger split as
+        // the melee path ([`Self::set_wolf_anger`]). `hurtServer`'s
+        // `resolveMobResponsibleForDamage` ran for this hit.
+        if let Some((_, causing, _)) = attribution
+            && causing != 0
+            && self
+                .mobs
+                .entities
+                .get(&id)
+                .is_some_and(|m| m.kind == MobKind::Wolf)
+        {
+            self.set_wolf_anger(id, causing, now);
         }
         true
     }
@@ -2556,6 +2743,15 @@ impl InstanceDir {
             };
             // `Mob.checkDespawn`: Peaceful discards mobs not allowed in it.
             if mob.death_at.is_some_and(|at| now >= at) || (peaceful && mob.kind.is_hostile()) {
+                if mob.death_at.is_some() {
+                    // `LivingEntity.tickDeath` (`LivingEntity.java:579-585`):
+                    // `deathTime` reaching 20 broadcasts entity event 60
+                    // (the poof) and `remove(KILLED)` in the same tick —
+                    // both land exactly 20 ticks after the death event.
+                    // LIMIT: a peaceful despawn sends no poof (that event
+                    // is `tickDeath`-only).
+                    self.broadcast_mob(&mob.viewers, vec![pvp::entity_event(id, 60)]);
+                }
                 self.mob_despawn(id, mob.viewers);
                 continue;
             }
@@ -2903,6 +3099,63 @@ impl InstanceDir {
                 mob = self.mobs.entities.remove(&id).unwrap();
             }
 
+            // `OwnerHurtByTargetGoal` (`OwnerHurtByTargetGoal.java:26-46`):
+            // a tame, not-sitting wolf targets `owner.getLastHurtByMob()`
+            // while the owner's last damage source is within 100 ticks
+            // (`getLastDamageSource(100)`) and not in
+            // `#minecraft:no_wolf_retaliation` (`sulfur_cube_hot`); a
+            // `#minecraft:no_anger` type (`mob_attack_no_aggro`) never set
+            // `lastHurtByMob` in the first place
+            // (`resolveMobResponsibleForDamage`). The goal's timestamp
+            // memory (`ts != this.timestamp`, updated in `start`) re-targets
+            // once per owner hit; `canAttack` rejects a dead target.
+            // LIMIT: the sit command, `wantsToAttack` and team/owner
+            // alliances are not modelled.
+            if mob.kind == MobKind::Wolf
+                && let Some(owner_id) = mob.owner
+                && let Some(owner_game) = self.members.get(&owner_id).and_then(|m| m.game.clone())
+            {
+                let (retaliation, seen) = {
+                    let og = owner_game.lock().unwrap();
+                    let tick = og.tick(now);
+                    let hit = og.last_hurt_by_mob.filter(|(hurt_by, hurt_tick)| {
+                        *hurt_by != id
+                            && tick.saturating_sub(*hurt_tick) <= 100
+                            && *hurt_tick != mob.owner_hurt_seen
+                            && self
+                                .mobs
+                                .entities
+                                .get(hurt_by)
+                                .is_some_and(|m| m.is_alive())
+                            && og
+                                .combat
+                                .entries()
+                                .iter()
+                                .rev()
+                                .find(|e| e.causing == *hurt_by)
+                                .is_some_and(|e| {
+                                    !crate::damage::info(e.damage_type).is_some_and(|i| {
+                                        i.is(crate::damage::TAG_NO_ANGER)
+                                            || i.is(crate::damage::TAG_NO_WOLF_RETALIATION)
+                                    })
+                                })
+                    });
+                    match hit {
+                        Some((hurt_by, hurt_tick)) => (Some(hurt_by), hurt_tick),
+                        None => (None, 0),
+                    }
+                };
+                if let Some(target) = retaliation {
+                    self.mobs.entities.insert(id, mob);
+                    if let Some(m) = self.mobs.entities.get_mut(&id) {
+                        m.anger_target = Some((target, now + Duration::from_secs(60)));
+                        // `start`: the goal remembers the owner timestamp.
+                        m.owner_hurt_seen = seen;
+                    }
+                    mob = self.mobs.entities.remove(&id).unwrap();
+                }
+            }
+
             // AI goal decision
             let mut desired_xz = [0.0, 0.0];
             let mut melee_hit: Option<(i32, f32, i32)> = None;
@@ -2931,11 +3184,20 @@ impl InstanceDir {
                     .is_some_and(husbandry::SheepCoat::is_grazing);
             let mut swelling = mob.swelling && !able_to_move && mob.death_at.is_none();
             let mut aggressive = mob.aggressive && !able_to_move && mob.death_at.is_none();
-            // `OwnerHurtByTargetGoal`: a tamed wolf is neutral until its
-            // owner is hurt, then engages the attacker while the anger
-            // lasts. It is not `is_hostile`, so gate it on the anger target.
+            // `OwnerHurtByTargetGoal` / `HurtByTargetGoal`: a tamed wolf
+            // is neutral until provoked, then engages the anger target
+            // while the anger lasts. It is not `is_hostile`, so gate it
+            // on the anger target.
             let wolf_angry =
                 mob.kind == MobKind::Wolf && mob.anger_target.is_some_and(|(_, until)| now < until);
+            // `NeutralMob.isAngryAtAllPlayers`: `universal_anger` on +
+            // a player attacker left no persistent target
+            // (`ResetUniversalAngerTargetGoal.start`) — the wolf's
+            // `NearestAttackableTargetGoal<Player>` (`isAngryAt`) hates
+            // every valid player while the 600-tick timer runs.
+            let wolf_universal = mob.kind == MobKind::Wolf
+                && mob.anger_target.is_none()
+                && mob.anger_players_until.is_some_and(|u| now < u);
             // `NeutralMob`: a summoned bee with `AngerTime`/`angry_at` is
             // angry at that entity and targets it.
             let bee_angry =
@@ -2943,26 +3205,50 @@ impl InstanceDir {
             if able_to_move
                 && (mob.kind.is_hostile()
                     || wolf_angry
+                    || wolf_universal
                     || bee_angry
                     // `RamTarget`: a goat rams the nearest living entity
                     // unconditionally — not `is_hostile` (the peaceful
                     // despawn/summon/sleep gates must not include it).
                     || mob.kind == MobKind::Goat)
             {
-                let nearest = if mob.kind == MobKind::Wolf || bee_angry {
-                    // The anger target is the only candidate; skip the
-                    // nearest-player scan (neither the wolf nor an angry
-                    // bee mob-aggro).
+                let nearest = if bee_angry || (mob.kind == MobKind::Wolf && !wolf_universal) {
+                    // The persistent anger target is the only candidate
+                    // (an angry bee never mob-aggroes): a player target,
+                    // or — `OwnerHurtByTargetGoal` — the mob that hurt the
+                    // owner.
                     let (aid, _) = mob.anger_target.expect("anger gate");
+                    if let Some(&(pid, tp, dt)) = targets.iter().find(|&&(p, _, _)| p == aid) {
+                        let d2 = (tp[0] - mob.position[0]).powi(2)
+                            + (tp[1] - mob.position[1]).powi(2)
+                            + (tp[2] - mob.position[2]).powi(2);
+                        Some((d2, pid, tp, dt))
+                    } else if mob.kind == MobKind::Wolf
+                        && self.mobs.entities.get(&aid).is_some_and(|m| m.is_alive())
+                    {
+                        let tp = self.mobs.entities[&aid].position;
+                        let dt = crate::damage::id("minecraft:mob_attack").unwrap_or(0);
+                        let d2 = (tp[0] - mob.position[0]).powi(2)
+                            + (tp[1] - mob.position[1]).powi(2)
+                            + (tp[2] - mob.position[2]).powi(2);
+                        Some((d2, aid, tp, dt))
+                    } else {
+                        None
+                    }
+                } else if wolf_universal {
+                    // `isAngryAtAllPlayers`: every valid player, nearest
+                    // first (the `targets` scan already excludes dead,
+                    // non-survival and invisible players).
                     targets
                         .iter()
-                        .find(|&&(pid, _, _)| pid == aid)
                         .map(|&(pid, tp, dt)| {
                             let d2 = (tp[0] - mob.position[0]).powi(2)
                                 + (tp[1] - mob.position[1]).powi(2)
                                 + (tp[2] - mob.position[2]).powi(2);
                             (d2, pid, tp, dt)
                         })
+                        .filter(|&(d2, _, _, _)| d2 <= 256.0)
+                        .min_by(|a, b| a.0.total_cmp(&b.0))
                 } else {
                     targets
                         .iter()
@@ -3392,9 +3678,20 @@ impl InstanceDir {
                     swing_pkts.push(pvp::entity_event(id, 4));
                 }
                 self.broadcast_mob(&viewers, swing_pkts);
-                // `apply_damage` sends the `dealDefaultKnockback` +
-                // `causeExtraKnockback` + travel-step velocity itself.
-                if self.apply_damage_from(
+                if !self.members.contains_key(&pid) {
+                    // `Mob.doHurtTarget` on a mob victim
+                    // (`OwnerHurtByTargetGoal` retaliation): the attacker
+                    // is direct and causing alike; `hurtServer` →
+                    // `broadcastDamageEvent` on the victim carries the
+                    // `mob_attack` event. LIMIT: no knockback integration
+                    // and no equipment post-attack effects on mob victims.
+                    self.hurt_mob(pid, dmg, true, now, Some((dtype, id, id)), |m, _fresh| {
+                        (m.velocity, Vec::new())
+                    });
+                // Player victim: `apply_damage` sends the
+                // `dealDefaultKnockback` + `causeExtraKnockback` +
+                // travel-step velocity itself.
+                } else if self.apply_damage_from(
                     pid,
                     dmg,
                     gameplay::HitSource {

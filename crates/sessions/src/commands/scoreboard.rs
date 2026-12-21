@@ -336,6 +336,21 @@ static CUSTOM_STATS: &[&str] = &[
     "interact_with_smithing_table",
 ];
 
+/// Persistent per-player statistics served on `REQUEST_STATS` and surviving
+/// reconnects. Vanilla keeps these in the `ServerStatsCounter` stored with
+/// the player's save data (`stats/Stats.java`, `Player.doLoad`/`doSave`),
+/// so they outlive a connection. SmolMC stores the player-kill and death
+/// counters here (keyed by player name, server-wide) because the
+/// per-connection `gameplay::State` is rebuilt on every join and the
+/// connection uuid is not stable across a reconnect. Only the two counters
+/// the `die` path awards are tracked; damage-mitigation counters need the
+/// damage pipeline and are not recorded.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PlayerStats {
+    pub deaths: i32,
+    pub player_kills: i32,
+}
+
 /// `ServerPlayer.lastRecorded*`: the values the criteria last saw, kept
 /// per player and compared every tick (no lock, no allocation); only a
 /// change for a criterion that has objectives reaches the scoreboard.
@@ -788,6 +803,11 @@ pub struct State {
     team_of: HashMap<Box<str>, u32>,
     next_team_uid: u32,
     tags: HashMap<[u8; 16], Vec<Box<str>>>,
+    /// Persistent per-player statistics (`PlayerStats`) keyed by player name,
+    /// surviving reconnects and served on `REQUEST_STATS`. Keyed by name (like
+    /// the interned score holders) because the connection uuid is not stable
+    /// across a reconnect.
+    stats: HashMap<Box<str>, PlayerStats>,
     /// Packets for every online player, flushed under the lock.
     outbox: Vec<Vec<u8>>,
     /// Player names whose [`PlayerCell::team`] word must be republished.
@@ -1678,7 +1698,29 @@ impl Board {
                 );
             }
         }
+        // `ServerPlayer.die` statistics: the victim's `DEATH_COUNT` stat and
+        // (for a different-player killer) its `PLAYER_KILL_COUNT` stat. These
+        // live server-wide, keyed by name, so they survive a reconnect
+        // (`REQUEST_STATS`).
+        st.stats
+            .entry(Box::<str>::from(victim.0))
+            .or_default()
+            .deaths += 1;
+        if let Some(killer) = killer
+            && killer.0 != victim.0
+        {
+            st.stats
+                .entry(Box::<str>::from(killer.0))
+                .or_default()
+                .player_kills += 1;
+        }
         self.flush(&mut st, None, None);
+    }
+
+    /// Persistent statistics for `name` (zero when never recorded). Read by
+    /// the `REQUEST_STATS` handler.
+    pub fn player_stats(&self, name: &str) -> PlayerStats {
+        self.read(|st| st.stats.get(name).copied().unwrap_or_default())
     }
 
     /// Team name of `member` (`Entity.getTeam().getName()`), for selectors.

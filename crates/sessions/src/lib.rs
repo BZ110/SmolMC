@@ -4143,11 +4143,30 @@ impl Service {
                                 } else {
                                     g.stats_alive_at.map_or(0, |at| g.stats_ticks(at, now))
                                 };
-                                wire::pvp::award_stats(&[
+                                // Persistent kill/death statistics
+                                // (`ServerStatsCounter`) survive a reconnect,
+                                // so they are read from the server-wide
+                                // scoreboard (keyed by player name, like the
+                                // interned score holders), not the
+                                // per-connection state rebuilt on every join.
+                                // `PLAYER_KILL_COUNT` is only emitted once a
+                                // kill was actually recorded (vanilla's dirty
+                                // set omits untouched stats).
+                                let persisted =
+                                    g.scores.as_ref().map(|b| b.player_stats(&source_name));
+                                let deaths =
+                                    persisted.map_or(g.stats_deaths as i32, |s| s.deaths);
+                                let mut entries = vec![
                                     (8, 3, t_death),
                                     (8, 4, g.stats_ticks(g.stats_rest_at, now)),
-                                    (8, 32, g.stats_deaths as i32),
-                                ])
+                                    (8, 32, deaths),
+                                ];
+                                if let Some(s) = persisted
+                                    && s.player_kills > 0
+                                {
+                                    entries.push((8, 35, s.player_kills));
+                                }
+                                wire::pvp::award_stats(&entries)
                             };
                             deadline(5, connection.outbound.send(&stats)).await?;
                         }
