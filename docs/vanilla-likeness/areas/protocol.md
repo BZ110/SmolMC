@@ -22,6 +22,7 @@ four failures. Their independent source review is pending. See
 | Login-phase lifecycle | `ServerLoginPacketListenerImpl.handleHello`, `StringUtil.isValidPlayerName`, `ClientIntent.byId`, `ServerStatus`/`buildServerStatus`, `DedicatedServer.enforceSecureProfile`, `Connection.exceptionCaught` + INITIAL_PROTOCOL encoder fault | Hello-name boundaries, unexpected query/cookie, second hello, status shape, `enforcesSecureChat` default, unknown-intent silent close (stock-pinned) (`protocol::lifecycle_preplay`, 9 tests incl. stock witness) |
 | Change game mode | `ServerboundChangeGameModePacket` (id 0x05, `Require(COMMANDS_GAMEMASTER)` warn-only), `ServerPlayerGameMode.changeGameModeForPlayer`, `broadcastAll(UPDATE_GAME_MODE)`, `GameEvent(3)` | Raw-SB 4-mode chain A/I/G/A, watcher-I-only, no-op, out-of-range→SURVIVAL, malformed rows, VarInt wrap + trailing-bytes reasons (`protocol::packet_gamemode`, 14 tests, 7 stock-verified) |
 | Book pair | `ServerPlayer.openItemGui` (sole OpenBook send), `WrittenBookItem.use`, `ServerGamePacketListenerImpl.handleEditBook`/`signBook`, `Inventory.isHotbarSlot` | OpenBook actor-only + hand echo + written-book gate, EditBook signing + hotbar-slot silent ignore (`protocol::packet_book_chat`, 5 tests, all defect-reds) |
+| Map data + tab-list latency | `ServerPlayer.synchronizeSpecialItemUpdates` (holder-only 0x34), `MapItemSavedData` dirty/decoration gating, `EmptyMapItem.use`, `PlayerList.tick` 601-grid latency broadcast | Empty-map use → filled map + map_id, holder-only MapItemData, convergence invariant (stock-validated), latency entries in login order with exact 0x10 mask (`protocol::packet_map_tablist`, 5 tests + 4 stock witnesses) |
 
 ## Campaign wave 1 (2026-12-20, protocol expansion)
 
@@ -219,6 +220,33 @@ reconcile), registration before `packet_cursor`.
 | BOK-01 | MISSING | CB 0x3b `OpenBook(hand)` to the actor only, sole send site `ServerPlayer.openItemGui:1582-1590` gated `has(WRITTEN_BOOK_CONTENT)`; off-hand echoes `hand=1` (`InteractionHand.java:13-20`) | No emitter anywhere (`replication/combat.rs` Action::Use has zero book branches); writable-book control row non-vacuous (fails at its own positive control) | `open_book_written_book_use_sends_open_book_to_actor`, `open_book_off_hand_use_echoes_off_hand`, `open_book_is_not_sent_for_writable_book` |
 | BOK-02 | MISSING + DISCREPANCY | SB 0x18 `handleEditBook:1109-1127` → `signBook:1139-1153` transmute to WRITTEN_BOOK + setItem | signBook handler absent AND SmolMC closes the connection on a valid in-gate 0x18 (`play.rs:243` UnexpectedPacket → `lib.rs:3723-3743` malformed close) | `edit_book_with_title_signs_writable_book` |
 | BOK-03 | DISCREPANCY | Out-of-gate slot (not `isHotbarSlot` and ≠40) → SILENT no-op (`Inventory.java:118-120` = 0..=8) | SmolMC disconnects on ANY 0x18 regardless of slot | `edit_book_at_non_hotbar_slot_is_silently_ignored` |
+
+## Map-data + tab-list latency defects (wave 2, 2026-12-20)
+
+`protocol::packet_map_tablist` integrated from gate-1 ACCEPT (automated
+non-author review; all claims re-derived; convergence invariant verified
+NOT-weakened vs the stock-falsified original — the falsification's len-138@t86
+tail decodes exactly as the 1×128 column patch from on-demand chunk generation
++ the 16-phase step gate). Final: 5 smolmc tests + 4 stock witnesses;
+shard-0bnwr55m 2 passed / 3 failed / 4 ignored exit 101; stock shard-bkt1nrw0
+4/4 exit 0 (threads=1). Mutations: M1 `.rev()` order kill (order-blind control),
+M2 UPDATE_LISTED mask kill on retry (mask-independent control after the first
+attempt's control proved mask-sensitive — honestly recorded). Accepted bytes:
+`packet_map_tablist.rs` sha256 `6e839811…`, registration between `packet_hurt`
+and `packet_sign_editor`. Dedup precision (gate-1 F3): the explicit `actions ==
+0x10` assert largely duplicates the existing period witness's de-facto mask pin;
+the real novelty is unsorted login order + late-joiner inclusion + full-frame
+consumption. OPEN POLICY QUESTION (needs product decision, AUTHORING §6):
+vanilla latency broadcast is GLOBAL (`PlayerList.java:121,513-522`, no dimension
+filter) vs SmolMC per-instance fanout (`replication/social.rs:1-7,121-140`) —
+cross-dimension recipients are a POLICY/DISCREPANCY candidate; the dimension rig
+is `pub(super)`-unreachable from this module. ABSENCE FINDING:
+`ClientboundTabListPacket` (0x7d) is registered with ZERO server construction
+sites in unz — not authorable as a server-sender test in 26.3.
+
+| ID | Class | Vanilla expectation and source | Observed | Tests |
+| --- | --- | --- | --- | --- |
+| MAP-01 | MISSING | Empty-map use transforms the held stack to filled_map with map_id (`EmptyMapItem.use:19-41` → `heldItemTransformedTo` → `ServerPlayerGameMode.useItem:342,356,367`); holder-only 0x34 MapItemData stream per held map (`ServerPlayer.synchronizeSpecialItemUpdates:829-841`, `MapItemSavedData.nextUpdatePacket:526-546`) | Map subsystem wholly absent: SB 0x43 → `link.act` only (`lib.rs:3678-3681`), no map_id producer, no 0x34 emitter (stock witnesses prove the vanilla side exists) | `empty_map_use_transforms_held_stack_to_filled_map_with_map_id`, `map_data_packet_after_empty_map_use_goes_to_holder_only`, `map_fill_stream_converges_to_silence_when_stationary` (all three `::smolmc`; repro filter `vanilla_likeness::protocol::packet_map_tablist::`) |
 
 ## Stock reference cross-check (setup-blocked, Awaiting validation)
 
