@@ -832,7 +832,18 @@ impl Service {
         if let Some(changed) = notify
             && let Some(hub) = self.replication.get()
         {
+            // `FallingBlock.onPlace` scheduling for the placed gravity blocks
+            // (and the block above, as `command_blocks` does for `/setblock`).
+            let positions: Vec<[i32; 3]> = changed
+                .iter()
+                .filter(|(_, mat)| mat.is_gravity_block())
+                .flat_map(|&(pos, _)| [pos, [pos[0], pos[1] + 1, pos[2]]])
+                .collect();
             let _ = hub.control_world(world.id, replication::WorldOp::PortalUpdate { changed });
+            if !positions.is_empty() {
+                let _ =
+                    hub.control_world(world.id, replication::WorldOp::GravityQueue { positions });
+            }
         }
         Ok(())
     }

@@ -703,6 +703,11 @@ impl InstanceDir {
             }
             WorldOp::EnvWake => self.env_refresh(Instant::now()),
             WorldOp::PortalUpdate { changed } => self.portal_update(&changed, &[]),
+            WorldOp::GravityQueue { positions } => {
+                for pos in positions {
+                    self.sim.queue_gravity(pos);
+                }
+            }
             WorldOp::WorldInfo { reply } => {
                 let now = Instant::now();
                 let _ = reply.send((

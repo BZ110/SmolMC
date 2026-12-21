@@ -330,6 +330,10 @@ pub enum WorldOp {
     PortalUpdate {
         changed: Vec<([i32; 3], smolmc_world::Material)>,
     },
+    /// `FallingBlock.onPlace`/`updateShape` scheduling for blocks set through
+    /// `Service::edit_terrain` (the fixture analogue of `/setblock`, whose
+    /// command path queues the same positions in `command_blocks`).
+    GravityQueue { positions: Vec<[i32; 3]> },
 }
 
 /// `ArmorStand` NBT flags (`/summon` top-level tags), applied by

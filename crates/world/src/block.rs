@@ -181,6 +181,9 @@ impl Material {
     pub const Sand: Self = Self(121);
     pub const RedSand: Self = Self(126);
     pub const Gravel: Self = Self(127);
+    pub const Anvil: Self = Self(12962);
+    pub const ChippedAnvil: Self = Self(12966);
+    pub const DamagedAnvil: Self = Self(12970);
     pub const OakLog: Self = Self(140);
     pub const OakLeaves: Self = Self(294);
     pub const Glass: Self = Self(661);
@@ -572,7 +575,15 @@ impl Material {
         Self(bases[(dir & 3) as usize] + if top { 0 } else { 10 })
     }
     pub fn is_gravity_block(self) -> bool {
-        matches!(self, Self::Sand | Self::RedSand | Self::Gravel)
+        matches!(
+            self,
+            Self::Sand | Self::RedSand | Self::Gravel | Self::Anvil | Self::ChippedAnvil | Self::DamagedAnvil
+        )
+    }
+    /// `BlockTags.ANVIL` (`data/minecraft/tags/block/anvil.json`: anvil,
+    /// chipped_anvil, damaged_anvil).
+    pub fn is_anvil(self) -> bool {
+        matches!(self, Self::Anvil | Self::ChippedAnvil | Self::DamagedAnvil)
     }
     pub fn is_torch(self) -> bool {
         matches!(

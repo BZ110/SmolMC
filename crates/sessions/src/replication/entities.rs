@@ -101,7 +101,9 @@ pub(super) struct SimEntities {
     pub lightning: HashMap<i32, Lightning>,
     pub hurting: HashMap<i32, HurtingProjectile>,
     pub fangs: HashMap<i32, Fangs>,
-    pub pending_gravity: VecDeque<[i32; 3]>,
+    /// `FallingBlock.getDelayAfterPlace` scheduling: each position carries
+    /// the virtual time its scheduled block tick fires (placed + 2 ticks).
+    pub pending_gravity: VecDeque<(Instant, [i32; 3])>,
     pub detaching: HashSet<[i32; 3]>,
 }
 
@@ -441,6 +443,10 @@ pub(super) struct FallingBlock {
     origin: [i32; 3],
     position: [f64; 3],
     velocity: [f64; 3],
+    /// `Entity.fallDistance`: accumulated while descending
+    /// (`Entity.checkFallDamage` subtracts the float-cast downward move each
+    /// tick); consumed by `FallingBlockEntity.causeFallDamage` on landing.
+    fall_distance: f64,
     ticks: u16,
     viewers: HashSet<i32>,
 }
@@ -516,8 +522,13 @@ impl SimEntities {
     }
 
     pub(super) fn queue_gravity(&mut self, pos: [i32; 3]) {
-        if self.pending_gravity.len() < MAX_GRAVITY_QUEUE && !self.pending_gravity.contains(&pos) {
-            self.pending_gravity.push_back(pos);
+        // `FallingBlock.onPlace`/`updateShape` schedule the block tick 2
+        // ticks later (`getDelayAfterPlace`); a virtual tick is 50 ms.
+        let due = Instant::now() + Duration::from_millis(100);
+        if self.pending_gravity.len() < MAX_GRAVITY_QUEUE
+            && !self.pending_gravity.iter().any(|&(_, p)| p == pos)
+        {
+            self.pending_gravity.push_back((due, pos));
         }
     }
 
@@ -1056,8 +1067,8 @@ impl InstanceDir {
         };
         // Tick active entities BEFORE detaching new blocks so newly spawned
         // falling blocks wait at least one tick before colliding.
-        self.sim_tick_falling(&ctx);
-        self.sim_process_gravity(&ctx);
+        self.sim_tick_falling(&ctx, now);
+        self.sim_process_gravity(&ctx, now);
         self.sim_tick_arrows(&ctx, now);
         self.sim_tick_hurting(&ctx, now);
         self.sim_tick_fangs(now);
@@ -2238,16 +2249,23 @@ impl InstanceDir {
         }
     }
 
-    fn sim_process_gravity(&mut self, ctx: &WorldCtx) {
+    fn sim_process_gravity(&mut self, ctx: &WorldCtx, now: Instant) {
         self.sim.detaching.retain(|p| {
             ctx.terrain.base.bounds.contains(*p) && ctx.terrain.block(*p) != Material::Air
         });
         let mut next_tick = Vec::new();
         let mut drained = 0usize;
         while drained < 8 && self.sim.falling.len() < MAX_FALLING {
-            let Some(pos) = self.sim.pending_gravity.pop_front() else {
+            // The scheduled block tick fires once the 2-tick
+            // `getDelayAfterPlace` elapsed; the queue is FIFO with
+            // non-decreasing dues, so a not-yet-due head blocks the drain.
+            let Some(&(due, pos)) = self.sim.pending_gravity.front() else {
                 break;
             };
+            if due > now {
+                break;
+            }
+            self.sim.pending_gravity.pop_front();
             drained += 1;
             if !ctx.terrain.base.bounds.contains(pos) || self.sim.detaching.contains(&pos) {
                 continue;
@@ -2295,6 +2313,7 @@ impl InstanceDir {
                             origin: pos,
                             position,
                             velocity: [0.; 3],
+                            fall_distance: 0.,
                             ticks: 0,
                             viewers,
                         },
@@ -2320,7 +2339,9 @@ impl InstanceDir {
                     }
                 }
                 Err(smolmc_world::WorldError::Busy) => {
-                    self.sim.pending_gravity.push_front(pos);
+                    // Requeue at the head, keeping the original due: the
+                    // block tick was already scheduled.
+                    self.sim.pending_gravity.push_front((due, pos));
                     break;
                 }
                 Err(_) => {}
@@ -2331,7 +2352,7 @@ impl InstanceDir {
         }
     }
 
-    fn sim_tick_falling(&mut self, ctx: &WorldCtx) {
+    fn sim_tick_falling(&mut self, ctx: &WorldCtx, now: Instant) {
         let ids: Vec<i32> = self.sim.falling.keys().copied().collect();
         for id in ids {
             let Some(mut fb) = self.sim.falling.remove(&id) else {
@@ -2408,11 +2429,21 @@ impl InstanceDir {
                 self.sim.falling.insert(id, fb);
                 continue;
             }
+            // `Entity.checkFallDamage` (Entity.java:1673-1676): descending
+            // moves accumulate `fallDistance`. The landing tick counts the
+            // move to the pre-collision position (the exact supporting
+            // surface is not tracked; the difference is below one velocity
+            // step and only reaches `ceil(fd - 1)` near a block boundary).
+            if fb.velocity[1] < 0. {
+                fb.fall_distance -= fb.velocity[1];
+            }
             if settled {
+                self.falling_block_land_damage(&mut fb, now);
                 self.sim_despawn(id, fb.viewers);
                 continue;
             }
             if let Some(cell) = drop_at {
+                self.falling_block_land_damage(&mut fb, now);
                 let drop = items::explosion_loot(fb.material);
                 if drop != Item::Empty
                     && let Some(res) = self.reserve_item(ctx.item_config)
@@ -2452,6 +2483,80 @@ impl InstanceDir {
             let update = vec![presence::position(id, snap), pvp::velocity(id, fb.velocity)];
             self.sim_sync_viewers(id, fb.position, &mut fb.viewers, &spawn, &update);
             self.sim.falling.insert(id, fb);
+        }
+    }
+
+    /// `FallingBlockEntity.causeFallDamage` (FallingBlockEntity.java:288-330)
+    /// at landing: only `AnvilBlock.falling` enables `hurtEntities`
+    /// (`setHurtsEntities(2.0F, 40)`, AnvilBlock.java:71-74), so only anvils
+    /// hurt; `fallDistanceInt = Mth.ceil(fd - 1)` (Mth.java:88, `int`), damage
+    /// `min(floor((float)int * 2.0F), 40)` from `AnvilBlock.getFallDamageSource`
+    /// → `damageSources().anvil` (`minecraft:falling_anvil`, DamageSources.java:184),
+    /// applied to every living, non-creative/spectator entity whose bounding
+    /// box intersects the falling entity's box
+    /// (`EntitySelector.NO_CREATIVE_OR_SPECTATOR.and(LIVING_ENTITY_STILL_ALIVE)`,
+    /// EntitySelector.java:13-34; box `sized(0.98, 0.98)` centred on the
+    /// position, EntityTypes.java:223). LIMIT: players only are selected (mob
+    /// selection is not ported in this slice); the anvil degrade roll
+    /// (`nextFloat() < 0.05 + int * 0.05`, :317) is not ported (unasserted
+    /// RNG branch); a 0-damage hurt is unobservable and skipped.
+    fn falling_block_land_damage(&mut self, fb: &FallingBlock, now: Instant) {
+        if !fb.material.is_anvil() {
+            return;
+        }
+        let fall_distance_int = (fb.fall_distance - 1.0).ceil() as i64;
+        if fall_distance_int < 0 {
+            return;
+        }
+        let damage = ((fall_distance_int as f64 * 2.0).floor() as f32).min(40.0);
+        if damage == 0.0 {
+            return;
+        }
+        let Some(type_id) = crate::damage::id("minecraft:falling_anvil") else {
+            return;
+        };
+        let cause = crate::damage::Cause {
+            type_id,
+            causing: None,
+            direct: None,
+        };
+        let min = [fb.position[0] - 0.49, fb.position[1], fb.position[2] - 0.49];
+        let max = [
+            fb.position[0] + 0.49,
+            fb.position[1] + 0.98,
+            fb.position[2] + 0.49,
+        ];
+        let hits: Vec<i32> = self
+            .members
+            .iter()
+            .filter(|(_, m)| {
+                let Some(game) = m.game.as_ref() else {
+                    return false;
+                };
+                {
+                    let game = game.lock().unwrap();
+                    // `EntitySelector.NO_CREATIVE_OR_SPECTATOR` + alive.
+                    if game.dead || game.mode == 1 || game.mode == 3 {
+                        return false;
+                    }
+                }
+                let pose = m.pending.lock().unwrap().latest.state;
+                let p = pose.position;
+                p[0] + 0.3 > min[0]
+                    && p[0] - 0.3 < max[0]
+                    && p[1] + 1.8 > min[1]
+                    && p[1] < max[1]
+                    && p[2] + 0.3 > min[2]
+                    && p[2] - 0.3 < max[2]
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        for target in hits {
+            // The DamageSource carries the anvil entity; SmolMC reports the
+            // position instead (the sim entity has no `Party` identity), which
+            // is the same source position `DamageSource.getSourcePosition`
+            // would read from the entity.
+            self.apply_command_damage(target, damage, cause.clone(), Some(fb.position), false, now);
         }
     }
 
