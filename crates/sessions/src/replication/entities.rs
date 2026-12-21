@@ -105,6 +105,10 @@ pub(super) struct SimEntities {
     /// the virtual time its scheduled block tick fires (placed + 2 ticks).
     pub pending_gravity: VecDeque<(Instant, [i32; 3])>,
     pub detaching: HashSet<[i32; 3]>,
+    /// `LivingEntity.removeArrowTime` per victim: the synced arrow count
+    /// (`arrow_counts`) decays `20 * (30 - count)` player ticks after the
+    /// first lodged arrow, one decrement per tick.
+    pub arrow_decay: HashMap<i32, i32>,
 }
 
 #[derive(Clone, Copy)]
@@ -184,6 +188,11 @@ pub(super) struct FishingBobber {
 pub(super) struct Arrow {
     shooter: i32,
     pickup_allowed: bool,
+    /// `AbstractArrow` constructor (`Pickup.CREATIVE_ONLY`): an arrow fired
+    /// by a creative player or by an Infinity bow (plain `minecraft:arrow`
+    /// ammo) keeps `CREATIVE_ONLY`, which `tryPickup` only lets through
+    /// `hasInfiniteMaterials()`.
+    creative_only: bool,
     position: [f64; 3],
     velocity: [f64; 3],
     damage: f32,
@@ -519,6 +528,7 @@ impl SimEntities {
             && self.fangs.is_empty()
             && self.pending_gravity.is_empty()
             && self.detaching.is_empty()
+            && self.arrow_decay.is_empty()
     }
 
     pub(super) fn queue_gravity(&mut self, pos: [i32; 3]) {
@@ -788,6 +798,55 @@ impl InstanceDir {
             return None;
         }
         let id = alloc_sim_id()?;
+        // `AbstractArrow` constructor copies `firedFromWeapon`; Power is
+        // applied on hit (`EnchantmentHelper.modifyDamage(firedFromWeapon,
+        // ...)`, `power.json` add linear(1.0, 0.5)) and the Infinity /
+        // creative state sets `Pickup.CREATIVE_ONLY`. Both fold into the
+        // stored spawn state here. The shooter's game is read with
+        // `try_lock`: the release paths drop their own lock before spawning,
+        // and a missing lock must never deadlock the tick.
+        let mut damage = damage;
+        let mut creative_only = false;
+        if shooter != 0
+            && let Some(game) = self
+                .members
+                .get(&shooter)
+                .and_then(|m| m.game.as_ref())
+                .and_then(|g| g.try_lock().ok())
+        {
+            let power_id = smolmc_protocol_777::components::enchantment_id("power");
+            let infinity_id = smolmc_protocol_777::components::enchantment_id("infinity");
+            let mut infinity_bow = false;
+            for slot in [36 + game.inventory.selected as usize, 45] {
+                let item = game.inventory.slots[slot];
+                // `firedFromWeapon` is a bow: only bows carry Power /
+                // Infinity (the registry name is `minecraft:bow`).
+                if !item
+                    .info()
+                    .is_some_and(|i| i.name.ends_with(":bow") || i.name.ends_with("_bow"))
+                {
+                    continue;
+                }
+                let mut power_level = 0;
+                for &(ench, level) in item.enchantments() {
+                    if Some(ench as u8) == power_id {
+                        power_level = power_level.max(level);
+                    }
+                    if Some(ench as u8) == infinity_id {
+                        infinity_bow = true;
+                    }
+                }
+                if power_level > 0 {
+                    damage += 1.0 + 0.5 * (power_level as f32 - 1.0);
+                }
+            }
+            // `ProjectileWeaponItem.useAmmo`: Infinity keeps only the plain
+            // `minecraft:arrow` ammo (consumed arrows are not INTANGIBLE);
+            // creative (`instabuild`) keeps every arrow.
+            if game.mode == 1 || (infinity_bow && payload == ArrowPayload::None) {
+                creative_only = true;
+            }
+        }
         let (pitch, yaw) = dir_angles(velocity);
         let spawn = vec![pvp::spawn_entity(
             id,
@@ -834,6 +893,7 @@ impl InstanceDir {
                 // a dispensed (owner-less) arrow; a mob shot keeps
                 // DISALLOWED.
                 pickup_allowed: shooter == 0 || self.members.contains_key(&shooter),
+                creative_only,
                 position,
                 velocity,
                 damage,
@@ -1068,6 +1128,10 @@ impl InstanceDir {
         self.sim_tick_falling(&ctx, now);
         self.sim_process_gravity(&ctx, now);
         self.sim_tick_arrows(&ctx, now);
+        // `LivingEntity.tick` runs in the player tick, i.e. after the
+        // projectile's own tick moved and hit: a hit this tick gets its
+        // first decrement in this same tick.
+        self.sim_tick_arrow_decay();
         self.sim_tick_hurting(&ctx, now);
         self.sim_tick_fangs(now);
         self.sim_tick_rockets(&ctx, now);
@@ -1080,6 +1144,47 @@ impl InstanceDir {
         self.sim_tick_bobbers(&ctx, now);
         self.sim_tick_tnts(&ctx, now);
         self.sim_tick_lightning(now);
+    }
+
+    /// `LivingEntity.tick` (`LivingEntity.java:2917-2928`): while the synced
+    /// arrow count is positive, `removeArrowTime` is set once to
+    /// `20 * (30 - arrowCount)` and decremented every player tick; at zero
+    /// the count drops by one. The count-1 metadata of a fresh hit was sent
+    /// by the arrow's own tick phase, so the decrement syncs with the same
+    /// delivery pattern (`ServerEntity.sendDirtyEntityData`).
+    pub(super) fn sim_tick_arrow_decay(&mut self) {
+        let targets: Vec<i32> = self
+            .arrow_counts
+            .iter()
+            .filter(|(_, count)| **count > 0)
+            .map(|(target, _)| *target)
+            .collect();
+        for target in targets {
+            let count = self.arrow_counts[&target];
+            let time = self.sim.arrow_decay.entry(target).or_insert(0);
+            if *time <= 0 {
+                *time = 20 * (30 - count);
+            }
+            *time -= 1;
+            if *time <= 0 {
+                let next = count - 1;
+                self.arrow_counts.insert(target, next);
+                let pkt = pvp::entity_data_int(target, 12, next);
+                self.critical(target, gameplay::Delivery::packets(None, vec![pkt.clone()]));
+                let observers: Vec<i32> = self
+                    .members
+                    .iter()
+                    .filter(|(mid, m)| **mid != target && m.visible.contains(&target))
+                    .map(|(mid, _)| *mid)
+                    .collect();
+                for mid in observers {
+                    self.critical(mid, gameplay::Delivery::packets(None, vec![pkt.clone()]));
+                }
+            }
+        }
+        self.sim
+            .arrow_decay
+            .retain(|target, _| self.arrow_counts.get(target).copied().unwrap_or(0) > 0);
     }
 
     /// `/summon lightning_bolt`.
@@ -2938,8 +3043,17 @@ impl InstanceDir {
                         continue;
                     }
                 } else {
+                    // `DamageSources.arrow(this, owner != null ? owner :
+                    // this)`: an owner-less arrow is its own cause. The
+                    // arrow id is in neither `members` nor `mobs`, so the
+                    // PvP gate, the mob difficulty scaling and the player
+                    // hit marker all stay off, exactly as vanilla.
                     let (_blocked, damaged) = self.apply_arrow_hit(
-                        arrow.shooter,
+                        if arrow.shooter == 0 {
+                            id
+                        } else {
+                            arrow.shooter
+                        },
                         id,
                         target,
                         probe,
@@ -3052,6 +3166,9 @@ impl InstanceDir {
                 // `AbstractArrow.onHitBlock`: `setInGround(true)`,
                 // `shakeTime = 7`, position backed off 0.05 from the face.
                 arrow.shake = 7;
+                // `AbstractArrow.tickDespawn`: the 1200-tick in-ground count
+                // starts at the landing tick, not at launch.
+                arrow.despawn_at = now + Duration::from_secs(60);
                 self.sim_sound_near(probe, "minecraft:entity.arrow.hit", 1.0);
                 let (pitch, yaw) = dir_angles([0., 0., 1.]);
                 let spawn = vec![pvp::spawn_entity(
@@ -3519,6 +3636,12 @@ impl InstanceDir {
                 || !g.item_active
                 || g.item_config.policy == gameplay::InventoryPolicy::ArenaKit
             {
+                continue;
+            }
+            // `AbstractArrow.tryPickup` (CREATIVE_ONLY): only a player with
+            // `hasInfiniteMaterials()` may take it; the rejection shakes the
+            // arrow in vanilla (not modelled).
+            if arrow.creative_only && g.mode != 1 {
                 continue;
             }
             let held = if arrow.pickup_item != Item::Empty {
