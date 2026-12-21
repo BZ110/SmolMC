@@ -4561,7 +4561,17 @@ impl InstanceDir {
             });
             (
                 ids,
-                game.speed_packet(id),
+                // `LivingEntity.removeAllEffects` (`LivingEntity.java:1021-1033`)
+                // strips every effect modifier, then `refreshDirtyAttributes`
+                // resyncs `MOVEMENT_SPEED`. The resynced base is the player's
+                // attribute base — `Player.createAttributes`
+                // (`Player.java:210`): `Attributes.MOVEMENT_SPEED,
+                // 0.10000000149011612D` (= `(double) 0.1F`), with NO modifiers
+                // (`ClientboundUpdateAttributesPacket.AttributeSnapshot` writes
+                // the base as a full `DOUBLE`). `speed_packet`'s folded
+                // `speed_attribute()` would carry the f64 `0.1` base instead,
+                // which is a different double than vanilla's `0.10000000149011612`.
+                pvp::attributes_with_speed(id, game.inventory.main(), 0.10000000149011612),
                 abs_pkt,
                 pvp::entity_shared_flags(id, game.shared_flags()),
             )
