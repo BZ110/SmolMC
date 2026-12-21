@@ -24,6 +24,7 @@ mod packet_sb_ignore_paths;
 mod packet_sb_ignore_paths_ext;
 mod packet_sb_nonarena_action_bare_close;
 mod packet_sb_ping;
+mod packet_sb_player_action_face;
 mod packet_sb_signed_command;
 mod packet_sign_editor;
 mod saved_position;

@@ -36,6 +36,7 @@ four failures. Their independent source review is pending. See
 | Signed chat command SB (0x08) | `ServerboundChatCommandSignedPacket` composite (STRING_UTF8 command | INSTANT 8B BE | salt LONG | ArgumentSignatures list(8) | LastSeenMessages.Update = VarInt offset + fixedBitSet(20) 3 raw bytes + BYTE checksum); `LastSeenMessagesValidator` branch order (offset/window/ack-on-null/checksum); H3 DETERMINABLE — valid path executes on the reference profile (`enforceSecureProfile` gate only on the 0x07 path; `/list` zero SignedArgument nodes) | 4 isolated validator-branch disconnects (`chat_validation_failed`), truncated genericReason, checksum-1 equality-branch valid execution (checksum-0 + signature-mismatch covered-by-world); stock 6/6 live-verified incl. `/list` execution (`protocol::packet_sb_signed_command`, 12 tests, 6 stock-verified) |
 | Non-arena action packets (D6) | SGPLI `@Override` handlers 0x12/0x1a/0x22/0x42/0x43 with NO mode gate (0x12 mismatch → full container resync via `sendAllDataToRemote`, NOT silent; 0x1a/0x22/0x43 gates silent; 0x42 in-range → consecutive BlockUpdate pair); SmolMC non-arena = `arena = config.enabled ‖ imported.is_some()` FALSE (lib.rs:2582) — shipped default binary reaches it (H1 PROVEN); act-list asymmetry: 0x22 absent from lib.rs:4218-4221 act-only list | Per-id bare-close rows: valid frame on non-arena server → expect unconditional handling + KEPT connection; SmolMC bare-EOF close, no Disconnect (`protocol::packet_sb_nonarena_action_bare_close`, 10 tests, 5 stock-verified; authorized additive harness path `Server::start_nonarena`) |
 | 0x42 face/hand field wrap (DIR) | `BlockHitResult.face` decodes `Direction.STREAM_CODEC` = `ByIdMap` WRAP → `sortedValues[floorMod(idx,6)]` (any signed VarInt accepts); `InteractionHand.STREAM_CODEC` = ZERO strategy (out-of-range → MAIN_HAND); handler sends the BlockUpdate pair unconditionally (`SGPLI:1622-1623`) | Out-of-range face/hand rows: vanilla accepts+wraps+proceeds vs SmolMC `bounded(5)`/`bounded(1)` reject → bare close (`protocol::packet_sb_direction_wrap`, 26 tests, 13 stock-verified; mutation KILLED + 1:1 repair-control family mapping) |
+| 0x29 player_action FACE wrap (PAF) | `ServerboundPlayerActionPacket.java:29-34` (face = ONE unsigned byte → `Direction.from3DDataValue`, `core/Direction.java:431-432` `BY_3D_DATA[abs(data % 6)]`, identity order DOWN=0…EAST=5 per enum :34 + ctor :75-84 → residue map 6→DOWN, 7→UP, 8→NORTH, 9→SOUTH, 10→WEST, 11→EAST, 128→NORTH, 255→SOUTH; `readUnsignedByte` never throws); SGPLI `handlePlayerAction:1458-1520` has NO face gate on ANY branch; TWO recipient paths (gate-1 F-1): `destroyBlockProgress` EXCLUDES the actor (`ServerLevel:1097-1111`) BUT `ServerPlayerGameMode.tick():134-152` sends `levelEvent(null, 2019/2020, destroyPos, destroyDirection.ordinal())` EVERY tick while destroying (:151) → `ServerLevel.levelEvent:1173-1183` (source=null) → `PlayerList.broadcast:670-685` (except=null INCLUDES the actor) → `ClientboundLevelEventPacket`; first event kind 2019 (START processed by tickConnection AFTER level.tick — `MinecraftServer.tickChildren:1185+`; `ticksSpent%4` at `:144-147`); action-sweep branches never set `isDestroyingBlock` → liveness-only THERE (SBI-02); SmolMC arena path `pvp.rs:276-279` REJECTS `face > 5` BEFORE the action match → `malformed` (lib.rs:4231-4237, 84-86) → bare close, NO Disconnect (send sites lib.rs:4288-4294+4312 belong to `play::decode`) | Residue sweep ×8 faces on START_DESTROY_BLOCK (all six residues + 128 high-bit + 255 max) + five other handler branches (STOP/DROP/RELEASE/SWAP/STAB) × faces {7, 255}: connection KEPT both backends; the 8 START stock rows ALSO prove the wrapped VALUE positively via `LevelEvent{2019, target, data: residue ordinal, global: false}` (existence — count timing-dependent 1-2); SmolMC 18/18 red = PAF-01 defect reports (liveness predicate only — they bare-close before any event), stock 18/18 green (`protocol::packet_sb_player_action_face`, 36 registered tests, 18 stock-verified) |
 
 ## Campaign wave 1 (2026-12-20, protocol expansion)
 
@@ -780,6 +781,161 @@ unchanged). Accepted bytes at integration: `fb4636ee…`.
 | --- | --- | --- | --- | --- |
 | DIR-01 | DISCREPANCY | Any signed VarInt face ACCEPTS and wraps: `BlockHitResult.java:13` decodes `Direction.STREAM_CODEC` (`Direction.java:38-39` = `ByIdMap` WRAP → `sortedValues[floorMod(idx, 6)]`, `Mth.java:160-162`; `BY_3D_DATA` = [DOWN 0, UP 1, NORTH 2, SOUTH 3, WEST 4, EAST 5], `Direction.java:34,62-66`); handler proceeds and sends `ClientboundBlockUpdatePacket(pos)` + `(pos.relative(direction))` unconditionally (`ServerGamePacketListenerImpl.java:1622-1623`), connection open | `bounded(&mut r, 5)` at `protocol-777/src/pvp.rs:243` → `Err(InvalidLength)` → `lib.rs:4229-4241` malformed play error → bare close (harness path), zero block updates; face-0 control and face-5 in-range max green | `use_item_on_face_{0_control_accepted,5_in_range_max_accepted,6_wraps_to_down,7_wraps_to_up,8_wraps_to_north,9_wraps_to_south,10_wraps_to_west,11_wraps_to_east,minus_1_wraps_to_east,255_wraps_to_south,sequential_rows_wrap_per_packet}_smolmc` (11 red; stock twins 11/11 green) |
 | DIR-02 | DISCREPANCY | Out-of-range hand ACCEPTS via ZERO strategy: `InteractionHand.STREAM_CODEC` BY_ID `OutOfBoundsStrategy.ZERO` (`world/InteractionHand.java:15-17` + `util/ByIdMap.java:89-94` → `sortedValues[0]` = MAIN_HAND); handler proceeds identically (two updates at face-3 geometry, connection open) | `bounded(&mut r, 1)` at `protocol-777/src/pvp.rs:240` rejects hand ∉ 0..=1 → bare close; hand-mutant repair control flips exactly these 2 (independent of DIR-01) | `use_item_on_hand_{2,minus_1}_out_of_range_accepted_smolmc` (2 red; stock twins 2/2 green) |
+
+## 0x29 player_action face wrap (PAF, slice prot-actionface, 2026-12-21)
+
+`protocol::packet_sb_player_action_face` integrated from gate-1 REJECT (F-1
+MEDIUM observability claim falsified) → F-1 fix round → targeted re-audit
+ACCEPT (automated non-author review; fix chain re-traced link-by-link from
+unz; all 8 strengthened stock twins landed on predicted kind/data, zero
+misses; smolmc red predicates provably unchanged). Base revision
+`ec5dacd08480fc9b260d0530e9b6ff8a7cb552ba`. EXPAND mode, test-only;
+production untouched (`crates/protocol-777/src/pvp.rs` sha256 `c60c9cc4…`
+verified unchanged before/after every run).
+
+Contract: the 0x29 face field is ONE unsigned byte decoded by
+`Direction.from3DDataValue` (`ServerboundPlayerActionPacket.java:32`;
+`core/Direction.java:431-432` `BY_3D_DATA[abs(data % 6)]`, BY_3D_DATA
+identity order DOWN=0/UP=1/NORTH=2/SOUTH=3/WEST=4/EAST=5 — enum :34,
+constructor :75, `get3DDataValue` :179), so every byte 0..255 wraps into a
+valid direction and `handlePlayerAction` (`ServerGamePacketListenerImpl.java:
+1458-1520`) has NO face gate on ANY branch → connection KEPT. SmolMC's arena
+action decoder rejects `face > 5` BEFORE the action match
+(`crates/protocol-777/src/pvp.rs:276-279`) → `malformed` (`lib.rs:4231-
+4237`, `lib.rs:84-86`) → BARE close with NO Disconnect packet (Disconnect
+send sites `lib.rs:4288-4294` + `:4312` belong to the `play::decode`
+branch 0x29 never reaches in arena). WRAPPED-VALUE OBSERVABILITY (gate-1
+F-1 correction — TWO recipient paths): `ServerLevel.destroyBlockProgress:
+1097-1111` EXCLUDES the actor (`player.getId() != id`), BUT while
+`isDestroyingBlock` and the block is not air, EVERY
+`ServerPlayerGameMode.tick():134-152` sends
+`levelEvent(null, event, destroyPos, destroyDirection.ordinal())` (:151,
+UNCONDITIONAL in the non-air branch); `ServerLevel.levelEvent:1173-1183`
+(source≠Player → null) → `PlayerList.broadcast:670-685` (`except = null`
+INCLUDES the actor, distance ≈1.6 ≪ 64) → `ClientboundLevelEventPacket(
+type, pos, data, false)` (wire: BE i32 + packed long + BE i32 + bool —
+`ClientboundLevelEventPacket.java` decoder :25-30, writer :32-37; harness
+decodes `Cb::LevelEvent`, `harness/packets.rs:1282-1287`, `:1811-1816`).
+Kind: `ticksSpentDestroying % 4 == 0 → 2020 else 2019`
+(`ServerPlayerGameMode.java:144-147`); ORDERING:
+`MinecraftServer.tickChildren:1185+` runs `level.tick` (→ `ServerPlayer.
+tick:667` → `gameMode.tick:118-119`) BEFORE `tickConnection` (:1234-1235 →
+packet flush → `handlePlayerAction` → START sets `destroyProgressStart =
+gameTicks` :213), so the FIRST event lands on the NEXT tick with
+`ticksSpent = 1` → kind **2019** (2020 needs ≥4 ticks — outside the
+bounded window); `data` = wrapped-direction ordinal (= residue in this
+build). ⇒ The 8 START_DESTROY stock rows assert a positive
+`LevelEvent{2019, target, data: residue, global: false}` (existence — the
+count is timing-dependent 1-2); the five action-sweep branches never set
+`isDestroyingBlock` → genuinely NO tick path → liveness-only is honest
+THERE (SBI-02 precedent). Spawn-protection chat (START rows; stock profile
+`spawn-protection=0`, REFERENCE.md) cannot flip the exact kind/pos/data/
+global assertions.
+
+Matrix (18 rows × smolmc/stock = 36 registered): residue sweep on
+START_DESTROY_BLOCK × faces {6,7,8,9,10,11,128,255} (all six residues,
+128 = high-bit/value%6 proof, 255 = max unsigned) + STOP_DESTROY_BLOCK /
+DROP_ITEM / RELEASE_USE_ITEM / SWAP_ITEM_WITH_OFFHAND / STAB × faces {7,
+255}. Arena path only (`Spec::survival()` → `wire::pvp::decode`,
+`lib.rs:4231`; NO harness delta, NO `start_nonarena`). Encoder: existing
+`harness/packets.rs:2250-2254` `out::player_action` (matches the vanilla
+writer :36-41 exactly); no local codec needed.
+
+Runs — each labeled with the ACTUAL run bytes (F-2):
+- Pre-fix bytes `fc4f1187…` (initial authoring): SmolMC shard 18 selected,
+  0p/18f/18i exit 101 (`shard-165xf85i`); stock probe 18/18
+  (`probe-_i7m9fkf`, exploratory); stock shard threads=2 18/18 exit 0,
+  287 s (`shard-zhginemd`).
+- Doc-cite fix bytes `6941da7f…`: SmolMC shard 0p/18f/18i exit 101, reds
+  at the liveness assertion line 205 (`shard-rt_h4uxs`); stock shard
+  threads=2 18/18 exit 0, 287 s (`shard-zhginemd` evidence reused — the
+  `6941da7f` delta over `fc4f1187` is comment-only, line-neutral; F-2
+  labeling corrected here).
+- FINAL (gate-1 F-1 fix) bytes `b00a0b27…`, `mod.rs` `1a6100d1…`:
+  rustfmt exit 0 (reproduced by coordinator); SmolMC shard 18 selected,
+  0 passed / 18 failed / 18 ignored, exit 101, 2.46 s — reds UNCHANGED at
+  the liveness predicate (assertion moved to line 266 by the inserted
+  LevelEvent block; first messages identical, `shard-s0tm9t60`, log
+  `shard-smolmc.log`; no red reaches the new assertion — smolmc
+  bare-closes first); stock shard threads=2 (all witnesses short) 18
+  selected, 18 passed / 0 failed, exit 0, 113.4 s (`shard-3fxyrggj`, log
+  `shard-stock.log`) — INCLUDING the 8 strengthened START rows: every one
+  ran (log `running 18 tests`) and passed the positive
+  `LevelEvent{2019, target, data: residue, global: false}` assertion
+  against live vanilla 26.3 → all 8 rows' wrapped value landed on the
+  predicted kind/data; NO row failed to land (honest report: zero misses).
+  This run also closes F-2 (stock evidence now on final bytes).
+- Negative control (throwaway copy `/tmp/vl-work/prot-actionface-mut`,
+  deleted after; run on `fc4f1187…` bytes — DOC-1 corrected per re-audit:
+  the overlay records of shard-bq4bsnto and the three mutation attempts
+  ALL record `fc4f1187…`, predating the cite-fix edit; the fix is
+  stock-assertion-only and does not touch the smolmc liveness predicate):
+  vanilla wrap arm added to `pvp.rs` (`let face = r.byte()? % 6;`) flips
+  ALL 18 reds → 18 passed exit 0 (`shard-bq4bsnto`) — the reds are caused
+  SOLELY by the face gate.
+- Mutation narrative (throwaway, F-3 — ALL attempts, in order):
+  1. `mutation-zf6osk79` — PLAN-REJECTED: control
+     `blocks::generated::snow_block__iron_shovel::start_destroys_instantly`
+     is not the registered name; zero checks executed (no baseline run).
+  2. `mutation-ao7lqh_y` — INCOMPLETE: baseline target+control passed,
+     mutant target failed with the exact assertion, but the chosen control
+     (`player_action_face_255_stab_smolmc`) is another family row and fails
+     under ANY mutant of this all-red family → kill condition (control
+     must pass) unreachable; source restored.
+  3. `mutation-5ijp3eo4` — KILLED: control replaced with the registered
+     valid-face witness `blocks::mining_matrix::dandelion__hand::start_
+     destroys_instantly` (WEST ≤ 5 → identical decode under both arms);
+     baseline target+control pass; mutant (reject arm restored) target
+     `player_action_face_7_start_destroy_smolmc` FAILS with the exact
+     assertion `WRAPS via Direction.from3DDataValue`, control passes;
+     `mutation_source_restored: true`. (Mutation evidence ran on
+     `fc4f1187…` bytes per DOC-1; the KILL transfers — the fix is
+     stock-assertion-only after a predicate the smolmc twins never pass,
+     and shard-s0tm9t60 confirms the mutant's failure mode is
+     content-identical on `b00a0b27`.)
+- Author copy hashes re-verified after cleanup and after the F-1 fix:
+  pvp.rs `c60c9cc4…` (base, production untouched), test file `b00a0b27…`
+  (final — unchanged at integration), mod.rs `1a6100d1…`.
+
+mod.rs placement: strictly alphabetical between `packet_sb_ping` and
+`packet_sb_signed_command`; PRE-EXISTING inconsistency flagged (not
+followed/fixed): the file tail (`stock_reference`/`stock_diagnostics`/
+`statistics`) is not alphabetical.
+
+Dedup (read-only): valid-face 0x29 coverage is arena-existing
+(`blocks/util.rs:104-110` START/STOP/ABORT WEST; `blocks/mining_matrix.rs`,
+`families_catalog.rs`, `placement_matrix.rs`, `mechanics_deep.rs`,
+`fluids.rs:375`, `redstone.rs:410,422` DROP DOWN; `combat/pvp_spear.rs:37`
+STAB 0; RELEASE_USE 0 in `pvp_riptide.rs:90`, `edge_proj2_team.rs:211`,
+`edge_targets_stands.rs:284`, `pvp_scoreboard.rs:263`; SWAP 0 in
+`edge_melee_charge.rs:308`) — NONE sends an out-of-range face; suite grep
+for 0x29 face > 5 found nothing. D6 (`packet_sb_nonarena_action_bare_close`)
+covers the NON-ARENA bare-close class for 0x12/0x1a/0x22/0x42/0x43 — 0x29
+not among them. The 0x42 face/hand WRAP is the dir-wrap slice
+(`packet_sb_direction_wrap`, author 23) — different file/copy, no overlap.
+
+| ID | Class | Vanilla expectation and source | Observed | Tests |
+| --- | --- | --- | --- | --- |
+| PAF-01 | DISCREPANCY | Any 0x29 face byte 0..255 wraps (`Direction.java:431-432`) and the handler proceeds with no face gate (`ServerGamePacketListenerImpl.java:1458-1520`) → connection KEPT (stock 18/18 witnessed live; the 8 START rows also prove the wrapped value via `LevelEvent{2019, data: residue ordinal}`) | Arena `pvp::decode` rejects `face > 5` before the action match (`pvp.rs:276-279`) → `malformed` → bare close, NO Disconnect packet (`lib.rs:4231-4237`) | all 18 `_smolmc` rows; repro filter `vanilla_likeness::protocol::packet_sb_player_action_face::` |
+
+Uncovered (declared in the module doc): CHANGE_DESTROY_DIRECTION (1) /
+ABORT_DESTROY_BLOCK (2) / DROP_ALL_ITEMS (4) — same decode arm + face gate,
+vanilla variants of covered branches; wrapped-value positive effect on the
+five action-sweep branches (genuinely no tick path — no
+`isDestroyingBlock`) and the `destroyBlockProgress` broadcast (actor
+excluded, `ServerLevel.java:1097-1111`); the 2020 kind variant (needs
+`ticksSpent % 4 == 0` → ≥4-tick window); valid faces 0..5
+(arena-existing); action VarInt out-of-range (decode-fault class,
+`packet_sb_ignore_paths` pattern); sequence bounds and position packing
+(outside the face field).
+
+Post-acceptance deltas (coordinator, doc-only, at port): DOC-1 mutation/
+control byte-label corrected `6941da7f…` → `fc4f1187…` (re-audit-verified
+against the overlay records); `ClientboundLevelEventPacket.java:23-34`
+→ decoder :25-30 / writer :32-37 (re-audit cosmetic nit). Area-doc sha256
+`4d05407c…` → post-port (test file `b00a0b27…` byte-exact at integration,
+unchanged). Status: gate-1 REJECT → F-1 fix round → re-audit ACCEPT
+(automated non-author review; not independent human review).
 
 ## Stock reference cross-check (setup-blocked, Awaiting validation)
 
