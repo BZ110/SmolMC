@@ -1055,50 +1055,7 @@ impl Directory {
                 _=async {if let Some(due)=due{tokio::time::sleep_until(due).await}else{std::future::pending::<()>().await}}=>{
                     let now=Instant::now();
                     if let Some((_,world))=self.item_due.pop_first(){
-                        self.item_scheduled.remove(&world);
-                        if let Some(index)=self.instances.get_mut(&world){
-                            index.critical_batch.replace(Some(HashMap::new()));
-                            index.process_block_deadlines(now);
-                            if let Some(ctx) = index.world_ctx() {
-                                index.sim_tick_fluids(&ctx, now);
-                            }
-                            // `ServerLevel.tick` advances the weather (and
-                            // time/border) BEFORE `tickChildren`, so an
-                            // entity tick this tick sees the ramp value its
-                            // own packets carry.
-                            index.env_tick(now);
-                            if now>=index.item_next{
-                                index.item_tick(now);
-                                index.sim_tick(now);
-                                index.sim_tick_spear_use(now);
-                                if let Some(ctx) = index.world_ctx() {
-                                    index.sim_tick_mobs(&ctx, now);
-                                }
-                                // `Player.hurtServer` → `removeEntitiesOnShoulder`
-                                // queued by `hurt_phase`: the
-                                // `timeEntitySatOnShoulder + 20 < gameTime`
-                                // window is evaluated with the world tick.
-                                index.sim_tick_shoulders(now);
-                                // `tickChildren`: packets after the entity
-                                // ticks, then one `sendChanges` pass for the
-                                // batched `VehicleEntity` data.
-                                index.process_pending_vehicle_hits(now);
-                                index.flush_vehicle_sync();
-                                index.flush_ride_sync();
-                                index.tick_ride_state();
-                                index.sim_tick_hazards(now);
-                                // `ServerLevel.tickChildren`: the sculk
-                                // sensors' vibration pass runs with the
-                                // world tick.
-                                index.vibration_tick(now);
-                                index.item_next=now+std::time::Duration::from_millis(50);
-                            }
-                            index.sleep_tick(now);
-                            index.flush_critical_batch();
-                            index.flush_items(world);
-                        }
-                        self.prune_empty(world);
-                        self.schedule_items(world);
+                        self.run_item_pass(world, now);
                     }
                     tokio::task::yield_now().await;continue;
                 }
@@ -1127,6 +1084,68 @@ impl Directory {
         }
         self.metrics.active_replicas.store(0, Relaxed);
         self.metrics.visible_edges.store(0, Relaxed);
+    }
+    /// Runs one due world pass for `world` at virtual instant `now`: the
+    /// extracted body of the run loop's deadline branch (block deadlines →
+    /// fluids → env → items/sim/mobs/shoulders/vehicles/hazards/vibration →
+    /// sleep → flushes), then re-prunes and re-schedules.
+    ///
+    /// Shared with the `ControlWorld` Summon arm so a `/summon` applied at
+    /// instant `T` runs any pass due at `T` BEFORE the entity is added:
+    /// vanilla `EntityTickList.add` during `forEach`
+    /// (`ServerLevel.tickChildren`, `unz/net/minecraft/world/level/entity/
+    /// EntityTickList.java` `ensureActiveIsNotIterated` swaps the maps, so
+    /// the in-flight iterator never visits the new entity) proves a freshly
+    /// added entity is never ticked by the pass its addition landed in — the
+    /// first own-tick is the first pass strictly after the summon. Without
+    /// this ordering a catch-up pass at the summon instant ages the entity
+    /// one extra tick (e.g. `WindCharge.noDeflectTicks`
+    /// `unz/net/minecraft/world/entity/projectile/hurtingprojectile/windcharge/WindCharge.java:29`).
+    fn run_item_pass(&mut self, world: WorldId, now: Instant) {
+        self.item_scheduled.remove(&world);
+        if let Some(index) = self.instances.get_mut(&world) {
+            index.critical_batch.replace(Some(HashMap::new()));
+            index.process_block_deadlines(now);
+            if let Some(ctx) = index.world_ctx() {
+                index.sim_tick_fluids(&ctx, now);
+            }
+            // `ServerLevel.tick` advances the weather (and
+            // time/border) BEFORE `tickChildren`, so an
+            // entity tick this tick sees the ramp value its
+            // own packets carry.
+            index.env_tick(now);
+            if now >= index.item_next {
+                index.item_tick(now);
+                index.sim_tick(now);
+                index.sim_tick_spear_use(now);
+                if let Some(ctx) = index.world_ctx() {
+                    index.sim_tick_mobs(&ctx, now);
+                }
+                // `Player.hurtServer` → `removeEntitiesOnShoulder`
+                // queued by `hurt_phase`: the
+                // `timeEntitySatOnShoulder + 20 < gameTime`
+                // window is evaluated with the world tick.
+                index.sim_tick_shoulders(now);
+                // `tickChildren`: packets after the entity
+                // ticks, then one `sendChanges` pass for the
+                // batched `VehicleEntity` data.
+                index.process_pending_vehicle_hits(now);
+                index.flush_vehicle_sync();
+                index.flush_ride_sync();
+                index.tick_ride_state();
+                index.sim_tick_hazards(now);
+                // `ServerLevel.tickChildren`: the sculk
+                // sensors' vibration pass runs with the
+                // world tick.
+                index.vibration_tick(now);
+                index.item_next = now + std::time::Duration::from_millis(50);
+            }
+            index.sleep_tick(now);
+            index.flush_critical_batch();
+            index.flush_items(world);
+        }
+        self.prune_empty(world);
+        self.schedule_items(world);
     }
     fn schedule_items(&mut self, world: WorldId) {
         let desired = self.instances.get(&world).and_then(|i| {
@@ -1382,6 +1401,38 @@ impl Directory {
                 }
             }
             Command::ControlWorld { instance, op } => {
+                if matches!(op, WorldOp::Summon { .. }) {
+                    // `SummonCommand.createEntity` adds the entity outside
+                    // any level-tick iteration, and `EntityTickList.add`
+                    // during `forEach` (`ensureActiveIsNotIterated` swaps
+                    // the maps) is never visited by the in-flight pass: a
+                    // pass due at the summon instant must run BEFORE the
+                    // entity is added, so the catch-up tick cannot age it.
+                    // The first own-tick of a summoned entity is the first
+                    // pass strictly after the summon (`WindCharge
+                    // .noDeflectTicks`, `unz/net/minecraft/world/entity/projectile/hurtingprojectile/windcharge/WindCharge.java:29`).
+                    // Covers both a late deadline entry and a stale
+                    // `item_next` left by a zero-idle quiet world (the
+                    // epilogue `schedule_items` would otherwise insert the
+                    // stale instant and catch up AFTER the spawn).
+                    let now = Instant::now();
+                    let due = self
+                        .item_due
+                        .range(..=(now, instance))
+                        .rev()
+                        .find(|(_, w)| *w == instance)
+                        .copied();
+                    let stale = self
+                        .instances
+                        .get(&instance)
+                        .is_some_and(|i| i.item_next <= now);
+                    if let Some(entry) = due {
+                        self.item_due.remove(&entry);
+                    }
+                    if due.is_some() || stale {
+                        self.run_item_pass(instance, now);
+                    }
+                }
                 let index = self.ensure_instance(instance);
                 index.critical_batch.replace(Some(HashMap::new()));
                 index.handle_world_op(op);
