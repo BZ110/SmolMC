@@ -597,6 +597,28 @@ impl MobKind {
         )
     }
 
+    /// `CombatTracker.shouldEnterCombat` and
+    /// `LivingEntity.resolveMobResponsibleForDamage` both gate on
+    /// `source.getEntity() instanceof LivingEntity`. Every roster kind is a
+    /// `LivingEntity` except the block-attached/hanging entities
+    /// (`ItemFrame`, `GlowItemFrame`, `Painting`, `LeashKnot` —
+    /// `HangingEntity`/`BlockAttachedEntity` extend `Entity`, not
+    /// `LivingEntity`) and the `VehicleEntity` carts (`OakBoat`, `Minecart` —
+    /// `AbstractBoat`/`AbstractMinecart` extend `VehicleEntity`). A damage
+    /// `by` such a kind therefore never enters combat and never sets
+    /// `lastHurtByMob`.
+    pub const fn living(self) -> bool {
+        !matches!(
+            self,
+            Self::ItemFrame
+                | Self::GlowItemFrame
+                | Self::Painting
+                | Self::LeashKnot
+                | Self::OakBoat
+                | Self::Minecart
+        )
+    }
+
     /// `#minecraft:arthropod` (`#sensitive_to_bane_of_arthropods` via
     /// `tags/entity_type/sensitive_to_bane_of_arthropods.json`). The tag
     /// lists bee, endermite, silverfish, spider and cave_spider; the roster

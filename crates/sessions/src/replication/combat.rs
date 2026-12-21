@@ -2177,14 +2177,25 @@ impl InstanceDir {
             // The combat tracker records the source and
             // `resolvePlayerResponsibleForDamage` keeps the kill credit. A
             // mob `by` is living but not a player: `lastHurtByMob`, never
-            // `lastHurtByPlayer`.
+            // `lastHurtByPlayer`. `shouldEnterCombat` /
+            // `resolveMobResponsibleForDamage` gate on
+            // `source.getEntity() instanceof LivingEntity`, so a `by` on a
+            // vehicle or hanging kind (minecart, boat, item frame, ...) is
+            // NOT living even though it resolved to an entity.
             let causing = cause.causing.as_ref().map_or(0, |c| c.entity);
+            let living = causing != 0
+                && (self.members.contains_key(&causing)
+                    || self
+                        .mobs
+                        .entities
+                        .get(&causing)
+                        .is_some_and(|m| m.kind.living()));
             let source = gameplay::HitSource {
                 damage_type: cause.type_id,
                 causing,
                 direct: cause.direct.as_ref().map_or(0, |d| d.entity),
                 by_player: self.members.contains_key(&causing),
-                living: causing != 0,
+                living,
             };
             let Some((_, fresh)) = game.hurt_by(amount, now, spec, source) else {
                 return false;
