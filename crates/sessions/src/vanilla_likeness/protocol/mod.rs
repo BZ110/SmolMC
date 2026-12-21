@@ -19,6 +19,7 @@ mod packet_map_tablist;
 mod packet_sb_abilities;
 mod packet_sb_adv_mode;
 mod packet_sb_cookie;
+mod packet_sb_direction_wrap;
 mod packet_sb_ignore_paths;
 mod packet_sb_ignore_paths_ext;
 mod packet_sb_nonarena_action_bare_close;

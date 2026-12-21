@@ -35,6 +35,7 @@ four failures. Their independent source review is pending. See
 | Adv-mode SB decode faults (0x37/0x38) | `ServerboundSetCommandBlockPacket` (pos = SINGLE BE i64 `BlockPos.asLong`, Y at offset 0 — scout's three-varint gloss falsified), `readEnum` no-bounds-check AIOOBE branch (Mode max 2), `ServerboundSetCommandMinecartPacket` (varint + utf + bool); gate `canUseGameMasterBlocks()` = instabuild && permission≥2 (covered-by-world, both conjuncts × both ids pinned) | Truncated-body + enum-bounds decode faults → exact `genericReason[Internal Exception: …Failed to decode packet 'serverbound/minecraft:set_command_block'|'set_command_minecart']`; encoder self-check (caught a real BlockPos.asLong Y-offset error in authoring); gate matrix/silent paths declared covered-by-world (`protocol::packet_sb_adv_mode`, 7 tests, 3 stock-verified) |
 | Signed chat command SB (0x08) | `ServerboundChatCommandSignedPacket` composite (STRING_UTF8 command | INSTANT 8B BE | salt LONG | ArgumentSignatures list(8) | LastSeenMessages.Update = VarInt offset + fixedBitSet(20) 3 raw bytes + BYTE checksum); `LastSeenMessagesValidator` branch order (offset/window/ack-on-null/checksum); H3 DETERMINABLE — valid path executes on the reference profile (`enforceSecureProfile` gate only on the 0x07 path; `/list` zero SignedArgument nodes) | 4 isolated validator-branch disconnects (`chat_validation_failed`), truncated genericReason, checksum-1 equality-branch valid execution (checksum-0 + signature-mismatch covered-by-world); stock 6/6 live-verified incl. `/list` execution (`protocol::packet_sb_signed_command`, 12 tests, 6 stock-verified) |
 | Non-arena action packets (D6) | SGPLI `@Override` handlers 0x12/0x1a/0x22/0x42/0x43 with NO mode gate (0x12 mismatch → full container resync via `sendAllDataToRemote`, NOT silent; 0x1a/0x22/0x43 gates silent; 0x42 in-range → consecutive BlockUpdate pair); SmolMC non-arena = `arena = config.enabled ‖ imported.is_some()` FALSE (lib.rs:2582) — shipped default binary reaches it (H1 PROVEN); act-list asymmetry: 0x22 absent from lib.rs:4218-4221 act-only list | Per-id bare-close rows: valid frame on non-arena server → expect unconditional handling + KEPT connection; SmolMC bare-EOF close, no Disconnect (`protocol::packet_sb_nonarena_action_bare_close`, 10 tests, 5 stock-verified; authorized additive harness path `Server::start_nonarena`) |
+| 0x42 face/hand field wrap (DIR) | `BlockHitResult.face` decodes `Direction.STREAM_CODEC` = `ByIdMap` WRAP → `sortedValues[floorMod(idx,6)]` (any signed VarInt accepts); `InteractionHand.STREAM_CODEC` = ZERO strategy (out-of-range → MAIN_HAND); handler sends the BlockUpdate pair unconditionally (`SGPLI:1622-1623`) | Out-of-range face/hand rows: vanilla accepts+wraps+proceeds vs SmolMC `bounded(5)`/`bounded(1)` reject → bare close (`protocol::packet_sb_direction_wrap`, 26 tests, 13 stock-verified; mutation KILLED + 1:1 repair-control family mapping) |
 
 ## Campaign wave 1 (2026-12-20, protocol expansion)
 
@@ -732,6 +733,53 @@ vs SmolMC `bounded(..,5)` reject (`pvp.rs:243`) divergence recorded for
 the fault-class owner (sliced: author 23, packet_sb_direction_wrap);
 BlockUpdate `state` values not asserted (no same-build blockstate-id table
 in unz).
+
+## Use-item-on Direction WRAP defects (wave 5, 2026-12-21)
+
+`protocol::packet_sb_direction_wrap` integrated from gate-1 ACCEPT (automated
+non-author review; all claims re-derived from unz/ — WRAP chain, arm/field/
+handler, reject→bare-close, hand ZERO strategy, 0x43-no-Direction). PURELY
+ADDITIVE (new file + one alphabetical `mod` registration between
+`packet_sb_cookie` and `packet_sb_ignore_paths`; no harness delta —
+`out::use_item_on` already takes `hand`/`face` as raw VarInts). 0x42 =
+`ServerboundUseItemOnPacket` (67th SB registration, `GameProtocols.java:62-63`;
+cross-checked `generated/ids.rs:289`). Final: 13 paired rows (26 tests);
+smolmc shard-7w_crtgc 2 passed / 11 failed / 13 ignored exit 101; stock
+shard-bb2jd92y 13/13 exit 0 (threads=2) — the floorMod wrap (incl. -1 → EAST)
+is live-validated against unmodified 26.3. Mutation gate: `bounded(5)` →
+`bounded(4)` in pvp.rs KILLED (mutation-0mfdws14: baseline target+control
+pass, mutant target fails the exact assertion, mutant control passes, source
+restored `c60c9cc4…`). Repair-direction controls (throwaway copies, deleted;
+hashes re-verified after) prove the 1:1 family mapping: face mutant
+`r.varint()?.rem_euclid(6) as u8` flips 9 of 11 reds green (11/2,
+shard-gwsbycuk) — the 2 survivors are the HAND rows; hand ZERO-strategy
+mutant at pvp.rs:240 flips EXACTLY the 2 hand rows (4/9, shard-qzzwz3h4) —
+9 face reds + 2 controls unaffected (one perl-slip during mutant application
+disclosed by the author, restored from pristine; the copy's pvp.rs verified
+pristine post-slip and the slip is logically incapable of affecting the
+0x42-only evidence). Harness note: the harness join path calls
+`service.play(...)` directly (`harness/mod.rs:1241-1249`), bypassing
+`handle()`'s `disconnect_common(0x20)` (`lib.rs:2389-2403`), so the observed
+SmolMC reject is a BARE EOF close, not the production disconnect packet;
+recorded in the test file header. Dedup: no prior out-of-range direction-face
+coverage; `protocol.md` GMD-01 is the 0x05 gamemode ZERO-strategy mechanism
+(different packet/field); D6 slice declared this family uncovered. Adjacent
+0x29 `player_action` face (`pvp.rs:276-279` rejects >5; vanilla
+`ServerboundPlayerActionPacket.java:32` `Direction.from3DDataValue` =
+`BY_3D_DATA[abs(data % 6)]` wraps and proceeds, `Direction.java:431-433`) —
+the wrapped value is not observably used by the mining handler (destruction
+packets go to OTHER players only, `ServerLevel.java:1097-1111`) →
+single-client honest observable = LIVENESS; SLICED SEPARATELY as
+`protocol::packet_sb_player_action_face` (PAF-01, author 24). Post-acceptance
+delta (coordinator, doc/message cites only per gate-1 F-1): `:1625-1626` →
+`:1622-1623`, `PlayerActionPacket.java:33` → `:32`, `BlockHitResult.java:
+12-15` → `:13`; test-file sha256 `899bc992…` → `fb4636ee…` (predicates
+unchanged). Accepted bytes at integration: `fb4636ee…`.
+
+| ID | Class | Vanilla expectation and source | Observed | Tests |
+| --- | --- | --- | --- | --- |
+| DIR-01 | DISCREPANCY | Any signed VarInt face ACCEPTS and wraps: `BlockHitResult.java:13` decodes `Direction.STREAM_CODEC` (`Direction.java:38-39` = `ByIdMap` WRAP → `sortedValues[floorMod(idx, 6)]`, `Mth.java:160-162`; `BY_3D_DATA` = [DOWN 0, UP 1, NORTH 2, SOUTH 3, WEST 4, EAST 5], `Direction.java:34,62-66`); handler proceeds and sends `ClientboundBlockUpdatePacket(pos)` + `(pos.relative(direction))` unconditionally (`ServerGamePacketListenerImpl.java:1622-1623`), connection open | `bounded(&mut r, 5)` at `protocol-777/src/pvp.rs:243` → `Err(InvalidLength)` → `lib.rs:4229-4241` malformed play error → bare close (harness path), zero block updates; face-0 control and face-5 in-range max green | `use_item_on_face_{0_control_accepted,5_in_range_max_accepted,6_wraps_to_down,7_wraps_to_up,8_wraps_to_north,9_wraps_to_south,10_wraps_to_west,11_wraps_to_east,minus_1_wraps_to_east,255_wraps_to_south,sequential_rows_wrap_per_packet}_smolmc` (11 red; stock twins 11/11 green) |
+| DIR-02 | DISCREPANCY | Out-of-range hand ACCEPTS via ZERO strategy: `InteractionHand.STREAM_CODEC` BY_ID `OutOfBoundsStrategy.ZERO` (`world/InteractionHand.java:15-17` + `util/ByIdMap.java:89-94` → `sortedValues[0]` = MAIN_HAND); handler proceeds identically (two updates at face-3 geometry, connection open) | `bounded(&mut r, 1)` at `protocol-777/src/pvp.rs:240` rejects hand ∉ 0..=1 → bare close; hand-mutant repair control flips exactly these 2 (independent of DIR-01) | `use_item_on_hand_{2,minus_1}_out_of_range_accepted_smolmc` (2 red; stock twins 2/2 green) |
 
 ## Stock reference cross-check (setup-blocked, Awaiting validation)
 
