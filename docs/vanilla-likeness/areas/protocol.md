@@ -19,6 +19,7 @@ four failures. Their independent source review is pending. See
 | Configuration lifecycle | `ServerConfigurationPacketListenerImpl.startConfiguration`, `SynchronizeRegistriesTask`, `RegistrySynchronization`, `TagNetworkSerialization`, `RegistryDataLoader`, `Connection.exceptionCaught` | Brand-first start sequence, known-pack mismatch continuation, registry/tag payload shape (passing), out-of-order rejection with `genericReason` disconnects (`protocol::lifecycle_configuration`, 5 tests, 1 passing) |
 | Play-state entry | `ServerGamePacketListenerImpl.handleAcceptTeleportPacket`, `containsInvalidValues`, `tickPlayer` fly-kick (`getMaximumFlyingTicks`), `IdDispatchCodec` → `Connection.exceptionCaught` | Accept-teleport id gate / duplicate / invalid-values rows, fly-kick 80/81 threshold with packet-before-tick ordering, fault-reason `genericReason` disconnects (`protocol::lifecycle_play_entry`, 7 tests, 2 defect-reds) |
 | Sign editor pair | `SignBlock.useWithoutItem`/`openTextEdit`, `SignBlockEntity.getSlotPlayerIsFacing`/`updateSignText`, `ServerboundSignUpdatePacket` handler, `ChatFormatting` strip | OpenSignEditor actor-only recipient rule, FRONT/BACK slot matrix (90° inclusive), sign_update handling + BED sync, formatting strip, non-editor silence (`protocol::packet_sign_editor`, 11 tests, all defect-reds) |
+| Login-phase lifecycle | `ServerLoginPacketListenerImpl.handleHello`, `StringUtil.isValidPlayerName`, `ClientIntent.byId`, `ServerStatus`/`buildServerStatus`, `DedicatedServer.enforceSecureProfile`, `Connection.exceptionCaught` + INITIAL_PROTOCOL encoder fault | Hello-name boundaries, unexpected query/cookie, second hello, status shape, `enforcesSecureChat` default, unknown-intent silent close (stock-pinned) (`protocol::lifecycle_preplay`, 9 tests incl. stock witness) |
 
 ## Campaign wave 1 (2026-12-20, protocol expansion)
 
@@ -134,6 +135,39 @@ for the world area: sign BlockEntityData sync absent at base (established
 | SGN-01 | MISSING | CB 0x3d `OpenSignEditor` to the interacting player only (`SignBlock.useWithoutItem:123-149` → `openTextEdit:178-181` → `ServerPlayer.java:1506-1509`), FRONT/BACK slot derivation (`SignBlockEntity.java:69-83`, `Mth.java:258` — `degreesDifferenceAbs ≤ 90` inclusive) | Editor packet never emitted for any of the 7 use/slot/gate rows | `sign_use_sends_open_sign_editor_to_actor_only`, `…from_{south,north,east,west}…`, `…reopened_by_same_player…`, `second_use_while_first_player_editing…` |
 | SGN-02 | MISSING | SB 0x3e handler (`ServerGamePacketListenerImpl.java:2374-2399` → `SignBlockEntity.updateSignText:149-159` uuid gate → store + `sendBlockUpdated(pos,state,state,3)` → BlockEntityData to trackers, `SignBlockEntity.java:266-268`; formatting strip `ChatFormatting.java:12,26-28` — '§z' survives) | Handler and sign BlockEntityData sync absent | `sign_update_by_placer…`, `sign_update_strips_formatting…`, `sign_update_at_non_sign_position_is_noop` |
 | SGN-03 | DISCREPANCY | Vanilla ACCEPTS a valid 0x3e from a non-editor silently (warn-only, `SignBlockEntity.java:156-157`) | SmolMC actively disconnects: `lib.rs:3651-3654` resetLastActionTime arm does not consume → `play.rs:235` UnexpectedPacket → malformed-packet disconnect | `sign_update_from_other_player_is_ignored` |
+
+## Login-phase lifecycle defects (wave 1, 2026-12-20)
+
+`protocol::lifecycle_preplay` integrated after gate-1 ACCEPT → stock witness →
+AUTHORIZED reclassification → targeted re-audit ACCEPT. Final: 9 tests
+(8 smolmc-registered + 1 ignored stock witness); shard-hjot3q5t 2 passed /
+6 failed / 1 ignored exit 101; stock witness shard-7qgbk2y_ 1/1 exit 0.
+RECLASSIFICATION (the campaign's second gate-caught false red, at gate-3):
+the unknown-intent row's `genericReason` expectation was WITHDRAWN — vanilla
+closes SILENTLY for handshake intents 0/4/-1 because the fault fires while the
+outbound pipeline is still INITIAL_PROTOCOL (`ServerConnectionListener:86` →
+`Connection:509` configures inbound only; `UnconfiguredPipelineHandler.Outbound.write:70-73`
+EncoderException → double-fault `Connection:145-148` closes without a packet).
+Hello-phase faults DO deliver encodable LoginDisconnects (`beginLogin:61`
+switches outbound to `LoginProtocols.CLIENTBOUND` before any hello) — live-pinned.
+SmolMC ≡ vanilla on the wire for intents → the corrected test is green parity.
+PROFILE MASK: `enforcesSecureChat` is unobservable on the reference profile
+(`reference_server.py:164-165` sets `online-mode=false` +
+`enforce-secure-profile=false`) — Track A-only contract; the unz default chain
+(true) stays asserted SmolMC-side. ENV rerun policy for the second-hello row is
+documented in the witness. One-line throw-site citation nit fixed at integration
+per the re-audit recommendation (three doc/comment sites; assertions untouched).
+Mutation kill preserved (`mutation-lfc9nib6`). Accepted bytes:
+`lifecycle_preplay.rs` sha256 `d515eb5f…` + the doc nit fix.
+
+| ID | Class | Vanilla expectation and source | Observed | Tests |
+| --- | --- | --- | --- | --- |
+| LGO-01 | DISCREPANCY | Hello-name boundaries: `StringUtil.isValidPlayerName:76-80` (empty VALID; chars ≤32/≥127 rejected; >16 rejected at decode `ServerboundHelloPacket:14`) + LoginDisconnect genericReason for invalid names (`handleHello:125` ISE) | Stricter charset (non-empty `[A-Za-z0-9_]`, `protocol-777/src/login.rs:58-71`) + silent close; 16-char positive control green | `hello_name_boundaries` |
+| LGO-02 | DISCREPANCY | Unexpected custom query in login state → `unexpected_query_response` (`ServerLoginPacketListenerImpl:256-258`; `ServerCommonPacketListenerImpl:40`) | Silent EOF close | `unexpected_custom_query_in_login_state` |
+| LGO-03 | DISCREPANCY | Unexpected cookie response in login state → `unexpected_query_response` (`:280-282`) | Silent EOF close | `unexpected_cookie_in_login_state` |
+| LGO-04 | DISCREPANCY | Second hello → ISE "Unexpected hello packet" genericReason (`handleHello:124` validState) | Silent EOF close | `second_hello_in_login_state` |
+| LGO-05 | DISCREPANCY | Status description = BARE JSON string (`ServerStatus.CODEC:19-21`; `buildServerStatus:1157-1161`; `Component.tryCollapseToString:60-70`) — stock-pinned `"A Minecraft Server"` | Sends `{"text": …}` object | `status_response_field_shape` |
+| LGO-06 | DISCREPANCY | `enforcesSecureChat` default TRUE (`enforceSecureProfile:685-689` ∧ `DedicatedServerProperties:175/:59` ∧ `Services.canValidateProfileKeys:32-34`) — profile-masked on reference; Track A-only | Hardcoded `Bool(false)` | `status_enforces_secure_chat_default_is_true` |
 
 ## Stock reference cross-check (setup-blocked, Awaiting validation)
 
