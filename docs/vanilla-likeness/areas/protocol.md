@@ -21,6 +21,7 @@ four failures. Their independent source review is pending. See
 | Sign editor pair | `SignBlock.useWithoutItem`/`openTextEdit`, `SignBlockEntity.getSlotPlayerIsFacing`/`updateSignText`, `ServerboundSignUpdatePacket` handler, `ChatFormatting` strip | OpenSignEditor actor-only recipient rule, FRONT/BACK slot matrix (90° inclusive), sign_update handling + BED sync, formatting strip, non-editor silence (`protocol::packet_sign_editor`, 11 tests, all defect-reds) |
 | Login-phase lifecycle | `ServerLoginPacketListenerImpl.handleHello`, `StringUtil.isValidPlayerName`, `ClientIntent.byId`, `ServerStatus`/`buildServerStatus`, `DedicatedServer.enforceSecureProfile`, `Connection.exceptionCaught` + INITIAL_PROTOCOL encoder fault | Hello-name boundaries, unexpected query/cookie, second hello, status shape, `enforcesSecureChat` default, unknown-intent silent close (stock-pinned) (`protocol::lifecycle_preplay`, 9 tests incl. stock witness) |
 | Change game mode | `ServerboundChangeGameModePacket` (id 0x05, `Require(COMMANDS_GAMEMASTER)` warn-only), `ServerPlayerGameMode.changeGameModeForPlayer`, `broadcastAll(UPDATE_GAME_MODE)`, `GameEvent(3)` | Raw-SB 4-mode chain A/I/G/A, watcher-I-only, no-op, out-of-range→SURVIVAL, malformed rows, VarInt wrap + trailing-bytes reasons (`protocol::packet_gamemode`, 14 tests, 7 stock-verified) |
+| Book pair | `ServerPlayer.openItemGui` (sole OpenBook send), `WrittenBookItem.use`, `ServerGamePacketListenerImpl.handleEditBook`/`signBook`, `Inventory.isHotbarSlot` | OpenBook actor-only + hand echo + written-book gate, EditBook signing + hotbar-slot silent ignore (`protocol::packet_book_chat`, 5 tests, all defect-reds) |
 
 ## Campaign wave 1 (2026-12-20, protocol expansion)
 
@@ -192,6 +193,32 @@ Accepted bytes: `packet_gamemode.rs` sha256 `59a2311f…`, registration between
 | --- | --- | --- | --- | --- |
 | GMD-01 | DISCREPANCY | VarInt 5th byte high nibble UNCHECKED (`network/VarInt.java:28-43`): `[FF FF FF FF 10]` → `0x10<<28` Java-int wrap → 268435455 → `util/ByIdMap.java:92-94` ZERO → SURVIVAL + full A/I/G/A + `gameMode.survival` feedback | `decode_varint` (`protocol-777/src/lib.rs:47-49`) rejects → VarIntOverflow → `lib.rs:3568-3572` "Failed to decode packet" Disconnect; trace `[]` | `varint_above_i32_wraps_to_survival` (stock passes) |
 | GMD-02 | DISCREPANCY | Trailing bytes → `network/PacketDecoder.java:41-44` IOException "…was larger than I expected, found N bytes extra…" → netty `DecoderException(cause)` → `Connection.java:110-139` Internal-Exception kick | Answers with the body-decode reason (`social.rs:285-295`) | `trailing_bytes_disconnect_with_packet_decoder_reason` (stock passes) |
+
+## Book-pair defects (wave 2, 2026-12-20)
+
+`protocol::packet_book_chat` integrated from gate-1 ACCEPT (automated non-author
+review; all nine areas; wire id 0x3b independently re-derived through the
+`GameProtocols` registration order; delete-chat absence confirmed by the
+validator's own exhaustive grep). Final: 5 tests, 0 passed / 5 failed exit 101
+(shard-uvp1mpcl). Stock DEFERRED with valid rationale: the written_book default
+-component definition lives in the JAR datapack, not in `unz/`
+(no `unz/data/minecraft/items/`), so the stock precondition cannot be pinned from
+`unz/` alone (AUTHORING §1 firewall); the CB contract remains fully unz-cited.
+Mutation: author-provided positive control in a throwaway copy (deliberately
+wrong always-hand=0 emitter → test 2 KILLED on the hand assertion, tests 1/3
+green-able, tests 4/5 unchanged RED; copy removed, main copy hashes verified
+unchanged). DELETE-CHAT ABSENCE FINDING: `ClientboundDeleteChatPacket` (0x1f) is
+registered in 26.3 but NO server code in unz constructs or sends it → no
+server→client wire contract exists; no test authored (a "no 0x1f arrives" assert
+would be a forbidden empty-event exclusion, AUTHORING §6). Accepted bytes:
+`packet_book_chat.rs` sha256 `5e81c959…` (byte-preserved through the d22c83b
+reconcile), registration before `packet_cursor`.
+
+| ID | Class | Vanilla expectation and source | Observed | Tests |
+| --- | --- | --- | --- | --- |
+| BOK-01 | MISSING | CB 0x3b `OpenBook(hand)` to the actor only, sole send site `ServerPlayer.openItemGui:1582-1590` gated `has(WRITTEN_BOOK_CONTENT)`; off-hand echoes `hand=1` (`InteractionHand.java:13-20`) | No emitter anywhere (`replication/combat.rs` Action::Use has zero book branches); writable-book control row non-vacuous (fails at its own positive control) | `open_book_written_book_use_sends_open_book_to_actor`, `open_book_off_hand_use_echoes_off_hand`, `open_book_is_not_sent_for_writable_book` |
+| BOK-02 | MISSING + DISCREPANCY | SB 0x18 `handleEditBook:1109-1127` → `signBook:1139-1153` transmute to WRITTEN_BOOK + setItem | signBook handler absent AND SmolMC closes the connection on a valid in-gate 0x18 (`play.rs:243` UnexpectedPacket → `lib.rs:3723-3743` malformed close) | `edit_book_with_title_signs_writable_book` |
+| BOK-03 | DISCREPANCY | Out-of-gate slot (not `isHotbarSlot` and ≠40) → SILENT no-op (`Inventory.java:118-120` = 0..=8) | SmolMC disconnects on ANY 0x18 regardless of slot | `edit_book_at_non_hotbar_slot_is_silently_ignored` |
 
 ## Stock reference cross-check (setup-blocked, Awaiting validation)
 
