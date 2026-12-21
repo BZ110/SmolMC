@@ -99,7 +99,11 @@ struct ShieldHit {
     source_pos: Option<[f64; 3]>,
     target_pose: EntitySnapshot,
     damage: f32,
-    attacker_is_axe: bool,
+    /// `LivingEntity.getSecondsToDisableBlocking`
+    /// (`LivingEntity.java:4318-4323`): the attacker's main-hand active
+    /// item's WEAPON component `disable_blocking_for_seconds` (0 when the
+    /// attacker has no disabling weapon; only the active item counts).
+    attacker_disable_seconds: f32,
     /// The blocked hit's damage type and causing entity (0 for none), for
     /// the DamageEvent sent when the shield breaks while blocking.
     damage_type: i32,
@@ -251,6 +255,55 @@ fn decode_blocks_attacks(b: &[u8]) -> Option<BlocksAttacks> {
         block_sound,
         disable_sound,
     })
+}
+
+/// `Weapon.STREAM_CODEC` (`world/item/component/Weapon.java:16`): VarInt
+/// `item_damage_per_attack` then float `disable_blocking_for_seconds`. The
+/// parse/validation bounds (`ExtraCodecs.NON_NEGATIVE_INT/FLOAT`,
+/// `components.rs` WEAPON validation) guarantee a non-negative damage.
+fn decode_weapon(b: &[u8]) -> Option<(i32, f32)> {
+    let mut c = Cur { b, i: 0 };
+    let damage = c.varint()?;
+    Some((
+        damage.clamp(i32::MIN as i64, i32::MAX as i64) as i32,
+        c.f32()?,
+    ))
+}
+
+/// `LivingEntity.getSecondsToDisableBlocking`
+/// (`world/entity/LivingEntity.java:4318-4323`): the WEAPON component's
+/// `disable_blocking_for_seconds` of `getWeaponItem()` (the main hand). A
+/// patched WEAPON overrides the item default; among defaults only axes
+/// disable (`Item.Properties.axe`: 5.0F, `Item.java:520-524`; pickaxe/hoe/
+/// shovel 0.0F; swords/mace/tridents `Weapon(1)` → 0.0,
+/// `ToolMaterial.java:37,47`).
+fn weapon_disable_seconds(item: pvp::Item) -> f32 {
+    if let Some(bytes) = item
+        .patch()
+        .and_then(|p| p.get(smolmc_protocol_777::components::ty::WEAPON))
+        && let Some((_, disable)) = decode_weapon(bytes)
+    {
+        return disable.max(0.0);
+    }
+    // `Item.Properties.axe` default: `Weapon(2, 5.0)`.
+    if item.is_axe() { 5.0 } else { 0.0 }
+}
+
+/// `ItemStack.postHurtEnemy` (`world/item/ItemStack.java:577-585`): the
+/// attack wear is the WEAPON component's `item_damage_per_attack`
+/// (`hurtAndBreak(amount, attacker, MAINHAND)`); a patched WEAPON overrides
+/// the item default, which equals the static `attack_cost` (swords/tools/
+/// mace/tridents carry `Weapon(1)`/`Weapon(2)`,
+/// `ToolMaterial.java:37,47`, `Items.java:1676,1798`).
+fn weapon_wear(item: pvp::Item) -> u16 {
+    if let Some(bytes) = item
+        .patch()
+        .and_then(|p| p.get(smolmc_protocol_777::components::ty::WEAPON))
+        && let Some((damage, _)) = decode_weapon(bytes)
+    {
+        return damage.clamp(0, u16::MAX as i32) as u16;
+    }
+    item.info().map_or(0, |i| i.attack_cost)
 }
 
 /// One planned `ConsumeEffect` of a `death_protection` component
@@ -1158,26 +1211,30 @@ impl InstanceDir {
             game.inventory.changed();
         }
         let full = blocked >= hit.damage;
-        // `blockUsingItem` → `Player.blockedByItem`/`disable`: an axe
-        // disables the blocking stack on any blocked hit (fully blocked or
-        // not), with the component's cooldown scale and disable sound.
+        // `Player.blockUsingItem` → `BlocksAttacks.disable`
+        // (`BlocksAttacks.java:43-59,73-77`): the attacker's disable seconds
+        // scale the shield's `disable_cooldown_scale`; only a positive tick
+        // count adds the cooldown, stops using and plays the disable sound
+        // (volume 0.8).
         let mut broadcast = Vec::new();
         let mut disable_own: Vec<Vec<u8>> = Vec::new();
-        if hit.attacker_is_axe && ba.cooldown_scale > 0.0 {
+        let seconds = hit.attacker_disable_seconds * ba.cooldown_scale;
+        let ticks = if seconds > 0.0 {
+            (seconds * 20.0).round() as i32
+        } else {
+            0
+        };
+        if ticks > 0 {
             if let Some(flags) = game.cancel_use(hit.target) {
                 broadcast.push(flags);
             }
-            game.shield_cooldown_until =
-                Some(now + std::time::Duration::from_secs_f32(5.0 * ba.cooldown_scale));
+            game.shield_cooldown_until = Some(now + std::time::Duration::from_secs_f32(seconds));
             let item_name = game.inventory.slots[slot]
                 .info()
                 .map_or("minecraft:air", |i| i.name);
-            let ticks = (100.0 * ba.cooldown_scale).round() as i32;
-            if ticks > 0 {
-                // `ItemCooldowns.addCooldown` sends the group cooldown to
-                // the user only.
-                disable_own.push(pvp::cooldown(item_name, ticks));
-            }
+            // `ItemCooldowns.addCooldown` sends the group cooldown to
+            // the user only.
+            disable_own.push(pvp::cooldown(item_name, ticks));
             if let Some(name) = &ba.disable_sound {
                 self.sound_with(hit.target, name, hit.target_pose.position, 0.8);
             }
@@ -1283,12 +1340,22 @@ impl InstanceDir {
             .take_broken()
             .map(|code| pvp::entity_event(hit.target, code))
             .collect();
-        if hit.attacker_is_axe {
+        // `BlocksAttacks.disable`: the plain `minecraft:shield` carries
+        // `disable_cooldown_scale` 1.0 (`Items.java:1759-1761`), so the
+        // attacker's seconds map directly to ticks; only a positive count
+        // disables.
+        let seconds = hit.attacker_disable_seconds;
+        let ticks = if seconds > 0.0 {
+            (seconds * 20.0).round() as i32
+        } else {
+            0
+        };
+        if ticks > 0 {
             if let Some(flags) = game.cancel_use(hit.target) {
                 broadcast.push(flags);
             }
-            game.shield_cooldown_until = Some(now + std::time::Duration::from_secs(5));
-            own.push(pvp::cooldown("minecraft:shield", 100));
+            game.shield_cooldown_until = Some(now + std::time::Duration::from_secs_f32(seconds));
+            own.push(pvp::cooldown("minecraft:shield", ticks));
         }
         // `hurtServer` goes on with the blocked amount 0: the damage
         // cooldown decides whether it took full damage.
@@ -1301,7 +1368,7 @@ impl InstanceDir {
         // `BlocksAttacks.disable` (in `applyItemBlocking`): volume 0.8;
         // `onBlocked` after the damage cooldown: volume 1; both with pitch
         // `0.8 + random * 0.4`.
-        if hit.attacker_is_axe {
+        if ticks > 0 {
             self.sound_with(
                 hit.target,
                 "minecraft:item.shield.break",
@@ -1832,7 +1899,7 @@ impl InstanceDir {
                         source_pos: mob_source_pos,
                         target_pose,
                         damage,
-                        attacker_is_axe: mob_is_axe,
+                        attacker_disable_seconds: if mob_is_axe { 5.0 } else { 0.0 },
                         damage_type,
                         source: source.causing,
                         packet_phase: false,
@@ -2070,7 +2137,7 @@ impl InstanceDir {
                         source_pos,
                         target_pose,
                         damage: amount,
-                        attacker_is_axe: false,
+                        attacker_disable_seconds: 0.0,
                         damage_type: cause.type_id,
                         source: 0,
                         packet_phase: true,
@@ -2675,7 +2742,7 @@ impl InstanceDir {
                         source_pos: Some([hit_pos[0] - vel[0], hit_pos[1], hit_pos[2] - vel[2]]),
                         target_pose: target_pose.state,
                         damage,
-                        attacker_is_axe: false,
+                        attacker_disable_seconds: 0.0,
                         damage_type: arrow_type,
                         source: shooter,
                         packet_phase: false,
@@ -2903,7 +2970,7 @@ impl InstanceDir {
                     source_pos: Some([pos[0] - vel[0], pos[1], pos[2] - vel[2]]),
                     target_pose: target_pose.state,
                     damage,
-                    attacker_is_axe: false,
+                    attacker_disable_seconds: 0.0,
                     damage_type: dmg_type,
                     source: shooter,
                     packet_phase: false,
@@ -3044,7 +3111,7 @@ impl InstanceDir {
                     source_pos: Some([hit_pos[0] - vel[0], hit_pos[1], hit_pos[2] - vel[2]]),
                     target_pose: target_pose.state,
                     damage,
-                    attacker_is_axe: false,
+                    attacker_disable_seconds: 0.0,
                     damage_type: dmg_type,
                     source: causing,
                     packet_phase: false,
@@ -3345,7 +3412,7 @@ impl InstanceDir {
                     source_pos: Some(center),
                     target_pose: target_pose.state,
                     damage,
-                    attacker_is_axe: false,
+                    attacker_disable_seconds: 0.0,
                     damage_type: explosion_type,
                     source: attribution.map_or(0, |(cause, _)| cause),
                     packet_phase: false,
@@ -4408,21 +4475,27 @@ impl InstanceDir {
         if !self.rules.bool(crate::gamerules::Rule::Pvp) && self.members.contains_key(&source) {
             return false;
         }
-        let (attacker_is_axe, attacker_team, attacker_weapon) = self
+        let (attacker_disable_seconds, attacker_team, attacker_weapon) = self
             .members
             .get(&source)
             .and_then(|m| m.game.as_ref())
-            .map_or((false, None, None), |g| {
+            .map_or((0.0, None, None), |g| {
                 let g = g.lock().unwrap();
-                // `getSecondsToDisableBlocking`: only while the axe is the
+                // `getSecondsToDisableBlocking`: only while the weapon is the
                 // active item (not while using, e.g., its own shield).
                 // `DamageSource.getWeaponItem` (DamageSource.java:65-67):
                 // the direct entity's main hand reaches
                 // `CombatRules.getDamageAfterAbsorb` (Breach).
+                let main = g.inventory.main();
+                let disable = weapon_disable_seconds(main);
                 (
-                    g.inventory.main().is_axe() && g.active_use.is_none(),
+                    if disable > 0.0 && g.active_use.is_none() {
+                        disable
+                    } else {
+                        0.0
+                    },
                     g.team_cell.as_ref().map(|c| c.team.load(Relaxed)),
-                    Some(g.inventory.main()),
+                    Some(main),
                 )
             });
         let Some(shared) = self.members.get(&target).and_then(|m| m.game.clone()) else {
@@ -4463,7 +4536,7 @@ impl InstanceDir {
                     source_pos: Some(context.source.position),
                     target_pose: context.target,
                     damage,
-                    attacker_is_axe,
+                    attacker_disable_seconds,
                     damage_type: context.damage_type,
                     source,
                     packet_phase: true,
@@ -8410,8 +8483,10 @@ impl InstanceDir {
                         g.fall_distance = 0.;
                     }
                     // `hurtAndBreak` skips players with infinite materials.
+                    // `postHurtEnemy` wears the main-hand stack by its WEAPON
+                    // component's `item_damage_per_attack`.
                     if g.mode != 1 && g.item_config.policy != gameplay::InventoryPolicy::ArenaKit {
-                        let cost = g.inventory.main().info().map_or(0, |i| i.attack_cost);
+                        let cost = weapon_wear(g.inventory.main());
                         g.inventory.wear_main(cost);
                     }
                     let hunger_pkt = g.add_exhaustion(0.1, now).then(|| g.health_packet());
