@@ -2565,6 +2565,7 @@ impl InstanceDir {
         trident: bool,
         payload: super::entities::ArrowPayload,
         pierce: u8,
+        punch: u8,
         now: Instant,
     ) -> (bool, bool) {
         let Some(shared) = self.members.get(&target).and_then(|m| m.game.clone()) else {
@@ -2631,7 +2632,13 @@ impl InstanceDir {
                 }
             }
             game.refresh_terrain();
-            game.advance_motion(now);
+            // `MinecraftServer.tickChildren`: the arrow hits in the level
+            // phase, BEFORE the victim's player tick runs `travelInAir` —
+            // the hit-time state reflects travel up to the previous tick,
+            // and the victim's travel for the hit tick is the single
+            // post-knockback step below.
+            let prev_deadline = game.tick_deadline(game.tick(now).saturating_sub(1));
+            game.advance_motion(prev_deadline);
             let grounded = game.motion_state().2;
             let old_inv = game.inventory.revision;
             let old_vel = game.velocity;
@@ -2655,12 +2662,46 @@ impl InstanceDir {
             } else {
                 0.
             };
-            let next_vel = gameplay::directed_knockback(
+            let mut next_vel = gameplay::directed_knockback(
                 old_vel,
                 [vel[0], vel[2]],
                 grounded,
                 0.4000000059604645 * (1. - resistance),
             );
+            // `AbstractArrow.doKnockback` (only inside the successful
+            // `hurtOrSimulate` branch — this path): `punch.json`'s
+            // `minecraft:knockback` of the firing bow (`firedFromWeapon`,
+            // level from `linear(1, +1/level)`): push the arrow's
+            // normalized horizontal motion by `level * 0.6 *
+            // max(0, 1 - KNOCKBACK_RESISTANCE)` plus 0.1 vertically
+            // (`Entity.push` adds to the delta movement). A level-0
+            // arrow skips the push entirely.
+            if punch > 0 {
+                let h = (vel[0] * vel[0] + vel[2] * vel[2]).sqrt();
+                if h > 0. {
+                    let scale = f64::from(punch as f32) * 0.6 * (1. - resistance).max(0.);
+                    next_vel[0] += vel[0] / h * scale;
+                    next_vel[2] += vel[2] / h * scale;
+                    next_vel[1] += 0.1;
+                }
+            }
+            // The victim's own player tick then runs `LivingEntity
+            // .travelInAir` exactly once before the next
+            // `ServerEntity.sendChanges` syncs the motion: grass friction
+            // 0.6F times air drag 0.91F horizontally (an airborne victim
+            // uses block friction 1.0F, so drag 0.91F only), gravity 0.08
+            // then 0.98F vertically. The first SetEntityMotion is the
+            // post-travel velocity, not the raw knockback.
+            let friction = if grounded {
+                f64::from(0.6_f32 * 0.91_f32)
+            } else {
+                f64::from(0.91_f32)
+            };
+            let next_vel = [
+                next_vel[0] * friction,
+                (next_vel[1] - 0.08) * f64::from(0.98_f32),
+                next_vel[2] * friction,
+            ];
             game.velocity = next_vel;
             (old_inv, dmg_type, fresh, next_vel)
         };

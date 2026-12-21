@@ -879,6 +879,13 @@ impl State {
         self.previous_y = pos[1];
         self.motion_y = pos[1];
         self.known_position = pos;
+        // `Entity.teleportTo` -> `teleportSetPosition` zeroes the delta
+        // movement, and the lazy replay must not cross the teleport: a
+        // victim lifted into the air starts from rest with a fresh motion
+        // clock, so the ack-synthesized Move's `advance_motion` cannot
+        // accumulate free-fall from the pre-teleport state.
+        self.velocity = [0.; 3];
+        self.motion_tick = self.tick(Instant::now());
     }
     pub fn reset_charge(&mut self, now: Instant) {
         self.last_attack = self.tick(now) + 1;

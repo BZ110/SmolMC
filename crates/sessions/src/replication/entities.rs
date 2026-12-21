@@ -196,6 +196,12 @@ pub(super) struct Arrow {
     position: [f64; 3],
     velocity: [f64; 3],
     damage: f32,
+    /// `AbstractArrow.firedFromWeapon`'s `punch.json` level, captured at
+    /// launch from the firing bow: `doKnockback` pushes a successful hit
+    /// with `level * 0.6 * (1 - KNOCKBACK_RESISTANCE)` along the arrow's
+    /// normalized horizontal motion plus 0.1 vertically. Zero for every
+    /// non-bow source (`firedFromWeapon` null or punch-less).
+    punch: u8,
     /// `ThrownTrident`: fixed 8.0 `minecraft:trident` damage (no velocity
     /// scaling, no crit bonus, own hit sound).
     trident: bool,
@@ -807,6 +813,7 @@ impl InstanceDir {
         // and a missing lock must never deadlock the tick.
         let mut damage = damage;
         let mut creative_only = false;
+        let mut punch = 0u8;
         if shooter != 0
             && let Some(game) = self
                 .members
@@ -816,6 +823,7 @@ impl InstanceDir {
         {
             let power_id = smolmc_protocol_777::components::enchantment_id("power");
             let infinity_id = smolmc_protocol_777::components::enchantment_id("infinity");
+            let punch_id = smolmc_protocol_777::components::enchantment_id("punch");
             let mut infinity_bow = false;
             for slot in [36 + game.inventory.selected as usize, 45] {
                 let item = game.inventory.slots[slot];
@@ -834,6 +842,12 @@ impl InstanceDir {
                     }
                     if Some(ench as u8) == infinity_id {
                         infinity_bow = true;
+                    }
+                    // `punch.json`: `max_level` 2, `#arrows` direct
+                    // attackers; the level rides the arrow as
+                    // `firedFromWeapon`'s enchantment for `doKnockback`.
+                    if Some(ench as u8) == punch_id {
+                        punch = punch.max(level);
                     }
                 }
                 if power_level > 0 {
@@ -897,6 +911,7 @@ impl InstanceDir {
                 position,
                 velocity,
                 damage,
+                punch,
                 trident,
                 trident_channeling: 0,
                 loyalty,
@@ -3062,6 +3077,7 @@ impl InstanceDir {
                         arrow.trident,
                         arrow.payload,
                         arrow.pierce_level,
+                        arrow.punch,
                         now,
                     );
                     // `AbstractArrow.onHitEntity` + `canHitEntity`: a

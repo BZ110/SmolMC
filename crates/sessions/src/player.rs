@@ -363,6 +363,24 @@ impl Player {
         self.view.set_center(center);
         Ok(changed)
     }
+    /// `ServerGamePacketListenerImpl.handleUseItem`: a Use packet's rotation
+    /// permanently replaces the player rotation before `gameMode.useItem`
+    /// runs — `absSnapRotationTo(wrapDegrees(yRot), wrapDegrees(xRot))`,
+    /// with the same wrapped-yaw / wrapped-and-clamped-pitch normalisation
+    /// as [`Player::movement`]'s `absSnapTo` branch. The snap persists, so
+    /// a later release fires along it (`BowItem.releaseUsing` reads the
+    /// player's look). Caller: the connection loop where the packet is
+    /// decoded, before `replica_lease.action` publishes `player.replica()`
+    /// (the hub cannot reach the connection-local `Player`).
+    pub fn apply_use_rotation(&mut self, rotation: [f32; 2]) {
+        if !rotation.iter().all(|v| v.is_finite()) {
+            return;
+        }
+        self.rotation = [
+            crate::movecheck::wrap_degrees(rotation[0]),
+            crate::movecheck::wrap_degrees(rotation[1]).clamp(-90.0, 90.0),
+        ];
+    }
     pub fn replica(&self) -> super::replication::Replica {
         super::replication::Replica {
             state: smolmc_protocol_777::presence::EntitySnapshot {
