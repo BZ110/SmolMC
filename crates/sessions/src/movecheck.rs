@@ -271,6 +271,18 @@ impl MoveCheck {
         self.fall_flying = true;
         true
     }
+
+    /// `getDeltaMovement().y` of the server player — the vertical motion a
+    /// glide inherits when `tryToStartFallFlying` succeeds.
+    pub fn motion_y(&self) -> f64 {
+        self.dm_y
+    }
+
+    /// `LivingEntity.stopFallFlying` / `updateFallFlying` `!canGlide`: the
+    /// shared-flag-7 state ends (landing, liquid, elytra removed).
+    pub fn stop_fall_flying(&mut self) {
+        self.fall_flying = false;
+    }
 }
 
 /// `Mth.wrapDegrees(float)`.

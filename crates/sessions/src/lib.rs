@@ -17,6 +17,7 @@ mod crafting;
 pub mod damage;
 pub mod death;
 pub mod effects;
+mod elytra;
 pub mod enchant;
 pub mod env;
 mod furnace;
@@ -85,6 +86,115 @@ fn malformed(error: wire::ProtocolError) -> io::Error {
 fn invalid(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
+/// `LivingEntity.startFallFlying` / `stopFallFlying` / `updateFallFlying`
+/// shared-flag sync: project `MoveCheck.fall_flying` (`isFallFlying`, shared
+/// flag 7) onto the player's shared flags and broadcast the change to self +
+/// trackers. When the flag rises, seed the `travelFallFlying` state from the
+/// server motion (`Player.tryToStartFallFlying` keeps the existing
+/// `deltaMovement`; `MoveCheck.dm_y` is the tracked resting/fall y).
+fn sync_fall_flying(
+    game: &Option<gameplay::Shared>,
+    moves: &movecheck::MoveCheck,
+    glide: &mut elytra::Glide,
+    lease: &replication::Lease,
+    entity: i32,
+    tick: u64,
+) -> io::Result<()> {
+    let Some(shared) = game else {
+        return Ok(());
+    };
+    let flags = {
+        let mut g = shared.lock().unwrap();
+        if g.fall_flying == moves.fall_flying {
+            return Ok(());
+        }
+        g.fall_flying = moves.fall_flying;
+        if moves.fall_flying {
+            glide.delta = [g.velocity[0], moves.motion_y(), g.velocity[2]];
+            glide.last_tick = tick;
+        }
+        g.shared_flags()
+    };
+    lease.broadcast(wire::pvp::entity_shared_flags(entity, flags))?;
+    Ok(())
+}
+
+/// One `LivingEntity.travelFallFlying` player tick: the `aiStep` clamp,
+/// `updateFallFlyingMovement`, the `Entity.move` collision and
+/// `handleFallFlyingCollisions`. Publishes the fall sound (to every member
+/// except the glider — `Player.playSound` plays through `level.playSound(this,
+/// ...)`) and the `minecraft:fly_into_wall` damage when `dmg > 0`. Returns
+/// the step so the caller can end the glide on `CannotGlide`/`Climbable`.
+#[allow(clippy::too_many_arguments)]
+fn elytra_travel_tick(
+    game: &Option<gameplay::Shared>,
+    moves: &mut movecheck::MoveCheck,
+    glide: &mut elytra::Glide,
+    lease: &replication::Lease,
+    player: &player::Player,
+    geometry: &Option<smolmc_world::collision::TerrainSnapshot>,
+    fly_into_wall: i32,
+) -> elytra::Step {
+    let (can_glide, climbable, slow_falling) = {
+        let Some(shared) = game else {
+            return elytra::Step::None;
+        };
+        let g = shared.lock().unwrap();
+        // `Player.canGlide`: `!abilities.flying && !onGround &&
+        // !LEVITATION` and an elytra in the chest slot.
+        let chest = g.inventory.slots[6];
+        let gliding = !player.flying
+            && !player.on_ground
+            && !g.effects.has(crate::effects::EffectKind::Levitation)
+            && *ELYTRA == Some(chest.id())
+            && chest.damage() < 431;
+        // `LivingEntity.onClimbable` (LIMIT: feet-block ladder only).
+        let climbable = geometry.as_ref().is_some_and(|t| {
+            let p = player.position;
+            t.block([p[0] as i32, p[1] as i32, p[2] as i32]).is_ladder()
+        });
+        (
+            gliding,
+            climbable,
+            g.effects.has(crate::effects::EffectKind::SlowFalling),
+        )
+    };
+    let t = elytra::Travel {
+        anchor: player.position,
+        crouching: player.crouching,
+        geometry: geometry.as_ref(),
+        can_glide,
+        climbable,
+        look: elytra::look_angle(player.rotation[0], player.rotation[1]),
+        lean: elytra::lean_angle(player.rotation[1]),
+        slow_falling,
+    };
+    let step = elytra::travel_tick(glide, &t);
+    match step {
+        elytra::Step::Wall { damage } => {
+            // `handleFallFlyingCollisions`: playSound then hurt.
+            let mut seed = [0u8; 8];
+            let _ = openssl::rand::rand_bytes(&mut seed);
+            let sound = wire::pvp::player_sound(
+                elytra::fall_damage_sound(damage),
+                player.position,
+                i64::from_be_bytes(seed),
+                1.0,
+                1.0,
+            );
+            let _ = lease.broadcast_others(sound);
+            let _ = lease.survival_damage(damage, fly_into_wall);
+        }
+        elytra::Step::CannotGlide | elytra::Step::Climbable => {
+            // `updateFallFlying` `!canGlide` and `travelFallFlying`
+            // climbable both end the glide (`setSharedFlag(7, false)`).
+            moves.stop_fall_flying();
+        }
+        elytra::Step::None | elytra::Step::Landed => {}
+    }
+    step
+}
+
 async fn deadline<T>(
     seconds: u64,
     future: impl std::future::Future<Output = io::Result<T>>,
@@ -2390,6 +2500,11 @@ impl Service {
         // Vanilla movement validation state and the world's game rules
         // (re-read on world switches only, never per packet).
         let mut moves = movecheck::MoveCheck::new(self.tick_index(Instant::now()), config.spawn);
+        // `LivingEntity.travelFallFlying` server travel state, seeded by
+        // `sync_fall_flying` when `isFallFlying` rises.
+        let mut glide = elytra::Glide::new(0, [0.; 3]);
+        // `minecraft:fly_into_wall` (`LivingEntity.handleFallFlyingCollisions`).
+        let fly_into_wall = crate::damage::id("minecraft:fly_into_wall").unwrap_or(-1);
         let mut move_rules = gamerules::of(membership.handle.id);
         // `PlayerList.sendLevelInfo`: border first, then (after the clock
         // and spawn) the weather, then the tick-rate state.
@@ -2527,6 +2642,39 @@ impl Service {
                     let packet = play::disconnect(play::Disconnect::Flying);
                     deadline(5, connection.outbound.send(&packet)).await?;
                     return Err(social::closed("floating too long"));
+                }
+            }
+            // `LivingEntity.travelFallFlying`: the shared-flag sync first
+            // (it seeds the travel state when `isFallFlying` rises), then one
+            // simulated player tick per server tick while fall-flying.
+            {
+                let tick = self.tick_index(now);
+                sync_fall_flying(&game, &moves, &mut glide, &replica_lease, entity, tick)?;
+                if moves.fall_flying
+                    && !player.dead
+                    && player.pending_teleport.is_none()
+                    && tick > glide.last_tick
+                {
+                    // Bounded catch-up after a late wake (`advance`-style).
+                    let steps = (tick - glide.last_tick).min(64);
+                    glide.last_tick = tick;
+                    for _ in 0..steps {
+                        let step = elytra_travel_tick(
+                            &game,
+                            &mut moves,
+                            &mut glide,
+                            &replica_lease,
+                            &player,
+                            &geometry,
+                            fly_into_wall,
+                        );
+                        if matches!(step, elytra::Step::CannotGlide | elytra::Step::Climbable) {
+                            break;
+                        }
+                    }
+                    // A step that ended the glide (`updateFallFlying`
+                    // `!canGlide` / climbable) clears the flag this tick.
+                    sync_fall_flying(&game, &moves, &mut glide, &replica_lease, entity, tick)?;
                 }
             }
             if *inbox.closed.borrow() {
@@ -3271,6 +3419,11 @@ impl Service {
             }
             if let Some(kick) = moves.kick_tick() {
                 due = due.min(self.tick_start(kick));
+            }
+            // `LivingEntity.travelFallFlying`: wake on each player-tick
+            // boundary while gliding so the travel state advances.
+            if moves.fall_flying && game.is_some() {
+                due = due.min(self.tick_start(glide.last_tick + 1));
             }
             // `ServerGamePacketListenerImpl.tick`: idle kick and the
             // once-per-tick suggestion answer.
@@ -4056,14 +4209,18 @@ impl Service {
                     }
                     // START_FALL_FLYING (`Player.tryToStartFallFlying` →
                     // `canGlide`): an elytra in the chest slot whose next
-                    // damage will not break it. Only the movement allowance
-                    // uses it here.
+                    // damage will not break it. On failure vanilla calls
+                    // `stopFallFlying` (clears the shared flag). The flag
+                    // broadcast and the travel seeding ride the loop-top
+                    // `sync_fall_flying`.
                     if action == 6 {
                         let glider = game.as_ref().is_some_and(|g| {
                             let chest = g.lock().unwrap().inventory.slots[6];
                             *ELYTRA == Some(chest.id()) && chest.damage() < 431
                         });
-                        moves.start_fall_flying(glider);
+                        if !moves.start_fall_flying(glider) {
+                            moves.stop_fall_flying();
+                        }
                     }
                 }
                 play::Event::Input(flags) => {

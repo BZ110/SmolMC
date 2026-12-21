@@ -883,10 +883,9 @@ impl InstanceDir {
     /// player itself), and `play_sound` [`item.spear.lunge_1..3`] at index
     /// `clamp(level - 1, 0, 2)`, at `user.position()`, source PLAYERS,
     /// volume 1, pitch 1.
-    /// LIMIT: `is_fall_flying` (shared flag 7) is not synced yet and the
     /// `MoveCheck` state (`movecheck.rs`) is unreachable from this
-    /// directory, so the gate always reads false — the elytra blocked row
-    /// stays red until flag sync lands. `is_in_water` approximates
+    /// directory; `is_fall_flying` is read from the synced elytra state
+    /// (`State.fall_flying`). `is_in_water` approximates
     /// `Entity.isInWater` with the attacker's feet block (`State.in_water`,
     /// refreshed by `refresh_terrain` at packet handling). The post-impulse
     /// grace (`applyPostImpulseGraceTime(10)`) is not modelled.
@@ -900,7 +899,11 @@ impl InstanceDir {
             if game.vehicle.is_some() {
                 return;
             }
-            // LIMIT: `is_fall_flying` always reads false (flag sync pending).
+            // `minecraft:flags {is_fall_flying: false}` (inverted) — synced
+            // by the elytra lane (`State.fall_flying`, shared flag 7).
+            if game.fall_flying {
+                return;
+            }
             // `minecraft:flags {is_in_water: false}` (inverted).
             if game.in_water {
                 return;

@@ -304,6 +304,12 @@ pub struct State {
     pub in_lava: bool,
     pub pose_flags: u8,
     pub on_fire_flag: bool,
+    /// `LivingEntity.isFallFlying` (shared flag 7, `Entity.FLAG_FALL_FLYING`):
+    /// set by `Player.startFallFlying` on a successful
+    /// `tryToStartFallFlying`, cleared by `stopFallFlying`, by
+    /// `updateFallFlying` when `!canGlide`, and by landing. The wire update
+    /// rides the connection loop's `entity_shared_flags` broadcast.
+    pub fall_flying: bool,
     /// `Entity.data()` dirty mark for the shared flags: the wire update
     /// rides the next tick's pass, never this one.
     pub fire_flag_pending: Option<bool>,
@@ -573,6 +579,7 @@ impl State {
             in_lava: false,
             pose_flags: 0,
             on_fire_flag: false,
+            fall_flying: false,
             fire_flag_pending: None,
             ticks_frozen: 0,
             last_synced_frozen: 0,
@@ -943,6 +950,9 @@ impl State {
             } else {
                 0x00
             })
+            // `Entity.FLAG_FALL_FLYING` = 7 (shared-flag bit `1 << 7`):
+            // `LivingEntity.isFallFlying`, set/cleared by the elytra state.
+            | (if self.fall_flying { 0x80 } else { 0x00 })
     }
     /// `Attributes.MAX_HEALTH`: 20 plus Health Boost.
     pub fn max_health(&self) -> f32 {
