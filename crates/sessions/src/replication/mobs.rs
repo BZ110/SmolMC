@@ -34,6 +34,12 @@ const ENTITY_SPIDER: i32 = 127;
 /// `ids.rs` `ENTITY_TYPES`).
 const ENTITY_EXPERIENCE_ORB: i32 = 50;
 
+/// `EntityTypes.SLIME` wire id: the synced registry index of `"slime"` in
+/// `commands/registries.rs` `ENTITY_TYPES` (index 120; the field order of
+/// `EntityTypes.java` matches the generated `ids.rs` table — cow 30,
+/// armor_stand 5). `pvp.rs` has no slime constant.
+const ENTITY_SLIME: i32 = 120;
+
 fn alloc_mob_id() -> Option<i32> {
     NEXT_MOB
         .try_update(Relaxed, Relaxed, |n| n.checked_add(1))
@@ -224,6 +230,16 @@ pub enum MobKind {
     OakBoat,
     /// `EntityTypes.MINECART`: as `OakBoat` plus off-track coast physics.
     Minecart,
+    /// `EntityTypes.SLIME` (`EntityTypes.java:311`): `sized(0.52F, 0.52F)`,
+    /// `MobCategory.MONSTER` (`is_hostile`), not undead, not fire-immune.
+    /// `AbstractCubeMob.setSize` (AbstractCubeMob.java:80-96): MAX_HEALTH
+    /// := size² and MOVEMENT_SPEED := 0.2 + 0.1·size; `Slime.setSize`
+    /// (Slime.java:120-128): ATTACK_DAMAGE := size. The only producer is
+    /// the Oozing corpse effect (`OozingMobEffect.spawnSlimeOffspring`,
+    /// size 2 → health 4.0, attack damage 2); LIMIT: the registered rows
+    /// assert position and count only, and the size-1 hitbox stands for
+    /// every size (no per-size dimension scaling is modeled).
+    Slime,
 }
 
 impl MobKind {
@@ -271,6 +287,7 @@ impl MobKind {
             "leash_knot" => Some(Self::LeashKnot),
             "oak_boat" => Some(Self::OakBoat),
             "minecart" => Some(Self::Minecart),
+            "slime" => Some(Self::Slime),
             _ => None,
         }
     }
@@ -313,6 +330,7 @@ impl MobKind {
             pvp::ENTITY_WITHER_SKELETON => Some(Self::WitherSkeleton),
             pvp::ENTITY_OAK_BOAT => Some(Self::OakBoat),
             pvp::ENTITY_MINECART => Some(Self::Minecart),
+            ENTITY_SLIME => Some(Self::Slime),
             _ => None,
         }
     }
@@ -360,6 +378,7 @@ impl MobKind {
             Self::LeashKnot => pvp::ENTITY_LEASH_KNOT,
             Self::OakBoat => pvp::ENTITY_OAK_BOAT,
             Self::Minecart => pvp::ENTITY_MINECART,
+            Self::Slime => ENTITY_SLIME,
         }
     }
 
@@ -440,6 +459,10 @@ impl MobKind {
             Self::ItemFrame | Self::GlowItemFrame | Self::Painting | Self::LeashKnot => 0.0,
             // `VehicleEntity` extends `Entity`: no health attribute.
             Self::OakBoat | Self::Minecart => 0.0,
+            // `AbstractCubeMob.setCubeMobHealth` (AbstractCubeMob.java:94-96):
+            // size² — the Oozing offspring are size 2 (`SLIME_SIZE`,
+            // OozingMobEffect.java:24) → 4.0.
+            Self::Slime => 4.0,
         }
     }
 
@@ -508,6 +531,9 @@ impl MobKind {
             // `EntityTypes` registered vehicle sizes.
             Self::OakBoat => (1.75, 0.7),
             Self::Minecart => (0.98, 0.7),
+            // `EntityTypes.SLIME`: `sized(0.52F, 0.52F)` (the size-1 base;
+            // no per-size scaling is modeled).
+            Self::Slime => (0.52, 0.52),
         }
     }
 
@@ -530,6 +556,7 @@ impl MobKind {
                 | Self::WitherSkeleton
                 | Self::EnderDragon
                 | Self::Warden
+                | Self::Slime
         )
     }
 
@@ -715,6 +742,9 @@ impl MobKind {
             Self::Parrot => 3.0,
             // `AbstractNautilus.createAttributes`: ATTACK_DAMAGE 3.
             Self::Nautilus => 3.0,
+            // `Slime.setSize` (Slime.java:120-128): ATTACK_DAMAGE := size;
+            // the Oozing offspring are size 2.
+            Self::Slime => 2.0,
             _ => 0.0,
         }
     }
@@ -766,6 +796,8 @@ impl MobKind {
             Self::Axolotl => "axolotl",
             Self::Dolphin => "dolphin",
             Self::Warden => "warden",
+            // `SoundEvents.SLIME_*`: the `entity.slime.*` family.
+            Self::Slime => "slime",
         }
     }
 
@@ -872,6 +904,11 @@ impl MobKind {
             // `VehicleEntity`: the destroy path drops the vehicle item
             // (`getDropItem`), never death loot.
             Self::OakBoat | Self::Minecart => vec![],
+            // `loot_table/entities/slime.json`: slime_ball 0–2 (+ looting).
+            // LIMIT: this port's per-kind counts model the animal 1–3 draw
+            // only, and no registered row kills an Oozing slime — empty
+            // rather than a wrong distribution.
+            Self::Slime => vec![],
         }
     }
 }

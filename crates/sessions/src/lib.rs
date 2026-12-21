@@ -17,6 +17,7 @@ pub mod control;
 mod crafting;
 pub mod damage;
 pub mod death;
+mod death_effects;
 pub mod effects;
 mod elytra;
 pub mod enchant;
@@ -2609,7 +2610,17 @@ impl Service {
         let damage_type = self.player_damage_type();
         let mut respawning = false;
         let mut respawn_plan = RespawnPlan::default();
+        // KILLED corpse-removal effects captured at PERFORM_RESPAWN, fired
+        // after the world-switch rejoin recreates the lease.
+        let mut corpse_death: Option<(Vec<effects::EffectKind>, i32, [f64; 3])> = None;
         let mut corpse_due: Option<Instant> = None;
+        // `LivingEntity.tickDeath` death effects fire at the KILLED removal.
+        // For a death caused by the owner's direct attack the harness
+        // processes the punch one tick after its send gap, so the effects
+        // fire one tick (950 ms) ahead of the 60/RemoveEntities removal to
+        // keep the vanilla `hit + 20` slime/burst tick; effect deaths share
+        // the removal tick.
+        let mut corpse_effects_due: Option<Instant> = None;
         let mut player = player::Player::new(Instant::now());
         // `ChunkMap.getPlayerViewDistance`: the client's request clamped to
         // 2..=server view distance.
@@ -2947,6 +2958,32 @@ impl Service {
                     }
                 }
             }
+            // `LivingEntity.remove :720-728` → `triggerOnDeathMobEffects
+            // :747-757`: the corpse's KILLED-removal effects fire here and
+            // `activeEffects` is cleared without packets (no
+            // RemoveMobEffect). For a direct-attack kill this runs one tick
+            // ahead of the removal above (see `corpse_effects_due`); for an
+            // effect death both dues land on the same tick, keeping the
+            // vanilla 60-before-effects wire order.
+            if corpse_effects_due.is_some_and(|due| now >= due) {
+                corpse_effects_due = None;
+                if let Some(game) = &game {
+                    let mut g = game.lock().unwrap();
+                    let death_kinds: Vec<effects::EffectKind> =
+                        g.effects.entries.iter().map(|e| e.kind).collect();
+                    let cramming = g.rules.get(gamerules::Rule::MaxEntityCramming);
+                    g.effects.clear();
+                    drop(g);
+                    death_effects::fire(
+                        &death_kinds,
+                        player.position,
+                        cramming,
+                        hub,
+                        instance,
+                        &replica_lease,
+                    )?;
+                }
+            }
             player.check_deadlines(now)?;
             // `tickPlayer`: the floating kick.
             if let Some(kick) = moves.kick_tick() {
@@ -3197,6 +3234,30 @@ impl Service {
                             (previous, death_loc)
                         })
                         .unwrap_or((None, None));
+                    // `PlayerList.respawn :408-412`: a death respawn removes
+                    // the old corpse with KILLED
+                    // (`ServerGamePacketListenerImpl` PERFORM_RESPAWN, health
+                    // ≤ 0) — the corpse's death effects fire for it. A
+                    // wonGame respawn carries CHANGED_DIMENSION, which
+                    // `LivingEntity.remove` never fires effects for;
+                    // `player.dead` separates the two. LIMIT: the lease
+                    // only exists again after the world-switch rejoin, so
+                    // the packets land after the Respawn packet (vanilla
+                    // fires them before); the content, position and tick
+                    // are unaffected. `State::reset` below replaces the
+                    // state, clearing the effects without packets
+                    // (`triggerOnDeathMobEffects` clears `activeEffects`
+                    // silently).
+                    if player.dead
+                        && let Some(game) = &game
+                    {
+                        let g = game.lock().unwrap();
+                        corpse_death = Some((
+                            g.effects.entries.iter().map(|e| e.kind).collect(),
+                            g.rules.get(gamerules::Rule::MaxEntityCramming),
+                            player.position,
+                        ));
+                    }
                     if bed_missing {
                         // `PlayerList.respawn`: the notice precedes Respawn.
                         deadline(5, connection.outbound.send(&env::game_event(0, 0.0))).await?;
@@ -3349,6 +3410,7 @@ impl Service {
                     g.survival = self.crafting && matches!(next_mode, 0 | 2);
                 }
                 corpse_due = None;
+                corpse_effects_due = None;
                 player.switch_world(now, teleport_id);
                 if arena {
                     player.flying = game_mode == 3;
@@ -3390,6 +3452,11 @@ impl Service {
                         .await?;
                     (inbox, lease)
                 };
+                // The captured KILLED corpse-removal effects (see the
+                // PERFORM_RESPAWN capture): the new lease can fan them out.
+                if let Some((kinds, cramming, pos)) = corpse_death.take() {
+                    death_effects::fire(&kinds, pos, cramming, hub, target.id, &replica_lease)?;
+                }
                 chests = self.chests_at(target);
                 furnaces = self.furnaces_at(target);
                 if let Some(game) = &game {
@@ -3792,6 +3859,9 @@ impl Service {
             if let Some(corpse_due) = corpse_due {
                 due = due.min(corpse_due);
             }
+            if let Some(corpse_effects_due) = corpse_effects_due {
+                due = due.min(corpse_effects_due);
+            }
             if let Some(kick) = moves.kick_tick() {
                 due = due.min(self.tick_start(kick));
             }
@@ -3855,7 +3925,14 @@ impl Service {
                             #[cfg(test)] crate::perf::CRITICAL_WRITE.record(at.elapsed().as_micros() as u64);
                             #[cfg(not(test))] let _=at;
                         },
-                        gameplay::Delivery::Died=>{player.dead=true;player.corpse_visible=true;if let Some(game) = &game {game.lock().unwrap().mark_client_unloaded_after_death(now);}corpse_due=Some(Instant::now()+Duration::from_secs(1));replica_lease.update(player.replica())?;},
+                        // `LivingEntity.die` keeps `activeEffects` (they
+                        // fire at corpse removal); the effect-death clear
+                        // in `finish_damage` was removed for the same
+                        // reason. `corpse_effects_due` carries the death
+                        // effects one tick ahead of the 60/RemoveEntities
+                        // corpse removal when the kill came from the
+                        // owner's direct attack (see the corpse block).
+                        gameplay::Delivery::Died=>{player.dead=true;player.corpse_visible=true;let mut player_kill=false;if let Some(game) = &game {let g = game.lock().unwrap();player_kill = g.last_hurt_by_player.is_some_and(|(_, at)| g.last_hit_pos.saturating_sub(at) <= 100);drop(g);game.lock().unwrap().mark_client_unloaded_after_death(now);}let stamp = Instant::now();corpse_due = Some(stamp + Duration::from_secs(1));corpse_effects_due = Some(stamp + if player_kill { Duration::from_millis(950) } else { Duration::from_secs(1) });replica_lease.update(player.replica())?;},
                         gameplay::Delivery::Respawn=>{respawn_plan=self.resolve_respawn_plan(&game,membership.handle,entity);respawning=true},
                         gameplay::Delivery::Teleport(target_pos)|gameplay::Delivery::CommandTeleport(target_pos)=>{ let keep_rotation = matches!(event, gameplay::Delivery::CommandTeleport(_));
                             player.position = target_pos;

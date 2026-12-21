@@ -1431,10 +1431,16 @@ impl InstanceDir {
                 .map(|code| pvp::entity_event(target, code))
                 .collect();
             let cleared = if game.dead {
-                let ids = game.effects.clear();
+                // Vanilla `Player.die` leaves `activeEffects` alone: the
+                // effects survive until corpse removal (`tickDeath` →
+                // `triggerOnDeathMobEffects`, which clears them silently
+                // without packets). The play loop's corpse block fires the
+                // death effects and clears the state there; sending
+                // RemoveMobEffect at death would contradict both. The fire
+                // state and the speed sync still reset on death.
                 game.fire_ticks = 0;
                 game.on_fire_flag = false;
-                Some((ids, game.speed_packet(target)))
+                Some((Vec::new(), game.speed_packet(target)))
             } else {
                 None
             };
@@ -2934,7 +2940,7 @@ impl InstanceDir {
     /// grant itself is NOT gated by the rule (vanilla: `award` grants
     /// progress unconditionally, `PlayerAdvancements.java` gates only the
     /// `broadcastSystemMessage`), so a rule toggle never re-announces.
-    fn arrow_advancement_triggers(
+    pub(super) fn arrow_advancement_triggers(
         &mut self,
         shooter: i32,
         target: i32,
@@ -10623,6 +10629,7 @@ fn feet_climbable(terrain: &smolmc_world::collision::TerrainSnapshot, position: 
 pub(super) fn mob_type_name(kind: super::mobs::MobKind) -> &'static str {
     use super::mobs::MobKind;
     match kind {
+        MobKind::Slime => "slime",
         MobKind::Cow => "cow",
         MobKind::Pig => "pig",
         MobKind::Sheep => "sheep",
