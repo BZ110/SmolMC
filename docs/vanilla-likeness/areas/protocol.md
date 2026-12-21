@@ -25,6 +25,7 @@ four failures. Their independent source review is pending. See
 | Map data + tab-list latency | `ServerPlayer.synchronizeSpecialItemUpdates` (holder-only 0x34), `MapItemSavedData` dirty/decoration gating, `EmptyMapItem.use`, `PlayerList.tick` 601-grid latency broadcast | Empty-map use → filled map + map_id, holder-only MapItemData, convergence invariant (stock-validated), latency entries in login order with exact 0x10 mask (`protocol::packet_map_tablist`, 5 tests + 4 stock witnesses) |
 | Bundle wire + selection | `BundlerInfo.unbundlePacket`, `PacketBundleUnpacker` (outbound-only), `ServerEntity.addPairing`, `BundleItem.onUseTick`/`Mutable.removeOne`/`toggleSelectedItem` | Delimiter-framed pairing (exactly two per bundle, server-side-only bundle packet), SB-select → throw order chain (selected-first / default / toggle-off) (`protocol::packet_bundle`, 8 tests, 4 stock-verified) |
 | Player abilities SB | `ServerboundPlayerAbilitiesPacket` (id 0x28, 1-byte bitfield, `isFlying = bit & 2`, other bits ignored), `ServerGamePacketListenerImpl.handlePlayerAbilities` (`flying = isFlying && mayfly`, no reply, no permission) | 10-row bitfield matrix (survival fly-kick liveness by REASON not tick index — frozen-stock artifact), truncated → genericReason Disconnect (`protocol::packet_sb_abilities`, 4 tests, 2 stock-verified) |
+| SB ignore paths | `ServerboundSetBeaconPacket` (0x35, menu-gated no-op / invalid-effect disconnect), `ServerboundContainerSlotStateChangedPacket` (0x14, slotId-FIRST wire, crafter-only + spectator gate) | Menu-closed silent no-op ×2 payloads, id-mismatch, inventory-menu-id, spectator, invalid-effect decode throw, truncated-body fault; menu-open no-payment → generic disconnect (stock-only) (`protocol::packet_sb_ignore_paths`, 15 tests, 8 stock-verified) |
 
 ## Campaign wave 1 (2026-12-20, protocol expansion)
 
@@ -298,6 +299,28 @@ bytes: registration after `packet_map_tablist` (alphabetical at 4e56c0e).
 | --- | --- | --- | --- | --- |
 | SBA-01 | DISCREPANCY | `ServerboundPlayerAbilitiesPacket.java:12,19-23`: one byte, `isFlying = (bitfield & 2) != 0`, bits 0/2-7 IGNORED (no validation); handler `ServerGamePacketListenerImpl.java:2402-2405` `flying = isFlying && mayfly`, no reply | `play.rs:152-158` rejects non-FLAG bits (`flags & !2 != 0` → `UnexpectedPacket`) → row S01 `[0x28,0x01]` closes the connection; row S00 (0x00) passes → non-vacuous | `sb_abilities_bitfield_other_bits_are_ignored::smolmc` |
 | SBA-02 | MISSING | Truncated 0x28 (0-byte payload) → bare `readByte` fails → `IdDispatchCodec.decode:27-45` wraps DecoderException → `Connection.exceptionCaught:110-153` sends `ClientboundDisconnectPacket` with `genericReason("Internal Exception: …Failed to decode packet 'serverbound/minecraft:player_abilities'")` (stock-witnessed live) | Bare EOF close, NO Disconnect packet (PLY-01/CFG-03 class) | `sb_abilities_truncated_disconnects_with_decode_failure::smolmc` |
+
+## SB ignore-path defects (wave 2, 2026-12-20)
+
+`protocol::packet_sb_ignore_paths` integrated from gate-1 ACCEPT (automated
+non-author review; all claims re-derived — 0x14/0x35 ids recounted through the
+registration chain, wire layouts, crafter-only + spectator handler gate, gap
+sites; scout hypotheses (a) containerId = plain VarInt and (b) `UnexpectedPacket`
+→ bare close CONFIRMED; furnace hypothesis stays falsified). Final: 15 tests
+(7 scenarios × {smolmc, stock} + 1 stock-only); smolmc shard-as3iwall 0 passed /
+7 failed / 8 ignored exit 101; stock probe-ns9cw3xf 8/8 then shard-9qwb7gra 8/8
+exit 0 (threads=2) — beacon-menu-open no-payment fixture live-validated with an
+asserted positive precondition. Negative controls author-provided (throwaway
+deleted; reasoning source-verified sound): production `Ignored`-arm mutation
+isolates the missing-arm defect from the independent no-reason-packet divergence;
+test-byte mutation kills the stock greens vs live 26.3. Post-acceptance deltas:
+gate-1 F1–F3 doc fixes (MOB_EFFECTS 41→40 entries; BeaconMenu 155-172→155-173;
+lib.rs 3875→3876) — original bytes `dd2d0cf3…`. Accepted bytes: registration
+after `packet_sb_abilities` (alphabetical).
+
+| ID | Class | Vanilla expectation and source | Observed | Tests |
+| --- | --- | --- | --- | --- |
+| SBI-01 | MISSING | Registered SB ids whose handlers silently no-op on menu-gate failure keep the connection: `handleSetBeaconPacket:841-858` (BeaconMenu closed → no-op; open + no payment → `multiplayer.disconnect.generic`), `handleContainerSlotStateChanged:1191-1209` (crafter-only + spectator gate, never disconnects); decode faults → `genericReason(…Failed to decode packet…)` Disconnect | No arms for 0x35/0x14 → `play::decode` error → `lib.rs:3876-3898` `UnexpectedPacket` → bare CLOSE, no reason packet (5 ignore rows + 2 fault rows red; stock 8/8 green proves the vanilla side) | `set_beacon_menu_closed_absent_effects`, `set_beacon_menu_closed_valid_effects`, `set_beacon_invalid_effect_id_fails_decode`, `slot_state_wrong_container_id`, `slot_state_inventory_menu_id`, `slot_state_spectator`, `slot_state_truncated_body` (all `_smolmc`; `_stock` twins + stock-only `set_beacon_menu_open_without_payment_disconnects_generic_stock`) |
 
 ## Stock reference cross-check (setup-blocked, Awaiting validation)
 
