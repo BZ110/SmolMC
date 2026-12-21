@@ -12,16 +12,16 @@ Percentages use the number of executed tests in the row. Ignored cases, includin
 
 | Category | Executed | Passed | Re-implementation required (red) | Possibly missing (gray) | Ignored |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Blocks | 3,844 | 1,887 (49.1%) | 1,895 (49.3%) | 62 (1.6%) | 45 |
-| Combat | 2,668 | 2,488 (93.3%) | 169 (6.3%) | 11 (0.4%) | 957 |
+| Blocks | 3,844 | 1,889 (49.1%) | 1,893 (49.2%) | 62 (1.6%) | 45 |
+| Combat | 2,668 | 2,636 (98.8%) | 32 (1.2%) | 0 (0.0%) | 957 |
 | Crafting | 2,620 | 117 (4.5%) | 2,502 (95.5%) | 1 (0.0%) | 0 |
-| Entities | 1,143 | 213 (18.6%) | 891 (78.0%) | 39 (3.4%) | 870 |
+| Entities | 1,143 | 234 (20.5%) | 875 (76.6%) | 34 (3.0%) | 870 |
 | Items | 1,387 | 1,095 (78.9%) | 292 (21.1%) | 0 (0.0%) | 49 |
-| Protocol | 97 | 27 (27.8%) | 70 (72.2%) | 0 (0.0%) | 30 |
-| Survival | 369 | 173 (46.9%) | 196 (53.1%) | 0 (0.0%) | 0 |
+| Protocol | 256 | 56 (21.9%) | 197 (77.0%) | 3 (1.2%) | 145 |
+| Survival | 369 | 178 (48.2%) | 191 (51.8%) | 0 (0.0%) | 0 |
 | World | 1,056 | 699 (66.2%) | 339 (32.1%) | 18 (1.7%) | 594 |
 | Harness & core | 46 | 46 (100.0%) | 0 (0.0%) | 0 (0.0%) | 6 |
-| **Total** | **13,230** | **6,745 (51.0%)** | **6,354 (48.0%)** | **131 (1.0%)** | **2,551** |
+| **Total** | **13,389** | **6,950 (51.9%)** | **6,321 (47.2%)** | **118 (0.9%)** | **2,666** |
 
 ## Run history
 
@@ -45,6 +45,7 @@ Bars are numbered in run order. Dates use America/Toronto.
 | 12 | 2026-12-08 | Production command families and server.properties (4439b60) | 12,325 | 4,786 (38.8%) | 7,229 (58.7%) | 310 (2.5%) | 1,688 | [TSV](runs/production-families.tsv) |
 | 13 | 2026-12-10 | Main movement, combat and entity coverage (83576f5) | 12,680 | 5,939 (46.8%) | 6,477 (51.1%) | 264 (2.1%) | 1,969 | [TSV](runs/main-83576f5.tsv) |
 | 14 | 2026-12-20 | Entity campaign + progress-aware watchdog fix | 13,230 | 6,745 (51.0%) | 6,354 (48.0%) | 131 (1.0%) | 2,551 | [TSV](runs/main-watchdog-fix.tsv) |
+| 15 | 2026-12-21 | Protocol campaign close: 24 slices through PAF-01 (D6 non-arena harness path; DIR/PAF fault classes) | 13,389 | 6,950 (51.9%) | 6,321 (47.2%) | 118 (0.9%) | 2,666 | [TSV](runs/protocol-campaign-close.tsv) |
 
 TSVs use test IDs without the shared `vanilla_likeness::` prefix. Older runs with aggregate evidence have no named results here. Source log names and checksums are in [history.json](history.json). See the [suite handoff](../HANDOFF.md) for the original validation records.
 

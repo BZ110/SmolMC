@@ -315,5 +315,29 @@
       }
     },
     "results": "runs/main-watchdog-fix.tsv"
+  },
+  {
+    "id": "protocol-campaign-close",
+    "date": "2026-12-21",
+    "label": "Protocol campaign close: 24 slices through PAF-01 (D6 non-arena harness path; DIR/PAF fault classes)",
+    "passed": 6950,
+    "failed": 6321,
+    "missing": 118,
+    "ignored": 2666,
+    "evidence": {
+      "log": {
+        "path": "target/vl-status/run.log",
+        "sha256": "7fdcd441bec0d792cbaf19bbe35d340310af3fd27e48fd316263433eaa34a719"
+      },
+      "failure_index": {
+        "path": "target/vl-status/failures.tsv",
+        "sha256": "5e07e64009c24d2efba0c2394b25f6c1b28c24cfa4b3641e28422004d9961f74"
+      },
+      "registrations": {
+        "path": "target/vl-status/tests.txt",
+        "sha256": "13c99d57a854bdb208d6c7f588fadd650c78d63964c3f0479c615467eebad093"
+      }
+    },
+    "results": "runs/protocol-campaign-close.tsv"
   }
 ]

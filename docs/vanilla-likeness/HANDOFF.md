@@ -1,5 +1,43 @@
 # vanilla-likeness HANDOFF (resume here)
 
+## PROTOCOL CAMPAIGN FULLY CLOSED — 24 slices through PAF-01, 2026-12-21
+
+Closing full-suite run (16,270 registered): **6950 passed / 6439 failed /
+2666 ignored**; protocol area carries 200 defect-reds (red = defect report,
+never weakened). All gates per slice: fresh non-author validator (automated
+review; NOT independent human review) → SmolMC shard → stock 26.3
+differential → mutation/negative control. Committed-tree shards verified
+per slice; evidence in `.agent-state/agent/runs/`.
+
+Slices (all pushed): hurt `467473a`, cursor `9a67324`, config `0c9ce33`,
+playentry `a594833`, sign `91f3045`, preplay `99aa340`, gamemode `d22c83b`,
+book `da1f7ac`, map `1e23372`, bundle `4e56c0e`, sb-abilities `9ab0265`,
+sb-ignore `6205597`, hostname `e6fe95d`, saved-position `462398d`, SB-ping
+`c793e08`, itemframe `a99284c`, SBI-02 `a068ee4`, cookie `9ca5ffe`,
+hurt-F6 `1a14192`, adv-mode `c8ef6e9`, signed-cmd `e51180c`, D6 non-arena
+`506bcc3`, dir-wrap `5e30107`, PAF `8a31400`. Defect ledger: JOIN-01–05,
+CONN-01–03, CUR-01, CFG-01–04, PLY-01–02, SGN-01–03, LGO-01–06, GMD-01–02,
+BOK-01–03, MAP-01, BUN-01–02, SBA-01–02, SBI-01–02, SP-01, SBP-01,
+SBC-01–02, HRT-01, ADV-01, SGC-01, D6-01, DIR-01–02, PAF-01
+(`docs/vanilla-likeness/DEFECTS.md` + `areas/protocol.md` wave notes).
+
+ONE authorized shared-harness change (suite-owner; additive-only,
+re-reviewed first-class both rounds): `harness::Server::start_nonarena()`
+(D6 — opt-in non-arena start mirroring the shipped default; existing paths
+provably unchanged via pure code move + regression guards). Notable
+discoveries: H1 non-arena reachability PROVEN via shipped binary; 0x22
+act-list asymmetry; Direction WRAP (floorMod) vs `bounded` reject;
+`InteractionHand` ZERO strategy; 0x29 face wrap with TWO recipient paths
+(`destroyBlockProgress` excludes actor BUT `ServerPlayerGameMode.tick():151`
+levelEvent broadcast INCLUDES it → positive single-client wrapped-value
+proof via `Cb::LevelEvent{data: residue}`).
+
+Queued follow-ups (out of test-only scope, recorded): R5 debugconfig hold
+(0x10; `s.console` permission unverified); 0x02/0x19 positive op-tag-query
+rows (op fixture + R5 permission question); 3 INFRA reds (chest/furnace/
+hopper `edit_terrain: FeatureDisabled` harness gap); 0x42 held-item hand
+rows; mutation rerun triggers (0x37/0x38 + 0x08 implementation slices).
+
 ## ENTITIES CAMPAIGN FULLY CLOSED — OP-14B integrated, 2026-12-20
 
 Committed `5b11a3b` — local, NOT pushed. OP-14B ride-lane residual
