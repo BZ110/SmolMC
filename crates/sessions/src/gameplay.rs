@@ -352,6 +352,12 @@ pub struct State {
     /// Next tick boundary at which a deferred pop health is compared and
     /// sent (`ServerPlayer.doTick`'s `lastSentHealth` compare), or `None`.
     pub pending_pop_health_at: Option<Instant>,
+    /// `LivingEntity.stopUsingItem` (called from `completeUsingItem` in the
+    /// completion doTick) clears the using flag; the tracker broadcasts
+    /// entity-data changes on the FOLLOWING tick (`ServerEntity.sendChanges`).
+    /// Next tick boundary at which the deferred flag-0 broadcast goes out,
+    /// or `None`.
+    pub(crate) use_clear_flags_at: Option<Instant>,
     /// `ServerPlayer.isChangingDimension`: set by the cross-level teleport
     /// (`teleport` other-level branch) and cleared only by the matching
     /// teleport acknowledgement (`handleAcceptTeleportPacket` →
@@ -609,6 +615,7 @@ impl State {
             health_before_hit: 20.,
             pending_pop_health: None,
             pending_pop_health_at: None,
+            use_clear_flags_at: None,
             changing_dimension: false,
             combat: crate::death::Tracker::default(),
             combat_change: crate::death::Change::default(),
@@ -1407,6 +1414,7 @@ impl State {
         let eat = self.active_use.and_then(|u| u.finish_at);
         [
             eat,
+            self.use_clear_flags_at,
             self.regen_at,
             self.effects.next_due(),
             self.shield_cooldown_until,
