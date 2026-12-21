@@ -24,6 +24,7 @@ four failures. Their independent source review is pending. See
 | Book pair | `ServerPlayer.openItemGui` (sole OpenBook send), `WrittenBookItem.use`, `ServerGamePacketListenerImpl.handleEditBook`/`signBook`, `Inventory.isHotbarSlot` | OpenBook actor-only + hand echo + written-book gate, EditBook signing + hotbar-slot silent ignore (`protocol::packet_book_chat`, 5 tests, all defect-reds) |
 | Map data + tab-list latency | `ServerPlayer.synchronizeSpecialItemUpdates` (holder-only 0x34), `MapItemSavedData` dirty/decoration gating, `EmptyMapItem.use`, `PlayerList.tick` 601-grid latency broadcast | Empty-map use → filled map + map_id, holder-only MapItemData, convergence invariant (stock-validated), latency entries in login order with exact 0x10 mask (`protocol::packet_map_tablist`, 5 tests + 4 stock witnesses) |
 | Bundle wire + selection | `BundlerInfo.unbundlePacket`, `PacketBundleUnpacker` (outbound-only), `ServerEntity.addPairing`, `BundleItem.onUseTick`/`Mutable.removeOne`/`toggleSelectedItem` | Delimiter-framed pairing (exactly two per bundle, server-side-only bundle packet), SB-select → throw order chain (selected-first / default / toggle-off) (`protocol::packet_bundle`, 8 tests, 4 stock-verified) |
+| Player abilities SB | `ServerboundPlayerAbilitiesPacket` (id 0x28, 1-byte bitfield, `isFlying = bit & 2`, other bits ignored), `ServerGamePacketListenerImpl.handlePlayerAbilities` (`flying = isFlying && mayfly`, no reply, no permission) | 10-row bitfield matrix (survival fly-kick liveness by REASON not tick index — frozen-stock artifact), truncated → genericReason Disconnect (`protocol::packet_sb_abilities`, 4 tests, 2 stock-verified) |
 
 ## Campaign wave 1 (2026-12-20, protocol expansion)
 
@@ -273,6 +274,30 @@ excludes it from this slice. Accepted bytes: `packet_bundle.rs` sha256
 | --- | --- | --- | --- | --- |
 | BUN-01 | MISSING | Delimiter-framed pairing: exactly two `ClientboundBundleDelimiterPacket` (id 0x00, zero payload) per bundle around the sub-packets (`BundlerInfo.unbundlePacket:18-29`, `ServerEntity.addPairing:322-329`); inherited red root cause | Zero delimiter send sites in `replication/` — AddEntity+EntityData sent with no framing; same root cause as inherited `state_transitions` pairing red (test-gtewu1av) | `bundle_wire_form_is_delimiter_framing_pairing` |
 | BUN-02 | MISSING (setup mask) | SB-select → throw chain: `handleBundleItemSelectedPacket:594-598` → `setSelectedBundleItemIndex:371-378` → `Mutable.toggleSelectedItem:287-289`/`removeOne:295-306` → `BundleItem.onUseTick:260-271` (drop at remaining==200, then <190 && even → 188); selected-first / default stone-first / toggle-off stone-first | `bundle_contents` unrepresentable: `components::validate` has no arm (ty 52 → default `Err(UnexpectedPacket)`, `components.rs:799`) — documented setup mask, red by design; stock carries the real chain (4/4 green) | `bundle_throw_drops_selected_item_first`, `bundle_throw_without_selection_drops_template_order`, `bundle_reselect_same_index_toggles_selection_off` (all three `::smolmc`; stock twins `::stock`) |
+
+## Player-abilities SB defects (wave 2, 2026-12-20)
+
+`protocol::packet_sb_abilities` integrated from gate-1 ACCEPT (automated
+non-author review; all areas; wire contract independently re-derived through
+the `GameProtocols` chain — 0x28, 1-byte payload, `isFlying = bit & 2`, other
+bits ignored). Final: 4 tests (2 scenarios × {smolmc, stock}); smolmc
+shard-gqo3x_li 0 passed / 2 failed / 2 ignored exit 101; stock shard-dfmdvcqq
+2/2 exit 0 (threads=1). Negative control (throwaway): permissive `play.rs`
+0x28 decode flips the matrix red GREEN (test-7vd7ud13) while the truncated red
+STAYS RED (test-ds04ai6i) → the two reds are independent faults. Post-acceptance
+delta: gate-1 F1 comment-only correction at the pre-freeze ordering comment
+(refuted mechanism claim replaced; no assertion depends on it) — original
+bytes `92edec0d…`. HARNESS FINDING (reusable): on frozen stock servers
+`tickConnection` runs UNGATED (`MinecraftServer.tickChildren:1234`; only the
+world tick is `runsNormally()`-gated), so real-time counters (fly-kick
+`aboveGroundTickCount`, threshold exactly 80) keep advancing during freeze —
+hover-liveness witnesses must assert kick REASON, not tick index. Accepted
+bytes: registration after `packet_map_tablist` (alphabetical at 4e56c0e).
+
+| ID | Class | Vanilla expectation and source | Observed | Tests |
+| --- | --- | --- | --- | --- |
+| SBA-01 | DISCREPANCY | `ServerboundPlayerAbilitiesPacket.java:12,19-23`: one byte, `isFlying = (bitfield & 2) != 0`, bits 0/2-7 IGNORED (no validation); handler `ServerGamePacketListenerImpl.java:2402-2405` `flying = isFlying && mayfly`, no reply | `play.rs:152-158` rejects non-FLAG bits (`flags & !2 != 0` → `UnexpectedPacket`) → row S01 `[0x28,0x01]` closes the connection; row S00 (0x00) passes → non-vacuous | `sb_abilities_bitfield_other_bits_are_ignored::smolmc` |
+| SBA-02 | MISSING | Truncated 0x28 (0-byte payload) → bare `readByte` fails → `IdDispatchCodec.decode:27-45` wraps DecoderException → `Connection.exceptionCaught:110-153` sends `ClientboundDisconnectPacket` with `genericReason("Internal Exception: …Failed to decode packet 'serverbound/minecraft:player_abilities'")` (stock-witnessed live) | Bare EOF close, NO Disconnect packet (PLY-01/CFG-03 class) | `sb_abilities_truncated_disconnects_with_decode_failure::smolmc` |
 
 ## Stock reference cross-check (setup-blocked, Awaiting validation)
 

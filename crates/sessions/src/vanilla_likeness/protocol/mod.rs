@@ -15,6 +15,7 @@ mod packet_cursor;
 mod packet_gamemode;
 mod packet_hurt;
 mod packet_map_tablist;
+mod packet_sb_abilities;
 mod packet_sign_editor;
 mod state_transitions;
 mod stock_reference;
