@@ -31,6 +31,7 @@ four failures. Their independent source review is pending. See
 | Play ping echo | `ServerboundPingRequestPacket` (id 0x26, BE i64 body), `ServerGamePacketListenerImpl:2074-2077` unconditional `ClientboundPongResponsePacket` echo (SOLE play-side pong send site) | Interleaved ordering + i64::MIN/MAX extremes + bounded-window durability; CB 0x3f zero-server-send-site absence recorded (§6) (`protocol::packet_sb_ping`, 4 tests, 2 stock-verified) |
 | ItemFrame map data (CB 0x34 frame path) | `ServerEntity.java:111-137` frame gate `tickCount % 10`, dimension-wide `level.players()` recipients (no tracking filter), `MapItemSavedData.tickCarriedBy` FRAME decoration (registry id 1), no-patch-on-resend invariant (no repaint source once framed) | Watcher first-packet full contract (mapId 0, full 128×128 patch, exactly [FRAME] geometry), outside-area drop branch, resend invariants (NO periodicity asserted — frozen-world wall-clock emission, see wave note); 3 smolmc reds = setup masks behind MAP-01 (`protocol::packet_map_itemframe`, 6 tests, 3 stock-verified) |
 | SB ignore-path extension (SBI-02 group) | 12 registered SB ids whose vanilla handlers silently no-op on gate failure (0x44 log-only debug, 0x33 CLOSED_SCREEN/unknown-tab, 0x17 store-only, 0x3f/0x40 spectator-gated, 0x11 menu-button gate, 0x31 AnvilMenu gate, 0x34 MerchantMenu gate, 0x32 DECLINED w/o required pack, 0x02/0x19 non-op tag-query gate, 0x23 not-in-boat) + truncated-fault liveness | Per-id transport-class liveness (must NOT close) ×16 + exact per-id truncated-fault reason ×1; scout corrections re-verified from unz (0x3f absent = `[0x3f][0x00]`, 0x44 NO payload flag byte, 0x02 pos = ONE packed long); H2 resolved cross-area (world proves SetCamera CB) (`protocol::packet_sb_ignore_paths_ext`, 34 tests, 17 stock-verified) |
+| SB cookie response (play) | `ServerboundCookieResponsePacket` (0x15; identifier + nullable `byteArray(5120)` payload), `ServerCommonPacketListenerImpl.handleCookieResponse:118-121` UNCONDITIONAL disconnect `multiplayer.disconnect.unexpected_query_response` (`:40`; SGPLI has no override) | Empty-key identifier boundary, tick_end ordering/liveness, truncated-body + invalid-key decode faults (wrapped `genericReason`), payload threshold 5120 accepted / 5121 rejected (wire VarInt `0x81 0x28`), trailing-bytes PacketDecoder reason, sender-only disconnect with healthy watcher; ZERO server-side cookie REQUEST send sites recorded (`protocol::packet_sb_cookie`, 16 tests, 8 stock-verified) |
 
 ## Campaign wave 1 (2026-12-20, protocol expansion)
 
@@ -491,6 +492,38 @@ between `packet_sb_ignore_paths` and `packet_sb_ping`.
 | ID | Class | Vanilla expectation and source | Observed | Tests |
 | --- | --- | --- | --- | --- |
 | SBI-02 | MISSING ×17 | 12 registered SB ids silently no-op on gate failure, connection kept (handlers per coverage row); truncated body → `disconnect.genericReason[Internal Exception: …Failed to decode packet 'serverbound/minecraft:<id>']` (IdDispatchCodec.java:27-45 + Connection.java:110-122) | No arm for any of the 12 ids in the three SB layers → bare close with NO disconnect packet (16 ignore rows); fault row: no reason packet at all (1 row) | 17 `_smolmc` rows (e.g. `custom_click_action_no_payload_ignored`, `seen_advancements_closed_screen_ignored`, `custom_click_action_truncated_body_smolmc`); repro filter `vanilla_likeness::protocol::packet_sb_ignore_paths_ext::` |
+
+## SB cookie response defects (wave 3, 2026-12-21)
+
+`protocol::packet_sb_cookie` integrated from gate-1 REJECT (conditional) →
+fix → re-audit ACCEPT (automated non-author review; F1 MODERATE-HIGH row-level
+REJECT: over-5120 row VarInt mis-encoded `[0xC1,0x28]`=5185 ≠ declared 5121,
+corrected `[0x81,0x28]`=5121 — threshold pair now pins exactly 5120/5121 and
+the DETECTS off-by-one claim is byte-true; witness re-run shard-v0j_id0z:
+stock 1/1 exit 0 on the TRUE boundary, smolmc red unchanged; F2 SBC-02 wording
+refined; F3 config-stage relabel; F4 VarInt-wrap reword; F5 unused import
+removed; diff = exactly five fix regions, verified by full-content comparison).
+Final: 16 tests (8 scenarios × {smolmc, stock}); smolmc shard-88fpy4b8 0
+passed / 8 failed / 8 ignored exit 101 — every red `left: []` vs the exact
+vanilla reason; stock shard-x8zekfcc 8/8 exit 0 threads=2 (probe-mpltapiz
+screened empty-key first). Negative control (throwaway `prot-cookie-negctl`,
+KEPT as audit evidence — mut-run.log + hash files; mutant production absent
+from both copies): 4 handler rows FLIPPED to pass; 4 fault rows stay red
+(mutant emits the handler reason where they demand the decode-fault class —
+honest unmutated gap, fault-class rendering); reverted byte-exact. Dedup: the
+plain handler row (key `vl:cookie`, null + `[1,2,3]`) already exists as
+`world::edge_waudit_net_handlers::unexpected_cookie_response_disconnects`
+(sender-only reason; the new only-sender row adds a healthy watcher); login-
+stage cookie is LGO-03; 0x14/0x35 ignore class is `packet_sb_ignore_paths`.
+Zero server-side `ClientboundCookieRequestPacket` send sites in this build —
+rows are raw-byte contract tests (handler purely defensive), recorded.
+Accepted bytes: original `fcf949e2…` → corrected (re-audit ACCEPT)
+`14c644ef…`; registration after `packet_sb_abilities`.
+
+| ID | Class | Vanilla expectation and source | Observed | Tests |
+| --- | --- | --- | --- | --- |
+| SBC-01 | MISSING | Unconditional Disconnect `multiplayer.disconnect.unexpected_query_response` + close for ANY valid play-stage cookie_response (`SCPLI:118-121`, `:40`, `:186-199`), including empty key (`Identifier.isValidPath("")` true, `Identifier.java:243-251`), 5120-byte payload, and after a benign `client_tick_end` (`SGPLI:2510-2516`) | Connection closes BARE — no Disconnect packet at all (`left: []` in every red) | `cookie_empty_key_disconnects_smolmc`, `cookie_after_tick_end_ordering_smolmc`, `cookie_payload_at_5120_disconnects_smolmc`, `cookie_disconnects_only_sender_smolmc`; repro filter `vanilla_likeness::protocol::packet_sb_cookie::` |
+| SBC-02 | MISSING | Body-decode faults on 0x15 (truncated frame; identifier with invalid path char `Identifier.java:283-289`; payload size > 5120) render `disconnect.genericReason[Internal Exception: io.netty.handler.codec.DecoderException: Failed to decode packet 'serverbound/minecraft:cookie_response']` (`IdDispatchCodec.java:33-40` + `Connection.java:122`); trailing bytes render the `PacketDecoder.java:44` IOException text | Bare close with NO reason packet. Refinement (gate-1 F2): `protocol-777` has zero fault rendering (grep-confirmed), but the SESSION layer does wire `social::decode_failure` (`social.rs:285-295`) for six NON-cookie ids (`lib.rs:3978, 4039, 4048, 4094, 4125, 4159` — chat, chat_ack, chat_session_update, change_game_mode, client_command, pick_item_from_block); 0x15's path is UNWIRED → MISSING class holds (empirically all 4 fault reds `left: []`) | `cookie_truncated_body_fails_decode_smolmc`, `cookie_invalid_key_fails_decode_smolmc`, `cookie_payload_over_5120_fails_decode_smolmc`, `cookie_trailing_bytes_fails_packet_decoder_smolmc` |
 
 ## Stock reference cross-check (setup-blocked, Awaiting validation)
 

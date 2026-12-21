@@ -17,6 +17,7 @@ mod packet_hurt;
 mod packet_map_itemframe;
 mod packet_map_tablist;
 mod packet_sb_abilities;
+mod packet_sb_cookie;
 mod packet_sb_ignore_paths;
 mod packet_sb_ignore_paths_ext;
 mod packet_sb_ping;
