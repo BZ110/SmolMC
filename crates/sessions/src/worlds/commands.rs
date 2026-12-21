@@ -53,10 +53,26 @@ impl Worlds {
         let c = self.catalog.lock().unwrap();
         let i = c.manager.validate(handle)?;
         Ok(match &i.template.terrain {
-            Some(t) => Extent::Bounded {
-                min: t.bounds.min,
-                max: t.bounds.max,
-            },
+            Some(t) => {
+                // The imported terrain only stores blocks inside its bounds
+                // (reads outside are air), but the editable y range is the
+                // template dimension's: vanilla builds the nether 0..256
+                // and the overworld -64..320 regardless of where the
+                // imported/generated terrain stops.
+                let dim = i.template.signature.dimension;
+                Extent::Bounded {
+                    min: [
+                        t.bounds.min[0],
+                        t.bounds.min[1].max(dim.min_y),
+                        t.bounds.min[2],
+                    ],
+                    max: [
+                        t.bounds.max[0],
+                        t.bounds.max[1].max(dim.min_y + dim.height),
+                        t.bounds.max[2],
+                    ],
+                }
+            }
             None => {
                 let dim = i.template.signature.dimension;
                 Extent::Flat {

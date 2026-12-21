@@ -85,8 +85,16 @@ pub fn decode(bytes: &[u8]) -> Result<Event, ProtocolError> {
             Event::Ignored // attack has no effect in the M1D read-only profile
         }
         0x07 => {
-            // `ServerboundChatCommandPacket`: `readUtf()` (32767 units).
-            let command = r.string(32767)?;
+            // `ServerboundChatCommandPacket`: `readUtf()` — vanilla's
+            // `FriendlyByteBuf.readUtf(32767)` caps the encoded length at
+            // `32767 * 4` bytes and does not recount characters after
+            // decoding, so a 70000-byte ASCII command is accepted.
+            let length = r.varint()?;
+            if length < 0 || length as usize > 32767 * 4 {
+                return Err(ProtocolError::StringTooLong);
+            }
+            let command = std::str::from_utf8(r.take(length as usize)?)
+                .map_err(|_| ProtocolError::InvalidUtf8)?;
             crate::presence::validate_chat_characters(command)?;
             Event::Command(command.to_owned())
         }

@@ -945,6 +945,18 @@ pub fn entity_event(id: i32, event: u8) -> Vec<u8> {
     out.byte(event);
     out.finish()
 }
+/// `ClientboundAwardStatsPacket` (0x03): varint count, then per stat
+/// `(type, stat, value)` varints (`ServerStatsCounter.sendStats`).
+pub fn award_stats(stats: &[(i32, i32, i32)]) -> Vec<u8> {
+    let mut out = Encoder::new(0x03);
+    out.varint(stats.len() as i32);
+    for (kind, id, value) in stats {
+        out.varint(*kind);
+        out.varint(*id);
+        out.varint(*value);
+    }
+    out.finish()
+}
 /// `ClientboundMoveEntityPacket` (0x36): entity id, props byte (bit 0 =
 /// onGround; `props >> 1` = 0 steps → a single 1/4096 delta), three i16s.
 pub fn move_entity_pos(id: i32, delta: [i16; 3], on_ground: bool) -> Vec<u8> {

@@ -516,8 +516,21 @@ impl WorldManager {
             return Err(WorldError::BatchTooLarge);
         }
         let mut changes = Vec::with_capacity(edits.len());
+        let dim = i.template.signature.dimension;
         for &(pos, m) in edits {
-            if !base.bounds.contains(pos) {
+            // Vanilla bounds placement by the dimension's build height and
+            // the border, not by where generated terrain data stops: air
+            // above the terrain is fully buildable. The imported base still
+            // bounds x/z; the y range widens to the dimension's
+            // (`Dimension::min_y`/`height`, e.g. the nether 0..256).
+            let buildable = base.bounds.contains(pos)
+                || (pos[0] >= base.bounds.min[0]
+                    && pos[0] < base.bounds.max[0]
+                    && pos[2] >= base.bounds.min[2]
+                    && pos[2] < base.bounds.max[2]
+                    && pos[1] >= base.bounds.min[1].max(dim.min_y)
+                    && pos[1] < base.bounds.max[1].max(dim.min_y + dim.height));
+            if !buildable {
                 return Err(WorldError::InvalidPosition);
             }
             changes.push((

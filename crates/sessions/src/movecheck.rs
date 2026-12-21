@@ -206,7 +206,11 @@ impl MoveCheck {
                 Some(m) => [delta[0] * m[0], delta[1] * m[1], delta[2] * m[2]],
                 None => delta,
             };
-            let block = |p: [i32; 3]| geometry.block(p);
+            // `Entity.move` resolves with the entity's collision context;
+            // the movement check uses the old box's bottom as the context
+            // position (`CollisionContext.withPosition`).
+            let ctx = (start[1], cx.crouching);
+            let block = check_block(geometry, ctx.0, ctx.1);
             let resolved = collision::resolve(start, wanted, cx.crouching, self.on_ground, block);
             let reached = resolved.map_or(start, |r| {
                 [
@@ -224,7 +228,8 @@ impl MoveCheck {
             let old = Aabb::player(start, cx.crouching);
             let no_physics = cx.mode == 3;
             if !no_physics
-                && ((fail && no_collision(geometry, old)) || colliding_new(geometry, old, delta))
+                && ((fail && no_collision(geometry, old, ctx))
+                    || colliding_new(geometry, old, delta, ctx))
             {
                 return Verdict::Reject {
                     to: start,
@@ -343,24 +348,69 @@ fn cells(b: Aabb) -> impl Iterator<Item = [i32; 3]> {
     })
 }
 
-fn shapes(geometry: &TerrainSnapshot, b: Aabb) -> impl Iterator<Item = Aabb> + '_ {
+/// `ScaffoldingBlock.getCollisionShape` for the movement-check context
+/// (`CollisionContext.withPosition(player, oldPos.y)`; `isDescending` is
+/// `isShiftKeyDown`). A `bottom=false` scaffold collides only when the
+/// context's bottom is strictly above the whole block and the player is
+/// not crouching (`SHAPE_STABLE`); otherwise it is empty. `bottom=true`
+/// keeps the table shape (`SHAPE_UNSTABLE` collides unconditionally).
+/// LIMIT: a player holding scaffolding would collide with the full block;
+/// the check state does not track the held item.
+fn scaffold_empty(m: Material, ctx_bottom: f64, crouching: bool, pos: [i32; 3]) -> bool {
+    m.block().name == "minecraft:scaffolding"
+        && m.property("bottom") != Some("true")
+        && !(ctx_bottom > pos[1] as f64 + 1.0 - 1e-5 && !crouching)
+}
+
+/// The movement-check block lookup with the scaffolding context applied
+/// (`Entity.move`'s `getCollisionShapes` uses the entity's own context).
+fn check_block<'a>(
+    geometry: &'a TerrainSnapshot,
+    ctx_bottom: f64,
+    crouching: bool,
+) -> impl Fn([i32; 3]) -> Material + 'a {
+    move |p| {
+        let m = geometry.block(p);
+        if scaffold_empty(m, ctx_bottom, crouching, p) {
+            Material::Air
+        } else {
+            m
+        }
+    }
+}
+
+fn shapes(
+    geometry: &TerrainSnapshot,
+    b: Aabb,
+    ctx_bottom: f64,
+    crouching: bool,
+) -> impl Iterator<Item = Aabb> + '_ {
     // One extra cell below covers fences and walls (1.5 high shapes).
     let search = Aabb {
         min: [b.min[0], b.min[1] - 0.5, b.min[2]],
         max: b.max,
     };
     cells(search).flat_map(move |p| {
-        geometry.block(p).boxes().iter().map(move |s| Aabb {
-            min: [
-                f64::from(p[0]) + s[0],
-                f64::from(p[1]) + s[1],
-                f64::from(p[2]) + s[2],
-            ],
-            max: [
-                f64::from(p[0]) + s[3],
-                f64::from(p[1]) + s[4],
-                f64::from(p[2]) + s[5],
-            ],
+        let m = geometry.block(p);
+        let n = if scaffold_empty(m, ctx_bottom, crouching, p) {
+            0
+        } else {
+            m.boxes().len()
+        };
+        (0..n).map(move |i| {
+            let s = &m.boxes()[i];
+            Aabb {
+                min: [
+                    f64::from(p[0]) + s[0],
+                    f64::from(p[1]) + s[1],
+                    f64::from(p[2]) + s[2],
+                ],
+                max: [
+                    f64::from(p[0]) + s[3],
+                    f64::from(p[1]) + s[4],
+                    f64::from(p[2]) + s[5],
+                ],
+            }
         })
     })
 }
@@ -376,18 +426,20 @@ fn deflate(b: Aabb, d: f64) -> Aabb {
     }
 }
 
-/// `level.noCollision(player, oldAABB)` for block shapes.
-fn no_collision(geometry: &TerrainSnapshot, old: Aabb) -> bool {
+/// `level.noCollision(player, oldAABB)` for block shapes. The context's
+/// bottom is the old box's bottom (`CollisionContext.of(player)` /
+/// `withPosition(player, oldPos.y)`).
+fn no_collision(geometry: &TerrainSnapshot, old: Aabb, ctx: (f64, bool)) -> bool {
     let probe = deflate(old, 1.0e-7);
-    !shapes(geometry, probe).any(|s| overlaps(s, probe))
+    !shapes(geometry, probe, ctx.0, ctx.1).any(|s| overlaps(s, probe))
 }
 
 /// `isEntityCollidingWithAnythingNew`: a block shape inside the deflated
 /// target box that does not already intersect the deflated old box.
-fn colliding_new(geometry: &TerrainSnapshot, old: Aabb, delta: [f64; 3]) -> bool {
+fn colliding_new(geometry: &TerrainSnapshot, old: Aabb, delta: [f64; 3], ctx: (f64, bool)) -> bool {
     let new = deflate(old.moved(delta), DEFLATE);
     let old = deflate(old, DEFLATE);
-    shapes(geometry, new).any(|s| overlaps(s, new) && !overlaps(s, old))
+    shapes(geometry, new, ctx.0, ctx.1).any(|s| overlaps(s, new) && !overlaps(s, old))
 }
 
 /// `noBlocksAround`: every block in the box inflated by 0.0625 and

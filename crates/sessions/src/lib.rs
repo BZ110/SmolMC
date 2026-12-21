@@ -2749,6 +2749,9 @@ impl Service {
                     if let Some(game) = &game {
                         let mut g = game.lock().unwrap();
                         g.reset(now, spawn_point);
+                        // `ServerPlayer.tick`: TIME_SINCE_DEATH counts from
+                        // the respawn while alive.
+                        g.stats_respawn(now);
                         // `handleClientCommand` PERFORM_RESPAWN:
                         // `restartClientLoadTimerAfterRespawn` — not loaded
                         // until ServerboundPlayerLoaded or 60 ticks.
@@ -3324,7 +3327,7 @@ impl Service {
                             #[cfg(test)] crate::perf::CRITICAL_WRITE.record(at.elapsed().as_micros() as u64);
                             #[cfg(not(test))] let _=at;
                         },
-                        gameplay::Delivery::Died=>{player.dead=true;player.corpse_visible=true;if let Some(game) = &game {game.lock().unwrap().mark_client_unloaded_after_death();}corpse_due=Some(Instant::now()+Duration::from_secs(1));replica_lease.update(player.replica())?;},
+                        gameplay::Delivery::Died=>{player.dead=true;player.corpse_visible=true;if let Some(game) = &game {game.lock().unwrap().mark_client_unloaded_after_death(now);}corpse_due=Some(Instant::now()+Duration::from_secs(1));replica_lease.update(player.replica())?;},
                         gameplay::Delivery::Respawn=>respawning=true,
                         gameplay::Delivery::Teleport(target_pos)|gameplay::Delivery::CommandTeleport(target_pos)=>{ let keep_rotation = matches!(event, gameplay::Delivery::CommandTeleport(_));
                             player.position = target_pos;
@@ -3592,7 +3595,7 @@ impl Service {
                 Some(0x0c) => {
                     // `ServerboundClientCommandPacket`: `readEnum` over 3 actions.
                     let mut r = Reader::new(&packet[1..]);
-                    if !r.varint().is_ok_and(|a| (0..=2).contains(&a)) {
+                    let Some(action) = r.varint().ok().filter(|a| (0..=2).contains(a)) else {
                         deadline(
                             5,
                             connection
@@ -3601,8 +3604,32 @@ impl Service {
                         )
                         .await?;
                         return Err(social::closed("client command decode failure"));
-                    }
+                    };
                     link.act(now);
+                    if action == 1 {
+                        // `handleClientCommand` REQUEST_STATS:
+                        // `ServerStatsCounter.sendStats` sends the dirty
+                        // set; SmolMC tracks deaths, time_since_death
+                        // (counts only while alive) and time_since_rest
+                        // (counts also while dead). LIMIT: the three
+                        // tracked stats go unconditionally.
+                        if let Some(game) = &game {
+                            let stats = {
+                                let g = game.lock().unwrap();
+                                let t_death = if g.dead {
+                                    0
+                                } else {
+                                    g.stats_alive_at.map_or(0, |at| g.stats_ticks(at, now))
+                                };
+                                wire::pvp::award_stats(&[
+                                    (8, 3, t_death),
+                                    (8, 4, g.stats_ticks(g.stats_rest_at, now)),
+                                    (8, 32, g.stats_deaths as i32),
+                                ])
+                            };
+                            deadline(5, connection.outbound.send(&stats)).await?;
+                        }
+                    }
                 }
                 Some(0x24) => {
                     // `handlePickItemFromBlock` (731-751).
@@ -3951,8 +3978,11 @@ impl Service {
                     if let Some(game) = &game {
                         let (close, fall_damage, hunger_dirty, health_pkt) = {
                             let mut game = game.lock().unwrap();
-                            let (fall_damage, hunger_dirty) =
-                                game.pose_survival(player.replica().state, now);
+                            let (fall_damage, hunger_dirty) = game.pose_survival(
+                                player.replica().state,
+                                now,
+                                movement.flags & 1 != 0,
+                            );
                             let close = game.close_expired_menu(player.crouching);
                             let health_pkt = hunger_dirty.then(|| game.health_packet());
                             (close, fall_damage, hunger_dirty, health_pkt)

@@ -368,6 +368,15 @@ pub struct State {
     /// Block position of the last death (`RespawnData`'s last death
     /// location), carried in the Respawn packet; cleared by `reset`.
     pub death_loc: Option<[i32; 3]>,
+    /// `ServerStatsCounter` subset for `REQUEST_STATS`
+    /// (`ServerPlayer.tick`/`die`/`startSleeping`): death count plus the
+    /// reset instants of `time_since_death` (only counted while alive)
+    /// and `time_since_rest` (counted also while dead). LIMIT: SmolMC
+    /// tracks only these three stats; `sendStats` sends them unconditionally
+    /// instead of the vanilla dirty set.
+    pub stats_deaths: u32,
+    pub stats_rest_at: Instant,
+    pub stats_alive_at: Option<Instant>,
     /// The source of the last damage taken when its causing player held a
     /// named item (`/damage ... by`), read by the death message (`.item`).
     /// Any other damage clears it.
@@ -591,6 +600,9 @@ impl State {
             crossbow_loaded: None,
             dead: false,
             death_loc: None,
+            stats_deaths: 0,
+            stats_rest_at: now,
+            stats_alive_at: Some(now),
             last_cause: None,
             origin: now,
             last_attack: 0,
@@ -888,8 +900,23 @@ impl State {
     }
     /// `markClientUnloadedAfterDeath` (`ServerPlayer.die`): the player waits
     /// for the respawn before becoming loaded again.
-    pub fn mark_client_unloaded_after_death(&mut self) {
+    pub fn mark_client_unloaded_after_death(&mut self, now: Instant) {
         self.waiting_respawn = true;
+        // `ServerPlayer.die`: `awardStat(DEATHS)` and reset both custom
+        // timers (`resetStat(TIME_SINCE_DEATH/TIME_SINCE_REST)`).
+        self.stats_deaths = self.stats_deaths.saturating_add(1);
+        self.stats_rest_at = now;
+        self.stats_alive_at = None;
+    }
+    /// The alive timer restarts at the respawn (`TIME_SINCE_DEATH` only
+    /// counts while alive; `TIME_SINCE_REST` keeps its death/sleep reset).
+    pub fn stats_respawn(&mut self, now: Instant) {
+        self.stats_alive_at = Some(now);
+    }
+    /// 50 ms tick deltas, the shared `Service::tick_index` phase (the epoch
+    /// cancels in the subtraction).
+    pub fn stats_ticks(&self, from: Instant, now: Instant) -> i32 {
+        (now.saturating_duration_since(from).as_nanos() / 50_000_000).min(i32::MAX as u128) as i32
     }
     /// `restartClientLoadTimerAfterRespawn`: the timer restarts at 60 ticks
     /// and the respawn wait clears.
@@ -1340,6 +1367,9 @@ impl State {
         let item_config = self.item_config;
         let account = self.account.clone();
         let inventory = self.inventory.clone();
+        let stats_deaths = self.stats_deaths;
+        let stats_rest_at = self.stats_rest_at;
+        let stats_alive_at = self.stats_alive_at;
         let player = self.player.respawned(now, self.mode == 3);
         *self = Self::new(now, spawn);
         self.player = player;
@@ -1354,6 +1384,11 @@ impl State {
         self.survival = survival;
         self.clock_id = clock_id;
         self.damage_types = damage_types;
+        // `ServerStatsCounter` lives on the player across the respawn:
+        // deaths and both custom timers survive (`restoreFrom`).
+        self.stats_deaths = stats_deaths;
+        self.stats_rest_at = stats_rest_at;
+        self.stats_alive_at = stats_alive_at;
         // `ServerPlayer.restoreFrom`: `keep_inventory` keeps the inventory
         // whatever the configured death policy.
         let keep = item_config.policy != InventoryPolicy::ArenaKit
@@ -1643,7 +1678,16 @@ impl State {
             self.velocity[1] = resting_y;
         }
     }
-    pub fn pose_survival(&mut self, pose: EntitySnapshot, now: Instant) -> (f32, bool) {
+    /// `packet_on_ground` is the move packet's `onGround` flag
+    /// (`ServerboundMovePlayerPacket.Pos`): `handlePlayerPositionChange`
+    /// gates `onClimbable()` on it and `doCheckFallDamage` clears
+    /// `lastClimbablePos` with it, independent of the terrain probe.
+    pub fn pose_survival(
+        &mut self,
+        pose: EntitySnapshot,
+        now: Instant,
+        packet_on_ground: bool,
+    ) -> (f32, bool) {
         let prev_pos = self.known_position;
         let prev_fall = self.fall_distance;
         self.pose(pose, now);
@@ -1664,10 +1708,9 @@ impl State {
                 pose.position[2].floor() as i32,
             ];
             // `ServerGamePacketListenerImpl.handleMovePlayer` evaluates
-            // `onClimbable` for a packet that is not on the ground.
-            if !pose.on_ground
-                && let Some(location) = climbable_location(t, feet)
-            {
+            // `onClimbable` for a packet that is not on the ground (the
+            // packet's flag, not the terrain probe).
+            if !packet_on_ground && let Some(location) = climbable_location(t, feet) {
                 self.last_climbable = Some(location);
             }
             self.in_water = t.block(feet).is_water();
@@ -1703,8 +1746,13 @@ impl State {
             }
         }
         // `checkFallDamage` clears `lastClimbablePos` on the ground, after
-        // the fall damage.
-        if supported {
+        // the fall damage. The ground flag is the packet's `onGround`
+        // (`handlePlayerPositionChange` → `doCheckFallDamage`) or a
+        // descending move that collided (`Entity.move`'s
+        // `verticalCollisionBelow`), never the terrain probe alone: a
+        // horizontal packet keeps the client's flag, so a position resting
+        // on terrain while reporting off-ground keeps its climbable.
+        if packet_on_ground || (pose.position[1] < prev_pos[1] && supported) {
             self.last_climbable = None;
         }
         let dx = pose.position[0] - prev_pos[0];
