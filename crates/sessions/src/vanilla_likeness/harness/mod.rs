@@ -550,6 +550,76 @@ impl Server {
                     .expect("WorldSave::open_with_source");
             Arc::new(ws)
         });
+        Self::start_tail(service, spec, save).await
+    }
+
+    /// Opt-in NON-ARENA start path (suite-owner authorized, additive only;
+    /// D6 non-arena action-packet slice).
+    ///
+    /// Mirrors the SHIPPED DEFAULT server path — `crates/server/src/main.rs`
+    /// without `--import-world`/`--generate` (:563-574 `Service::
+    /// with_profiled_instances` + `configure_items` + `configure_crafting`,
+    /// then :584 `configure_pvp` with `gameplay::Config::default()`, whose
+    /// `enabled` is false, `gameplay.rs:23-31`) — so `imported = None` and
+    /// `arena = config.enabled || self.imported.is_some()`
+    /// (`crates/sessions/src/lib.rs:2582`) is FALSE. The arena gate at
+    /// `lib.rs:4224` is then skipped and the gate-exclusive serverbound ids
+    /// 0x12/0x1a/0x22/0x42/0x43 fall through to `play::decode` →
+    /// `UnexpectedPacket` → bare close (`lib.rs:4282-4290`).
+    ///
+    /// NO existing path is altered: `Server::start`/`start_with_save` still
+    /// run `start_inner` unchanged (imported-terrain base → arena), and the
+    /// former `start_inner` tail is a pure code move into [`Self::start_tail`]
+    /// (same statements, same order). The world profile is the harness
+    /// convention (`WorldProfile::builder()`); the profile bits only gate
+    /// build permissions, which this path does not exercise.
+    pub async fn start_nonarena() -> Self {
+        assert!(
+            tokio::runtime::Handle::current().runtime_flavor()
+                == tokio::runtime::RuntimeFlavor::CurrentThread,
+            "vanilla-likeness tests must use #[tokio::test(start_paused = true)]"
+        );
+        let mut service =
+            Service::with_profiled_instances(1, smolmc_world::WorldProfile::builder())
+                .expect("with_profiled_instances");
+        service.set_hardcore(false);
+        // Same tracking-range convention as `start_inner` (stock parity:
+        // distant summons pair there).
+        service.settings.view_distance = 3;
+        service
+            .configure_items(gameplay::ItemConfig::default())
+            .expect("configure_items");
+        service
+            .configure_crafting(false)
+            .expect("configure_crafting");
+        let spawn = service.arena_spawn();
+        service
+            .configure_pvp(gameplay::Config {
+                enabled: false,
+                spawn,
+            })
+            .expect("configure_pvp");
+        let spec = Spec {
+            preset: smolmc_world::BuiltinPreset::Flat,
+            pvp: false,
+            crafting: false,
+            policy: gameplay::InventoryPolicy::ArenaKit,
+            spawn: None,
+            hardcore: false,
+        };
+        let (s, _) = Self::start_tail(service, spec, None).await;
+        s
+    }
+
+    /// The post-service-construction tail shared by every start path
+    /// (listener, watchdog, settle). PURE EXTRACTION from the former
+    /// `start_inner` body: the statements and their order are unchanged, so
+    /// every existing start path keeps byte-identical behavior.
+    async fn start_tail(
+        service: Service,
+        spec: Spec,
+        save: Option<Arc<crate::world_save::WorldSave>>,
+    ) -> (Self, Option<Arc<crate::world_save::WorldSave>>) {
         let service = Arc::new(service);
         service.start_active_furnace_lighting();
         // Freeze virtual time: a running blocking task inhibits auto-advance.

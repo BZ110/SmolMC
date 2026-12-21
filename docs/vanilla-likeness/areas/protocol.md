@@ -34,6 +34,7 @@ four failures. Their independent source review is pending. See
 | SB cookie response (play) | `ServerboundCookieResponsePacket` (0x15; identifier + nullable `byteArray(5120)` payload), `ServerCommonPacketListenerImpl.handleCookieResponse:118-121` UNCONDITIONAL disconnect `multiplayer.disconnect.unexpected_query_response` (`:40`; SGPLI has no override) | Empty-key identifier boundary, tick_end ordering/liveness, truncated-body + invalid-key decode faults (wrapped `genericReason`), payload threshold 5120 accepted / 5121 rejected (wire VarInt `0x81 0x28`), trailing-bytes PacketDecoder reason, sender-only disconnect with healthy watcher; ZERO server-side cookie REQUEST send sites recorded (`protocol::packet_sb_cookie`, 16 tests, 8 stock-verified) |
 | Adv-mode SB decode faults (0x37/0x38) | `ServerboundSetCommandBlockPacket` (pos = SINGLE BE i64 `BlockPos.asLong`, Y at offset 0 — scout's three-varint gloss falsified), `readEnum` no-bounds-check AIOOBE branch (Mode max 2), `ServerboundSetCommandMinecartPacket` (varint + utf + bool); gate `canUseGameMasterBlocks()` = instabuild && permission≥2 (covered-by-world, both conjuncts × both ids pinned) | Truncated-body + enum-bounds decode faults → exact `genericReason[Internal Exception: …Failed to decode packet 'serverbound/minecraft:set_command_block'|'set_command_minecart']`; encoder self-check (caught a real BlockPos.asLong Y-offset error in authoring); gate matrix/silent paths declared covered-by-world (`protocol::packet_sb_adv_mode`, 7 tests, 3 stock-verified) |
 | Signed chat command SB (0x08) | `ServerboundChatCommandSignedPacket` composite (STRING_UTF8 command | INSTANT 8B BE | salt LONG | ArgumentSignatures list(8) | LastSeenMessages.Update = VarInt offset + fixedBitSet(20) 3 raw bytes + BYTE checksum); `LastSeenMessagesValidator` branch order (offset/window/ack-on-null/checksum); H3 DETERMINABLE — valid path executes on the reference profile (`enforceSecureProfile` gate only on the 0x07 path; `/list` zero SignedArgument nodes) | 4 isolated validator-branch disconnects (`chat_validation_failed`), truncated genericReason, checksum-1 equality-branch valid execution (checksum-0 + signature-mismatch covered-by-world); stock 6/6 live-verified incl. `/list` execution (`protocol::packet_sb_signed_command`, 12 tests, 6 stock-verified) |
+| Non-arena action packets (D6) | SGPLI `@Override` handlers 0x12/0x1a/0x22/0x42/0x43 with NO mode gate (0x12 mismatch → full container resync via `sendAllDataToRemote`, NOT silent; 0x1a/0x22/0x43 gates silent; 0x42 in-range → consecutive BlockUpdate pair); SmolMC non-arena = `arena = config.enabled ‖ imported.is_some()` FALSE (lib.rs:2582) — shipped default binary reaches it (H1 PROVEN); act-list asymmetry: 0x22 absent from lib.rs:4218-4221 act-only list | Per-id bare-close rows: valid frame on non-arena server → expect unconditional handling + KEPT connection; SmolMC bare-EOF close, no Disconnect (`protocol::packet_sb_nonarena_action_bare_close`, 10 tests, 5 stock-verified; authorized additive harness path `Server::start_nonarena`) |
 
 ## Campaign wave 1 (2026-12-20, protocol expansion)
 
@@ -634,6 +635,103 @@ IMPLEMENT slice.
 | ID | Class | Vanilla expectation and source | Observed | Tests |
 | --- | --- | --- | --- | --- |
 | SGC-01 | MISSING (×6, one root) | 0x08 chat_command_signed: validator-branch faults (offset/window/ack-on-null/checksum) → Disconnect `multiplayer.disconnect.chat_validation_failed` (LastSeenMessagesValidator:40/51/59/76 → SGPLI:1907-1909, key :244); truncated body → genericReason wrap; valid checksum-0/1 → command executes (H3 chain) | No 0x08 arm in any SB layer → bare close, NO reason packet (4 negatives + truncated `left: []`); valid row: no execution, no output | `signed_command_{bad_checksum,offset_overflow,ack_unknown,window_overflow,valid_checksum_runs_command,truncated_body_fails_decode}` (both `_smolmc`/`_stock`); repro filter `vanilla_likeness::protocol::packet_sb_signed_command::` |
+
+## D6 non-arena action-packet bare-close defects (wave 4, 2026-12-21)
+
+`protocol::packet_sb_nonarena_action_bare_close` integrated from gate-1
+REJECT(conditional) → F-1 fix round → targeted re-audit ACCEPT (automated
+non-author review; 0x12 recorded expectation corrected to the container-resync
+contract, 0x12 row renamed `..._resync_and_keeps_connection`; ASSERTIONS
+UNCHANGED, resync emission RECORDED not asserted — packet-level contract is
+packet_cursor/items territory). ONE authorized additive shared-harness change
+(suite-owner decision; re-reviewed as a first-class area both rounds):
+`harness::Server::start_nonarena()` — opt-in non-arena start mirroring the
+shipped default (`crates/server/src/main.rs:563-574,584`:
+`with_profiled_instances` imported=None + default items +
+`configure_pvp(Config{enabled:false})` → `arena = config.enabled ||
+imported.is_some()` (sessions lib.rs:2582) FALSE). The former `start_inner`
+tail is a PURE code move into `start_tail` (diff vs main = single
+pure-insertion hunk `552a553,622`; regression guards reproduce the recorded
+baselines exactly). No existing preset/Spec/start path altered; every
+existing launch stays arena-via-imported. Harness delta sha256 `57799b8a…`
+(= overlay capture; accepted unchanged at integration).
+
+Vanilla contract (re-verified cite-by-cite from unz): all five ids are
+`@Override` handlers on the single per-connection SGPLI with NO mode gate —
+0x12 `handleContainerClick:2247-2250` (resetLastActionTime + containerId-match
+gate at :2250; default menu = InventoryMenu id 0, `InventoryMenu.java:19,45`,
+`Player.java:186-187`; opened menus 1..=100, `ServerPlayer.java:1517`).
+MISMATCH → ELSE branch :2282-2284 `containerMenu.sendAllDataToRemote()`
+(`AbstractContainerMenu.java:180-206`) → `synchronizer.sendInitialData`
+(:202-204): FULL CONTAINER RESYNC is sent, connection kept — NOT silent
+(synchronizer non-null at join: `PlayerList.java:204` → `initInventoryMenu:
+638-640` → `initMenu:633-636`; built `ServerPlayer.java:312`),
+0x1a `handleInteract:2126-2133` (null target → silent), 0x22
+`handleMoveVehicle:458-468` (invalid → disconnect :463-464; not-riding →
+both inner predicates require `vehicle != player` (:468,:542) → silent),
+0x42 `handleUseItemOn:1555-1631` (EMPTY hand passes `ItemStack.isItemEnabled:
+317-319`; in-range + center-cursor → UNCONDITIONAL `send(BlockUpdate pos)` +
+`send(BlockUpdate pos.relative(face))` pair, consecutive, sender-only,
+sends at :1622-1623), 0x43 `handleUseItem:1634-1644` (empty hand → silent).
+Vanilla has no arena concept → the divergence is SmolMC-config-dependent (H1
+PROVEN: shipped default binary reaches non-arena play; NO harness preset did
+before this slice).
+
+SmolMC side: non-arena → arena gate (lib.rs:4224) skipped → `play::decode`
+has no arm for any of the five (play.rs:243 `UnexpectedPacket`) →
+`reason = None` (lib.rs:4282-4290) → BARE close, NO Disconnect packet
+(PLY-01/CFG-03/SBI-01 no-reason class). **0x22 ACT-LIST ASYMMETRY (LIMITS):
+the act-only list (lib.rs:4218-4221) contains 0x12/0x1a/0x42/0x43 but NOT
+0x22 → in non-arena, 0x22 gets no act update either.**
+
+Results (post gate-1 F-1 fix round): smolmc shard-g20p4uog 0 passed / 5
+failed / 5 ignored exit 101 — ALL five reds at the intended liveness
+assertions (:217 ×4 with the corrected first message, :383 ×1), every red
+`closed=Some("read: unexpected end of file (UnexpectedEof)")` +
+`disconnects=[]` (bare close observed; join succeeded — zero setup masks).
+stock shard-bmy3y6_9 5/5 exit 0 threads=2 66.5s (live vanilla; the 0x42
+twin asserts the CONSECUTIVE BlockUpdate pair [pos, pos+UP] — non-vacuous
+positive effect). Harness-delta regression guards: packet_sb_ping
+shard-23pxt_yj 0p/2f/2i/101 (= recorded baseline, same first messages) +
+saved_position (start_with_save tail branch) shard-pixxq4vr 0p/2f/2i/101 (=
+recorded baseline). Negative control (SBI-02 control-A precedent, throwaway
+`prot-nonarena-mutctl`, REMOVED; run on pre-fix bytes, unaffected by the
+doc/rename fix — re-audit confirmed control continuity): production
+arm-addition (five ids joined to the `0x0c|0x27|0x39` parse-and-ignore arm,
+play.rs) → 4 rows FLIP GREEN (liveness+healthy; the baseline red IS the
+missing-arm defect) + the 0x42 row STAYS RED at the pair assertion (current
+file :399; expected [8,64,8]/[8,65,8] — residual = independent MISSING
+BlockUpdate emitter, implementation-slice territory); log shard-_a5u2s0b;
+mutant play.rs sha `e3bdfd09…`; reverted byte-exact `11eebcc2…`; main-copy
+hashes re-verified.
+
+Dedup: arena-side coverage exists for all five ids (0x22
+`entities/edge_ride_support.rs:676` builder + edge_ride_* tests,
+`combat/pvp_kinetic_motion.rs:80`; 0x12 `protocol/packet_cursor.rs` +
+items/*; 0x42/0x43 `combat/pvp_crossbow.rs:369`, `combat/validation.rs:244-
+247` (arena with pvp:false — still arena), `combat/edge_proj_throwables.rs:
+263` (scout cite said `entities/`; file is `combat/`), items/*, blocks/*;
+0x1a entities/* interact tests) — ALL arena-mode; this slice's increment =
+the NON-ARENA transport class. mod.rs placement: strictly alphabetical
+between `packet_sb_ignore_paths_ext` and `packet_sb_ping`; PRE-EXISTING
+inconsistency flagged (not followed/fixed): the file tail
+(`stock_reference`/`stock_diagnostics`/`statistics`) is not alphabetical.
+
+| ID | Class | Vanilla expectation and source | Observed | Tests |
+| --- | --- | --- | --- | --- |
+| D6-01 | MISSING ×5 | Non-arena play handles 0x12/0x1a/0x22/0x42/0x43 unconditionally (SGPLI @Overrides, no mode gate; 0x12 mismatch emits full container resync SGPLI:2282-2284 → ACM:180-206 → synchronizer.sendInitialData; 0x1a/0x22/0x43 gates silent; 0x42 in-range emits the BlockUpdate pair) and KEEPS the connection | Arena gate skips the five ids; `play::decode` default `UnexpectedPacket` → `reason=None` → bare close, NO Disconnect packet (0x22 additionally gets no act update — act-list asymmetry lib.rs:4218-4221) | 5 `_smolmc` rows (e.g. `container_click_window_mismatch_resync_and_keeps_connection_smolmc`); repro filter `vanilla_likeness::protocol::packet_sb_nonarena_action_bare_close::` |
+
+Uncovered (declared in the module doc): per-handler positive effects on the
+TRULY-silent branches (0x1a/0x22/0x43) do not exist (no send site —
+source-verified); the 0x12 mismatch branch is NOT silent — it emits the full
+container resync (recorded above; packet-level assertion out of this
+slice's transport-class scope); 0x22
+invalid-values disconnect + window-match doClick + non-empty-hand use effects
+= other slices' territory; Direction VarInt WRAP (vanilla `Direction.java:38`)
+vs SmolMC `bounded(..,5)` reject (`pvp.rs:243`) divergence recorded for
+the fault-class owner (sliced: author 23, packet_sb_direction_wrap);
+BlockUpdate `state` values not asserted (no same-build blockstate-id table
+in unz).
 
 ## Stock reference cross-check (setup-blocked, Awaiting validation)
 
