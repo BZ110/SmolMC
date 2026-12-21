@@ -1230,6 +1230,13 @@ impl Directory {
                 && !i.vibration.keeps_instance()
                 && i.ui.is_empty()
                 && i.mobs.is_empty()
+                // Live sim entities (TNT, arrows, falling blocks, ...) survive
+                // the zero-idle freeze in memory until a member rejoins; an
+                // empty-member instance holding them must not be pruned, or
+                // they are lost (entity loss, worse than the freeze). This
+                // mirrors the non-empty branch of `schedule_items`, which
+                // already treats `!i.sim.is_empty()` as instance-retaining.
+                && i.sim.is_empty()
                 && i.day_time == 6000
                 && !i.time_paused
                 && i.end_clock.is_none()
@@ -2542,5 +2549,146 @@ mod tests {
         d.deliver(2, presence::system("[System] test").unwrap().into());
         d.critical(2, gameplay::Delivery::packets(None, vec![vec![1]]));
         assert_eq!(metrics.slow_viewers.load(Relaxed), 0);
+    }
+    /// Robustness guard for the zero-idle freeze: a live sim entity (here a
+    /// primed TNT) survives IN MEMORY when the last member leaves, frozen
+    /// until a member rejoins — the `schedule_items` rest branch
+    /// (replication.rs:1108-1114) reschedules an empty instance only for a
+    /// drops expiry or a vibration deadline, never for sim entities.
+    /// `prune_empty` must therefore never discard an instance that still
+    /// holds live sim entities: that is entity LOSS, strictly worse than the
+    /// documented freeze, and it fires in exactly the frozen window.
+    /// PATH: Directory::command → Command::Leave → InstanceDir::leave_as
+    /// (members empty) → Directory::prune_empty (replication.rs:1394). The
+    /// predicate (replication.rs:1204-1211) checks members/drops/vibration/
+    /// ui/mobs/day_time/time_paused/end_clock but NOT sim emptiness; the
+    /// default InstanceDir state satisfies every term (day_time==6000 at
+    /// replication.rs:1448, time_rate 0.0 at 1449 so day_time never advances,
+    /// time_paused false at 1450, end_clock none at 1453), so on base bytes
+    /// the instance — and its TNT — is dropped.
+    /// EXPECT: after the last member leaves, the instance and its primed TNT
+    /// remain in memory (frozen), not pruned.
+    /// DETECTS: prune_empty discarding an empty-member instance that still
+    /// holds live sim entities.
+    /// LIMITS: default clock state (no env/shared clock), one member, TNT via
+    /// WorldOp::Summon; the fix adds `i.sim.is_empty()` to the predicate.
+    #[test]
+    fn prune_empty_keeps_instance_holding_live_sim_entities() {
+        let metrics = Arc::new(Metrics::default());
+        let mut d = Directory::new(Arc::clone(&metrics));
+        let (reply, _) = oneshot::channel();
+        d.command(Command::Join {
+            entity: 1,
+            instance: WorldId(1),
+            token: 1,
+            profile: profile(1),
+            pending: pending(replica(8.)),
+            reply,
+            game: None,
+            social: None,
+        });
+        let (tx, _rx) = oneshot::channel();
+        d.command(Command::ControlWorld {
+            instance: WorldId(1),
+            op: WorldOp::Summon {
+                what: Summoned::Tnt {
+                    fuse: 80,
+                    motion: [0.; 3],
+                },
+                pos: [8., 8., 8.],
+                reply: tx,
+            },
+        });
+        // Precondition (fresh observation): the TNT is really live before the
+        // leave, so the survival assertions below cannot pass vacuously.
+        assert!(
+            !d.instances[&WorldId(1)].sim.tnts.is_empty(),
+            "precondition: the primed TNT must be a live sim entity before leave"
+        );
+        // Last member leaves → prune_empty runs on the Leave path.
+        d.command(Command::Leave(WorldId(1), 1, 1));
+        // The instance must survive with its frozen TNT; discarding it is the
+        // entity-loss bug.
+        assert!(
+            d.instances.contains_key(&WorldId(1)),
+            "prune_empty discarded an instance that still holds a live sim entity (entity loss)"
+        );
+        assert!(
+            !d.instances[&WorldId(1)].sim.tnts.is_empty(),
+            "the frozen primed TNT was discarded along with the instance"
+        );
+    }
+    /// Second sim-type witness for prune_empty_keeps_instance_holding_live_sim_entities:
+    /// the guard must cover every live sim entity, not just primed TNT. An arrow
+    /// (`SimEntities.arrows`) is equally a frozen-surviving entity; a fix narrowed
+    /// to `tnts.is_empty()` would still discard it.
+    /// DETECTS: a sim-emptiness fix that omits some `SimEntities` fields (arrows).
+    #[test]
+    fn prune_empty_keeps_instance_holding_live_arrows() {
+        let metrics = Arc::new(Metrics::default());
+        let mut d = Directory::new(Arc::clone(&metrics));
+        let (reply, _) = oneshot::channel();
+        d.command(Command::Join {
+            entity: 1,
+            instance: WorldId(1),
+            token: 1,
+            profile: profile(1),
+            pending: pending(replica(8.)),
+            reply,
+            game: None,
+            social: None,
+        });
+        let (tx, _rx) = oneshot::channel();
+        d.command(Command::ControlWorld {
+            instance: WorldId(1),
+            op: WorldOp::Summon {
+                what: Summoned::Arrow {
+                    motion: [0., 1., 0.],
+                },
+                pos: [8., 8., 8.],
+                reply: tx,
+            },
+        });
+        // Precondition (fresh observation): the arrow is really live before the
+        // leave, so the survival assertions below cannot pass vacuously.
+        assert!(
+            !d.instances[&WorldId(1)].sim.arrows.is_empty(),
+            "precondition: the arrow must be a live sim entity before leave"
+        );
+        d.command(Command::Leave(WorldId(1), 1, 1));
+        assert!(
+            d.instances.contains_key(&WorldId(1)),
+            "prune_empty discarded an instance that still holds a live arrow (entity loss)"
+        );
+        assert!(
+            !d.instances[&WorldId(1)].sim.arrows.is_empty(),
+            "the frozen arrow was discarded along with the instance"
+        );
+    }
+    /// Negative control for prune_empty_keeps_instance_holding_live_sim_entities:
+    /// the new sim-emptiness guard must not over-retain. A truly empty
+    /// instance (no members and no sim entities) is still pruned by the
+    /// unchanged zero-idle cleanup.
+    /// DETECTS: a fix that suppresses pruning entirely (leaks empty instances).
+    #[test]
+    fn prune_empty_still_prunes_an_instance_without_sim_entities() {
+        let metrics = Arc::new(Metrics::default());
+        let mut d = Directory::new(Arc::clone(&metrics));
+        let (reply, _) = oneshot::channel();
+        d.command(Command::Join {
+            entity: 1,
+            instance: WorldId(1),
+            token: 1,
+            profile: profile(1),
+            pending: pending(replica(8.)),
+            reply,
+            game: None,
+            social: None,
+        });
+        d.command(Command::Leave(WorldId(1), 1, 1));
+        assert!(
+            d.instances.is_empty(),
+            "a truly empty instance must still be pruned (zero-idle cleanup regressed)"
+        );
     }
 }
