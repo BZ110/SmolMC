@@ -496,6 +496,11 @@ pub struct State {
     /// `ServerPlayer.getKnownMovement` of a passenger whose vehicle it does
     /// not control: the vehicle's delta movement (the sweep speed source).
     pub vehicle_motion: [f64; 3],
+    /// `PlayerAdvancements.progress` subset for the combat-trigger criteria
+    /// (`advancements.rs`): each completed once and announced while
+    /// `show_advancement_messages` is on. The state survives death and
+    /// respawn (vanilla keeps `PlayerAdvancements` across respawns).
+    pub(crate) advancements: crate::advancements::Progress,
 }
 
 /// `ServerPlayer` shoulder storage (minimal: one side — `setShoulderEntity-
@@ -701,6 +706,7 @@ impl State {
             vehicle: None,
             mounted_at: None,
             vehicle_motion: [0.; 3],
+            advancements: crate::advancements::Progress::default(),
         }
     }
     pub(crate) fn refresh_terrain(&mut self) {

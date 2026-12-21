@@ -2731,7 +2731,14 @@ impl InstanceDir {
         }
         let target_pose = self.members[&target].pending.lock().unwrap().latest;
         let mut blocked = false;
-        let (old_inv, dmg_type, fresh, next_vel) = {
+        // `LivingEntity.hurtServer`: a fully blocked hit runs no damage
+        // phase, but the end-of-hurt advancement triggers still fire
+        // (`blocked = damageBlocked > 0`). The trigger pair runs after the
+        // victim lock is released below: the shooter award locks the
+        // shooter's state, and holding the victim lock across that would
+        // invert the lock order against a concurrent mutual hit.
+        let mut fully_blocked = false;
+        let hurt_result = 'hurt: {
             let mut game = shared.lock().unwrap();
             if !game.item_active {
                 return (false, false);
@@ -2762,12 +2769,17 @@ impl InstanceDir {
                 )
             {
                 match outcome {
-                    BlockOutcome::Full => return (true, false),
+                    BlockOutcome::Full => {
+                        fully_blocked = true;
+                    }
                     BlockOutcome::Partial(remaining) => {
                         blocked = true;
                         damage = remaining;
                     }
                 }
+            }
+            if fully_blocked {
+                break 'hurt None;
             }
             game.refresh_terrain();
             // `MinecraftServer.tickChildren`: the arrow hits in the level
@@ -2841,7 +2853,17 @@ impl InstanceDir {
                 next_vel[2] * friction,
             ];
             game.velocity = next_vel;
-            (old_inv, dmg_type, fresh, next_vel)
+            Some((old_inv, dmg_type, fresh, next_vel))
+        };
+        if fully_blocked {
+            // `hurtServer` returns `!blocked || damage > 0`: a fully blocked
+            // hit is a miss for `Player.attack` (no-damage sound, no wear),
+            // but its end-of-hurt triggers still announce.
+            self.arrow_advancement_triggers(shooter, target, trident, true);
+            return (true, false);
+        }
+        let Some((old_inv, dmg_type, fresh, next_vel)) = hurt_result else {
+            unreachable!("`fully_blocked` handled above");
         };
         self.finish_direct_damage(
             shared,
@@ -2856,6 +2878,10 @@ impl InstanceDir {
                 blocked,
             },
         );
+        // `LivingEntity.hurtServer` fires the combat-trigger pair at the END
+        // of every hurt, blocked or not — before `onHitEntity`'s post-hurt
+        // payload, arrow-count sync and hit sound below.
+        self.arrow_advancement_triggers(shooter, target, trident, blocked);
         // `AbstractArrow.doPostHurtEffects`: the payload applies only to a
         // hit that dealt damage.
         self.apply_arrow_payload(target, payload, now);
@@ -2886,6 +2912,89 @@ impl InstanceDir {
             self.critical(shooter, gameplay::Delivery::packets(None, vec![pkt]));
         }
         (blocked, true)
+    }
+
+    /// `LivingEntity.hurtServer` fires the combat-trigger pair at the END of
+    /// every hurt, blocked or not (a damage-cooldown rejection returns
+    /// before them in vanilla, and this path's `hurt_with_armor` does the
+    /// same):
+    /// - `PLAYER_HURT_ENTITY` → a player shooter earns Take Aim
+    ///   (`data/minecraft/advancement/adventure/shoot_arrow.json`
+    ///   `shot_arrow`): damage type in `#minecraft:is_projectile` — arrow
+    ///   and trident always are on this path — AND the DIRECT entity in the
+    ///   `#minecraft:arrows` ENTITY_TYPE tag (`arrow`, `spectral_arrow`; a
+    ///   trident is not). No `blocked` condition: a shielded hit still
+    ///   earns it.
+    /// - `ENTITY_HURT_PLAYER` → a player victim earns Not Today, Thank You
+    ///   (`data/minecraft/advancement/story/deflect_arrow.json`
+    ///   `deflected_projectile`): damage type in `#minecraft:is_projectile`
+    ///   and `blocked` (`damageBlocked > 0`).
+    /// `PlayerAdvancements.award` announces each first completion once, to
+    /// all listed players, while `show_advancement_messages` is on; the
+    /// grant itself is NOT gated by the rule (vanilla: `award` grants
+    /// progress unconditionally, `PlayerAdvancements.java` gates only the
+    /// `broadcastSystemMessage`), so a rule toggle never re-announces.
+    fn arrow_advancement_triggers(
+        &mut self,
+        shooter: i32,
+        target: i32,
+        trident: bool,
+        blocked: bool,
+    ) {
+        // `PLAYER_HURT_ENTITY`: shooter player, direct entity #arrows.
+        if !trident && self.members.contains_key(&shooter) {
+            let first = self
+                .members
+                .get(&shooter)
+                .and_then(|m| m.game.as_ref())
+                .map(|shared| {
+                    let mut game = shared.lock().unwrap();
+                    game.advancements.award(crate::advancements::SHOOT_ARROW)
+                })
+                .unwrap_or(false);
+            if first {
+                let name = self.members[&shooter].profile.name.clone();
+                self.announce_advancement(&name, crate::advancements::SHOOT_ARROW_TITLE);
+            }
+        }
+        // `ENTITY_HURT_PLAYER`: victim player, blocked.
+        if blocked && self.members.contains_key(&target) {
+            let first = self
+                .members
+                .get(&target)
+                .and_then(|m| m.game.as_ref())
+                .map(|shared| {
+                    let mut game = shared.lock().unwrap();
+                    game.advancements.award(crate::advancements::DEFLECT_ARROW)
+                })
+                .unwrap_or(false);
+            if first {
+                let name = self.members[&target].profile.name.clone();
+                self.announce_advancement(&name, crate::advancements::DEFLECT_ARROW_TITLE);
+            }
+        }
+    }
+
+    /// `PlayerAdvancements.award` → `PlayerList.broadcastSystemMessage`
+    /// (overlay `false`): the announcement goes to every listed player,
+    /// gated by `show_advancement_messages` (the award grant in
+    /// [`Self::arrow_advancement_triggers`] is not).
+    fn announce_advancement(&mut self, name: &str, title: &str) {
+        if !self
+            .rules
+            .bool(crate::gamerules::Rule::ShowAdvancementMessages)
+        {
+            return;
+        }
+        let Ok(packet) = smolmc_protocol_777::text::system_chat(
+            &crate::advancements::announcement(name, title),
+            false,
+        ) else {
+            return;
+        };
+        for id in self.listed() {
+            self.critical(id, gameplay::Delivery::packets(None, vec![packet.clone()]));
+        }
     }
 
     /// `AbstractArrow.doPostHurtEffects`: a tipped arrow applies its

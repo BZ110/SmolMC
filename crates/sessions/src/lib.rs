@@ -11,6 +11,7 @@ use smolmc_world::{
     ChunkPos, Dimension, MIN_Y, Material, SPAWN, SURFACE, TemplateId, TemplateSignature,
     WorldError, WorldHandle, WorldId, WorldManager,
 };
+mod advancements;
 pub mod commands;
 pub mod control;
 mod crafting;
