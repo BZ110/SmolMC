@@ -3546,7 +3546,12 @@ impl Service {
                 publish_dirty = false;
                 publish_due = now + Duration::from_millis(50);
             }
-            if viewer_dirty && now >= viewer_due {
+            // `ChunkMap` tracker updates reach the wire as soon as the roster
+            // changes: a roster wake flushes immediately instead of waiting for
+            // a 50 ms boundary, so a joiner's `AddEntity` (and a respawn
+            // rejoin's `RemoveEntities`/`AddEntity` pair) is never coalesced
+            // away by a later roster change inside the same window.
+            if viewer_dirty {
                 deadline(
                     5,
                     social::drain(
@@ -4154,8 +4159,7 @@ impl Service {
                                 // set omits untouched stats).
                                 let persisted =
                                     g.scores.as_ref().map(|b| b.player_stats(&source_name));
-                                let deaths =
-                                    persisted.map_or(g.stats_deaths as i32, |s| s.deaths);
+                                let deaths = persisted.map_or(g.stats_deaths as i32, |s| s.deaths);
                                 let mut entries = vec![
                                     (8, 3, t_death),
                                     (8, 4, g.stats_ticks(g.stats_rest_at, now)),
