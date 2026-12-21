@@ -755,6 +755,265 @@ fn bed_stand_up(
     None
 }
 
+/// `RespawnAnchorBlock.RESPAWN_OFFSETS`: the eight horizontal offsets each
+/// at the same, one-below and one-above level, then `(0, 1, 0)` — 25
+/// candidates, run through `RespawnAnchorBlock.findStandUpPosition` →
+/// `DismountHelper.findSafeDismountLocation`, collapsed to full-cube blocks
+/// like [`bed_stand_up`]: a candidate whose own block or the block above is
+/// solid is skipped; the rest stand at the bottom centre when the block
+/// below is solid (floor height `0.0 < 1.0`,
+/// `BlockGetter.getBlockFloorHeight`). The yaw faces the anchor's bottom
+/// centre (`RespawnPosAngle.calculateLookAtYaw`), pitch 0. LIMIT: no
+/// partial/slab shapes, no `INVALID_SPAWN_INSIDE` tag, no world border.
+fn anchor_stand_up(block: impl Fn([i32; 3]) -> Material, pos: [i32; 3]) -> Option<([f64; 3], f32)> {
+    const HORIZONTAL: [[i32; 2]; 8] = [
+        [0, -1],
+        [-1, 0],
+        [0, 1],
+        [1, 0],
+        [-1, -1],
+        [1, -1],
+        [-1, 1],
+        [1, 1],
+    ];
+    let mut offsets: Vec<[i32; 3]> = Vec::with_capacity(25);
+    for [dx, dz] in HORIZONTAL {
+        offsets.push([pos[0] + dx, pos[1], pos[2] + dz]);
+    }
+    for [dx, dz] in HORIZONTAL {
+        offsets.push([pos[0] + dx, pos[1] - 1, pos[2] + dz]);
+    }
+    for [dx, dz] in HORIZONTAL {
+        offsets.push([pos[0] + dx, pos[1] + 1, pos[2] + dz]);
+    }
+    offsets.push([pos[0], pos[1] + 1, pos[2]]);
+    for cand in offsets {
+        if block(cand).solid() || block([cand[0], cand[1] + 1, cand[2]]).solid() {
+            continue;
+        }
+        if !block([cand[0], cand[1] - 1, cand[2]]).solid() {
+            // No full-cube floor below: the floor height would fall through
+            // to the block below (infinite without one).
+            continue;
+        }
+        let position = [
+            f64::from(cand[0]) + 0.5,
+            f64::from(cand[1]),
+            f64::from(cand[2]) + 0.5,
+        ];
+        return Some((position, respawn_look_at_yaw(position, pos)));
+    }
+    None
+}
+
+/// Every position [`anchor_stand_up`] queries for `pos` (the anchor cell,
+/// each candidate with the block above and below), deduplicated.
+fn anchor_probe_positions(pos: [i32; 3]) -> Vec<[i32; 3]> {
+    const HORIZONTAL: [[i32; 2]; 8] = [
+        [0, -1],
+        [-1, 0],
+        [0, 1],
+        [1, 0],
+        [-1, -1],
+        [1, -1],
+        [-1, 1],
+        [1, 1],
+    ];
+    let mut positions = vec![
+        pos,
+        [pos[0], pos[1] + 1, pos[2]],
+        [pos[0], pos[1] - 1, pos[2]],
+    ];
+    for [dx, dz] in HORIZONTAL {
+        for dy in [-1, 0, 1] {
+            let cand = [pos[0] + dx, pos[1] + dy, pos[2] + dz];
+            positions.push(cand);
+            positions.push([cand[0], cand[1] + 1, cand[2]]);
+            positions.push([cand[0], cand[1] - 1, cand[2]]);
+        }
+    }
+    positions.push([pos[0], pos[1] + 1, pos[2]]);
+    let mut seen = HashSet::new();
+    positions.retain(|p| seen.insert(*p));
+    positions
+}
+
+/// The resolved `PlayerList.respawn` outcome, computed when PERFORM_RESPAWN
+/// arrives (`gameplay::Delivery::Respawn`) so a cross-dimension config can
+/// switch the membership BEFORE the respawn block runs: the block then
+/// resolves in the target world with `respawning` still true (one Respawn
+/// packet, vanilla `PlayerList.respawn` order). LIMIT: `createDefault`'s
+/// `findAdjustedSharedSpawnPos` (world-border-adjusted spawn) is not
+/// modelled; the configured safe spawn stands in.
+#[derive(Default)]
+struct RespawnPlan {
+    /// `Some` when the config resolved to a position (vanilla
+    /// `respawnInfo.position()`); `None` keeps the switch-default spawn.
+    spawn_point: Option<[f64; 3]>,
+    rotation: [f32; 2],
+    /// `missingRespawnBlock`: the notice precedes the Respawn packet.
+    missing: bool,
+    /// The plan resolved the config itself (an anchor config): the respawn
+    /// block skips its legacy bed/forced resolution.
+    resolved: bool,
+    /// The Respawn packet's dimension holder id.
+    dim_id: i32,
+    /// `RESPAWN_ANCHOR_DEPLETE` at the config block's corner coordinates
+    /// (`PlayerList.respawn` sends it only when the copied config's block
+    /// is a respawn anchor).
+    deplete: Option<[i32; 3]>,
+    /// Awaiting the anchor charge decrement reply (`setBlockAndUpdate`).
+    charge_reply: Option<tokio::sync::oneshot::Receiver<Result<(), WorldError>>>,
+}
+
+impl Service {
+    /// `ServerPlayer.findRespawnPositionAndUseSpawnBlock`'s anchor branch,
+    /// resolved at PERFORM_RESPAWN: only an anchor config is
+    /// plan-authoritative; bed and forced-generic configs keep the existing
+    /// resolution in the respawn block. A valid cross-dimension config
+    /// switches the membership so the respawn block resolves in the target
+    /// world with `respawning` still true (one Respawn packet); the missing
+    /// fallback is the overworld (`TeleportTransition.missingRespawnBlock` →
+    /// `findRespawnDimension`). LIMIT: `createDefault`'s
+    /// `findAdjustedSharedSpawnPos` (world-border-adjusted spawn) is not
+    /// modelled; the configured safe spawn stands in.
+    fn resolve_respawn_plan(
+        &self,
+        game: &Option<Arc<Mutex<gameplay::State>>>,
+        current_world: WorldHandle,
+        entity: i32,
+    ) -> RespawnPlan {
+        let mut plan = RespawnPlan {
+            dim_id: self.registries.dimension_id,
+            ..Default::default()
+        };
+        let Some(game) = game else {
+            return plan;
+        };
+        let mut g = game.lock().unwrap();
+        // `ServerPlayer.getRespawnConfig`: the forced `/spawnpoint` config
+        // when no block config exists (`spawnpoint` clears `respawn_pos`),
+        // else the block config (bed/anchor use).
+        let config: Option<(commands::player::RespawnData, bool)> = if g.respawn_pos.is_none() {
+            g.player.spawn.map(|s| (s, true))
+        } else {
+            let p = g.respawn_pos.unwrap_or([0.5, 0.0, 0.5]);
+            Some((
+                commands::player::RespawnData {
+                    pos: [
+                        p[0].floor() as i32,
+                        p[1].floor() as i32,
+                        p[2].floor() as i32,
+                    ],
+                    yaw: 0.0,
+                    pitch: 0.0,
+                    dimension: g.respawn_dim,
+                },
+                false,
+            ))
+        };
+        let Some((cfg, forced)) = config else {
+            // No config: `createDefault` — the switch-default spawn, no
+            // notice, the config survives.
+            return plan;
+        };
+        // `server.getLevel(getDimensionOrDefault(config))`: a dimension
+        // without an instance falls back to `createDefault`.
+        let Some(dim_handle) = self.dimension_world(cfg.dimension) else {
+            return plan;
+        };
+        // The block reads for the whole resolution, in the CONFIG's
+        // dimension (`worlds.read`: overlay override, else template).
+        let positions = anchor_probe_positions(cfg.pos);
+        let mats = self.worlds.read(dim_handle, &positions).unwrap_or_default();
+        let mut map = std::collections::HashMap::new();
+        for (p, m) in positions.iter().copied().zip(mats) {
+            map.insert(p, m);
+        }
+        let blk = |p: [i32; 3]| map.get(&p).copied().unwrap_or(Material::Air);
+        if !blk(cfg.pos).is_respawn_anchor() {
+            // Not an anchor config: the respawn block's existing bed and
+            // forced-generic branches stay authoritative.
+            return plan;
+        }
+        plan.resolved = true;
+        let charges = || {
+            blk(cfg.pos)
+                .property("charges")
+                .and_then(|v| v.parse::<i32>().ok())
+                .unwrap_or(0)
+        };
+        // `canSetSpawn` = the environment attribute `RESPAWN_ANCHOR_WORKS`
+        // (SmolMC: the nether dimension).
+        let can_set_spawn = cfg.dimension == 1;
+        if (forced || charges() > 0) && can_set_spawn {
+            if let Some((pos, yaw)) = anchor_stand_up(&blk, cfg.pos) {
+                plan.spawn_point = Some(pos);
+                plan.rotation = [yaw, 0.0];
+                plan.dim_id = if cfg.dimension == 1 {
+                    self.registries.nether_dimension_id()
+                } else {
+                    self.registries.dimension_id
+                };
+                if !forced {
+                    // `setBlockAndUpdate(pos, CHARGE - 1)` through the
+                    // world's terrain pipeline (the command-lane path).
+                    if let Some(next) = Material::parse(
+                        "minecraft:respawn_anchor",
+                        Some(&format!("charges={}", charges() - 1)),
+                    ) {
+                        let (tx, rx) = tokio::sync::oneshot::channel();
+                        if self
+                            .worlds
+                            .submit_terrain(
+                                dim_handle,
+                                vec![(cfg.pos, next)],
+                                false,
+                                None,
+                                crate::worlds::lighting::Reply::Control(tx),
+                            )
+                            .is_ok()
+                        {
+                            plan.charge_reply = Some(rx);
+                        }
+                    }
+                }
+                // The config was found → copied (`PlayerList.respawn:420`);
+                // its block is an anchor → the deplete sound (`:475`).
+                plan.deplete = Some(cfg.pos);
+            } else {
+                // Every stand-up candidate blocked → empty → missing; the
+                // config is not copied (`:420`), so it is cleared here.
+                g.respawn_pos = None;
+                g.respawn_dim = 0;
+                plan.missing = true;
+            }
+        } else {
+            // The anchor branch condition is false (a depleted anchor, not
+            // forced): not a bed, `!forced` → empty → missing.
+            g.respawn_pos = None;
+            g.respawn_dim = 0;
+            plan.missing = true;
+        }
+        drop(g);
+        // `PlayerList.respawn` creates the player in `respawnInfo.newLevel()`:
+        // a config in another dimension switches the membership (the missing
+        // fallback is the overworld).
+        let current_is_nether = self
+            .worlds
+            .template_dimension_key(current_world)
+            .is_ok_and(|key| key == self.registries.nether_dimension_id());
+        let want_nether = !plan.missing && cfg.dimension == 1;
+        if want_nether != current_is_nether
+            && let Some(handle) = self.dimension_world(u8::from(want_nether))
+            && handle != current_world
+        {
+            let _ = self.worlds.switch(entity, handle);
+        }
+        plan
+    }
+}
+
 impl Service {
     pub fn new() -> io::Result<Self> {
         Self::new_profile(smolmc_world::WorldProfile::default())
@@ -2337,6 +2596,7 @@ impl Service {
             state.survival = self.crafting && matches!(mode, 0 | 2);
             state.clock_id = self.registries.clock_id;
             state.damage_types = self.registries.damage_types;
+            state.nether_dim_key = self.registries.nether_dimension_id();
             state.rules = gamerules::of(instance);
             // `configure_pvp`: the arena's PvP flag seeds the world's
             // `pvp` gamerule (`ServerPlayer.canHarmPlayer` reads it).
@@ -2347,6 +2607,7 @@ impl Service {
         });
         let damage_type = self.player_damage_type();
         let mut respawning = false;
+        let mut respawn_plan = RespawnPlan::default();
         let mut corpse_due: Option<Instant> = None;
         let mut player = player::Player::new(Instant::now());
         // `ChunkMap.getPlayerViewDistance`: the client's request clamped to
@@ -2632,6 +2893,58 @@ impl Service {
                 replica_lease.broadcast(wire::pvp::entity_event(entity, 60))?;
                 player.corpse_visible = false;
                 replica_lease.update(player.replica())?;
+                // `Player.remove`: the open menu closes silently
+                // (`doCloseContainer`, no ContainerClose packet); an open
+                // chest plays its close sound (`ChestMenu.removed` →
+                // `stopOpen` → `ContainerOpenersCounter.decrementOpeners` →
+                // `ChestBlockEntity.playSound`: centre +0.5, BLOCKS, 0.5,
+                // rand*0.1+0.9) and `Entity.setRemoved` → `stopRiding`
+                // empties the vehicle's passenger list.
+                // LIMIT: the vehicle mob's own `passengers` list is
+                // unreachable from this loop (mobs state lives behind the
+                // replication lane); only the wire SetPassengers is sent.
+                if let Some(game) = &game {
+                    let mut g = game.lock().unwrap();
+                    // The chest menu keeps its viewing lease: dropping it
+                    // would let the shared lid emitter replay a fixed-pitch
+                    // (1.0) close sound — a second sound beside the vanilla
+                    // `ChestBlockEntity.playSound` broadcast below.
+                    // LIMIT: the lid stays visually open until the chest is
+                    // next opened and closed normally.
+                    let chest = match &g.menu {
+                        Some(gameplay::OpenMenu::Chest(menu)) => Some(menu.position()),
+                        _ => {
+                            g.close_menu();
+                            None
+                        }
+                    };
+                    let vehicle = g.vehicle;
+                    g.vehicle = None;
+                    g.mounted_at = None;
+                    g.vehicle_motion = [0.; 3];
+                    drop(g);
+                    if let Some(pos) = chest {
+                        let mut seed = [0; 8];
+                        let _ = openssl::rand::rand_bytes(&mut seed);
+                        let pitch =
+                            0.9 + (u16::from_be_bytes([seed[0], seed[1]]) as f32 / 65536.0) * 0.1;
+                        replica_lease.broadcast(wire::pvp::positioned_sound(
+                            "minecraft:block.chest.close",
+                            [
+                                f64::from(pos[0]) + 0.5,
+                                f64::from(pos[1]) + 0.5,
+                                f64::from(pos[2]) + 0.5,
+                            ],
+                            i64::from_be_bytes(seed),
+                            4,
+                            0.5,
+                            pitch,
+                        ))?;
+                    }
+                    if let Some(cart) = vehicle {
+                        replica_lease.broadcast(wire::pvp::set_passengers(cart, &[]))?;
+                    }
+                }
             }
             player.check_deadlines(now)?;
             // `tickPlayer`: the floating kick.
@@ -2816,7 +3129,17 @@ impl Service {
                             let mut g = g.lock().unwrap();
                             let previous = g.player.previous_mode.map(i32::from);
                             let death_loc = g.death_loc;
-                            if g.respawn_pos.is_none()
+                            if respawn_plan.resolved {
+                                // The anchor config resolved at
+                                // PERFORM_RESPAWN (`resolve_respawn_plan`);
+                                // the membership already carries the
+                                // config's dimension.
+                                if let Some(pos) = respawn_plan.spawn_point {
+                                    spawn_point = pos;
+                                    spawn_rotation = respawn_plan.rotation;
+                                }
+                                bed_missing = respawn_plan.missing;
+                            } else if g.respawn_pos.is_none()
                                 && let Some(forced) = g.player.spawn
                             {
                                 // `findRespawnAndUseSpawnBlock`, forced: free
@@ -2840,7 +3163,9 @@ impl Service {
                                     bed_missing = true;
                                 }
                             }
-                            if let Some(bed) = g.respawn_pos {
+                            if !respawn_plan.resolved
+                                && let Some(bed) = g.respawn_pos
+                            {
                                 let bp = [
                                     bed[0].floor() as i32,
                                     bed[1].floor() as i32,
@@ -2875,16 +3200,59 @@ impl Service {
                         // `PlayerList.respawn`: the notice precedes Respawn.
                         deadline(5, connection.outbound.send(&env::game_event(0, 0.0))).await?;
                     }
-                    deadline(
-                        5,
-                        connection.outbound.send(&wire::pvp::respawn_with_previous(
+                    let respawn_pkt = if respawn_plan.dim_id != self.registries.dimension_id {
+                        // A cross-dimension anchor config: the Respawn
+                        // packet carries the resolved dimension's key
+                        // (`PlayerList.respawn` → `respawnInfo.newLevel()`);
+                        // `respawn_with_previous` hardcodes the bootstrap
+                        // name, so use the level-specific packet.
+                        let dim_name = self
+                            .registries
+                            .dimension_key(respawn_plan.dim_id)
+                            .ok_or_else(|| invalid("respawn dimension key missing"))?
+                            .to_owned();
+                        wire::pvp::respawn_packet(
+                            respawn_plan.dim_id,
+                            &dim_name,
+                            &dim_name,
+                            next_mode,
+                            previous,
+                            death_loc,
+                            0,
+                        )
+                    } else {
+                        wire::pvp::respawn_with_previous(
                             self.registries.dimension_id,
                             next_mode,
                             previous,
                             death_loc,
-                        )),
-                    )
-                    .await?;
+                        )
+                    };
+                    deadline(5, connection.outbound.send(&respawn_pkt)).await?;
+                    // `PlayerList.respawn`: the deplete sound plays only when
+                    // the copied config's block is a respawn anchor, at the
+                    // config block's CORNER coordinates (no +0.5), BLOCKS
+                    // source, 1.0/1.0, random seed, sent to the respawning
+                    // player alone (`player.connection.send`).
+                    if let Some(pos) = respawn_plan.deplete {
+                        let mut seed = [0; 8];
+                        let _ = openssl::rand::rand_bytes(&mut seed);
+                        let pkt = wire::pvp::positioned_sound(
+                            "minecraft:block.respawn_anchor.deplete",
+                            pos.map(|c| f64::from(c)),
+                            i64::from_be_bytes(seed),
+                            4,
+                            1.0,
+                            1.0,
+                        );
+                        deadline(5, connection.outbound.send(&pkt)).await?;
+                    }
+                    // The anchor charge decrement (`setBlockAndUpdate`) was
+                    // submitted at PERFORM_RESPAWN; consume its reply so the
+                    // new charges land before the next tick's command lane.
+                    if let Some(rx) = respawn_plan.charge_reply.take() {
+                        let _ = tokio::time::timeout(Duration::from_secs(5), rx).await;
+                    }
                     if self.settings.hardcore {
                         // `ServerGamePacketListenerImpl.handleClientCommand`
                         // PERFORM_RESPAWN: a hardcore server respawns its
@@ -2917,6 +3285,7 @@ impl Service {
                             );
                         }
                     }
+                    respawn_plan = RespawnPlan::default();
                 }
                 // `ServerPlayer.teleport` other-level branch: the Respawn
                 // packet carries the new level's spawn info with
@@ -3481,7 +3850,7 @@ impl Service {
                             #[cfg(not(test))] let _=at;
                         },
                         gameplay::Delivery::Died=>{player.dead=true;player.corpse_visible=true;if let Some(game) = &game {game.lock().unwrap().mark_client_unloaded_after_death(now);}corpse_due=Some(Instant::now()+Duration::from_secs(1));replica_lease.update(player.replica())?;},
-                        gameplay::Delivery::Respawn=>respawning=true,
+                        gameplay::Delivery::Respawn=>{respawn_plan=self.resolve_respawn_plan(&game,membership.handle,entity);respawning=true},
                         gameplay::Delivery::Teleport(target_pos)|gameplay::Delivery::CommandTeleport(target_pos)=>{ let keep_rotation = matches!(event, gameplay::Delivery::CommandTeleport(_));
                             player.position = target_pos;
                             moves.reset(self.tick_index(Instant::now()), target_pos);
@@ -3863,6 +4232,13 @@ impl Service {
                     let packet = social::kicked("multiplayer.disconnect.invalid_entity_attacked");
                     deadline(5, connection.outbound.send(&packet)).await?;
                     return Err(social::closed("attacked itself"));
+                }
+                // `ServerGamePacketListenerImpl.handleUseItem`: the use packet
+                // carries the client rotation; snap to it BEFORE the replica is
+                // published so the hub's Use handler (bow/crossbow release)
+                // reads the corrected look. `absSnapRotationTo` semantics.
+                if let wire::pvp::Action::Use { rotation, .. } = &action {
+                    player.apply_use_rotation(*rotation);
                 }
                 replica_lease.action(action, player.replica(), damage_type)?;
                 continue;

@@ -274,6 +274,11 @@ pub struct State {
     pub(crate) survival: bool,
     pub(crate) clock_id: i32,
     pub(crate) damage_types: DamageTypes,
+    /// Holder id of `minecraft:the_nether` in the synchronised
+    /// `dimension_type` order (`RegistrySet.nether_dimension_id`): the
+    /// `RESPAWN_ANCHOR_WORKS` dimension check (`RespawnAnchorBlock.canSetSpawn`)
+    /// and the respawn packet's dimension.
+    pub nether_dim_key: i32,
     /// Game rules of the player's current world.
     pub(crate) rules: Arc<crate::gamerules::GameRules>,
     pub(crate) mode: i32,
@@ -294,6 +299,11 @@ pub struct State {
     pub(crate) active_use: Option<ActiveUse>,
     pub(crate) shield_cooldown_until: Option<Instant>,
     pub(crate) respawn_pos: Option<[f64; 3]>,
+    /// Dimension index into `commands::exec::DIMENSIONS` (0 overworld,
+    /// 1 nether) of the non-forced config: `ServerPlayer.RespawnConfig`'s
+    /// `RespawnData.dimension` (`LevelData.RespawnData.of(level.dimension(),
+    /// pos, 0, 0)` from `RespawnAnchorBlock.useWithoutItem`).
+    pub(crate) respawn_dim: u8,
     /// `RespawnData.yRot` stored with `respawn_pos` (bed use records the
     /// player's yaw; the stand-up search flips the side by it).
     pub(crate) respawn_yaw: f32,
@@ -557,6 +567,7 @@ impl State {
             survival: false,
             clock_id: 0,
             damage_types: DamageTypes::default(),
+            nether_dim_key: -1,
             rules: Arc::clone(&crate::gamerules::DEFAULT),
             mode: 2,
             terrain: None,
@@ -574,6 +585,7 @@ impl State {
             active_use: None,
             shield_cooldown_until: None,
             respawn_pos: None,
+            respawn_dim: 0,
             respawn_yaw: 0.0,
             sleeping_pos: None,
             player: crate::commands::player::PlayerState::new(now),
@@ -1421,6 +1433,7 @@ impl State {
         let damage_types = self.damage_types;
         let rules = Arc::clone(&self.rules);
         let respawn_pos = self.respawn_pos;
+        let respawn_dim = self.respawn_dim;
         let respawn_yaw = self.respawn_yaw;
         let mode = self.mode;
         let trace = self.trace;
@@ -1457,6 +1470,7 @@ impl State {
             && rules.bool(crate::gamerules::Rule::KeepInventory);
         self.rules = rules;
         self.respawn_pos = respawn_pos;
+        self.respawn_dim = respawn_dim;
         self.respawn_yaw = respawn_yaw;
         self.mode = mode;
         self.item_config = item_config;

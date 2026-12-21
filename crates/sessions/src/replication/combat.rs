@@ -1288,14 +1288,12 @@ impl InstanceDir {
             let mut game = shared.lock().unwrap();
             let combat_own = take_combat_packets(&mut game);
             let death = game.dead.then(|| self.death_outcome(target, &mut game));
-            let closed_menu = if game.dead { game.close_menu() } else { None };
-            let inv_changed = info.old_inv != game.inventory.revision || closed_menu.is_some();
+            // `Player.die` closes nothing: the open menu survives death and
+            // `Player.remove` (corpse removal, the connection loop) closes it
+            // silently — no ContainerClose packet (doCloseContainer).
+            let inv_changed = info.old_inv != game.inventory.revision;
             let inv_update = inv_changed.then(|| {
-                let mut own = Vec::new();
-                if let Some(w) = closed_menu {
-                    own.push(pvp::close_menu(w));
-                }
-                own.extend([game.inventory_packet(), game.inventory.attributes(target)]);
+                let own = vec![game.inventory_packet(), game.inventory.attributes(target)];
                 (game.inventory.equipment(target), own)
             });
             let breaks: Vec<Vec<u8>> = game
@@ -4461,8 +4459,9 @@ impl InstanceDir {
         } else {
             0.
         };
-        let closed_menu = if game.dead { game.close_menu() } else { None };
-        let inventory_changed = old_inventory != game.inventory.revision || closed_menu.is_some();
+        // `Player.die` closes nothing; corpse removal closes the menu
+        // silently (the connection loop's corpse block).
+        let inventory_changed = old_inventory != game.inventory.revision;
         let health = game.health;
         let dead = game.dead;
         let death_scores = game.scores.clone().filter(|_| dead);
@@ -4561,11 +4560,7 @@ impl InstanceDir {
             game.defer_absorption_sync(now);
         }
         let inventory_update = inventory_changed.then(|| {
-            let mut own = Vec::new();
-            if let Some(window) = closed_menu {
-                own.push(pvp::close_menu(window));
-            }
-            own.extend([game.inventory_packet(), game.inventory.attributes(target)]);
+            let own = vec![game.inventory_packet(), game.inventory.attributes(target)];
             (game.inventory.equipment(target), own)
         });
         let breaks: Vec<Vec<u8>> = game
@@ -5193,11 +5188,15 @@ impl InstanceDir {
                 packets.push(play::block_ack(sequence));
                 return Some(packets);
             }
-            // `RespawnAnchorBlock.useWithoutItem`: CHARGE 0 → PASS; the
-            // overworld has `RESPAWN_ANCHOR_WORKS` false → explode
-            // (`badRespawnPointExplosion`, entityless, power 5.0, block
-            // centre, BLOCK interaction). The nether config branch needs
-            // the dimension lane and is out of scope.
+            // `RespawnAnchorBlock.useWithoutItem`: CHARGE 0 → PASS;
+            // `canSetSpawn` = the environment attribute
+            // `RESPAWN_ANCHOR_WORKS` (overworld false, nether true) → else
+            // explode (`badRespawnPointExplosion`, entityless, power 5.0,
+            // block centre, BLOCK interaction). Nether: set the non-forced
+            // dimension-aware config (`RespawnData.of(level.dimension(), pos,
+            // 0, 0)`) with `block.minecraft.set_spawn` and
+            // `RESPAWN_ANCHOR_SET_SPAWN` (BLOCKS, 1.0, 1.0) at the block
+            // centre; the same position → silent CONSUME.
             if !bypass_use
                 && clicked_mat.is_respawn_anchor()
                 && clicked_mat
@@ -5206,11 +5205,98 @@ impl InstanceDir {
                     .unwrap_or(0)
                     > 0
             {
-                if !(fresh && distance < 30.25 && geometry.base.bounds.contains(clicked)) {
+                // The clicked block is known terrain: the immutable base or
+                // a command-lane overlay override (the nether arena is
+                // built above the base bounds and force-loaded).
+                let known = geometry.base.bounds.contains(clicked)
+                    || geometry.overlay.override_at(clicked).is_some();
+                if !(fresh && distance < 30.25 && known) {
                     return Some(vec![
                         play::block_correction(clicked, clicked_mat.state()),
                         play::block_ack(sequence),
                     ]);
+                }
+                let works_here = game.blocks.as_ref().is_some_and(|owner| {
+                    owner
+                        .worlds
+                        .template_dimension_key(owner.handle)
+                        .is_ok_and(|key| key == game.nether_dim_key)
+                });
+                if works_here {
+                    let mut out = Vec::new();
+                    // `setRespawnPosition(config, true)`: the message only for
+                    // a new spot; `isSamePosition` compares dimension + pos.
+                    let same = (game.respawn_pos.is_some_and(|p| {
+                        game.respawn_dim == 1
+                            && [
+                                p[0].floor() as i32,
+                                p[1].floor() as i32,
+                                p[2].floor() as i32,
+                            ] == clicked
+                    })) || game
+                        .player
+                        .spawn
+                        .is_some_and(|s| s.dimension == 1 && s.pos == clicked);
+                    if !same {
+                        out.push(
+                            smolmc_protocol_777::text::system_chat(
+                                &smolmc_protocol_777::text::Component::translatable(
+                                    "block.minecraft.set_spawn",
+                                    vec![],
+                                ),
+                                false,
+                            )
+                            .unwrap_or_default(),
+                        );
+                        game.respawn_pos = Some(clicked.map(|coord| f64::from(coord) + 0.5));
+                        game.respawn_dim = 1;
+                        game.respawn_yaw = 0.0;
+                        // `playSound(null, pos+0.5, SET_SPAWN, BLOCKS, 1, 1)`
+                        // to everyone within hearing (the items.rs
+                        // `block_sound` recipient filter).
+                        let mut seed = [0; 8];
+                        let _ = openssl::rand::rand_bytes(&mut seed);
+                        let pkt = smolmc_protocol_777::pvp::block_sound(
+                            "minecraft:block.respawn_anchor.set_spawn",
+                            clicked,
+                            i64::from_be_bytes(seed),
+                            1.0,
+                        );
+                        let center = clicked.map(|coord| f64::from(coord) + 0.5);
+                        let at = Instant::now();
+                        let recipients: Vec<_> = self
+                            .members
+                            .iter()
+                            .filter(|(_, member)| {
+                                let pose = member.pending.lock().unwrap().latest;
+                                pose.ready
+                                    && (0..3)
+                                        .map(|i| (pose.state.position[i] - center[i]).powi(2))
+                                        .sum::<f64>()
+                                        < 256.
+                            })
+                            .map(|(&rid, _)| rid)
+                            .collect();
+                        for viewer in recipients {
+                            self.critical(
+                                viewer,
+                                gameplay::Delivery::Packets {
+                                    entity: None,
+                                    packets: Arc::from([pkt.clone()]),
+                                    at,
+                                },
+                            );
+                        }
+                    }
+                    // `InteractionResult.SUCCESS_SERVER`: the swing reaches
+                    // the player and its trackers (the bed-use pattern).
+                    if let pvp::Action::Place { hand, .. } = action {
+                        out.push(pvp::swing(id, hand));
+                        self.broadcast_critical(id, vec![pvp::swing(id, hand)], false);
+                    }
+                    out.push(play::block_correction(clicked, clicked_mat.state()));
+                    out.push(play::block_ack(sequence));
+                    return Some(out);
                 }
                 target = clicked;
                 desired = Some(Material::Air);

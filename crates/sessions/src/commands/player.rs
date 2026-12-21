@@ -225,21 +225,33 @@ impl Experience {
 // Per-player and per-server state
 // ---------------------------------------------------------------------------
 
-/// `LevelData.RespawnData` for the overworld: block position, yaw, pitch.
+/// `LevelData.RespawnData`: block position, yaw, pitch and the level the
+/// config points at (`ServerPlayer.RespawnConfig.respawnData.dimension`;
+/// `AnchorRespawnBlock.useWithoutItem` stores `serverLevel.dimension()`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RespawnData {
     pub pos: [i32; 3],
     pub yaw: f32,
     pub pitch: f32,
+    /// Index into `commands::exec::DIMENSIONS` (0 overworld, 1 nether).
+    /// LIMIT: not part of the fixed `PlayerSave` record; a restored config
+    /// defaults to the overworld (as before, when the packet hardcoded it).
+    pub dimension: u8,
 }
 
 impl RespawnData {
-    /// `RespawnData.of`: wrapped yaw, clamped pitch.
+    /// `RespawnData.of`: wrapped yaw, clamped pitch; overworld dimension.
     pub fn of(pos: [i32; 3], yaw: f32, pitch: f32) -> Self {
+        Self::of_dim(pos, yaw, pitch, 0)
+    }
+
+    /// `RespawnData.of` with an explicit dimension index.
+    pub fn of_dim(pos: [i32; 3], yaw: f32, pitch: f32, dimension: u8) -> Self {
         Self {
             pos,
             yaw: wrap_degrees(yaw),
             pitch: pitch.clamp(-90.0, 90.0),
+            dimension,
         }
     }
 
@@ -247,7 +259,7 @@ impl RespawnData {
     /// (`RespawnData.STREAM_CODEC`: `GlobalPos`, float yaw, float pitch).
     pub fn packet(&self) -> Vec<u8> {
         let mut e = Encoder::with_capacity(SET_DEFAULT_SPAWN_POSITION, 40);
-        e.string(OVERWORLD);
+        e.string(super::exec::DIMENSIONS[usize::from(self.dimension)]);
         e.raw(&smolmc_protocol_777::play::pack_block_pos(self.pos).to_be_bytes());
         e.raw(&self.yaw.to_be_bytes());
         e.raw(&self.pitch.to_be_bytes());
@@ -395,6 +407,7 @@ impl PlayerSave {
             pos: [0; 3],
             yaw: 0.0,
             pitch: 0.0,
+            dimension: 0,
         });
         for v in spawn.pos {
             out.extend(v.to_be_bytes());
@@ -419,6 +432,7 @@ impl PlayerSave {
             pos: [int(15), int(19), int(23)],
             yaw: float(27),
             pitch: float(31),
+            dimension: 0,
         };
         let valid = progress.is_finite()
             && (0.0..=1.0).contains(&progress)
@@ -702,7 +716,9 @@ pub fn spawnpoint(ctx: &mut Ctx<'_>) -> R {
     };
     let pos = spawn_pos(ctx)?;
     let (yaw, pitch) = rotation(ctx);
-    let data = RespawnData::of(pos, yaw, pitch);
+    // `SetSpawnCommand`: the config points at the source level
+    // (`execute in <dim>` sets it; `Source.dimension`).
+    let data = RespawnData::of_dim(pos, yaw, pitch, ctx.src.dimension);
     for t in &targets {
         if let Ok(game) = state_of(ctx, t) {
             let mut g = game.lock().unwrap();
@@ -716,7 +732,7 @@ pub fn spawnpoint(ctx: &mut Ctx<'_>) -> R {
         data.pos[2].into(),
         data.yaw.into(),
         data.pitch.into(),
-        Component::literal(OVERWORLD).into(),
+        Component::literal(super::exec::DIMENSIONS[usize::from(data.dimension)]).into(),
     ];
     let msg = if targets.len() == 1 {
         args.push(targets[0].display_name().into());
