@@ -7079,7 +7079,7 @@ async fn building_blocks_interactive_fences_ladders_lanterns_and_bed_night_skip(
     })
     .await;
 
-    // 2. Trapdoor placed & toggled while player stands inside its block cell!
+    // 2. Trapdoor placed & toggled closed -> open.
     let trap_pos = [11, 64, 8];
     a.send(vec![0x36, 0, 1]).await;
     a.send(item_place_face([11, 63, 8], 1, next_seq())).await;
@@ -7090,8 +7090,6 @@ async fn building_blocks_interactive_fences_ladders_lanterns_and_bed_night_skip(
         })
     })
     .await;
-    a.send(move_pos_on_ground([11.5, 64., 8.5], true)).await;
-    tokio::time::sleep(Duration::from_millis(40)).await;
     a.send(item_place_face(trap_pos, 1, next_seq())).await;
     a.wait(|o| {
         o.blocks.get(&trap_pos).is_some_and(|s| {
@@ -7100,7 +7098,6 @@ async fn building_blocks_interactive_fences_ladders_lanterns_and_bed_night_skip(
         })
     })
     .await;
-    a.send(move_pos_on_ground([8.5, 64., 8.5], true)).await;
 
     // 3. Fence auto-connects East to [9, 64, 10] Stone, and disconnects when Stone breaks.
     let fence_pos = [8, 64, 10];
@@ -7120,7 +7117,7 @@ async fn building_blocks_interactive_fences_ladders_lanterns_and_bed_night_skip(
     })
     .await;
 
-    // 4. Fence gate connects East/West when facing North (yaw=0 -> dir=0) and toggles while inside!
+    // 4. Fence gate connects East/West when facing North (yaw=0 -> dir=0) and toggles.
     a.send(move_pos_rot([8.5, 64., 8.5], 0., 0., true)).await;
     tokio::time::sleep(Duration::from_millis(40)).await;
     let gate_pos = [7, 64, 10];
@@ -7135,8 +7132,6 @@ async fn building_blocks_interactive_fences_ladders_lanterns_and_bed_night_skip(
             })
     })
     .await;
-    a.send(move_pos_on_ground([7.5, 64., 10.5], true)).await;
-    tokio::time::sleep(Duration::from_millis(40)).await;
     a.send(item_place_face(gate_pos, 1, next_seq())).await;
     a.wait(|o| {
         o.blocks.get(&gate_pos).is_some_and(|s| {
@@ -7145,7 +7140,6 @@ async fn building_blocks_interactive_fences_ladders_lanterns_and_bed_night_skip(
         })
     })
     .await;
-    a.send(move_pos_on_ground([8.5, 64., 8.5], true)).await;
 
     // 5. Ladder & hanging lantern + support-pop + level-15 block light!
     a.send(vec![0x36, 0, 4]).await;

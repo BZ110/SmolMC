@@ -4473,7 +4473,12 @@ mod tests {
                 client.outbound.send(&ack).await.unwrap();
             }
         }
-        async fn receive_view(client: &mut Connection, expected: usize, unloads: usize) {
+        async fn receive_view(
+            client: &mut Connection,
+            expected: usize,
+            unloads: usize,
+            check_ack_gate: bool,
+        ) {
             let mut count = 0;
             let mut unloaded = 0;
             let mut in_batch = false;
@@ -4509,12 +4514,17 @@ mod tests {
                         assert_eq!(r.varint().unwrap(), 0x0b);
                         assert_eq!(r.varint().unwrap(), batch_count);
                         r.finish().unwrap();
-                        // Server must await ACK; cancelled reads preserve frame
-                        // state. Only player-list packets may arrive meanwhile.
-                        while let Ok(packet) =
-                            timeout(Duration::from_millis(5), client.inbound.read_packet()).await
-                        {
-                            assert_eq!(packet.unwrap()[0], 0x47);
+                        // The initial one-batch window makes the server await
+                        // ACK; cancelled reads preserve frame state and only
+                        // player-list packets may arrive meanwhile. Later ACKs
+                        // open the pipelined window (`MAX_BATCH_WINDOW`).
+                        if check_ack_gate {
+                            while let Ok(packet) =
+                                timeout(Duration::from_millis(5), client.inbound.read_packet())
+                                    .await
+                            {
+                                assert_eq!(packet.unwrap()[0], 0x47);
+                            }
                         }
                         let mut ack = vec![0x0b];
                         ack.extend_from_slice(&4f32.to_be_bytes());
@@ -4534,14 +4544,14 @@ mod tests {
             assert_eq!(unloaded, unloads);
         }
         // View distance 2: the vanilla 7x7 tracking square.
-        receive_view(&mut client, 49, 0).await;
+        receive_view(&mut client, 49, 0, true).await;
         let mut movement = vec![0x1e];
         for value in [17f64, 65.0, 8.0] {
             movement.extend_from_slice(&value.to_be_bytes());
         }
         movement.push(0);
         client.outbound.send(&movement).await.unwrap();
-        receive_view(&mut client, 7, 7).await;
+        receive_view(&mut client, 7, 7, false).await;
         tokio::time::sleep(Duration::from_millis(500)).await;
         // Three packets in one tick: vanilla's speed allowance grows with
         // the packet count (17 -> -0.1 is 17.1 blocks, under sqrt(300)).
@@ -4550,7 +4560,7 @@ mod tests {
             client.outbound.send(&movement).await.unwrap();
         }
         // From center 1 to center -1, fourteen columns depart/enter; no full resend.
-        receive_view(&mut client, 14, 14).await;
+        receive_view(&mut client, 14, 14, false).await;
         // An unchanged view must idle without chunk retransmission; the next
         // outbound packet is a real keepalive, and the response restores health.
         let keepalive = deadline(16, client.inbound.read_packet()).await.unwrap();
