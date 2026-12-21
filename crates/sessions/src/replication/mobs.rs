@@ -524,6 +524,18 @@ impl MobKind {
         matches!(self, Self::Strider | Self::Blaze)
     }
 
+    /// `LivingEntity.isSensitiveToWater` — true for `Blaze`
+    /// (`Blaze.java:106-108`), `Strider` (`Strider.java:405-407`),
+    /// `Enderman` (`Enderman.java:234-236`) and `SnowGolem`
+    /// (`SnowGolem.java:91-93`). This port's `MobKind` registers Blaze and
+    /// Strider (Enderman/SnowGolem are not mob kinds here), so the predicate
+    /// covers exactly those two. A sensitive mob that `isInWaterOrRain`
+    /// (`Entity.java:1727-1729`) takes `drown` 1.0 every entity tick via
+    /// `hurtServer` (`LivingEntity.aiStep :3357-3361`), AI-state-independent.
+    pub const fn is_sensitive_to_water(self) -> bool {
+        matches!(self, Self::Blaze | Self::Strider)
+    }
+
     /// `Attributes.ARMOR` (`Zombie.createAttributes`: 2).
     pub const fn armor(self) -> f32 {
         match self {
@@ -2568,6 +2580,35 @@ impl InstanceDir {
                 self.hurt_mob(id, damage, false, now, None, |mob, fresh| {
                     let event = if fresh {
                         vec![pvp::damage(id, 0, freeze_type)]
+                    } else {
+                        Vec::new()
+                    };
+                    (mob.velocity, event)
+                });
+                mob = self.mobs.entities.remove(&id).unwrap();
+            }
+
+            // `LivingEntity.aiStep` water sensitivity (`Blaze.java:106`,
+            // `Strider.java:405`): a sensitive mob that `isInWaterOrRain`
+            // (`Entity.java:1727`) takes `drown` 1.0 every entity tick via
+            // `hurtServer` (`LivingEntity.java:3357-3361`) — AI-state-independent
+            // (NoAI included), server-only. The empty `bypasses_cooldown` tag
+            // leaves the hurt cooldown (`LivingEntity.hurtServer :1293-1306`)
+            // to space equal hits to the 500 ms (10-tick) `hurt_mob` window;
+            // `broadcastDamageEvent` (`:1317`) emits the `drown` DamageEvent on
+            // the fresh hit only. Fire immunity does not gate it (`drown` is
+            // not `IS_FIRE`), so a blaze still drowns.
+            let drown_damage = if mob.kind.is_sensitive_to_water() && (in_water || in_rain) {
+                Some(1.0f32)
+            } else {
+                None
+            };
+            if let Some(damage) = drown_damage.filter(|&d| mob.accepts_damage(d, now)) {
+                self.mobs.entities.insert(id, mob);
+                let damage_type = crate::damage::id("drown").unwrap_or(0);
+                self.hurt_mob(id, damage, false, now, None, |mob, fresh| {
+                    let event = if fresh {
+                        vec![pvp::damage(id, 0, damage_type)]
                     } else {
                         Vec::new()
                     };

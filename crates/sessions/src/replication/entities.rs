@@ -1908,8 +1908,9 @@ impl InstanceDir {
                         // `AbstractWindCharge.onHitEntity`: a direct hit deals
                         // 1.0 `minecraft:wind_charge` damage, then
                         // `WindCharge.explode` bursts with TRIGGER interaction
-                        // — knockback only (`knockbackMultiplier` 1.22,
-                        // radius 1.2), no damage, no block changes. LIMIT:
+                        // — knockback (`knockbackMultiplier` 1.22,
+                        // radius 1.2), no damage, and TRIGGER block
+                        // interaction below (no destruction). LIMIT:
                         // the launch impulse and its `ignoreFallDamageFrom
                         // CurrentImpulse` interaction are not modelled.
                         if let Some(target) = target_player {
@@ -2006,6 +2007,14 @@ impl InstanceDir {
                                 );
                             }
                         }
+                        // `WindCharge.explode` TRIGGER interaction:
+                        // `ServerExplosion.interactWithBlocks` ->
+                        // `onExplosionHit` on every ray-reachable position
+                        // (explosion_trigger.rs). Knockback above is
+                        // unchanged; TRIGGER never destroys blocks.
+                        super::explosion_trigger::wind_charge_trigger(
+                            self, ctx, impact, id, t.age, now,
+                        );
                         self.sim_sound_near(impact, "minecraft:entity.wind_charge.wind_burst", 1.0);
                     }
                 }

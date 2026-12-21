@@ -31,6 +31,7 @@ mod combat;
 mod command_blocks;
 mod entities;
 mod environment;
+mod explosion_trigger;
 mod fluids;
 pub(crate) mod items;
 pub(super) mod mobs;
