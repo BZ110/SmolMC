@@ -15,6 +15,7 @@ four failures. Their independent source review is pending. See
 | Initial synchronization | `ServerPlayer.initInventoryMenu`, `AbstractContainerMenu.sendAllDataToRemote`, `ServerRecipeBook.sendInitialRecipeBook` | Initial inventory shape/state, recipe book order, initial ticking state and effects |
 | Joining a peer | `PlayerList.placeNewPlayer`, `ClientboundPlayerInfoUpdatePacket.createPlayerInitializing` | Join announcement recipient and player info actions |
 | Hurt animation | `ServerPlayer.indicateDamage`, `LivingEntity.indicateDamage` (no-op), `Mth.atan2` fast table, `dealDefaultKnockback`, `hurtServer` cooldown, `no_knockback.json` | Victim-only packet with vanilla yaw formula; 15-row geometry matrix incl. unwrapped west, third-party recipient rule, mob non-emission rule, shield/cooldown/crit gates (`protocol::packet_hurt`, 9 tests) |
+| Cursor sync | `ServerPlayer.sendCarriedChange`, `AbstractContainerMenu.synchronizeCarriedToRemote`, `handleContainerClick` prediction seeding, `doClick` branches, `removed()`/`placeItemBackInInventory` | Pickup/swap/merge/outside-click/wrong-prediction/close/quick-move cursor contracts; diff-gated `SetCursorItem` + `ContainerSetSlot` (`protocol::packet_cursor`, 16 tests, 8 stock-verified) |
 
 ## Campaign wave 1 (2026-12-20, protocol expansion)
 
@@ -27,6 +28,27 @@ review findings F1–F6 tracked in `.agent-state/PROTOCOL_CAMPAIGN.md` (doc-bloc
 the self-check anchor test, LIMITS blocks, cooldown comment 17→19, untested margin
 claim, and a coverage-gap group: projectile −deltaMovement direction, partial-damage
 path, partially-blocked hit — deferred as a follow-up slice).
+
+`protocol::packet_cursor` integrated after gate-1 REJECT (docs only) → targeted
+re-audit ACCEPT: 16 tests (8 scenarios × smolmc/stock); SmolMC 0 passed / 8 failed
+exit 101 — all reds defect reports; stock 8/8 against live vanilla 26.3
+(`shard-9sgy8enf`, exit 0). Accepted bytes: `packet_cursor.rs` sha256 `6b858b49…`,
+registration between `join` and `packet_hurt`. Mutation deferred to the
+implementation slice (red baseline + absent encoder cannot establish a kill).
+Dedup overlap recorded: `items::sync::sync_wrong_carried_prediction_corrected_by_set_cursor`
+(`items/sync.rs:185-199`, registered live red) already asserts a positive
+`Cb::CursorItem` on the same `synchronizeCarriedToRemote` branch; the pickup
+scenario is not a pure duplicate (`changedSlots=&[]` ⇒ same-batch slot-36
+`SetSlot` + mirror asserts), but the positive-cursor branch is doubly covered.
+Per-row classification: quick_move red is the ContainerContent-vs-diff-pair
+DISCREPANCY (not missing quick-move functionality); closing's close→`CursorItem(EMPTY)`
+contract is evidenced only by stock. See CUR-01 below.
+
+## Cursor sync defects (wave 1, 2026-12-20)
+
+| ID | Class | Vanilla expectation and source | Observed | Tests |
+| --- | --- | --- | --- | --- |
+| CUR-01 | MISSING + DISCREPANCY | Diff-gated `ClientboundSetCursorItemPacket` (sole send site `ServerPlayer.sendCarriedChange`; `AbstractContainerMenu.synchronizeCarriedToRemote`) paired with diff `ClientboundContainerSetSlotPacket` after valid-stateId clicks | No standalone 0x62 encoder exists; cursor state travels only inside full `ContainerContent` resync (`protocol-777/src/pvp.rs:342-353`), and clicks resend full content instead of diffs | all 8 `protocol::packet_cursor::*::smolmc` (stock 8/8 passes) |
 
 ## Stock reference cross-check (setup-blocked, Awaiting validation)
 
