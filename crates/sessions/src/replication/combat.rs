@@ -859,6 +859,114 @@ impl InstanceDir {
         }
     }
 
+    /// `data/minecraft/enchantment/lunge.json` — registry index 21
+    /// (alphabetical `minecraft:enchantment` order), `max_level` 3.
+    const ENCH_LUNGE: u8 = 21;
+
+    /// `Player.attack` → `postPiercingAttack()` runs after the hurt attempt
+    /// regardless of `wasHurt` (the nodamage branch included) →
+    /// `LivingEntity.postPiercingAttack` (ServerLevel only) →
+    /// `EnchantmentHelper.doPostPiercingAttackEffects`:
+    /// `runIterationOnItem(getWeaponItem(), MAINHAND, ...)` — the MAINHAND
+    /// weapon stack only, no supported-item check. `lunge.json`
+    /// `post_piercing_attack` requirements, `all_of` order: not `vehicle`,
+    /// `is_fall_flying` false, `is_in_water` false, and (`any_of`) not a
+    /// player, creative, or `food.level >= 7`. Effects, list order:
+    /// `change_item_damage` 1 (`ItemStack.hurtAndBreak`;
+    /// `processDurabilityChange` is 0 for `hasInfiniteMaterials`),
+    /// `apply_exhaustion` `linear(4, 4)` (`Player.causeFoodExhaustion`;
+    /// vanilla skips it while `abilities.invulnerable`), `apply_impulse`
+    /// (`ApplyEntityImpulse.apply`: the look quaternion rotates (0, 0, 1) —
+    /// `Entity.calculateViewVector(xRot, yRot)` — `coordinate_scale`
+    /// (1, 0, 1) zeroes y, magnitude `linear(0.458, 0.458)` added to the
+    /// delta movement, then `ClientboundSetEntityMotionPacket` to the
+    /// player itself), and `play_sound` [`item.spear.lunge_1..3`] at index
+    /// `clamp(level - 1, 0, 2)`, at `user.position()`, source PLAYERS,
+    /// volume 1, pitch 1.
+    /// LIMIT: `is_fall_flying` (shared flag 7) is not synced yet and the
+    /// `MoveCheck` state (`movecheck.rs`) is unreachable from this
+    /// directory, so the gate always reads false — the elytra blocked row
+    /// stays red until flag sync lands. `is_in_water` approximates
+    /// `Entity.isInWater` with the attacker's feet block (`State.in_water`,
+    /// refreshed by `refresh_terrain` at packet handling). The post-impulse
+    /// grace (`applyPostImpulseGraceTime(10)`) is not modelled.
+    fn post_piercing_attack(&mut self, id: i32, pose: EntitySnapshot, now: Instant) {
+        let Some(shared) = self.members.get(&id).and_then(|m| m.game.clone()) else {
+            return;
+        };
+        let level = {
+            let game = shared.lock().unwrap();
+            // `minecraft:vehicle` (inverted): a rider has no Lunge.
+            if game.vehicle.is_some() {
+                return;
+            }
+            // LIMIT: `is_fall_flying` always reads false (flag sync pending).
+            // `minecraft:flags {is_in_water: false}` (inverted).
+            if game.in_water {
+                return;
+            }
+            // `any_of`: not a player (`Player.attack` — always a player),
+            // creative, or food level >= 7.
+            if game.mode != 1 && game.food < 7 {
+                return;
+            }
+            // `doPostPiercingAttackEffects` iterates only the main hand.
+            game.inventory.main().enchantment_level(Self::ENCH_LUNGE)
+        };
+        if level == 0 {
+            return;
+        }
+        // `LevelBasedValue.Linear.calculate`: `base + per * (float)(level
+        // - 1)`, in f32 like the JSON values.
+        let per_level = f32::from(level - 1);
+        let (breaks, hunger_pkt, vel) = {
+            let mut game = shared.lock().unwrap();
+            // `ChangeItemDamage.apply`: `hurtAndBreak(1)` on the weapon
+            // stack; the wear gates mirror the hit branch (`hurtAndBreak`
+            // skips infinite materials; the arena-kit policy disables wear).
+            let mut breaks = vec![];
+            if game.mode != 1 && game.item_config.policy != gameplay::InventoryPolicy::ArenaKit {
+                game.inventory.wear_main(1);
+                breaks = game
+                    .inventory
+                    .take_broken()
+                    .map(|code| pvp::entity_event(id, code))
+                    .collect();
+            }
+            // `ApplyExhaustion.apply`: `causeFoodExhaustion(linear(4, 4))`.
+            let hunger_pkt = game
+                .add_exhaustion(4.0f32 + 4.0f32 * per_level, now)
+                .then(|| game.health_packet());
+            // `ApplyEntityImpulse.apply`: `addDeltaMovement(look ·
+            // coordinate_scale · magnitude)`; y scales by 0.
+            let look = Self::view_vector(pose.rotation[0], pose.rotation[1]);
+            let magnitude = 0.458f32 + 0.458f32 * per_level;
+            game.velocity[0] += look[0] * f64::from(magnitude);
+            game.velocity[2] += look[2] * f64::from(magnitude);
+            (breaks, hunger_pkt, game.velocity)
+        };
+        if !breaks.is_empty() {
+            self.broadcast_critical(id, breaks, true);
+        }
+        self.inventory_sync(id);
+        if let Some(pkt) = hunger_pkt {
+            self.critical(id, gameplay::Delivery::packets(None, vec![pkt]));
+        }
+        // `ApplyEntityImpulse.apply`: `ClientboundSetEntityMotionPacket`
+        // (packet 0x67) to the player itself. LIMIT: the vanilla
+        // `syncVelocity = false` suppression has no counterpart — players
+        // get no periodic motion packets to suppress.
+        let mut out = smolmc_protocol_777::login::Encoder::new(0x67);
+        out.varint(id);
+        pvp::write_lp(&mut out, vel);
+        self.critical(id, gameplay::Delivery::packets(None, vec![out.finish()]));
+        // `PlaySoundEffect.apply`: `clamp(level - 1, 0, size - 1)` indexes
+        // the three lunge sounds; heard by every nearby player (PLAYERS,
+        // volume 1, pitch 1) at the user's position.
+        let name = format!("minecraft:item.spear.lunge_{}", level.clamp(1, 3));
+        self.sound(id, &name, pose.position);
+    }
+
     fn sound(&self, id: i32, name: &str, position: [f64; 3]) {
         let mut bytes = [0u8; 8];
         let seed = if openssl::rand::rand_bytes(&mut bytes).is_ok() {
@@ -7888,6 +7996,9 @@ impl InstanceDir {
                         "minecraft:entity.player.attack.nodamage",
                         source.state.position,
                     );
+                    // `Player.attack`: `postPiercingAttack()` runs after the
+                    // rejected hurt attempt too.
+                    self.post_piercing_attack(id, source.state, now);
                     return;
                 }
                 // `Player.tick` clears `onGround` for passengers: a ride
@@ -7995,6 +8106,10 @@ impl InstanceDir {
                         "minecraft:entity.player.attack.nodamage",
                         source.state.position,
                     );
+                    // `Player.attack`: `postPiercingAttack()` runs after the
+                    // rejected hurt attempt too (the nodamage branch
+                    // includes it).
+                    self.post_piercing_attack(id, source.state, now);
                     return;
                 }
                 {
@@ -8101,6 +8216,9 @@ impl InstanceDir {
                 if fire > 0 {
                     self.ignite_player(target, fire);
                 }
+                // `Player.attack`: `postPiercingAttack()` after the hurt
+                // attempt and `itemAttackInteraction`.
+                self.post_piercing_attack(id, source.state, now);
             }
             pvp::Action::Select(_)
             | pvp::Action::Swap
