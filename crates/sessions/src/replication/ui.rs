@@ -688,8 +688,12 @@ impl InstanceDir {
                     clock,
                 });
             }
-            WorldOp::CommandBlocks { destroyed, updated } => {
-                self.command_blocks(&destroyed, &updated);
+            WorldOp::CommandBlocks {
+                destroyed,
+                updated,
+                items,
+            } => {
+                self.command_blocks(&destroyed, &updated, &items);
             }
             WorldOp::CommandDamageMob {
                 target,

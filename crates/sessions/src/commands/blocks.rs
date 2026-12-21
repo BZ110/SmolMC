@@ -19,6 +19,7 @@ use super::reader::CommandError;
 use super::{Ctx, Deferred, tr};
 use crate::replication::WorldOp;
 use crate::worlds::commands::Extent;
+use smolmc_protocol_777::pvp;
 use smolmc_protocol_777::text::{Arg, Component};
 use smolmc_world::{MAX_EDIT_BATCH, Material, WorldError, WorldHandle};
 use std::sync::atomic::Ordering::Relaxed;
@@ -178,9 +179,9 @@ fn limit(ctx: &Ctx<'_>) -> i32 {
 // Block states and predicates.
 // ---------------------------------------------------------------------------
 
-/// Splits `id[props]{nbt}` input into the namespaced id and its property
-/// list.
-fn split(raw: &str) -> (String, Vec<(String, String)>) {
+/// Splits `id[props]{nbt}` input into the namespaced id, its property
+/// list and the raw `{nbt}` text (when present).
+fn split(raw: &str) -> (String, Vec<(String, String)>, Option<String>) {
     let tag = raw.starts_with('#');
     let body = raw.strip_prefix('#').unwrap_or(raw);
     let end = body.find(['[', '{']).unwrap_or(body.len());
@@ -196,13 +197,92 @@ fn split(raw: &str) -> (String, Vec<(String, String)>) {
             }
         }
     }
-    (if tag { format!("#{id}") } else { id }, props)
+    let nbt = body.find('{').map(|start| body[start..].to_owned());
+    (if tag { format!("#{id}") } else { id }, props, nbt)
+}
+
+/// A numeric NBT tag as `i64` (`Slot`/`count` accept any integer tag).
+/// LIMIT: the command SNBT parser keeps `0b`-style suffixed literals as
+/// unquoted strings (the `b` collides with the binary prefix), so the
+/// numeric suffix is normalized here instead of the shared parser.
+fn tag_i64(tag: &super::snbt::Tag) -> Option<i64> {
+    match tag {
+        super::snbt::Tag::Byte(v) => Some(i64::from(*v)),
+        super::snbt::Tag::Short(v) => Some(i64::from(*v)),
+        super::snbt::Tag::Int(v) => Some(i64::from(*v)),
+        super::snbt::Tag::Long(v) => Some(*v),
+        super::snbt::Tag::String(s) => {
+            let body = s.strip_suffix(['b', 'B', 's', 'S', 'l', 'L', 'f', 'F', 'd', 'D'])?;
+            body.parse().ok()
+        }
+        _ => None,
+    }
+}
+
+/// The `Items` container of a setblock block-entity NBT:
+/// `Items:[{Slot:0b,id:"minecraft:arrow",count:1}, ...]`
+/// (`DispenserBlockEntity`'s `Container`). Entries whose slot is outside
+/// `0..9`, whose id is unknown, or whose count is outside `1..=64` are
+/// dropped; a repeated slot keeps the later entry (`Container.setItem`
+/// overwrites). LIMIT: `/fill` and `/clone` carry no NBT here, and the
+/// loot-table container (`LootTable` key) is not unpacked.
+fn container_items(nbt: Option<&str>) -> Vec<(u8, pvp::Item)> {
+    let Some(nbt) = nbt else {
+        return Vec::new();
+    };
+    let mut reader = super::reader::Reader::new(nbt);
+    let Ok(compound) = super::snbt::parse_compound(&mut reader) else {
+        return Vec::new();
+    };
+    let Some(super::snbt::Tag::List(entries)) = compound.get("Items") else {
+        return Vec::new();
+    };
+    let mut slots: [Option<pvp::Item>; 9] = std::array::from_fn(|_| None);
+    for entry in entries {
+        let super::snbt::Tag::Compound(fields) = entry else {
+            continue;
+        };
+        let Some(slot) = fields
+            .iter()
+            .find(|(k, _)| k == "Slot")
+            .and_then(|(_, v)| tag_i64(v))
+            .and_then(|v| u8::try_from(v).ok())
+            .filter(|v| *v < 9)
+        else {
+            continue;
+        };
+        let Some(id) = fields
+            .iter()
+            .find(|(k, _)| k == "id")
+            .and_then(|(_, v)| v.as_str())
+        else {
+            continue;
+        };
+        let Some(count) = fields
+            .iter()
+            .find(|(k, _)| k == "count")
+            .and_then(|(_, v)| tag_i64(v))
+            .filter(|v| (1..=64).contains(v))
+            .and_then(|v| u8::try_from(v).ok())
+        else {
+            continue;
+        };
+        let Some(item) = pvp::Item::named(id, count) else {
+            continue;
+        };
+        slots[usize::from(slot)] = Some(item);
+    }
+    slots
+        .into_iter()
+        .enumerate()
+        .filter_map(|(slot, item)| item.map(|item| (slot as u8, item)))
+        .collect()
 }
 
 /// `BlockStateParser` + `BlockInput.getState`: the default state of the
 /// block with the given properties applied.
 pub(super) fn parse_state(raw: &str) -> R<Material> {
-    let (id, props) = split(raw);
+    let (id, props, _) = split(raw);
     let Some(default) = Material::parse(&id, None) else {
         return Err(failed());
     };
@@ -264,7 +344,7 @@ pub(super) struct Predicate {
 
 impl Predicate {
     pub(super) fn parse(raw: &str) -> R<Self> {
-        let (id, props) = split(raw);
+        let (id, props, _) = split(raw);
         let tag = id.starts_with('#');
         let id = id.trim_start_matches('#').to_owned();
         if tag {
@@ -318,6 +398,9 @@ pub struct Job {
     edits: Vec<([i32; 3], Material)>,
     destroyed: Vec<([i32; 3], Material)>,
     updated: Vec<([i32; 3], Material)>,
+    /// `Items` container data of the placements that carried block-entity
+    /// NBT (`/setblock` only; `/fill` and `/clone` model no NBT).
+    items: Vec<([i32; 3], Vec<(u8, pvp::Item)>)>,
     message: Component,
 }
 
@@ -368,6 +451,7 @@ impl Job {
                 WorldOp::CommandBlocks {
                     destroyed: self.destroyed,
                     updated: self.updated,
+                    items: self.items,
                 },
             );
         }
@@ -412,7 +496,9 @@ fn destroy(current: Material) -> (Material, bool) {
 pub fn setblock(ctx: &mut Ctx<'_>) -> R<i32> {
     let level = chunks(ctx)?;
     let pos = check_loaded(&level, block_pos(ctx, "pos").ok_or_else(failed)?)?;
-    let state = parse_state(ctx.str("block").unwrap_or(""))?;
+    let raw = ctx.str("block").unwrap_or("");
+    let state = parse_state(raw)?;
+    let (_, _, nbt) = split(raw);
     let strict = ctx.literal("strict");
     let current = read_one(ctx, pos)?;
     if ctx.literal("keep") && !current.air() {
@@ -442,6 +528,11 @@ pub fn setblock(ctx: &mut Ctx<'_>) -> R<i32> {
         Vec::new()
     };
     let updated = if strict { Vec::new() } else { edits.clone() };
+    let items = if edits.is_empty() {
+        Vec::new()
+    } else {
+        vec![(pos, container_items(nbt.as_deref()))]
+    };
     submit(
         ctx,
         &level,
@@ -451,6 +542,7 @@ pub fn setblock(ctx: &mut Ctx<'_>) -> R<i32> {
             edits,
             destroyed,
             updated,
+            items,
             message,
         },
     )?;
@@ -545,6 +637,7 @@ pub fn fill(ctx: &mut Ctx<'_>) -> R<i32> {
             edits,
             destroyed,
             updated,
+            items: Vec::new(),
             message,
         },
     )?;
@@ -691,6 +784,7 @@ pub fn clone(ctx: &mut Ctx<'_>) -> R<i32> {
             edits,
             destroyed: Vec::new(),
             updated,
+            items: Vec::new(),
             message,
         },
     )?;

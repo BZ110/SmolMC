@@ -30,6 +30,7 @@ const MAX_HURTING: usize = 16;
 const MAX_FANGS: usize = 16;
 const MAX_ORBS: usize = 64;
 const MAX_GRAVITY_QUEUE: usize = 256;
+const MAX_DISPENSE_QUEUE: usize = 64;
 
 pub(super) fn alloc_sim_id() -> Option<i32> {
     NEXT_SIM
@@ -108,6 +109,10 @@ pub(super) struct SimEntities {
     /// `FallingBlock.getDelayAfterPlace` scheduling: each position carries
     /// the virtual time its scheduled block tick fires (placed + 2 ticks).
     pub pending_gravity: VecDeque<(Instant, [i32; 3])>,
+    /// `DispenserBlock.neighborChanged` scheduling: each dispenser position
+    /// carries the virtual time its `TRIGGER_DURATION = 4` scheduled tick
+    /// fires (triggered + 4 ticks).
+    pub pending_dispense: VecDeque<(Instant, [i32; 3])>,
     pub detaching: HashSet<[i32; 3]>,
     /// `LivingEntity.removeArrowTime` per victim: the synced arrow count
     /// (`arrow_counts`) decays `20 * (30 - count)` player ticks after the
@@ -558,6 +563,7 @@ impl SimEntities {
             && self.fangs.is_empty()
             && self.orbs.is_empty()
             && self.pending_gravity.is_empty()
+            && self.pending_dispense.is_empty()
             && self.detaching.is_empty()
             && self.arrow_decay.is_empty()
     }
@@ -570,6 +576,16 @@ impl SimEntities {
             && !self.pending_gravity.iter().any(|&(_, p)| p == pos)
         {
             self.pending_gravity.push_back((due, pos));
+        }
+    }
+
+    /// `DispenserBlock.neighborChanged` schedules the dispense 4 ticks
+    /// later (`TRIGGER_DURATION`); a virtual tick is 50 ms. No dedupe:
+    /// the `TRIGGERED` flag is the vanilla guard against re-scheduling.
+    pub(super) fn queue_dispense(&mut self, pos: [i32; 3], now: Instant) {
+        let due = now + Duration::from_millis(200);
+        if self.pending_dispense.len() < MAX_DISPENSE_QUEUE {
+            self.pending_dispense.push_back((due, pos));
         }
     }
 
@@ -1175,6 +1191,10 @@ impl InstanceDir {
         // projectile's own tick moved and hit: a hit this tick gets its
         // first decrement in this same tick.
         self.sim_tick_arrow_decay();
+        // `DispenserBlock.tick` fires inside the pass, after the arrow
+        // tick phase: a dispensed arrow spawns with `fresh = false` and
+        // first moves on the next pass (`sim_spawn_arrow`).
+        self.sim_process_dispense(&ctx, now);
         self.sim_tick_hurting(&ctx, now);
         self.sim_tick_fangs(now);
         self.sim_tick_rockets(&ctx, now);
@@ -2865,6 +2885,21 @@ impl InstanceDir {
         }
         for pos in next_tick {
             self.sim.queue_gravity(pos);
+        }
+    }
+
+    /// `ServerLevel.tick`'s `blockTicks` phase for dispensers: every
+    /// due `scheduleTick(pos, 4)` runs `DispenserBlock.tick` →
+    /// `dispenseFrom` (`replication/command_blocks.rs`). The queue is
+    /// FIFO with non-decreasing dues, so a not-yet-due head blocks the
+    /// drain (the `sim_process_gravity` pattern).
+    fn sim_process_dispense(&mut self, ctx: &WorldCtx, now: Instant) {
+        while let Some(&(due, pos)) = self.sim.pending_dispense.front() {
+            if due > now {
+                break;
+            }
+            self.sim.pending_dispense.pop_front();
+            self.dispense_from(ctx, pos, now);
         }
     }
 

@@ -326,6 +326,9 @@ pub enum WorldOp {
     CommandBlocks {
         destroyed: Vec<([i32; 3], smolmc_world::Material)>,
         updated: Vec<([i32; 3], smolmc_world::Material)>,
+        /// `Items` container data of the non-strict placements that
+        /// carried block-entity NBT (`/setblock` only).
+        items: Vec<([i32; 3], Vec<(u8, pvp::Item)>)>,
     },
     /// The world's environment (`crate::env`) changed outside its task:
     /// recompute when it next needs a tick.
@@ -982,6 +985,10 @@ struct InstanceDir {
     portal_edits: Vec<([i32; 3], smolmc_world::Material)>,
     /// `SculkSensorBlockEntity` listener registry (`replication/vibration.rs`).
     vibration: vibration::VibrationSim,
+    /// Dispenser block state of `/setblock`-placed dispensers: the
+    /// `TRIGGERED` flag and the `Items` container
+    /// (`replication/command_blocks.rs`).
+    dispensers: HashMap<[i32; 3], command_blocks::DispenserState>,
     sync_next: Instant,
     item_packets: HashMap<i32, Vec<Vec<u8>>>,
     item_dirty: HashSet<i32>,
@@ -1519,6 +1526,7 @@ impl InstanceDir {
             subscribers: HashMap::new(),
             drops: items::Drops::default(),
             sim: entities::SimEntities::default(),
+            dispensers: HashMap::new(),
             fluids: fluids::FluidSim::default(),
             mobs: mobs::MobStore::default(),
             veh_pending: HashMap::new(),
