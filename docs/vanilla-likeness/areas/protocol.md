@@ -18,6 +18,7 @@ four failures. Their independent source review is pending. See
 | Cursor sync | `ServerPlayer.sendCarriedChange`, `AbstractContainerMenu.synchronizeCarriedToRemote`, `handleContainerClick` prediction seeding, `doClick` branches, `removed()`/`placeItemBackInInventory` | Pickup/swap/merge/outside-click/wrong-prediction/close/quick-move cursor contracts; diff-gated `SetCursorItem` + `ContainerSetSlot` (`protocol::packet_cursor`, 16 tests, 8 stock-verified) |
 | Configuration lifecycle | `ServerConfigurationPacketListenerImpl.startConfiguration`, `SynchronizeRegistriesTask`, `RegistrySynchronization`, `TagNetworkSerialization`, `RegistryDataLoader`, `Connection.exceptionCaught` | Brand-first start sequence, known-pack mismatch continuation, registry/tag payload shape (passing), out-of-order rejection with `genericReason` disconnects (`protocol::lifecycle_configuration`, 5 tests, 1 passing) |
 | Play-state entry | `ServerGamePacketListenerImpl.handleAcceptTeleportPacket`, `containsInvalidValues`, `tickPlayer` fly-kick (`getMaximumFlyingTicks`), `IdDispatchCodec` → `Connection.exceptionCaught` | Accept-teleport id gate / duplicate / invalid-values rows, fly-kick 80/81 threshold with packet-before-tick ordering, fault-reason `genericReason` disconnects (`protocol::lifecycle_play_entry`, 7 tests, 2 defect-reds) |
+| Sign editor pair | `SignBlock.useWithoutItem`/`openTextEdit`, `SignBlockEntity.getSlotPlayerIsFacing`/`updateSignText`, `ServerboundSignUpdatePacket` handler, `ChatFormatting` strip | OpenSignEditor actor-only recipient rule, FRONT/BACK slot matrix (90° inclusive), sign_update handling + BED sync, formatting strip, non-editor silence (`protocol::packet_sign_editor`, 11 tests, all defect-reds) |
 
 ## Campaign wave 1 (2026-12-20, protocol expansion)
 
@@ -107,6 +108,32 @@ before ack — join/replication area owner.
 | --- | --- | --- | --- | --- |
 | PLY-01 | MISSING | Unknown serverbound play packet id → `IdDispatchCodec:43` DecoderException → `Connection.exceptionCaught:110-153` with `getSending()==CLIENTBOUND` (server: `ServerConnectionListener:88/109`) → `ClientboundDisconnect(disconnect.genericReason)` before close | Silent close (EOF, zero Disconnect events); no disconnect packet | `connection_fault_unknown_play_packet_id_sends_generic_reason` |
 | PLY-02 | MISSING | Malformed codec (overlong varint id) → same fault path → `genericReason` DISCONNECT packet | Silent close; row 2 (invalid-UTF-8 chat) masked by row-1 abort | `connection_fault_malformed_packet_sends_generic_reason` |
+
+## Sign-editor defects (wave 1, 2026-12-20)
+
+`protocol::packet_sign_editor` integrated from gate-1 ACCEPT (automated
+non-author review; all nine areas accepted; slot matrix independently
+recomputed; lib.rs mtime anomaly resolved — overlay hash `fb0c1c37…`
+identical across both independent runs, no edit evidence). Final: 11 selected /
+0 passed / 11 failed exit 101 (shard-8bo0vi7o); all reds at intended
+assertions; the five earlier fixture-timeout masks resolved; six shared failure
+messages byte-identical between runs (no weakening). Recorded: the
+`setPlacedBy` test was REMOVED (coverage reduction — player-placed signs are
+unsupported at base: `replication/combat.rs:5592-5599` + `STATE_SHAPE[6908]=0`;
+re-test that branch if sign placement support lands). Stock gate: documented
+skip (frozen-stock movement acceptance for the exact `move_to` offsets
+unverified — module doc); mutation: nothing to kill while no production
+emitter/handler exists — re-run after a sign-editor implementation lands.
+Accepted bytes: `packet_sign_editor.rs` sha256 `0183807e…`, registration
+between `packet_hurt` and `state_transitions`. Cross-area candidates recorded
+for the world area: sign BlockEntityData sync absent at base (established
+`world::edge_chunks_blocks` test registered-red) + player-placed-sign rejection.
+
+| ID | Class | Vanilla expectation and source | Observed | Tests |
+| --- | --- | --- | --- | --- |
+| SGN-01 | MISSING | CB 0x3d `OpenSignEditor` to the interacting player only (`SignBlock.useWithoutItem:123-149` → `openTextEdit:178-181` → `ServerPlayer.java:1506-1509`), FRONT/BACK slot derivation (`SignBlockEntity.java:69-83`, `Mth.java:258` — `degreesDifferenceAbs ≤ 90` inclusive) | Editor packet never emitted for any of the 7 use/slot/gate rows | `sign_use_sends_open_sign_editor_to_actor_only`, `…from_{south,north,east,west}…`, `…reopened_by_same_player…`, `second_use_while_first_player_editing…` |
+| SGN-02 | MISSING | SB 0x3e handler (`ServerGamePacketListenerImpl.java:2374-2399` → `SignBlockEntity.updateSignText:149-159` uuid gate → store + `sendBlockUpdated(pos,state,state,3)` → BlockEntityData to trackers, `SignBlockEntity.java:266-268`; formatting strip `ChatFormatting.java:12,26-28` — '§z' survives) | Handler and sign BlockEntityData sync absent | `sign_update_by_placer…`, `sign_update_strips_formatting…`, `sign_update_at_non_sign_position_is_noop` |
+| SGN-03 | DISCREPANCY | Vanilla ACCEPTS a valid 0x3e from a non-editor silently (warn-only, `SignBlockEntity.java:156-157`) | SmolMC actively disconnects: `lib.rs:3651-3654` resetLastActionTime arm does not consume → `play.rs:235` UnexpectedPacket → malformed-packet disconnect | `sign_update_from_other_player_is_ignored` |
 
 ## Stock reference cross-check (setup-blocked, Awaiting validation)
 

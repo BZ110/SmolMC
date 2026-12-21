@@ -10,6 +10,7 @@ mod lifecycle_configuration;
 mod lifecycle_play_entry;
 mod packet_cursor;
 mod packet_hurt;
+mod packet_sign_editor;
 mod state_transitions;
 mod stock_reference;
 
