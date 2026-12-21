@@ -22,6 +22,7 @@ mod packet_sb_cookie;
 mod packet_sb_ignore_paths;
 mod packet_sb_ignore_paths_ext;
 mod packet_sb_ping;
+mod packet_sb_signed_command;
 mod packet_sign_editor;
 mod saved_position;
 mod state_transitions;

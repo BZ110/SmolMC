@@ -33,6 +33,7 @@ four failures. Their independent source review is pending. See
 | SB ignore-path extension (SBI-02 group) | 12 registered SB ids whose vanilla handlers silently no-op on gate failure (0x44 log-only debug, 0x33 CLOSED_SCREEN/unknown-tab, 0x17 store-only, 0x3f/0x40 spectator-gated, 0x11 menu-button gate, 0x31 AnvilMenu gate, 0x34 MerchantMenu gate, 0x32 DECLINED w/o required pack, 0x02/0x19 non-op tag-query gate, 0x23 not-in-boat) + truncated-fault liveness | Per-id transport-class liveness (must NOT close) ×16 + exact per-id truncated-fault reason ×1; scout corrections re-verified from unz (0x3f absent = `[0x3f][0x00]`, 0x44 NO payload flag byte, 0x02 pos = ONE packed long); H2 resolved cross-area (world proves SetCamera CB) (`protocol::packet_sb_ignore_paths_ext`, 34 tests, 17 stock-verified) |
 | SB cookie response (play) | `ServerboundCookieResponsePacket` (0x15; identifier + nullable `byteArray(5120)` payload), `ServerCommonPacketListenerImpl.handleCookieResponse:118-121` UNCONDITIONAL disconnect `multiplayer.disconnect.unexpected_query_response` (`:40`; SGPLI has no override) | Empty-key identifier boundary, tick_end ordering/liveness, truncated-body + invalid-key decode faults (wrapped `genericReason`), payload threshold 5120 accepted / 5121 rejected (wire VarInt `0x81 0x28`), trailing-bytes PacketDecoder reason, sender-only disconnect with healthy watcher; ZERO server-side cookie REQUEST send sites recorded (`protocol::packet_sb_cookie`, 16 tests, 8 stock-verified) |
 | Adv-mode SB decode faults (0x37/0x38) | `ServerboundSetCommandBlockPacket` (pos = SINGLE BE i64 `BlockPos.asLong`, Y at offset 0 — scout's three-varint gloss falsified), `readEnum` no-bounds-check AIOOBE branch (Mode max 2), `ServerboundSetCommandMinecartPacket` (varint + utf + bool); gate `canUseGameMasterBlocks()` = instabuild && permission≥2 (covered-by-world, both conjuncts × both ids pinned) | Truncated-body + enum-bounds decode faults → exact `genericReason[Internal Exception: …Failed to decode packet 'serverbound/minecraft:set_command_block'|'set_command_minecart']`; encoder self-check (caught a real BlockPos.asLong Y-offset error in authoring); gate matrix/silent paths declared covered-by-world (`protocol::packet_sb_adv_mode`, 7 tests, 3 stock-verified) |
+| Signed chat command SB (0x08) | `ServerboundChatCommandSignedPacket` composite (STRING_UTF8 command | INSTANT 8B BE | salt LONG | ArgumentSignatures list(8) | LastSeenMessages.Update = VarInt offset + fixedBitSet(20) 3 raw bytes + BYTE checksum); `LastSeenMessagesValidator` branch order (offset/window/ack-on-null/checksum); H3 DETERMINABLE — valid path executes on the reference profile (`enforceSecureProfile` gate only on the 0x07 path; `/list` zero SignedArgument nodes) | 4 isolated validator-branch disconnects (`chat_validation_failed`), truncated genericReason, checksum-1 equality-branch valid execution (checksum-0 + signature-mismatch covered-by-world); stock 6/6 live-verified incl. `/list` execution (`protocol::packet_sb_signed_command`, 12 tests, 6 stock-verified) |
 
 ## Campaign wave 1 (2026-12-20, protocol expansion)
 
@@ -595,6 +596,44 @@ integration), registration between `packet_sb_abilities` and
 | ID | Class | Vanilla expectation and source | Observed | Tests |
 | --- | --- | --- | --- | --- |
 | ADV-01 | MISSING | Decode faults on 0x37/0x38 (truncated body; mode ordinal > 2 → readEnum AIOOBE) render `disconnect.genericReason[Internal Exception: …DecoderException: Failed to decode packet 'serverbound/minecraft:set_command_block'|'set_command_minecart']` (IdDispatchCodec.java:27-45 → Connection.java:110-122) + close | No arm for 0x37/0x38 in any SB layer → bare close with NO Disconnect packet (`left: []`) | `set_command_block_truncated_body_fails_decode`, `set_command_minecart_truncated_body_fails_decode`, `set_command_block_mode_ordinal_above_range_fails_decode` (all `_smolmc`; `_stock` twins green); repro filter `vanilla_likeness::protocol::packet_sb_adv_mode::` |
+
+## Signed-chat-command defects (wave 3, 2026-12-21)
+
+`protocol::packet_sb_signed_command` integrated from gate-1 ACCEPT — all four
+gates (automated non-author review; source-first unz reconstruction; H3
+DETERMINABLE — the valid path executes on the reference profile because the
+`enforceSecureProfile` gate exists only on the 0x07 path and `/list` has zero
+SignedArgument-typed nodes, verified doubly via MessageArgument/ListPlayersCommand).
+Final: 12 tests (6 scenarios × {smolmc, stock}); smolmc shard-g2xzyhtu 0
+passed / 6 failed / 6 ignored exit 101 — ALL reds ONE root cause (0x08 entry
+absent → bare close, no reason packet); stock shard-h_g_uwv_ 6/6 exit 0
+threads=2 41.58s (all six named ok — incl. the checksum-1 equality-branch
+valid row proving `/list` execution + `commands.list.players` on the wire, and
+the exact genericReason rendering for the truncated row). Negative control
+(throwaway, deleted; logs retained mut-negative-control.log/mut-pre-hashes.txt):
+minimal arm-addition (ChatValidationFailed + 0x08 arm + Disconnect key +
+lib.rs mapping) → 4 negative rows flip GREEN; valid + truncated stay RED on
+DIFFERENT observables (class-specific specificity audited — the mutant
+implements only the validation-disconnect observable). Validator's gates 2-3
+were PENDING on a missed log search; coordinator located the intact run dirs
+and the validator re-verified them in full (counts, first-messages, panic
+lines, overlay bytes, lib.rs pre-hash corroboration). Dedup: checksum-0
+IGNORE_CHECKSUM + signature-mismatch covered-by-world (edge_waudit_net_handlers
+:723-764, pre-existing red same root); 0x09 validator path disjoint; truncated
+row mirrors the 0x14/0x35 convention with a distinct reason string. H3-adjacent
+uncovered (declared): re-ack throw (needs server-sent signed chat — unreachable
+offline), signature-material depth, 0x0a reset interaction, keepalive mask.
+Cosmetic nits recorded NOT fixed (integration reproduces reviewed bytes):
+:161 unused import `Client`; cite drift IdDispatchCodec :27-45 (cited 26-43),
+readCount :459-467 (cited 456-467); pre-existing mod.rs tail disorder out of
+slice. Accepted bytes: `packet_sb_signed_command.rs` sha256 `b10edab8…`
+(unchanged at integration), registration between `packet_sb_ping` and
+`packet_sign_editor`. Fixing the reds requires a separately authorized
+IMPLEMENT slice.
+
+| ID | Class | Vanilla expectation and source | Observed | Tests |
+| --- | --- | --- | --- | --- |
+| SGC-01 | MISSING (×6, one root) | 0x08 chat_command_signed: validator-branch faults (offset/window/ack-on-null/checksum) → Disconnect `multiplayer.disconnect.chat_validation_failed` (LastSeenMessagesValidator:40/51/59/76 → SGPLI:1907-1909, key :244); truncated body → genericReason wrap; valid checksum-0/1 → command executes (H3 chain) | No 0x08 arm in any SB layer → bare close, NO reason packet (4 negatives + truncated `left: []`); valid row: no execution, no output | `signed_command_{bad_checksum,offset_overflow,ack_unknown,window_overflow,valid_checksum_runs_command,truncated_body_fails_decode}` (both `_smolmc`/`_stock`); repro filter `vanilla_likeness::protocol::packet_sb_signed_command::` |
 
 ## Stock reference cross-check (setup-blocked, Awaiting validation)
 
