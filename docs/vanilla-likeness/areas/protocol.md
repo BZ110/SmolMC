@@ -32,6 +32,7 @@ four failures. Their independent source review is pending. See
 | ItemFrame map data (CB 0x34 frame path) | `ServerEntity.java:111-137` frame gate `tickCount % 10`, dimension-wide `level.players()` recipients (no tracking filter), `MapItemSavedData.tickCarriedBy` FRAME decoration (registry id 1), no-patch-on-resend invariant (no repaint source once framed) | Watcher first-packet full contract (mapId 0, full 128×128 patch, exactly [FRAME] geometry), outside-area drop branch, resend invariants (NO periodicity asserted — frozen-world wall-clock emission, see wave note); 3 smolmc reds = setup masks behind MAP-01 (`protocol::packet_map_itemframe`, 6 tests, 3 stock-verified) |
 | SB ignore-path extension (SBI-02 group) | 12 registered SB ids whose vanilla handlers silently no-op on gate failure (0x44 log-only debug, 0x33 CLOSED_SCREEN/unknown-tab, 0x17 store-only, 0x3f/0x40 spectator-gated, 0x11 menu-button gate, 0x31 AnvilMenu gate, 0x34 MerchantMenu gate, 0x32 DECLINED w/o required pack, 0x02/0x19 non-op tag-query gate, 0x23 not-in-boat) + truncated-fault liveness | Per-id transport-class liveness (must NOT close) ×16 + exact per-id truncated-fault reason ×1; scout corrections re-verified from unz (0x3f absent = `[0x3f][0x00]`, 0x44 NO payload flag byte, 0x02 pos = ONE packed long); H2 resolved cross-area (world proves SetCamera CB) (`protocol::packet_sb_ignore_paths_ext`, 34 tests, 17 stock-verified) |
 | SB cookie response (play) | `ServerboundCookieResponsePacket` (0x15; identifier + nullable `byteArray(5120)` payload), `ServerCommonPacketListenerImpl.handleCookieResponse:118-121` UNCONDITIONAL disconnect `multiplayer.disconnect.unexpected_query_response` (`:40`; SGPLI has no override) | Empty-key identifier boundary, tick_end ordering/liveness, truncated-body + invalid-key decode faults (wrapped `genericReason`), payload threshold 5120 accepted / 5121 rejected (wire VarInt `0x81 0x28`), trailing-bytes PacketDecoder reason, sender-only disconnect with healthy watcher; ZERO server-side cookie REQUEST send sites recorded (`protocol::packet_sb_cookie`, 16 tests, 8 stock-verified) |
+| Adv-mode SB decode faults (0x37/0x38) | `ServerboundSetCommandBlockPacket` (pos = SINGLE BE i64 `BlockPos.asLong`, Y at offset 0 — scout's three-varint gloss falsified), `readEnum` no-bounds-check AIOOBE branch (Mode max 2), `ServerboundSetCommandMinecartPacket` (varint + utf + bool); gate `canUseGameMasterBlocks()` = instabuild && permission≥2 (covered-by-world, both conjuncts × both ids pinned) | Truncated-body + enum-bounds decode faults → exact `genericReason[Internal Exception: …Failed to decode packet 'serverbound/minecraft:set_command_block'|'set_command_minecart']`; encoder self-check (caught a real BlockPos.asLong Y-offset error in authoring); gate matrix/silent paths declared covered-by-world (`protocol::packet_sb_adv_mode`, 7 tests, 3 stock-verified) |
 
 ## Campaign wave 1 (2026-12-20, protocol expansion)
 
@@ -560,6 +561,40 @@ cited (.agent-state/SCOUT_PROTOCOL_RESIDUAL.md §3). Post-acceptance delta
 | ID | Class | Vanilla expectation and source | Observed | Tests |
 | --- | --- | --- | --- | --- |
 | HRT-01 | DISCREPANCY | Arrow-hit HurtAnimation yaw = `Mth.atan2(−dz,−dx)`-derived from the projectile's launch deltaMovement (`LivingEntity.dealDefaultKnockback:1385-1389` + `ServerPlayer.indicateDamage:2312-2315`; window [−95.0707, −92.963] for the fixture geometry) | Unattributed-branch `hurt_yaw = 0.` hardcoded (`replication/combat.rs` `finish_damage(…, None)` path; s71 fixed knockback direction, not the attribution) — red at the yaw-window assertion | `hurt_animation_projectile_arrow_minus_delta_movement` (`_smolmc` + `_stock` twin green); repro filter `vanilla_likeness::protocol::packet_hurt::` |
+
+## Adv-mode decode-fault defects (wave 3, 2026-12-21)
+
+`protocol::packet_sb_adv_mode` integrated from gate-1 ACCEPT (automated
+non-author review; all 10 claims re-derived from unz/ — wire contracts incl.
+the SINGLE BE i64 pos correction (BlockPos.asLong, Y at offset 0; the scout's
+three-varint gloss falsified), readEnum no-bounds AIOOBE branch, fault
+rendering chain, gate conjuncts; covered-by-world honesty verified across the
+three world files pinning both gate conjuncts for both ids). Final: 7 tests
+(3 fault scenarios × {smolmc, stock} + 1 encoder self-check); smolmc
+shard-a2ulvy9u 1 passed / 3 failed / 3 ignored exit 101 — 3 reds MISSING
+bare-close `left: []` at :173 (ADV-01, same root class as PLY-01/SBI-01);
+stock shard-e08jwnte 3/3 exit 0 threads=1 (exact genericReason strings
+live-verified). Self-check non-vacuity EMPIRICALLY proven: shard-7evwfql_
+(self-check FAILED at :327 on the author's wrong Y-offset constant; passes on
+final bytes). Controls N1/N2 (throwaway, deleted; logs retained): N1 minimal
+correct handler → all 3 flip GREEN (genuine MISSING, satisfiable); N2
+permissive arm → all 3 stay RED with a DIFFERENT failure mode (until-timeout —
+the permissive arm accepts faulted frames without decoding) = the rows demand
+the fault-disconnect CONTRACT, not mere arm presence. Formal mutation DEFERRED
+(no production arm; precedent sb-ping/cursor/sign; rerun trigger = a 0x37/0x38
+implementation slice). Gate matrix / silent paths / success+data-sync
+declared covered-by-world (edge_waudit_net_rules, edge_waudit_res_minecart,
+edge_wres_perm_handlers). F-3 cosmetic nit recorded, NOT fixed (integration
+reproduces the reviewed bytes exactly): candidate :189/:249 say
+"ReaderIndexOutOfBounds"; netty's actual throw is the IndexOutOfBounds…
+subclass — immaterial (cause class not rendered; exact string stock-verified).
+Accepted bytes: `packet_sb_adv_mode.rs` sha256 `ba90752c…` (unchanged at
+integration), registration between `packet_sb_abilities` and
+`packet_sb_cookie`.
+
+| ID | Class | Vanilla expectation and source | Observed | Tests |
+| --- | --- | --- | --- | --- |
+| ADV-01 | MISSING | Decode faults on 0x37/0x38 (truncated body; mode ordinal > 2 → readEnum AIOOBE) render `disconnect.genericReason[Internal Exception: …DecoderException: Failed to decode packet 'serverbound/minecraft:set_command_block'|'set_command_minecart']` (IdDispatchCodec.java:27-45 → Connection.java:110-122) + close | No arm for 0x37/0x38 in any SB layer → bare close with NO Disconnect packet (`left: []`) | `set_command_block_truncated_body_fails_decode`, `set_command_minecart_truncated_body_fails_decode`, `set_command_block_mode_ordinal_above_range_fails_decode` (all `_smolmc`; `_stock` twins green); repro filter `vanilla_likeness::protocol::packet_sb_adv_mode::` |
 
 ## Stock reference cross-check (setup-blocked, Awaiting validation)
 
