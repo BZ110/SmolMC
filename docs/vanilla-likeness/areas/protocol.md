@@ -14,6 +14,19 @@ four failures. Their independent source review is pending. See
 | Play bootstrap | `server/players/PlayerList.java` `placeNewPlayer`, `sendLevelInfo` | Login identity, game mode/rules, abilities, initial slot and permissions, teleport, dimensions, spawn, server data, initial time and world border |
 | Initial synchronization | `ServerPlayer.initInventoryMenu`, `AbstractContainerMenu.sendAllDataToRemote`, `ServerRecipeBook.sendInitialRecipeBook` | Initial inventory shape/state, recipe book order, initial ticking state and effects |
 | Joining a peer | `PlayerList.placeNewPlayer`, `ClientboundPlayerInfoUpdatePacket.createPlayerInitializing` | Join announcement recipient and player info actions |
+| Hurt animation | `ServerPlayer.indicateDamage`, `LivingEntity.indicateDamage` (no-op), `Mth.atan2` fast table, `dealDefaultKnockback`, `hurtServer` cooldown, `no_knockback.json` | Victim-only packet with vanilla yaw formula; 15-row geometry matrix incl. unwrapped west, third-party recipient rule, mob non-emission rule, shield/cooldown/crit gates (`protocol::packet_hurt`, 9 tests) |
+
+## Campaign wave 1 (2026-12-20, protocol expansion)
+
+`protocol::packet_hurt` integrated from gate-1 ACCEPT (automated non-author review):
+SmolMC 8 passed / 0 failed / 1 ignored exit 0; stock witness 1/1 against live
+vanilla 26.3; mutation killed (rotation-sign flip, control green, source restored).
+Gate evidence: `shard-06_x59u0`, `shard-yntkw4gn`, `mutation-f6jy67r5`; accepted
+bytes `packet_hurt.rs` sha256 `359aa2b9…`, `mod.rs` `f2b0b804…`. Non-blocking
+review findings F1–F6 tracked in `.agent-state/PROTOCOL_CAMPAIGN.md` (doc-block on
+the self-check anchor test, LIMITS blocks, cooldown comment 17→19, untested margin
+claim, and a coverage-gap group: projectile −deltaMovement direction, partial-damage
+path, partially-blocked hit — deferred as a follow-up slice).
 
 ## Stock reference cross-check (setup-blocked, Awaiting validation)
 
