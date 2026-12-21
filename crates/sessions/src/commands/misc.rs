@@ -356,8 +356,10 @@ pub fn playsound(ctx: &mut Ctx<'_>) -> R {
         } else {
             (pos, volume)
         };
+        // `/playsound` sends `Holder.direct` (PlaySoundCommand.java:78) —
+        // always the inline wire form, even for built-in names.
         let packet =
-            smolmc_protocol_777::pvp::positioned_sound(&sound, at, seed, source, vol, pitch);
+            smolmc_protocol_777::pvp::positioned_sound_direct(&sound, at, seed, source, vol, pitch);
         ctx.send_to(t, packet);
         played.push(t.clone());
     }

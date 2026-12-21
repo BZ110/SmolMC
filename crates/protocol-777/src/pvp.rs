@@ -1,5 +1,65 @@
 //! Narrow protocol-777 PvP codecs. Provenance: docs/M3_PROTOCOL_EVIDENCE.md.
 use crate::{ProtocolError as E, Reader, login::Encoder};
+
+/// Generated built-in sound registry table (scripts/vanilla_likeness/derive_sound_ids.py
+/// from the 26.3 datagen `registries.json`): name -> runtime id in bootstrap order.
+#[path = "sound_ids.rs"]
+pub mod sound_ids;
+
+/// Sound-event holder for `ClientboundSoundPacket`/`ClientboundSoundEntityPacket`.
+///
+/// VANILLA: `SoundEvent.STREAM_CODEC = ByteBufCodecs.holder(Registries.SOUND_EVENT,
+/// DIRECT_STREAM_CODEC)` (unz sounds/SoundEvent.java:22). The holder codec writes
+/// `VarInt(runtimeId + 1)` for a REFERENCE holder and `VarInt 0` + inline value for
+/// a DIRECT holder (unz network/codec/ByteBufCodecs.java:738-744). Built-in
+/// `SoundEvents` are REFERENCE holders (unz sounds/SoundEvents.java:1952-1954
+/// `Registry.register`), and `minecraft:sound_event` is not synchronized, so the
+/// client resolves ids locally in the same bootstrap order (unz
+/// resources/RegistryDataLoader.java:101). Unknown (non-vanilla) names keep the
+/// inline DIRECT fallback: tag 0 + identifier + no fixed range (built-ins are
+/// variable-range, `createVariableRangeEvent`).
+fn write_sound_holder(o: &mut Encoder, name: &str) {
+    match sound_ids::sound_event_id(name) {
+        Some(id) => o.varint(id + 1),
+        None => {
+            o.varint(0);
+            o.string(name);
+            o.boolean(false);
+        }
+    }
+}
+
+/// Holder for the `/playsound` command path ONLY. Vanilla
+/// `PlaySoundCommand.playSound` builds `Holder.direct(SoundEvent.
+/// createVariableRangeEvent(id))` for ANY requested identifier
+/// (unz server/commands/PlaySoundCommand.java:78) and sends it through
+/// `ClientboundSoundPacket`, so the wire form is always DIRECT: `VarInt 0` +
+/// inline identifier + no fixed range — even for built-in names. Gameplay
+/// paths differ: `Level.playSound` wraps the built-in registry holder
+/// (`BuiltInRegistries.SOUND_EVENT.wrapAsHolder`, unz world/level/Level.java
+/// :370-372) which encodes as `VarInt(runtimeId + 1)` (see
+/// [`write_sound_holder`]).
+pub fn positioned_sound_direct(
+    name: &str,
+    position: [f64; 3],
+    seed: i64,
+    source: i32,
+    volume: f32,
+    pitch: f32,
+) -> Vec<u8> {
+    let mut o = Encoder::new(0x77);
+    o.varint(0);
+    o.string(name);
+    o.boolean(false);
+    o.varint(source);
+    for v in position {
+        o.raw(&((v * 8.) as i32).to_be_bytes());
+    }
+    o.raw(&volume.to_be_bytes());
+    o.raw(&pitch.to_be_bytes());
+    o.raw(&seed.to_be_bytes());
+    o.finish()
+}
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
     Attack(i32),
@@ -1162,8 +1222,8 @@ pub fn magic_critical(id: i32) -> Vec<u8> {
     o.finish()
 }
 
-/// Inline named sound holder avoids copying the static sound registry. The
-/// vanilla holder codec uses tag 0 for an inline sound event.
+/// Default volume/pitch 1.0 positioned sound; the holder encoding follows
+/// vanilla (`write_sound_holder`: registry reference for built-ins).
 pub fn sound(name: &str, position: [f64; 3], seed: i64) -> Vec<u8> {
     player_sound(name, position, seed, 1., 1.)
 }
@@ -1216,9 +1276,7 @@ pub fn positioned_sound(
     pitch: f32,
 ) -> Vec<u8> {
     let mut o = Encoder::new(0x77);
-    o.varint(0);
-    o.string(name);
-    o.boolean(false);
+    write_sound_holder(&mut o, name);
     o.varint(source);
     for v in position {
         o.raw(&((v * 8.) as i32).to_be_bytes());
@@ -1240,9 +1298,7 @@ pub fn sound_entity(
     pitch: f32,
 ) -> Vec<u8> {
     let mut o = Encoder::new(0x76);
-    o.varint(0);
-    o.string(name);
-    o.boolean(false);
+    write_sound_holder(&mut o, name);
     o.varint(source);
     o.varint(entity);
     o.raw(&volume.to_be_bytes());
@@ -1371,4 +1427,51 @@ fn sheep_feedback_matches_the_vanilla_777_codec_vectors() {
         block_break_effect([0; 3], 9),
         [0x2f, 0, 0, 7, 209, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 9, 0]
     );
+}
+
+#[cfg(test)]
+#[test]
+fn sound_holder_wire_forms_match_the_vanilla_codec() {
+    // `SoundEvent.STREAM_CODEC` holder: REFERENCE -> VarInt(runtimeId + 1).
+    // entity.player.hurt has runtime id 1316 in the 26.3 sound_event registry
+    // (datagen registries.json via derive_sound_ids.py); varint(1317) = A5 0A.
+    let hurt = positioned_sound("entity.player.hurt", [0.5, 64.0, 0.5], 0, 7, 1.0, 1.0);
+    let mut expect = vec![0x77, 0xa5, 0x0a, 0x07];
+    // (int)(coord * 8): x/z = 4, y = 512.
+    expect.extend_from_slice(&[0, 0, 0, 4]);
+    expect.extend_from_slice(&[0, 0, 2, 0]);
+    expect.extend_from_slice(&[0, 0, 0, 4]);
+    expect.extend_from_slice(&1.0f32.to_be_bytes());
+    expect.extend_from_slice(&1.0f32.to_be_bytes());
+    expect.extend_from_slice(&0i64.to_be_bytes());
+    assert_eq!(hurt, expect);
+    // Namespaced call-site form resolves through the same table.
+    assert_eq!(
+        positioned_sound(
+            "minecraft:entity.player.hurt",
+            [0.5, 64.0, 0.5],
+            0,
+            7,
+            1.0,
+            1.0
+        ),
+        hurt
+    );
+    // sound_entity uses the same holder prefix (0x76 packet).
+    let ent = sound_entity("entity.player.hurt", 9, 0, 7, 1.0, 1.0);
+    assert_eq!(&ent[..3], &[0x76, 0xa5, 0x0a]);
+    // Unknown names keep the inline DIRECT fallback: tag 0 + identifier +
+    // no fixed range (boolean false).
+    let custom = positioned_sound("smolmc:custom", [0.5, 64.0, 0.5], 0, 7, 1.0, 1.0);
+    assert_eq!(&custom[..2], &[0x77, 0x00]);
+    assert_eq!(custom[2], 13);
+    assert_eq!(&custom[3..16], b"smolmc:custom");
+    assert_eq!(custom[16], 0);
+    // `/playsound` command path is always DIRECT (`Holder.direct`,
+    // PlaySoundCommand.java:78), even for built-in names.
+    let direct = positioned_sound_direct("entity.player.hurt", [0.5, 64.0, 0.5], 0, 7, 1.0, 1.0);
+    assert_eq!(&direct[..2], &[0x77, 0x00]);
+    assert_eq!(direct[2], 18);
+    assert_eq!(&direct[3..21], b"entity.player.hurt");
+    assert_eq!(direct[21], 0);
 }

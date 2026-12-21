@@ -1369,8 +1369,24 @@ async fn pump(
                 }
             }
             0x77 => {
-                assert_eq!(r.varint().unwrap(), 0);
-                let name = r.string(128).unwrap();
+                // Holder<SoundEvent> wire: REFERENCE = VarInt(runtimeId + 1)
+                // (ByteBufCodecs.java:738-744; the sound registry is not
+                // synchronized, so resolve the name locally in bootstrap
+                // order); INLINE fallback = VarInt 0 + identifier +
+                // boolean(false), unknown names only.
+                let holder = r.varint().unwrap();
+                let owned;
+                let name = if holder == 0 {
+                    let inline = r.string(128).unwrap();
+                    assert!(!r.boolean().unwrap());
+                    inline
+                } else {
+                    owned = format!(
+                        "minecraft:{}",
+                        smolmc_protocol_777::pvp::sound_ids::SOUND_EVENTS[(holder - 1) as usize]
+                    );
+                    owned.as_str()
+                };
                 let chest = matches!(
                     name,
                     "minecraft:block.chest.open" | "minecraft:block.chest.close"
@@ -1379,7 +1395,6 @@ async fn pump(
                 let entity_sound = name.starts_with("minecraft:entity.");
                 let item_sound = name.starts_with("minecraft:item.");
                 assert!(block || entity_sound || item_sound);
-                assert!(!r.boolean().unwrap());
                 let cat = r.varint().unwrap();
                 assert!(matches!(cat, 4..=7));
                 r.take(12).unwrap();
