@@ -4925,6 +4925,61 @@ impl InstanceDir {
             if !gameplay::in_sweep(source, target, other) {
                 continue;
             }
+            if mob.kind == crate::replication::mobs::MobKind::ArmorStand {
+                // `Player.doSweepAttack` skips marker stands
+                // (`ArmorStand.isMarker()`); a plain stand takes
+                // `hurtServer` with the player's melee source —
+                // `#minecraft:can_break_armor_stand` ⊇
+                // `#minecraft:is_player_attack` — so the
+                // `ArmorStand.hurtServer` gates run: an invisible or
+                // `Invulnerable` stand refuses the hit, an adventure
+                // attacker cannot break (`mayBuild`), a creative player
+                // breaks it at once, otherwise `gameTime - lastHit > 5`
+                // wobbles (entity event 32, `lastHit` advances) and a
+                // second hit inside 5 ticks runs `brokenByPlayer`.
+                let (marker, invisible, invulnerable, viewers) = (
+                    mob.stand_marker,
+                    mob.stand_invisible,
+                    mob.stand_invulnerable,
+                    mob.viewers.clone(),
+                );
+                let (mode, config) = self
+                    .members
+                    .get(&id)
+                    .and_then(|m| m.game.as_ref())
+                    .map(|g| {
+                        let game = g.lock().unwrap();
+                        (game.mode, game.item_config)
+                    })
+                    .unwrap_or((0, gameplay::ItemConfig::default()));
+                if marker || invisible || (invulnerable && mode != 1) || mode == 2 {
+                    continue;
+                }
+                if mode == 1 {
+                    // Creative breaks the stand at once (no wobble).
+                    if let Some(mob) = self.mobs.entities.remove(&candidate) {
+                        self.break_stand(candidate, mob.position, mob.viewers, false, true, config);
+                    }
+                    continue;
+                }
+                let game_time = self.current_game_time(sweep_now);
+                let last_hit = self
+                    .mobs
+                    .entities
+                    .get(&candidate)
+                    .map_or(i64::MIN, |m| m.last_hit);
+                if game_time.saturating_sub(last_hit) > 5 {
+                    // Wobble — event 32 to the stand's viewers.
+                    if let Some(m) = self.mobs.entities.get_mut(&candidate) {
+                        m.last_hit = game_time;
+                    }
+                    self.broadcast_mob(&viewers, vec![pvp::entity_event(candidate, 32)]);
+                } else if let Some(mob) = self.mobs.entities.remove(&candidate) {
+                    // `brokenByPlayer` — item + sound + particles + kill.
+                    self.break_stand(candidate, mob.position, mob.viewers, true, true, config);
+                }
+                continue;
+            }
             let victim = crate::enchant::Victim {
                 undead: mob.kind.undead(),
                 arthropod: mob.kind.is_arthropod(),
@@ -4953,9 +5008,15 @@ impl InstanceDir {
         }
         self.sound(id, gameplay::AttackKind::Sweep.sound(), source.position);
         let axes = gameplay::yaw_axes(source.rotation[0]);
+        // `Player.doSweepAttack` sends the SWEEP_ATTACK particle at
+        // `this.getY(0.5D)` = `position.y + (double) getBbHeight() * 0.5`
+        // (`Entity.getY`); the player's `bbHeight` is 1.8F standing and
+        // 1.5F crouching (`Avatar.POSES` via `getDefaultDimensions`).
+        // `f64::from(1.8f32) * 0.5` = 0.8999999761581421, not 0.9.
+        let bb_height = if source.crouching { 1.5f32 } else { 1.8f32 };
         let pos = [
             source.position[0] + axes[0],
-            source.position[1] + if source.crouching { 0.75 } else { 0.9 },
+            source.position[1] + f64::from(bb_height) * 0.5,
             source.position[2] + axes[1],
         ];
         self.effects(

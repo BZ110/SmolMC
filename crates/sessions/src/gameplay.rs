@@ -1729,15 +1729,20 @@ impl State {
         self.known_movement = std::array::from_fn(|i| position[i] - self.known_position[i]);
         self.known_position = position;
         self.moved_this_tick = true;
-        let supported = self.terrain.as_ref().map_or(position[1] <= 64.01, |t| {
-            t.grounded(position, pose.crouching)
-        });
         let tick = self.tick(now);
         if self.effects.resets_fall_distance() && tick != self.fall_tick {
             self.fall_distance = 0.;
         }
         self.fall_tick = tick;
-        if supported {
+        // `Entity.checkFallDamage`: a downward move adds to the fall
+        // distance; the move packet's own `onGround` flag resets it
+        // (`doCheckFallDamage` → `checkFallDamage`), and an upward move
+        // resets via `resetFallDistance` (`handlePlayerPositionChange`).
+        // The terrain probe never gates a server player's fall:
+        // `canCriticalAttack` reads the same packet flag through
+        // `onGround()`, which `setOnGroundWithMovement` sets from the
+        // packet.
+        if pose.on_ground {
             self.fall_distance = 0.;
         } else if position[1] < self.previous_y {
             self.fall_distance += self.previous_y - position[1];
@@ -1757,7 +1762,12 @@ impl State {
             }
         }
         self.motion_y = position[1];
-        self.motion_ground = supported;
+        // `setOnGroundWithMovement` (handlePlayerPositionChange): the move
+        // packet's `onGround` flag is the server's ground state —
+        // `canCriticalAttack`/`isSweepAttack` read it, never the terrain
+        // probe. The connection mirror's probe-based flag must not
+        // override it (classification reads `motion_state().2`).
+        self.motion_ground = pose.on_ground;
         // Classic arena policy: settle contact before a same-phase hit. An
         // airborne falling vector must not survive a confirmed roof landing.
         // This is the ordinary post-contact vanilla gravity/drag value; the
@@ -1779,6 +1789,13 @@ impl State {
     ) -> (f32, bool) {
         let prev_pos = self.known_position;
         let prev_fall = self.fall_distance;
+        // `setOnGroundWithMovement` (handlePlayerPositionChange): the
+        // packet's own `onGround` flag is the ground state `pose`/
+        // `canCriticalAttack`/`isSweepAttack` consume; the connection
+        // mirror's terrain-probe flag in the replica snapshot must not
+        // override it.
+        let mut pose = pose;
+        pose.on_ground = packet_on_ground;
         self.pose(pose, now);
         let in_climbable_or_water = self.terrain.as_ref().is_some_and(|t| {
             let bx = pose.position[0].floor() as i32;
