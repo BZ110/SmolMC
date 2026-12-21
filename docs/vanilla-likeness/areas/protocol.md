@@ -16,6 +16,7 @@ four failures. Their independent source review is pending. See
 | Joining a peer | `PlayerList.placeNewPlayer`, `ClientboundPlayerInfoUpdatePacket.createPlayerInitializing` | Join announcement recipient and player info actions |
 | Hurt animation | `ServerPlayer.indicateDamage`, `LivingEntity.indicateDamage` (no-op), `Mth.atan2` fast table, `dealDefaultKnockback`, `hurtServer` cooldown, `no_knockback.json` | Victim-only packet with vanilla yaw formula; 15-row geometry matrix incl. unwrapped west, third-party recipient rule, mob non-emission rule, shield/cooldown/crit gates (`protocol::packet_hurt`, 9 tests) |
 | Cursor sync | `ServerPlayer.sendCarriedChange`, `AbstractContainerMenu.synchronizeCarriedToRemote`, `handleContainerClick` prediction seeding, `doClick` branches, `removed()`/`placeItemBackInInventory` | Pickup/swap/merge/outside-click/wrong-prediction/close/quick-move cursor contracts; diff-gated `SetCursorItem` + `ContainerSetSlot` (`protocol::packet_cursor`, 16 tests, 8 stock-verified) |
+| Configuration lifecycle | `ServerConfigurationPacketListenerImpl.startConfiguration`, `SynchronizeRegistriesTask`, `RegistrySynchronization`, `TagNetworkSerialization`, `RegistryDataLoader`, `Connection.exceptionCaught` | Brand-first start sequence, known-pack mismatch continuation, registry/tag payload shape (passing), out-of-order rejection with `genericReason` disconnects (`protocol::lifecycle_configuration`, 5 tests, 1 passing) |
 
 ## Campaign wave 1 (2026-12-20, protocol expansion)
 
@@ -44,11 +45,41 @@ Per-row classification: quick_move red is the ContainerContent-vs-diff-pair
 DISCREPANCY (not missing quick-move functionality); closing's close→`CursorItem(EMPTY)`
 contract is evidenced only by stock. See CUR-01 below.
 
+`protocol::lifecycle_configuration` integrated after gate-1 REJECT (F1 false red:
+`villager_trade` required key — vanilla can never emit it: WORLD-layer only, not
+SYNCHRONIZED, not in `BuiltInRegistries`, datapack-empty tags filtered by
+`TagLoader.java:148-153`) → targeted re-audit ACCEPT. The corrected assertion is a
+strictly stronger two-sided equality against the 15 network-safe tag registries
+derived from `unz/` alone: 7 `BuiltInRegistries` STATIC holders (block, item, fluid,
+entity_type, game_event, potion, point_of_interest_type) + 8 SYNCHRONIZED tag-file
+holders (banner_pattern, damage_type, dialog, enchantment, instrument,
+painting_variant, timeline, worldgen/biome); `worldgen/feature|structure|world_preset|
+flat_level_generator_preset` and `villager_trade` excluded by the same rule
+(`RegistryDataLoader.java:98/:101`, `RegistrySynchronization.java:63-78`). Test 3
+(registry/tag payload shape) is therefore a PASSING parity test — SmolMC's payload
+matches the vanilla shape exactly (32 SYNCHRONIZED keys in order, contents skipped,
+`fluid/water.json` == 2 members). Final count 1 passed / 4 failed exit 101
+(`lifecycle_configuration-gate1fix.log`); negcontrols: M1 brand-block removal → PASS
+isolates the brand gap; corrected M4 (16-key mutant incl villager_trade) → FAIL at
+the equality (non-vacuity). Accepted bytes: `lifecycle_configuration.rs` sha256
+`bc08ddb0…`, registration between `join` and `packet_cursor`. Stock gate N/A (no
+stock configuration-capture path). The original villager_trade defect claim is
+WITHDRAWN (invalid expectation); see CFG-01–04 below.
+
 ## Cursor sync defects (wave 1, 2026-12-20)
 
 | ID | Class | Vanilla expectation and source | Observed | Tests |
 | --- | --- | --- | --- | --- |
 | CUR-01 | MISSING + DISCREPANCY | Diff-gated `ClientboundSetCursorItemPacket` (sole send site `ServerPlayer.sendCarriedChange`; `AbstractContainerMenu.synchronizeCarriedToRemote`) paired with diff `ClientboundContainerSetSlotPacket` after valid-stateId clicks | No standalone 0x62 encoder exists; cursor state travels only inside full `ContainerContent` resync (`protocol-777/src/pvp.rs:342-353`), and clicks resend full content instead of diffs | all 8 `protocol::packet_cursor::*::smolmc` (stock 8/8 passes) |
+
+## Configuration lifecycle defects (wave 1, 2026-12-20)
+
+| ID | Class | Vanilla expectation and source | Observed | Tests |
+| --- | --- | --- | --- | --- |
+| CFG-01 | MISSING | `BrandPayload("vanilla")` sent FIRST in configuration (`ServerConfigurationPacketListenerImpl.startConfiguration:85`, `MinecraftServer.getServerModName:1332-1334`) | First config id seen is 13 (UPDATE_ENABLED_FEATURES); brand payload never emitted (`lib.rs configure()` sends features+packs only) | `config_start_sequence_brand_features_then_known_packs` |
+| CFG-02 | DISCREPANCY | Known-pack mismatch → continue with EMPTY negotiated set + full contents (`SynchronizeRegistriesTask.handleResponse:45-52`, `RegistrySynchronization.packRegistry:44-55`) | Exact-match reject + error close (`protocol-777/src/login.rs:159-177`); connection closes without registries | `known_pack_mismatch_still_syncs_registries_and_continues` |
+| CFG-03 | MISSING | Second SELECT_KNOWN_PACKS → task-field resend + ISE → `Connection.exceptionCaught:110-153` → `ClientboundDisconnect(genericReason)` (id 2) | Connection closes with bare EOF; no DISCONNECT packet | `out_of_order_double_select_known_packs_rejected_with_generic_reason` |
+| CFG-04 | MISSING | Early FINISH_CONFIGURATION while synchronize_registries is current → same ISE → `genericReason` DISCONNECT packet | Connection closes with bare EOF; no DISCONNECT packet | `out_of_order_early_finish_configuration_rejected_with_generic_reason` |
 
 ## Stock reference cross-check (setup-blocked, Awaiting validation)
 

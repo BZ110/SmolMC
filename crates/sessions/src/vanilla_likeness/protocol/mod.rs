@@ -6,6 +6,7 @@ mod air_effects;
 mod differential;
 mod handshake;
 mod join;
+mod lifecycle_configuration;
 mod packet_cursor;
 mod packet_hurt;
 mod state_transitions;
