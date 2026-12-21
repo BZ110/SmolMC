@@ -1074,3 +1074,483 @@ async fn stock_lifecycle_preplay_transport_faults_match_expectations() {
         bad.join("\n")
     );
 }
+
+// ---------------------------------------------------------------------------
+// INTENTION hostname boundaries and trailing bytes (residual R2).
+// Appended additively; everything above is byte-identical to the base
+// snapshot. Track A raw bytes via Service::handle, pre-auth; the stock
+// witness pins the same rows on live vanilla.
+// ---------------------------------------------------------------------------
+
+/// Raw `ClientIntentionPacket` payload with an explicit declared host-length
+/// varint and host bytes (`ClientIntentionPacket.java`:13-15 field order:
+/// varint protocol, UTF host, big-endian unsigned port, varint intent).
+/// `declared` is independent of `host_bytes.len()` so boundary rows can
+/// declare lengths that differ from the bytes present — `Utf8String.read`
+/// checks the declared value twice (`Utf8String.java`:17,24).
+fn intention_raw(
+    proto: i32,
+    declared_host_len: i32,
+    host_bytes: &[u8],
+    port: u16,
+    intent: i32,
+    trailing: &[u8],
+) -> Vec<u8> {
+    let mut packet = Wr::packet(0);
+    packet
+        .varint(proto)
+        .varint(declared_host_len)
+        .raw(host_bytes)
+        .raw(&port.to_be_bytes())
+        .varint(intent);
+    if !trailing.is_empty() {
+        packet.raw(trailing);
+    }
+    packet.finish()
+}
+
+/// A `ClientIntentionPacket` fault row for the hostname tables: the declared
+/// length varint, the bytes actually present, and whether the frame ends
+/// right after the host bytes (the declared > available case).
+struct HostFault {
+    label: &'static str,
+    declared: i32,
+    bytes: Vec<u8>,
+    truncated: bool,
+}
+
+/// The hostname fault rows shared by the Track A test and the stock witness.
+fn hostname_fault_rows() -> Vec<HostFault> {
+    vec![
+        HostFault {
+            label: "256 ASCII (unit limit +1)",
+            declared: 256,
+            bytes: vec![b'A'; 256],
+            truncated: false,
+        },
+        HostFault {
+            label: "766 ASCII (encoded limit 765 +1)",
+            declared: 766,
+            bytes: vec![b'A'; 766],
+            truncated: false,
+        },
+        HostFault {
+            label: "256×界 (768 encoded bytes > 765)",
+            declared: 768,
+            bytes: "界".repeat(256).into_bytes(),
+            truncated: false,
+        },
+        HostFault {
+            label: "128×😀 (512 encoded bytes, 256 UTF-16 units)",
+            declared: 512,
+            bytes: "😀".repeat(128).into_bytes(),
+            truncated: false,
+        },
+        HostFault {
+            label: "negative declared length (-1)",
+            declared: -1,
+            bytes: Vec::new(),
+            truncated: false,
+        },
+        HostFault {
+            label: "declared 300 > 299 available",
+            declared: 300,
+            bytes: vec![b'A'; 299],
+            truncated: true,
+        },
+    ]
+}
+
+/// The boundary-valid host rows shared by both tests (STATUS intent): the
+/// declared length and the exact UTF-8 bytes that must decode cleanly.
+fn hostname_accept_rows() -> Vec<(&'static str, i32, Vec<u8>)> {
+    vec![
+        ("255 ASCII (exact unit limit)", 255, vec![b'A'; 255]),
+        (
+            "255×界 (765 encoded bytes = limit, 255 units)",
+            765,
+            "界".repeat(255).into_bytes(),
+        ),
+        (
+            "85×😀 (340 encoded bytes, 170 units)",
+            340,
+            "😀".repeat(85).into_bytes(),
+        ),
+    ]
+}
+
+/// Build a fault row's frame payload (full intention, or a frame truncated
+/// after the declared host bytes).
+fn hostname_fault_payload(fault: &HostFault, port: u16) -> Vec<u8> {
+    if fault.truncated {
+        let mut packet = Wr::packet(0);
+        packet.varint(777).varint(fault.declared).raw(&fault.bytes);
+        packet.finish()
+    } else {
+        intention_raw(777, fault.declared, &fault.bytes, port, LOGIN_INTENT, &[])
+    }
+}
+
+/// VANILLA: `network/protocol/handshake/ClientIntentionPacket.java`:13-15 —
+/// the intention decodes as varint protocol, `readUtf(255)` host, unsigned
+/// short port, varint intent (`MAX_HOST_LENGTH = 255`, :11). `readUtf(255)`
+/// (`FriendlyByteBuf.java`:511-513) is `Utf8String.read(source, 255)`
+/// (`Utf8String.java`:13-39), which rejects in this order: declared byte
+/// length > `utf8MaxBytes(255)` = 765 (:17-18; one UTF-16 unit encodes to at
+/// most 3 UTF-8 bytes), declared < 0 (:19-20), declared > bytes available
+/// (:24-25), decoded `result.length()` — Java String length counts UTF-16
+/// code units — > 255 (:30-33). Any throw is wrapped by
+/// `IdDispatchCodec.decode`:33-41 into `DecoderException("Failed to decode
+/// packet 'serverbound/minecraft:intention'")` (type string
+/// `HandshakePacketTypes.java`:10,14-16) and rethrown by
+/// `PacketDecoder.decode`:28-36 BEFORE `out.add` and the terminal handling
+/// (:41-52): `isTerminal` (:34-36) + `ProtocolSwapHandler`:8-15 never run,
+/// so no listener dispatch, no protocol swap and no login setup happens.
+/// PATH: raw frame → intention decode → Utf8String throw →
+///   `Connection.exceptionCaught`:110-153 → LoginDisconnect send attempt
+///   (`Connection`:134-139, `sendLoginDisconnect` still the initial true :75;
+///   `getSending()==CLIENTBOUND` :450-452) fails because the outbound
+///   pipeline is still `UnconfiguredPipelineHandler.Outbound` (`Connection`:509;
+///   `UnconfiguredPipelineHandler.Outbound.write`:70-73 throws
+///   EncoderException) → double-fault branch (`Connection`:145-148) →
+///   `disconnect` (:430-440) closes WITHOUT a packet. Same mechanism the
+///   live stock run pinned for unknown intents (witness NOTE above, shards
+///   5qwc3itd/gvumzwbu).
+/// EXPECT: hosts past either boundary (255 UTF-16 units OR 765 encoded
+///   bytes), a negative declared length, or a declared length beyond the
+///   frame close silently: no packet, EOF within IO_LIMIT. Boundary-valid
+///   hosts (255 units / 765 encoded bytes) with a STATUS intention answer
+///   the status request with StatusResponse (status clientbound id 0,
+///   `ServerStatusPacketListenerImpl` via `handleIntention`:33-42), proving
+///   the accept side of the boundary.
+/// WHY: `utf8MaxBytes(255)` = 765; `result.length()` counts UTF-16 units, so
+///   128 surrogate pairs (256 units, 512 bytes) fail the unit check while a
+///   code-point count of 128 would pass; 255×'界' sits exactly on the
+///   encoded boundary with exactly 255 units; the 766-ASCII row fails the
+///   encoded check alone. (For the 256×界 row the 768 bytes also imply 256
+///   units, but the byte check fires first.)
+/// DETECTS: a server accepting oversize hosts (boundary off by one),
+///   counting code points instead of UTF-16 units, answering a faulted
+///   intention with any packet (e.g. a LoginDisconnect genericReason that
+///   vanilla cannot encode at this stage), or keeping a faulted connection
+///   open.
+/// LIMITS: Track A observes the first reply only; accept rows stop after
+///   the StatusResponse (no ping). The faulted-reason text is
+///   server-log-only at this stage (never serialized) and is not asserted.
+#[tokio::test]
+async fn intention_hostname_length_boundaries() {
+    let mut failures: Vec<String> = Vec::new();
+    for fault in hostname_fault_rows() {
+        let (address, _stop) = spawn_service(Arc::new(Service::new().expect("service"))).await;
+        let stream = timeout(IO_LIMIT, TcpStream::connect(address))
+            .await
+            .unwrap()
+            .unwrap();
+        let mut client = Connection::new(stream, ByteBudget::new(1 << 20));
+        send(&mut client, &hostname_fault_payload(&fault, address.port())).await;
+        match observe(&mut client).await {
+            Observed::Packet(packet) => failures.push(format!(
+                "{}: expected silent close, got packet {:02x?}",
+                fault.label,
+                &packet[..packet.len().min(64)]
+            )),
+            Observed::Closed => {}
+            Observed::Deadline => failures.push(format!(
+                "{}: connection stayed open within {IO_LIMIT:?}",
+                fault.label
+            )),
+        }
+    }
+    for (label, declared, bytes) in hostname_accept_rows() {
+        let (address, _stop) = spawn_service(Arc::new(Service::new().expect("service"))).await;
+        let stream = timeout(IO_LIMIT, TcpStream::connect(address))
+            .await
+            .unwrap()
+            .unwrap();
+        let mut client = Connection::new(stream, ByteBudget::new(1 << 20));
+        send(
+            &mut client,
+            &intention_raw(777, declared, &bytes, address.port(), STATUS_INTENT, &[]),
+        )
+        .await;
+        send(&mut client, STATUS_REQUEST).await;
+        match observe(&mut client).await {
+            Observed::Packet(packet) => {
+                let mut reader = Rd::new(&packet);
+                match reader.varint() {
+                    Ok(0) => {}
+                    Ok(id) => failures.push(format!(
+                        "{}: expected StatusResponse (id 0), got id {id}",
+                        label
+                    )),
+                    Err(e) => failures.push(format!("{label}: unreadable packet: {e}")),
+                }
+            }
+            Observed::Closed => failures.push(format!(
+                "{label}: connection closed with no packet (vanilla answers a valid host)"
+            )),
+            Observed::Deadline => failures.push(format!(
+                "{label}: no status reply within {IO_LIMIT:?} (host was valid)"
+            )),
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "intention hostname rows diverged:\n{}",
+        failures.join("\n")
+    );
+}
+
+/// VANILLA: `network/PacketDecoder.java`:41-44 — after a successful decode,
+/// `input.readableBytes() > 0` throws
+/// `IOException("Packet … (ClientIntentionPacket) was larger than I
+/// expected, found N bytes extra whilst reading packet …")` BEFORE
+/// `out.add(packet)` and the `isTerminal` handling (:45-52;
+/// `ClientIntentionPacket.isTerminal`:34-36 +
+/// `ProtocolSwapHandler`:8-15). The intention therefore never reaches
+/// `handleIntention` (`ServerHandshakePacketListenerImpl`:28-58): no login
+/// setup, no status listener. The IOException is rethrown by
+/// `PacketDecoder.decode`:28-36 and lands in `Connection.exceptionCaught`
+/// while the outbound pipeline is still the handshake protocol
+/// (`Connection`:73,509): the LoginDisconnect send (`Connection`:134-139)
+/// cannot be encoded (`UnconfiguredPipelineHandler.Outbound.write`:70-73) →
+/// double-fault branch (:145-148) → `disconnect` (:430-440) closes WITHOUT
+/// a packet. This is the INTENTION-stage analogue of the PLAY-stage
+/// trailing-byte row in `packet_gamemode.rs` (there the login protocol is
+/// active and the reason IS delivered as a Disconnect packet; here the
+/// reason never reaches the wire).
+/// PATH: one frame = valid intention + trailing bytes → decode ok →
+///   trailing check throws → exceptionCaught → double fault → close.
+/// EXPECT: no packet and EOF within IO_LIMIT for 1 and 2 trailing bytes on
+///   LOGIN and STATUS intentions. Control: a bare valid LOGIN intention
+///   keeps the session open (vanilla waits for hello up to
+///   MAX_TICKS_BEFORE_LOGIN = 600 ticks, `ServerLoginPacketListenerImpl`:53,
+///   85-87; SmolMC reads the hello first within LOGIN_SECONDS = 15), proving
+///   the close in the other rows is caused by the trailing bytes.
+/// WHY: the trailing check runs after the packet codec consumed its fields,
+///   so the fault is stage-independent of the intention's content; the
+///   control bounds the observation window against a server that would
+///   wrongly close a valid intention.
+/// DETECTS: dispatching an intention that has trailing bytes (login setup or
+///   status listener running), answering the fault with any packet, or
+///   closing a bare valid intention.
+/// LIMITS: the control row costs one IO_LIMIT window; Track A never sends a
+///   hello, so the open connection is only observed as "no reply".
+#[tokio::test]
+async fn intention_trailing_bytes_rejected_before_dispatch() {
+    struct TrailRow {
+        label: &'static str,
+        intent: i32,
+        trailing: &'static [u8],
+        /// `true`: control — a bare valid intention keeps the session open.
+        expect_open: bool,
+    }
+    let rows = [
+        TrailRow {
+            label: "LOGIN intention + 1 trailing byte",
+            intent: LOGIN_INTENT,
+            trailing: &[0xff],
+            expect_open: false,
+        },
+        TrailRow {
+            label: "LOGIN intention + 2 trailing bytes",
+            intent: LOGIN_INTENT,
+            trailing: &[0x01, 0x02],
+            expect_open: false,
+        },
+        TrailRow {
+            label: "STATUS intention + 1 trailing byte",
+            intent: STATUS_INTENT,
+            trailing: &[0x00],
+            expect_open: false,
+        },
+        TrailRow {
+            label: "valid LOGIN intention, no trailing (control)",
+            intent: LOGIN_INTENT,
+            trailing: &[],
+            expect_open: true,
+        },
+    ];
+    let mut failures: Vec<String> = Vec::new();
+    for row in &rows {
+        let (address, _stop) = spawn_service(Arc::new(Service::new().expect("service"))).await;
+        let stream = timeout(IO_LIMIT, TcpStream::connect(address))
+            .await
+            .unwrap()
+            .unwrap();
+        let mut client = Connection::new(stream, ByteBudget::new(1 << 20));
+        send(
+            &mut client,
+            &intention_raw(
+                777,
+                9,
+                b"localhost",
+                address.port(),
+                row.intent,
+                row.trailing,
+            ),
+        )
+        .await;
+        match observe(&mut client).await {
+            Observed::Packet(packet) => failures.push(format!(
+                "{}: expected {}, got packet {:02x?}",
+                row.label,
+                if row.expect_open {
+                    "silence (control)"
+                } else {
+                    "silent close (fault before dispatch)"
+                },
+                &packet[..packet.len().min(64)]
+            )),
+            Observed::Closed if row.expect_open => failures.push(format!(
+                "{}: control closed — a bare valid intention must keep the session open",
+                row.label
+            )),
+            Observed::Closed => {}
+            Observed::Deadline if row.expect_open => {}
+            Observed::Deadline => failures.push(format!(
+                "{}: connection stayed open within {IO_LIMIT:?} (trailing bytes must fault)",
+                row.label
+            )),
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "intention trailing-byte rows diverged:\n{}",
+        failures.join("\n")
+    );
+}
+
+/// VANILLA: the R2 rows re-checked on the LIVE unmodified 26.3 reference
+/// server: oversize / negative / truncated host intentions and trailing
+/// bytes after a valid intention all close SILENTLY (no packet), and
+/// boundary-valid hosts answer the status request. Mechanism (same as the
+/// unknown-intent NOTE above): the fault fires while the outbound pipeline
+/// is still the handshake protocol (`Connection`:73,509), so the
+/// exceptionCaught:134-139 LoginDisconnect send cannot be encoded
+/// (`UnconfiguredPipelineHandler.Outbound.write`:70-73) and the double-fault
+/// branch (`Connection`:145-148) closes without a packet.
+/// PATH: raw TCP → intention frame (custom host / trailing bytes) → first
+///   reply.
+/// EXPECT: fault rows: EOF with zero packets within IO_LIMIT; accept rows:
+///   StatusResponse (id 0) after the status request; control: the connection
+///   stays open (vanilla waits for hello, 600 ticks).
+/// WHY: pins the wire-observable outcome the Track A tests assert for
+///   SmolMC; the genericReason text never reaches the wire at this stage.
+/// DETECTS: a stock server sending any packet for these faults (would mean
+///   the outbound protocol switched before the intention decoded), rejecting
+///   boundary-valid hosts, or closing a bare valid intention.
+/// LIMITS: real-time server; every wait bounded by IO_LIMIT; the control row
+///   costs one IO_LIMIT window; STATUS rows rely on the reference profile's
+///   default `enable-status=true` (REFERENCE.md:28-36 — the profile does not
+///   override it).
+#[tokio::test]
+#[ignore = "needs the stock 26.3 reference server"]
+async fn stock_intention_hostname_and_trailing_faults() {
+    let stock = Stock::start("smolmc-flat").await;
+    let address = stock.address;
+    let mut bad: Vec<String> = Vec::new();
+
+    // --- hostname fault rows: silent close -------------------------------
+    for fault in hostname_fault_rows() {
+        let mut client = RawClient::dial(address).await;
+        client
+            .write(&framed(&hostname_fault_payload(&fault, address.port())))
+            .await;
+        match raw_observe(&mut client).await {
+            RawObserved::Packet(payload) => bad.push(format!(
+                "host {}: expected silent close, got packet {:02x?}",
+                fault.label,
+                &payload[..payload.len().min(64)]
+            )),
+            RawObserved::Closed => {}
+            RawObserved::Deadline => bad.push(format!(
+                "host {}: connection stayed open within {IO_LIMIT:?}",
+                fault.label
+            )),
+        }
+    }
+
+    // --- trailing bytes after a valid intention ---------------------------
+    for (label, trailing) in [
+        ("1 trailing byte", vec![0xffu8]),
+        ("2 trailing bytes", vec![0x01u8, 0x02]),
+    ] {
+        let payload = intention_raw(
+            777,
+            9,
+            b"localhost",
+            address.port(),
+            LOGIN_INTENT,
+            &trailing,
+        );
+        let mut client = RawClient::dial(address).await;
+        client.write(&framed(&payload)).await;
+        match raw_observe(&mut client).await {
+            RawObserved::Packet(payload) => bad.push(format!(
+                "trailing {label}: expected silent close, got packet {:02x?}",
+                &payload[..payload.len().min(64)]
+            )),
+            RawObserved::Closed => {}
+            RawObserved::Deadline => bad.push(format!("trailing {label}: connection stayed open")),
+        }
+    }
+
+    // --- boundary-valid hosts answer the status request --------------------
+    for (label, declared, bytes) in hostname_accept_rows() {
+        let mut client = RawClient::dial(address).await;
+        client
+            .write(&framed(&intention_raw(
+                777,
+                declared,
+                &bytes,
+                address.port(),
+                STATUS_INTENT,
+                &[],
+            )))
+            .await;
+        client.write(&framed(STATUS_REQUEST)).await;
+        match raw_observe(&mut client).await {
+            RawObserved::Packet(payload) => {
+                let mut reader = Rd::new(&payload);
+                match reader.varint() {
+                    Ok(0) => {}
+                    Ok(id) => bad.push(format!(
+                        "host {label}: expected StatusResponse (id 0), got id {id}"
+                    )),
+                    Err(e) => bad.push(format!("host {label}: unreadable packet: {e}")),
+                }
+            }
+            RawObserved::Closed => bad.push(format!("host {label}: closed with no status reply")),
+            RawObserved::Deadline => {
+                bad.push(format!("host {label}: no status reply within {IO_LIMIT:?}"))
+            }
+        }
+    }
+
+    // --- control: a bare valid intention keeps the session open ------------
+    let mut client = RawClient::dial(address).await;
+    client
+        .write(&framed(&intention_raw(
+            777,
+            9,
+            b"localhost",
+            address.port(),
+            LOGIN_INTENT,
+            &[],
+        )))
+        .await;
+    if !matches!(raw_observe(&mut client).await, RawObserved::Deadline) {
+        bad.push(
+            "control: a bare valid LOGIN intention must keep the connection open \
+             (vanilla waits for hello up to 600 ticks)"
+                .into(),
+        );
+    }
+
+    assert!(
+        bad.is_empty(),
+        "stock R2 rows diverged:\n{}",
+        bad.join("\n")
+    );
+}

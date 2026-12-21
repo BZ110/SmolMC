@@ -26,6 +26,7 @@ four failures. Their independent source review is pending. See
 | Bundle wire + selection | `BundlerInfo.unbundlePacket`, `PacketBundleUnpacker` (outbound-only), `ServerEntity.addPairing`, `BundleItem.onUseTick`/`Mutable.removeOne`/`toggleSelectedItem` | Delimiter-framed pairing (exactly two per bundle, server-side-only bundle packet), SB-select → throw order chain (selected-first / default / toggle-off) (`protocol::packet_bundle`, 8 tests, 4 stock-verified) |
 | Player abilities SB | `ServerboundPlayerAbilitiesPacket` (id 0x28, 1-byte bitfield, `isFlying = bit & 2`, other bits ignored), `ServerGamePacketListenerImpl.handlePlayerAbilities` (`flying = isFlying && mayfly`, no reply, no permission) | 10-row bitfield matrix (survival fly-kick liveness by REASON not tick index — frozen-stock artifact), truncated → genericReason Disconnect (`protocol::packet_sb_abilities`, 4 tests, 2 stock-verified) |
 | SB ignore paths | `ServerboundSetBeaconPacket` (0x35, menu-gated no-op / invalid-effect disconnect), `ServerboundContainerSlotStateChangedPacket` (0x14, slotId-FIRST wire, crafter-only + spectator gate) | Menu-closed silent no-op ×2 payloads, id-mismatch, inventory-menu-id, spectator, invalid-effect decode throw, truncated-body fault; menu-open no-payment → generic disconnect (stock-only) (`protocol::packet_sb_ignore_paths`, 15 tests, 8 stock-verified) |
+| Intention hostname + trailing bytes | `ClientIntentionPacket.readUtf(255)`, `Utf8String.read` reject order (bytes > 765 → negative → available > UTF-16 units > 255), `PacketDecoder:41-44` trailing | 6 fault rows (both limits pinned from both sides, negative, truncated-declared) + 3 boundary-accept rows (STATUS → StatusResponse id 0) + trailing-bytes rows + open control; INTENTION-stage faults close silently on BOTH backends (NON-DIVERGENCE: genericReason never reaches the wire pre-config) (`protocol::lifecycle_preplay` extension, 3 tests, 1 stock-verified) |
 
 ## Campaign wave 1 (2026-12-20, protocol expansion)
 
@@ -321,6 +322,50 @@ after `packet_sb_abilities` (alphabetical).
 | ID | Class | Vanilla expectation and source | Observed | Tests |
 | --- | --- | --- | --- | --- |
 | SBI-01 | MISSING | Registered SB ids whose handlers silently no-op on menu-gate failure keep the connection: `handleSetBeaconPacket:841-858` (BeaconMenu closed → no-op; open + no payment → `multiplayer.disconnect.generic`), `handleContainerSlotStateChanged:1191-1209` (crafter-only + spectator gate, never disconnects); decode faults → `genericReason(…Failed to decode packet…)` Disconnect | No arms for 0x35/0x14 → `play::decode` error → `lib.rs:3876-3898` `UnexpectedPacket` → bare CLOSE, no reason packet (5 ignore rows + 2 fault rows red; stock 8/8 green proves the vanilla side) | `set_beacon_menu_closed_absent_effects`, `set_beacon_menu_closed_valid_effects`, `set_beacon_invalid_effect_id_fails_decode`, `slot_state_wrong_container_id`, `slot_state_inventory_menu_id`, `slot_state_spectator`, `slot_state_truncated_body` (all `_smolmc`; `_stock` twins + stock-only `set_beacon_menu_open_without_payment_disconnects_generic_stock`) |
+
+## Intention hostname boundaries + trailing bytes (residual R2, wave 2, 2026-12-21)
+
+`protocol::lifecycle_preplay` PURELY ADDITIVE extension (first 1076 lines
+byte-identical; gate-1 ACCEPT areas 1–8, area-9 REJECT resolved by the F3
+declaration added below). Track A raw bytes via `Service::handle`, pre-auth.
+Final: 3 tests (hostname boundary 6 fault + 3 accept rows; trailing bytes;
+stock witness); smolmc shard-9qb46x66 4 passed / 6 failed / 2 ignored exit
+101 — BOTH NEW TESTS PASS (green parity; the 6 reds are the inherited
+LGO-01–06 group, reproduced on the pristine base by name+message, shard-
+jza4sg1p); stock shard-c4snx7x7 1/1 exit 0 pins silent-close faults,
+boundary-accept StatusResponse (id 0), and the open control on live vanilla.
+Mutation KILLED (mutation-t8puhyvd): `protocol-777/src/lib.rs:107`
+`string(255)→string(256)` off-by-one → exactly the three unit-limit rows flip
+to open connections; control passes; source restored (`b2cd36e9…`).
+NON-DIVERGENCE: vanilla's `disconnect.genericReason` never reaches the wire at
+INTENTION stage (outbound is still `UnconfiguredPipelineHandler.Outbound` →
+EncoderException → double-fault → silent close); SmolMC's silent close agrees.
+Post-acceptance deltas: gate-1 F2 wording fix (the 256-unit parenthetical
+belongs to the 256×界 row) — original bytes `c9fb1d74…`, amended (re-audit
+ACCEPT) `dbb2185d…`. Accepted bytes:
+`lifecycle_preplay.rs` (additive, no mod-line change).
+
+Source contract (validator re-derived): `ClientIntentionPacket.java:13-15`
+varint protocol + `readUtf(255)` host + ushort port + varint intent;
+`Utf8String.read(source,255)` reject order (:17-18 bytes > 765 → :19-20
+negative → :24-25 declared > available → :30-33 UTF-16 units > 255);
+`IdDispatchCodec.decode:33-41` + `PacketDecoder.decode:28-36` pre-dispatch
+(no protocol swap, no login setup); trailing `PacketDecoder.java:41-44`.
+SmolMC: `protocol-777/src/lib.rs:106-119,140-146,162-179` (`string(255)`:
+bytes limit 765, UTF-8 validation, UTF-16 unit limit; `finish()` TrailingBytes)
+→ `sessions/src/lib.rs:83-85,1999-2007` malformed → `network/src/lib.rs:320-336`
+task drop → silent close.
+
+Open questions / uncovered:
+- Vanilla's fault reason text is server-log-only at this stage; not
+  wire-observable, not asserted.
+- Invalid-UTF-8 host rows: vanilla lenient `toString` vs SmolMC strict
+  `from_utf8` — needs a `ByteBuf.toString` semantics trace first; left
+  uncovered.
+- Host-content effects unobservable by design (fault precedes `handleIntention`;
+  both backends discard the host).
+- Netty autoRead / terminal-swap internals: not wire-visible pre-auth (no
+  observable surface on either backend); declared uncovered (gate-1 F3).
 
 ## Stock reference cross-check (setup-blocked, Awaiting validation)
 
