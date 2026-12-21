@@ -3432,7 +3432,39 @@ impl InstanceDir {
                         0.35,
                         arrow.velocity[2] / h * 0.4,
                     ];
-                    self.mob_hurt(target, dmg, kb, now);
+                    // `LivingEntity.hurtServer` fires `PLAYER_HURT_ENTITY`
+                    // at the END of every resolved hurt, whatever the victim
+                    // is: `data/minecraft/advancement/adventure/shoot_arrow.json`
+                    // has NO victim condition, so a player shooter earns Take
+                    // Aim on a mob too (`PlayerHurtEntityTrigger.TriggerInstance
+                    // .matches`: the optional `entity` condition is absent).
+                    // Hanging victims are NOT LivingEntities
+                    // (`decoration/ItemFrame.java` `hurtServer` →
+                    // `BlockAttachedEntity.hurtServer`: kill + drop, no
+                    // trigger), so they never award. `mob_hurt` false is a
+                    // `hurtServer` early return (dead, damage-cooldown
+                    // rejection), which fires no trigger in vanilla either.
+                    let hanging = self
+                        .mobs
+                        .entities
+                        .get(&target)
+                        .is_some_and(|m| m.kind.is_hanging());
+                    let hurt = self.mob_hurt(target, dmg, kb, now);
+                    if hurt && !hanging {
+                        // `DamageSources.arrow(arrow, owner)`: the shooter
+                        // causes it; an owner-less arrow is its own cause and
+                        // awards nobody (the arrow id is not a member).
+                        self.arrow_advancement_triggers(
+                            if arrow.shooter == 0 {
+                                id
+                            } else {
+                                arrow.shooter
+                            },
+                            target,
+                            arrow.trident,
+                            false,
+                        );
+                    }
                     self.sim_sound_near(
                         probe,
                         if arrow.trident {

@@ -410,6 +410,7 @@ mod pvp_team_projectiles;
 mod pvp_trident;
 
 // Combat edge-case expansion (2026-12-07)
+mod edge_advancements_mobvictim;
 mod edge_audit_enchant;
 mod edge_audit_events;
 mod edge_audit_exhaustion;
