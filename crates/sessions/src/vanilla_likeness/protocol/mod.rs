@@ -14,6 +14,7 @@ mod packet_bundle;
 mod packet_cursor;
 mod packet_gamemode;
 mod packet_hurt;
+mod packet_map_itemframe;
 mod packet_map_tablist;
 mod packet_sb_abilities;
 mod packet_sb_ignore_paths;

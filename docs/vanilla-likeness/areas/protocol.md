@@ -29,6 +29,7 @@ four failures. Their independent source review is pending. See
 | Intention hostname + trailing bytes | `ClientIntentionPacket.readUtf(255)`, `Utf8String.read` reject order (bytes > 765 → negative → available > UTF-16 units > 255), `PacketDecoder:41-44` trailing | 6 fault rows (both limits pinned from both sides, negative, truncated-declared) + 3 boundary-accept rows (STATUS → StatusResponse id 0) + trailing-bytes rows + open control; INTENTION-stage faults close silently on BOTH backends (NON-DIVERGENCE: genericReason never reaches the wire pre-config) (`protocol::lifecycle_preplay` extension, 3 tests, 1 stock-verified) |
 | Saved-position restore on rejoin | `PrepareSpawnTask` fallback chain (saved→respawnData→findSpawn), `PlayerList.java:188` first teleport exact doubles/floats | Client-driven walk + watcher AddEntity proof + restart + rejoin → first teleport carries saved pose/rotation; DUPLICATES `WLD-edge_dims-01` root cause (cross-linked); incremental = no-op-free walk + latest-pose ordering + exact-float rotation (`protocol::saved_position`, 4 tests, 2 stock-verified) |
 | Play ping echo | `ServerboundPingRequestPacket` (id 0x26, BE i64 body), `ServerGamePacketListenerImpl:2074-2077` unconditional `ClientboundPongResponsePacket` echo (SOLE play-side pong send site) | Interleaved ordering + i64::MIN/MAX extremes + bounded-window durability; CB 0x3f zero-server-send-site absence recorded (§6) (`protocol::packet_sb_ping`, 4 tests, 2 stock-verified) |
+| ItemFrame map data (CB 0x34 frame path) | `ServerEntity.java:111-137` frame gate `tickCount % 10`, dimension-wide `level.players()` recipients (no tracking filter), `MapItemSavedData.tickCarriedBy` FRAME decoration (registry id 1), no-patch-on-resend invariant (no repaint source once framed) | Watcher first-packet full contract (mapId 0, full 128×128 patch, exactly [FRAME] geometry), outside-area drop branch, resend invariants (NO periodicity asserted — frozen-world wall-clock emission, see wave note); 3 smolmc reds = setup masks behind MAP-01 (`protocol::packet_map_itemframe`, 6 tests, 3 stock-verified) |
 
 ## Campaign wave 1 (2026-12-20, protocol expansion)
 
@@ -420,6 +421,44 @@ bytes: `packet_sb_ping.rs` sha256 `4cdf90e5…`, registration between
 | ID | Class | Vanilla expectation and source | Observed | Tests |
 | --- | --- | --- | --- | --- |
 | SBP-01 | MISSING | SB 0x26 `[0x26][BE i64]` → unconditional `ClientboundPongResponsePacket(time)` echo to the same connection (SGPLI:2074-2077, sole play-side pong site); connection kept | No 0x26 arm in any SB layer (pre-dispatch lib.rs:3974-4204, pvp.rs:104-295, play.rs:243) → bare close with NO disconnect packet (lib.rs:4252-4274); no CB 0x3f encoder in protocol-777 (only STATUS pong() lib.rs:232); stock witnesses green prove the vanilla side | `ping_interleaved_with_status_moves_keeps_exact_pong_order`, `ping_echoes_across_bounded_idle_window` (both `_smolmc`; `_stock` twins) |
+
+## ItemFrame map-data defects (wave 3, 2026-12-21)
+
+`protocol::packet_map_itemframe` integrated from gate-1 ACCEPT (automated
+non-author review; all 9 areas; source-first reconstruction from unz/ before
+candidate; every cite re-derived — ChunkMap call site 1366-1368, Direction
+enum :34, values confirmed). Final: 6 tests (3 scenarios × {smolmc,
+stock}); smolmc shard-2kh9cq0d 0 passed / 3 failed / 3 ignored exit 101 —
+ALL reds at the predicted setup mask ("holder-self MapItemData after the use
+not reached within 10 ticks", harness/backend.rs:276) = EXPECTED-MISSING
+behind `MAP-01` (map subsystem wholly absent: SB 0x1a/0x43 act-only, no 0x34
+emitter, hang_flags never parses map_id) — NO new defect id. Stock
+shard-igh7ig7m 3/3 exit 0 threads=1 92.4s (live vanilla; non-vacuous named
+ok lines). Negative control (throwaway, deleted): helper mutation
+`kind: 1→0` → stock broadcast RED (:482) + resend RED (:805, tick-84 resend
+fired) + outside-area GREEN (specificity), shard-mlicl93f. Cadence mechanism
+PROVEN and recorded as HARNESS FINDING in the module header: frozen stock
+servers emit map decorations PER MAIN-LOOP ITERATION (wall clock) —
+`ServerLevel.tick:387` calls `chunkSource.tick(haveTime, true)` OUTSIDE the
+`runs` gate and `MinecraftServer.runServer`'s 20 Hz loop runs ungated, so the
+`% 10` gate (ServerEntity.java:112) counts wall-clock iterations; the
+source-derived 10×5 = 50-tick decoration period is a normally-ticking-world
+claim, recorded as OPEN QUESTION, no periodicity asserted. The falsified
+cadence-name test was renamed to `…_resend_invariants` (removed assertions
+are precisely the falsified ones — verified against diag copy + pre-rename
+stock run shard-0cg1219e). D5 "len=24" resolved as a diag display artifact
+(`.min(24)` clamp). Post-acceptance deltas (gate-1 F1/F2 citation nits,
+comment/message-label only — no assertion-text change, no re-audit):
+lib.rs act-arm cite → snapshot :3831-3834 / main :4219-4222; setColor
+caller cite corrected (`MapItem.update:192` updateColor repaint; setColor
+callers = loot-only renderBiomePreviewMap:287 + client-side
+MapPatch.applyToMap:610). Accepted bytes: original `bd386785…` → corrected
+`8ce0063e…`; registration before `packet_map_tablist`; diag copy KEPT as
+evidence (/tmp/vl-work/prot-itemframe-diag, source-only).
+
+| ID | Class | Vanilla expectation and source | Observed | Tests |
+| --- | --- | --- | --- | --- |
+| (behind MAP-01) | MISSING (setup masks) | Framed map → dimension-wide 0x34 stream with full first patch + decorations-only resends (ServerEntity.java:111-137, MapItemSavedData tickCarriedBy/nextUpdatePacket) | Fixture unreachable on SmolMC transport (map subsystem absent — MAP-01); stock witnesses carry the vanilla proof | `framed_map_broadcast_reaches_every_player_in_the_level`, `framed_map_outside_map_area_sends_no_decoration`, `framed_map_decoration_stream_resend_invariants` (both `_smolmc`/`_stock`); repro filter `vanilla_likeness::protocol::packet_map_itemframe::` |
 
 ## Stock reference cross-check (setup-blocked, Awaiting validation)
 
