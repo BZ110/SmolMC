@@ -30,6 +30,7 @@ four failures. Their independent source review is pending. See
 | Saved-position restore on rejoin | `PrepareSpawnTask` fallback chain (saved→respawnData→findSpawn), `PlayerList.java:188` first teleport exact doubles/floats | Client-driven walk + watcher AddEntity proof + restart + rejoin → first teleport carries saved pose/rotation; DUPLICATES `WLD-edge_dims-01` root cause (cross-linked); incremental = no-op-free walk + latest-pose ordering + exact-float rotation (`protocol::saved_position`, 4 tests, 2 stock-verified) |
 | Play ping echo | `ServerboundPingRequestPacket` (id 0x26, BE i64 body), `ServerGamePacketListenerImpl:2074-2077` unconditional `ClientboundPongResponsePacket` echo (SOLE play-side pong send site) | Interleaved ordering + i64::MIN/MAX extremes + bounded-window durability; CB 0x3f zero-server-send-site absence recorded (§6) (`protocol::packet_sb_ping`, 4 tests, 2 stock-verified) |
 | ItemFrame map data (CB 0x34 frame path) | `ServerEntity.java:111-137` frame gate `tickCount % 10`, dimension-wide `level.players()` recipients (no tracking filter), `MapItemSavedData.tickCarriedBy` FRAME decoration (registry id 1), no-patch-on-resend invariant (no repaint source once framed) | Watcher first-packet full contract (mapId 0, full 128×128 patch, exactly [FRAME] geometry), outside-area drop branch, resend invariants (NO periodicity asserted — frozen-world wall-clock emission, see wave note); 3 smolmc reds = setup masks behind MAP-01 (`protocol::packet_map_itemframe`, 6 tests, 3 stock-verified) |
+| SB ignore-path extension (SBI-02 group) | 12 registered SB ids whose vanilla handlers silently no-op on gate failure (0x44 log-only debug, 0x33 CLOSED_SCREEN/unknown-tab, 0x17 store-only, 0x3f/0x40 spectator-gated, 0x11 menu-button gate, 0x31 AnvilMenu gate, 0x34 MerchantMenu gate, 0x32 DECLINED w/o required pack, 0x02/0x19 non-op tag-query gate, 0x23 not-in-boat) + truncated-fault liveness | Per-id transport-class liveness (must NOT close) ×16 + exact per-id truncated-fault reason ×1; scout corrections re-verified from unz (0x3f absent = `[0x3f][0x00]`, 0x44 NO payload flag byte, 0x02 pos = ONE packed long); H2 resolved cross-area (world proves SetCamera CB) (`protocol::packet_sb_ignore_paths_ext`, 34 tests, 17 stock-verified) |
 
 ## Campaign wave 1 (2026-12-20, protocol expansion)
 
@@ -459,6 +460,37 @@ evidence (/tmp/vl-work/prot-itemframe-diag, source-only).
 | ID | Class | Vanilla expectation and source | Observed | Tests |
 | --- | --- | --- | --- | --- |
 | (behind MAP-01) | MISSING (setup masks) | Framed map → dimension-wide 0x34 stream with full first patch + decorations-only resends (ServerEntity.java:111-137, MapItemSavedData tickCarriedBy/nextUpdatePacket) | Fixture unreachable on SmolMC transport (map subsystem absent — MAP-01); stock witnesses carry the vanilla proof | `framed_map_broadcast_reaches_every_player_in_the_level`, `framed_map_outside_map_area_sends_no_decoration`, `framed_map_decoration_stream_resend_invariants` (both `_smolmc`/`_stock`); repro filter `vanilla_likeness::protocol::packet_map_itemframe::` |
+
+## SB ignore-path extension defects (wave 3, 2026-12-21)
+
+`protocol::packet_sb_ignore_paths_ext` integrated from gate-1 ACCEPT (automated
+non-author review; all 8 areas; source-first unz reconstruction; all 12 handler
+cites re-derived; all three SCOUT corrections CONFIRMED from unz — 0x3f absent
+= `[0x3f][0x00]` (OPTIONAL_VAR_INT ix==0→empty), 0x44 NO payload flag byte
+(optionalTagCodec = readNbt direct), 0x02 pos = ONE packed long; H2 resolved
+cross-area — world `spectator_action_camera` proves SetCamera CB). Final: 34
+tests (17 scenarios × {smolmc, stock}); smolmc shard-gt50hbn1 0 passed / 17
+failed / 17 ignored exit 101 — ALL reds at intended assertions (16× :233
+"must NOT close the connection", 1× :467 truncated-fault reason equality),
+ZERO setup masks; stock shard-onu1of_k 17/17 exit 0 threads=2 152.6s
+(non-vacuous named ok lines). Controls: B = test-byte mutation KILLED
+(mutation-e52caony — target failed at :467 with mutated expectation visible;
+record-keeping note F-2: tool status "incomplete" because the plan's marker
+literal differs from the actual assert message; kill semantics unambiguous);
+A = production Ignored-arm throwaway (all 17 pass assertions 1–2, every failure
+moves to the liveness step → baseline red is precisely the missing-arm defect;
+residual = independent no-reason-packet divergence, implementation-slice
+territory; reverted byte-exact, throwaway deleted). Post-acceptance delta
+(gate-1 F-1, doc-cite only): DedicatedServer DOES override
+`getServerResourcePack` (DedicatedServer.java:861-863 →
+serverResourcePackInfo:189 from resource-pack* props) — conclusion unaffected
+(reference profile sets no property → DECLINED no-op); original `19ff2dd3…` →
+corrected `e5a603a9…`. Accepted bytes: registration strictly alphabetical
+between `packet_sb_ignore_paths` and `packet_sb_ping`.
+
+| ID | Class | Vanilla expectation and source | Observed | Tests |
+| --- | --- | --- | --- | --- |
+| SBI-02 | MISSING ×17 | 12 registered SB ids silently no-op on gate failure, connection kept (handlers per coverage row); truncated body → `disconnect.genericReason[Internal Exception: …Failed to decode packet 'serverbound/minecraft:<id>']` (IdDispatchCodec.java:27-45 + Connection.java:110-122) | No arm for any of the 12 ids in the three SB layers → bare close with NO disconnect packet (16 ignore rows); fault row: no reason packet at all (1 row) | 17 `_smolmc` rows (e.g. `custom_click_action_no_payload_ignored`, `seen_advancements_closed_screen_ignored`, `custom_click_action_truncated_body_smolmc`); repro filter `vanilla_likeness::protocol::packet_sb_ignore_paths_ext::` |
 
 ## Stock reference cross-check (setup-blocked, Awaiting validation)
 

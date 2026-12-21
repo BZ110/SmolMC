@@ -18,6 +18,7 @@ mod packet_map_itemframe;
 mod packet_map_tablist;
 mod packet_sb_abilities;
 mod packet_sb_ignore_paths;
+mod packet_sb_ignore_paths_ext;
 mod packet_sb_ping;
 mod packet_sign_editor;
 mod saved_position;
