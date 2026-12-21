@@ -186,7 +186,7 @@ enum Command {
 /// (resolved at parse time) or a mob kind (the hub resolves it to the
 /// first living match).
 pub enum DamageBy {
-    Player(crate::damage::Party),
+    Player(Box<crate::damage::Party>),
     Mob(mobs::MobKind),
 }
 
@@ -1112,7 +1112,7 @@ impl Directory {
                 // scheduled sensor transition still keeps it ticking.
                 let drops = i.drops.next_expiry();
                 let vibration = i.vibration.next_due();
-                return Some([drops, vibration].into_iter().flatten().min()?);
+                return [drops, vibration].into_iter().flatten().min();
             }
             let items = (!i.drops.entities.is_empty()
                 || !i.sim.is_empty()

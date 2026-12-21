@@ -789,16 +789,24 @@ async fn pump(
                 // Wave 2: `LivingEntity.DATA_EFFECT_PARTICLES` (10, particle
                 // list) and `DATA_EFFECT_AMBIENCE_ID` (11, boolean).
                 if first == 10 {
-                    assert_eq!(r.varint().unwrap(), 17);
-                    for _ in 0..r.varint().unwrap() {
-                        assert_eq!(r.varint().unwrap(), 28);
-                        r.take(4).unwrap();
+                    let ser = r.varint().unwrap();
+                    if ser == 17 {
+                        for _ in 0..r.varint().unwrap() {
+                            assert_eq!(r.varint().unwrap(), 28);
+                            r.take(4).unwrap();
+                        }
+                        assert_eq!(r.byte().unwrap(), 11);
+                        assert_eq!(r.varint().unwrap(), 8);
+                        r.boolean().unwrap();
+                        assert_eq!(r.byte().unwrap(), 255);
+                        r.finish().unwrap();
+                    } else {
+                        // `AbstractArrow.IN_GROUND` (index 10, BOOLEAN).
+                        assert_eq!(ser, 8);
+                        r.boolean().unwrap();
+                        assert_eq!(r.byte().unwrap(), 255);
+                        r.finish().unwrap();
                     }
-                    assert_eq!(r.byte().unwrap(), 11);
-                    assert_eq!(r.varint().unwrap(), 8);
-                    r.boolean().unwrap();
-                    assert_eq!(r.byte().unwrap(), 255);
-                    r.finish().unwrap();
                     continue;
                 }
                 if first == 9 {
@@ -900,6 +908,15 @@ async fn pump(
                     assert_eq!(r.byte().unwrap(), 255);
                     r.finish().unwrap();
                     observation.lock().unwrap().sleeping_poses.push(pose);
+                    continue;
+                }
+                if first == 12 {
+                    // `AbstractArrow.onHitEntity`: the victim's synced
+                    // arrow count (`DATA_ARROW_COUNT`).
+                    assert_eq!(r.varint().unwrap(), 1);
+                    r.varint().unwrap();
+                    assert_eq!(r.byte().unwrap(), 255);
+                    r.finish().unwrap();
                     continue;
                 }
                 assert_eq!(first, 0);
@@ -1173,12 +1190,17 @@ async fn pump(
                     r.finish().unwrap();
                     continue;
                 }
-                assert!(status == 3 || status == 9);
+                assert!(
+                    matches!(status, 3 | 9 | 31),
+                    "entity {entity} entity event {status}"
+                );
                 r.finish().unwrap();
-                if status == 9 {
-                    observation.lock().unwrap().finish_uses += 1;
-                } else {
-                    observation.lock().unwrap().death_animations.push(entity);
+                match status {
+                    9 => observation.lock().unwrap().finish_uses += 1,
+                    3 => observation.lock().unwrap().death_animations.push(entity),
+                    // `FishingHook.retrieve`: the hooked entity is reeled in.
+                    31 => {}
+                    _ => unreachable!(),
                 }
             }
             // Wave 2: `PlayerCombatEnd` (duration) and `PlayerCombatEnter`.
@@ -1224,7 +1246,7 @@ async fn pump(
                 }
                 r.varint().unwrap();
                 r.varint().unwrap();
-                assert_eq!(r.byte().unwrap(), 0);
+                assert!((0..=3).contains(&r.byte().unwrap()));
                 r.finish().unwrap();
                 observation.lock().unwrap().respawns += 1;
             }
@@ -1304,10 +1326,10 @@ async fn pump(
             0x86 => {
                 r.varint().unwrap();
                 let n = r.varint().unwrap();
-                assert!((1..=4).contains(&n));
+                assert!((1..=5).contains(&n));
                 for _ in 0..n {
                     let key = r.varint().unwrap();
-                    assert!([1, 2, 5, 26, wire::items::KNOCKBACK_ATTRIBUTE].contains(&key));
+                    assert!([1, 2, 3, 5, 26, wire::items::KNOCKBACK_ATTRIBUTE].contains(&key));
                     let val = f64::from_be_bytes(r.take(8).unwrap().try_into().unwrap());
                     if key == 26 {
                         observation.lock().unwrap().movement_speed = Some(val);
@@ -1390,6 +1412,13 @@ async fn pump(
                         assert_eq!(cat, 5);
                         assert_eq!(vol, 1.0);
                         assert!((0.833..=1.25).contains(&pitch));
+                    }
+                    "minecraft:entity.arrow.shoot" => {
+                        // `BowItem.releaseUsing`: pitch
+                        // `1 / (nextFloat() * 0.4 + 1.2) + pow * 0.5`.
+                        assert_eq!(cat, 7);
+                        assert_eq!(vol, 1.0);
+                        assert!((1.0..=1.34).contains(&pitch), "arrow shoot pitch {pitch}");
                     }
                     _ => {
                         assert!(vol == if chest { 0.5 } else { 1. } || vol == 4.0);

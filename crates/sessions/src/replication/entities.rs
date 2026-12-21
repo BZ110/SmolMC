@@ -880,9 +880,7 @@ impl InstanceDir {
         if self.sim.rockets.len() >= MAX_ARROWS {
             return None;
         }
-        let Some(id) = alloc_sim_id() else {
-            return None;
-        };
+        let id = alloc_sim_id()?;
         let (pitch, yaw) = dir_angles(velocity);
         let spawn = vec![pvp::spawn_entity(
             id,
@@ -999,7 +997,7 @@ impl InstanceDir {
                 let at = m.pending.lock().unwrap().latest.state.position;
                 let d2 =
                     (at[0] - pos[0]).powi(2) + (at[1] - pos[1]).powi(2) + (at[2] - pos[2]).powi(2);
-                (d2 <= 25.0).then(|| (*pid, at))
+                (d2 <= 25.0).then_some((*pid, at))
             })
             .collect();
         for (target, at) in targets {
@@ -1825,7 +1823,7 @@ impl InstanceDir {
                                 potion,
                                 splash_inflate(body, margin, margin, margin),
                             );
-                            if !(dist_sq < 16.0) {
+                            if dist_sq.is_nan() || dist_sq >= 16.0 {
                                 continue;
                             }
                             let scale = 1.0 - dist_sq.sqrt() / 4.0;
@@ -1947,7 +1945,7 @@ impl InstanceDir {
                                                 .map(|c| c.team.load(Relaxed))
                                         })
                                 };
-                                let can_harm = team_of(t.owner).map_or(true, |owner| {
+                                let can_harm = team_of(t.owner).is_none_or(|owner| {
                                     crate::commands::scoreboard::word::can_harm(
                                         owner,
                                         team_of(target).unwrap_or(0),
@@ -2438,12 +2436,12 @@ impl InstanceDir {
                 fb.fall_distance -= fb.velocity[1];
             }
             if settled {
-                self.falling_block_land_damage(&mut fb, now);
+                self.falling_block_land_damage(&fb, now);
                 self.sim_despawn(id, fb.viewers);
                 continue;
             }
             if let Some(cell) = drop_at {
-                self.falling_block_land_damage(&mut fb, now);
+                self.falling_block_land_damage(&fb, now);
                 let drop = items::explosion_loot(fb.material);
                 if drop != Item::Empty
                     && let Some(res) = self.reserve_item(ctx.item_config)
@@ -2672,8 +2670,8 @@ impl InstanceDir {
                         .sqrt()
                         .max(1e-9);
                     let acc = 0.05 * f64::from(arrow.loyalty);
-                    for i in 0..3 {
-                        arrow.velocity[i] = arrow.velocity[i] * 0.95 + vec[i] / len * acc;
+                    for (velocity, v) in arrow.velocity.iter_mut().zip(vec) {
+                        *velocity = *velocity * 0.95 + v / len * acc;
                     }
                     if !arrow.return_sound {
                         arrow.return_sound = true;
@@ -2932,7 +2930,7 @@ impl InstanceDir {
                     // entities.
                     if arrow.pierce_level > 0 {
                         arrow.pierced.push(target);
-                        if (arrow.pierced.len() as u8) >= arrow.pierce_level + 1 {
+                        if (arrow.pierced.len() as u8) > arrow.pierce_level {
                             self.sim_despawn(id, arrow.viewers);
                         } else {
                             self.sim.arrows.insert(id, arrow);
@@ -2962,7 +2960,7 @@ impl InstanceDir {
                             self.sim_sound_near(probe, "minecraft:entity.arrow.hit", 1.0);
                         }
                         arrow.pierced.push(target);
-                        if (arrow.pierced.len() as u8) >= arrow.pierce_level + 1 {
+                        if (arrow.pierced.len() as u8) > arrow.pierce_level {
                             self.sim_despawn(id, arrow.viewers);
                         } else {
                             self.sim.arrows.insert(id, arrow);

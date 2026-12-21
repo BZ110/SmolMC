@@ -73,7 +73,7 @@ pub fn damage(ctx: &mut Ctx<'_>) -> R {
             let (kind, name) = selector_mob(ctx, "target")?;
             let by = if ctx.literal("by") {
                 Some(match ctx.entity("entity") {
-                    Ok(t) => DamageBy::Player(party(&t)),
+                    Ok(t) => DamageBy::Player(Box::new(party(&t))),
                     Err(_) => DamageBy::Mob(selector_mob(ctx, "entity")?.0),
                 })
             } else {

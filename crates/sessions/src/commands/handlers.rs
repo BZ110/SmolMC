@@ -1021,18 +1021,20 @@ fn acceleration_power(nbt: Option<&Value>) -> f64 {
     }
 }
 
-/// The mob-spawn NBT subset the service/control API honours, from a raw SNBT
-/// string: `Owner` UUID, fixed `UUID`, `NoAI` and `NoGravity`.
-pub(crate) fn mob_nbt_from_snbt(
-    nbt: Option<&str>,
-) -> (
+/// The fields [`mob_nbt_from_snbt`] decodes: `Owner` UUID, fixed `UUID`,
+/// `NoAI`, `NoGravity`, `Health`, and creeper flags.
+type MobNbtFields = (
     Option<[u8; 16]>,
     Option<[u8; 16]>,
     bool,
     bool,
     Option<f32>,
     crate::replication::CreeperFlags,
-) {
+);
+
+/// The mob-spawn NBT subset the service/control API honours, from a raw SNBT
+/// string: `Owner` UUID, fixed `UUID`, `NoAI` and `NoGravity`.
+pub(crate) fn mob_nbt_from_snbt(nbt: Option<&str>) -> MobNbtFields {
     let Some(s) = nbt else {
         return (None, None, false, false, None, Default::default());
     };

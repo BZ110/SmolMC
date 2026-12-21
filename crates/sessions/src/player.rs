@@ -432,7 +432,7 @@ mod tests {
         assert!(player.movement(event, now).unwrap());
         for pos in [
             [f64::NAN, 65.0, 8.0],
-            [16.0, 0.0, 8.0],
+            [16.0, 513.0, 8.0],
             [999_999.0, 65.0, 8.0],
         ] {
             assert!(

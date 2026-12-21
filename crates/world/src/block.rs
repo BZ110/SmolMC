@@ -577,7 +577,12 @@ impl Material {
     pub fn is_gravity_block(self) -> bool {
         matches!(
             self,
-            Self::Sand | Self::RedSand | Self::Gravel | Self::Anvil | Self::ChippedAnvil | Self::DamagedAnvil
+            Self::Sand
+                | Self::RedSand
+                | Self::Gravel
+                | Self::Anvil
+                | Self::ChippedAnvil
+                | Self::DamagedAnvil
         )
     }
     /// `BlockTags.ANVIL` (`data/minecraft/tags/block/anvil.json`: anvil,

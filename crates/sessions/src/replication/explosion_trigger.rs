@@ -174,8 +174,8 @@ fn flipped(mat: Material, key: &str) -> Option<(&'static str, Material)> {
 ///   → toggle OPEN.
 /// - `AbstractCandleBlock.onExplosionHit` (AbstractCandleBlock.java:94-100):
 ///   LIT → extinguish (LIT=false).
-/// Everything else: the default override skips TRIGGER destruction
-/// (BlockBehaviour.java:160-161) — no edit.
+///   Everything else: the default override skips TRIGGER destruction
+///   (BlockBehaviour.java:160-161) — no edit.
 fn collect_edits(positions: &[[i32; 3]], terrain: &TerrainSnapshot) -> Vec<([i32; 3], Material)> {
     let mut edits = Vec::new();
     for pos in positions {
@@ -210,12 +210,11 @@ fn collect_edits(positions: &[[i32; 3]], terrain: &TerrainSnapshot) -> Vec<([i32
             {
                 edits.push((*pos, nm));
             }
-        } else if name == "minecraft:candle" || name.ends_with("_candle") {
-            if mat.property("lit") == Some("true")
-                && let Some(nm) = with_property(mat, "lit", "false")
-            {
-                edits.push((*pos, nm));
-            }
+        } else if (name == "minecraft:candle" || name.ends_with("_candle"))
+            && mat.property("lit") == Some("true")
+            && let Some(nm) = with_property(mat, "lit", "false")
+        {
+            edits.push((*pos, nm));
         }
     }
     edits

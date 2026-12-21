@@ -630,10 +630,6 @@ impl MobKind {
             Self::LeashKnot => "leash_knot",
             Self::OakBoat => "boat",
             Self::Minecart => "minecart",
-            Self::Bee => "bee",
-            Self::Axolotl => "axolotl",
-            Self::Dolphin => "dolphin",
-            Self::Warden => "warden",
         }
     }
 
@@ -2423,21 +2419,22 @@ impl InstanceDir {
             // t = 1200 the bound is 1, so death is guaranteed within
             // 1200 ticks). The death animation (entity event 3) rides the
             // impact packets.
-            if mob.kind == MobKind::Bee && mob.death_at.is_none() {
-                if let Some(t) = mob.stung_time {
-                    let t = t + 1;
-                    if t % 5 == 0
-                        && super::entities::random_below((1200 - t).clamp(1, 1200) as u32) == 0
-                    {
-                        let health = mob.health;
-                        self.mobs.entities.insert(id, mob);
-                        self.hurt_mob(id, health, false, now, None, |m, _fresh| {
-                            (m.velocity, vec![pvp::entity_event(id, 3)])
-                        });
-                        continue;
-                    }
-                    mob.stung_time = Some(t);
+            if mob.kind == MobKind::Bee
+                && mob.death_at.is_none()
+                && let Some(t) = mob.stung_time
+            {
+                let t = t + 1;
+                if t % 5 == 0
+                    && super::entities::random_below((1200 - t).clamp(1, 1200) as u32) == 0
+                {
+                    let health = mob.health;
+                    self.mobs.entities.insert(id, mob);
+                    self.hurt_mob(id, health, false, now, None, |m, _fresh| {
+                        (m.velocity, vec![pvp::entity_event(id, 3)])
+                    });
+                    continue;
                 }
+                mob.stung_time = Some(t);
             }
 
             let (half_width, height) = mob.kind.dims();
@@ -2621,8 +2618,8 @@ impl InstanceDir {
             let mut desired_xz = [0.0, 0.0];
             let mut melee_hit: Option<(i32, f32, i32)> = None;
             let mut shoot_arrow: Option<([f64; 3], [f64; 3])> = None;
-            /// `Drowned` throws a trident (not an arrow) — picks the
-            /// projectile kind and sound at the spawn site.
+            // `Drowned` throws a trident (not an arrow) — picks the
+            // projectile kind and sound at the spawn site.
             let mut throw_trident = false;
             let mut explode_pos: Option<([f64; 3], f32)> = None;
             let mut acting = Vec::new();
@@ -3135,7 +3132,7 @@ impl InstanceDir {
                     // the test world is < 72000 game time, so the global and
                     // local scales are zero — the test's own precondition).
                     if self.mobs.entities.get(&id).is_some_and(|m| {
-                        m.kind == MobKind::Husk && m.equipment.map_or(true, |e| e.info().is_none())
+                        m.kind == MobKind::Husk && m.equipment.is_none_or(|e| e.info().is_none())
                     }) {
                         let eff = (self.rules.difficulty() as f32 * 0.75) as i32;
                         self.apply_hunger_effect(pid, 140 * eff, now);

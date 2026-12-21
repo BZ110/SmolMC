@@ -571,7 +571,7 @@ fn consume_effect(t: &Tag) -> Conv<Vec<u8>> {
             out.extend(varint(3));
             let d = field(t, "diameter").map_or(Ok(16.0f32), |v| {
                 let f = num(v)? as f32;
-                if !(f > 0.0) {
+                if f.is_nan() || f <= 0.0 {
                     return Err(format!("Value must be positive: {f}"));
                 }
                 Ok(f)

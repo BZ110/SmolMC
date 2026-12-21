@@ -489,6 +489,7 @@ impl ActiveEffects {
     /// potion's lasting effects. Instant effects become one-tick instances
     /// that apply on the next tick (use [`Self::instant_amounts`] for a
     /// potion's immediate application).
+    #[allow(clippy::too_many_arguments)]
     pub fn apply(
         &mut self,
         entity_id: i32,
