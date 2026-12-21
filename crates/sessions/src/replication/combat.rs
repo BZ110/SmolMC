@@ -1623,6 +1623,32 @@ impl InstanceDir {
         None
     }
 
+    /// `LivingEntity.isInvulnerableTo` → `EnchantmentHelper.isImmuneToDamage`
+    /// (`EnchantmentHelper.java:189-196`): `runIterationOnEquipment` visits
+    /// every equipment slot, and `runIterationOnItem` only invokes the
+    /// visitor when `Enchantment.matchingSlot(slot)` holds —
+    /// `enchantment/frost_walker.json` lists only `feet`, so the stack must
+    /// sit in the feet slot (`inventory.slots[8]`; a held stack does not
+    /// count). `Enchantment.isImmuneToDamage` (`Enchantment.java:178-193`)
+    /// matches the effect's requirement against the damage source:
+    /// `#minecraft:burn_from_stepping` expected true,
+    /// `#minecraft:bypasses_invulnerability` expected false
+    /// (`frost_walker.json` effects; the tags are DAMAGE_TYPE tags under
+    /// `data/minecraft/tags/damage_type/`). Refactor proposal: move to
+    /// `enchant::is_immune_to_damage` with a `FROST_WALKER` id const once
+    /// `enchant.rs` is editable.
+    fn frost_walker_immune(game: &gameplay::State, damage_type: i32) -> bool {
+        // Synced registry index of `minecraft:frost_walker`
+        // (`protocol-777/src/components.rs` `ENCHANTMENTS`, alphabetical).
+        const FROST_WALKER: u8 = 14;
+        let Some(t) = crate::damage::info(damage_type) else {
+            return false;
+        };
+        t.is(crate::damage::TAG_BURN_FROM_STEPPING)
+            && !t.is(crate::damage::TAG_BYPASSES_INVULNERABILITY)
+            && game.inventory.slots[8].enchantment_level(FROST_WALKER) > 0
+    }
+
     pub(super) fn apply_damage(
         &mut self,
         target: i32,
@@ -1714,6 +1740,13 @@ impl InstanceDir {
                 .rules
                 .blocks_damage(game.damage_types.class(damage_type))
             {
+                return false;
+            }
+            // `LivingEntity.hurtServer` checks `isInvulnerableTo` first:
+            // Frost Walker's `damage_immunity` (feet slot only) rejects a
+            // `#burn_from_stepping` type that does not bypass
+            // invulnerability — no DamageEvent, no health change.
+            if Self::frost_walker_immune(&game, damage_type) {
                 return false;
             }
             // `Player.isInvulnerableTo`: fire resistance rejects
@@ -1911,6 +1944,14 @@ impl InstanceDir {
                 crate::gamerules::DamageClass::Other
             };
             if game.rules.blocks_damage(class) {
+                return false;
+            }
+            // `Player.hurtServer` checks `isInvulnerableTo` before
+            // `abilities.invulnerable`: Frost Walker immunity (feet slot,
+            // `#burn_from_stepping` minus `#bypasses_invulnerability`)
+            // rejects the hit, so `/damage` reports invulnerable and no
+            // DamageEvent goes out.
+            if Self::frost_walker_immune(&game, cause.type_id) {
                 return false;
             }
             // `abilities.invulnerable` (creative and spectator).
