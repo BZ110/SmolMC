@@ -7871,6 +7871,12 @@ impl InstanceDir {
             return;
         }
         game.refresh_terrain();
+        // `Player.tick` / `LivingEntity.tick` run the main-hand comparison
+        // (`lastItemInMainHand`) and the attribute swap once per tick, between
+        // packet gaps. Catch the deferred hand up to this packet's tick before
+        // the action reads the attack strength/attribute, so a switch in the
+        // same gap still attacks with the previous hand (see `sync_equip`).
+        game.sync_equip(now);
         let admitted = if !admit {
             true
         } else if game.blocks.is_some()
@@ -10164,12 +10170,14 @@ impl InstanceDir {
         }
         // `Player.tick`: the attack ticker resets only when the held stack is
         // no longer the same item (`!ItemStack.isSameItem(last, mainHand)`);
-        // a damage/count/component delta keeps the charge. The reset runs
-        // AFTER the tick's `++attackStrengthTicker`, consuming the first
-        // post-switch tick (`reset_charge_item_switch`, k ticks → ticker
-        // k - 1); it is not the immediate `onAttack`/`handlePunch` reset.
+        // a damage/count/component delta keeps the charge. The reset is NOT
+        // applied here (packet time) — vanilla runs the comparison once per
+        // tick, after `++attackStrengthTicker`. Record the change so
+        // `sync_equip` can attribute the reset to the first tick boundary
+        // after it; a same-gap attack then keeps the previous hand's carried
+        // ticker and attributes while sweep/wear read the new stack.
         if old.id() != game.inventory.main().id() {
-            game.reset_charge_item_switch(now);
+            game.note_main_hand_change(now);
         }
     }
 }

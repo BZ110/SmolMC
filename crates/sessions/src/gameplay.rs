@@ -414,6 +414,24 @@ pub struct State {
     pub(crate) last_cause: Option<Box<crate::damage::Cause>>,
     origin: Instant,
     last_attack: u64,
+    /// `Player.lastItemInMainHand` + `LivingEntity.lastEquipmentItems` main
+    /// hand: the stack the attack-strength delay and the main-hand attack
+    /// attribute were last synchronized to. Vanilla swaps the hand's
+    /// attribute modifiers (`detectEquipmentUpdates`) and compares the hand
+    /// (`Player.tick`) only once per `Player.tick`, so a `SetCarriedItem` or
+    /// offhand swap handled between two ticks attacks with the PREVIOUS
+    /// hand's attributes and strength scale while `getWeaponItem()` (sweep,
+    /// wear) already sees the new stack. This lags `inventory.main()` by one
+    /// tick boundary until [`State::sync_equip`] consumes the change.
+    equip_hand: Item,
+    /// False until the first [`State::sync_equip`] arms [`Self::equip_hand`]
+    /// with the live hand (join/respawn): the initial charge is credited by
+    /// `charge_origin`/`charge_floor`, so arming never resets.
+    equip_armed: bool,
+    /// Tick at which the current unsynchronized main-hand change was first
+    /// observed (`None` = none pending). The reset is attributed to the first
+    /// tick boundary after it (see [`State::sync_equip`]).
+    equip_change_tick: Option<u64>,
     /// Tick of the entity's creation (join or respawn): the attack strength
     /// ticker's start until the first attack.
     charge_origin: u64,
@@ -642,6 +660,9 @@ impl State {
             last_cause: None,
             origin: now,
             last_attack: 0,
+            equip_hand: Item::Empty,
+            equip_armed: false,
+            equip_change_tick: None,
             charge_origin: 0,
             // The service sets every joining player's floor from
             // `--join-attack-charge` (vanilla 0); a bare state keeps the
@@ -826,19 +847,36 @@ impl State {
         ((elapsed + tolerance) as f32 / delay) < 1.0
     }
     /// The attack strength ticker and the item's attack strength delay.
+    /// The hand the attack-strength delay and the main-hand attack attribute
+    /// read. Once [`State::sync_equip`] has armed it this is the synchronized
+    /// `equip_hand` (lags `inventory.main()` by one tick boundary); before
+    /// the first sync (unit-test states, pre-action) it is the live hand, so
+    /// the un-synced behavior is unchanged.
+    fn attack_hand(&self) -> Item {
+        if self.equip_armed {
+            self.equip_hand
+        } else {
+            self.inventory.main()
+        }
+    }
     fn charge(&self, now: Instant) -> (u64, f32) {
         // `Player.getCurrentItemAttackStrengthDelay`: `1 / attack_speed * 20`,
         // with Haste and Mining Fatigue multiplying the total and the
         // attribute clamped at 0. ATTACK_SPEED comes from the equipment's
         // `attribute_modifiers` components (a component REPLACES the item's
-        // static registry defaults — `Item.java:650`).
+        // static registry defaults — `Item.java:650`). The delay reads the
+        // synchronized hand (`equip_hand`), not the live `inventory.main()`:
+        // `Player.tick` swaps the attribute modifiers and compares the hand
+        // only once per tick, so a switch handled between two ticks still
+        // attacks with the previous hand's delay (`detectEquipmentUpdates`).
+        let hand = self.attack_hand();
         let comp = self
             .inventory
             .equipment_bonus(crate::item_attrs::ATTR_ATTACK_SPEED);
-        let speed_mod = if crate::item_attrs::has_component(self.inventory.main()) {
+        let speed_mod = if crate::item_attrs::has_component(hand) {
             comp
         } else {
-            f64::from(self.inventory.main().speed_modifier().map_or(0., f64::from)) + comp
+            f64::from(hand.speed_modifier().map_or(0., f64::from)) + comp
         };
         let speed = ((4.0 + speed_mod) * self.effects.attack_speed_factor()).clamp(0.0, 1024.0);
         let delay = (1.0 / speed * 20.0) as f32;
@@ -867,7 +905,11 @@ impl State {
     /// static default (base 1 + the component's modifier); items without
     /// it keep the static registry value.
     pub fn attack_attribute(&self) -> f32 {
-        let main = self.inventory.main();
+        // The base reads the synchronized hand (`equip_hand`): vanilla swaps
+        // the main-hand attribute modifiers in `LivingEntity.tick`
+        // (`detectEquipmentUpdates`), so a switch handled between two ticks
+        // still attacks with the previous hand's ATTACK_DAMAGE.
+        let main = self.attack_hand();
         let base = if crate::item_attrs::has_component(main) {
             1.0
         } else {
@@ -914,21 +956,65 @@ impl State {
     pub fn reset_charge(&mut self, now: Instant) {
         self.last_attack = self.tick(now) + 1;
     }
-    /// `Player.tick` item-switch reset. Vanilla increments
-    /// `attackStrengthTicker` FIRST and only then checks
-    /// `!ItemStack.isSameItem(lastItemInMainHand, mainHand)` and calls
-    /// `resetAttackStrengthTicker()`, so the first tick after a main-hand
-    /// change consumes its increment: k ticks after the switch the ticker is
-    /// `k - 1` (`getAttackStrengthScale(0.5F)` reads `(ticker + 0.5) /
-    /// delay`). A `+2` baseline makes `charge` report `k - 1` elapsed ticks
-    /// (saturating at 0), unlike `reset_charge` whose `+1` baseline credits
-    /// the reset tick itself (correct for `onAttack`/`handlePunch`, which
-    /// reset the ticker immediately at packet time). LIMIT: an attack at the
-    /// same packet boundary as the switch (k = 0) is not vanilla-pinned —
-    /// vanilla has not reset yet there (the previous item's carried ticker
-    /// still applies), while this baseline clamps the elapsed time to 0.
-    pub fn reset_charge_item_switch(&mut self, now: Instant) {
-        self.last_attack = self.tick(now) + 2;
+    /// `Player.tick` main-hand synchronization. Vanilla compares the live
+    /// hand with `lastItemInMainHand` only once per tick and resets the
+    /// attack ticker only when the two are not `ItemStack.isSameItem`; the
+    /// reset consumes that tick's `++attackStrengthTicker` (the comparison
+    /// runs after the increment), so a switch observed at tick `T` zeroes the
+    /// ticker at boundary `T + 1`: an attack `k` ticks after the switch sees
+    /// ticker `k - 1` (`getAttackStrengthScale(0.5F)` reads `(ticker + 0.5) /
+    /// delay`). An attack in the SAME packet gap as the switch (k = 0) runs
+    /// before any comparison, so it keeps the previous hand's carried ticker
+    /// and attributes while `getWeaponItem()` (sweep, wear) already reads the
+    /// new stack; `equip_hand` holds that previous hand until the boundary is
+    /// consumed here. Away-and-back inside one gap leaves `ItemStack.matches`
+    /// true at the next tick, so no reset fires. LIMIT: a change observed at
+    /// tick `T` is consumed by the next packet processed at `> T`, which the
+    /// hub's out-of-order application can place one boundary later than
+    /// vanilla's strict per-tick comparison.
+    pub fn sync_equip(&mut self, now: Instant) {
+        let t = self.tick(now);
+        let main = self.inventory.main();
+        if !self.equip_armed {
+            // Join/respawn: arm the snapshot with the live hand. The initial
+            // ticker is credited by `charge_origin`/`charge_floor`, so
+            // arming must not reset.
+            self.equip_hand = main;
+            self.equip_armed = true;
+            self.equip_change_tick = None;
+            return;
+        }
+        if let Some(change_tick) = self.equip_change_tick {
+            if t > change_tick {
+                // A tick boundary passed since the pending change: vanilla's
+                // `Player.tick` has compared the hand by now.
+                if main.id() != self.equip_hand.id() {
+                    // Different item (`!ItemStack.isSameItem`): reset,
+                    // attributed to boundary `change_tick + 1` (the `+2`
+                    // baseline makes `charge` report `k - 1` elapsed ticks).
+                    self.last_attack = change_tick + 2;
+                }
+                self.equip_hand = main;
+                self.equip_change_tick = None;
+            }
+            // `t == change_tick`: the same packet gap — hold the previous hand.
+        } else {
+            // No pending change: follow the live hand. Inventory written
+            // outside the action path (fixtures, `/item replace`, loot) never
+            // records a change, so the synchronized hand must track it or it
+            // would read stale.
+            self.equip_hand = main;
+        }
+    }
+    /// Records a main-hand change observed at `now` for the deferred
+    /// `Player.tick` comparison ([`State::sync_equip`]). Keeps the FIRST
+    /// change's tick of the current window so the reset is attributed to the
+    /// first boundary after it; a later change in the same gap (away-and-back)
+    /// must not re-anchor.
+    pub fn note_main_hand_change(&mut self, now: Instant) {
+        if self.equip_change_tick.is_none() {
+            self.equip_change_tick = Some(self.tick(now));
+        }
     }
     /// `ServerGamePacketListenerImpl.hasClientLoaded`:
     /// `!waitingForRespawn && clientLoadTimeoutTimer <= 0`.
