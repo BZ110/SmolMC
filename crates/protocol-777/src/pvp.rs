@@ -821,18 +821,39 @@ pub fn explode(
     block_count: i32,
     knockback: Option<[f64; 3]>,
 ) -> Vec<u8> {
-    explode_with_particle(center, radius, block_count, knockback, 0x1d)
+    explode_with_particle_sound(
+        center,
+        radius,
+        block_count,
+        knockback,
+        0x1d,
+        GENERIC_EXPLODE_SOUND,
+    )
 }
-/// Wind Burst explosion visual: `ParticleTypes.GUST_EMITTER_LARGE` (id 33).
+/// Wind Burst explosion visual: `ParticleTypes.GUST_EMITTER_LARGE` (id 33)
+/// and the ExplodeEffect sound `SoundEvents.WIND_CHARGE_BURST`
+/// (`Enchantments.java:187` + `SoundEvents.java:1755`), delivered through
+/// `ClientboundExplodePacket` (`ServerLevel.java:1314`).
 pub fn explode_gust(center: [f64; 3], radius: f32, knockback: Option<[f64; 3]>) -> Vec<u8> {
-    explode_with_particle(center, radius, 0, knockback, 33)
+    explode_with_particle_sound(
+        center,
+        radius,
+        0,
+        knockback,
+        33,
+        "minecraft:entity.wind_charge.wind_burst",
+    )
 }
-fn explode_with_particle(
+/// `SoundEvents.GENERIC_EXPLODE` — the sound every generic explosion
+/// (TNT, beds, respawning anchors) sends.
+const GENERIC_EXPLODE_SOUND: &str = "minecraft:entity.generic.explode";
+fn explode_with_particle_sound(
     center: [f64; 3],
     radius: f32,
     block_count: i32,
     knockback: Option<[f64; 3]>,
     particle: i32,
+    sound: &str,
 ) -> Vec<u8> {
     let mut o = Encoder::new(0x24);
     for v in center {
@@ -851,7 +872,7 @@ fn explode_with_particle(
     }
     o.varint(particle);
     o.varint(0); // inline SoundEvent holder
-    o.string("minecraft:entity.generic.explode");
+    o.string(sound);
     o.boolean(false);
     o.varint(0); // empty WeightedList<ExplosionParticleInfo>
     o.boolean(true); // Let the client play the explosion's sound once.

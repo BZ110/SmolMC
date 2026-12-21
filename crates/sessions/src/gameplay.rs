@@ -139,6 +139,11 @@ pub struct Hurt {
     pub bypass_effects: bool,
     pub bypass_resistance: bool,
     pub bypass_cooldown: bool,
+    /// The attacker's main-hand item for a melee hit: vanilla's
+    /// `CombatRules.getDamageAfterAbsorb` reads `source.getWeaponItem()`
+    /// (DamageSource.java:65-67) for ARMOR_EFFECTIVENESS (Breach).
+    /// `None` for every non-melee hit.
+    pub weapon: Option<Item>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UseKind {
@@ -986,6 +991,27 @@ impl State {
     pub fn hurt(&mut self, damage: f32, now: Instant, source: HitSource) -> Option<(f32, bool)> {
         self.hurt_phase(damage, now, Hurt::default(), true, source)
     }
+    /// A melee hit from `Player.attack`: the attacker's main-hand item
+    /// reaches `CombatRules.getDamageAfterAbsorb` as `source.getWeaponItem()`
+    /// (Breach ARMOR_EFFECTIVENESS, CombatRules.java:29-36).
+    pub fn hurt_melee(
+        &mut self,
+        damage: f32,
+        now: Instant,
+        source: HitSource,
+        weapon: Option<Item>,
+    ) -> Option<(f32, bool)> {
+        self.hurt_phase(
+            damage,
+            now,
+            Hurt {
+                weapon,
+                ..Hurt::default()
+            },
+            true,
+            source,
+        )
+    }
     /// A hit from the server tick (effects, hazards, projectiles), after
     /// that tick's damage-cooldown decrement.
     pub fn hurt_with_armor(
@@ -1122,8 +1148,27 @@ impl State {
             // Vanilla wears armor before reading attributes, so a broken piece
             // no longer mitigates this hit. Raw iframe comparison stays intact.
             self.inventory.hurt_armor(applied, source.damage_type);
-            let (armor, toughness) = self.inventory.armor();
-            crate::inventory::after_armor(applied, armor, toughness)
+            // `LivingEntity.getArmorValue` (LivingEntity.java:1998-2000):
+            // `Mth.floor(ARMOR)` — the `/attribute` base replacement adds to
+            // the equipment contribution. `getDamageAfterArmorAbsorb`
+            // (:2025-2032) passes the raw, unfloored ARMOR_TOUGHNESS.
+            let (equip_armor, equip_toughness) = self.inventory.armor();
+            let armor =
+                (equip_armor + self.attribute_base(crate::item_attrs::ATTR_ARMOR) as f32).floor();
+            let toughness = equip_toughness
+                + self.attribute_base(crate::item_attrs::ATTR_ARMOR_TOUGHNESS) as f32;
+            match spec.weapon {
+                // `CombatRules.getDamageAfterAbsorb` (:20-44) weapon branch:
+                // the ARMOR_EFFECTIVENESS delta joins the fraction, clamped
+                // to [0, 1] (Breach).
+                Some(weapon) => crate::inventory::after_armor_breach(
+                    applied,
+                    armor,
+                    toughness,
+                    crate::enchant::armor_effectiveness(weapon),
+                ),
+                None => crate::inventory::after_armor(applied, armor, toughness),
+            }
         } else {
             applied
         };

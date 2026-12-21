@@ -629,6 +629,17 @@ pub fn after_armor(damage: f32, armor: f32, toughness: f32) -> f32 {
     damage * (1. - (armor - damage / (2. + toughness / 4.)).clamp(armor * 0.2, 20.) / 25.)
 }
 
+/// `CombatRules.getDamageAfterAbsorb` for a hit whose direct entity holds
+/// a weapon item (`DamageSource.getWeaponItem`, DamageSource.java:65-67):
+/// the weapon's ARMOR_EFFECTIVENESS delta (Breach, `EnchantmentHelper.
+/// modifyArmorEffectiveness`) joins the armor fraction and the modified
+/// fraction is clamped to [0, 1] (CombatRules.java:29-36). Without breach
+/// the delta is 0 and the clamp is a no-op (`realArmor/25` ∈ [0, 0.8]).
+pub fn after_armor_breach(damage: f32, armor: f32, toughness: f32, breach: f32) -> f32 {
+    let real = (armor - damage / (2. + toughness / 4.)).clamp(armor * 0.2, 20.);
+    damage * (1. - (real / 25. + breach).clamp(0., 1.))
+}
+
 /// In-process reconnect continuity. Admission reserves a bounded identity entry;
 /// no eviction can turn an old damaged kit into a fresh one. No disk persistence.
 /// Persisted survival/respawn/effect snapshot alongside inventory across reconnects and checkpoints.

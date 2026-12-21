@@ -2045,6 +2045,7 @@ impl InstanceDir {
                 bypass_effects: t.is(dmg::TAG_BYPASSES_EFFECTS),
                 bypass_resistance: t.is(dmg::TAG_BYPASSES_RESISTANCE),
                 bypass_cooldown: t.is(dmg::TAG_BYPASSES_COOLDOWN),
+                weapon: None,
             };
             // The combat tracker records the source and
             // `resolvePlayerResponsibleForDamage` keeps the kill credit. A
@@ -4306,17 +4307,21 @@ impl InstanceDir {
         if !self.rules.bool(crate::gamerules::Rule::Pvp) && self.members.contains_key(&source) {
             return false;
         }
-        let (attacker_is_axe, attacker_team) = self
+        let (attacker_is_axe, attacker_team, attacker_weapon) = self
             .members
             .get(&source)
             .and_then(|m| m.game.as_ref())
-            .map_or((false, None), |g| {
+            .map_or((false, None, None), |g| {
                 let g = g.lock().unwrap();
                 // `getSecondsToDisableBlocking`: only while the axe is the
                 // active item (not while using, e.g., its own shield).
+                // `DamageSource.getWeaponItem` (DamageSource.java:65-67):
+                // the direct entity's main hand reaches
+                // `CombatRules.getDamageAfterAbsorb` (Breach).
                 (
                     g.inventory.main().is_axe() && g.active_use.is_none(),
                     g.team_cell.as_ref().map(|c| c.team.load(Relaxed)),
+                    Some(g.inventory.main()),
                 )
             });
         let Some(shared) = self.members.get(&target).and_then(|m| m.game.clone()) else {
@@ -4391,7 +4396,7 @@ impl InstanceDir {
             by_player: true,
             living: true,
         };
-        let Some((_, fresh)) = game.hurt(damage, now, hit_source) else {
+        let Some((_, fresh)) = game.hurt_melee(damage, now, hit_source, attacker_weapon) else {
             return false;
         };
         // `LivingEntity.resolveMobResponsibleForDamage` sets `lastHurtByMob`

@@ -3987,6 +3987,18 @@ impl InstanceDir {
                 );
             }
         }
+        // `ServerExplosion.hurtEntities` hurts every living entity with the
+        // explosion's own `DamageSource` (`Explosion.getDefaultDamageSource`
+        // → `damageSources.explosion(direct, indirect)`): mobs get the same
+        // type the player loop picks (`dmg_type`, else `player_explosion`
+        // with attribution, else `explosion`) and the `(causing, direct)`
+        // pair — so `hurt_mob`'s death branch can reach
+        // `Creeper.killedEntity` and the death message can name the cause.
+        let mob_dtype = dmg_type.unwrap_or(if attribution.is_some() {
+            crate::damage::id("minecraft:player_explosion").unwrap_or(0)
+        } else {
+            crate::damage::id("minecraft:explosion").unwrap_or(0)
+        });
         let mob_ids: Vec<i32> = self.mobs.entities.keys().copied().collect();
         for mob_id in mob_ids {
             let Some(m) = self.mobs.entities.get(&mob_id) else {
@@ -4012,7 +4024,14 @@ impl InstanceDir {
                     (dy / dist * exposure * 0.8 + 0.4).min(1.2),
                     dz / dist * exposure * 1.2,
                 ];
-                self.mob_hurt(mob_id, dmg, kb, now);
+                match attribution {
+                    Some((cause, direct)) => {
+                        self.mob_hurt_attribution(mob_id, dmg, kb, (mob_dtype, cause, direct), now);
+                    }
+                    None => {
+                        self.mob_hurt(mob_id, dmg, kb, now);
+                    }
+                }
             }
         }
         true

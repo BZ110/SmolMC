@@ -98,6 +98,8 @@ pub const SMITE: u8 = 35;
 pub const SWEEPING_EDGE: u8 = 37;
 pub const DENSITY: u8 = 6;
 pub const WIND_BURST: u8 = 42;
+/// `enchantment/breach.json` — registry index 4 (alphabetical order).
+pub const BREACH: u8 = 4;
 
 /// `minecraft:mace_smash_extra_damage` (Density): +0.5 per level per block
 /// of fall, added to the smash bonus.
@@ -115,6 +117,15 @@ pub fn wind_burst_multiplier(item: Item) -> f32 {
         3 => 2.2,
         _ => 0.0,
     }
+}
+
+/// `EnchantmentEffectComponents.ARMOR_EFFECTIVENESS` for Breach
+/// (`Enchantments.java:186` + `data/minecraft/enchantment/breach.json`:
+/// add linear base −0.15, per_level_above_first −0.15 → −0.15 per level).
+/// The delta joins the armor fraction in `CombatRules.getDamageAfterAbsorb`
+/// (CombatRules.java:29-36) when the hit has a weapon item.
+pub fn armor_effectiveness(item: Item) -> f32 {
+    -0.15 * f32::from(item.enchantment_level(BREACH))
 }
 
 /// `LevelBasedValue.Linear`: `base + per_level_above_first * (level - 1)`.

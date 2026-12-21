@@ -935,6 +935,10 @@ pub(super) struct Mob {
     swelling: bool,
     /// `Creeper.DATA_IS_POWERED` (entity data 17): doubles the blast radius.
     powered: bool,
+    /// `Creeper.droppedSkulls`: set once a charged blast has dropped the
+    /// victim's `charged_creeper` head — at most one head per creeper
+    /// (`Creeper.killedEntity` sets it in the loot consumer).
+    dropped_skulls: bool,
     /// `Creeper.maxSwell` (`Fuse` NBT, default 30).
     max_swell: i32,
     /// `Creeper.explosionRadius` (`ExplosionRadius` NBT, default 3).
@@ -1393,6 +1397,7 @@ impl InstanceDir {
             swell_ticks: 0,
             swelling: false,
             powered: false,
+            dropped_skulls: false,
             max_swell: 30,
             blast_radius: 3.0,
             viewers: HashSet::new(),
@@ -1559,6 +1564,24 @@ impl InstanceDir {
             }
         }
         None
+    }
+
+    /// `data/minecraft/loot_table/charged_creeper/root.json` → the victim's
+    /// table: one head/skull per victim type, rolls 1, no conditions —
+    /// zombie → zombie_head, creeper → creeper_head, skeleton →
+    /// skeleton_skull, wither_skeleton → wither_skeleton_skull (piglin →
+    /// piglin_head; LIMIT: no Piglin kind is modelled). The root has no
+    /// other entries, and a player victim never reaches `killedEntity`
+    /// (`ServerPlayer.die` overrides `LivingEntity.die`).
+    fn charged_creeper_head(kind: MobKind) -> Option<Item> {
+        let name = match kind {
+            MobKind::Zombie => "minecraft:zombie_head",
+            MobKind::Creeper => "minecraft:creeper_head",
+            MobKind::Skeleton => "minecraft:skeleton_skull",
+            MobKind::WitherSkeleton => "minecraft:wither_skeleton_skull",
+            _ => return None,
+        };
+        Item::named(name, 1)
     }
 
     pub(super) fn mob_hurt(
@@ -2163,6 +2186,19 @@ impl InstanceDir {
                     .get(&causing)
                     .is_some_and(|k| k.kind == MobKind::WitherBoss)
         });
+        // `Creeper.killedEntity` gate, snapshotted before the mutable
+        // borrow (same pattern as `killer_wither`): the killing blow's
+        // causing entity is a powered creeper that has not dropped its
+        // skull yet. `LivingEntity.die` → `killedEntity` runs for every
+        // victim of the blast — the exploding creeper is still in the
+        // store (`Creeper.explodeCreeper` discards after `level.explode`).
+        let charged_killer =
+            attribution.is_some_and(|(_, causing, _)| {
+                causing != 0
+                    && self.mobs.entities.get(&causing).is_some_and(|k| {
+                        k.kind == MobKind::Creeper && k.powered && !k.dropped_skulls
+                    })
+            });
         let Some(mob) = self.mobs.entities.get_mut(&id) else {
             return false;
         };
@@ -2289,6 +2325,17 @@ impl InstanceDir {
         }
         if mob.health <= 0.0 {
             mob.death_at = Some(now + Duration::from_secs(1));
+            // `LivingEntity.die` → `Creeper.killedEntity` (before
+            // `dropAllDeathLoot`): a powered creeper's blast drops the
+            // victim's `charged_creeper` head. The victim's kind picks the
+            // root.json alternative; each table is one item, no conditions
+            // (zombie.json: one zombie_head). The flag itself is set only
+            // when the head spawns — the vanilla consumer — one per creeper.
+            let head = if charged_killer {
+                Self::charged_creeper_head(mob.kind)
+            } else {
+                None
+            };
             // `LivingEntity.dropAllDeathLoot`: the loot table only when
             // `shouldDropLoot` (`mob_drops`).
             let mut drops = Vec::new();
@@ -2336,6 +2383,28 @@ impl InstanceDir {
                 1.0,
             );
             if let Some(ctx) = self.world_ctx() {
+                // `killedEntity`'s consumer: `victim.spawnAtLocation(level,
+                // head)` — at the victim, like the other death drops; the
+                // flag sets with the spawn (vanilla sets `droppedSkulls`
+                // inside the consumer, so a failed reservation drops
+                // nothing and keeps the head available).
+                if let Some(head) = head
+                    && self.rules.bool(crate::gamerules::Rule::MobDrops)
+                    && let Some(res) = self.reserve_item(ctx.item_config)
+                {
+                    if let Some((_, causing, _)) = attribution
+                        && let Some(killer) = self.mobs.entities.get_mut(&causing)
+                    {
+                        killer.dropped_skulls = true;
+                    }
+                    self.item_spawn(
+                        head,
+                        [pos[0], pos[1] + 0.5, pos[2]],
+                        [0.0, 0.2, 0.0],
+                        Duration::from_millis(250),
+                        res,
+                    );
+                }
                 for stack in drops {
                     if let Some(res) = self.reserve_item(ctx.item_config) {
                         self.item_spawn(
@@ -3189,12 +3258,23 @@ impl InstanceDir {
                 mob.swell_ticks = (mob.swell_ticks - 1).max(0);
             }
             if let Some((ep, radius)) = explode_pos {
-                self.mob_despawn(id, mob.viewers);
+                // `Creeper.explodeCreeper` runs `level.explode(this, ...)`
+                // BEFORE `this.discard()`: while the blast processes, the
+                // creeper is still a resolvable entity — victim deaths read
+                // it (the `DamageSource` holds the object reference; the
+                // death message names it via the store, and
+                // `Creeper.killedEntity` gates on its power). Re-insert for
+                // the blast, remove after (the discard). LIMIT: the
+                // RemoveEntities packet keeps its pre-blast position.
+                let viewers = mob.viewers.clone();
+                self.mobs.entities.insert(id, mob);
+                self.mob_despawn(id, viewers);
                 let griefing = self.rules.bool(crate::gamerules::Rule::MobGriefing);
                 // `Creeper.explodeCreeper` → `level.explode(this, ...)`:
                 // the blast attributes to the creeper itself
                 // (`Explosion.getIndirectSourceEntity`).
                 self.sim_explode_radius(ep, radius, griefing, ctx, now, None, Some((id, id)));
+                self.mobs.entities.remove(&id);
                 continue;
             }
             let drawing = mob
