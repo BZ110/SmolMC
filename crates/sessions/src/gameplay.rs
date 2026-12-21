@@ -2039,15 +2039,20 @@ pub fn in_reach(a: EntitySnapshot, b: EntitySnapshot) -> bool {
 /// `Player.isWithinAttackRange(item, box, 3.0)` with the default
 /// `AttackRange` (`entity_interaction_range`: 3, creative 5): the eye
 /// (float eye height) to the target box, `sqrt(d²) <= range + 3`.
+/// LIMIT: the box half-width `0.6F / 2` and the heights are Java floats
+/// widened to double (`EntityDimensions.makeBoundingBox`: 0.30000001192
+/// / 1.7999999523 / 1.5), not the nearest doubles 0.3 / 1.8 — the exact
+/// 6.0 survival boundary depends on the widening.
 pub fn in_attack_range(a: EntitySnapshot, b: EntitySnapshot, interaction_range: f64) -> bool {
     let eye = [
         a.position[0],
         a.position[1] + f64::from(if a.crouching { 1.27f32 } else { 1.62f32 }),
         a.position[2],
     ];
-    let h = if b.crouching { 1.5 } else { 1.8 };
-    let min = [b.position[0] - 0.3, b.position[1], b.position[2] - 0.3];
-    let max = [b.position[0] + 0.3, b.position[1] + h, b.position[2] + 0.3];
+    let w = f64::from(0.6f32 / 2.0);
+    let h = f64::from(if b.crouching { 1.5f32 } else { 1.8f32 });
+    let min = [b.position[0] - w, b.position[1], b.position[2] - w];
+    let max = [b.position[0] + w, b.position[1] + h, b.position[2] + w];
     eye.into_iter()
         .enumerate()
         .map(|(i, v)| (v - v.clamp(min[i], max[i])).powi(2))

@@ -8143,6 +8143,33 @@ impl InstanceDir {
                 {
                     return;
                 }
+                // `ServerGamePacketListenerImpl.handleAttack`: an
+                // `ItemEntity`, an `ExperienceOrb` or an `AbstractArrow`
+                // without `#minecraft:redirectable_projectile` is an invalid
+                // target → `disconnect(multiplayer.disconnect.invalid_entity_attacked)`
+                // (the connection loop kicks self-attacks). The tag's members
+                // (fireball, wind_charge, breeze_wind_charge) are not arrows,
+                // so every `sim.arrows` entry (including thrown tridents) is
+                // non-attackable. LIMIT: vanilla runs the range check first
+                // and silently ignores out-of-range invalid targets; the drop
+                // and arrow positions are private to their sim modules (no
+                // accessor outside them), so this branch does not range-gate.
+                if self.drops.entities.contains_key(&target)
+                    || self.sim.orbs.contains_key(&target)
+                    || self.sim.arrows.contains_key(&target)
+                {
+                    drop(game);
+                    self.critical(
+                        id,
+                        gameplay::Delivery::packets(
+                            None,
+                            vec![crate::social::kicked(
+                                "multiplayer.disconnect.invalid_entity_attacked",
+                            )],
+                        ),
+                    );
+                    return;
+                }
                 let is_stand =
                     mob.is_some_and(|m| m.kind == crate::replication::mobs::MobKind::ArmorStand);
                 if is_stand {
@@ -8391,17 +8418,25 @@ impl InstanceDir {
                     return;
                 };
                 let target_pose = victim.pending.lock().unwrap().latest;
-                // Creative players have `entity_interaction_range` 5.
-                // `AttackRange.defaultFor`: the reach is the ENTITY_INTERACTION_RANGE
-                // attribute (base 3 + the equipment's group-matched component
-                // modifiers) plus the 3.0 margin `in_attack_range` adds.
-                let range = if game.mode == 1 {
-                    5.0
-                } else {
-                    3.0 + game
+                // `AttackRange.defaultFor` (AttackRange.java:36-40):
+                // maxReach = `(float) getAttributeValue(ENTITY_INTERACTION_RANGE)`
+                // — the base value (Attributes.java:24 default 3.0, replaced
+                // by `/attribute ... base set`, mirrored in `attr_base`) plus
+                // the equipment's group-matched component modifiers, plus the
+                // creative transient +2.0 (`ServerPlayer`
+                // CREATIVE_ENTITY_INTERACTION_RANGE_MODIFIER, added on the
+                // game-mode change). `in_attack_range` adds the 3.0 margin.
+                let base = game
+                    .attr_base
+                    .get(&crate::item_attrs::ATTR_ENTITY_INTERACTION_RANGE)
+                    .copied()
+                    .unwrap_or(3.0);
+                let range = ((base
+                    + if game.mode == 1 { 2.0 } else { 0.0 }
+                    + game
                         .inventory
-                        .equipment_bonus(crate::item_attrs::ATTR_ENTITY_INTERACTION_RANGE)
-                };
+                        .equipment_bonus(crate::item_attrs::ATTR_ENTITY_INTERACTION_RANGE))
+                    as f32) as f64;
                 if !target_pose.ready
                     || !gameplay::in_attack_range(source.state, target_pose.state, range)
                 {
