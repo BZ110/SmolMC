@@ -652,6 +652,23 @@ impl State {
             self.in_water = t.block(feet).is_water();
         }
     }
+    pub(crate) fn occupies_boxes(&self, pos: [i32; 3], boxes: &[[f64; 6]]) -> bool {
+        let body = smolmc_world::collision::Aabb::player(self.known_position, false);
+        boxes.iter().any(|b| {
+            body.intersects(smolmc_world::collision::Aabb {
+                min: [
+                    pos[0] as f64 + b[0],
+                    pos[1] as f64 + b[1],
+                    pos[2] as f64 + b[2],
+                ],
+                max: [
+                    pos[0] as f64 + b[3],
+                    pos[1] as f64 + b[4],
+                    pos[2] as f64 + b[5],
+                ],
+            })
+        })
+    }
     pub fn build_kit(&mut self) {
         self.inventory.slots[37] = Item::IronPickaxe;
         for (slot, name) in [
@@ -773,7 +790,7 @@ impl State {
         let speed_mod = if crate::item_attrs::has_component(self.inventory.main()) {
             comp
         } else {
-            self.inventory.main().speed_modifier().map_or(0., f64::from) + comp
+            f64::from(self.inventory.main().speed_modifier().map_or(0., f64::from)) + comp
         };
         let speed = ((4.0 + speed_mod) * self.effects.attack_speed_factor()).clamp(0.0, 1024.0);
         let delay = (1.0 / speed * 20.0) as f32;
@@ -1528,6 +1545,19 @@ impl State {
                 .is_some_and(|t| now.duration_since(t) >= Duration::from_millis(100))
     }
     pub fn classify(&self, pose: EntitySnapshot, now: Instant) -> AttackKind {
+        self.classify_with(pose, now, self.known_movement)
+    }
+    /// [`classify`] with the known movement captured at the attack packet's
+    /// own handling time. The hub applies actions after the connection loop
+    /// has already run the packet's `ClientTickEnd` zeroing, so the live
+    /// field can be newer than the packet; vanilla handles packets strictly
+    /// in order (`ServerGamePacketListenerImpl.handleClientTickEnd`).
+    pub fn classify_with(
+        &self,
+        pose: EntitySnapshot,
+        now: Instant,
+        packet_known: [f64; 3],
+    ) -> AttackKind {
         if self.attack_strength(now) <= 0.9 {
             return AttackKind::Weak;
         }
@@ -1538,13 +1568,13 @@ impl State {
         if self.vehicle.is_none() && self.can_crit(pose, now) {
             return AttackKind::Critical;
         }
-        let limit = 0.1f32 as f64 * 2.5;
+        let limit = self.sweep_speed_limit();
         // `ServerPlayer.getKnownMovement`: a passenger whose vehicle it does
         // not control uses the vehicle's delta movement.
         let known = if self.vehicle.is_some() {
             self.vehicle_motion
         } else {
-            self.known_movement
+            packet_known
         };
         if pose.on_ground
             && known[0].powi(2) + known[2].powi(2) < limit * limit
@@ -1553,6 +1583,21 @@ impl State {
             return AttackKind::Sweep;
         }
         AttackKind::Strong
+    }
+    /// `Player.isSweepAttack`'s `Mth.square((double) getSpeed() * 2.5D)`
+    /// speed: the MOVEMENT_SPEED attribute base (`Player.createAttributes`)
+    /// times the Speed/Slowness `ADD_MULTIPLIED_TOTAL` modifiers
+    /// (`MobEffect.AttributeTemplate.create`: amount × (amplifier + 1)),
+    /// then the `(float)` cast `getSpeed()` applies before the ×2.5.
+    fn sweep_speed_limit(&self) -> f64 {
+        let mut v = 0.10000000149011612_f64;
+        if let Some(amp) = self.effects.amplifier(crate::effects::EffectKind::Speed) {
+            v *= 1. + 0.20000000298023224 * (f64::from(amp) + 1.);
+        }
+        if let Some(amp) = self.effects.amplifier(crate::effects::EffectKind::Slowness) {
+            v *= 1. - 0.15000000596046448 * (f64::from(amp) + 1.);
+        }
+        (v as f32) as f64 * 2.5
     }
     pub fn pose(&mut self, pose: EntitySnapshot, now: Instant) {
         let position = pose.position;

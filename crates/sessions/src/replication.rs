@@ -145,6 +145,11 @@ enum Command {
         action: pvp::Action,
         source: ActionSource,
         damage_type: i32,
+        /// `ServerPlayer.knownMovement` captured when the connection handled
+        /// this packet (before any later `ClientTickEnd` zeroing): the hub
+        /// applies actions out of packet order, and `Player.attack` must see
+        /// the movement as of the attack packet itself.
+        movement: [f64; 3],
         at: Instant,
     },
     BlockComplete {
@@ -653,6 +658,10 @@ pub struct Lease {
     sender: mpsc::Sender<Command>,
     leave: Option<mpsc::OwnedPermit<Command>>,
     pending: Arc<SlotMutex<Pending>>,
+    /// The member's gameplay state, for packet-time captures in [`Lease::action`]
+    /// (the connection loop handles packets in order; the hub must not race
+    /// its actions against later packet effects).
+    game: Option<gameplay::Shared>,
     leave_kind: crate::social::LeaveKind,
 }
 impl Drop for Lease {
@@ -679,6 +688,14 @@ impl Lease {
             .latest = source;
     }
     pub fn action(&self, action: pvp::Action, source: Replica, damage_type: i32) -> io::Result<()> {
+        // `ServerPlayer.knownMovement` at this packet's handling time: the
+        // hub processes the action later, after the connection loop may have
+        // already run a following `ClientTickEnd`'s zeroing.
+        let movement = self
+            .game
+            .as_ref()
+            .map(|g| g.lock().unwrap_or_else(|e| e.into_inner()).known_movement)
+            .unwrap_or([0.; 3]);
         self.sender
             .try_send(Command::Action {
                 entity: self.entity,
@@ -690,6 +707,7 @@ impl Lease {
                     ready: source.ready,
                 },
                 damage_type,
+                movement,
                 at: Instant::now(),
             })
             .map_err(|_| io::Error::new(io::ErrorKind::WouldBlock, "gameplay ingress full/closed"))
@@ -852,6 +870,7 @@ impl Hub {
             sender: self.sender.clone(),
             leave: Some(leave),
             pending: Arc::clone(&pending),
+            game: game.clone(),
             leave_kind: crate::social::LeaveKind::default(),
         };
         let (reply, answer) = oneshot::channel();
@@ -1288,6 +1307,7 @@ impl Directory {
                 action,
                 source,
                 damage_type,
+                movement,
                 at,
             } => {
                 #[cfg(test)]
@@ -1298,7 +1318,7 @@ impl Directory {
                     && index.members.get(&entity).is_some_and(|m| m.token == token)
                 {
                     index.critical_batch.replace(Some(HashMap::new()));
-                    index.action(entity, action, source, damage_type);
+                    index.action_movement(entity, action, source, damage_type, movement);
                     index.flush_critical_batch();
                 }
             }
@@ -1416,7 +1436,7 @@ struct Member {
     visible: HashSet<i32>,
     item_visible: HashSet<i32>,
     reliable_bytes: Arc<std::sync::atomic::AtomicUsize>,
-    deferred: std::collections::VecDeque<(pvp::Action, ActionSource, i32)>,
+    deferred: std::collections::VecDeque<(pvp::Action, ActionSource, i32, Option<[f64; 3]>)>,
     viewers: HashSet<i32>,
     game: Option<gameplay::Shared>,
     critical: Option<mpsc::Sender<gameplay::Delivery>>,

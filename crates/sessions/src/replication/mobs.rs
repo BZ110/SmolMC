@@ -23,6 +23,12 @@ use tokio::time::Instant;
 pub(crate) const MAX_MOBS: usize = 64;
 static NEXT_MOB: AtomicI32 = AtomicI32::new(1_800_000_000);
 
+/// `EntityTypes.SPIDER` wire id: the synced registry index of `"spider"` in
+/// `commands/registries.rs` `ENTITY_TYPES` (index 127; the list's other
+/// indices match the `pvp::ENTITY_*` constants — armor_stand 5, arrow 6,
+/// cow 30, iron_golem 71, zombie 154). `pvp.rs` has no spider constant.
+const ENTITY_SPIDER: i32 = 127;
+
 fn alloc_mob_id() -> Option<i32> {
     NEXT_MOB
         .try_update(Relaxed, Relaxed, |n| n.checked_add(1))
@@ -40,6 +46,35 @@ fn angle_u8(deg: f32) -> u8 {
     (f64::from(deg) * (256.0 / 360.0)).floor() as i32 as u8
 }
 
+/// `ClientboundUpdateAttributesPacket` (0x86) for the single
+/// `Attributes.MOVEMENT_SPEED` attribute (index 26, `Attributes.java`):
+/// the Bane slowness modifier when `slowness` —
+/// `MobEffects.SLOWNESS` (`MobEffects.java:17`): key
+/// `minecraft:effect.slowness`, amount `-0.15000000596046448 * (amplifier
+/// + 1)` with the amplifier pinned to 3 by `bane_of_arthropods.json`
+/// (`min_amplifier == max_amplifier == 3`), operation ADD_MULTIPLIED_TOTAL
+/// (2). Wire layout: entity id, attribute count, then per attribute index,
+/// base, modifier count, modifier key/amount/operation (the harness
+/// decoder in `vanilla_likeness/harness/packets.rs` and
+/// `pvp::attributes_with_speed` agree).
+fn bane_attributes(id: i32, base: f64, slowness: bool) -> Vec<u8> {
+    let mut o = smolmc_protocol_777::login::Encoder::new(0x86);
+    o.varint(id);
+    o.varint(1);
+    o.varint(26);
+    o.raw(&base.to_be_bytes());
+    if slowness {
+        o.varint(1);
+        o.string("minecraft:effect.slowness");
+        let amount: f64 = -0.15000000596046448 * 4.0;
+        o.raw(&amount.to_be_bytes());
+        o.varint(2);
+    } else {
+        o.varint(0);
+    }
+    o.finish()
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MobKind {
     Cow,
@@ -55,6 +90,13 @@ pub enum MobKind {
     /// armor, drops and daylight burning; a landed hit with an empty
     /// main hand applies `HUNGER` (`Husk.doHurtTarget`).
     Husk,
+    /// `EntityTypes.SPIDER`: `sized(1.4F, 0.9F)`, `MAX_HEALTH` 16,
+    /// `MOVEMENT_SPEED` 0.3 (`Spider.createAttributes`); no ATTACK_DAMAGE
+    /// value, so the `Attributes` default 2 applies (`Monster` adds the
+    /// attribute without a value). `#minecraft:arthropod` — the roster's
+    /// only arthropod, the one `#sensitive_to_bane_of_arthropods` victim
+    /// Bane's damage bonus and slowness post-attack effect apply to.
+    Spider,
     /// `EntityTypes.GUARDIAN`: water-bound hostile, 30 health, 6 attack
     /// damage; `Guardian.hurtServer` reflects `thorns` at a direct
     /// living attacker while it is not moving.
@@ -189,6 +231,7 @@ impl MobKind {
             "wolf" => Some(Self::Wolf),
             "zombie" => Some(Self::Zombie),
             "husk" => Some(Self::Husk),
+            "spider" => Some(Self::Spider),
             "guardian" => Some(Self::Guardian),
             "iron_golem" => Some(Self::IronGolem),
             "drowned" => Some(Self::Drowned),
@@ -235,6 +278,7 @@ impl MobKind {
             pvp::ENTITY_WOLF => Some(Self::Wolf),
             pvp::ENTITY_ZOMBIE => Some(Self::Zombie),
             pvp::ENTITY_HUSK => Some(Self::Husk),
+            ENTITY_SPIDER => Some(Self::Spider),
             pvp::ENTITY_GUARDIAN => Some(Self::Guardian),
             pvp::ENTITY_IRON_GOLEM => Some(Self::IronGolem),
             pvp::ENTITY_DROWNED => Some(Self::Drowned),
@@ -276,6 +320,7 @@ impl MobKind {
             Self::Wolf => pvp::ENTITY_WOLF,
             Self::Zombie => pvp::ENTITY_ZOMBIE,
             Self::Husk => pvp::ENTITY_HUSK,
+            Self::Spider => ENTITY_SPIDER,
             Self::Guardian => pvp::ENTITY_GUARDIAN,
             Self::IronGolem => pvp::ENTITY_IRON_GOLEM,
             Self::Drowned => pvp::ENTITY_DROWNED,
@@ -332,6 +377,8 @@ impl MobKind {
             Self::Sheep => 8.0,
             // `Wolf.createAttributes`: MAX_HEALTH 8.
             Self::Wolf => 8.0,
+            // `Spider.createAttributes`: MAX_HEALTH 16.
+            Self::Spider => 16.0,
             Self::Zombie
             | Self::Husk
             | Self::Drowned
@@ -399,6 +446,8 @@ impl MobKind {
             // `EntityTypes` registered wolf size.
             Self::Wolf => (0.6, 0.8),
             Self::Zombie | Self::Husk | Self::Drowned => (0.3, 1.95),
+            // `EntityTypes.SPIDER`: `sized(1.4F, 0.9F)`.
+            Self::Spider => (1.4, 0.9),
             // LIMIT: the vanilla `EntityType` builder dimensions; no row
             // asserts the guardian hitbox.
             Self::Guardian => (0.85, 0.93),
@@ -462,6 +511,7 @@ impl MobKind {
             self,
             Self::Zombie
                 | Self::Husk
+                | Self::Spider
                 | Self::Guardian
                 | Self::IronGolem
                 | Self::Drowned
@@ -510,6 +560,26 @@ impl MobKind {
                 | Self::WitherSkeleton
                 | Self::Stray
         )
+    }
+
+    /// `#minecraft:arthropod` (`#sensitive_to_bane_of_arthropods` via
+    /// `tags/entity_type/sensitive_to_bane_of_arthropods.json`). The tag
+    /// lists bee, endermite, silverfish, spider and cave_spider; the roster
+    /// registers only spider, so the predicate covers exactly that kind.
+    pub const fn is_arthropod(self) -> bool {
+        matches!(self, Self::Spider)
+    }
+
+    /// `Attributes.MOVEMENT_SPEED` base for the Bane slowness
+    /// `UpdateAttributes` sync — the whole attribute is replaced on the
+    /// client, so the base must be the kind's own. Only the roster's
+    /// arthropod can be slowed: `Spider.createAttributes`
+    /// (Spider.java:93-95): 0.30000001192092896.
+    pub const fn bane_speed_base(self) -> Option<f64> {
+        match self {
+            Self::Spider => Some(0.30000001192092896),
+            _ => None,
+        }
     }
 
     /// `Entity.canFreeze`: `#minecraft:freeze_immune_entity_types`
@@ -568,6 +638,10 @@ impl MobKind {
             Self::Evoker => 2.0,
             Self::Blaze => 6.0,
             Self::WitherSkeleton => 2.0,
+            // `Spider.createAttributes` adds `ATTACK_DAMAGE` without a
+            // value: the `Attributes` default 2 applies (the `Monster`
+            // base attribute, `Monster.java:116-118`).
+            Self::Spider => 2.0,
             // `Wolf.createAttributes`: ATTACK_DAMAGE 4.
             Self::Wolf => 4.0,
             // `Goat.createAttributes`: ATTACK_DAMAGE 2 (Goat.java:106).
@@ -596,6 +670,7 @@ impl MobKind {
             Self::Wolf => "wolf",
             Self::Zombie => "zombie",
             Self::Husk => "husk",
+            Self::Spider => "spider",
             Self::Guardian => "guardian",
             Self::IronGolem => "iron_golem",
             Self::Drowned => "drowned",
@@ -630,6 +705,10 @@ impl MobKind {
             Self::LeashKnot => "leash_knot",
             Self::OakBoat => "boat",
             Self::Minecart => "minecart",
+            Self::Bee => "bee",
+            Self::Axolotl => "axolotl",
+            Self::Dolphin => "dolphin",
+            Self::Warden => "warden",
         }
     }
 
@@ -671,6 +750,10 @@ impl MobKind {
             Self::Zombie | Self::Husk | Self::Drowned => {
                 vec![Item::RottenFlesh.with_count(1 + (rng[0] % 2))]
             }
+            // LIMIT: no spider loot table yet (string 0–2 + rare
+            // `loot_table/entities/spider.json` spider_eye); no combat row
+            // asserts spider drops.
+            Self::Spider => vec![],
             // LIMIT: no guardian loot table yet (raw fish); no combat row
             // asserts guardian drops.
             Self::Guardian => vec![],
@@ -815,6 +898,11 @@ pub(super) struct Mob {
     next_fire_damage: Instant,
     on_fire_flag: bool,
     panic_until: Option<Instant>,
+    /// `ApplyMobEffect` from Bane of Arthropods: the instant the slowness
+    /// (amplifier 3) expires. `Some` while the `minecraft:effect.slowness`
+    /// movement-speed modifier is active; the expiry broadcast goes out on
+    /// the first mob tick at or after it.
+    bane_until: Option<Instant>,
     wander_dir: [f64; 2],
     wander_until: Instant,
     attack_cd_until: Instant,
@@ -908,6 +996,13 @@ pub(super) struct PendingVehHit {
 }
 
 impl Mob {
+    /// `death_at.is_some()`: the mob is on its death animation (the
+    /// `RemoveEntities` follows one second later). Sibling modules read it
+    /// through this accessor; the field stays private.
+    pub fn dying(&self) -> bool {
+        self.death_at.is_some()
+    }
+
     fn next_u8(&mut self) -> u8 {
         self.next_random() as u8
     }
@@ -1213,6 +1308,7 @@ impl InstanceDir {
             next_fire_damage: now,
             on_fire_flag: false,
             panic_until: None,
+            bane_until: None,
             wander_dir: [0.0, 0.0],
             wander_until: now + Duration::from_secs(2),
             attack_cd_until: now,
@@ -1867,6 +1963,33 @@ impl InstanceDir {
         }
     }
 
+    /// `ApplyMobEffect.apply` from Bane of Arthropods' `post_attack`
+    /// (`EnchantmentHelper.doPostAttackEffects` after a direct landed hit):
+    /// slowness amplifier 3 on the arthropod victim. Vanilla duration is
+    /// `round(randomBetween(1.5, linear(1.5, 0.5)) * 20)` ticks — level I
+    /// exactly 30, level L within [30, 30 + 10 (L − 1)]; SmolMC pins the
+    /// deterministic upper bound `30 + 10 * (level − 1)` ticks (50 ms of
+    /// virtual time each). The add goes out immediately
+    /// (`ServerEntity.sendDirtyEntityData` on the dirty movement_speed);
+    /// [`Self::sim_tick_mobs`] broadcasts the removal at expiry, exactly
+    /// `duration` ticks later. A re-application replaces the expiry.
+    pub(super) fn apply_bane_slowness(&mut self, id: i32, level: u8, now: Instant) {
+        if level == 0 {
+            return;
+        }
+        let Some(mob) = self.mobs.entities.get_mut(&id) else {
+            return;
+        };
+        if !mob.kind.is_arthropod() || mob.death_at.is_some() {
+            return;
+        }
+        let ticks = 30 + 10 * u64::from(level.saturating_sub(1));
+        mob.bane_until = Some(now + Duration::from_millis(50 * ticks));
+        let base = mob.kind.bane_speed_base().unwrap_or(0.1);
+        let viewers = mob.viewers.clone();
+        self.broadcast_mob(&viewers, vec![bane_attributes(id, base, true)]);
+    }
+
     /// `armor`: the hit goes through `getDamageAfterArmorAbsorb` (melee).
     /// `/kill @e[type=<mob>]`: `Entity.kill` → `hurtServer(genericKill,
     /// Float.MAX_VALUE)` with no knockback. Returns how many died.
@@ -2281,6 +2404,18 @@ impl InstanceDir {
                 self.mob_despawn(id, mob.viewers);
                 continue;
             }
+            // Bane slowness expiry: `MobEffectInstance.isFinished` at the
+            // mob tick ends the effect; the cleaned movement_speed is the
+            // next `sendDirtyEntityData` sync — exactly `duration` ticks
+            // after the add broadcast.
+            if let Some(until) = mob.bane_until
+                && now >= until
+            {
+                mob.bane_until = None;
+                let viewers = mob.viewers.clone();
+                let base = mob.kind.bane_speed_base().unwrap_or(0.1);
+                self.broadcast_mob(&viewers, vec![bane_attributes(id, base, false)]);
+            }
             // `Entity.baseTick` -> `checkBelowWorld`: below minY - 64 the
             // mob takes `out_of_world` 4.0 (the hurt window spaces the
             // hits; the type carries no knockback). Vanilla despawns on
@@ -2419,22 +2554,21 @@ impl InstanceDir {
             // t = 1200 the bound is 1, so death is guaranteed within
             // 1200 ticks). The death animation (entity event 3) rides the
             // impact packets.
-            if mob.kind == MobKind::Bee
-                && mob.death_at.is_none()
-                && let Some(t) = mob.stung_time
-            {
-                let t = t + 1;
-                if t % 5 == 0
-                    && super::entities::random_below((1200 - t).clamp(1, 1200) as u32) == 0
-                {
-                    let health = mob.health;
-                    self.mobs.entities.insert(id, mob);
-                    self.hurt_mob(id, health, false, now, None, |m, _fresh| {
-                        (m.velocity, vec![pvp::entity_event(id, 3)])
-                    });
-                    continue;
+            if mob.kind == MobKind::Bee && mob.death_at.is_none() {
+                if let Some(t) = mob.stung_time {
+                    let t = t + 1;
+                    if t % 5 == 0
+                        && super::entities::random_below((1200 - t).clamp(1, 1200) as u32) == 0
+                    {
+                        let health = mob.health;
+                        self.mobs.entities.insert(id, mob);
+                        self.hurt_mob(id, health, false, now, None, |m, _fresh| {
+                            (m.velocity, vec![pvp::entity_event(id, 3)])
+                        });
+                        continue;
+                    }
+                    mob.stung_time = Some(t);
                 }
-                mob.stung_time = Some(t);
             }
 
             let (half_width, height) = mob.kind.dims();
@@ -2618,8 +2752,8 @@ impl InstanceDir {
             let mut desired_xz = [0.0, 0.0];
             let mut melee_hit: Option<(i32, f32, i32)> = None;
             let mut shoot_arrow: Option<([f64; 3], [f64; 3])> = None;
-            // `Drowned` throws a trident (not an arrow) — picks the
-            // projectile kind and sound at the spawn site.
+            /// `Drowned` throws a trident (not an arrow) — picks the
+            /// projectile kind and sound at the spawn site.
             let mut throw_trident = false;
             let mut explode_pos: Option<([f64; 3], f32)> = None;
             let mut acting = Vec::new();
@@ -3132,7 +3266,7 @@ impl InstanceDir {
                     // the test world is < 72000 game time, so the global and
                     // local scales are zero — the test's own precondition).
                     if self.mobs.entities.get(&id).is_some_and(|m| {
-                        m.kind == MobKind::Husk && m.equipment.is_none_or(|e| e.info().is_none())
+                        m.kind == MobKind::Husk && m.equipment.map_or(true, |e| e.info().is_none())
                     }) {
                         let eff = (self.rules.difficulty() as f32 * 0.75) as i32;
                         self.apply_hunger_effect(pid, 140 * eff, now);

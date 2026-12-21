@@ -334,7 +334,7 @@ fn decode_death_protection(b: &[u8]) -> Option<Vec<DeathProtectionEffect>> {
                 match decode_dmg_set(&mut c)? {
                     DmgSet::Types(ids) => out.push(DeathProtectionEffect::RemoveEffects(
                         ids.into_iter()
-                            .filter_map(crate::effects::EffectKind::from_id)
+                            .filter_map(|id| crate::effects::EffectKind::from_id(id))
                             .collect(),
                     )),
                     DmgSet::Tag(_) => out.push(DeathProtectionEffect::RemoveEffects(Vec::new())),
@@ -1263,13 +1263,13 @@ impl InstanceDir {
                 hurt_pkt = Some(pvp::hurt(target, hurt_yaw));
             }
         }
-        if info.fresh
-            && let Some(vel) = info.velocity
-        {
-            self.critical(
-                target,
-                gameplay::Delivery::packets(None, vec![pvp::velocity(target, vel)]),
-            );
+        if info.fresh {
+            if let Some(vel) = info.velocity {
+                self.critical(
+                    target,
+                    gameplay::Delivery::packets(None, vec![pvp::velocity(target, vel)]),
+                );
+            }
         }
         if dead {
             self.metrics.combat_deaths.fetch_add(1, Relaxed);
@@ -1729,7 +1729,7 @@ impl InstanceDir {
                 fresh,
                 velocity,
                 old_inv,
-                blocked,
+                blocked: blocked,
             },
         );
         true
@@ -2555,7 +2555,6 @@ impl InstanceDir {
     /// `minecraft:fireworks` with the shooter as the cause and the rocket
     /// as the direct entity; no knockback. The PvP rule rejects a
     /// player-caused hit (`canHarmPlayer`).
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn apply_firework_damage(
         &mut self,
         shooter: i32,
@@ -2587,7 +2586,7 @@ impl InstanceDir {
                         .map(|c| c.team.load(Relaxed))
                 })
         };
-        let can = team_of(shooter).is_none_or(|s| {
+        let can = team_of(shooter).map_or(true, |s| {
             crate::commands::scoreboard::word::can_harm(s, team_of(target).unwrap_or(0))
         });
         let hurttable = self
@@ -2675,7 +2674,6 @@ impl InstanceDir {
     /// `WitherSkull.onHitEntity` leaves `witherSeconds` 0 otherwise), and a
     /// landed fireball ignites the victim for 5 s (`igniteForSeconds(5.0)`
     /// → 100 fire ticks → exactly 4 accepted 1.0 fire ticks).
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn apply_hurting_projectile_hit(
         &mut self,
         kind: super::entities::HurtingKind,
@@ -3835,7 +3833,6 @@ impl InstanceDir {
 
     /// `LivingEntity.addEffect` (commands, the control API, food). Instant
     /// effects tick on the next server tick.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn apply_effect(
         &mut self,
         id: i32,
@@ -3890,7 +3887,6 @@ impl InstanceDir {
     /// source; lasting effects scale the duration by the same rounding and
     /// drop it when it would end within 20 ticks
     /// (`MobEffectInstance.endsWithin`).
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn apply_splash_scaled(
         &mut self,
         id: i32,
@@ -3958,7 +3954,6 @@ impl InstanceDir {
         self.sync_block_deadline(id);
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn apply_effect_with(
         &mut self,
         id: i32,
@@ -4538,6 +4533,61 @@ impl InstanceDir {
             }
             if hurt && fire > 0 {
                 self.ignite_player(candidate, fire);
+            }
+        }
+        // `doSweepAttack` iterates every LivingEntity in the box — mobs
+        // too. The bonus and the post-attack effects follow the bystander's
+        // own type (`getEnchantedDamage(nearby, ...)` +
+        // `doPostAttackEffects`), so each candidate gets its own victim.
+        let mob_ids: Vec<i32> = self
+            .mobs
+            .entities
+            .keys()
+            .copied()
+            .filter(|m| *m != id && *m != primary)
+            .collect();
+        let sweep_now = Instant::now();
+        for candidate in mob_ids {
+            let Some(mob) = self.mobs.entities.get(&candidate) else {
+                continue;
+            };
+            if mob.dying() || !mob.viewers.contains(&id) {
+                continue;
+            }
+            let other = EntitySnapshot {
+                position: mob.position,
+                rotation: [0.0; 2],
+                on_ground: mob.on_ground,
+                crouching: false,
+                sprinting: false,
+            };
+            if !gameplay::in_sweep(source, target, other) {
+                continue;
+            }
+            let victim = crate::enchant::Victim {
+                undead: mob.kind.undead(),
+                arthropod: mob.kind.is_arthropod(),
+            };
+            let dmg = crate::enchant::modify_damage(weapon, victim, sweep_damage) * scale;
+            // No knockback on a swept bystander (`doSweepAttack` hurts with
+            // the source only); the DamageEvent and health metadata follow
+            // the generic mob-hurt broadcast.
+            let hurt = self.hurt_mob(
+                candidate,
+                dmg,
+                true,
+                sweep_now,
+                Some((damage_type, id, 1)),
+                |m, _fresh| (m.velocity, Vec::new()),
+            );
+            if hurt {
+                let bane = weapon.enchantment_level(crate::enchant::BANE_OF_ARTHROPODS);
+                if bane > 0 && victim.arthropod {
+                    self.apply_bane_slowness(candidate, bane, sweep_now);
+                }
+                if fire > 0 {
+                    self.ignite_mob(candidate, fire, sweep_now);
+                }
             }
         }
         self.sound(id, gameplay::AttackKind::Sweep.sound(), source.position);
@@ -6058,12 +6108,12 @@ impl InstanceDir {
             {
                 break;
             }
-            let Some((action, source, damage_type)) =
+            let Some((action, source, damage_type, movement)) =
                 self.members.get_mut(&id).unwrap().deferred.pop_front()
             else {
                 break;
             };
-            self.process_action(id, action, source, damage_type, false);
+            self.process_action(id, action, source, damage_type, false, movement);
         }
         self.sync_block_deadline(id);
     }
@@ -6474,7 +6524,21 @@ impl InstanceDir {
         source: ActionSource,
         damage_type: i32,
     ) {
-        self.process_action(id, action, source, damage_type, true);
+        self.process_action(id, action, source, damage_type, true, None);
+        self.sync_block_deadline(id);
+    }
+    /// [`action`] for a packet handled by the connection loop: `movement` is
+    /// the actor's `ServerPlayer.knownMovement` captured at that packet's
+    /// handling time (see [`gameplay::State::classify_with`]).
+    pub(super) fn action_movement(
+        &mut self,
+        id: i32,
+        action: pvp::Action,
+        source: ActionSource,
+        damage_type: i32,
+        movement: [f64; 3],
+    ) {
+        self.process_action(id, action, source, damage_type, true, Some(movement));
         self.sync_block_deadline(id);
     }
     /// `Player.attack` against `ArmorStand`: `hurtServer` decides everything
@@ -6903,7 +6967,7 @@ impl InstanceDir {
             1 => (0.5, 1.0),
             2 => (1.5, 3.0),
             3 => (2.5, 3.0),
-            4..=6 => (1.0, 2.0),
+            4 | 5 | 6 => (1.0, 2.0),
             _ => (2.0, 2.0),
         };
         let mut game = shared.lock().unwrap();
@@ -7255,6 +7319,7 @@ impl InstanceDir {
         mut source: ActionSource,
         damage_type: i32,
         admit: bool,
+        packet_movement: Option<[f64; 3]>,
     ) {
         if matches!(action, pvp::Action::ClientCommand) {
             return;
@@ -7312,7 +7377,9 @@ impl InstanceDir {
             drop(game);
             let member = self.members.get_mut(&id).unwrap();
             if member.deferred.len() < 16 {
-                member.deferred.push_back((action, source, damage_type));
+                member
+                    .deferred
+                    .push_back((action, source, damage_type, packet_movement));
             } else {
                 member.closed.send_replace(true);
                 member.wake.notify_one();
@@ -7517,7 +7584,7 @@ impl InstanceDir {
                 // damage)`. The parts are never tracked, so the visibility
                 // checks below would reject them — handle before.
                 if self.dragon_parts.contains_key(&target) {
-                    let _pend = self.members[&id].pending.lock().unwrap().latest;
+                    let pend = self.members[&id].pending.lock().unwrap().latest;
                     drop(game);
                     self.dragon_part_attacked(
                         id,
@@ -7589,7 +7656,17 @@ impl InstanceDir {
                     }
                     let victim = crate::enchant::Victim {
                         undead: mob.kind.undead(),
-                        arthropod: false,
+                        arthropod: mob.kind.is_arthropod(),
+                    };
+                    // The primary's pose for the swept-box test (mobs have
+                    // no crouch/sprint state; `in_sweep` reads position and
+                    // crouching only).
+                    let mob_pose = EntitySnapshot {
+                        position: mob.position,
+                        rotation: [0.0; 2],
+                        on_ground: mob.on_ground,
+                        crouching: false,
+                        sprinting: false,
                     };
                     // `Player.tick` clears `onGround` for passengers: a ride
                     // older than one player tick is never on ground.
@@ -7597,19 +7674,33 @@ impl InstanceDir {
                     if game.ride_cleared_ground(now) {
                         pose.on_ground = false;
                     }
-                    let mut kind = game.classify(pose, now);
+                    let mut kind = game.classify_with(
+                        pose,
+                        now,
+                        packet_movement.unwrap_or(game.known_movement),
+                    );
                     if kind == gameplay::AttackKind::Critical
-                        && game.terrain.as_ref().is_some_and(|terrain| {
-                            gameplay::fluid_depths(terrain, source.state.position, 0.3, 1.8)
-                                .into_iter()
-                                .any(|depth| depth > 0.0)
-                        })
+                        && (game.effects.has(crate::effects::EffectKind::Blindness)
+                            || game.terrain.as_ref().is_some_and(|terrain| {
+                                feet_climbable(terrain, pose.position)
+                                    || gameplay::fluid_depths(
+                                        terrain,
+                                        source.state.position,
+                                        0.3,
+                                        1.8,
+                                    )
+                                    .into_iter()
+                                    .any(|depth| depth > 0.0)
+                            }))
                     {
                         kind = gameplay::AttackKind::Strong;
                     }
                     let weapon = game.inventory.main();
                     let attr = game.attack_attribute();
                     let scale = game.attack_strength(now);
+                    // `Player.attack`'s base damage for the sweep ratio; the
+                    // crit multiplier and magic bonus apply on top.
+                    let base = game.attack_damage(now);
                     // `Player.attack`: `magicBoost` from the damage
                     // enchantments, scaled by the attack strength only.
                     let magic =
@@ -7623,13 +7714,12 @@ impl InstanceDir {
                                 .equipment_bonus(crate::item_attrs::ATTR_ATTACK_KNOCKBACK))
                             / 2.0) as f32;
                     let fire = crate::enchant::fire_aspect_ticks(weapon);
-                    let damage = game.attack_damage(now)
-                        * if kind == gameplay::AttackKind::Critical {
+                    let damage =
+                        base * if kind == gameplay::AttackKind::Critical {
                             1.5
                         } else {
                             1.0
-                        }
-                        + magic;
+                        } + magic;
                     drop(game);
                     // The arm swing comes from the client's own swing packet.
                     if damage <= 0. {
@@ -7675,6 +7765,13 @@ impl InstanceDir {
                                 self.ignite_mob(target, fire, now);
                             }
                         }
+                        // `EnchantmentHelper.doPostAttackEffects` after a
+                        // landed direct hit: Bane's slowness on its
+                        // `#sensitive_to_bane_of_arthropods` victims.
+                        let bane = weapon.enchantment_level(crate::enchant::BANE_OF_ARTHROPODS);
+                        if bane > 0 && victim.arthropod {
+                            self.apply_bane_slowness(target, bane, now);
+                        }
                         let mut game = shared.lock().unwrap();
                         if extra > 0. {
                             game.velocity[0] *= 0.6;
@@ -7701,10 +7798,33 @@ impl InstanceDir {
                         if let Some(pkt) = hunger_pkt {
                             self.critical(id, gameplay::Delivery::packets(None, vec![pkt]));
                         }
-                        self.sound(id, kind.sound(), source.state.position);
+                        if kind == gameplay::AttackKind::Sweep {
+                            self.sweep(
+                                id,
+                                target,
+                                source.state,
+                                mob_pose,
+                                scale,
+                                damage_type,
+                                base,
+                                weapon,
+                            );
+                        } else {
+                            self.sound(id, kind.sound(), source.state.position);
+                        }
                         if extra > 0. {
                             self.critical(id, gameplay::Delivery::SprintStopped);
                         }
+                    } else {
+                        // `Player.attack`: `hurtOrSimulate` false (the mob's
+                        // damage-cooldown window rejects the hit) plays
+                        // PLAYER_ATTACK_NODAMAGE — the sweep/strong sound of
+                        // an earlier hit must not remain the last one.
+                        self.sound(
+                            id,
+                            "minecraft:entity.player.attack.nodamage",
+                            source.state.position,
+                        );
                     }
                     return;
                 }
@@ -7776,7 +7896,20 @@ impl InstanceDir {
                 if game.ride_cleared_ground(now) {
                     pose.on_ground = false;
                 }
-                let kind = game.classify(pose, now);
+                let mut kind =
+                    game.classify_with(pose, now, packet_movement.unwrap_or(game.known_movement));
+                // `Player.canCriticalAttack`'s remaining gates:
+                // `!isMobilityRestricted()` (BLINDNESS, `MobEffects`) and
+                // `!onClimbable()` (the feet block in `#minecraft:climbable`).
+                if kind == gameplay::AttackKind::Critical
+                    && (game.effects.has(crate::effects::EffectKind::Blindness)
+                        || game
+                            .terrain
+                            .as_ref()
+                            .is_some_and(|terrain| feet_climbable(terrain, pose.position)))
+                {
+                    kind = gameplay::AttackKind::Strong;
+                }
                 let scale = game.attack_strength(now);
                 let weapon = game.inventory.main();
                 let attr = game.attack_attribute();
@@ -8210,7 +8343,13 @@ impl InstanceDir {
                         let multi = game.inventory.slots[bow_slot]
                             .enchantment_level(multi_id)
                             .min(1);
-                        let wear = if rocket || multi > 0 { 3 } else { 1 };
+                        let wear = if rocket {
+                            3
+                        } else if multi > 0 {
+                            3
+                        } else {
+                            1
+                        };
                         if game.mode != 1
                             && game.item_config.policy != gameplay::InventoryPolicy::ArenaKit
                         {
@@ -8676,7 +8815,7 @@ impl InstanceDir {
                                 // arrow burn (LIMIT: overrides a potion tip).
                                 if game.inventory.slots[bow_slot].enchantments().iter().any(
                                     |(e, _)| {
-                                        Some(*e)
+                                        Some(*e as u8)
                                             == smolmc_protocol_777::components::enchantment_id(
                                                 "flame",
                                             )
@@ -8869,7 +9008,10 @@ impl InstanceDir {
                                     &mut value,
                                 );
                                 for copy in 0..=copies {
-                                    smolmc_protocol_777::encode_varint(ammo.id(), &mut value);
+                                    smolmc_protocol_777::encode_varint(
+                                        i32::from(ammo.id()),
+                                        &mut value,
+                                    );
                                     smolmc_protocol_777::encode_varint(1, &mut value);
                                     smolmc_protocol_777::encode_varint(
                                         i32::from(copy > 0),
@@ -9519,15 +9661,15 @@ fn block_hazards(
                     }
                     // `CampfireBlock.entityInside`: lit campfires hurt for
                     // their fire damage (CAMPFIRE 1, SOUL_CAMPFIRE 2).
-                    "minecraft:campfire" | "minecraft:soul_campfire"
-                        if b.property("lit") == Some("true") =>
-                    {
-                        let dmg = if b.block().name == "minecraft:soul_campfire" {
-                            2.0
-                        } else {
-                            1.0
-                        };
-                        hz.campfire = hz.campfire.max(dmg);
+                    "minecraft:campfire" | "minecraft:soul_campfire" => {
+                        if b.property("lit") == Some("true") {
+                            let dmg = if b.block().name == "minecraft:soul_campfire" {
+                                2.0
+                            } else {
+                                1.0
+                            };
+                            hz.campfire = hz.campfire.max(dmg);
+                        }
                     }
                     _ => {}
                 }
@@ -9705,6 +9847,31 @@ fn take_combat_packets(game: &mut gameplay::State) -> Vec<Vec<u8>> {
     own
 }
 
+/// `LivingEntity.onClimbable` (`LivingEntity.java:1831-1848`): the feet
+/// block is in `#minecraft:climbable` (`tags/block/climbable.json`: ladder,
+/// vine, scaffolding, weeping/twisting/cave vines and their plants). A
+/// critical attack requires `!onClimbable()`. LIMIT: the open-trapdoor-
+/// over-ladder combo (same method) is not modelled — no row asserts it.
+fn feet_climbable(terrain: &smolmc_world::collision::TerrainSnapshot, position: [f64; 3]) -> bool {
+    const CLIMBABLE: [&str; 9] = [
+        "minecraft:ladder",
+        "minecraft:vine",
+        "minecraft:scaffolding",
+        "minecraft:weeping_vines",
+        "minecraft:weeping_vines_plant",
+        "minecraft:twisting_vines",
+        "minecraft:twisting_vines_plant",
+        "minecraft:cave_vines",
+        "minecraft:cave_vines_plant",
+    ];
+    let feet = [
+        position[0].floor() as i32,
+        position[1].floor() as i32,
+        position[2].floor() as i32,
+    ];
+    CLIMBABLE.contains(&terrain.block(feet).block().name)
+}
+
 /// `EntityType` registry path of a SmolMC mob (`entity.minecraft.<path>`).
 pub(super) fn mob_type_name(kind: super::mobs::MobKind) -> &'static str {
     use super::mobs::MobKind;
@@ -9715,6 +9882,7 @@ pub(super) fn mob_type_name(kind: super::mobs::MobKind) -> &'static str {
         MobKind::Wolf => "wolf",
         MobKind::Zombie => "zombie",
         MobKind::Husk => "husk",
+        MobKind::Spider => "spider",
         MobKind::Guardian => "guardian",
         MobKind::IronGolem => "iron_golem",
         MobKind::Drowned => "drowned",
