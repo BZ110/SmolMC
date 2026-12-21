@@ -27,6 +27,7 @@ four failures. Their independent source review is pending. See
 | Player abilities SB | `ServerboundPlayerAbilitiesPacket` (id 0x28, 1-byte bitfield, `isFlying = bit & 2`, other bits ignored), `ServerGamePacketListenerImpl.handlePlayerAbilities` (`flying = isFlying && mayfly`, no reply, no permission) | 10-row bitfield matrix (survival fly-kick liveness by REASON not tick index — frozen-stock artifact), truncated → genericReason Disconnect (`protocol::packet_sb_abilities`, 4 tests, 2 stock-verified) |
 | SB ignore paths | `ServerboundSetBeaconPacket` (0x35, menu-gated no-op / invalid-effect disconnect), `ServerboundContainerSlotStateChangedPacket` (0x14, slotId-FIRST wire, crafter-only + spectator gate) | Menu-closed silent no-op ×2 payloads, id-mismatch, inventory-menu-id, spectator, invalid-effect decode throw, truncated-body fault; menu-open no-payment → generic disconnect (stock-only) (`protocol::packet_sb_ignore_paths`, 15 tests, 8 stock-verified) |
 | Intention hostname + trailing bytes | `ClientIntentionPacket.readUtf(255)`, `Utf8String.read` reject order (bytes > 765 → negative → available > UTF-16 units > 255), `PacketDecoder:41-44` trailing | 6 fault rows (both limits pinned from both sides, negative, truncated-declared) + 3 boundary-accept rows (STATUS → StatusResponse id 0) + trailing-bytes rows + open control; INTENTION-stage faults close silently on BOTH backends (NON-DIVERGENCE: genericReason never reaches the wire pre-config) (`protocol::lifecycle_preplay` extension, 3 tests, 1 stock-verified) |
+| Saved-position restore on rejoin | `PrepareSpawnTask` fallback chain (saved→respawnData→findSpawn), `PlayerList.java:188` first teleport exact doubles/floats | Client-driven walk + watcher AddEntity proof + restart + rejoin → first teleport carries saved pose/rotation; DUPLICATES `WLD-edge_dims-01` root cause (cross-linked); incremental = no-op-free walk + latest-pose ordering + exact-float rotation (`protocol::saved_position`, 4 tests, 2 stock-verified) |
 
 ## Campaign wave 1 (2026-12-20, protocol expansion)
 
@@ -366,6 +367,33 @@ Open questions / uncovered:
   both backends discard the host).
 - Netty autoRead / terminal-swap internals: not wire-visible pre-auth (no
   observable surface on either backend); declared uncovered (gate-1 F3).
+
+## Saved-position restore defects (wave 3, 2026-12-21)
+
+`protocol::saved_position` integrated from gate-1 with doc-only correction
+(automated non-author review; contract claims 1–5/7/9/10 ACCEPT; dedup record
+F1 corrected — the slice DUPLICATES `WLD-edge_dims-01` root cause and is
+cross-linked below; incremental coverage = client-driven walk + watcher
+AddEntity proof + latest-pose ordering + exact-float rotation; F2 vestigial
+asserts marked). Final: 4 tests (2 scenarios × {smolmc, stock}); smolmc
+shard-i7r1ba9x 0 passed / 2 failed / 2 ignored exit 101; stock shard-g4ckseuz
+2/2 exit 0 (real `Stock::restart` saves on live vanilla, `--ignored
+--test-threads=1`). Negative control (throwaway, removed): probe restore
+turned both SmolMC tests GREEN (test-lbeelpjj, test-y4jk8ab_) on unmodified
+test bytes. Post-acceptance deltas: gate-1 F1 dedup cross-reference + F2
+vestigial-assert marks — original bytes `c490f764…`, corrected (re-audit
+ACCEPT) `fef5a540…`; registration `mod.rs` `5b12ae38…` byte-identical at
+commit. Harness traps found
+while tracing (fixed in-slice, recorded for reuse): vanilla accepts ONE
+position packet per client tick (second pre-`ClientboundClientTickEnd`
+disconnects, SGPLI:1229-1234 cleared :2509-2518 — multi-hop walks pair each
+move with `out::client_tick_end()`); player-player AddEntity pairing is
+world-tick driven (ChunkMap.tick ← ServerLevel.tick:387 — frozen stock needs
+`step`, not quiet). Accepted bytes: registration after `packet_sign_editor`.
+
+| ID | Class | Vanilla expectation and source | Observed | Tests |
+| --- | --- | --- | --- | --- |
+| SP-01 | MISSING | Rejoin after restart delivers the saved pose as the first `ClientboundPlayerPositionPacket` (`PrepareSpawnTask.java:55-71,241` + `PlayerList.java:188`); DUPLICATES `WLD-edge_dims-01` (same root cause, `/tp`-setup variant, recorded in `areas/world-edge_dims.md`) | Rejoin teleport is `([0.5, 64.0, 0.5], 0.0, 0.0)` — the arena spawn; the world save has no live-position field (`PlayerSave`, `SavedPlayerState`), and join assigns `spawn_at(config.spawn)` (`lib.rs:2357,2462`) | `saved_position_and_rotation_restore_on_rejoin_smolmc`, `latest_position_before_restart_is_the_restored_one_smolmc`; repro filter `vanilla_likeness::protocol::saved_position::` |
 
 ## Stock reference cross-check (setup-blocked, Awaiting validation)
 
