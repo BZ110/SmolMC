@@ -20,6 +20,7 @@ four failures. Their independent source review is pending. See
 | Play-state entry | `ServerGamePacketListenerImpl.handleAcceptTeleportPacket`, `containsInvalidValues`, `tickPlayer` fly-kick (`getMaximumFlyingTicks`), `IdDispatchCodec` → `Connection.exceptionCaught` | Accept-teleport id gate / duplicate / invalid-values rows, fly-kick 80/81 threshold with packet-before-tick ordering, fault-reason `genericReason` disconnects (`protocol::lifecycle_play_entry`, 7 tests, 2 defect-reds) |
 | Sign editor pair | `SignBlock.useWithoutItem`/`openTextEdit`, `SignBlockEntity.getSlotPlayerIsFacing`/`updateSignText`, `ServerboundSignUpdatePacket` handler, `ChatFormatting` strip | OpenSignEditor actor-only recipient rule, FRONT/BACK slot matrix (90° inclusive), sign_update handling + BED sync, formatting strip, non-editor silence (`protocol::packet_sign_editor`, 11 tests, all defect-reds) |
 | Login-phase lifecycle | `ServerLoginPacketListenerImpl.handleHello`, `StringUtil.isValidPlayerName`, `ClientIntent.byId`, `ServerStatus`/`buildServerStatus`, `DedicatedServer.enforceSecureProfile`, `Connection.exceptionCaught` + INITIAL_PROTOCOL encoder fault | Hello-name boundaries, unexpected query/cookie, second hello, status shape, `enforcesSecureChat` default, unknown-intent silent close (stock-pinned) (`protocol::lifecycle_preplay`, 9 tests incl. stock witness) |
+| Change game mode | `ServerboundChangeGameModePacket` (id 0x05, `Require(COMMANDS_GAMEMASTER)` warn-only), `ServerPlayerGameMode.changeGameModeForPlayer`, `broadcastAll(UPDATE_GAME_MODE)`, `GameEvent(3)` | Raw-SB 4-mode chain A/I/G/A, watcher-I-only, no-op, out-of-range→SURVIVAL, malformed rows, VarInt wrap + trailing-bytes reasons (`protocol::packet_gamemode`, 14 tests, 7 stock-verified) |
 
 ## Campaign wave 1 (2026-12-20, protocol expansion)
 
@@ -168,6 +169,29 @@ Mutation kill preserved (`mutation-lfc9nib6`). Accepted bytes:
 | LGO-04 | DISCREPANCY | Second hello → ISE "Unexpected hello packet" genericReason (`handleHello:124` validState) | Silent EOF close | `second_hello_in_login_state` |
 | LGO-05 | DISCREPANCY | Status description = BARE JSON string (`ServerStatus.CODEC:19-21`; `buildServerStatus:1157-1161`; `Component.tryCollapseToString:60-70`) — stock-pinned `"A Minecraft Server"` | Sends `{"text": …}` object | `status_response_field_shape` |
 | LGO-06 | DISCREPANCY | `enforcesSecureChat` default TRUE (`enforceSecureProfile:685-689` ∧ `DedicatedServerProperties:175/:59` ∧ `Services.canValidateProfileKeys:32-34`) — profile-masked on reference; Track A-only | Hardcoded `Bool(false)` | `status_enforces_secure_chat_default_is_true` |
+
+## Change-game-mode defects (wave 2, 2026-12-20)
+
+`protocol::packet_gamemode` integrated from gate-1 ACCEPT (automated non-author
+review; all nine areas; the slice CORRECTED the coordinator brief from unz —
+`ServerboundChangeGameModePacket` exists in 26.3, id 0x05,
+`Require(COMMANDS_GAMEMASTER)`, warn-only failure; independently re-derived).
+Final: 14 tests (7 scenarios × {smolmc, stock}); smolmc shard-5qa3xajp 5 passed /
+2 failed / 7 ignored exit 101; stock shard-fiqiogat 7/7 exit 0; mutation KILLED
+(`protocol-777/src/play.rs` GameEvent type byte 3→2, control green, restored
+byte-exact `06501001aa…`, post-restore re-run reproduced). Both reds are
+message-level DISCREPANCYs, stock-green on the vanilla side. Dedup:
+console-triggered equivalents exist in `world/edge_social_tablist.rs` (gate-1 F1:
+the brief's novelty phrasing slightly overstated; the candidate doc-block is
+accurate); genuinely new: raw-SB trigger, out-of-range/negative ids, >i32 wrap,
+both malformed rows — "bytes extra" is asserted nowhere else in the suite.
+Accepted bytes: `packet_gamemode.rs` sha256 `59a2311f…`, registration between
+`packet_cursor` and `packet_hurt`.
+
+| ID | Class | Vanilla expectation and source | Observed | Tests |
+| --- | --- | --- | --- | --- |
+| GMD-01 | DISCREPANCY | VarInt 5th byte high nibble UNCHECKED (`network/VarInt.java:28-43`): `[FF FF FF FF 10]` → `0x10<<28` Java-int wrap → 268435455 → `util/ByIdMap.java:92-94` ZERO → SURVIVAL + full A/I/G/A + `gameMode.survival` feedback | `decode_varint` (`protocol-777/src/lib.rs:47-49`) rejects → VarIntOverflow → `lib.rs:3568-3572` "Failed to decode packet" Disconnect; trace `[]` | `varint_above_i32_wraps_to_survival` (stock passes) |
+| GMD-02 | DISCREPANCY | Trailing bytes → `network/PacketDecoder.java:41-44` IOException "…was larger than I expected, found N bytes extra…" → netty `DecoderException(cause)` → `Connection.java:110-139` Internal-Exception kick | Answers with the body-decode reason (`social.rs:285-295`) | `trailing_bytes_disconnect_with_packet_decoder_reason` (stock passes) |
 
 ## Stock reference cross-check (setup-blocked, Awaiting validation)
 
