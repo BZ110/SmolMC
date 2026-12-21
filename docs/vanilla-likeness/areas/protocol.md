@@ -23,6 +23,7 @@ four failures. Their independent source review is pending. See
 | Change game mode | `ServerboundChangeGameModePacket` (id 0x05, `Require(COMMANDS_GAMEMASTER)` warn-only), `ServerPlayerGameMode.changeGameModeForPlayer`, `broadcastAll(UPDATE_GAME_MODE)`, `GameEvent(3)` | Raw-SB 4-mode chain A/I/G/A, watcher-I-only, no-op, out-of-range→SURVIVAL, malformed rows, VarInt wrap + trailing-bytes reasons (`protocol::packet_gamemode`, 14 tests, 7 stock-verified) |
 | Book pair | `ServerPlayer.openItemGui` (sole OpenBook send), `WrittenBookItem.use`, `ServerGamePacketListenerImpl.handleEditBook`/`signBook`, `Inventory.isHotbarSlot` | OpenBook actor-only + hand echo + written-book gate, EditBook signing + hotbar-slot silent ignore (`protocol::packet_book_chat`, 5 tests, all defect-reds) |
 | Map data + tab-list latency | `ServerPlayer.synchronizeSpecialItemUpdates` (holder-only 0x34), `MapItemSavedData` dirty/decoration gating, `EmptyMapItem.use`, `PlayerList.tick` 601-grid latency broadcast | Empty-map use → filled map + map_id, holder-only MapItemData, convergence invariant (stock-validated), latency entries in login order with exact 0x10 mask (`protocol::packet_map_tablist`, 5 tests + 4 stock witnesses) |
+| Bundle wire + selection | `BundlerInfo.unbundlePacket`, `PacketBundleUnpacker` (outbound-only), `ServerEntity.addPairing`, `BundleItem.onUseTick`/`Mutable.removeOne`/`toggleSelectedItem` | Delimiter-framed pairing (exactly two per bundle, server-side-only bundle packet), SB-select → throw order chain (selected-first / default / toggle-off) (`protocol::packet_bundle`, 8 tests, 4 stock-verified) |
 
 ## Campaign wave 1 (2026-12-20, protocol expansion)
 
@@ -247,6 +248,31 @@ sites in unz — not authorable as a server-sender test in 26.3.
 | ID | Class | Vanilla expectation and source | Observed | Tests |
 | --- | --- | --- | --- | --- |
 | MAP-01 | MISSING | Empty-map use transforms the held stack to filled_map with map_id (`EmptyMapItem.use:19-41` → `heldItemTransformedTo` → `ServerPlayerGameMode.useItem:342,356,367`); holder-only 0x34 MapItemData stream per held map (`ServerPlayer.synchronizeSpecialItemUpdates:829-841`, `MapItemSavedData.nextUpdatePacket:526-546`) | Map subsystem wholly absent: SB 0x43 → `link.act` only (`lib.rs:3678-3681`), no map_id producer, no 0x34 emitter (stock witnesses prove the vanilla side exists) | `empty_map_use_transforms_held_stack_to_filled_map_with_map_id`, `map_data_packet_after_empty_map_use_goes_to_holder_only`, `map_fill_stream_converges_to_silence_when_stationary` (all three `::smolmc`; repro filter `vanilla_likeness::protocol::packet_map_tablist::`) |
+
+## Bundle wire + selection defects (wave 2, 2026-12-20)
+
+`protocol::packet_bundle` integrated from gate-1 ACCEPT (automated non-author
+review; all nine areas). LIVE-VS-LEGACY RESOLVED from unz: the bundle packet
+itself is SERVER-SIDE-ONLY (`PacketBundleUnpacker` outbound-only,
+`Connection.java:244-249`); the wire contract is delimiter-framed pairing
+(`BundlerInfo.unbundlePacket` = exactly two delimiters per bundle; datagen has
+no `minecraft:bundle` id, `derive.py:55-56`). Final: 8 tests (4 scenarios ×
+{smolmc, stock}); smolmc shard-olukn9kc 0 passed / 4 failed / 4 ignored exit
+101; stock 4/4 exit 0 (threads=1) — the ENTIRE expectation chain (component
+fixture syntax, SB-select → drop order) live-validated: SmolMC red on all four,
+vanilla green on all four (discriminating). Mutations: throwaway copy, both
+KILLED (expected-order flip rejected by live vanilla itself; `pairs.len()` 2→3
+rejected), sources restored byte-exact `ff85aaa5…`. Gate-1 findings non-
+blocking: F1 citation line-drift (every method-level cite real, behavior
+re-derives correctly), F2 `randomly=false` note (conclusion holds), F3 overlay
+captured the concurrent lane's uncommitted `combat.rs` — explicit-path staging
+excludes it from this slice. Accepted bytes: `packet_bundle.rs` sha256
+`ff85aaa5…`, registration between `packet_book_chat` and `packet_cursor`.
+
+| ID | Class | Vanilla expectation and source | Observed | Tests |
+| --- | --- | --- | --- | --- |
+| BUN-01 | MISSING | Delimiter-framed pairing: exactly two `ClientboundBundleDelimiterPacket` (id 0x00, zero payload) per bundle around the sub-packets (`BundlerInfo.unbundlePacket:18-29`, `ServerEntity.addPairing:322-329`); inherited red root cause | Zero delimiter send sites in `replication/` — AddEntity+EntityData sent with no framing; same root cause as inherited `state_transitions` pairing red (test-gtewu1av) | `bundle_wire_form_is_delimiter_framing_pairing` |
+| BUN-02 | MISSING (setup mask) | SB-select → throw chain: `handleBundleItemSelectedPacket:594-598` → `setSelectedBundleItemIndex:371-378` → `Mutable.toggleSelectedItem:287-289`/`removeOne:295-306` → `BundleItem.onUseTick:260-271` (drop at remaining==200, then <190 && even → 188); selected-first / default stone-first / toggle-off stone-first | `bundle_contents` unrepresentable: `components::validate` has no arm (ty 52 → default `Err(UnexpectedPacket)`, `components.rs:799`) — documented setup mask, red by design; stock carries the real chain (4/4 green) | `bundle_throw_drops_selected_item_first`, `bundle_throw_without_selection_drops_template_order`, `bundle_reselect_same_index_toggles_selection_off` (all three `::smolmc`; stock twins `::stock`) |
 
 ## Stock reference cross-check (setup-blocked, Awaiting validation)
 

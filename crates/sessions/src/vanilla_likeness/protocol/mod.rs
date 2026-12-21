@@ -10,6 +10,7 @@ mod lifecycle_configuration;
 mod lifecycle_play_entry;
 mod lifecycle_preplay;
 mod packet_book_chat;
+mod packet_bundle;
 mod packet_cursor;
 mod packet_gamemode;
 mod packet_hurt;
