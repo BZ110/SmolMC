@@ -39,6 +39,8 @@ mod fall;
 mod fire;
 mod food;
 mod foods_catalog;
+mod hunger_gaps_effects;
+mod hunger_gaps_modes;
 pub mod model;
 mod potions_catalog;
 
