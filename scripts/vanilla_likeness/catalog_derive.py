@@ -369,7 +369,13 @@ for p in cat["potions"]:
         f'("{e["effect"]}", {e["duration"]}i32, {e["amplifier"]}i32, {"true" if e["instant"] else "false"})'
         for e in p["effects"]
     )
-    rows.append(f'    drink_{pname}: ("{pname}", &[{effs}]),')
+    # strong_harming's instant damage II (12) is lethal at the 10.0 default
+    # (vanilla clamps to 0 -> death -> loot drop, LivingEntity.java:1241-1247
+    # + ServerPlayer.java:994-1033), which would invalidate the glass-bottle
+    # remainder; 20.0 keeps the row non-lethal (8.0 HP) while still
+    # witnessing `6 << amp`.
+    health = "20.0" if pname == "strong_harming" else "10.0"
+    rows.append(f'    drink_{pname}: ("{pname}", {health}, &[{effs}]),')
 write("survival/potions_catalog.rs", """//! Generated vanilla 26.3 potion effect catalog (`Awaiting validation`).
 //! Derived from bootstrapped `BuiltInRegistries.POTION` in 26.3 (`ExtractCatalog26_3.java`).
 //! VANILLA: `world/item/alchemy/Potions.java`, `PotionContents.java` (`applyToLivingEntity`),
@@ -377,6 +383,15 @@ write("survival/potions_catalog.rs", """//! Generated vanilla 26.3 potion effect
 //! EXPECT: drinking a `potion` with `potion_contents = <potion>` completes in 32 ticks,
 //!   leaves a `glass_bottle` in hotbar 0, and emits exact `UpdateMobEffect(effect, amp, dur)`
 //!   for every duration effect (or changes health immediately for instant healing/harming).
+//! FIXTURE NOTE: saturation 0 keeps vanilla natural regeneration (`FoodData.java:48-58`
+//!   requires `saturation > 0`) out of the 32-tick window, so the instant-health/damage
+//!   hp assertions measure exactly the potion's instant amount (heal `4 << amp`,
+//!   harm `6 << amp`, `HealOrHarmMobEffect.java:18-44`) with no regen term.
+//!   Each row pins its own fixture health (default 10.0). `strong_harming` uses 20.0:
+//!   instant damage II (12) at 10 HP is lethal in vanilla — health clamps to 0, the
+//!   player dies and drops its loot (`LivingEntity.java:1241-1247`,
+//!   `ServerPlayer.java:994-1033`) — so the glass-bottle remainder would not hold;
+//!   20.0 keeps the row non-lethal (8.0 HP) while still witnessing `6 << amp`.
 //! DETECTS: missing potion registry entries, wrong durations/amplifiers, or missing bottle remainder.
 
 use crate::vanilla_likeness::harness::codec::Wr;
@@ -403,11 +418,11 @@ fn creative_potion_slot(slot: i16, potion: &str) -> Vec<u8> {
     w.finish()
 }
 
-async fn check_drink_potion(potion: &str, expected: &[(&str, i32, i32, bool)]) {
+async fn check_drink_potion(potion: &str, health: f32, expected: &[(&str, i32, i32, bool)]) {
     let s = Server::start(Spec::survival()).await;
     s.service.enable_control().expect("enable_control");
     let a = s.join("Drinker").await;
-    s.fixture_vitals(&a, 10.0, 20, 5.0, 0.0).await;
+    s.fixture_vitals(&a, health, 20, 0.0, 0.0).await;
     s.fixture_game_mode(&a, 1).await;
     a.send(creative_potion_slot(36, potion));
     s.tick(2).await;
@@ -421,12 +436,12 @@ async fn check_drink_potion(potion: &str, expected: &[(&str, i32, i32, bool)]) {
 
     for &(eff_name, dur, amp, instant) in expected {
         if instant {
-            let hp = a.st().health.map(|h| h.0).unwrap_or(10.0);
+            let hp = a.st().health.map(|h| h.0).unwrap_or(health);
             if eff_name == "instant_health" {
-                let want = (10.0 + (4 << amp) as f32).min(20.0);
+                let want = (health + (4 << amp) as f32).min(20.0);
                 assert!((hp - want).abs() < 1e-3, "{potion}: instant_health want hp={want}, got {hp}");
             } else if eff_name == "instant_damage" {
-                let want = (10.0 - (6 << amp) as f32).max(0.0);
+                let want = (health - (6 << amp) as f32).max(0.0);
                 assert!((hp - want).abs() < 1e-3, "{potion}: instant_damage want hp={want}, got {hp}");
             }
         } else {
@@ -451,10 +466,10 @@ async fn check_drink_potion(potion: &str, expected: &[(&str, i32, i32, bool)]) {
 }
 
 macro_rules! potion_cases {
-    ($($fn_name:ident: ($potion:literal, $effs:expr),)*) => {$(
+    ($($fn_name:ident: ($potion:literal, $health:literal, $effs:expr),)*) => {$(
         #[tokio::test(start_paused = true)]
         async fn $fn_name() {
-            check_drink_potion($potion, $effs).await;
+            check_drink_potion($potion, $health, $effs).await;
         }
     )*};
 }

@@ -8037,8 +8037,8 @@ async fn effects_potions_and_pvp_utility_projectiles() {
         &a,
         &[
             (36, Item::GoldenApple),
-            (37, Item::Potion),       // default preset 0: Instant Health II
-            (38, Item::SplashPotion), // preset 1: Speed (set below)
+            (37, Item::Potion),       // strong_healing (set below)
+            (38, Item::SplashPotion), // swiftness (set below)
             (39, Item::EnderPearl),
             (40, Item::Snowball),
             (41, Item::FishingRod),
@@ -8049,7 +8049,8 @@ async fn effects_potions_and_pvp_utility_projectiles() {
         let e = a.observe().self_entity;
         let g = service.worlds.test_game(e).unwrap();
         let mut g = g.lock().unwrap();
-        g.inventory.potion_kinds[38] = 1; // Speed I SplashPotion
+        g.inventory.potion_kinds[37] = 25; // strong_healing: Instant Health II
+        g.inventory.potion_kinds[38] = 13; // swiftness: Speed I SplashPotion
         g.health = 12.0;
     }
     sync_slot(&a, 0).await;

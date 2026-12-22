@@ -826,64 +826,90 @@ fn update_hidden(
     }
 }
 
-/// Maps a compact `u8` potion kind tag (stored in sidecar inventory slots, default `0`)
-/// to its Vanilla effect preset.
+/// The 46 `minecraft:potion` effect presets in wire-registry order
+/// (`POTION_REGISTRY` == `vanilla_likeness/generated/ids.rs::POTIONS` ==
+/// `unz/net/minecraft/world/item/alchemy/Potions.java:12-57` registration
+/// order). A potion KIND is its registry index (sidecar default `0` =
+/// water = no effects, `Potions.java:12-15`); every consumer (drink
+/// `replication/combat.rs`, splash/lingering `replication/entities.rs`,
+/// tipped arrows) reads this one table. Instant effects carry duration 1
+/// and take the immediate branch (`PotionContents.java:179-186`: heal
+/// `4 << amp`, harm `6 << amp`, never emitted as effect instances).
+pub static POTION_EFFECTS: [&[EffectSpec]; 46] = [
+    /* 0 water */ &[],
+    /* 1 mundane */ &[],
+    /* 2 thick */ &[],
+    /* 3 awkward */ &[],
+    /* 4 night_vision */ &[EffectSpec { kind: EffectKind::NightVision, amplifier: 0, duration_ticks: 3600 }],
+    /* 5 long_night_vision */ &[EffectSpec { kind: EffectKind::NightVision, amplifier: 0, duration_ticks: 9600 }],
+    /* 6 invisibility */ &[EffectSpec { kind: EffectKind::Invisibility, amplifier: 0, duration_ticks: 3600 }],
+    /* 7 long_invisibility */ &[EffectSpec { kind: EffectKind::Invisibility, amplifier: 0, duration_ticks: 9600 }],
+    /* 8 leaping */ &[EffectSpec { kind: EffectKind::JumpBoost, amplifier: 0, duration_ticks: 3600 }],
+    /* 9 long_leaping */ &[EffectSpec { kind: EffectKind::JumpBoost, amplifier: 0, duration_ticks: 9600 }],
+    /* 10 strong_leaping */ &[EffectSpec { kind: EffectKind::JumpBoost, amplifier: 1, duration_ticks: 1800 }],
+    /* 11 fire_resistance */ &[EffectSpec { kind: EffectKind::FireResistance, amplifier: 0, duration_ticks: 3600 }],
+    /* 12 long_fire_resistance */ &[EffectSpec { kind: EffectKind::FireResistance, amplifier: 0, duration_ticks: 9600 }],
+    /* 13 swiftness */ &[EffectSpec { kind: EffectKind::Speed, amplifier: 0, duration_ticks: 3600 }],
+    /* 14 long_swiftness */ &[EffectSpec { kind: EffectKind::Speed, amplifier: 0, duration_ticks: 9600 }],
+    /* 15 strong_swiftness */ &[EffectSpec { kind: EffectKind::Speed, amplifier: 1, duration_ticks: 1800 }],
+    /* 16 slowness */ &[EffectSpec { kind: EffectKind::Slowness, amplifier: 0, duration_ticks: 1800 }],
+    /* 17 long_slowness */ &[EffectSpec { kind: EffectKind::Slowness, amplifier: 0, duration_ticks: 4800 }],
+    /* 18 strong_slowness */ &[EffectSpec { kind: EffectKind::Slowness, amplifier: 3, duration_ticks: 400 }],
+    /* 19 turtle_master */ &[
+        EffectSpec { kind: EffectKind::Slowness, amplifier: 3, duration_ticks: 400 },
+        EffectSpec { kind: EffectKind::Resistance, amplifier: 2, duration_ticks: 400 },
+    ],
+    /* 20 long_turtle_master */ &[
+        EffectSpec { kind: EffectKind::Slowness, amplifier: 3, duration_ticks: 800 },
+        EffectSpec { kind: EffectKind::Resistance, amplifier: 2, duration_ticks: 800 },
+    ],
+    /* 21 strong_turtle_master */ &[
+        EffectSpec { kind: EffectKind::Slowness, amplifier: 5, duration_ticks: 400 },
+        EffectSpec { kind: EffectKind::Resistance, amplifier: 3, duration_ticks: 400 },
+    ],
+    /* 22 water_breathing */ &[EffectSpec { kind: EffectKind::WaterBreathing, amplifier: 0, duration_ticks: 3600 }],
+    /* 23 long_water_breathing */ &[EffectSpec { kind: EffectKind::WaterBreathing, amplifier: 0, duration_ticks: 9600 }],
+    /* 24 healing */ &[EffectSpec { kind: EffectKind::InstantHealth, amplifier: 0, duration_ticks: 1 }],
+    /* 25 strong_healing */ &[EffectSpec { kind: EffectKind::InstantHealth, amplifier: 1, duration_ticks: 1 }],
+    /* 26 harming */ &[EffectSpec { kind: EffectKind::InstantDamage, amplifier: 0, duration_ticks: 1 }],
+    /* 27 strong_harming */ &[EffectSpec { kind: EffectKind::InstantDamage, amplifier: 1, duration_ticks: 1 }],
+    /* 28 poison */ &[EffectSpec { kind: EffectKind::Poison, amplifier: 0, duration_ticks: 900 }],
+    /* 29 long_poison */ &[EffectSpec { kind: EffectKind::Poison, amplifier: 0, duration_ticks: 1800 }],
+    /* 30 strong_poison */ &[EffectSpec { kind: EffectKind::Poison, amplifier: 1, duration_ticks: 432 }],
+    /* 31 regeneration */ &[EffectSpec { kind: EffectKind::Regeneration, amplifier: 0, duration_ticks: 900 }],
+    /* 32 long_regeneration */ &[EffectSpec { kind: EffectKind::Regeneration, amplifier: 0, duration_ticks: 1800 }],
+    /* 33 strong_regeneration */ &[EffectSpec { kind: EffectKind::Regeneration, amplifier: 1, duration_ticks: 450 }],
+    /* 34 strength */ &[EffectSpec { kind: EffectKind::Strength, amplifier: 0, duration_ticks: 3600 }],
+    /* 35 long_strength */ &[EffectSpec { kind: EffectKind::Strength, amplifier: 0, duration_ticks: 9600 }],
+    /* 36 strong_strength */ &[EffectSpec { kind: EffectKind::Strength, amplifier: 1, duration_ticks: 1800 }],
+    /* 37 weakness */ &[EffectSpec { kind: EffectKind::Weakness, amplifier: 0, duration_ticks: 1800 }],
+    /* 38 long_weakness */ &[EffectSpec { kind: EffectKind::Weakness, amplifier: 0, duration_ticks: 4800 }],
+    /* 39 luck */ &[EffectSpec { kind: EffectKind::Luck, amplifier: 0, duration_ticks: 6000 }],
+    /* 40 slow_falling */ &[EffectSpec { kind: EffectKind::SlowFalling, amplifier: 0, duration_ticks: 1800 }],
+    /* 41 long_slow_falling */ &[EffectSpec { kind: EffectKind::SlowFalling, amplifier: 0, duration_ticks: 4800 }],
+    /* 42 wind_charged */ &[EffectSpec { kind: EffectKind::WindCharged, amplifier: 0, duration_ticks: 3600 }],
+    /* 43 weaving */ &[EffectSpec { kind: EffectKind::Weaving, amplifier: 0, duration_ticks: 3600 }],
+    /* 44 oozing */ &[EffectSpec { kind: EffectKind::Oozing, amplifier: 0, duration_ticks: 3600 }],
+    /* 45 infested */ &[EffectSpec { kind: EffectKind::Infested, amplifier: 0, duration_ticks: 3600 }],
+];
+
+/// Maps a potion-kind tag (the wire-registry index stored in sidecar
+/// inventory slots, default `0` = water) to its Vanilla effect presets.
 pub fn potion_effects(kind: u8) -> &'static [EffectSpec] {
-    match kind {
-        1 => &[EffectSpec {
-            kind: EffectKind::Speed,
-            amplifier: 0,
-            duration_ticks: 3600,
-        }],
-        2 => &[EffectSpec {
-            kind: EffectKind::Regeneration,
-            amplifier: 0,
-            duration_ticks: 900,
-        }],
-        3 => &[EffectSpec {
-            kind: EffectKind::Strength,
-            amplifier: 0,
-            duration_ticks: 3600,
-        }],
-        4 => &[EffectSpec {
-            kind: EffectKind::FireResistance,
-            amplifier: 0,
-            duration_ticks: 3600,
-        }],
-        5 => &[EffectSpec {
-            kind: EffectKind::Poison,
-            amplifier: 0,
-            duration_ticks: 900,
-        }],
-        6 => &[EffectSpec {
-            kind: EffectKind::InstantDamage,
-            amplifier: 0,
-            duration_ticks: 1,
-        }],
-        // `strong_harming`: `HarmingMobEffect` at amplifier 1 (12.0).
-        7 => &[EffectSpec {
-            kind: EffectKind::InstantDamage,
-            amplifier: 1,
-            duration_ticks: 1,
-        }],
-        _ => &[EffectSpec {
-            kind: EffectKind::InstantHealth,
-            amplifier: 1,
-            duration_ticks: 1,
-        }],
-    }
+    POTION_EFFECTS.get(kind as usize).copied().unwrap_or(&[])
 }
 
 pub fn potion_kind_from_name(name: &str) -> Option<u8> {
+    if let Some(i) = POTION_REGISTRY.iter().position(|&n| n == name) {
+        return Some(i as u8);
+    }
+    // Pre-26.3 command aliases (`/give` input surface) → registry names.
     match name {
-        "healing" | "instant_health" | "health" => Some(0),
-        "speed" | "swiftness" => Some(1),
-        "regeneration" | "regen" => Some(2),
-        "strength" => Some(3),
-        "fire_resistance" => Some(4),
-        "poison" => Some(5),
-        "harming" | "instant_damage" => Some(6),
-        "strong_harming" | "strong_instant_damage" => Some(7),
+        "instant_health" | "health" => Some(24), // healing
+        "regen" => Some(31),                      // regeneration
+        "speed" => Some(13),                      // swiftness
+        "instant_damage" => Some(26),             // harming
+        "strong_instant_damage" => Some(27),      // strong_harming
         _ => None,
     }
 }
