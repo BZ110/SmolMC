@@ -295,7 +295,22 @@ pub struct State {
     pub food: i32,
     pub saturation: f32,
     pub exhaustion: f32,
-    pub(crate) regen_at: Option<Instant>,
+    /// `FoodData.tickTimer`: incremented only inside the active heal /
+    /// starvation branch, reset to 0 otherwise (`world/food/FoodData.java`).
+    pub(crate) food_timer: i32,
+    /// Next per-tick `FoodData.tick` deadline (`ServerPlayer.doTick`:
+    /// `foodData.tick(this)` runs every tick), armed while the player is a
+    /// surviving survival player.
+    pub(crate) food_tick_at: Option<Instant>,
+    /// Set when `arm_food_tick` armed a deadline the deadline heap does not
+    /// know about yet; consumed (read + cleared) by the move handler, which
+    /// is the only path that arms deadlines without re-registering them.
+    pub(crate) food_move_armed: bool,
+    /// `ServerPlayer.doTick`'s last-sent SetHealth comparison state
+    /// (`lastSentHealth` / `lastSentFood` / `lastFoodSaturationZero`).
+    pub(crate) last_sent_health: f32,
+    pub(crate) last_sent_food: i32,
+    pub(crate) last_sent_sat_zero: bool,
     pub(crate) active_use: Option<ActiveUse>,
     pub(crate) shield_cooldown_until: Option<Instant>,
     pub(crate) respawn_pos: Option<[f64; 3]>,
@@ -648,7 +663,12 @@ impl State {
             food: 20,
             saturation: 5.,
             exhaustion: 0.,
-            regen_at: None,
+            food_timer: 0,
+            food_tick_at: None,
+            food_move_armed: false,
+            last_sent_health: f32::NEG_INFINITY,
+            last_sent_food: i32::MIN,
+            last_sent_sat_zero: true,
             active_use: None,
             shield_cooldown_until: None,
             respawn_pos: None,
@@ -1431,7 +1451,7 @@ impl State {
             // `Player.actuallyHurt`: `causeFoodExhaustion(type.exhaustion)`.
             let exhaustion = crate::damage::info(source.damage_type).map_or(0., |t| t.exhaustion);
             if exhaustion > 0. {
-                self.add_exhaustion(exhaustion, now);
+                self.add_exhaustion_drain(exhaustion, now);
             }
             // `CombatTracker.recordDamage` runs before `setHealth`.
             let (fall_distance, fall_location) = self
@@ -1516,7 +1536,13 @@ impl State {
             false
         }
     }
-    pub fn health_packet(&self) -> Vec<u8> {
+    /// The `ClientboundSetHealthPacket` builder. Every call site sends the
+    /// packet it returns, so this is also the choke point recording
+    /// `ServerPlayer.doTick`'s last-sent comparison state.
+    pub fn health_packet(&mut self) -> Vec<u8> {
+        self.last_sent_health = self.health;
+        self.last_sent_food = self.food;
+        self.last_sent_sat_zero = self.saturation == 0.0;
         if self.survival {
             smolmc_protocol_777::pvp::health_full(self.health, self.food, self.saturation)
         } else {
@@ -1551,26 +1577,94 @@ impl State {
             .take()
             .map(|_| smolmc_protocol_777::pvp::living_flags(id, 0))
     }
-    pub fn schedule_regen(&mut self, now: Instant) {
+    /// Arms the next per-tick `FoodData.tick` deadline (`ServerPlayer.doTick`
+    /// ticks the food model every server tick for a surviving player).
+    pub fn arm_food_tick(&mut self, now: Instant) {
         if !self.survival || self.dead {
-            self.regen_at = None;
             return;
         }
-        // `FoodData.tick`: both healing branches need
-        // `natural_health_regeneration`; starvation does not.
-        let natural = self.natural_regeneration();
-        let max = self.max_health();
-        if natural && self.food >= 20 && self.saturation > 0. && self.health < max {
-            let fast = now + Duration::from_millis(500);
-            self.regen_at = Some(self.regen_at.map_or(fast, |t| t.min(fast)));
-        } else if (natural && self.food >= 18 && self.health < max)
-            || (self.food == 0 && self.health > 1.)
-        {
-            if self.regen_at.is_none() {
-                self.regen_at = Some(now + Duration::from_millis(4000));
+        let at = self.tick_deadline(self.tick(now) + 1);
+        self.food_tick_at = Some(self.food_tick_at.map_or(at, |t| t.min(at)));
+        // Tell the move handler the deadline heap still needs this entry
+        // registered (`sync_block_deadline`); damage/effect sites re-register
+        // themselves, so a stale flag only causes an idempotent re-registration.
+        self.food_move_armed = true;
+    }
+    /// One `FoodData.tick` (`world/food/FoodData.java`, run from
+    /// `ServerPlayer.doTick` after `super.tick()` → `Player.aiStep` →
+    /// `tickRegeneration`), including the Peaceful passive regen
+    /// (`ServerPlayer.tickRegeneration`) that vanilla runs just before it.
+    /// Returns the starvation damage to apply (0.0 when none): EASY deals it
+    /// above 10 HP, NORMAL above 1, HARD unconditionally; Peaceful cannot
+    /// starve (the drain branch never lowers food there).
+    pub fn food_tick(&mut self, now: Instant) -> f32 {
+        // `ServerPlayer.tickRegeneration` (Player.aiStep): Peaceful heals
+        // +1.0 and +1.0 saturation every 20 ticks, restores +1 food every 10.
+        let diff = self.rules.difficulty();
+        if diff == 0 && self.natural_regeneration() {
+            let count = self.tick(now);
+            if count % 20 == 0 {
+                if self.health < self.max_health() && self.health > 0. {
+                    self.health = (self.health + 1.0).min(self.max_health());
+                }
+                if self.saturation < 20.0 {
+                    self.saturation += 1.0;
+                }
+            }
+            if count % 10 == 0 && self.food < 20 {
+                self.food += 1;
+            }
+        }
+        // The strict `> 4.0` drain runs at most one 4.0 chunk per tick,
+        // spending saturation first; Peaceful never loses food here.
+        self.drain_exhaustion_chunk();
+        let mut starve = 0.0f32;
+        let hurt = self.health > 0.0 && self.health < self.max_health();
+        if self.natural_regeneration() && self.saturation > 0.0 && hurt && self.food >= 20 {
+            self.food_timer += 1;
+            if self.food_timer >= 10 {
+                let spent = self.saturation.min(6.0);
+                if self.health > 0.0 {
+                    self.health = (self.health + spent / 6.0).min(self.max_health());
+                }
+                self.exhaustion = (self.exhaustion + spent).min(40.0);
+                self.food_timer = 0;
+            }
+        } else if self.natural_regeneration() && self.food >= 18 && hurt {
+            self.food_timer += 1;
+            if self.food_timer >= 80 {
+                if self.health > 0.0 {
+                    self.health = (self.health + 1.0).min(self.max_health());
+                }
+                self.exhaustion = (self.exhaustion + 6.0).min(40.0);
+                self.food_timer = 0;
+            }
+        } else if self.food <= 0 {
+            self.food_timer += 1;
+            if self.food_timer >= 80 {
+                if self.health > 10.0 || diff == 3 || (self.health > 1.0 && diff == 2) {
+                    starve = 1.0;
+                }
+                self.food_timer = 0;
             }
         } else {
-            self.regen_at = None;
+            self.food_timer = 0;
+        }
+        starve
+    }
+    /// `ServerPlayer.doTick`'s SetHealth condition: send iff health or food
+    /// changed, or the saturation-zero-ness flipped, carrying the values
+    /// after `FoodData.tick`. The packet builder records the new last-sent
+    /// state.
+    pub fn food_sync(&mut self) -> Option<Vec<u8>> {
+        let sat_zero = self.saturation == 0.0;
+        if self.health != self.last_sent_health
+            || self.food != self.last_sent_food
+            || sat_zero != self.last_sent_sat_zero
+        {
+            Some(self.health_packet())
+        } else {
+            None
         }
     }
     /// `GameRules.NATURAL_HEALTH_REGENERATION` of the current world.
@@ -1582,25 +1676,59 @@ impl State {
         if !self.survival || self.dead || !amount.is_finite() || amount <= 0. {
             return false;
         }
-        let prev = (self.food, self.saturation);
+        // `FoodData.addExhaustion`: pure accumulation capped at 40; the
+        // strict `> 4.0` drain happens once per tick in `food_tick`, so
+        // nothing syncs here (vanilla sends no SetHealth from these sites).
         self.exhaustion = (self.exhaustion + amount).min(40.);
-        while self.exhaustion >= 4. {
-            self.exhaustion -= 4.;
-            if self.saturation > 0. {
-                self.saturation = (self.saturation - 1.).max(0.);
-            } else if self.food > 0 {
-                self.food -= 1;
+        self.arm_food_tick(now);
+        false
+    }
+    /// `Player.actuallyHurt`'s `causeFoodExhaustion(type.exhaustion)`
+    /// followed by the SAME tick's `FoodData.tick` drain: the damage's own
+    /// SetHealth (sent right after) must carry the post-drain values, as
+    /// vanilla's single doTick packet does. One strict `> 4.0` chunk only;
+    /// further chunks drain on following food ticks.
+    pub fn add_exhaustion_drain(&mut self, amount: f32, now: Instant) {
+        if !self.survival || self.dead || !amount.is_finite() || amount <= 0. {
+            return;
+        }
+        self.exhaustion = (self.exhaustion + amount).min(40.);
+        if self.exhaustion > 4.0 {
+            self.exhaustion -= 4.0;
+            if self.saturation > 0.0 {
+                self.saturation = (self.saturation - 1.0).max(0.0);
+            } else if self.rules.difficulty() != 0 {
+                self.food = (self.food - 1).max(0);
             }
         }
-        self.schedule_regen(now);
-        prev != (self.food, self.saturation)
+        self.arm_food_tick(now);
+    }
+    /// The `FoodData.tick` exhaustion-drain half: one strict `> 4.0` chunk,
+    /// saturation first, food only outside Peaceful. Returns whether the
+    /// drain changed food/saturation (the `ServerPlayer.doTick` SetHealth
+    /// condition also covers health and the saturation-zero flag, so the
+    /// caller compares against the last-sent state via `food_sync`).
+    fn drain_exhaustion_chunk(&mut self) -> bool {
+        if self.exhaustion <= 4.0 {
+            return false;
+        }
+        self.exhaustion -= 4.0;
+        if self.saturation > 0.0 {
+            self.saturation = (self.saturation - 1.0).max(0.0);
+            return true;
+        }
+        if self.rules.difficulty() != 0 {
+            self.food = (self.food - 1).max(0);
+            return true;
+        }
+        false
     }
     pub fn next_survival_deadline(&self) -> Option<Instant> {
         let eat = self.active_use.and_then(|u| u.finish_at);
         [
             eat,
             self.use_clear_flags_at,
-            self.regen_at,
+            self.food_tick_at,
             self.effects.next_due(),
             self.shield_cooldown_until,
             self.absorption_sync_at,
@@ -1690,6 +1818,9 @@ impl State {
         self.origin = epoch;
         self.motion_tick = self.tick(now);
         self.charge_origin = self.motion_tick;
+        // Respawn keeps the survival flag; a fresh `FoodData` still ticks
+        // every server tick (`ServerPlayer.doTick`).
+        self.arm_food_tick(now);
     }
 
     pub(crate) fn open_chest_with(
@@ -1916,6 +2047,12 @@ impl State {
     pub fn pose(&mut self, pose: EntitySnapshot, now: Instant) {
         let position = pose.position;
         let moved_up = position[1] > self.previous_y;
+        // `handlePlayerPositionChange` reads `player.onGround()` — the
+        // ground state the PREVIOUS packet's `setOnGroundWithMovement`
+        // stored. Capture it before `advance_motion` re-derives
+        // `motion_ground` from the terrain probe (an airborne rise would
+        // otherwise read false and silently kill the jump branch).
+        let ground_before = self.motion_ground;
         self.known_movement = std::array::from_fn(|i| position[i] - self.known_position[i]);
         self.known_position = position;
         self.moved_this_tick = true;
@@ -1943,7 +2080,10 @@ impl State {
         self.advance_motion(now);
         // Server movement handling invokes jumpFromGround on a rising departure.
         // Client displacement is known movement, never the server motion vector.
-        if self.motion_ground && !pose.on_ground && moved_up {
+        if ground_before && !pose.on_ground && moved_up {
+            // `LivingEntity.aiStep` → `ServerPlayer.jumpFromGround`:
+            // `causeFoodExhaustion(isSprinting() ? 0.2 : 0.05)`.
+            self.add_exhaustion(if pose.sprinting { 0.2 } else { 0.05 }, now);
             self.velocity[1] = self.velocity[1].max(0.42_f32 as f64);
             if pose.sprinting {
                 let axes = yaw_axes(pose.rotation[0]);
@@ -1977,6 +2117,10 @@ impl State {
         now: Instant,
         packet_on_ground: bool,
     ) -> (f32, bool) {
+        // Consume any flag left by a non-move armer (fixture op, game-mode
+        // change, damage path) so only THIS packet's own exhaustion hooks
+        // trigger the move-path drain/sync.
+        self.food_move_armed = false;
         let prev_pos = self.known_position;
         let prev_fall = self.fall_distance;
         // `setOnGroundWithMovement` (handlePlayerPositionChange): the
@@ -2052,14 +2196,48 @@ impl State {
             self.last_climbable = None;
         }
         let dx = pose.position[0] - prev_pos[0];
+        let dy = pose.position[1] - prev_pos[1];
         let dz = pose.position[2] - prev_pos[2];
-        let horiz = (dx * dx + dz * dz).sqrt() as f32;
-        let hunger_dirty = if pose.sprinting && horiz > 0. && horiz < 5. {
-            self.add_exhaustion(0.1 * horiz, now)
-        } else {
-            false
-        };
-        (fall_damage, hunger_dirty)
+        // `ServerPlayer.checkMovementStatistics` (the on-foot move-packet
+        // caller, `ServerGamePacketListenerImpl:1363`): branch order
+        // isSwimming → eye-in-water → in-water → onClimbable → onGround,
+        // gated `!isPassenger() && !didNotMove` (all deltas exactly 0).
+        // SmolMC has no swimming input flag, so the swim branch falls
+        // through to the eye/feet water probes. Exhaustion accrues without
+        // an immediate SetHealth (vanilla syncs only at the next
+        // `FoodData.tick`).
+        if self.vehicle.is_none() && !(dx == 0. && dy == 0. && dz == 0.) {
+            let probe = |pos: [f64; 3]| -> bool {
+                self.terrain.as_ref().is_some_and(|t| {
+                    t.block([
+                        pos[0].floor() as i32,
+                        pos[1].floor() as i32,
+                        pos[2].floor() as i32,
+                    ])
+                    .is_water()
+                })
+            };
+            let eye_y = pose.position[1] + if pose.crouching { 1.27 } else { 1.62 };
+            let eye_in_water = probe([pose.position[0], eye_y, pose.position[2]]);
+            if eye_in_water || self.in_water {
+                // Swim / water-walking: `0.01 * round(cm) * 0.01`.
+                let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+                let cm = (dist as f32 * 100.0f32).round() as i32;
+                if cm > 0 {
+                    self.add_exhaustion(0.01f32 * cm as f32 * 0.01f32, now);
+                }
+            } else if packet_on_ground {
+                // Ground: sprint `0.1 * cm * 0.01`, walk/crouch 0.0.
+                if pose.sprinting {
+                    let dist = (dx * dx + dz * dz).sqrt();
+                    let cm = (dist as f32 * 100.0f32).round() as i32;
+                    if cm > 0 {
+                        self.add_exhaustion(0.1f32 * cm as f32 * 0.01f32, now);
+                    }
+                }
+            }
+        }
+        (fall_damage, false)
     }
     pub fn motion_state(&self) -> ([f64; 3], f64, bool) {
         (self.velocity, self.motion_y, self.motion_ground)

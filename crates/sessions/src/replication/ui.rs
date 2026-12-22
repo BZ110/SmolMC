@@ -775,7 +775,7 @@ impl InstanceDir {
                             game.food = food;
                             game.saturation = saturation;
                             game.exhaustion = exhaustion;
-                            game.schedule_regen(Instant::now());
+                            game.arm_food_tick(Instant::now());
                             game.health_packet()
                         };
                         self.critical(entity, gameplay::Delivery::packets(None, vec![pkt]));

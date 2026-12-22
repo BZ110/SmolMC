@@ -175,10 +175,9 @@ enum Cadence {
     /// `base >> amplifier` ticks of remaining duration (`0` = every tick).
     Shifted(i32),
     /// Every tick while the remaining duration is at least 1
-    /// (`InstantaneousMobEffect`).
+    /// (`InstantaneousMobEffect`; `HungerMobEffect`/`SaturationMobEffect`
+    /// apply every tick too).
     EveryTick,
-    /// SmolMC's coarse 20-tick cadence for hunger and saturation.
-    Coarse,
 }
 
 impl EffectKind {
@@ -213,7 +212,7 @@ impl EffectKind {
             Self::Poison => Cadence::Shifted(25),
             Self::Wither => Cadence::Shifted(40),
             Self::InstantHealth | Self::InstantDamage => Cadence::EveryTick,
-            Self::Hunger | Self::Saturation => Cadence::Coarse,
+            Self::Hunger | Self::Saturation => Cadence::EveryTick,
             _ => Cadence::None,
         }
     }
@@ -224,7 +223,6 @@ impl EffectKind {
         match self.cadence() {
             Cadence::Shifted(base) => Some(base.wrapping_shr(u32::from(amplifier)).max(0) as u32),
             Cadence::EveryTick => Some(0),
-            Cadence::Coarse => Some(20),
             Cadence::None => None,
         }
     }
@@ -463,9 +461,6 @@ impl ActiveEffects {
     /// multiple of the interval.
     fn schedule(entry: &mut ActiveEffect, now: Instant) {
         entry.next_tick_at = entry.kind.interval_ticks(entry.amplifier).map(|iv| {
-            if entry.kind.cadence() == Cadence::Coarse {
-                return now + ticks(20);
-            }
             let left = left_ticks(entry.expires_at, now);
             let offset = if iv == 0 || entry.infinite {
                 1
@@ -724,7 +719,7 @@ impl ActiveEffects {
                     EffectKind::Regeneration => out.heal += 1.0,
                     EffectKind::Poison => out.poison_damage += 1.0,
                     EffectKind::Wither => out.wither_damage += 1.0,
-                    EffectKind::Hunger => out.exhaustion += 0.1 * (f32::from(amp) + 1.0),
+                    EffectKind::Hunger => out.exhaustion += 0.005 * (f32::from(amp) + 1.0),
                     EffectKind::Saturation => out.saturation_food += i32::from(amp) + 1,
                     EffectKind::InstantHealth => out.heal += kind.instant_amounts(amp).0,
                     EffectKind::InstantDamage => out.harm.push(kind.instant_amounts(amp).1),

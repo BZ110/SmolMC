@@ -1961,7 +1961,6 @@ impl InstanceDir {
             else {
                 return false;
             };
-            game.schedule_regen(now);
             // `LivingEntity.checkTotemDeathProtection` runs on the shared
             // lethal path too (fall, environment, drowning), not only the
             // melee hit.
@@ -2241,7 +2240,6 @@ impl InstanceDir {
                 .as_ref()
                 .is_some_and(|c| c.held_name.is_some())
                 .then(|| Box::new(cause.clone()));
-            game.schedule_regen(now);
             // `hurtServer`: a `#no_impact` type sends no motion at all; any
             // other fresh hit marks hurt and `sendChanges` sends the motion —
             // `dealDefaultKnockback` only runs when the type is not in
@@ -2857,7 +2855,6 @@ impl InstanceDir {
             let Some((_, fresh)) = game.hurt_with_armor(damage, now, true, hit_source) else {
                 return (false, false);
             };
-            game.schedule_regen(now);
             let resistance = if game.item_config.policy != gameplay::InventoryPolicy::ArenaKit {
                 game.inventory.resistance()
             } else {
@@ -3170,7 +3167,6 @@ impl InstanceDir {
             let Some((_, fresh)) = game.hurt_with_armor(damage, now, true, hit_source) else {
                 return;
             };
-            game.schedule_regen(now);
             (old_inv, dmg_type, fresh)
         };
         self.finish_direct_damage(
@@ -3310,7 +3306,6 @@ impl InstanceDir {
             let Some((_, fresh)) = game.hurt_with_armor(damage, now, true, hit_source) else {
                 return;
             };
-            game.schedule_regen(now);
             (old_inv, dmg_type, fresh)
         };
         self.finish_direct_damage(
@@ -3399,7 +3394,6 @@ impl InstanceDir {
             let Some((_, fresh)) = game.hurt_with_armor(damage, now, false, hit_source) else {
                 return;
             };
-            game.schedule_regen(now);
             (old_inv, dmg_type, fresh)
         };
         self.finish_direct_damage(
@@ -3466,7 +3460,6 @@ impl InstanceDir {
             let Some((_, fresh)) = game.hurt_with_armor(damage, now, true, hit_source) else {
                 return;
             };
-            game.schedule_regen(now);
             (old_inv, dmg_type, fresh)
         };
         self.finish_direct_damage(
@@ -3525,7 +3518,6 @@ impl InstanceDir {
             let Some((_, fresh)) = game.hurt_with_armor(damage, now, false, hit_source) else {
                 return;
             };
-            game.schedule_regen(now);
             (old_inv, dmg_type, fresh)
         };
         self.finish_direct_damage(
@@ -3614,7 +3606,6 @@ impl InstanceDir {
             let Some((_, fresh)) = game.hurt_with_armor(damage, now, true, hit_source) else {
                 return false;
             };
-            game.schedule_regen(now);
             game.velocity = *kb;
             (old_inv, explosion_type, fresh)
         };
@@ -4763,7 +4754,6 @@ impl InstanceDir {
                 mob.anger_target = Some((source, now + std::time::Duration::from_secs(60)));
             }
         }
-        game.schedule_regen(now);
         // `LivingEntity.checkTotemDeathProtection` — shared with the
         // generic lethal path (`totem_death_protection`).
         let totem_pkts = Self::totem_death_protection(target, &mut game, context.damage_type, now);
@@ -6368,6 +6358,12 @@ impl InstanceDir {
                 && let Some(sender) = &self.members[&id].critical
             {
                 let old = geometry.block(target);
+                if matches!(action, pvp::Action::Dig { .. }) && material.air() && !old.air() {
+                    // `Block.playerDestroy`: `player.causeFoodExhaustion
+                    // (0.005F)` on every successful destruction (creative's
+                    // invulnerable gate lives in `causeFoodExhaustion`).
+                    game.add_exhaustion(0.005, Instant::now());
+                }
                 let replacement = if material.air() && old.drain_slab().is_some() {
                     Material::water(0)
                 } else {
@@ -6919,7 +6915,6 @@ impl InstanceDir {
                                 post_effects.push((crate::effects::EffectKind::Hunger, 0, 600));
                             }
                         }
-                        game.schedule_regen(now);
                         own.push(game.health_packet());
                         own.push(game.inventory_packet());
                         own.push(game.inventory.attributes(id));
@@ -7092,41 +7087,36 @@ impl InstanceDir {
                 self.sync_block_deadline(id);
                 continue;
             }
-            if game.regen_at.is_some_and(|t| t == at) {
-                game.regen_at = None;
-                enum RegenAction {
-                    Heal(Vec<u8>, Vec<u8>),
-                    Starve(f32, i32),
-                    None,
-                }
-                let action = if game.survival && !game.dead {
-                    if game.health < game.max_health()
-                        && game.natural_regeneration()
-                        && ((game.food >= 20 && game.saturation > 0.) || game.food >= 18)
-                    {
-                        game.health = (game.health + 1.0).min(game.max_health());
-                        game.add_exhaustion(6.0, now);
-                        RegenAction::Heal(game.health_packet(), pvp::metadata(id, game.health))
-                    } else if game.food == 0 && game.health > 1. {
-                        let dmg = (game.health - 1.0).min(1.0);
-                        RegenAction::Starve(dmg, game.damage_types.starve)
-                    } else {
-                        game.schedule_regen(now);
-                        RegenAction::None
-                    }
+            if game.food_tick_at.is_some_and(|t| t == at) {
+                game.food_tick_at = None;
+                // `ServerPlayer.doTick`: `foodData.tick(this)` runs every
+                // server tick (after `super.tick()`'s Peaceful
+                // `tickRegeneration`); the strict `> 4.0` drain, the heal
+                // branches and the starvation matrix all live in
+                // `State::food_tick`.
+                let starve = if game.survival && !game.dead {
+                    game.food_tick(now)
                 } else {
-                    RegenAction::None
+                    0.
                 };
+                let dtype = game.damage_types.starve;
+                game.arm_food_tick(now);
                 drop(game);
-                match action {
-                    RegenAction::Heal(pkt, meta) => {
-                        self.critical(id, gameplay::Delivery::packets(None, vec![pkt]));
-                        self.broadcast_critical(id, vec![meta], false);
-                    }
-                    RegenAction::Starve(dmg, dtype) => {
-                        self.apply_survival_damage(id, dmg, dtype, false);
-                    }
-                    RegenAction::None => {}
+                if starve > 0. {
+                    // `hurtServer(starve, 1.0)`: the no_knockback tag skips
+                    // the hurt animation; `bypasses_effects`; exhaustion 0.0.
+                    self.apply_survival_damage(id, starve, dtype, false);
+                }
+                // The doTick SetHealth check runs after FoodData.tick and
+                // the starve damage (its own health packet, if any, already
+                // recorded the last-sent state).
+                let pkt = self.members.get(&id).and_then(|m| {
+                    let shared = m.game.clone()?;
+                    let mut game = shared.lock().unwrap();
+                    game.food_sync()
+                });
+                if let Some(pkt) = pkt {
+                    self.critical(id, gameplay::Delivery::packets(None, vec![pkt]));
                 }
                 self.sync_block_deadline(id);
                 continue;

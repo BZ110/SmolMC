@@ -2928,7 +2928,7 @@ impl Service {
         }
         if let Some(game) = &game {
             let (packet, attributes, health_pkt, effect_pkts) = {
-                let g = game.lock().unwrap();
+                let mut g = game.lock().unwrap();
                 let mut effect_pkts = Vec::new();
                 if !g.effects.entries.is_empty() {
                     let now = Instant::now();
@@ -4121,7 +4121,7 @@ impl Service {
                                 g.player.flying = player.flying;
                                 // Adventure keeps survival mechanics (`GameType.isSurvival`).
                                 g.survival = self.crafting && matches!(mode, 0 | 2);
-                                g.schedule_regen(Instant::now());
+                                g.arm_food_tick(Instant::now());
                             }
                             // `ServerPlayer.setGameMode`: abilities
                             // (`changeGameModeForPlayer`), UPDATE_GAME_MODE to
@@ -4843,11 +4843,65 @@ impl Service {
                         if fall_damage > 0. {
                             replica_lease
                                 .survival_damage(fall_damage, self.registries.damage_types.fall)?;
-                        } else if hunger_dirty {
-                            replica_lease.sync_deadline()?;
-                            if let Some(pkt) = health_pkt {
+                        }
+                        let food_armed = {
+                            let mut g = game.lock().unwrap();
+                            if g.food_move_armed {
+                                // Clamp any stale earlier deadline (fixture
+                                // arm, earlier chain link) up to the next
+                                // boundary so the registration schedules a
+                                // FUTURE pass: an expired deadline would fire
+                                // inside this packet's own window and the
+                                // drain packet would land at k=0, outside the
+                                // `> n` observation window.
+                                let next = g.tick_deadline(g.tick(now) + 1);
+                                g.food_tick_at =
+                                    Some(g.food_tick_at.map_or(next, |t| t.max(next)));
+                            }
+                            let armed = std::mem::take(&mut g.food_move_armed);
+                            armed
+                        };
+                        if food_armed {
+                            // `ServerPlayer.doTick` runs ONE combined
+                            // `FoodData.tick`: the strict >4.0 drain AND the
+                            // regen/starvation timer in the SAME call
+                            // (`FoodData.java:35-79`). The move-path drain
+                            // must mirror that ordering (the chain branch at
+                            // `combat.rs` food-tick): run the full
+                            // `food_tick`, apply any starvation damage BEFORE
+                            // the SetHealth sync, then re-arm the chain so
+                            // further chunks / timer ticks land on following
+                            // passes. The harness delivers the move packet
+                            // after the clock already advanced to
+                            // `now_tick`, so this inline call is the k=1
+                            // `FoodData.tick`; the chain carries k=2+.
+                            let (starve, pkt) = {
+                                let mut g = game.lock().unwrap();
+                                let starve = if g.survival && !g.dead {
+                                    g.food_tick(now)
+                                } else {
+                                    0.
+                                };
+                                let pkt = g.food_sync();
+                                (starve, pkt)
+                            };
+                            if starve > 0. {
+                                replica_lease.survival_damage(
+                                    starve,
+                                    self.registries.damage_types.starve,
+                                )?;
+                            }
+                            if let Some(pkt) = pkt {
                                 deadline(5, connection.outbound.send(&pkt)).await?;
                             }
+                            {
+                                let mut g = game.lock().unwrap();
+                                g.arm_food_tick(now);
+                            }
+                            replica_lease.sync_deadline()?;
+                        }
+                        if let Some(pkt) = health_pkt {
+                            deadline(5, connection.outbound.send(&pkt)).await?;
                         }
                         replica_lease.pose(player.replica());
                     }
