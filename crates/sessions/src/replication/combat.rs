@@ -92,6 +92,94 @@ pub(super) fn consumable_consume_ticks(id: i32) -> Option<u32> {
 }
 // GENERATED-END scripts/vanilla_likeness/consumables_derive.py
 
+/// `Consumables.java` per-item consume sound + animation kind:
+/// `DEFAULT_DRINK` (potion 1271, milk 1134 — `GENERIC_DRINK`, DRINK
+/// animation), `HONEY_BOTTLE` (`item.honey_bottle.drink`, DRINK animation,
+/// Consumables.java:16), everything else `DEFAULT_FOOD` (`GENERIC_EAT`, EAT
+/// animation). Returns (sound name, is_drink).
+fn consumable_sound(id: i32) -> (&'static str, bool) {
+    match id {
+        1533 => ("minecraft:item.honey_bottle.drink", true),
+        1134 | 1271 => ("minecraft:entity.generic.drink", true),
+        _ => ("minecraft:entity.generic.eat", false),
+    }
+}
+
+/// `Items.*.usingConvertsTo` for FOOD/CONSUMABLE items (the milk branch
+/// already converts to a bucket): stew/soup leave a bowl (Items.java:1061/
+/// 1402/1440 registrations), the honey bottle leaves a glass bottle
+/// (Items.java:1883 `usingConvertsTo(GLASS_BOTTLE)`).
+fn use_remainder_name(id: i32) -> Option<&'static str> {
+    match id {
+        // stew/soup → bowl (mushroom_stew 1061, rabbit_stew 1402,
+        // beetroot_soup 1440, suspicious_stew 1492 — all
+        // `.usingConvertsTo(Items.BOWL)`).
+        1061 | 1402 | 1440 | 1492 => Some("bowl"),
+        1533 => Some("glass_bottle"),
+        _ => None,
+    }
+}
+
+/// `Consumable.shouldEmitParticlesAndSounds` (Consumable.java:121-127):
+/// the first use tick emitting a chewing sound — `elapsed = k - 1 >
+/// (int)(ticks * 0.21875)` and `remaining = ticks + 1 - k ≡ 0 (mod 4)`,
+/// with `k ∈ [2, ticks)` (doTick `n+k` runs `onUseTick` with the pre-
+/// decrement remaining). `started` is the doTick that handled the use
+/// packet, so doTick `n+k` is `started + (k-1) * 50 ms`. For 32t food:
+/// k = 9, 13, 17, 21, 25, 29; 16t (dried kelp): 5, 9, 13; 40t (honey):
+/// 13, 17, …, 37.
+fn first_chew_at(started: Instant, ticks: u32) -> Option<Instant> {
+    let wait = (ticks as f32 * 0.21875) as i32;
+    for k in 2..ticks {
+        if (k as i32 - 1) > wait && (ticks as i32 + 1 - k as i32) % 4 == 0 {
+            return Some(started + std::time::Duration::from_millis((k - 1) as u64 * 50));
+        }
+    }
+    None
+}
+
+/// Advance a chewing deadline by the vanilla 4-tick period; `None` once
+/// past `ticks - 1` (the completion doTick takes over from there).
+fn next_chew_at(chew: Instant, started: Instant, ticks: u32) -> Option<Instant> {
+    let k = 1 + (chew.duration_since(started).as_millis() / 50) as u32;
+    let next = k + 4;
+    (next < ticks).then(|| started + std::time::Duration::from_millis((next - 1) as u64 * 50))
+}
+
+/// `RandomSource.nextFloat` approximation in `[0, 1)`.
+fn rand_unit() -> f32 {
+    let mut b = [0u8; 4];
+    if openssl::rand::rand_bytes(&mut b).is_ok() {
+        (u32::from_be_bytes(b) as f32) / (u32::MAX as f32)
+    } else {
+        0.5
+    }
+}
+
+/// `RandomSource.triangle(mean, spread)` = `mean + spread * (nextFloat() -
+/// nextFloat())` (RandomSource.java:66-68).
+fn triangle(mean: f32, spread: f32) -> f32 {
+    mean + spread * (rand_unit() - rand_unit())
+}
+
+/// `Mth.randomBetween(random, min, max_exclusive)` (Mth.java:706-708).
+fn random_between(min: f32, max_exclusive: f32) -> f32 {
+    rand_unit() * (max_exclusive - min) + min
+}
+
+/// `Consumable.emitParticlesAndSounds` volume/pitch (Consumable.java:96-104):
+/// EAT animation — `nextBoolean ? 0.5 : 1.0` / `triangle(1.0, 0.2)`; DRINK
+/// animation — 0.5 / `randomBetween(0.9, 1.0)`.
+fn consume_vol_pitch(drink: bool) -> (f32, f32) {
+    if drink {
+        (0.5, random_between(0.9, 1.0))
+    } else {
+        let mut b = [0u8; 1];
+        let _ = openssl::rand::rand_bytes(&mut b);
+        (if b[0] & 1 == 1 { 0.5 } else { 1.0 }, triangle(1.0, 0.2))
+    }
+}
+
 struct ShieldHit {
     target: i32,
     /// `DamageSource.getSourcePosition`: `None` for a position-less source
@@ -688,14 +776,21 @@ impl InstanceDir {
             .latest
             .state
             .position;
+        self.voice_with(id, position, name, 1.0, 1.0);
+    }
+    /// `Player.playSound` with explicit volume/pitch — the per-use-tick
+    /// chewing sounds and the completion burst (`Consumable.
+    /// emitParticlesAndSounds`: `user.playSound`, `except = self`, PLAYERS
+    /// source, 16-block range).
+    fn voice_with(&self, id: i32, position: [f64; 3], name: &str, volume: f32, pitch: f32) {
         let mut bytes = [0u8; 8];
         let _ = openssl::rand::rand_bytes(&mut bytes);
         let packets: Arc<[Vec<u8>]> = vec![pvp::player_sound(
             name,
             position,
             i64::from_be_bytes(bytes),
-            1.0,
-            1.0,
+            volume,
+            pitch,
         )]
         .into();
         let at = Instant::now();
@@ -717,6 +812,29 @@ impl InstanceDir {
                 );
             }
         }
+    }
+    /// `level.playSound(null, ...)` (`FoodProperties.onConsume`): heard by
+    /// every player in range INCLUDING the actor (`except = null`).
+    fn everyone_sound(
+        &self,
+        id: i32,
+        position: [f64; 3],
+        name: &str,
+        source: i32,
+        volume: f32,
+        pitch: f32,
+    ) {
+        let mut bytes = [0u8; 8];
+        let _ = openssl::rand::rand_bytes(&mut bytes);
+        let pkt = pvp::positioned_sound(
+            name,
+            position,
+            i64::from_be_bytes(bytes),
+            source,
+            volume,
+            pitch,
+        );
+        self.effects(id, position, 16., vec![pkt]);
     }
     /// `LivingEntity.hurtServer` audio for a full-damage hit: the death sound
     /// when it killed, else `Player.getHurtSound(source)`.
@@ -6838,6 +6956,30 @@ impl InstanceDir {
             let source = self.members[&id].pending.lock().unwrap().latest;
             let mut game = shared.lock().unwrap();
             if let Some(active) = game.active_use
+                && active.kind == gameplay::UseKind::Eat
+                && active.chew_at.is_some_and(|t| t == at)
+                && active.finish_at.is_none_or(|f| at < f)
+            {
+                // `LivingEntity.updateUsingItem` → `ItemStack.onUseTick` →
+                // `Consumable.shouldEmitParticlesAndSounds`/
+                // `emitParticlesAndSounds`: a PLAYERS-source consume sound
+                // (eater excluded) on use ticks 9, 13, … (32t), 5, 9, 13
+                // (16t), 13, … (40t); EAT volume `nextBoolean ? 0.5 : 1.0`
+                // and pitch `triangle(1.0, 0.2)`, DRINK volume 0.5 and
+                // pitch `randomBetween(0.9, 1.0)`.
+                let ticks =
+                    consumable_consume_ticks(active.item.id()).unwrap_or(DEFAULT_CONSUME_TICKS);
+                let (name, drink) = consumable_sound(active.item.id());
+                let (vol, pitch) = consume_vol_pitch(drink);
+                let pos = source.state.position;
+                game.active_use.as_mut().unwrap().chew_at =
+                    next_chew_at(at, active.started, ticks);
+                drop(game);
+                self.voice_with(id, pos, name, vol, pitch);
+                self.sync_block_deadline(id);
+                continue;
+            }
+            if let Some(active) = game.active_use
                 && active.finish_at.is_some_and(|t| t == at)
             {
                 let slot = if active.hand == 0 {
@@ -6856,7 +6998,15 @@ impl InstanceDir {
                 // deferred one tick (`use_clear_flags_at`).
                 game.use_clear_flags_at = Some(now + std::time::Duration::from_millis(50));
                 let mut broadcast: Vec<Vec<u8>> = Vec::new();
-                let mut consumed_sound = None;
+                // `Consumable.onConsume` completion audio: the 16-particle
+                // burst sound (`emitParticlesAndSounds`, `user.playSound` →
+                // eater excluded) plus, for FOOD items, the
+                // `FoodProperties.onConsume` listener sounds (`level.
+                // playSound(null, …)` → `except = null`, eater included):
+                // NEUTRAL eat at volume 1.0 / `triangle(1.0, 0.4)` and
+                // PLAYERS burp at volume 0.5 / `randomBetween(0.9, 1.0)`.
+                let mut burst: Option<(&'static str, f32, f32)> = None;
+                let mut completion: Vec<(&'static str, i32, f32, f32)> = Vec::new();
                 let mut drank_milk = false;
                 let mut post_effects: Vec<(crate::effects::EffectKind, u8, i32)> = Vec::new();
                 if !game.dead && held.id() == active.item.id() {
@@ -6869,6 +7019,11 @@ impl InstanceDir {
                             game.inventory.changed();
                         }
                         drank_milk = true;
+                        // `Consumables.MILK_BUCKET` = `defaultDrink()` →
+                        // completion burst is `GENERIC_DRINK` at DRINK
+                        // volume 0.5 / `randomBetween(0.9, 1.0)`.
+                        let (name, _) = consumable_sound(held.id());
+                        burst = Some((name, 0.5, random_between(0.9, 1.0)));
                         own.push(game.inventory_packet());
                         broadcast.push(game.inventory.equipment(id));
                     } else if held.id() == pvp::Item::Potion.id() {
@@ -6877,6 +7032,14 @@ impl InstanceDir {
                         {
                             game.inventory.slots[slot].take(1);
                             game.inventory.potion_kinds[slot] = 0;
+                            // `Items.POTION` `.usingConvertsTo(GLASS_BOTTLE)`
+                            // (Items.java:1571): potions are `stacksTo(1)`, so
+                            // the consumed stack is always empty and the hand
+                            // becomes the glass-bottle remainder
+                            // (`UseRemainder.convertIntoRemainder`).
+                            if let Some(rem) = pvp::Item::named("minecraft:glass_bottle", 1) {
+                                game.inventory.slots[slot] = rem;
+                            }
                             game.inventory.changed();
                         }
                         for spec in crate::effects::potion_effects(potion_kind) {
@@ -6885,13 +7048,37 @@ impl InstanceDir {
                         own.push(game.inventory_packet());
                         own.push(game.inventory.attributes(id));
                         broadcast.push(game.inventory.equipment(id));
-                        consumed_sound =
-                            Some(("minecraft:entity.generic.drink", source.state.position));
+                        // `Consumables.DEFAULT_DRINK` completion burst:
+                        // `GENERIC_DRINK` at DRINK volume 0.5 /
+                        // `randomBetween(0.9, 1.0)`, eater excluded.
+                        let (name, _) = consumable_sound(held.id());
+                        burst = Some((name, 0.5, random_between(0.9, 1.0)));
                     } else if let Some((nutr, sat, _)) = held.food_stats() {
                         if game.mode == 0
                             && game.item_config.policy != gameplay::InventoryPolicy::ArenaKit
                         {
                             game.inventory.slots[slot].take(1);
+                            // `ItemStack.applyAfterUseComponentSideEffects` →
+                            // `UseRemainder.convertIntoRemainder`
+                            // (UseRemainder.java:14-29): an emptied stack
+                            // becomes the remainder item (stew/soup → bowl,
+                            // Items.java:1061/1402/1440/1533); a partial
+                            // stack (honey is `stacksTo(16)`) keeps the food
+                            // and the extra remainder goes to the inventory
+                            // (`handleExtraItemsCreatedOnUse`,
+                            // ServerPlayer.java:2273-2278). A full-inventory
+                            // drop is a recorded follow-up.
+                            if let Some(name) = use_remainder_name(held.id()) {
+                                if let Some(rem) =
+                                    pvp::Item::named(&format!("minecraft:{name}"), 1)
+                                {
+                                    if game.inventory.slots[slot].count() == 0 {
+                                        game.inventory.slots[slot] = rem;
+                                    } else {
+                                        let _leftover = game.inventory.insert(rem);
+                                    }
+                                }
+                            }
                             game.inventory.changed();
                         }
                         game.food = (game.food + nutr).min(20);
@@ -6914,14 +7101,72 @@ impl InstanceDir {
                             if roll[0] < 204 {
                                 post_effects.push((crate::effects::EffectKind::Hunger, 0, 600));
                             }
+                        } else if held.id() == 1193 {
+                            // `Consumables.PUFFERFISH` (Consumables.java:24):
+                            // poison 1200t amp 1, hunger 300t amp 2, nausea
+                            // 300t amp 0 — all probability 1.0.
+                            post_effects.push((crate::effects::EffectKind::Poison, 1, 1200));
+                            post_effects.push((crate::effects::EffectKind::Hunger, 2, 300));
+                            post_effects.push((crate::effects::EffectKind::Nausea, 0, 300));
+                        } else if held.id() == 1272 {
+                            // `Consumables.SPIDER_EYE`: poison 100t amp 0,
+                            // probability 1.0.
+                            post_effects.push((crate::effects::EffectKind::Poison, 0, 100));
+                        } else if held.id() == 1262 {
+                            // `Consumables.CHICKEN`: hunger 600t amp 0,
+                            // probability 0.3 (`nextFloat() < 0.3` →
+                            // byte/256 < 0.3 ⟺ byte < 77).
+                            let mut roll = [0u8; 1];
+                            let _ = openssl::rand::rand_bytes(&mut roll);
+                            if roll[0] < 77 {
+                                post_effects.push((crate::effects::EffectKind::Hunger, 0, 600));
+                            }
+                        } else if held.id() == 1381 {
+                            // `Consumables.POISONOUS_POTATO`: poison 100t
+                            // amp 0, probability 0.6 (byte < 154).
+                            let mut roll = [0u8; 1];
+                            let _ = openssl::rand::rand_bytes(&mut roll);
+                            if roll[0] < 154 {
+                                post_effects.push((crate::effects::EffectKind::Poison, 0, 100));
+                            }
+                        }
+                        if held.id() == 1533
+                            && game.effects.has(crate::effects::EffectKind::Poison)
+                        {
+                            // `Consumables.HONEY_BOTTLE`
+                            // `RemoveStatusEffectsConsumeEffect(POISON)`:
+                            // removes ONLY poison when present
+                            // (RemoveStatusEffectsConsumeEffect.java:35-48).
+                            game.effects.remove(crate::effects::EffectKind::Poison);
+                            own.push(smolmc_protocol_777::ui::remove_mob_effect(
+                                id,
+                                crate::effects::EffectKind::Poison.id(),
+                            ));
                         }
                         own.push(game.health_packet());
                         own.push(game.inventory_packet());
                         own.push(game.inventory.attributes(id));
                         broadcast.push(game.inventory.equipment(id));
                         broadcast.push(pvp::metadata(id, game.health));
-                        consumed_sound =
-                            Some(("minecraft:entity.player.burp", source.state.position));
+                        // Completion audio (order per `Consumable.onConsume`):
+                        // burst via `user.playSound` (eater excluded), then
+                        // `FoodProperties.onConsume`'s `level.playSound(null,
+                        // …)` listener sounds — NEUTRAL eat at volume 1.0 /
+                        // `triangle(1.0, 0.4)` and PLAYERS burp at volume
+                        // 0.5 / `randomBetween(0.9, 1.0)`, both `except =
+                        // null` (eater included). The eat sound is the
+                        // consumable's own (`item.honey_bottle.drink` for
+                        // honey, `entity.generic.eat` otherwise).
+                        let (name, drink) = consumable_sound(held.id());
+                        let (vol, pitch) = consume_vol_pitch(drink);
+                        burst = Some((name, vol, pitch));
+                        completion.push((name, 6, 1.0, triangle(1.0, 0.4)));
+                        completion.push((
+                            "minecraft:entity.player.burp",
+                            7,
+                            0.5,
+                            random_between(0.9, 1.0),
+                        ));
                     }
                 }
                 drop(game);
@@ -6935,8 +7180,11 @@ impl InstanceDir {
                 for (ek, amp, dur) in post_effects {
                     self.apply_potion_effect(id, ek, amp, dur, now);
                 }
-                if let Some((sfx, pos)) = consumed_sound {
-                    self.sound(id, sfx, pos);
+                if let Some((name, vol, pitch)) = burst {
+                    self.voice_with(id, source.state.position, name, vol, pitch);
+                }
+                for (name, src, vol, pitch) in completion {
+                    self.everyone_sound(id, source.state.position, name, src, vol, pitch);
                 }
                 self.sync_block_deadline(id);
                 continue;
@@ -9060,6 +9308,7 @@ impl InstanceDir {
                         kind: gameplay::UseKind::Block,
                         started: now,
                         finish_at: None,
+                        chew_at: None,
                     });
                     flags_pkt = Some(pvp::living_flags(id, if hand == 1 { 0x03 } else { 0x01 }));
                 } else if held.id() == pvp::Item::Bow.id()
@@ -9076,6 +9325,7 @@ impl InstanceDir {
                         kind: gameplay::UseKind::DrawBow,
                         started: now,
                         finish_at: None,
+                        chew_at: None,
                     });
                     flags_pkt = Some(pvp::living_flags(id, if hand == 1 { 0x03 } else { 0x01 }));
                 } else if held.id()
@@ -9235,6 +9485,7 @@ impl InstanceDir {
                         kind: gameplay::UseKind::Crossbow,
                         started: now,
                         finish_at: None,
+                        chew_at: None,
                     });
                     // `ClientboundPlayerActionPacket`/entity flags: loading
                     // the crossbow shows the item-in-use flag to viewers,
@@ -9262,6 +9513,7 @@ impl InstanceDir {
                         kind: gameplay::UseKind::Trident,
                         started: now,
                         finish_at: None,
+                        chew_at: None,
                     });
                     flags_pkt = Some(pvp::living_flags(id, if hand == 1 { 0x03 } else { 0x01 }));
                 } else if held.id() == pvp::Item::Potion.id()
@@ -9285,6 +9537,7 @@ impl InstanceDir {
                         kind: gameplay::UseKind::Eat,
                         started: now,
                         finish_at: Some(drink_at),
+                        chew_at: first_chew_at(now, ticks),
                     });
                     flags_pkt = Some(pvp::living_flags(id, if hand == 1 { 0x03 } else { 0x01 }));
                 } else if held.id() == pvp::Item::SplashPotion.id()
@@ -9434,6 +9687,7 @@ impl InstanceDir {
                         kind: gameplay::UseKind::Spear,
                         started: now,
                         finish_at: None,
+                        chew_at: None,
                     });
                     flags_pkt = Some(pvp::living_flags(id, if hand == 1 { 0x03 } else { 0x01 }));
                 } else if held.patch().is_some_and(|p| {
@@ -9450,13 +9704,17 @@ impl InstanceDir {
                         kind: gameplay::UseKind::Block,
                         started: now,
                         finish_at: None,
+                        chew_at: None,
                     });
                     flags_pkt = Some(pvp::living_flags(id, if hand == 1 { 0x03 } else { 0x01 }));
-                } else if held.food_stats().is_some()
+                } else if let Some((_, _, always_edible)) = held.food_stats()
                     && game.survival
-                    && (game.food < 20
-                        || held.id() == pvp::Item::GoldenApple.id()
-                        || held.id() == pvp::Item::EnchantedGoldenApple.id())
+                    // `Consumable.canConsume` → `Player.canEat(canAlwaysEat)`:
+                    // eating needs `food < 20` (`FoodData.needsFood`) unless the
+                    // item is `.alwaysEdible()` (Foods.java:13,24,25,27,41 —
+                    // chorus fruit, golden apple, enchanted golden apple, honey
+                    // bottle, suspicious stew).
+                    && (game.food < 20 || always_edible)
                 {
                     // `Consumable.consumeTicks()` per item (dried kelp 0.8 s = 16,
                     // honey bottle 2.0 s = 40, every other food 1.6 s = 32 — the
@@ -9473,6 +9731,7 @@ impl InstanceDir {
                         kind: gameplay::UseKind::Eat,
                         started: now,
                         finish_at: Some(eat_at),
+                        chew_at: first_chew_at(now, ticks),
                     });
                     flags_pkt = Some(pvp::living_flags(id, if hand == 1 { 0x03 } else { 0x01 }));
                 }

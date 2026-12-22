@@ -163,6 +163,10 @@ pub struct ActiveUse {
     pub kind: UseKind,
     pub started: Instant,
     pub finish_at: Option<Instant>,
+    /// `Consumable.shouldEmitParticlesAndSounds`: the next per-use-tick
+    /// chewing-sound deadline (`started + (k-1) * 50 ms`, advancing every 4
+    /// ticks while `k <= consumeTicks - 1`); `None` for non-consumable uses.
+    pub chew_at: Option<Instant>,
 }
 #[derive(Clone, Copy, Debug)]
 pub struct Config {
@@ -1725,8 +1729,10 @@ impl State {
     }
     pub fn next_survival_deadline(&self) -> Option<Instant> {
         let eat = self.active_use.and_then(|u| u.finish_at);
+        let chew = self.active_use.and_then(|u| u.chew_at);
         [
             eat,
+            chew,
             self.use_clear_flags_at,
             self.food_tick_at,
             self.effects.next_due(),
