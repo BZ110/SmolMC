@@ -4684,10 +4684,27 @@ impl Service {
                     }
                     if action == 1 || action == 2 {
                         player.sprinting = action == 1;
-                        if let Some(game) = &game {
-                            game.lock().unwrap().pose_flags =
-                                presence::pose_flags(player.replica().state);
-                        }
+                        let pose = player.replica().state;
+                        let flags = game.as_ref().map_or_else(
+                            || presence::pose_flags(pose),
+                            |game| {
+                                let mut game = game.lock().unwrap();
+                                game.pose_flags = presence::pose_flags(pose);
+                                game.shared_flags()
+                            },
+                        );
+                        // `ServerEntity.sendDirtyEntityData` →
+                        // `sendToTrackingPlayersAndSelf` (ChunkMap.java):
+                        // the shared-flags DataValue goes to the acting
+                        // player's own connection too, immediately — the
+                        // 50 ms tracker publish coalescing must not gate it.
+                        deadline(
+                            5,
+                            connection
+                                .outbound
+                                .send(&presence::pose_with_flags(entity, pose, flags)),
+                        )
+                        .await?;
                         replica_lease.pose(player.replica());
                         publish_dirty = true;
                     }
