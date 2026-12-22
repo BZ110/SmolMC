@@ -24,7 +24,17 @@ def main():
                               stderr=subprocess.PIPE, text=True, preexec_fn=restrict_child)
     sockets = []
     try:
-        ready = server.stderr.readline().strip()
+        ready = ""
+        for _ in range(64):
+            # Skip startup log lines (e.g. `server_properties status=loaded`)
+            # that precede the ready line; bounded so a dead server fails
+            # fast instead of hanging.
+            line = server.stderr.readline()
+            if not line:
+                break
+            ready = line.strip()
+            if "address=" in ready:
+                break
         host, port = ready.split("address=")[1].split()[0].rsplit(":", 1)
         address = host, int(port)
         existing = socket.create_connection(address, timeout=2)
