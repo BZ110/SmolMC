@@ -384,7 +384,7 @@ const TEMPLATES: &[(&str, &str)] = &[
     ("death.attack.lava", "%1$s tried to swim in lava"),
     ("death.attack.lava.player", "%1$s tried to swim in lava to escape %2$s"),
     ("death.attack.lightningBolt", "%1$s was struck by lightning"),
-    ("death.attack.lightningBolt.player", "%1$s was struck by lightning while trying to escape %2$s"),
+    ("death.attack.lightningBolt.player", "%1$s was struck by lightning while fighting %2$s"),
     ("death.attack.mace_smash", "%1$s was smashed by %2$s"),
     ("death.attack.mace_smash.item", "%1$s was smashed by %2$s with %3$s"),
     ("death.attack.magic", "%1$s was killed by magic"),
