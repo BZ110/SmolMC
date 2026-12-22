@@ -5642,20 +5642,29 @@ mod tests {
     }
 
     /// Waits (real time, virtual clock frozen) until the server's `movements`
-    /// counter stops advancing for 5 consecutive 2 ms polls: the play loop has
-    /// drained the inbound burst. Bounded at 20 s. Uses `std::time::Instant`
-    /// explicitly — the crate-root `Instant` is tokio's (paused in harness
-    /// tests), which cannot age real time.
+    /// counter stops advancing for 5 consecutive busy-yield polls. Narrowed
+    /// role: used ONLY for legs with an unknown inbound packet count (aging
+    /// traffic after `tick`, the kick window where the connection closes
+    /// mid-burst). Burst legs use [`drain_classified`] — exact completion
+    /// — because this stability criterion settles mid-burst when the loop
+    /// stalls on flush work for the stability window. Bounded at 20 s. Uses
+    /// `std::time::Instant` explicitly — the crate-root `Instant` is tokio's
+    /// (paused in harness tests), which cannot age real time.
     #[cfg(all(unix, feature = "vanilla-likeness"))]
     async fn drain_settled(s: &crate::vanilla_likeness::harness::Server) -> u64 {
         let mut last = u64::MAX;
         let mut stable = 0;
         let start = std::time::Instant::now();
         loop {
+            // Busy-yield: keeps the test task runnable so the runtime never
+            // goes idle while the burst drains (consistent with
+            // drain_classified). The spawn_blocking sleep this replaced made
+            // the drain wall-clock slower, changing how much of the backlog
+            // classified before the stability criterion settled — the real
+            // source of the scheduling-dependent burst failure (see
+            // drain_classified; the clock itself is provably frozen, probe
+            // RW-FOLD = 0).
             tokio::task::yield_now().await;
-            tokio::task::spawn_blocking(|| std::thread::sleep(Duration::from_millis(2)))
-                .await
-                .unwrap();
             let moves = s.service.metrics.snapshot().movements;
             if moves == last {
                 stable += 1;
@@ -5668,6 +5677,41 @@ mod tests {
             }
             if start.elapsed() > Duration::from_secs(20) {
                 panic!("HARNESS TIMEOUT: inbound burst never drained (movements={moves})");
+            }
+        }
+    }
+
+    /// Waits until every one of the `expected` burst packets has been
+    /// classified by the rate guard (processed-or-shed): the exact
+    /// completion signal for burst legs. `movements`-stability polling
+    /// settles mid-burst whenever the loop stalls on flush work for the
+    /// stability window (observed: m1 snapshot at 642/3000 classified,
+    /// clock provably frozen — RW-FOLD probe = 0), which made the burst
+    /// leg's shed floor scheduling-dependent. Under the frozen virtual
+    /// clock no client auto-reply traffic arrives (keepalives/SetTime are
+    /// tick-driven), so the classified count is exact. Busy-yield keeps
+    /// the runtime non-idle throughout.
+    async fn drain_classified(
+        s: &crate::vanilla_likeness::harness::Server,
+        base_observed: u64,
+        base_shed: u64,
+        expected: u64,
+    ) -> u64 {
+        let start = std::time::Instant::now();
+        loop {
+            tokio::task::yield_now().await;
+            let snap = s.service.metrics.snapshot();
+            let classified =
+                (snap.play_packets_observed - base_observed) + (snap.rate_shed - base_shed);
+            if classified >= expected {
+                return snap.movements;
+            }
+            if start.elapsed() > Duration::from_secs(20) {
+                panic!(
+                    "HARNESS TIMEOUT: burst never fully classified \
+                     (classified={classified}/{expected}, movements={})",
+                    snap.movements
+                );
             }
         }
     }
@@ -5708,7 +5752,7 @@ mod tests {
         // sheds.
         let burst: Vec<Vec<u8>> = (0..3000).map(|_| out::move_pos(pos, true)).collect();
         c.send_all(burst);
-        let moves1 = drain_settled(s).await;
+        let moves1 = drain_classified(s, m0.play_packets_observed, m0.rate_shed, 3000).await;
 
         let m1 = s.service.metrics.snapshot();
         assert!(
@@ -5747,7 +5791,7 @@ mod tests {
         drain_settled(s).await;
         let m_mid = s.service.metrics.snapshot();
         c.send_all(vec![out::move_pos(pos, true)]);
-        drain_settled(s).await;
+        drain_classified(s, m_mid.play_packets_observed, m_mid.rate_shed, 1).await;
         let m2 = s.service.metrics.snapshot();
         assert_eq!(
             m2.movements,
@@ -5800,8 +5844,9 @@ mod tests {
         let mut prev_moves = m0.movements;
         for window in 0..RATE_SHED_WINDOW_LIMIT {
             let pkt: Vec<Vec<u8>> = (0..320).map(|_| out::move_pos(pos, true)).collect();
+            let prev = s.service.metrics.snapshot();
             c.send_all(pkt);
-            let moves = drain_settled(s).await;
+            let moves = drain_classified(s, prev.play_packets_observed, prev.rate_shed, 320).await;
             let m = s.service.metrics.snapshot();
             assert!(
                 m.rate_shed > m0.rate_shed,
