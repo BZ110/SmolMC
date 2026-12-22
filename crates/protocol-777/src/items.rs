@@ -988,21 +988,69 @@ impl Item {
             _ => None,
         }
     }
+    /// `FoodConstants.saturationByModifier`: `(float) nutrition * modifier * 2.0F`
+    /// — left-to-right f32 multiplication exactly as the decompiled builder
+    /// evaluates it. Saturation must be computed this way, never stored as a
+    /// decimal literal: e.g. beef computes 1.8000000715255737 while the
+    /// literal `1.8f32` is 1.7999999523162842, and the catalog tests compare
+    /// against `model::saturation` within 1e-3.
+    fn food_saturation(nutrition: i32, modifier: f32) -> f32 {
+        (nutrition as f32 * modifier) * 2.0
+    }
+    /// Vanilla FOOD-component table: `(nutrition, saturation, canAlwaysEat)`
+    /// for every item whose registration carries `.food(Foods.X)` (Items.java),
+    /// which also adds `Consumables.DEFAULT_FOOD` (`Item.Properties.food`,
+    /// Item.java:428-434). Saturation via `food_saturation` =
+    /// `FoodConstants.saturationByModifier`. `canAlwaysEat` = the Foods.java
+    /// `.alwaysEdible()` set (lines 13, 24, 25, 27, 41): chorus fruit, golden
+    /// apple, enchanted golden apple, honey bottle, suspicious stew.
+    /// Fish buckets are deliberately ABSENT: they are `MobBucketItem`s
+    /// carrying `DataComponents.FOOD` only (Items.java:1469-1480, no
+    /// CONSUMABLE); the `BucketItem.use` override (BucketItem.java:48-111)
+    /// ignores FOOD/CONSUMABLE and PASSes on MISS/non-BLOCK hits, and
+    /// `getUseDuration` is 0 (Item.java:346-350) — not edible in vanilla.
     pub fn food_stats(self) -> Option<(i32, f32, bool)> {
         match self.id {
-            1007 => Some((4, 2.4, false)),  // apple
-            1067 => Some((5, 6.0, false)),  // bread
-            1097 => Some((3, 1.8, false)),  // porkchop
-            1098 => Some((8, 12.8, false)), // cooked_porkchop
-            1100 => Some((4, 9.6, true)),   // golden_apple
-            1101 => Some((4, 9.6, true)),   // enchanted_golden_apple
-            1260 => Some((3, 1.8, false)),  // raw beef
-            1261 => Some((8, 12.8, false)), // steak
-            1264 => Some((4, 0.8, false)),  // rotten_flesh
-            1379 => Some((1, 0.6, false)),  // potato
-            1380 => Some((5, 6.0, false)),  // baked_potato
-            1415 => Some((2, 1.2, false)),  // mutton
-            1416 => Some((6, 9.6, false)),  // cooked_mutton
+            1007 => Some((4, Self::food_saturation(4, 0.3), false)), // apple
+            1061 => Some((6, Self::food_saturation(6, 0.6), false)), // mushroom_stew (stew(6))
+            1067 => Some((5, Self::food_saturation(5, 0.6), false)), // bread
+            1097 => Some((3, Self::food_saturation(3, 0.3), false)), // porkchop
+            1098 => Some((8, Self::food_saturation(8, 0.8), false)), // cooked_porkchop
+            1100 => Some((4, Self::food_saturation(4, 1.2), true)),  // golden_apple (alwaysEdible)
+            1101 => Some((4, Self::food_saturation(4, 1.2), true)),  // enchanted_golden_apple (alwaysEdible)
+            1190 => Some((2, Self::food_saturation(2, 0.1), false)), // cod
+            1191 => Some((2, Self::food_saturation(2, 0.1), false)), // salmon
+            1192 => Some((1, Self::food_saturation(1, 0.1), false)), // tropical_fish
+            1193 => Some((1, Self::food_saturation(1, 0.1), false)), // pufferfish
+            1194 => Some((5, Self::food_saturation(5, 0.6), false)), // cooked_cod
+            1195 => Some((6, Self::food_saturation(6, 0.8), false)), // cooked_salmon
+            1236 => Some((2, Self::food_saturation(2, 0.1), false)), // cookie
+            1256 => Some((2, Self::food_saturation(2, 0.3), false)), // melon_slice
+            1257 => Some((1, Self::food_saturation(1, 0.3), false)), // dried_kelp
+            1260 => Some((3, Self::food_saturation(3, 0.3), false)), // beef
+            1261 => Some((8, Self::food_saturation(8, 0.8), false)), // cooked_beef
+            1262 => Some((2, Self::food_saturation(2, 0.3), false)), // chicken
+            1263 => Some((6, Self::food_saturation(6, 0.6), false)), // cooked_chicken
+            1264 => Some((4, Self::food_saturation(4, 0.1), false)), // rotten_flesh
+            1272 => Some((2, Self::food_saturation(2, 0.8), false)), // spider_eye
+            1378 => Some((3, Self::food_saturation(3, 0.6), false)), // carrot
+            1379 => Some((1, Self::food_saturation(1, 0.3), false)), // potato
+            1380 => Some((5, Self::food_saturation(5, 0.6), false)), // baked_potato
+            1381 => Some((2, Self::food_saturation(2, 0.3), false)), // poisonous_potato
+            1383 => Some((6, Self::food_saturation(6, 1.2), false)), // golden_carrot
+            1392 => Some((8, Self::food_saturation(8, 0.3), false)), // pumpkin_pie
+            1400 => Some((3, Self::food_saturation(3, 0.3), false)), // rabbit
+            1401 => Some((5, Self::food_saturation(5, 0.6), false)), // cooked_rabbit
+            1402 => Some((10, Self::food_saturation(10, 0.6), false)), // rabbit_stew (stew(10))
+            1415 => Some((2, Self::food_saturation(2, 0.3), false)), // mutton
+            1416 => Some((6, Self::food_saturation(6, 0.8), false)), // cooked_mutton
+            1434 => Some((4, Self::food_saturation(4, 0.3), true)),  // chorus_fruit (alwaysEdible)
+            1438 => Some((1, Self::food_saturation(1, 0.6), false)), // beetroot
+            1440 => Some((6, Self::food_saturation(6, 0.6), false)), // beetroot_soup (stew(6))
+            1492 => Some((6, Self::food_saturation(6, 0.6), true)),  // suspicious_stew (stew(6), alwaysEdible)
+            1525 => Some((2, Self::food_saturation(2, 0.1), false)), // sweet_berries
+            1526 => Some((2, Self::food_saturation(2, 0.1), false)), // glow_berries
+            1533 => Some((6, Self::food_saturation(6, 0.1), true)),  // honey_bottle (alwaysEdible)
             _ => None,
         }
     }

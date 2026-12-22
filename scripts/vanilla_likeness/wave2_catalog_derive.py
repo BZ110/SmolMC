@@ -150,12 +150,21 @@ def gen_gamerules() -> int:
 
 def gen_foods() -> int:
     foods = []
+    not_edible = []
     for p in sorted(COMP_DIR.glob("*.json")):
         comps = json.loads(p.read_text()).get("components", {})
         if "minecraft:food" not in comps:
             continue
         f = comps["minecraft:food"]
-        c = comps.get("minecraft:consumable", {})
+        c = comps.get("minecraft:consumable")
+        if c is None:
+            # FOOD without CONSUMABLE: fish buckets are `MobBucketItem`s;
+            # the `BucketItem.use` override (BucketItem.java:48-111) ignores
+            # FOOD/CONSUMABLE → PASS → not edible (Items.java:1469-1480).
+            # The former `c.get("consume_seconds", 1.6)` default fabricated
+            # 32 ticks.
+            not_edible.append((p.stem, int(f["nutrition"]), float(f["saturation"])))
+            continue
         rem = comps.get("minecraft:use_remainder")
         rem_id = rem["id"].removeprefix("minecraft:") if isinstance(rem, dict) and "id" in rem else None
         nutrition = int(f["nutrition"])
@@ -166,7 +175,7 @@ def gen_foods() -> int:
         foods.append((p.stem, nutrition, sat, always, consume_ticks, rem_id))
 
     lines = [
-        "//! Auto-generated 26.3 Food catalog (all 44 edible items from official datagen).",
+        "//! Auto-generated 26.3 Food catalog (44 `minecraft:food` items: 40 edible + 4 FOOD-only buckets, from official datagen).",
         "//!",
         "//! VANILLA: `world/food/FoodData.java`, `world/food/FoodProperties.java`,",
         "//!   `world/item/component/Consumable.java`, `world/item/Foods.java`.",
@@ -198,6 +207,34 @@ def gen_foods() -> int:
         "    a.assert_healthy();",
         "}",
         "",
+        "/// FOOD-only items WITHOUT a `minecraft:consumable` component (fish",
+        "/// buckets) are `MobBucketItem`s: the `BucketItem.use` override",
+        "/// (BucketItem.java:48-111) ignores FOOD/CONSUMABLE and returns",
+        "/// `InteractionResult.PASS` on MISS/non-BLOCK hits — nothing consumed,",
+        "/// no vitals change, item kept.",
+        "async fn check_not_edible(item: &str) {",
+        "    let s = Server::start(Spec::survival()).await;",
+        '    let a = s.join("Eater").await;',
+        "    s.fixture_vitals(&a, 20.0, 10, 0.0, 0.0).await;",
+        "    s.fixture_inventory(&a, &[(36, item, 1)]).await;",
+        "    s.tick(2).await;",
+        "    let m = a.mark();",
+        "    a.send(out::use_item(0, 1, 0.0, 0.0));",
+        "    s.tick(40).await;",
+        "    let ev = a.events_since(m);",
+        "    let food = super::healths(&ev);",
+        "    assert!(",
+        "        food.iter().all(|&(_, _, f, s)| f == 10 && s == 0.0),",
+        '\n        "{item}: FOOD-only bucket must not change vitals (no CONSUMABLE component); SetHealth: {food:?}"\n    );',
+        "    let slot = a.st().inventory[36].clone();",
+        "    assert_eq!(",
+        "        (slot.name(), slot.count),",
+        '        (item, 1),',
+        '        "{item}: slot 36 must keep the bucket; got {}",',
+        "        slot.show()\n    );",
+        "    a.assert_healthy();",
+        "}",
+        "",
     ]
     for name, nut, sat, always, ticks, rem in foods:
         fn = ident(name)
@@ -212,9 +249,22 @@ def gen_foods() -> int:
             "",
         ])
 
+    for name, nut, sat in not_edible:
+        fn = ident(name)
+        sibling = ident(name[: -len("_bucket")]) if name.endswith("_bucket") else fn
+        lines.extend([
+            f'/// VANILLA: datagen `components/item/{name}.json` has `minecraft:food` (nutrition={nut}, saturation={sat:.4}) but NO `minecraft:consumable`: `Items.java` registers {name} with FOOD only (no CONSUMABLE); it is a `MobBucketItem`: the `BucketItem.use` override (BucketItem.java:48-111) ignores FOOD/CONSUMABLE and returns `InteractionResult.PASS` on MISS/non-BLOCK hits: NOT edible.',
+            '/// EXPECT: holding use for 40 ticks changes no food/saturation and keeps the bucket.',
+            "/// DETECTS: bucket wrongly made edible (generator 1.6 s default artifact) or vitals changed by a PASS.",
+            f'/// LIMITS: positive-evidence chain = sibling `food_catalog_{sibling}` (edible {sibling}, same harness) observes the food change; this row must NOT.',
+            "#[tokio::test(start_paused = true)]",
+            f'async fn food_catalog_{fn}_not_edible() {{ check_not_edible("{name}").await; }}',
+            "",
+        ])
+
     out_path = VL / "survival/foods_catalog.rs"
     out_path.write_text("\n".join(lines))
-    return len(foods)
+    return len(foods) + len(not_edible)
 
 
 def gen_jukebox_discs() -> int:
