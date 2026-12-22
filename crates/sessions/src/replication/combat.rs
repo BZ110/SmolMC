@@ -3145,7 +3145,7 @@ impl InstanceDir {
     /// (overlay `false`): the announcement goes to every listed player,
     /// gated by `show_advancement_messages` (the award grant in
     /// [`Self::arrow_advancement_triggers`] is not).
-    fn announce_advancement(&mut self, name: &str, title: &str) {
+    pub(super) fn announce_advancement(&mut self, name: &str, title: &str) {
         if !self
             .rules
             .bool(crate::gamerules::Rule::ShowAdvancementMessages)

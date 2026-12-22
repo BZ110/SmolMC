@@ -98,6 +98,14 @@ async fn daytime_bed_interaction_sets_respawn_and_sends_no_sleep_overlay() {
 /// `Pose.SLEEPING` (2) and `LivingEntity.SLEEPING_POS_ID` (index 14 = `Some(head_pos)`),
 /// increments `sleepCounter` to `SLEEP_DURATION = 100` (`Player.tick`), and
 /// `ServerLevel.tick` skips time to morning (`0` mod `24000`) and wakes player.
+/// The skip additionally requires `areEnoughSleeping` (`ServerLevel.java:350-352`):
+/// `sleepersNeeded = max(1, ceil(active * pct / 100.0F))`
+/// (`SleepStatus.java:26-28`). With the two players of this fixture at the
+/// default pct 100 that is 2 — one sleeper can NEVER skip, so the rule is
+/// set to 50 (needed = `max(1, ceil(1.0)) = 1`) to make the 100-tick skip
+/// reachable while keeping the observer. (The previous default-pct setup
+/// asserted a skip vanilla cannot produce; red at baseline
+/// shard-mir8vxbd, re-derived per this citation.)
 /// EXPECT: observer sees `Pose::SLEEPING` (`2`) and `OptPos(Some(_))`, and
 ///   after 100 ticks the world time skips to morning (`< 12541` mod 24000) and
 ///   pose returns to `STANDING` (`0`).
@@ -106,6 +114,15 @@ async fn daytime_bed_interaction_sets_respawn_and_sends_no_sleep_overlay() {
 #[tokio::test(start_paused = true)]
 async fn nighttime_bed_interaction_enters_sleeping_pose_and_skips_after_100_ticks() {
     let (s, a, b) = setup_two().await;
+    // One sleeper must satisfy `areEnoughSleeping`: pct 50 → needed 1.
+    s.grant_operator(&a).await;
+    s.command_feedback(
+        &a,
+        "gamerule players_sleeping_percentage 50",
+        "commands.gamerule.set[players_sleeping_percentage,50]",
+        5,
+    )
+    .await;
     s.fixture_time(13_000, false).await;
     place_bed(&s, &a).await;
 

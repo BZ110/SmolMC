@@ -22,18 +22,21 @@
 //!   `world/attribute/WeatherAttributes.java`, `data/minecraft/timeline/day.json`
 //!   (`gameplay/sky_light_level` track).
 //!
-//! DESIGN: a sleeping player costs one map entry. Nothing runs per tick:
-//! the only scheduled work is the instant the needed number of sleepers
-//! reaches vanilla's deep-sleep counter (`since + 101` ticks: the counter
-//! reaches 100 during the player phase of tick 100, and the level phase of
-//! tick 101 sees it).
+//! DESIGN: a sleeping player costs one map entry. The per-tick work is the
+//! sleeper validity recheck (`Player.tick` 239-249 daylight/bed-gone wake);
+//! the only other scheduled work is the instant the needed number of
+//! sleepers reaches vanilla's deep-sleep counter (`since + 101` ticks: the
+//! counter reaches 100 during the player phase of tick 100, and the level
+//! phase of tick 101 sees it). While sleepers exist but are short of the
+//! needed count, `sleep_reschedule` keeps the instance waking every tick so
+//! the recheck runs.
 use super::*;
 use crate::gamerules::Rule;
 use smolmc_protocol_777::text::{Component, system_chat};
 use smolmc_world::Material;
 
 /// One server tick.
-const TICK: std::time::Duration = std::time::Duration::from_millis(50);
+pub(super) const TICK: std::time::Duration = std::time::Duration::from_millis(50);
 /// `Player.isSleepingLongEnough`, seen by the level phase one tick later.
 const DEEP_SLEEP_TICKS: u32 = 101;
 
@@ -192,6 +195,12 @@ impl InstanceDir {
         let needed = self.sleep_status.needed(pct) as usize;
         let mut since: Vec<Instant> = self.sleepers.values().map(|s| s.since).collect();
         if since.len() < needed {
+            // No skip can fire yet, but the per-tick sleeper validity
+            // recheck (`Player.tick` 239-249, `LivingEntity.baseTick`
+            // 2948-2950) must keep running: keep the instance waking so
+            // `sleep_tick` re-evaluates the bed rule every tick until the
+            // deep-sleep deadline can be met.
+            self.sleep_due = Some(now + TICK);
             return;
         }
         since.sort_unstable();
@@ -207,10 +216,42 @@ impl InstanceDir {
         }
     }
 
-    /// The level phase of a tick: the deep-sleep skip (`ServerLevel.tick`).
+    /// `Player.tick` (239-249) + `LivingEntity.baseTick` (2948-2950): every
+    /// tick a sleeper wakes when the bed's `BedRule` no longer allows sleep
+    /// (daylight: `isDarkOutside` false) or the bed no longer exists
+    /// (`checkBedExists`). The wake is `stopSleepInBed(false, true)`: wake
+    /// animation to trackers, freed bed, list update, stand-up teleport —
+    /// and never touches the clock (the skip in `ServerLevel.tick` is the
+    /// only path that does).
+    fn sleep_recheck(&mut self, now: Instant) {
+        if self.sleepers.is_empty() {
+            return;
+        }
+        let (rain, thunder) = self.env.as_ref().map_or((0.0, 0.0), |e| e.weather_levels());
+        let dark = dark_outside(self.current_day_time(now), rain, thunder);
+        let terrain = self.world_ctx().map(|c| c.terrain);
+        let wake: Vec<i32> = self
+            .sleepers
+            .iter()
+            .filter(|(_, s)| {
+                !dark
+                    || terrain
+                        .as_ref()
+                        .is_some_and(|t| t.block(s.head).bed().is_none())
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        for id in wake {
+            self.stop_sleeping(id, true);
+        }
+    }
+
+    /// The level phase of a tick: the per-tick sleeper validity recheck
+    /// (`Player.tick` 239-249) plus the deep-sleep skip (`ServerLevel.tick`).
     pub(super) fn sleep_tick(&mut self, now: Instant) {
         self.sleep_flush_edits(None);
         self.flush_portal_edits(None);
+        self.sleep_recheck(now);
         let Some(due) = self.sleep_due else {
             return;
         };
@@ -224,7 +265,11 @@ impl InstanceDir {
             .filter(|s| now >= s.since + TICK * DEEP_SLEEP_TICKS)
             .count() as u32;
         if !(self.sleep_status.enough(pct) && deep >= self.sleep_status.needed(pct)) {
-            self.sleep_reschedule(now + TICK);
+            // Re-evaluate next tick, not two: the short branch of
+            // `sleep_reschedule` floors at `now + TICK`, so passing the
+            // un-advanced `now` keeps the per-tick recheck cadence of
+            // `Player.tick` (validator finding B1).
+            self.sleep_reschedule(now);
             return;
         }
         // `moveToTimeMarker(WAKE_UP_FROM_SLEEP)` only while time advances.
@@ -552,6 +597,17 @@ impl InstanceDir {
                 f64::from(head[2]) + 0.5,
             ]),
         );
+        // `ServerPlayer.startSleepInBed` (1399-1403): a successful sleep
+        // fires `CriteriaTriggers.SLEPT_IN_BED.trigger(this)` (the bed can
+        // set spawn — always true for standard beds,
+        // `BedRule.CAN_SLEEP_WHEN_DARK`); the first completion is announced
+        // to every player by `PlayerAdvancements.award` (227-235) while
+        // `show_advancement_messages` is on. The grant is not gated by the
+        // rule (same split as the arrow criteria).
+        if game.advancements.award(crate::advancements::SLEPT_IN_BED) {
+            let name = self.members[&id].profile.name.clone();
+            self.announce_advancement(&name, crate::advancements::SLEPT_IN_BED_TITLE);
+        }
         if self.sleep_pct() > 100 {
             out.push(overlay("sleep.not_possible", vec![]));
         }

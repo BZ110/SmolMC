@@ -982,6 +982,11 @@ struct InstanceDir {
     sleepers: HashMap<i32, sleep::Sleeper>,
     sleep_status: sleep::SleepStatus,
     sleep_due: Option<Instant>,
+    /// A joining member entered the player set
+    /// (`ChunkArea.onTrackingStart`, `ServerLevel.java:2061-2070`): the
+    /// sleep-status recount is deferred to the next world pass so the
+    /// overlay lands after the joiner becomes visible.
+    sleep_join_pending: bool,
     /// Bed `occupied` changes waiting for the terrain pipeline.
     bed_edits: Vec<([i32; 3], bool)>,
     /// Portal blocks lit or broken by command edits, waiting likewise.
@@ -1177,6 +1182,11 @@ impl Directory {
                 index.item_next = now + std::time::Duration::from_millis(50);
             }
             index.sleep_tick(now);
+            // `ChunkArea.onTrackingStart`: the deferred sleep-status
+            // recount of a joining member runs on this pass.
+            if std::mem::take(&mut index.sleep_join_pending) {
+                index.update_sleeping_list(None);
+            }
             index.flush_critical_batch();
             index.flush_items(world);
         }
@@ -1590,6 +1600,7 @@ impl InstanceDir {
             sleepers: HashMap::new(),
             sleep_status: Default::default(),
             sleep_due: None,
+            sleep_join_pending: false,
             bed_edits: Vec::new(),
             portal_edits: Vec::new(),
             vibration: vibration::VibrationSim::new(),
@@ -1714,6 +1725,17 @@ impl InstanceDir {
         self.index_add(entity, initial);
         self.reconcile(entity);
         self.reconcile_target(entity);
+        // `ChunkArea.onTrackingStart` (`ServerLevel.java:2061-2070`): the
+        // joiner enters `players` and `updateSleepingPlayerList` runs. The
+        // recount is deferred to the next world pass so the announcement
+        // lands after the joiner becomes visible to the existing members
+        // (the join-row window); the content is identical either way. Pull
+        // the sleep deadline forward so the pass runs promptly instead of
+        // waiting for a deep-sleep deadline that may be 101 ticks out.
+        self.sleep_join_pending = true;
+        let now = Instant::now();
+        let pull = now + sleep::TICK;
+        self.sleep_due = Some(self.sleep_due.map_or(pull, |d| d.min(pull)));
         let ui_pkts = self.ui.sync_to_joiner();
         if !ui_pkts.is_empty() {
             self.critical(entity, gameplay::Delivery::packets(None, ui_pkts));

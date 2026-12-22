@@ -30,6 +30,7 @@
 #![allow(clippy::float_cmp)]
 mod air;
 mod beds;
+mod beds_gaps_effects;
 mod eating;
 mod effects;
 mod effects_matrix;
