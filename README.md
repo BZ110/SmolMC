@@ -17,19 +17,20 @@
 
 **Green** Passed · **Red** Re-implementation required · **Gray** Failed, possible missing functionality
 
-The December 20 snapshot (`main-watchdog-fix`) passed **6,745 of 13,230**
-executed tests (**51.0%**), up from **5,939 of 12,680 (46.8%)**. The run
-accounted for all **15,781 registrations**, including **2,551 ignored** cases.
-Among the **14,649** tests in both snapshots, **742** previously failing tests
-now pass and **17** previously passing tests now fail. The three long natural
-weather fast-forwards -- interrupted in earlier runs by a per-test watchdog --
-now pass after the harness watchdog became progress-aware.
+The December 21 snapshot (`protocol-campaign-close`) passed **6,950 of 13,389**
+executed tests (**51.9%**), up from **6,745 of 13,099 (51.5%)**. The run
+accounted for all **16,173 registrations**, including **2,666 ignored** cases.
+Among the **15,781** tests in both snapshots, **166** previously failing tests
+now pass and **3** previously passing tests now fail.
 
-Combat rose to **93.3%**, World held at **66.2%**, and Survival at **46.9%**.
-The entity suite grew to **1,143** executed cases (18.6% passing); its **891**
+Combat rose to **98.8%**, World held at **66.2%**, and Survival at **48.2%**.
+The entity suite holds at **1,143** executed cases (20.5% passing); its **875**
 re-implementation reds, most added by the entity unmask campaign, record known
-vanilla-parity gaps, so the low entity rate reflects documented work remaining
-rather than regressions.
+vanilla-parity gaps. The Protocol campaign closed the same day: 24 integrated
+parity slices took the suite to **256** executed cases whose **197**
+defect-reds each carry a source-traced vanilla contract and a defect ID
+([DEFECTS.md](docs/vanilla-likeness/DEFECTS.md)), so the low protocol rate
+reflects documented re-implementation work rather than regressions.
 
 [Open run history and individual test results](docs/vanilla-likeness/test-status/README.md)
 
