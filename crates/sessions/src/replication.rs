@@ -924,6 +924,9 @@ struct InstanceDir {
     block_deadlines: std::collections::BTreeSet<(Instant, i32)>,
     block_keys: HashMap<i32, Instant>,
     item_next: Instant,
+    /// Epoch of the per-viewer position-wake throttle clock (monotonic
+    /// millis; `AtomicU64` millis cannot wrap over an instance lifetime).
+    wake_epoch: Instant,
     members: HashMap<i32, Member>,
     occupants: HashMap<ChunkPos, HashSet<i32>>,
     subscribers: HashMap<ChunkPos, HashSet<i32>>,
@@ -1502,6 +1505,13 @@ struct Member {
     roster: watch::Sender<Arc<Vec<Arc<Peer>>>>,
     chat: mpsc::Sender<Arc<[u8]>>,
     wake: Arc<Notify>,
+    /// Monotonic millis (since `InstanceDir::wake_epoch`) at which the
+    /// position-notify loop may next wake this member; 0 = free. Bounds
+    /// per-viewer position-wake rate to <= 20/s (storm model:
+    /// `.agent-state/agent/runs/perf-b3/hub-cost-fix-designs-scout-memo.md`
+    /// item 3). Roster-identity/chat/slow-viewer-close wakes do not
+    /// consult this field.
+    wake_next: std::sync::atomic::AtomicU64,
     closed: watch::Sender<bool>,
     visible: HashSet<i32>,
     item_visible: HashSet<i32>,
@@ -1521,6 +1531,7 @@ impl InstanceDir {
             block_deadlines: Default::default(),
             block_keys: HashMap::new(),
             item_next: Instant::now() + std::time::Duration::from_millis(50),
+            wake_epoch: Instant::now(),
             members: HashMap::new(),
             occupants: HashMap::new(),
             subscribers: HashMap::new(),
@@ -1630,6 +1641,7 @@ impl InstanceDir {
                 roster,
                 chat,
                 wake: Arc::clone(&wake),
+                wake_next: std::sync::atomic::AtomicU64::new(0),
                 closed,
                 visible: HashSet::new(),
                 item_visible: HashSet::new(),
@@ -1769,13 +1781,36 @@ impl InstanceDir {
                 }
             }
         }
+        // Storm model (perf-b3 hub-cost memo item 3): every mover Update
+        // notifies ALL its viewers, and post-s81 each consumed wake flushes
+        // immediately (O(roster) scan). At 256 dense that is ~553k position
+        // wakes/s hub-side and ~2,160 immediate flushes/s/session — the
+        // ~100x flush-frequency amplification of the measured 1.394x
+        // dense-pps regression. Throttle position wakes per viewer to
+        // <= 20/s; the first wake in any window stays immediate. Roster
+        // identity (publish_roster), chat and slow-viewer-close wakes are
+        // NOT throttled, so s81's joiner-visibility invariant holds.
+        const POSITION_WAKE_WINDOW_MS: u64 = 50;
+        let now_ms = self.wake_now_ms();
         for viewer in &self.members[&id].viewers {
-            self.members[viewer].wake.notify_one();
+            let next = &self.members[viewer].wake_next;
+            if now_ms >= next.load(Relaxed) {
+                next.store(now_ms + POSITION_WAKE_WINDOW_MS, Relaxed);
+                self.members[viewer].wake.notify_one();
+            }
         }
         if next.ready && (old.state.position != next.state.position || !old.ready) {
             self.sim_player_fluid_contact(id, next.state);
         }
         self.metrics.replica_updates.fetch_add(1, Relaxed);
+    }
+
+    /// Monotonic millis since `wake_epoch` for the position-wake throttle.
+    /// `tokio::time::Instant` is virtual time under paused test runtimes
+    /// (window = one game tick, parity-preserving) and real time in
+    /// production; u64 millis cannot wrap over an instance lifetime.
+    fn wake_now_ms(&self) -> u64 {
+        self.wake_epoch.elapsed().as_millis() as u64
     }
 
     fn reconcile_target(&mut self, id: i32) {
