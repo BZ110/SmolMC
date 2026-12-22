@@ -27,10 +27,12 @@ Combat rose to **98.8%**, World held at **66.2%**, and Survival at **48.2%**.
 The entity suite holds at **1,143** executed cases (20.5% passing); its **875**
 re-implementation reds, most added by the entity unmask campaign, record known
 vanilla-parity gaps. The Protocol campaign closed the same day: 24 integrated
-parity slices took the suite to **256** executed cases whose **197**
-defect-reds each carry a source-traced vanilla contract and a defect ID
-([DEFECTS.md](docs/vanilla-likeness/DEFECTS.md)), so the low protocol rate
-reflects documented re-implementation work rather than regressions.
+parity slices took the suite to **401 registered** cases — **256 executed**,
+whose **197** defect-reds each carry a source-traced vanilla contract and a
+defect ID ([DEFECTS.md](docs/vanilla-likeness/DEFECTS.md)), plus **145**
+ignored stock witnesses verified in the differential runs — so the low
+protocol pass rate reflects documented re-implementation work rather than
+regressions.
 
 [Open run history and individual test results](docs/vanilla-likeness/test-status/README.md)
 
