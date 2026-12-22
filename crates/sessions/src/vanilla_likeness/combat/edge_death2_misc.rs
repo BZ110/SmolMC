@@ -478,23 +478,21 @@ async fn charged_creeper_zombie_control(b: &Backend) {
 ///   chat; both stay connected.
 /// DETECTS: disconnects on oversized death messages, missing fallback,
 ///   wrong truncation length.
-/// LIMITS (production blockers, all reported; the assertion below stays
-///   full end-to-end): the 70000-byte name makes the summon command a
-///   ~70 KB packet. Vanilla accepts it (frame cap 2^21-1: netty
-///   `Varint21FrameDecoder` via `Connection.java:517`) and the console has
-///   no length cap. SmolMC rejects BOTH setup paths: the transport inbound
-///   frame cap is 64 KiB (`CONTROL_LIMIT`, transport.rs:21 — the frame is
-///   rejected post-compression AND post-decompression, disconnecting the
-///   client), and `Service::run_console` caps commands at 32,500 chars
-///   (lib.rs:1793). The console arm below matches stock's admin setup
-///   (`op_command` runs the console on stock) and fails with a precise
-///   MISSING FUNCTIONALITY panic; the old client-command arm failed
-///   opaquely (frame rejection → EOF → condition timeout). Even with the
-///   name set, SmolMC additionally cannot trigger the scenario: `/damage
-///   ... by <marker>` needs a non-`MobKind` damage source
-///   (`selector_mob`, combat.rs:29) and the encode-fail death-message
-///   fallback is unimplemented (no `even_more_magic`/`message_too_long`
-///   anywhere in production). The marker's existence is not
+/// LIMITS (historical — the s97 production slice fixed every blocker and
+///   the assertion below stays full end-to-end): the 70000-byte name
+///   makes the summon command a ~70 KB packet. Vanilla accepts it (frame
+///   cap 2^21-1: netty `Varint21FrameDecoder` via `Connection.java:517`)
+///   and the console has no length cap (`DedicatedServer.java:168-191`).
+///   SmolMC formerly rejected BOTH setup paths (transport inbound
+///   `CONTROL_LIMIT` 64 KiB, rejected post-compression AND
+///   post-decompression; `run_console` 32,500-char cap) and could not
+///   trigger the scenario (`/damage ... by <marker>` needed a non-
+///   `MobKind` damage source; the encode-fail death-message fallback was
+///   unimplemented). s97 fixed all four: `CONTROL_LIMIT = (1<<21)-1`
+///   (transport.rs:28), console cap removed, `DamageBy::Sim` +
+///   `selector_sim` marker sources, and the `even_more_magic` /
+///   `message_too_long` / `message_not_delivered` fallback (death.rs
+///   TEMPLATES + combat.rs death_outcome). The marker's existence is not
 ///   independently observable (markers are never sent); the `/damage`
 ///   step is its effect proof on stock.
 async fn message_too_long(b: &Backend) {
