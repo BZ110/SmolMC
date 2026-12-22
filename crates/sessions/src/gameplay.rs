@@ -402,12 +402,34 @@ pub struct State {
     /// `ServerStatsCounter` subset for `REQUEST_STATS`
     /// (`ServerPlayer.tick`/`die`/`startSleeping`): death count plus the
     /// reset instants of `time_since_death` (only counted while alive)
-    /// and `time_since_rest` (counted also while dead). LIMIT: SmolMC
-    /// tracks only these three stats; `sendStats` sends them unconditionally
-    /// instead of the vanilla dirty set.
+    /// and `time_since_rest` (counted also while dead). The two time
+    /// stats change every tick (alive / not-sleeping gating), so the
+    /// emitter always includes them; `deaths` is emitted on change
+    /// against [`Self::stats_sent_deaths`].
     pub stats_deaths: u32,
     pub stats_rest_at: Instant,
     pub stats_alive_at: Option<Instant>,
+    /// `ServerStatsCounter` damage-stat values in vanilla's tenths units,
+    /// keyed `(stat type id, stat id)`: DAMAGE_DEALT (8,25) on the
+    /// attacking player (`Player.damageStatsAndHearts`), DAMAGE_TAKEN
+    /// (8,28) / DAMAGE_BLOCKED_BY_SHIELD (8,29) / DAMAGE_ABSORBED (8,30)
+    /// / DAMAGE_RESISTED (8,31) on a player victim
+    /// (`Player.actuallyHurt`, `LivingEntity.hurtServer` /
+    /// `.getDamageAfterMagicAbsorb`), and ENTITY_KILLED_BY (7, killer
+    /// entity type) on the death victim (`ServerPlayer.die`). The
+    /// attacker-side DAMAGE_DEALT_ABSORBED/RESISTED (8,26)/(8,27) are
+    /// never recorded for a player victim (`LivingEntity.java`
+    /// :2052-2053/:2096-2100 non-player branches only).
+    pub stats_values: std::collections::BTreeMap<(i32, i32), i32>,
+    /// `ServerStatsCounter.dirty` (`setValue` marks, `getDirty` snapshots
+    /// and clears): `sendStats` transmits exactly these entries with their
+    /// cumulative values.
+    pub stats_dirty: std::collections::BTreeSet<(i32, i32)>,
+    /// Last transmitted persistent DEATHS / PLAYER_KILLS values
+    /// (`ServerStatsCounter.sendStats` dirty comparison; `None` = never
+    /// sent, the `placeNewPlayer` `markAllDirty` analogue).
+    pub stats_sent_deaths: Option<i32>,
+    pub stats_sent_kills: Option<i32>,
     /// The source of the last damage taken when its causing player held a
     /// named item (`/damage ... by`), read by the death message (`.item`).
     /// Any other damage clears it.
@@ -662,6 +684,10 @@ impl State {
             stats_deaths: 0,
             stats_rest_at: now,
             stats_alive_at: Some(now),
+            stats_values: std::collections::BTreeMap::new(),
+            stats_dirty: std::collections::BTreeSet::new(),
+            stats_sent_deaths: None,
+            stats_sent_kills: None,
             last_cause: None,
             origin: now,
             last_attack: 0,
@@ -1058,6 +1084,24 @@ impl State {
     pub fn stats_ticks(&self, from: Instant, now: Instant) -> i32 {
         (now.saturating_duration_since(from).as_nanos() / 50_000_000).min(i32::MAX as u128) as i32
     }
+    /// `StatsCounter.increment` → `ServerStatsCounter.setValue`
+    /// (`ServerStatsCounter.java:142-145`): the cumulative value and the
+    /// dirty mark. Vanilla tenths units (`Math.round(amount * 10.0F)`).
+    pub fn award_stat(&mut self, stat: (i32, i32), count: i32) {
+        *self.stats_values.entry(stat).or_insert(0) += count;
+        self.stats_dirty.insert(stat);
+    }
+    /// `ServerStatsCounter.getDirty` (`:147-152`): snapshot + clear, with
+    /// the cumulative value of every dirty stat (`sendStats` `:175-186`).
+    pub fn take_dirty_stats(&mut self) -> Vec<((i32, i32), i32)> {
+        std::mem::take(&mut self.stats_dirty)
+            .into_iter()
+            .map(|key| {
+                let value = self.stats_values.get(&key).copied().unwrap_or(0);
+                (key, value)
+            })
+            .collect()
+    }
     /// `restartClientLoadTimerAfterRespawn`: the timer restarts at 60 ticks
     /// and the respawn wait clears.
     pub fn restart_client_load(&mut self, now: Instant) {
@@ -1300,11 +1344,20 @@ impl State {
         } else {
             applied
         };
-        let applied = if spec.bypass_effects || spec.bypass_resistance {
-            applied
+        let (applied, resisted) = if spec.bypass_effects || spec.bypass_resistance {
+            (applied, 0.)
         } else {
-            self.effects.after_resistance(applied)
+            let after = self.effects.after_resistance(applied);
+            (after, applied - after)
         };
+        // `LivingEntity.getDamageAfterMagicAbsorb` (:2048-2052): a player
+        // victim records DAMAGE_RESISTED for the Resistance reduction in
+        // vanilla's tenths. The attacker-side DAMAGE_DEALT_RESISTED
+        // (8,27) branch (:2052-2053) only runs for NON-player victims, so
+        // (8,27) is never recorded against a player (PvP exclusion).
+        if resisted > 0. && resisted < f32::MAX {
+            self.award_stat((8, 31), (resisted * 10.).round() as i32);
+        }
         // `getDamageAfterMagicAbsorb`: enchantment protection
         // (`CombatRules.getDamageAfterMagicAbsorb`) unless the type bypasses
         // effects or enchantments.
@@ -1333,9 +1386,23 @@ impl State {
         if absorbed > 0. {
             self.effects.absorption_spent(now);
         }
+        // `Player.actuallyHurt` (:749-753): DAMAGE_ABSORBED for the
+        // absorption-paid part of the post-mitigation damage (the
+        // attacker-side DAMAGE_DEALT_ABSORBED (8,26) branch in
+        // `LivingEntity.actuallyHurt` :2096-2100 only runs for NON-player
+        // victims, so (8,26) is never recorded against a player).
+        if absorbed > 0. && absorbed < f32::MAX {
+            self.award_stat((8, 30), (absorbed * 10.).round() as i32);
+        }
         let remaining = (applied - absorbed).max(0.);
         self.last_hit_pos = tick;
         if remaining != 0. {
+            // `Player.actuallyHurt` (:755-761): DAMAGE_TAKEN for the final
+            // post-absorption damage in vanilla's tenths — NO overkill
+            // clamp (a lethal 7-damage strike against 6 health records 70).
+            if remaining < f32::MAX {
+                self.award_stat((8, 28), (remaining * 10.).round() as i32);
+            }
             // `Player.actuallyHurt`'s `gameEvent(GameEvent.ENTITY_DAMAGE)`:
             // the vibration origin is the entity's position, emitted only
             // for a non-zero post-absorption hit. Bounded: the directory
@@ -1555,6 +1622,10 @@ impl State {
         let stats_deaths = self.stats_deaths;
         let stats_rest_at = self.stats_rest_at;
         let stats_alive_at = self.stats_alive_at;
+        let stats_values = std::mem::take(&mut self.stats_values);
+        let stats_dirty = std::mem::take(&mut self.stats_dirty);
+        let stats_sent_deaths = self.stats_sent_deaths;
+        let stats_sent_kills = self.stats_sent_kills;
         let player = self.player.respawned(now, self.mode == 3);
         *self = Self::new(now, spawn);
         self.player = player;
@@ -1570,10 +1641,16 @@ impl State {
         self.clock_id = clock_id;
         self.damage_types = damage_types;
         // `ServerStatsCounter` lives on the player across the respawn:
-        // deaths and both custom timers survive (`restoreFrom`).
+        // deaths and both custom timers survive (`restoreFrom`). The
+        // recorded damage stats and their dirty set survive too (the
+        // counter object is not replaced).
         self.stats_deaths = stats_deaths;
         self.stats_rest_at = stats_rest_at;
         self.stats_alive_at = stats_alive_at;
+        self.stats_values = stats_values;
+        self.stats_dirty = stats_dirty;
+        self.stats_sent_deaths = stats_sent_deaths;
+        self.stats_sent_kills = stats_sent_kills;
         // `ServerPlayer.restoreFrom`: `keep_inventory` keeps the inventory
         // whatever the configured death policy.
         let keep = item_config.policy != InventoryPolicy::ArenaKit

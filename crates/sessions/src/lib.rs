@@ -4212,41 +4212,56 @@ impl Service {
                     };
                     link.act(now);
                     if action == 1 {
-                        // `handleClientCommand` REQUEST_STATS:
-                        // `ServerStatsCounter.sendStats` sends the dirty
-                        // set; SmolMC tracks deaths, time_since_death
-                        // (counts only while alive) and time_since_rest
-                        // (counts also while dead). LIMIT: the three
-                        // tracked stats go unconditionally.
+                        // `handleClientCommand` REQUEST_STATS →
+                        // `ServerStatsCounter.sendStats` (:175-186): send
+                        // the dirty set (snapshot + clear, :147-152),
+                        // always exactly one packet (even when empty).
+                        // TIME_SINCE_DEATH/TIME_SINCE_REST change every
+                        // tick (alive / not-sleeping gating,
+                        // ServerPlayer.java:751-762), so they are always
+                        // dirty; the recorded damage stats and
+                        // ENTITY_KILLED_BY ride the per-connection dirty
+                        // set; persistent DEATHS/PLAYER_KILLS (keyed by
+                        // name, survive a reconnect) are emitted on
+                        // change — the `placeNewPlayer` `markAllDirty`
+                        // (PlayerList.java:175) analogue: a fresh
+                        // connection's first request emits them. An
+                        // untouched stat is never dirty, so a value of 0
+                        // is never emitted. LIMIT: the damage/KILLED_BY
+                        // stats do not persist across a reconnect (the
+                        // vanilla counter does).
                         if let Some(game) = &game {
                             let stats = {
-                                let g = game.lock().unwrap();
+                                let mut g = game.lock().unwrap();
                                 let t_death = if g.dead {
                                     0
                                 } else {
                                     g.stats_alive_at.map_or(0, |at| g.stats_ticks(at, now))
                                 };
+                                let mut entries = vec![
+                                    (8, 3, t_death),
+                                    (8, 4, g.stats_ticks(g.stats_rest_at, now)),
+                                ];
+                                for (key, value) in g.take_dirty_stats() {
+                                    entries.push((key.0, key.1, value));
+                                }
                                 // Persistent kill/death statistics
                                 // (`ServerStatsCounter`) survive a reconnect,
                                 // so they are read from the server-wide
                                 // scoreboard (keyed by player name, like the
                                 // interned score holders), not the
                                 // per-connection state rebuilt on every join.
-                                // `PLAYER_KILL_COUNT` is only emitted once a
-                                // kill was actually recorded (vanilla's dirty
-                                // set omits untouched stats).
                                 let persisted =
                                     g.scores.as_ref().map(|b| b.player_stats(&source_name));
                                 let deaths = persisted.map_or(g.stats_deaths as i32, |s| s.deaths);
-                                let mut entries = vec![
-                                    (8, 3, t_death),
-                                    (8, 4, g.stats_ticks(g.stats_rest_at, now)),
-                                    (8, 32, deaths),
-                                ];
-                                if let Some(s) = persisted
-                                    && s.player_kills > 0
-                                {
-                                    entries.push((8, 35, s.player_kills));
+                                if deaths > 0 && Some(deaths) != g.stats_sent_deaths {
+                                    g.stats_sent_deaths = Some(deaths);
+                                    entries.push((8, 32, deaths));
+                                }
+                                let kills = persisted.map_or(0, |s| s.player_kills);
+                                if kills > 0 && Some(kills) != g.stats_sent_kills {
+                                    g.stats_sent_kills = Some(kills);
+                                    entries.push((8, 35, kills));
                                 }
                                 wire::pvp::award_stats(&entries)
                             };

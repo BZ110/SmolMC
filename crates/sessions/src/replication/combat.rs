@@ -1251,6 +1251,12 @@ impl InstanceDir {
             if let Some(name) = &ba.block_sound {
                 self.sound_with(hit.target, name, hit.target_pose.position, 1.0);
             }
+            // `LivingEntity.hurtServer` (:1361-1366): the player victim's
+            // DAMAGE_BLOCKED_BY_SHIELD records the blocked part in tenths.
+            // LIMIT: not gated on the remaining damage passing the damage-
+            // cooldown check — a cooldown-rejected partial block would
+            // over-award vs vanilla's early return before the award.
+            game.award_stat((8, 29), (blocked * 10.).round() as i32);
             self.critical(hit.target, gameplay::Delivery::packets(None, own));
             self.broadcast_critical(hit.target, broadcast, false);
             return Some(BlockOutcome::Partial(hit.damage - blocked));
@@ -1264,6 +1270,11 @@ impl InstanceDir {
             .map(|code| pvp::entity_event(hit.target, code))
             .collect();
         let took_full = game.blocked_hit(now, hit.packet_phase);
+        // `LivingEntity.hurtServer` (:1361-1366): a full block of the whole
+        // incoming damage; only a cooldown-accepted hit reaches the award.
+        if took_full {
+            game.award_stat((8, 29), (hit.damage * 10.).round() as i32);
+        }
         self.critical(hit.target, gameplay::Delivery::packets(None, own));
         self.broadcast_critical(hit.target, broadcast, false);
         if !breaks.is_empty() {
@@ -1360,6 +1371,12 @@ impl InstanceDir {
         // `hurtServer` goes on with the blocked amount 0: the damage
         // cooldown decides whether it took full damage.
         let took_full = game.blocked_hit(now, hit.packet_phase);
+        // `LivingEntity.hurtServer` (:1361-1366): the plain shield stops
+        // the whole incoming damage; the player victim records
+        // DAMAGE_BLOCKED_BY_SHIELD when the cooldown accepted the hit.
+        if took_full {
+            game.award_stat((8, 29), (hit.damage * 10.).round() as i32);
+        }
         self.critical(hit.target, gameplay::Delivery::packets(None, own));
         self.broadcast_critical(hit.target, broadcast, false);
         if !breaks.is_empty() {
@@ -2512,6 +2529,22 @@ impl InstanceDir {
     fn death_outcome(&mut self, target: i32, game: &mut gameplay::State) -> DeathOutcome {
         let pos = game.last_hit_pos;
         let killer = game.kill_credit(pos);
+        // `ServerPlayer.die` (:1036-1039): with a killer, the victim records
+        // ENTITY_KILLED_BY for the killer's entity type (`getKillCredit`
+        // does not exclude self). A player killer resolves to
+        // `minecraft:player` — entity_type registry index 159
+        // (`commands/registries.rs` ENTITY_TYPES, the same table the wire
+        // registry sends). LIMIT: a mob killer's entity type is not
+        // resolved here.
+        if let Some(killer) = killer
+            && self.members.contains_key(&killer)
+        {
+            let player_type = crate::commands::registries::ENTITY_TYPES
+                .iter()
+                .position(|name| *name == "player")
+                .unwrap_or(159);
+            game.award_stat((7, player_type as i32), 1);
+        }
         let board = game.scores.clone();
         let mut own = Vec::with_capacity(2);
         let mut chat = None;
@@ -4840,6 +4873,19 @@ impl InstanceDir {
             .map(|code| pvp::entity_event(target, code))
             .collect();
         drop(game);
+        // `Player.damageStatsAndHearts` (:1038-1042): the attacking player
+        // records DAMAGE_DEALT for the victim's health delta — overkill is
+        // clamped by the delta, cumulative values. A full shield block
+        // returned false above (no award); swept player victims award
+        // through this same call (`doSweepAttack` → `damageStatsAndHearts`,
+        // Player.java:1221). The victim lock is already dropped, so the
+        // attacker's state is taken without a nested lock.
+        if let Some(attacker) = self.members.get(&source).and_then(|m| m.game.clone()) {
+            attacker
+                .lock()
+                .unwrap()
+                .award_stat((8, 25), (actual * 10.).round() as i32);
+        }
         if trace {
             eprintln!(
                 "pvp_hit tick={} source={} target={} kind={:?} health={} fresh={} client_ground={} server_ground={} client_y={} motion_y={} old={:?} impulse={:?}",
