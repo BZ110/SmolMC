@@ -18,7 +18,14 @@ use tokio::{
 };
 
 pub const LOGIN_LIMIT: usize = 1024;
-pub const CONTROL_LIMIT: usize = 64 * 1024;
+/// The vanilla inbound frame cap: netty `Varint21FrameDecoder` (21-bit
+/// varint length, `Connection.java:517` createFrameDecoder for remote
+/// connections) accepts frames up to 2^21 − 1 = 2,097,151 bytes. The cap
+/// is enforced pre- AND post-decompression (`frame exceeds phase budget` /
+/// `compressed packet exceeds budget` both compare against this limit), so
+/// one constant mirrors vanilla at both points while the phase-budget
+/// structure (LOGIN_LIMIT → CONTROL_LIMIT on entering the play phase) stays.
+pub const CONTROL_LIMIT: usize = (1 << 21) - 1;
 pub const OUTPUT_LIMIT: usize = 256 * 1024;
 const READ_AHEAD: usize = 4096;
 const MAX_RATIO: usize = 128;
@@ -576,9 +583,15 @@ mod tests {
         let (mut attacker, stream) = duplex(256 * 1024);
         let mut inbound = Inbound::new(stream, budget.clone());
         inbound.set_limit(CONTROL_LIMIT).unwrap();
+        // Probe frames at the historical 64 KiB size: two consume exactly the
+        // 128 KiB/s connection work allowance, the third must be refused.
+        // (CONTROL_LIMIT itself is the 2^21−1 vanilla frame cap; a single
+        // frame at that size would exceed the per-second work budget by
+        // design, which is a different assertion.)
+        const PROBE: usize = 64 * 1024;
         let mut frame = Vec::new();
-        encode_varint(CONTROL_LIMIT as i32, &mut frame);
-        frame.extend_from_slice(&vec![42; CONTROL_LIMIT]);
+        encode_varint(PROBE as i32, &mut frame);
+        frame.extend_from_slice(&vec![42; PROBE]);
         for _ in 0..3 {
             attacker.write_all(&frame).await.unwrap();
         }

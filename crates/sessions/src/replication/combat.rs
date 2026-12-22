@@ -2200,9 +2200,13 @@ impl InstanceDir {
             return false;
         };
         // `DamageSource.getSourcePosition`: the direct entity's position,
-        // else the explicit `at` location.
+        // else the explicit `at` location. SmolMC resolves poses for
+        // players only; a non-player direct entity (`/damage ... by
+        // <marker>` — not a `MobKind`, resolved hub-side) has no pose, so
+        // the explicit location the command carried (the hub sets it to
+        // the marker's position) is the source origin.
         let source_pos = match cause.direct.as_ref() {
-            Some(d) => pose_of(d.entity).map(|p| p.position),
+            Some(d) => pose_of(d.entity).map(|p| p.position).or(at),
             None => at,
         };
         let rules = Arc::clone(&self.rules);
@@ -2467,6 +2471,14 @@ impl InstanceDir {
                 .iter()
                 .find(|(_, m)| m.kind == kind && m.is_alive())
                 .map(|(&id, _)| id),
+            // `EntityArgument.entity()`: a world-simulated kind (a marker
+            // is not a `MobKind`); the first match of the kind.
+            Some(super::DamageBy::Sim(name)) => self
+                .sim
+                .specials
+                .iter()
+                .find(|(_, s)| s.kind.registry_name() == name)
+                .map(|(&id, _)| id),
             None => None,
         };
         // `WitherBoss.hurtServer` (unz .../WitherBoss.java:457-489): a
@@ -2520,11 +2532,17 @@ impl InstanceDir {
         let attribution = (type_id, causing.unwrap_or(0), causing.unwrap_or(0));
         // Knockback from the causing entity's position (`hurtServer`'s
         // `dealDefaultKnockback`), zero when the sources coincide or the
-        // source is none.
+        // source is none. A sim cause (a marker) positions from
+        // `sim.specials`.
         let impulse = if let (Some(cp), Some(tp)) = (
             causing
                 .and_then(|c| self.mobs.entities.get(&c))
-                .map(|m| m.position),
+                .map(|m| m.position)
+                .or_else(|| {
+                    causing
+                        .and_then(|c| self.sim.specials.get(&c))
+                        .map(|s| s.position)
+                }),
             self.mobs.entities.get(&target).map(|m| m.position),
         ) {
             let h = (cp[0] - tp[0]).powi(2) + (cp[2] - tp[2]).powi(2);
@@ -2648,6 +2666,26 @@ impl InstanceDir {
                         crate::commands::stack_display(id, it)
                     }),
             })
+            .or_else(|| {
+                // A world-simulated cause (`/damage ... by <marker>`):
+                // `Entity.getName` (Entity.java:3255-3259) is the
+                // `CustomName` when present, else `getTypeName`
+                // (`entity.minecraft.<kind>`). A marker is never a
+                // `MobKind`, so it is not in `mobs.entities`.
+                self.sim.specials.get(&entity).map(|s| {
+                    let name = match &s.name {
+                        Some(n) => Component::literal(n.clone()),
+                        None => Component::translatable(
+                            format!("entity.minecraft.{}", s.kind.registry_name()),
+                            Vec::new(),
+                        ),
+                    };
+                    crate::death::Named {
+                        name,
+                        held_custom_name: None,
+                    }
+                })
+            })
     }
 
     /// `ServerPlayer.die`: the death message (`CombatTracker.getDeathMessage`)
@@ -2702,7 +2740,40 @@ impl InstanceDir {
             // that live read, so no hit-time capture is needed.
             let name_of = |e: i32| self.death_name(e, board.as_deref(), borrowed);
             let message = crate::death::death_message(&game.combat, &victim_name, credit, &name_of);
-            own.push(pvp::killed_component(target, &message));
+            // `ServerPlayer.die` (:994-1024) / `sendSystemMessage`
+            // (:2001-2015): both packets are sent through
+            // `PacketSendListener.exceptionallySend`. When encoding the
+            // death message fails — a `StringTag.write` → `writeUTF` on a
+            // string over the 65,535-byte modified-UTF-8 cap — the victim's
+            // CombatKill falls back to `death.attack.even_more_magic[displayName]`
+            // with a hover `death.attack.message_too_long[<yellow
+            // literal>]` (literal = `deathMessage.getString(256)`), and the
+            // broadcast SystemChat falls back to
+            // `multiplayer.message_not_delivered[<yellow literal>]` styled
+            // RED. A marker named with 70,000 chars is the reachable case.
+            use smolmc_protocol_777::text::{Arg, Color, Component as Text, Hover};
+            let (kill_msg, chat_msg) = if crate::death::has_oversized_string(&message) {
+                let truncated = crate::death::flatten_with_limit(&message, 256);
+                let yellow = |t: String| Text::literal(t).color(Color::Yellow);
+                let explanation = Text::translatable(
+                    "death.attack.message_too_long",
+                    vec![Arg::Text(yellow(truncated.clone()))],
+                );
+                let kill = Text::translatable(
+                    "death.attack.even_more_magic",
+                    vec![Arg::Text(victim_name.clone())],
+                )
+                .hover(Hover::ShowText(Box::new(explanation)));
+                let chat = Text::translatable(
+                    "multiplayer.message_not_delivered",
+                    vec![Arg::Text(yellow(truncated))],
+                )
+                .color(Color::Red);
+                (kill, chat)
+            } else {
+                (message.clone(), message.clone())
+            };
+            own.push(pvp::killed_component(target, &kill_msg));
             // `PlayerList.broadcastSystemMessage` / `broadcastSystemToTeam` /
             // `broadcastSystemToAllExceptTeam`.
             let listed = self.listed();
@@ -2726,7 +2797,7 @@ impl InstanceDir {
                     .collect(),
                 _ => listed,
             };
-            if let Ok(packet) = smolmc_protocol_777::text::system_chat(&message, false)
+            if let Ok(packet) = smolmc_protocol_777::text::system_chat(&chat_msg, false)
                 && !recipients.is_empty()
             {
                 chat = Some((Arc::<[u8]>::from(packet), recipients));
@@ -8222,8 +8293,15 @@ impl InstanceDir {
                     // silently; otherwise `hurtServer` → false → NODAMAGE.
                     if !response {
                         let uuid = self.members[&attacker].profile.uuid;
+                        // Read the driven tick's game time before the
+                        // mutable borrow of `sim.specials` below.
+                        let game_time = self.current_game_time(now);
                         if let Some(s) = self.sim.specials.get_mut(&target) {
-                            s.attack = Some((uuid, 0));
+                            // `Interaction.skipAttackInteraction`:
+                            // `new PlayerAction(player.getUUID(),
+                            // this.level().getGameTime())` — the driven
+                            // tick's game time, not a constant.
+                            s.attack = Some((uuid, game_time));
                         }
                         true
                     } else {

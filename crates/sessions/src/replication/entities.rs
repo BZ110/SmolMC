@@ -371,6 +371,21 @@ pub(super) enum SpecialKind {
 }
 
 impl SpecialKind {
+    /// The entity-type registry path of the kind (`@e[type=<path>]`
+    /// filters, `/data` queries, death-message type names).
+    pub(super) const fn registry_name(self) -> &'static str {
+        match self {
+            Self::EndCrystal { .. } => "end_crystal",
+            Self::WindCharge => "wind_charge",
+            Self::BreezeWindCharge => "breeze_wind_charge",
+            Self::ShulkerBullet => "shulker_bullet",
+            Self::BlockDisplay => "block_display",
+            Self::ItemDisplay => "item_display",
+            Self::TextDisplay => "text_display",
+            Self::Marker => "marker",
+            Self::Interaction => "interaction",
+        }
+    }
     const fn entity_type(self) -> i32 {
         match self {
             Self::EndCrystal { .. } => pvp::ENTITY_END_CRYSTAL,
@@ -408,6 +423,10 @@ pub(super) struct Special {
     pub kind: SpecialKind,
     pub position: [f64; 3],
     pub velocity: [f64; 3],
+    /// `Entity.customName` from the summon NBT `CustomName` (markers and
+    /// other non-sent kinds keep it for `getDisplayName` in death
+    /// messages; `None` when summoned without one).
+    pub name: Option<String>,
     /// `WindCharge.noDeflectTicks` (5 at spawn, −1 per own tick); 0 for
     /// every other kind.
     pub no_deflect_ticks: i32,
@@ -1898,6 +1917,7 @@ impl InstanceDir {
         position: [f64; 3],
         velocity: [f64; 3],
         response: bool,
+        name: Option<String>,
     ) -> bool {
         if self.sim.specials.len() >= MAX_SPECIALS {
             return false;
@@ -1924,6 +1944,7 @@ impl InstanceDir {
                 kind,
                 position,
                 velocity,
+                name,
                 no_deflect_ticks: if kind == SpecialKind::WindCharge {
                     5
                 } else {
@@ -1985,6 +2006,8 @@ impl InstanceDir {
                 kind: SpecialKind::ShulkerBullet,
                 position,
                 velocity: [0.; 3],
+                // `Summoned::ShulkerBullet` carries no `CustomName`.
+                name: None,
                 no_deflect_ticks: 0,
                 response: true,
                 attack: None,
@@ -2378,6 +2401,49 @@ impl InstanceDir {
                                 );
                             }
                         }
+                        // `getEntitiesOfClass(LivingEntity.class, effectAabb)`:
+                        // mobs are potion victims too. `isAffectedByPotions`
+                        // (LivingEntity.java:3988 = `!isDeadOrDying`;
+                        // ArmorStand.java:637 = false) keeps ArmorStands and
+                        // dead/dying mobs out; the vehicles and
+                        // `BlockAttachedEntity` kinds are not `LivingEntity`
+                        // at all. The same margin-inflated
+                        // `potionAabb.distanceToSqr(entityBox.inflate(margin))
+                        // < 16` and `scale = 1 − √dist/4` apply.
+                        let mob_ids: Vec<i32> = self.mobs.entities.keys().copied().collect();
+                        for mob_id in mob_ids {
+                            let Some(mob) = self.mobs.entities.get(&mob_id) else {
+                                continue;
+                            };
+                            if !splash_mob_affected(mob.kind, mob.health, mob.dying())
+                            {
+                                continue;
+                            }
+                            let body = mob.aabb();
+                            let body_box = (body.min, body.max);
+                            if !splash_intersects(query, body_box) {
+                                continue;
+                            }
+                            let dist_sq = splash_box_dist_sq(
+                                potion,
+                                splash_inflate(body_box, margin, margin, margin),
+                            );
+                            if dist_sq.is_nan() || dist_sq >= 16.0 {
+                                continue;
+                            }
+                            let scale = 1.0 - dist_sq.sqrt() / 4.0;
+                            for spec in specs {
+                                self.apply_splash_scaled_mob(
+                                    mob_id,
+                                    spec.kind,
+                                    spec.amplifier,
+                                    scale,
+                                    t.owner,
+                                    id,
+                                    now,
+                                );
+                            }
+                        }
                     }
                     ThrowableKind::LingeringPotion(kind) => {
                         // `ThrownLingeringPotion.onHitAsPotion`: the cloud
@@ -2666,6 +2732,51 @@ impl InstanceDir {
                             break 'apply;
                         }
                     }
+                    // `getEntitiesOfClass(LivingEntity.class,
+                    // this.getBoundingBox())`: mobs are cloud victims too —
+                    // the same victims map (mob ids draw from a disjoint
+                    // counter range), the horizontal `radius²` check and
+                    // `applyInstantaneousEffect(…, 0.5D)`. LIMIT: lasting
+                    // effects are not applied to mobs (they carry no effect
+                    // state), and `canBeAffected`'s immunity check is a
+                    // no-op for the instant specs modelled here.
+                    let mob_ids: Vec<i32> = self.mobs.entities.keys().copied().collect();
+                    'apply_mobs: for mob_id in mob_ids {
+                        if cloud.until.contains_key(&mob_id) {
+                            continue;
+                        }
+                        let Some(mob) = self.mobs.entities.get(&mob_id) else {
+                            continue;
+                        };
+                        if !splash_mob_affected(mob.kind, mob.health, mob.dying()) {
+                            continue;
+                        }
+                        let p = mob.position;
+                        let dx = p[0] - cloud.position[0];
+                        let dz = p[2] - cloud.position[2];
+                        if dx * dx + dz * dz > f64::from(cloud.radius * cloud.radius) {
+                            continue;
+                        }
+                        for spec in crate::effects::potion_effects(cloud.kind) {
+                            if spec.kind.is_instant() {
+                                self.apply_splash_scaled_mob(
+                                    mob_id,
+                                    spec.kind,
+                                    spec.amplifier,
+                                    0.5,
+                                    cloud.owner,
+                                    id,
+                                    now,
+                                );
+                            }
+                        }
+                        cloud.until.insert(mob_id, cloud.age + 20);
+                        cloud.radius += -0.5;
+                        if cloud.radius < 0.5 {
+                            removed = true;
+                            break 'apply_mobs;
+                        }
+                    }
                 }
                 cloud.dirty = true;
             }
@@ -2675,6 +2786,71 @@ impl InstanceDir {
             } else {
                 self.sim.clouds.insert(id, cloud);
             }
+        }
+    }
+
+    /// `HealOrHarmMobEffect.applyInstantaneousEffect` on a mob victim
+    /// (`ThrownSplashPotion.onHitAsPotion` / `AreaEffectCloud.serverTick`):
+    /// undead invert heal and harm (`isInvertedHealAndHarm` —
+    /// `#minecraft:undead`, EntityTypeTagsProvider.java:41; the tag's JSON
+    /// also lists `minecraft:wither`, which `MobKind::undead` omits), the
+    /// amounts round `(int)(scale * amount + 0.5)`, and harm attributes via
+    /// `damageSources().indirectMagic(source, owner)` (DamageSources.java:244)
+    /// — the thrower causes, the projectile directs, no knockback. Heal caps
+    /// at the kind's max health and rebroadcasts the health metadata.
+    /// LIMIT: lasting effects are not applied to mobs (they carry no effect
+    /// state).
+    fn apply_splash_scaled_mob(
+        &mut self,
+        mob_id: i32,
+        kind: crate::effects::EffectKind,
+        amplifier: u8,
+        scale: f64,
+        thrower: i32,
+        projectile: i32,
+        now: Instant,
+    ) {
+        if !kind.is_instant() {
+            return;
+        }
+        let snapshot = self
+            .mobs
+            .entities
+            .get(&mob_id)
+            .map(|m| (m.kind, m.health, m.dying(), m.viewers.clone()));
+        let Some((mob_kind, health, dying, viewers)) = snapshot else {
+            return;
+        };
+        if !splash_mob_affected(mob_kind, health, dying) {
+            return;
+        }
+        let (heal, harm) = kind.instant_amounts(amplifier);
+        let inverted =
+            mob_kind.undead() || mob_kind == crate::replication::mobs::MobKind::WitherBoss;
+        let (heal, harm) = if inverted {
+            (harm, heal)
+        } else {
+            (heal, harm)
+        };
+        let heal_amt = (f64::from(heal) * scale + 0.5) as i32;
+        let harm_amt = (f64::from(harm) * scale + 0.5) as i32;
+        let max = mob_kind.max_health();
+        if heal_amt > 0 && health < max {
+            let new_health = (health + heal_amt as f32).min(max);
+            if let Some(mob) = self.mobs.entities.get_mut(&mob_id) {
+                mob.health = new_health;
+            }
+            self.broadcast_mob(&viewers, vec![pvp::metadata(mob_id, new_health)]);
+        }
+        if harm_amt > 0 {
+            let dtype = crate::damage::id("minecraft:indirect_magic").unwrap_or(0);
+            self.mob_hurt_attribution(
+                mob_id,
+                harm_amt as f32,
+                [0.0; 3],
+                (dtype, thrower, projectile),
+                now,
+            );
         }
     }
 
@@ -4656,6 +4832,20 @@ fn append_surrounding_updates(
 }
 
 // ---------------------------------------------------------------- splash AABB
+
+/// `getEntitiesOfClass(LivingEntity.class, …)` + `isAffectedByPotions`:
+/// mobs are splash/lingering-potion victims — the vehicles and
+/// `BlockAttachedEntity` kinds are not `LivingEntity` at all,
+/// `ArmorStand.isAffectedByPotions` is false (ArmorStand.java:637), and
+/// dead/dying entities are out (`LivingEntity.isAffectedByPotions` =
+/// `!isDeadOrDying`; LivingEntity.java:3988 + :1245).
+fn splash_mob_affected(kind: crate::replication::mobs::MobKind, health: f32, dying: bool) -> bool {
+    kind != crate::replication::mobs::MobKind::ArmorStand
+        && !kind.is_vehicle()
+        && !kind.is_hanging()
+        && !dying
+        && health > 0.0
+}
 
 /// `EntityDimensions.makeBoundingBox` for a standing player at `feet`
 /// (0.6 wide, 1.8 tall — the f32-rounded widths the ported geometry uses).

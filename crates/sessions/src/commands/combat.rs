@@ -45,6 +45,41 @@ fn selector_mob(
     Err(notfound())
 }
 
+/// The world-simulated entity kinds (`sim.specials`) — the non-mob,
+/// non-player entities SmolMC resolves. `EntityArgument.getEntity` takes
+/// ANY entity (`DamageCommand` `by`/`from`, `/data get entity`); a selector
+/// naming one of these kinds resolves hub-side to the first match.
+const SIM_KINDS: [&str; 9] = [
+    "end_crystal",
+    "wind_charge",
+    "breeze_wind_charge",
+    "shulker_bullet",
+    "block_display",
+    "item_display",
+    "text_display",
+    "marker",
+    "interaction",
+];
+
+/// `EntitySelectorOptions` `type` filter for a world-simulated entity kind:
+/// the registry path (no `minecraft:` prefix) the `@e[type=<kind>]`
+/// selector names. Not a mob, not a player, not simulated → not found.
+pub(crate) fn selector_sim(ctx: &Ctx<'_>, arg: &str) -> Result<String, CommandError> {
+    let notfound = || CommandError::new("argument.entity.notfound.entity");
+    let Some(sel) = ctx.selector(arg) else {
+        return Err(notfound());
+    };
+    for f in &sel.filters {
+        if let Filter::Type(path, false) = f {
+            let path = path.strip_prefix("minecraft:").unwrap_or(path.as_str());
+            if SIM_KINDS.contains(&path) {
+                return Ok(path.to_owned());
+            }
+        }
+    }
+    Err(notfound())
+}
+
 /// `damage <target> <amount> [<damageType> [at <location> | by <entity>
 /// [from <cause>]]]`. The world applies `hurtServer` and replies; the
 /// feedback follows in [`finish_damage`].
@@ -62,7 +97,9 @@ pub fn damage(ctx: &mut Ctx<'_>) -> R {
         None
     };
     // `EntityArgument.getEntity`: an online player, else a mob matched by
-    // the selector's type filter. A mob target routes through
+    // the selector's type filter, else a world-simulated entity kind
+    // (a marker is not a `MobKind`; `DamageCommand`'s `by` takes any
+    // entity). A mob/sim target routes through
     // `WorldOp::CommandDamageMob`: the hub resolves the kinds to entity
     // ids and applies `hurtServer` with the same source shape (`by e` is
     // direct and causing alike). LIMIT: `by <mob> from <cause>` ignores
@@ -74,7 +111,10 @@ pub fn damage(ctx: &mut Ctx<'_>) -> R {
             let by = if ctx.literal("by") {
                 Some(match ctx.entity("entity") {
                     Ok(t) => DamageBy::Player(Box::new(party(&t))),
-                    Err(_) => DamageBy::Mob(selector_mob(ctx, "entity")?.0),
+                    Err(_) => match selector_sim(ctx, "entity") {
+                        Ok(sim) => DamageBy::Sim(sim),
+                        Err(_) => DamageBy::Mob(selector_mob(ctx, "entity")?.0),
+                    },
                 })
             } else {
                 None
@@ -104,10 +144,10 @@ pub fn damage(ctx: &mut Ctx<'_>) -> R {
         }
     };
     // `new DamageSource(type, direct, causing)`: `by e` is both, `from c`
-    // replaces the causing entity. A mob `by` resolves hub-side (the
-    // command side has no mob entity ids); `from` after a mob `by` is
+    // replaces the causing entity. A mob/sim `by` resolves hub-side (the
+    // command side has no entity ids); `from` after a non-player `by` is
     // not modelled (mirrors the mob-target path LIMIT).
-    let (direct, causing, by_mob) = if ctx.literal("by") {
+    let (direct, causing, by_mob, by_sim) = if ctx.literal("by") {
         match ctx.entity("entity") {
             Ok(t) => {
                 let direct = party(&t);
@@ -116,12 +156,17 @@ pub fn damage(ctx: &mut Ctx<'_>) -> R {
                 } else {
                     direct.clone()
                 };
-                (Some(direct), Some(causing), None)
+                (Some(direct), Some(causing), None, None)
             }
-            Err(_) => (None, None, Some(selector_mob(ctx, "entity")?.0)),
+            Err(_) => match selector_sim(ctx, "entity") {
+                // `DamageCommand` `by`: `EntityArgument.entity()` — a
+                // world-simulated kind (a marker is not a `MobKind`).
+                Ok(sim) => (None, None, None, Some(sim)),
+                Err(_) => (None, None, Some(selector_mob(ctx, "entity")?.0), None),
+            },
         }
     } else {
-        (None, None, None)
+        (None, None, None, None)
     };
     let cause = Cause {
         type_id,
@@ -141,6 +186,7 @@ pub fn damage(ctx: &mut Ctx<'_>) -> R {
                 amount,
                 cause: Box::new(cause),
                 by_mob,
+                by_sim,
                 at,
                 // `hurtServer(stack.getLevel(), ...)`: the DamageEvent goes
                 // out on the COMMAND source's level; when that level is not

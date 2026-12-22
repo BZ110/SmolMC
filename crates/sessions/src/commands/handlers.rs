@@ -1353,7 +1353,9 @@ fn summoned(path: &str, nbt: Option<&Value>) -> Option<crate::replication::Summo
         "block_display" => Summoned::BlockDisplay,
         "item_display" => Summoned::ItemDisplay,
         "text_display" => Summoned::TextDisplay,
-        "marker" => Summoned::Marker,
+        "marker" => Summoned::Marker {
+            name: custom_name(nbt),
+        },
         // `Interaction`: `response` (byte, default true) decides
         // `skipAttackInteraction`; width/height only shape the hitbox.
         "interaction" => Summoned::Interaction {
@@ -1377,6 +1379,21 @@ fn nbt_flag(nbt: Option<&Value>, key: &str, default: bool) -> bool {
     match nbt {
         Some(Value::Nbt(tag)) => tag.get(key).is_some_and(snbt_nonzero),
         _ => default,
+    }
+}
+
+/// `Entity.customName` from a summon NBT `CustomName` string
+/// (`Entity.TAG_CUSTOM_NAME` = `"CustomName"`, Entity.java:187;
+/// `readAdditionalSaveData` Entity.java:2356). Kept for `getName`
+/// (Entity.java:3255-3259: `customName != null ? customName : getTypeName`)
+/// in death messages. `None` when absent or not a plain string.
+fn custom_name(nbt: Option<&Value>) -> Option<String> {
+    let Some(Value::Nbt(tag)) = nbt else {
+        return None;
+    };
+    match tag.get("CustomName") {
+        Some(super::snbt::Tag::String(s)) => Some(s.clone()),
+        _ => None,
     }
 }
 

@@ -1376,6 +1376,46 @@ pub fn data(ctx: &mut Ctx<'_>) -> Result<i32, CommandError> {
         .find(|n| matches!(*n, "get" | "merge" | "modify" | "remove"))
         .unwrap_or("");
     let kind = provider_after(ctx, sub).unwrap_or("storage");
+    // `/data ... entity <sim selector>`: a world-simulated entity is
+    // neither a hub player nor a mob, so `access`'s `ctx.entity` fails.
+    // Vanilla `EntityArgument.entity` resolves any entity, so the query
+    // goes to the world task and finishes deferred (`finish_data_query`).
+    // A write (`merge`/`modify`/`remove`) is refused: SmolMC does not
+    // model entity NBT writes for sim entities.
+    if kind == "entity"
+        && ctx.entity("target").is_err()
+        && let Ok(sim) = super::combat::selector_sim(ctx, "target")
+    {
+        if sub != "get" {
+            return Err(CommandError::new("command.failed"));
+        }
+        let path = if ctx.arg("path").is_some() {
+            Some(path_arg(ctx, "path")?)
+        } else {
+            None
+        };
+        let scale = match ctx.arg("scale") {
+            Some(Value::Double(v)) => Some(*v),
+            _ => None,
+        };
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        ctx.svc
+            .replication
+            .get()
+            .ok_or_else(|| CommandError::new("command.failed"))?
+            .control_world(
+                ctx.src.world.id,
+                crate::replication::WorldOp::QuerySim { reply: tx },
+            )
+            .map_err(|_| CommandError::new("command.failed"))?;
+        ctx.deferred.push(super::Deferred::DataQuery {
+            rx,
+            sim_kind: sim,
+            path,
+            scale,
+        });
+        return Ok(1);
+    }
     let target = access(ctx, kind, "target")?;
     match sub {
         "get" => {
@@ -1447,6 +1487,103 @@ pub fn data(ctx: &mut Ctx<'_>) -> Result<i32, CommandError> {
         "modify" => modify(ctx, &names, target),
         _ => super::handlers::unsupported(ctx),
     }
+}
+
+/// Finishes a deferred `/data get entity <sim selector>` once the world
+/// task replies with the simulated entities' states.
+///
+/// VANILLA: `EntityDataAccessor.getPrintSuccess` renders
+/// `commands.data.entity.query[displayName, toPrettyComponent(data)]`,
+/// where `data` is `NbtPredicate.getEntityTagToCompare` = the entity's
+/// `saveWithoutId`. For an interaction whose `attack` PlayerAction was
+/// recorded (`Interaction.skipAttackInteraction`, Interaction.java:96-107),
+/// `saveWithoutId` stores `attack:{player:<int[4] via
+/// UUIDUtil.uuidToIntArray>, timestamp:<long game time>}` (the
+/// `PlayerAction.CODEC` fields, Interaction.java:181-186). The path
+/// (`attack.player`) selects the int array; `TextComponentTagVisitor`
+/// prints it `[I; a, b, c, d]`.
+///
+/// SmolMC models only the recorded `attack` PlayerAction (an interaction's
+/// other saved fields and every other sim kind's full NBT are not
+/// serialized), so the compound carries `attack` when present and the path
+/// is applied to it. LIMIT: a sim entity with no recorded `attack` yields
+/// an empty compound, so `attack.player` reports nothing found.
+pub fn finish_data_query(
+    ctx: &mut Ctx<'_>,
+    infos: Vec<crate::replication::SimEntityInfo>,
+    kind: &str,
+    path: Option<Path>,
+    scale: Option<f64>,
+) {
+    let Some(info) = infos.iter().find(|i| i.kind == kind) else {
+        ctx.failure(Component::key("argument.entity.notfound.entity"));
+        return;
+    };
+    // `UUIDUtil.uuidToIntArray`: big-endian most/least significant words.
+    let mut kv: Vec<(String, Tag)> = Vec::new();
+    if let Some((uuid, ts)) = info.attack {
+        let words: Vec<i32> = (0..4)
+            .map(|i| {
+                i32::from_be_bytes([uuid[4 * i], uuid[4 * i + 1], uuid[4 * i + 2], uuid[4 * i + 3]])
+            })
+            .collect();
+        kv.push((
+            "attack".to_owned(),
+            Tag::Compound(vec![
+                ("player".to_owned(), Tag::IntArray(words)),
+                ("timestamp".to_owned(), Tag::Long(ts)),
+            ]),
+        ));
+    }
+    let tag = Tag::Compound(kv);
+    // `Entity.getName` → `getTypeName` (`entity.minecraft.<kind>`) for a
+    // sim entity without a custom name.
+    let name = Component::translatable(format!("entity.minecraft.{kind}"), Vec::new());
+    let selected = match &path {
+        Some(path) => match path.get(&tag) {
+            Ok(tags) if tags.len() > 1 => {
+                ctx.failure(Component::key("commands.data.get.multiple"));
+                return;
+            }
+            Ok(tags) => tags.into_iter().next().unwrap_or(Tag::Compound(Vec::new())),
+            Err(e) => {
+                ctx.failure(*e.message);
+                return;
+            }
+        },
+        None => tag,
+    };
+    if let Some(scale) = scale {
+        let Some(v) = as_f64(&selected) else {
+            ctx.failure(*CommandError::with_args(
+                "commands.data.get.invalid",
+                vec![Arg::Str(path.as_ref().map(|p| p.raw.clone()).unwrap_or_default().into())],
+            )
+            .message);
+            return;
+        };
+        let result = floor(v * scale);
+        ctx.success(
+            tr(
+                "commands.data.entity.get",
+                vec![
+                    Arg::Str(path.as_ref().map(|p| p.raw.clone()).unwrap_or_default().into()),
+                    name.into(),
+                    Arg::Str(format!("{scale:.2}").into()),
+                    result.into(),
+                ],
+            ),
+            false,
+        );
+        return;
+    }
+    ctx.success(
+        tr(
+            "commands.data.entity.query",
+            vec![name.into(), pretty(&selected).into()],
+        ),
+        false,
+    );
 }
 
 /// `DataCommands.decorateModification` / `manipulateData`.

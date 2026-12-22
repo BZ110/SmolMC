@@ -397,12 +397,14 @@ impl InstanceDir {
                         pos,
                         motion,
                         true,
+                        None,
                     ),
                     super::Summoned::BreezeWindCharge { motion } => self.sim_spawn_special(
                         super::entities::SpecialKind::BreezeWindCharge,
                         pos,
                         motion,
                         true,
+                        None,
                     ),
                     super::Summoned::ShulkerBullet {
                         target_delta,
@@ -414,36 +416,42 @@ impl InstanceDir {
                         pos,
                         [0.; 3],
                         true,
+                        None,
                     ),
                     super::Summoned::ItemDisplay => self.sim_spawn_special(
                         super::entities::SpecialKind::ItemDisplay,
                         pos,
                         [0.; 3],
                         true,
+                        None,
                     ),
                     super::Summoned::TextDisplay => self.sim_spawn_special(
                         super::entities::SpecialKind::TextDisplay,
                         pos,
                         [0.; 3],
                         true,
+                        None,
                     ),
-                    super::Summoned::Marker => self.sim_spawn_special(
+                    super::Summoned::Marker { name } => self.sim_spawn_special(
                         super::entities::SpecialKind::Marker,
                         pos,
                         [0.; 3],
                         true,
+                        name,
                     ),
                     super::Summoned::Interaction { response } => self.sim_spawn_special(
                         super::entities::SpecialKind::Interaction,
                         pos,
                         [0.; 3],
                         response,
+                        None,
                     ),
                     super::Summoned::EndCrystal { invulnerable } => self.sim_spawn_special(
                         super::entities::SpecialKind::EndCrystal { invulnerable },
                         pos,
                         [0.; 3],
                         true,
+                        None,
                     ),
                     super::Summoned::ExperienceOrb { value } => {
                         self.sim_spawn_experience_orb(pos, value)
@@ -723,6 +731,23 @@ impl InstanceDir {
                     self.current_day_time(now),
                 ));
             }
+            WorldOp::QuerySim { reply } => {
+                // `NbtPredicate.getEntityTagToCompare` saves the entity;
+                // SmolMC reports the modeled state: kind, position and the
+                // interaction's recorded `attack` PlayerAction.
+                let infos: Vec<super::SimEntityInfo> = self
+                    .sim
+                    .specials
+                    .iter()
+                    .map(|(&id, s)| super::SimEntityInfo {
+                        id,
+                        kind: s.kind.registry_name(),
+                        position: s.position,
+                        attack: s.attack,
+                    })
+                    .collect();
+                let _ = reply.send(infos);
+            }
         }
     }
 
@@ -899,6 +924,7 @@ impl InstanceDir {
                 amount,
                 cause,
                 by_mob,
+                by_sim,
                 at,
                 suppress_event,
                 reply,
@@ -923,6 +949,39 @@ impl InstanceDir {
                     };
                     cause.causing = Some(party.clone());
                     cause.direct = Some(party);
+                }
+                // `EntityArgument.getEntity` non-mob cause (`DamageCommand`
+                // `by`/`from` take any entity; a marker is not a `MobKind`):
+                // the first world-simulated entity of the kind. It is direct
+                // and causing alike; its position is the source position
+                // (`DamageSource.getSourcePosition`), carried in `at` when
+                // the command gave none. LIMIT: first in `sim.specials`
+                // iteration order (one marker in the parity scenario).
+                let mut at = at;
+                if let Some(name) = by_sim
+                    && let Some((&id, s)) = self
+                        .sim
+                        .specials
+                        .iter()
+                        .find(|(_, s)| s.kind.registry_name() == name)
+                {
+                    let party = crate::damage::Party {
+                        entity: id,
+                        name: s
+                            .name
+                            .clone()
+                            .unwrap_or_else(|| {
+                                format!("entity.minecraft.{}", s.kind.registry_name())
+                            })
+                            .into(),
+                        uuid: [0; 16],
+                        held_name: None,
+                    };
+                    cause.causing = Some(party.clone());
+                    cause.direct = Some(party);
+                    if at.is_none() {
+                        at = Some(s.position);
+                    }
                 }
                 let hurt = self.apply_command_damage(
                     entity,

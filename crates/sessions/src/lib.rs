@@ -1793,7 +1793,15 @@ impl Service {
         command: &str,
     ) -> Result<Vec<String>, control::ControlError> {
         let command = command.strip_prefix('/').unwrap_or(command);
-        if command.len() > 32_500 || command.chars().any(|c| c.is_control()) {
+        // No length cap: the vanilla console is unbounded —
+        // `DedicatedServer`'s console thread reads lines with
+        // `BufferedReader.readLine` (DedicatedServer.java:168-191) and
+        // `handleConsoleInputs` dispatches each to `performPrefixedCommand`
+        // (:478-485) with no length check. The old 32,500-char cap rejected
+        // legitimate commands (e.g. a `summon` with a ~70 KB `CustomName`)
+        // that vanilla accepts. Control characters stay refused: console
+        // lines are log-formatted here.
+        if command.chars().any(|c| c.is_control()) {
             return Err(control::ControlError::InvalidRequest);
         }
         let world = self.default_world()?;
@@ -1912,6 +1920,19 @@ impl Service {
                         }
                     }
                 }
+                commands::Deferred::DataQuery {
+                    rx,
+                    sim_kind,
+                    path,
+                    scale,
+                } => match tokio::time::timeout(Duration::from_secs(2), rx).await {
+                    Ok(Ok(infos)) => {
+                        commands::finish_data_query(&mut ctx, infos, &sim_kind, path, scale)
+                    }
+                    _ => {
+                        ctx.failure(smolmc_protocol_777::text::Component::key("command.failed"))
+                    }
+                },
             }
         }
     }

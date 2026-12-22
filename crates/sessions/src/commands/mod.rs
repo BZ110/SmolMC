@@ -42,6 +42,7 @@ pub mod tree;
 use args::{Coords, Value};
 pub use combat::finish_attribute;
 pub use combat::finish_damage;
+pub use data::finish_data_query;
 use dispatch::{Level, parse_error_messages};
 pub(crate) use handlers::stack_display;
 pub use handlers::{
@@ -149,6 +150,15 @@ pub enum Deferred {
         rx: tokio::sync::oneshot::Receiver<bool>,
         target: Component,
         dest: Component,
+    },
+    /// `/data get entity <sim selector>`: the world's world-simulated
+    /// (`sim.specials`) entity states, finished by
+    /// [`finish_data_query`] once the world task replies.
+    DataQuery {
+        rx: tokio::sync::oneshot::Receiver<Vec<crate::replication::SimEntityInfo>>,
+        sim_kind: String,
+        path: Option<data::Path>,
+        scale: Option<f64>,
     },
 }
 

@@ -1660,11 +1660,27 @@ impl State {
     /// changed, or the saturation-zero-ness flipped, carrying the values
     /// after `FoodData.tick`. The packet builder records the new last-sent
     /// state.
+    ///
+    /// A pending totem pop defers its SetHealth to the pop's +50ms sync
+    /// (`checkTotemDeathProtection`, `LivingEntity.java:1540-1542`, sends no
+    /// SetHealth; `ServerPlayer.doTick`, `ServerPlayer.java:741-778`, runs
+    /// the effect tick — the Regeneration heal — BEFORE its single compare).
+    /// While the pop is unresolved (`pending_pop_health_at` set and health
+    /// still the pop value), a food-tick compare that runs before that sync
+    /// must behave as if the pop has not happened: the pre-heal post-pop
+    /// health is never sendable, so the delta is suppressed and the
+    /// effects/pending-pop branch carries that doTick's health sync (its
+    /// `health_packet` also carries the current food/saturation, so no
+    /// food-only delta is lost). With no pending pop, food-only deltas
+    /// (starvation/saturation flips) still emit.
     pub fn food_sync(&mut self) -> Option<Vec<u8>> {
         let sat_zero = self.saturation == 0.0;
-        if self.health != self.last_sent_health
-            || self.food != self.last_sent_food
-            || sat_zero != self.last_sent_sat_zero
+        let pop_unresolved = self.pending_pop_health_at.is_some()
+            && self.pending_pop_health == Some(self.health);
+        if !pop_unresolved
+            && (self.health != self.last_sent_health
+                || self.food != self.last_sent_food
+                || sat_zero != self.last_sent_sat_zero)
         {
             Some(self.health_packet())
         } else {

@@ -188,11 +188,15 @@ enum Command {
 }
 
 /// `/damage … by <entity>`: the causing entity — an online player
-/// (resolved at parse time) or a mob kind (the hub resolves it to the
-/// first living match).
+/// (resolved at parse time), a mob kind (the hub resolves it to the
+/// first living match) or a world-simulated entity kind (`EntityArgument
+/// .entity`: any entity; the hub resolves the first match).
 pub enum DamageBy {
     Player(Box<crate::damage::Party>),
     Mob(mobs::MobKind),
+    /// The entity-type registry path of a world-simulated kind
+    /// (`sim.specials`; e.g. `marker`).
+    Sim(String),
 }
 
 pub enum WorldOp {
@@ -297,6 +301,14 @@ pub enum WorldOp {
     },
     WorldInfo {
         reply: oneshot::Sender<(usize, usize, i64)>,
+    },
+    /// `/data get entity <sim entity>` and sim-entity selector resolution:
+    /// the world's world-simulated (`sim.specials`) entities with their
+    /// recorded state. `NbtPredicate.getEntityTagToCompare` saves the whole
+    /// entity; SmolMC serializes the fields it models (an interaction's
+    /// `attack` `PlayerAction`).
+    QuerySim {
+        reply: oneshot::Sender<Vec<SimEntityInfo>>,
     },
     /// `/summon` of a world-simulated entity (`replication::entities`).
     Summon {
@@ -414,7 +426,9 @@ pub enum VehicleRef {
 }
 
 /// A non-mob entity `/summon` can create, with the NBT SmolMC honours.
-#[derive(Clone, Copy, Debug, PartialEq)]
+// `Marker { name: Option<String> }` (a `CustomName`) is not `Copy`, so the
+// enum is `Clone` only; every consumer moves `what` into a single match.
+#[derive(Clone, Debug, PartialEq)]
 pub enum Summoned {
     /// `PrimedTnt`: `fuse` (default 80) and `Motion`.
     Tnt {
@@ -498,8 +512,12 @@ pub enum Summoned {
     BlockDisplay,
     ItemDisplay,
     TextDisplay,
-    /// `marker`: never sent to clients, but attackable by id.
-    Marker,
+    /// `marker`: never sent to clients, but attackable by id. `CustomName`
+    /// NBT (`Entity.customName`) is kept for `getDisplayName` (death
+    /// messages, `/damage ... by`).
+    Marker {
+        name: Option<String>,
+    },
     /// `interaction`: `response` NBT (default true) decides
     /// `skipAttackInteraction`.
     Interaction {
@@ -514,6 +532,16 @@ pub enum Summoned {
     ExperienceOrb {
         value: i32,
     },
+}
+
+/// A world-simulated entity as [`WorldOp::QuerySim`] reports it: the
+/// registry kind, position and the recorded `Interaction.attack`
+/// (`PlayerAction`: attacker UUID + game time).
+pub struct SimEntityInfo {
+    pub id: i32,
+    pub kind: &'static str,
+    pub position: [f64; 3],
+    pub attack: Option<([u8; 16], i64)>,
 }
 
 /// A world's clock as `/time` sees it.
@@ -630,6 +658,13 @@ pub enum PlayerOp {
         /// the first living match and fills `cause.causing`/`direct`
         /// (`EntityArgument.getEntity`).
         by_mob: Option<mobs::MobKind>,
+        /// `by <sim entity>` for a player target (`DamageCommand`'s `by`
+        /// takes `EntityArgument.entity()`, any entity — a marker is not a
+        /// `MobKind`): the entity-type registry path; the hub resolves the
+        /// first world-simulated entity of that kind and fills
+        /// `cause.causing`/`direct` plus the source position
+        /// (`DamageSource.getSourcePosition`).
+        by_sim: Option<String>,
         /// `damage ... at <location>`: the source position.
         at: Option<[f64; 3]>,
         /// The command source's level differs from the target's world:
@@ -1729,13 +1764,8 @@ impl InstanceDir {
         // joiner enters `players` and `updateSleepingPlayerList` runs. The
         // recount is deferred to the next world pass so the announcement
         // lands after the joiner becomes visible to the existing members
-        // (the join-row window); the content is identical either way. Pull
-        // the sleep deadline forward so the pass runs promptly instead of
-        // waiting for a deep-sleep deadline that may be 101 ticks out.
+        // (the join-row window); the content is identical either way.
         self.sleep_join_pending = true;
-        let now = Instant::now();
-        let pull = now + sleep::TICK;
-        self.sleep_due = Some(self.sleep_due.map_or(pull, |d| d.min(pull)));
         let ui_pkts = self.ui.sync_to_joiner();
         if !ui_pkts.is_empty() {
             self.critical(entity, gameplay::Delivery::packets(None, ui_pkts));
