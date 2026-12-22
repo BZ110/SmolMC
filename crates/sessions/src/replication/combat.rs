@@ -907,7 +907,7 @@ impl InstanceDir {
     /// tick. `LivingEntity.igniteForTicks` (`LivingEntity.java:4342-4344`)
     /// scales the duration by the victim's `BURNING_TIME` attribute
     /// (Fire Protection's `add_multiplied_base` on worn armor) with `ceil`.
-    pub(crate) fn ignite_player(&self, target: i32, ticks: i32) {
+    pub(crate) fn ignite_player(&mut self, target: i32, ticks: i32) {
         if let Some(shared) = self.members.get(&target).and_then(|m| m.game.clone()) {
             let mut game = shared.lock().unwrap();
             if !game.dead {
@@ -915,7 +915,35 @@ impl InstanceDir {
                     crate::enchant::burning_time_multiplier(&game.inventory.slots[5..9]);
                 let ticks = (ticks as f32 * multiplier).ceil() as i32;
                 if game.fire_ticks < ticks {
+                    let ignites = game.fire_ticks == 0;
                     game.fire_ticks = ticks;
+                    if ignites {
+                        let out_of_pass = self.members[&target].hazard_pass_tick
+                            == Some(self.current_game_time(Instant::now()));
+                        if out_of_pass {
+                            // The ignite landed in a tick whose hazard pass
+                            // already ran (attack commands and sweeps are
+                            // processed between passes). Vanilla sets the
+                            // on-fire flag on the victim's next `baseTick`
+                            // (`Entity.java:603`) and flushes it in the same
+                            // tick's `ChunkMap` pass (`ServerLevel.java:443`
+                            // → `ChunkMap.java:1367` →
+                            // `ServerEntity.sendDirtyEntityData` :410-417 →
+                            // `sendToTrackingPlayersAndSelf` :1560-1568):
+                            // delivery one tick after ignition, independent
+                            // of the pass phase. The apply-then-mark hazard
+                            // transition publishes on mark+1 — here two ticks
+                            // after the ignition, outside the vanilla window.
+                            // Mark the member so the next pass publishes the
+                            // transition in the marking pass itself. An
+                            // in-pass ignite (mob weapon hit, projectile:
+                            // inside the pass, before its hazard sub-pass)
+                            // keeps the mark/apply split — the pass marks and
+                            // the next publishes, exactly one tick later.
+                            self.members.get_mut(&target).unwrap()
+                                .fire_ignite_between_passes = true;
+                        }
+                    }
                 }
             }
         }
@@ -4087,6 +4115,18 @@ impl InstanceDir {
             let pose = member.pending.lock().unwrap().latest.state;
             let p = pose.position;
             let (water, lava, in_fire) = hazard_contact(&ctx.terrain, pose);
+            // Per-pass bookkeeping (same pattern as `lava_prev_pass`): record
+            // this pass's world tick for the member and consume the mark
+            // `ignite_player` may have set for an out-of-pass ignition.
+            let pass_tick = self.current_game_time(now);
+            let fire_ignite_between = self
+                .members
+                .get_mut(&id)
+                .map(|m| {
+                    m.hazard_pass_tick = Some(pass_tick);
+                    std::mem::replace(&mut m.fire_ignite_between_passes, false)
+                })
+                .unwrap_or(false);
             // `Entity.checkInsideBlocks` sweeps the movement segment every
             // tick, so leaving lava re-ignites even when THIS pass observes
             // the post-move pose: swap in this pass's contact and keep the
@@ -4393,6 +4433,19 @@ impl InstanceDir {
                 let burning = game.fire_ticks > 0;
                 if burning != game.on_fire_flag {
                     game.fire_flag_pending = Some(burning);
+                    // `fire_ignite_between`: the mark comes from an ignition
+                    // that landed between passes (see `ignite_player`).
+                    // Vanilla flushes that dirty flag in the SAME tick's
+                    // `ChunkMap` pass, so publish it here — not one pass
+                    // later. In-pass ignitions keep the mark/apply split:
+                    // the flag lands on the pass after this one (vanilla
+                    // `baseTick` marks, the same tick's `entityManager.tick`
+                    // flushes; delivery one tick after the attack tick).
+                    if fire_ignite_between {
+                        game.on_fire_flag = burning;
+                        bcast_pkts.push(pvp::entity_shared_flags(id, game.shared_flags()));
+                        game.fire_flag_pending = None;
+                    }
                 }
 
                 // `ServerPlayer.doTick` criteria: compare every tick, reach

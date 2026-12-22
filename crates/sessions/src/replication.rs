@@ -1598,6 +1598,16 @@ struct Member {
     /// `sim_player_fluid_contact` flips `game.in_lava` between passes and
     /// must not update this — it would erase the previous pass's observation.
     lava_prev_pass: bool,
+    /// Set by `ignite_player` when a 0→>0 `fire_ticks` transition landed in
+    /// a tick whose hazard pass already ran for this member
+    /// (`hazard_pass_tick` == the ignite's world tick): the next pass must
+    /// publish the on-fire flag transition in the marking pass itself
+    /// (vanilla flushes the dirty flag in the same tick's `ChunkMap` pass).
+    /// Consumed by `sim_tick_hazards`.
+    fire_ignite_between_passes: bool,
+    /// World tick (`InstanceDir::current_game_time`) of the latest hazard
+    /// pass that processed this member; `None` = no pass yet.
+    hazard_pass_tick: Option<i64>,
 }
 
 impl InstanceDir {
@@ -1729,6 +1739,8 @@ impl InstanceDir {
                 critical,
                 presence: social.as_ref().map(|s| Arc::clone(&s.presence)),
                 lava_prev_pass: false,
+                fire_ignite_between_passes: false,
+                hazard_pass_tick: None,
             },
         );
         if resume_fluids && let Some(ctx) = self.world_ctx() {
