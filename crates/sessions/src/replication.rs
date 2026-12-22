@@ -1770,8 +1770,13 @@ impl InstanceDir {
         // joiner enters `players` and `updateSleepingPlayerList` runs. The
         // recount is deferred to the next world pass so the announcement
         // lands after the joiner becomes visible to the existing members
-        // (the join-row window); the content is identical either way.
+        // (the join-row window); the content is identical either way. Pull
+        // the sleep deadline forward so the pass runs promptly instead of
+        // waiting for a deep-sleep deadline that may be 101 ticks out.
         self.sleep_join_pending = true;
+        let now = Instant::now();
+        let pull = now + sleep::TICK;
+        self.sleep_due = Some(self.sleep_due.map_or(pull, |d| d.min(pull)));
         let ui_pkts = self.ui.sync_to_joiner();
         if !ui_pkts.is_empty() {
             self.critical(entity, gameplay::Delivery::packets(None, ui_pkts));
