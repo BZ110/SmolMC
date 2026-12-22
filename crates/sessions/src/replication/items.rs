@@ -1289,7 +1289,7 @@ mod tests {
         }
     }
     #[test]
-    fn independent_directories_isolate_items_and_slow_viewers_fail_closed() {
+    fn independent_directories_isolate_items_and_shed_overflow_without_closing() {
         let (mut a, _ga, mut inbox) = fixture();
         let (mut b, gb, _ib) = fixture();
         spawn(&mut a, block(1), [8., 64., 8.], Duration::ZERO);
@@ -1301,8 +1301,20 @@ mod tests {
         for _ in 0..=gameplay::QUEUE {
             a.critical(1, gameplay::Delivery::packets(None, vec![vec![1]]));
         }
-        assert!(*inbox.closed.borrow_and_update());
-        assert_eq!(a.metrics.slow_viewers.load(Relaxed), 1);
+        // Approved D4 contract (option B), critical-delivery half: overflow
+        // SHEDS — the session stays alive, the shed is counted, and the
+        // inbox is NOT closed (the replaced fail-closed test encoded the
+        // prototype's by-design delta as a failure). The rate-limiter half of
+        // the contract — bounded consecutive-window sheds, then escalation to
+        // a vanilla-reason kick — is asserted in lib.rs by
+        // `rate_window_sheds_the_257th_packet_and_resumes_after_window_reset`,
+        // `rate_window_escalates_to_kick_after_n_consecutive_shed_windows`,
+        // and `rate_kick_carries_vanilla_reason_key`.
+        assert!(!*inbox.closed.borrow_and_update());
+        assert_eq!(a.metrics.slow_viewers.load(Relaxed), 0);
+        assert_eq!(a.metrics.critical_shed.load(Relaxed), 1);
+        // Directory isolation preserved: the untouched directory sheds nothing.
+        assert_eq!(b.metrics.critical_shed.load(Relaxed), 0);
     }
     #[test]
     fn reliable_payload_leases_bound_readers_and_release_shared_charges() {

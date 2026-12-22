@@ -544,6 +544,18 @@ struct Attributed {
 }
 
 impl InstanceDir {
+    /// PROTOTYPE D1/D2 (delivery-budget shed): critical-delivery overflow
+    /// (reliable-byte reserve failure, per-member batch overflow, or a full
+    /// critical queue) drops the event and counts it instead of closing the
+    /// member. Bounded memory is preserved by the existing budgets/queues;
+    /// one burst can no longer tear down the session (and with it the
+    /// world-sim scheduling for live entities).
+    fn shed_critical(&self, id: i32, reason: &str) {
+        let n = self.metrics.critical_shed.fetch_add(1, Relaxed);
+        if n % 1024 == 0 {
+            eprintln!("critical_shed member={id} reason={reason} total={}", n + 1);
+        }
+    }
     pub(super) fn flush_critical_batch(&self) {
         if let Some(batch) = self.critical_batch.take() {
             for (id, batch) in batch {
@@ -562,14 +574,12 @@ impl InstanceDir {
             if pending.events.len() < 128 && pending.bytes + bytes <= 65536 {
                 pending.bytes += bytes;
                 pending.events.push(message);
-            } else if let Some(m) = self.members.get(&id) {
-                let open = m.critical.as_ref().is_some_and(|tx| !tx.is_closed());
-                if !m.closed.send_replace(true) && open {
-                    self.metrics.slow_viewers.fetch_add(1, Relaxed);
-                }
-                if open {
-                    m.wake.notify_one();
-                }
+            } else if self.members.contains_key(&id) {
+                // PROTOTYPE D2: per-member batch overflow sheds the event.
+                // MINOR c: a member that is already gone drops silently
+                // (pre-existing semantics); the shed metric counts real
+                // members only.
+                self.shed_critical(id, "batch");
             }
             return;
         }
@@ -592,10 +602,14 @@ impl InstanceDir {
             Arc::clone(&self.reliable_bytes),
             bytes,
         ) else {
-            if !member.closed.send_replace(true) {
-                self.metrics.slow_viewers.fetch_add(1, Relaxed);
-            }
-            member.wake.notify_one();
+            // PROTOTYPE D1: reserve failure sheds the event (see
+            // [`InstanceDir::shed_critical`]). MINOR d (verified bounded):
+            // a successful reserve holds a `PacketCharge` permit against the
+            // per-member AND per-instance reliable-bytes budgets; a stalled
+            // reader retains its reservation until the member closes (the
+            // permit drops with the reader's charge), so retention is capped
+            // by those budgets — no unbounded growth.
+            self.shed_critical(id, "reserve");
             return;
         };
         match tx.try_send(gameplay::Delivery::Charged {
@@ -604,10 +618,8 @@ impl InstanceDir {
         }) {
             Ok(()) => {}
             Err(mpsc::error::TrySendError::Full(_)) => {
-                if !member.closed.send_replace(true) {
-                    self.metrics.slow_viewers.fetch_add(1, Relaxed);
-                }
-                member.wake.notify_one();
+                // PROTOTYPE D2: a full critical queue sheds the event.
+                self.shed_critical(id, "full");
             }
             Err(mpsc::error::TrySendError::Closed(_)) => {
                 member.closed.send_replace(true);

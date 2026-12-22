@@ -45,6 +45,9 @@ mod storage;
 // Opt-in vanilla behavioral parity suite; see docs/vanilla-likeness/README.md.
 #[cfg(all(test, unix, feature = "vanilla-likeness"))]
 mod vanilla_likeness;
+// OPTIMIZER LANE: TNT scaling probe (test-only, opt-in via #[ignore]).
+#[cfg(all(test, unix, feature = "vanilla-likeness"))]
+mod perf_tnt;
 #[cfg(unix)]
 pub mod world_save;
 mod worlds;
@@ -224,6 +227,8 @@ pub struct Metrics {
     movements: AtomicU64,
     flight_changes: AtomicU64,
     slow_viewers: AtomicU64,
+    critical_shed: AtomicU64,
+    rate_shed: AtomicU64,
     chat_deliveries: AtomicU64,
     chat_messages: AtomicU64,
     replica_updates: AtomicU64,
@@ -253,6 +258,8 @@ pub struct Snapshot {
     pub movements: u64,
     pub flight_changes: u64,
     pub slow_viewers: u64,
+    pub critical_shed: u64,
+    pub rate_shed: u64,
     pub chat_deliveries: u64,
     pub chat_messages: u64,
     pub replica_updates: u64,
@@ -283,6 +290,8 @@ impl Metrics {
             movements: self.movements.load(Relaxed),
             flight_changes: self.flight_changes.load(Relaxed),
             slow_viewers: self.slow_viewers.load(Relaxed),
+            critical_shed: self.critical_shed.load(Relaxed),
+            rate_shed: self.rate_shed.load(Relaxed),
             chat_deliveries: self.chat_deliveries.load(Relaxed),
             chat_messages: self.chat_messages.load(Relaxed),
             replica_updates: self.replica_updates.load(Relaxed),
@@ -294,6 +303,79 @@ impl Metrics {
             visible_edges: self.visible_edges.load(Relaxed),
             active_replicas: self.active_replicas.load(Relaxed),
         }
+    }
+}
+
+/// PROTOTYPE D4 → option B: the play packet-rate guard as a bounded
+/// consecutive-window escalation.
+///
+/// The base guard (`packets > 256` per real-time second → `invalid(...)`)
+/// ended the session on the first excess packet; the D4 prototype shed every
+/// excess packet unbounded. Option B keeps both guarantees: a finite burst is
+/// shed-and-counted (session survives; teardown would empty the member list
+/// and freeze live sim entities — the recorded world-sim freeze), while a
+/// sustained flood escalates to a vanilla-style kick after at most
+/// [`RATE_SHED_WINDOW_LIMIT`] consecutive shedding windows.
+///
+/// N rationale: the recorded probe burst was ≤257 commands, which a
+/// congestion-paced flush spans across at most 2 real-time windows; N=3
+/// covers that pattern with one window of margin while bounding a sustained
+/// flood to ~3 s (≈768 excess packets) before the kick.
+const RATE_SHED_WINDOW_LIMIT: u32 = 3;
+
+#[derive(Debug, PartialEq, Eq)]
+enum RateAction {
+    /// Within the per-window budget: process normally.
+    Process,
+    /// Excess within the consecutive-window budget: drop + count.
+    Shed,
+    /// The consecutive-window budget is exhausted: escalate to a kick.
+    Kick,
+}
+
+/// Per-connection rate state for the play loop (see [`RateAction`]).
+struct RateWindow {
+    start: Instant,
+    packets: usize,
+    /// Completed consecutive windows that each shed at least once.
+    shed_windows: u32,
+    shed_this_window: bool,
+}
+
+impl RateWindow {
+    fn new(now: Instant) -> Self {
+        Self {
+            start: now,
+            packets: 0,
+            shed_windows: 0,
+            shed_this_window: false,
+        }
+    }
+
+    /// Classify one packet arriving at `now`, advancing the 1-s window
+    /// (folding a completed shedding window into [`Self::shed_windows`]).
+    /// Mirrors the base guard's ordering: window reset, then count, then the
+    /// `> 256` check.
+    fn observe(&mut self, now: Instant) -> RateAction {
+        if now.duration_since(self.start) >= Duration::from_secs(1) {
+            self.shed_windows = if self.shed_this_window {
+                self.shed_windows + 1
+            } else {
+                0
+            };
+            self.shed_this_window = false;
+            self.start = now;
+            self.packets = 0;
+        }
+        self.packets += 1;
+        if self.packets > 256 {
+            if self.shed_windows >= RATE_SHED_WINDOW_LIMIT {
+                return RateAction::Kick;
+            }
+            self.shed_this_window = true;
+            return RateAction::Shed;
+        }
+        RateAction::Process
     }
 }
 
@@ -2572,7 +2654,35 @@ impl Service {
         }
         Err(invalid("too many configuration packets"))
     }
+    /// PROTOTYPE diagnostic wrapper (SMOLMC_PLAY_LOG): the harness calls
+    /// `play` directly, so the exit log lives here rather than in `handle`.
+    /// No effect when the env var is unset.
     async fn play(
+        &self,
+        connection: &mut Connection,
+        context: &ConnectionContext,
+        entity: i32,
+        profile: Arc<login::Profile>,
+        instance: WorldId,
+    ) -> io::Result<()> {
+        let log = std::env::var_os("SMOLMC_PLAY_LOG").is_some();
+        if log {
+            eprintln!("play_start connection={}", context.id);
+        }
+        let result = self
+            .play_inner(connection, context, entity, profile, instance)
+            .await;
+        if log {
+            match &result {
+                Ok(()) => eprintln!("play_exit connection={} ok=true", context.id),
+                Err(error) => {
+                    eprintln!("play_exit connection={} error={error:?}", context.id)
+                }
+            }
+        }
+        result
+    }
+    async fn play_inner(
         &self,
         connection: &mut Connection,
         context: &ConnectionContext,
@@ -2893,11 +3003,24 @@ impl Service {
         let mut viewer_due = Instant::now();
         let mut scratch =
             Vec::with_capacity(self.stone.as_ref().map_or(0, |s| s.shared_bytes() + 9));
-        let mut window = Instant::now();
-        let mut packets = 0usize;
+        let mut rate = RateWindow::new(Instant::now());
         let mut sent_center = player.view.center();
+        // PROTOTYPE diagnostic (SMOLMC_PLAY_HEARTBEAT): branch-activity
+        // counters that locate a stuck `play` loop. No effect when unset.
+        let hb_on = std::env::var_os("SMOLMC_PLAY_HEARTBEAT").is_some();
+        let mut hb_iter = 0u64;
+        let mut hb_crit = 0u64;
+        let mut hb_in = 0u64;
+        let mut hb_cmd = 0u64;
         loop {
             let now = Instant::now();
+            // MINOR b: diagnostics counters only advance when enabled.
+            if hb_on {
+                hb_iter += 1;
+            }
+            if hb_on && hb_iter % 64 == 0 {
+                eprintln!("play_loop iter={hb_iter} crit={hb_crit} in={hb_in} cmd={hb_cmd}");
+            }
             if corpse_due.is_some_and(|due| now >= due) {
                 corpse_due = None;
                 // `LivingEntity.tickDeath`: `broadcastEntityEvent(60)`
@@ -3029,6 +3152,21 @@ impl Service {
                 }
             }
             if *inbox.closed.borrow() {
+                // PROTOTYPE diagnostic (close-check, MINOR a: gated behind
+                // SMOLMC_PLAY_LOG — the reason label was a hardcoded guess):
+                // any delivery path that marks the member closed ends the
+                // session here. After D1/D2 the only remaining
+                // `slow_viewers` incrementer is the chat inbox
+                // (replication.rs deliver), so a nonzero count identifies the
+                // closing subsystem; `critical_shed` shows critical-path sheds
+                // that did NOT close the member.
+                if std::env::var_os("SMOLMC_PLAY_LOG").is_some() {
+                    let snap = self.metrics.snapshot();
+                    eprintln!(
+                        "session_closed slow_viewers={} critical_shed={} rate_shed={}",
+                        snap.slow_viewers, snap.critical_shed, snap.rate_shed
+                    );
+                }
                 return Err(io::Error::new(
                     io::ErrorKind::WouldBlock,
                     "slow replication/chat reader",
@@ -3912,8 +4050,14 @@ impl Service {
                 due = due.min(viewer_due);
             }
             let packet = tokio::select! {
-                _=tokio::time::sleep_until(due)=>continue,
+                _=tokio::time::sleep_until(due)=>{ if hb_on && hb_iter % 64 == 0 { eprintln!("play_sleep iter={hb_iter} due={due:?} crit={hb_crit} in={hb_in} cmd={hb_cmd}"); } continue },
                 event=critical_message(&mut inbox.critical)=>{
+                    if hb_on {
+                        hb_crit += 1;
+                    }
+                    if hb_on && hb_crit % 64 == 1 {
+                        eprintln!("play_critical n={hb_crit}");
+                    }
                     let (event,_charge)=match event? {gameplay::Delivery::Charged{payload,charge}=>(*payload,Some(charge)),event=>(event,None)};
                     let events=match event {gameplay::Delivery::Batch(events)=>events,event=>vec![event]};
                     for event in events {match event {
@@ -4044,16 +4188,47 @@ impl Service {
                     let packet=message.ok_or_else(||io::Error::other("replication directory closed"))?;
                     deadline(5,social::forward(&mut link,&packet,&mut peer_view,&inbox,&mut connection.outbound)).await?;continue;
                 },
-                packet=connection.inbound.read_packet()=>packet?,
+                packet=connection.inbound.read_packet()=>{{ if hb_on { hb_in += 1; } if hb_on && hb_in % 64 == 1 { eprintln!("play_inbound n={hb_in}"); } packet? }},
             };
             let now = Instant::now();
-            if now.duration_since(window) >= Duration::from_secs(1) {
-                window = now;
-                packets = 0;
-            }
-            packets += 1;
-            if packets > 256 {
-                return Err(invalid("Play packet rate exceeded"));
+            match rate.observe(now) {
+                RateAction::Process => {}
+                RateAction::Shed => {
+                    // PROTOTYPE D4 → option B (hybrid rate escalation): the
+                    // play packet-rate guard bounds inbound processing per
+                    // real-time second. Within the consecutive-window budget
+                    // ([`RATE_SHED_WINDOW_LIMIT`]) an excess packet is shed
+                    // and counted instead of ending the session: a session
+                    // teardown empties the member list, and `schedule_items`'
+                    // rest branch then excludes live sim entities (primed TNT
+                    // stops ticking) — the recorded world-sim freeze. The
+                    // guard's processing bound is unchanged.
+                    let n = self.metrics.rate_shed.fetch_add(1, Relaxed);
+                    if n % 1024 == 0 {
+                        eprintln!(
+                            "rate_shed connection={} reason=inbound total={}",
+                            context.id,
+                            n + 1
+                        );
+                    }
+                    continue;
+                }
+                RateAction::Kick => {
+                    // Option B escalation: the shed budget is exhausted
+                    // (N consecutive shedding windows), so this sustained
+                    // flood ends the session. Vanilla `RateKickingConnection`
+                    // kicks with `ClientboundDisconnect("disconnect.exceeded_packet_rate")`;
+                    // the same reason key is sent here (the base's generic
+                    // 0x20 reason is replaced AT THIS SITE only).
+                    deadline(
+                        5,
+                        connection
+                            .outbound
+                            .send(&social::kicked("disconnect.exceeded_packet_rate")),
+                    )
+                    .await?;
+                    return Err(social::closed("play packet rate exceeded"));
+                }
             }
             self.metrics.play_packets_observed.fetch_add(1, Relaxed);
             // Chat, chat options, the player list and suggestions
@@ -4475,8 +4650,17 @@ impl Service {
                         commands::report_unknown(&mut out, &source, &command);
                     }
                     if !deferred.is_empty() {
+                        if hb_on {
+                            hb_cmd += 1;
+                        }
+                        if hb_on {
+                            eprintln!("play_command_deferred start n={hb_cmd}");
+                        }
                         self.complete_commands(&source, command, deferred, &mut out)
                             .await;
+                        if hb_on {
+                            eprintln!("play_command_deferred done n={hb_cmd}");
+                        }
                     }
                     for line in &out.log {
                         eprintln!("command source={} {line}", profile.name);
@@ -5310,5 +5494,309 @@ mod tests {
         assert_eq!(network.snapshot().frame_bytes_retained, 0);
         assert_eq!(budget.available(), 1024 * 1024);
         assert_eq!(snapshot.authenticated, 0); // tests are not claimed as real logins
+    }
+
+    #[test]
+    fn rate_window_sheds_the_257th_packet_and_resumes_after_window_reset() {
+        // B2 regression (option B): the 257th packet in a window sheds —
+        // the session stays alive and the play loop counts it in
+        // `rate_shed` — and the window reset resumes normal processing.
+        // N is a locked product decision (validator B-round): pin it so a
+        // parameter change fails here first.
+        assert_eq!(RATE_SHED_WINDOW_LIMIT, 3);
+        let base = Instant::now();
+        let mut w = RateWindow::new(base);
+        for i in 0..256 {
+            assert_eq!(w.observe(base + Duration::from_millis(i)), RateAction::Process);
+        }
+        assert_eq!(w.observe(base + Duration::from_millis(500)), RateAction::Shed);
+        // Next second: the window resets and the full budget returns.
+        let next = base + Duration::from_secs(1);
+        assert_eq!(w.observe(next), RateAction::Process);
+        for i in 1..256 {
+            assert_eq!(
+                w.observe(next + Duration::from_millis(i)),
+                RateAction::Process
+            );
+        }
+        assert_eq!(w.observe(next + Duration::from_millis(500)), RateAction::Shed);
+    }
+
+    #[test]
+    fn rate_window_escalates_to_kick_after_n_consecutive_shed_windows() {
+        // B2 escalation (option B): N consecutive shedding windows are
+        // tolerated; the first excess packet beyond the budget in the NEXT
+        // consecutive shedding window escalates to Kick. A gap window resets
+        // the streak.
+        let base = Instant::now();
+        let mut w = RateWindow::new(base);
+        for window in 0..RATE_SHED_WINDOW_LIMIT {
+            let wstart = base + Duration::from_secs(window as u64);
+            for i in 0..256 {
+                assert_eq!(w.observe(wstart + Duration::from_millis(i)), RateAction::Process);
+            }
+            assert_eq!(w.observe(wstart + Duration::from_millis(500)), RateAction::Shed);
+        }
+        // Window N+1: budget processes, then the excess escalates.
+        let wstart = base + Duration::from_secs(RATE_SHED_WINDOW_LIMIT as u64);
+        for i in 0..256 {
+            assert_eq!(w.observe(wstart + Duration::from_millis(i)), RateAction::Process);
+        }
+        assert_eq!(w.observe(wstart + Duration::from_millis(500)), RateAction::Kick);
+
+        // Streak reset: a window without shedding breaks the run, so a later
+        // single-window burst sheds without escalating.
+        assert_eq!(RATE_SHED_WINDOW_LIMIT, 3);
+        let mut w2 = RateWindow::new(base);
+        for window in 0..RATE_SHED_WINDOW_LIMIT {
+            let wstart = base + Duration::from_secs(window as u64);
+            for i in 0..256 {
+                assert_eq!(w2.observe(wstart + Duration::from_millis(i)), RateAction::Process);
+            }
+            assert_eq!(w2.observe(wstart + Duration::from_millis(500)), RateAction::Shed);
+        }
+        let clean = base + Duration::from_secs(RATE_SHED_WINDOW_LIMIT as u64);
+        for i in 0..8 {
+            assert_eq!(w2.observe(clean + Duration::from_millis(i)), RateAction::Process);
+        }
+        let n1 = base + Duration::from_secs(RATE_SHED_WINDOW_LIMIT as u64 + 1);
+        for i in 0..256 {
+            assert_eq!(w2.observe(n1 + Duration::from_millis(i)), RateAction::Process);
+        }
+        assert_eq!(w2.observe(n1 + Duration::from_millis(500)), RateAction::Shed);
+    }
+
+    #[test]
+    fn rate_kick_carries_vanilla_reason_key() {
+        // Vanilla `RateKickingConnection` kicks with
+        // ClientboundDisconnect("disconnect.exceeded_packet_rate"); the
+        // escalation kick must carry that reason key (byte-level: play
+        // packet id 0x20, then the component NBT whose translate string is
+        // the vanilla key).
+        let key = "disconnect.exceeded_packet_rate";
+        let packet = crate::social::kicked(key);
+        assert_eq!(packet[0], crate::social::DISCONNECT);
+        let nbt = &packet[1..];
+        assert!(
+            nbt.windows(key.len()).any(|w| w == key.as_bytes()),
+            "kick packet must carry the vanilla reason key"
+        );
+        assert!(
+            nbt.windows(9).any(|w| w == b"translate"),
+            "the key must ride as a translate component"
+        );
+    }
+
+    /// Waits (real time, virtual clock frozen) until the server's `movements`
+    /// counter stops advancing for 5 consecutive 2 ms polls: the play loop has
+    /// drained the inbound burst. Bounded at 20 s. Uses `std::time::Instant`
+    /// explicitly — the crate-root `Instant` is tokio's (paused in harness
+    /// tests), which cannot age real time.
+    #[cfg(all(unix, feature = "vanilla-likeness"))]
+    async fn drain_settled(s: &crate::vanilla_likeness::harness::Server) -> u64 {
+        let mut last = u64::MAX;
+        let mut stable = 0;
+        let start = std::time::Instant::now();
+        loop {
+            tokio::task::yield_now().await;
+            tokio::task::spawn_blocking(|| std::thread::sleep(Duration::from_millis(2)))
+                .await
+                .unwrap();
+            let moves = s.service.metrics.snapshot().movements;
+            if moves == last {
+                stable += 1;
+                if stable >= 5 {
+                    return moves;
+                }
+            } else {
+                stable = 0;
+                last = moves;
+            }
+            if start.elapsed() > Duration::from_secs(20) {
+                panic!("HARNESS TIMEOUT: inbound burst never drained (movements={moves})");
+            }
+        }
+    }
+
+    /// M-MAJ loop test (burst leg): a REAL session over the REAL play loop.
+    /// A 3000-packet movement burst inside one rate window (the virtual clock
+    /// is frozen across the burst, so the window cannot roll mid-drain)
+    /// exceeds the 256-packet budget: the excess sheds (counted in
+    /// `rate_shed`), the session stays connected and healthy, and after the
+    /// window ages (21 virtual ticks > the 1 s window) a single packet
+    /// processes again (`movements` ticks) without shedding.
+    ///
+    /// The rate window reads the tokio clock, so under the harness's paused
+    /// virtual clock `s.tick(n)` ages it deterministically — no real-time
+    /// races. Join-phase packets consume an unknown small part of window 0's
+    /// budget, so the shed floor is the join-free bound `3000 - 256`.
+    ///
+    /// Kills M-LOOP-a (shed arm dropping without counting) and M-LOOP-b
+    /// (removing the `rate_shed.fetch_add`).
+    #[cfg(all(unix, feature = "vanilla-likeness"))]
+    #[tokio::test(start_paused = true)]
+    async fn rate_burst_sheds_the_excess_and_recovers_in_the_real_play_loop() {
+        use crate::vanilla_likeness::harness::backend::Backend;
+        use crate::vanilla_likeness::harness::packets::out;
+        use crate::vanilla_likeness::harness::Spec;
+        let b = Backend::smolmc(Spec::survival()).await;
+        let s = match &b {
+            Backend::SmolMc(s) => s,
+            Backend::Stock(_) => unreachable!(),
+        };
+        let c = b.join("RateBurst").await;
+        let pos = c.st().position.expect("join teleports the client");
+        let m0 = s.service.metrics.snapshot();
+
+        // Burst: 3000 movement packets (no chat/command throttle interferes),
+        // drained with the virtual clock frozen: one window, at most 256
+        // process (join packets may consume part of the budget), the rest
+        // sheds.
+        let burst: Vec<Vec<u8>> = (0..3000).map(|_| out::move_pos(pos, true)).collect();
+        c.send_all(burst);
+        let moves1 = drain_settled(s).await;
+
+        let m1 = s.service.metrics.snapshot();
+        assert!(
+            m1.rate_shed >= m0.rate_shed + 2744,
+            "3000-packet burst must shed at least 3000-256=2744: rate_shed {} -> {}",
+            m0.rate_shed,
+            m1.rate_shed
+        );
+        assert!(
+            moves1 <= m0.movements + 256,
+            "the window budget must cap processing at 256: movements {} -> {}",
+            m0.movements,
+            moves1
+        );
+        assert!(
+            moves1 >= m0.movements + 226,
+            "the budget must still process most of the burst: movements {} -> {}",
+            m0.movements,
+            moves1
+        );
+        // The session survives the shed: connected, no Disconnect, still in.
+        assert!(
+            c.st().closed.is_none(),
+            "shed must not close the session: {:?}",
+            c.st().closed
+        );
+        assert_eq!(m1.active_sessions, 1, "the session stays active");
+
+        // Age the window (21 ticks > 1 s), then one packet processes again
+        // (the `movements` counter is the proof) and nothing sheds. Aging
+        // traffic (client auto-replies to server packets during the ticks)
+        // is absorbed before the baseline: pre-boundary arrivals may shed
+        // while the burst counter is still over budget — that is the old
+        // window's semantics, not the reset's.
+        s.tick(21).await;
+        drain_settled(s).await;
+        let m_mid = s.service.metrics.snapshot();
+        c.send_all(vec![out::move_pos(pos, true)]);
+        drain_settled(s).await;
+        let m2 = s.service.metrics.snapshot();
+        assert_eq!(
+            m2.movements,
+            m_mid.movements + 1,
+            "the post-reset packet must process"
+        );
+        assert_eq!(
+            m2.rate_shed, m_mid.rate_shed,
+            "the post-reset packet must not shed"
+        );
+        assert!(c.st().closed.is_none());
+    }
+
+    /// M-MAJ loop test (flood leg): sustained excess through the REAL play
+    /// loop. Up to [`RATE_SHED_WINDOW_LIMIT`] consecutive shedding windows
+    /// are tolerated (N = 3, pinned below); the first excess packet after
+    /// that escalates at the REAL call site: the client RECEIVES
+    /// `ClientboundDisconnect` carrying the vanilla
+    /// `disconnect.exceeded_packet_rate` reason key, and the connection
+    /// closes.
+    ///
+    /// Windows are aged with virtual ticks (the rate window reads the tokio
+    /// clock): each burst drains inside its window (clock frozen), then
+    /// `tick(21)` ages the window, so the fold/streak sequence is fully
+    /// deterministic — no real-time races.
+    ///
+    /// Kills M-B2k (wrong/absent reason key at the call site) and M-LOOP-c
+    /// (kick arm degraded to shed/continue).
+    #[cfg(all(unix, feature = "vanilla-likeness"))]
+    #[tokio::test(start_paused = true)]
+    async fn rate_flood_escalates_to_vanilla_reason_kick_in_the_real_play_loop() {
+        assert_eq!(RATE_SHED_WINDOW_LIMIT, 3, "the approved N");
+        use crate::vanilla_likeness::harness::backend::Backend;
+        use crate::vanilla_likeness::harness::packets::out;
+        use crate::vanilla_likeness::harness::packets::Cb;
+        use crate::vanilla_likeness::harness::Spec;
+        let b = Backend::smolmc(Spec::survival()).await;
+        let s = match &b {
+            Backend::SmolMc(s) => s,
+            Backend::Stock(_) => unreachable!(),
+        };
+        let c = b.join("RateFlood").await;
+        let pos = c.st().position.expect("join teleports the client");
+        let m0 = s.service.metrics.snapshot();
+        let mark = c.mark();
+
+        // Windows 0..N-1: each burst sheds inside its window; the session
+        // lives. After each burst, age the window so the next burst's first
+        // packet folds the shed flag into the streak.
+        let mut prev_moves = m0.movements;
+        for window in 0..RATE_SHED_WINDOW_LIMIT {
+            let pkt: Vec<Vec<u8>> = (0..320).map(|_| out::move_pos(pos, true)).collect();
+            c.send_all(pkt);
+            let moves = drain_settled(s).await;
+            let m = s.service.metrics.snapshot();
+            assert!(
+                m.rate_shed > m0.rate_shed,
+                "window {window} must shed while the session lives"
+            );
+            assert!(
+                c.st().closed.is_none(),
+                "window {window}: the shed budget must keep the session alive"
+            );
+            assert!(
+                moves > prev_moves,
+                "window {window}: the burst must have processed packets"
+            );
+            prev_moves = moves;
+            s.tick(21).await; // age the window: 21 ticks > the 1 s window
+        }
+
+        // Window N: the budget processes, then the first excess escalates at
+        // the real call site.
+        let pkt: Vec<Vec<u8>> = (0..320).map(|_| out::move_pos(pos, true)).collect();
+        c.send_all(pkt);
+        drain_settled(s).await;
+
+        // The client RECEIVES the vanilla reason key through the real call
+        // site (parsed Disconnect carries the translate key; the byte-level
+        // key shape is asserted by the classifier test above).
+        let events = c.events_since(mark);
+        let reasons: Vec<_> = events
+            .iter()
+            .filter_map(|e| match &e.pkt {
+                Cb::Disconnect { reason } => Some(reason.translate_key()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            reasons,
+            [Some("disconnect.exceeded_packet_rate")],
+            "the flood kick must carry the vanilla RateKickingConnection key; events: {events:?}"
+        );
+        assert!(
+            c.st().closed.is_some(),
+            "the connection must close after the reason kick"
+        );
+        let m1 = s.service.metrics.snapshot();
+        assert!(
+            m1.rate_shed >= m0.rate_shed + RATE_SHED_WINDOW_LIMIT as u64,
+            "at least N shedding windows must have counted before the kick: rate_shed {} -> {}",
+            m0.rate_shed,
+            m1.rate_shed
+        );
     }
 }
