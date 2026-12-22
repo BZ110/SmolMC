@@ -86,12 +86,30 @@ Logs in `/tmp/vl-work/t41_fire_logs/`:
 - Design (b) interim (superseded): `fix_family_run1..11.log` (14/14 ×11),
   `fix_standalone_run1..10.log` (10/10), `gate_d_14family.log` (zombie NEW
   RED — the rejection evidence).
-- Design (c): `fixc_family_run1..11.log`, `fixc_standalone_run1..10.log`,
-  `gate_c_*.log`, `gate_d_14family_c.log` + `gate_d_fails_c.txt` (corrected
-  family list incl. `edge_mobs_zombie::` — the earlier `edge_mobcfg_zombie::`
-  was a typo silently dropping that family), `gate_e_mobcfg_weapons.log`,
-  `gate_f_full_combat.log`.
-- Mutation (throwaway `t41_mut`, fix reverted to `.pre`): see mutation table.
+- Design (c) final: `fixc_family_run1.log` (verification) +
+  `fixc_family_run2..11.log` (loaded battery) = **11/11 runs 14/14 green**;
+  `fixc_standalone_run1..10.log`
+  **10/10 green**; `gate_c_*.log` (knockback_fire 22P/0F/7ign,
+  defense_support 0 tests — support module, defense_totem 7P/0F/2ign);
+  `gate_d_14family_c.log` + `gate_d_fails_c.txt` — corrected family list
+  (`edge_mobs_zombie::`; the earlier `edge_mobcfg_zombie::` typo silently
+  dropped that family: 413 vs 448 selected): **448 sel / 257P / 0F /
+  191 ignored**, `fire_aspect_1_zombie_fire_ticks_exact ... ok`, diff vs
+  `/tmp/s95_gate_fails.txt` = the 2 s95 rows fixed, **no new reds**;
+  `gate_e_mobcfg_weapons.log` **17P/0F/16ign**;
+  `gate_f_full_combat.log` **FULL combat: 2670 passed / 0 failed / 960
+  ignored** (exit 0).
+
+### Mutation table (throwaway `t41_mut`, fix reverted to `.pre` bytes; MD5-verified identical to base tree)
+
+| Side | Bytes | Target row | Sibling control (`fire_aspect_ii`) | Result |
+|---|---|---|---|---|
+| baseline (fixed) | `t41_fire` | green ×11 loaded (14/14 family each) + ×10 standalone | green | PASS |
+| mutant (reverted) | `t41_mut` (`mut_family_run1..3.log`, threads=2) | **FAILED ×3/3** — `left: None right: Some(1)` at `enchantments_totem.rs:677`, 13P/1F each | green (phase-good under the 2-pass model) | **KILLED** |
+
+The mutant failure is the mutant-specific behavioral assertion (not compile/
+timeout/setup); the sibling row is green on both sides, so it is a control,
+not a kill witness.
 
 ## LIMITs
 
