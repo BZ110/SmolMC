@@ -215,8 +215,15 @@ async fn totem_saves_from_lethal_melee_hit_in_mainhand() {
         "Fire Resistance packet must advertise 800 ticks"
     );
 
-    // Player declares absorption after the eight Entity and seven LivingEntity fields.
-    let abs_meta = f.b.st().self_meta.get(&15).cloned();
+    // Player declares absorption after the eight Entity (0-7), seven
+    // LivingEntity (8-14) and two Avatar (15-16) fields: `DATA_PLAYER_ABSORPTION_ID`
+    // is index 17 (`world/entity/{Entity,LivingEntity,Avatar,player/Player}.java`
+    // defineId order; `Player.java:140`, `AbsorptionMobEffect.onEffectStarted`
+    // sets `max(current, 4 * (1 + amplifier))` = 8.0 for Absorption II,
+    // `world/effect/AbsorptionMobEffect.java:23-25`; same index as
+    // `edge_defense_support::own_absorption`, stock-witnessed by
+    // `edge_defense_totem::stock_exactly_lethal_hit_pops_totem_and_first_health_is_two`).
+    let abs_meta = f.b.st().self_meta.get(&17).cloned();
     assert_eq!(
         abs_meta,
         Some(MetaValue::Float(8.0)),

@@ -222,3 +222,81 @@ stock (real-time player ticks), the empty-stack shield break (no block
 sound), TNT lethality without armor, and the `/attribute` console text.
 
 No shared harness file or existing test was edited.
+
+## Production fix (t40_totem, 2026-12-22): totem-pop SetHealth leak via the food-tick compare
+
+**Defect (resolved in this copy):** `edge_defense_totem::exactly_lethal_hit_pops_totem_and_first_health_is_two`
+was deterministically red at cbcee4e (observed health_values `[1.0, 2.0]`; the vanilla contract
+requires the first post-pop SetHealth to be exactly `2.0`). The s95 baseline (2026-12-21 23:30)
+predates the regression: the row passed there and first broke with the post-s95 per-tick
+`FoodData.tick` stream commits (e.g. `fb7617b` SF-1), so it never appears in `/tmp/s95_full_fails.txt`.
+
+**Vanilla contract:** `LivingEntity.checkTotemDeathProtection`
+(`unz/net/minecraft/world/entity/LivingEntity.java:1510-1545`) sets health 1.0, applies the
+`DeathProtection` effects and broadcasts entity event 35 — it sends NO SetHealth at the pop.
+`ServerPlayer.doTick` (`unz/net/minecraft/server/level/ServerPlayer.java:741-778`) runs
+`super.tick()` (which ticks effects: Regeneration II, duration 900, interval `50 >> amp` = 25,
+`900 % 25 == 0` → heal 1.0 on the first effect tick — `RegenerationMobEffect.java`) BEFORE its
+single `lastSentHealth` compare, so the first synced health is 2.0; 1.0/0.0 are never sendable
+because the effects run inside the SAME doTick as the health compare.
+
+**Root cause (SmolMC):** one doTick is split into independent deadline branches in
+`process_block_deadlines` (`replication/combat.rs`): effects-tick → pending-pop → absorption →
+food-tick. A food-tick pass (chain branch `food_sync` call, or the move-path twin `lib.rs`) that
+lands while the pop is unresolved (`pending_pop_health_at` set and health still the pop value)
+compared the post-pop health (1.0) against the pre-pop `last_sent_health` (7.0) and emitted
+SetHealth(1.0) before the effects/pending-pop branches carried the post-heal sync. Observed
+instance (probe log `/tmp/vl-work/t40_probe1.log` lines 355-364): the `SetVitals` control op
+(`replication/ui.rs:763-787`) arms `food_tick_at` via `arm_food_tick` WITHOUT a
+`sync_block_deadline` heap registration, so for an idle player the armed deadline stays stale
+until the next sync trigger; the totem pop's damage path is that trigger — its
+`sync_block_deadline` re-registers `min(next_survival_deadline)`, which is the stale
+`food_tick_at` (3.3 s in the past), and the due pass consumes it AFTER the pop: effects branch
+skipped (`next_due` = pop+50 ms > now), pending-pop skipped (`pop_at` > now), food branch fired
+(`food_tick_at == at`) → SetHealth(1.0) leaked while `pending_pop_health_at` was still in the
+future. Both players' fixture-armed food entries were consumed in the same post-pop burst, so
+this is the general fixture pattern, not a one-off race.
+
+**Fix (owned regions only):** `gameplay.rs::food_sync` — while
+`pending_pop_health_at.is_some() && pending_pop_health == Some(health)`, the compare suppresses
+the emission (the pre-heal post-pop health is never sendable); the effects/pending-pop branch
+carries that doTick's health sync, and its `health_packet` also carries the current food/sat, so
+no food-only delta is lost. `food_sync` is the only SetHealth compare shared by both loci
+(`replication/combat.rs` food-tick branch and the `lib.rs` move-path twin), so both are covered
+by the single change; `replication/combat.rs` and `lib.rs` are byte-identical to their `.pre`
+snapshots. No drain budget, wake throttle or AIMD knob touched. Food-only deltas
+(starvation/saturation flips) with NO pending pop still emit.
+
+**Evidence (all on the fixed copy; revision cbcee4e + this one hunk):**
+- Baseline (no fix): target row red `first SetHealth after the pop ...: [1.0, 2.0]`, exit 101
+  (runner `test-fzqanqp_`). Fixed: green, exit 0 (runner `test-reif94hm`).
+- Mutation (gate 5, `smolmc_mutation`, status `killed`, evidence `mutation-ib83jt31`):
+  baseline-target pass; baseline-control `hit_leaving_one_ulp_does_not_pop_totem` pass;
+  mutant-target expected-failure matched `first SetHealth after the pop`; mutant-control pass;
+  source restored.
+- Phase pair, move-path phase (throwaway `/tmp/vl-work/t40_phase`, test added THERE only, never
+  integrated): defender move packet processed at the pop instant → the `lib.rs` move-path
+  `food_sync` runs while the pop is unresolved. With gate: green (`test-baklb7th`); gate removed:
+  red `[1.0, 2.0]` (`/tmp/vl-work/t40_mut_v2.log`) — positive evidence the move-path food pass
+  ran and leaked without the gate.
+- Phase analysis: in the paused-clock harness the hit instant is boundary-aligned and every food
+  deadline is a boundary, so the reachable leak phases are (a) a stale food entry fired after the
+  pop (chain branch — the observed deterministic phase) and (b) an inline food pass at the pop
+  instant (move-path twin). The tie phase (food boundary == pop+50 ms) cannot leak even ungated:
+  the effects branch precedes the food branch in the same pass and records the post-heal health
+  first. The gate is state-based (pop unresolved), not window-based, so it covers every phase.
+- Families (fixed copy): `edge_defense_totem` 7 passed / 0 failed / 2 ignored;
+  `enchantments_totem` 13/14 — the single failure
+  `fire_protection_iv_reduces_fire_damage_and_burn_time` is pre-existing at cbcee4e (fails
+  identically on a pure `git archive cbcee4e` copy with no WIP and no fix; s95 recorded it `ok`,
+  so a post-s95 committed change introduced it; NOT t40-attributable).
+  `survival::food` + `survival::exhaustion` + `damage_matrix`: 64/67 — all 3 failures pre-existing
+  (2 `damage_matrix` fixture panics `set_game_mode: World(UnknownPlayer)` are in the s95 baseline;
+  `survival::exhaustion::damage_taken_from_player_attack_adds_exhaustion` fails identically on the
+  pure cbcee4e copy).
+- 14-family gate: 236 passed / 2 failed — exactly the s95 baseline (`GATE3_NO_DIFF`), new reds 0.
+- Full `vanilla_likeness::combat::`: 2661 passed / 9 failed; NEW RED vs s95 = the
+  `fire_protection_iv` row only (pre-existing, above); FIXED vs s95 = 14 rows (t38a idx-17 and
+  the knockback/spear/death/edge-targets WIP batches).
+- Stock mirror (gate 6, shard `shard-d1agahm2`, `--test-threads=1`): both `edge_defense_totem`
+  stock witnesses pass unchanged (2/2), incl. `stock_exactly_lethal_hit_pops_totem_and_first_health_is_two`.

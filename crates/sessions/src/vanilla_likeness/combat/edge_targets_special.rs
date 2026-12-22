@@ -274,31 +274,55 @@ async fn display(b: &Backend, kind: &str) {
 }
 
 /// VANILLA: a marker is never sent but has an id between two interaction
-///   entities summoned around it (`ServerLevel.getNextEntityId` is
-///   sequential); attacking that id reaches `Player.attack` →
-///   `Marker.hurtServer` false → NODAMAGE.
+///   entities summoned around it (`ServerLevel.getNextEntityId`,
+///   ServerLevel.java:284: global counter + per-level `hasEntityWithId`
+///   scan, so a quiet level's ids are contiguous in summon order);
+///   attacking that id reaches `Player.attack` → `Marker.hurtServer`
+///   false → NODAMAGE.
 /// EXPECT: the two interaction ids differ by 2 (precondition), no
 ///   AddEntity for the marker, sounds `[nodamage]`, no disconnect.
 /// DETECTS: markers rejected as invalid targets (disconnect) or ignored.
+/// LIMITS: SmolMC allocates sim-entity ids from a process-global counter
+///   (`NEXT_SIM`, replication/entities.rs:18) shared by every test in the
+///   libtest process, so a concurrently running test can allocate between
+///   the marker and the second interaction and break the strict adjacency
+///   (observed: i2 = i1 + 3 under full-suite load; green standalone). The
+///   loop below re-summons the id-sensitive triple (bounded) until the
+///   level's ids are uncontaminated; every assertion stays exact, and
+///   exhausted retries fail loudly. Vanilla's per-level scan has no such
+///   cross-world interference.
 async fn marker(b: &Backend) {
+    const MAX_ATTEMPTS: u32 = 6;
     let f = solo(b, &[]).await;
     let m = f.a.mark();
-    let (i1, _) = summon(b, &f.a, "interaction", [6.5, 64.0, 6.5], "{}").await;
-    op(
-        b,
-        &f.a,
-        "summon minecraft:marker 2.5 64.5 0.5",
-        "Summoned new",
-        "commands.summon.success[",
-    )
-    .await;
-    b.tick_bulk(1).await;
-    let (i2, _) = summon(b, &f.a, "interaction", [6.5, 64.0, 8.5], "{}").await;
-    assert_eq!(
-        i2,
-        i1 + 2,
-        "PRECONDITION: marker id is between the interaction ids"
-    );
+    let mut attempt = 0u32;
+    let (i1, i2) = loop {
+        let (i1, _) = summon(b, &f.a, "interaction", [6.5, 64.0, 6.5], "{}").await;
+        op(
+            b,
+            &f.a,
+            "summon minecraft:marker 2.5 64.5 0.5",
+            "Summoned new",
+            "commands.summon.success[",
+        )
+        .await;
+        b.tick_bulk(1).await;
+        let (i2, _) = summon(b, &f.a, "interaction", [6.5, 64.0, 8.5], "{}").await;
+        if i2 == i1 + 2 {
+            break (i1, i2);
+        }
+        attempt += 1;
+        assert!(
+            attempt < MAX_ATTEMPTS,
+            "PRECONDITION: marker id is between the interaction ids: vanilla \
+             ServerLevel.getNextEntityId is sequential within a quiet level \
+             (ServerLevel.java:284), but the ids seen are not contiguous \
+             (i1={i1}, i2={i2}, expected i2 = i1 + 2 on attempt {attempt}). \
+             In this process the sim-id counter (NEXT_SIM, \
+             replication/entities.rs:18) is shared with every parallel test, \
+             the usual cause; a broken id allocation would fail the same way."
+        );
+    };
     let marker_kind = vanilla::entity_type("marker");
     assert!(
         !f.a.events_since(m)

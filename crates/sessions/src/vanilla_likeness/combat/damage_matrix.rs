@@ -61,6 +61,13 @@ fn damage_type_names(c: &Client, ev: &[Event], victim: i32) -> Vec<(u64, String)
         .collect()
 }
 
+/// Exact synced `minecraft:damage_type` registry ID; panics if absent.
+fn damage_type_id(c: &Client, entry: &str) -> i32 {
+    c.st()
+        .registry_index("minecraft:damage_type", entry)
+        .unwrap_or_else(|| panic!("synced minecraft:damage_type registry missing {entry}"))
+}
+
 fn potion_id(name: &str) -> i32 {
     vanilla::POTIONS
         .iter()
@@ -68,7 +75,17 @@ fn potion_id(name: &str) -> i32 {
         .unwrap_or_else(|| panic!("unknown vanilla potion {name:?}")) as i32
 }
 
+/// `ServerboundSetCreativeModeSlotPacket` (`ItemStack.OPTIONAL_UNTRUSTED_STREAM_CODEC`
+/// -> `DataComponentPatch.DELIMITED_STREAM_CODEC`): every data component is
+/// `registryFriendlyLengthPrefixed` (VarInt byte count + bytes), so the
+/// `potion_contents` payload carries its own length prefix.
 fn creative_splash_potion(slot: i16, potion: &str) -> Vec<u8> {
+    let mut payload = Wr::default();
+    payload.bool(true).varint(potion_id(potion)); // Optional<Holder<Potion>>
+    payload.bool(false); // Optional<Integer> custom_color
+    payload.varint(0); // List<MobEffectInstance> custom_effects
+    payload.bool(false); // Optional<String> custom_name
+
     let mut w = Wr::packet(sb::SET_CREATIVE_MODE_SLOT);
     w.i16(slot)
         .varint(1)
@@ -76,11 +93,8 @@ fn creative_splash_potion(slot: i16, potion: &str) -> Vec<u8> {
         .varint(1)
         .varint(0)
         .varint(vanilla::component_id("potion_contents"))
-        .bool(true)
-        .varint(potion_id(potion))
-        .bool(false)
-        .varint(0)
-        .bool(false);
+        .varint(payload.0.len() as i32)
+        .raw(&payload.0);
     w.finish()
 }
 
@@ -293,7 +307,12 @@ async fn starvation_bypasses_full_diamond_armor() {
     step(&s, &a, p, true).await;
     step(&s, &a, [p[0], p[1] + 0.41999998688697815, p[2]], false).await;
     step(&s, &a, p, true).await;
-    s.tick(82).await;
+    // `FoodData.tick`: food 0 -> `tickTimer >= 80` starve hit. A fixed
+    // `tick(82)` slips under load; wait bounded for the first drop instead.
+    s.until(&a, 100, "starvation drop", |st| {
+        st.health.is_some_and(|h| h.0 < 20.0)
+    })
+    .await;
     let ev = a.events_since(m);
     assert_health(&a, 19.0, "starvation in full diamond armor");
     assert!(
@@ -313,11 +332,17 @@ async fn starvation_bypasses_full_diamond_armor() {
     a.assert_healthy();
 }
 
-/// VANILLA: `on_fire` IS in `#minecraft:bypasses_armor` (1.0 per 20 burn ticks),
-/// whereas `player_attack` IS NOT (`CombatRules.getDamageAfterAbsorb(7, 20, 8)` = 1.89).
-/// EXPECT: burning after leaving fire deals full 1.0 `on_fire` damage to a
-/// diamond-armored player; a diamond sword hit deals exact `1.89` (`18.11` HP).
-/// DETECTS: `on_fire` reduced by armor, or melee bypassing armor.
+/// VANILLA: `on_fire` IS in `#minecraft:bypasses_armor` (1.0 per 20 burn ticks,
+/// `Entity.baseTick` `remainingFireTicks % 20 == 0`), whereas `player_attack`
+/// IS NOT (`CombatRules.getDamageAfterAbsorb(7, 20, 8)` = 1.89: attack 1.0 +
+/// diamond sword 6.0 = raw 7.0 vs armor 20 / toughness 8).
+/// EXPECT: after the `CHARGE` wait clamps the attack-strength scale to 1.0
+/// (`Player.attack`'s `0.2 + s^2 * 0.8` factor), melee FIRST on a clean 20.0
+/// victim deals exactly `18.11`; the burn phase then drops exactly `1.0` per
+/// landed `minecraft:on_fire` DamageEvent (`LivingEntity.hurt` cooldown window
+/// `> 10` swallows the first candidates while `1.0 <= last_damage`).
+/// DETECTS: `on_fire` reduced by armor, melee bypassing armor, or an
+/// uncharged attack landing under the strength-scaled raw (7.0 * factor).
 #[tokio::test(start_paused = true)]
 async fn on_fire_bypasses_armor_while_melee_is_reduced_by_diamond_armor() {
     let s = Server::start(Spec::survival()).await;
@@ -331,26 +356,69 @@ async fn on_fire_bypasses_armor_while_melee_is_reduced_by_diamond_armor() {
     s.fixture_vitals(&a, 20.0, 17, 0.0, 0.0).await;
     s.fixture_vitals(&b, 20.0, 17, 0.0, 0.0).await;
     step(&s, &a, A_POS, true).await;
-    step(&s, &b, [0.5, 64.0, 2.5], true).await; // step into fire block to ignite
-    s.tick(1).await;
-    step(&s, &b, B_POS, true).await; // step out onto dry grass so only `on_fire` ticks
-    s.tick(45).await;
+    step(&s, &b, B_POS, true).await;
 
-    let hp_after_burn = health(&b);
-    assert!(
-        hp_after_burn <= 18.0,
-        "burning on_fire ticks (1.0 each, bypasses_armor) must drop health from 20 -> <=18 (in_fire+on_fire); got {hp_after_burn}"
-    );
-    // Reset B to 20.0, wait past damageCooldownTime, then test melee reduction.
-    s.fixture_vitals(&b, 20.0, 17, 0.0, 0.0).await;
-    s.tick(25).await;
+    // Full charge first: `Player.attack` scales the ATTACK_DAMAGE attribute
+    // by `baseDamageScaleFactor()` (`Player.java:924-927` -> `:1169-1171`:
+    // `0.2 + s^2 * 0.8`, `s = getAttackStrengthScale(0.5) = (ticker + 0.5) /
+    // delay`, `Player.java:1800-1803`), the ticker starts at 0 on join
+    // (`LivingEntity.java:236`) and increments once per tick
+    // (`Player.java:267`); the diamond sword's delay is `1 / (4.0 - 2.4) * 20
+    // = 12.5` ticks (speed modifier `-2.4`, `Items.java:1322`). `CHARGE = 40`
+    // clamps `s` to 1.0, so the hit lands at the exact attribute raw 7.0.
+    s.tick(CHARGE).await;
+
+    // Melee FIRST on the clean victim: raw 7.0 vs armor 20 / toughness 8.
     a.send(out::attack(b.entity()));
     s.tick(2).await;
-    assert_health(
-        &b,
-        20.0 - after_armor(7.0, 20.0, 8.0),
-        "diamond sword vs full diamond armor",
+    let after_melee = 20.0 - after_armor(7.0, 20.0, 8.0);
+    assert_health(&b, after_melee, "diamond sword vs full diamond armor");
+
+    // Then ignite: step into the fire block (`fire_ticks = max(fire_ticks,
+    // 160)`), step out onto dry grass so only `on_fire` ticks run. The
+    // contact `in_fire` hit is swallowed by the melee cooldown window
+    // (`1.0 <= last_damage 1.89` inside 10 ticks).
+    let m_burn = b.mark();
+    step(&s, &b, [0.5, 64.0, 2.5], true).await;
+    step(&s, &b, B_POS, true).await;
+    s.until(&b, 110, "on_fire burn drops", |st| {
+        st.health.is_some_and(|h| h.0 < after_melee - 1.5)
+    })
+    .await;
+
+    let ev = b.events_since(m_burn);
+    let burns: Vec<u64> = ev
+        .iter()
+        .filter_map(|e| match e.pkt {
+            Cb::DamageEvent { id, source_type, .. }
+                if id == b.entity()
+                    && source_type
+                        == damage_type_id(&b, "minecraft:on_fire") =>
+            {
+                Some(e.tick)
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(
+        burns.len() >= 2,
+        "expected >= 2 minecraft:on_fire DamageEvents (1.0 each, bypasses_armor):\n{}",
+        quiet(&ev)
     );
+    let all: Vec<_> = damage_events(&ev, b.entity());
+    assert_eq!(
+        all.len(),
+        burns.len(),
+        "every post-melee DamageEvent must be on_fire (in_fire is cooldown-swallowed):\n{}",
+        quiet(&ev)
+    );
+    // Exact per-tick drops: each landed on_fire event removes exactly 1.0
+    // (`bypasses_armor`), subtracted sequentially from the melee health.
+    let mut want = after_melee;
+    for _ in 0..burns.len() {
+        want -= 1.0;
+    }
+    assert_health(&b, want, "on_fire bypasses armor: 1.0 per landed tick");
     a.assert_healthy();
     b.assert_healthy();
 }

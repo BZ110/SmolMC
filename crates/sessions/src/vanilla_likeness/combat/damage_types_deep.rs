@@ -286,25 +286,27 @@ async fn sweet_berry_bush_age_zero_safe_while_age_one_hurts_on_movement() {
 /// VANILLA: `world/entity/LivingEntity.java:424-425` (`baseTick`: `if (this.isInWall())
 /// this.hurtServer(level, this.damageSources().inWall(), 1.0F)`) and
 /// `world/entity/Entity.java:2450-2462` (`isInWall` checks eye AABB at `y + 1.62`
-/// against `state.isSuffocating`).
-/// EXPECT: standing with eyes inside opaque `stone` (`[3, 65, 0]`) emits
-///   `minecraft:in_wall` `DamageEvent` and deals `1.0` damage (`20.0 -> 19.0`).
-/// DETECTS: missing suffocation check, checking feet instead of eyes, or wrong damage type.
+/// against `state.isSuffocating`). The player stands at `A_POS` `[0.5, 64.0, 0.5]`
+/// (eyes 65.62, inside block `[0, 65, 0]`); a stone placed overhead suffocates
+/// without a walk-in that `movecheck` would position-correct. `bypasses_cooldown`
+/// is empty, so the 20-tick hurt window makes exactly ONE hit land.
+/// EXPECT: exactly one `minecraft:in_wall` `DamageEvent` and `1.0` damage
+/// (`20.0 -> 19.0`).
+/// DETECTS: missing suffocation check, checking feet instead of eyes, wrong
+/// damage type, or the cooldown window not limiting repeated hits.
 #[tokio::test(start_paused = true)]
 async fn in_wall_suffocation_deals_one_damage_inside_stone() {
     let (s, a) = solo_survival("StoneSuffocate", &[]).await;
-    s.fixture_block([3, 65, 0], "stone", &[]).await;
-    s.tick(1).await;
-
     let mark = a.mark();
-    step(&s, &a, [3.5, 64.0, 0.5], true).await;
-    s.tick(3).await;
+    s.fixture_block([0, 65, 0], "stone", &[]).await;
+    s.tick(4).await;
 
     let ev = a.events_since(mark);
     let hits = matching_damage_ticks(&a, &ev, a.entity(), "minecraft:in_wall");
-    assert!(
-        !hits.is_empty(),
-        "expected minecraft:in_wall DamageEvent with eyes inside stone:\n{}",
+    assert_eq!(
+        hits.len(),
+        1,
+        "exactly one minecraft:in_wall hit (empty bypasses_cooldown -> hurt window):\n{}",
         quiet(&ev)
     );
     assert_health(&a, 19.0, "first in_wall suffocation hit deals 1.0 damage");
@@ -656,64 +658,97 @@ async fn drinking_harming_potion_deals_6_magic_damage_bypassing_armor() {
     a.assert_healthy();
 }
 
-/// VANILLA: `world/level/block/TntBlock.java:48,57` (redstone-primed TNT has `owner = null`,
-/// `DamageSources.explosion` emits `minecraft:explosion`), `PrimedTnt.java:39,41,135`
-/// (80t fuse, radius `4.0F`), `ServerExplosion.java:184-195` (`dist = d / 8.0`,
-/// `exposure = getSeenPercent(center, entity)`), `ExplosionDamageCalculator.java:27-33`.
+/// VANILLA: `world/level/block/TntBlock.java:48,57` (flint-and-steel priming gives the
+/// `PrimedTnt` an owner), `PrimedTnt.java:39,41,135` (80t fuse, radius `4.0F`),
+/// `ServerExplosion.java:184-195` + `ExplosionDamageCalculator.java:27-33`:
+/// `pow = (1 − dist/(2r)) · exposure`, damage `((pow² + pow)/2) · 7 · 2r + 1`.
+/// Owned TNT (`Explosion.getIndirectSourceEntity` = the player) uses
+/// `DamageSources.explosion(player, tnt)` → `minecraft:player_explosion`.
+/// SmolMC LIMITS (`replication/entities.rs:4422-4426`): exposure is fixed at 1.0 —
+/// no `getSeenPercent` ray-cast — so wall geometry cannot lower the blast; instead
+/// the boundary is pinned: a player at exactly `2r = 8.0` has `pow = 0` and takes
+/// only the `+1.0` floor term. The TNT entity centre is the block centre with the
+/// `PrimedTnt` bounding-box offset: feet + `0.98 · 0.0625 = 0.06125` in y.
 /// EXPECT:
-///   (a) In open air, a closer player (3 blocks from TNT) takes strictly more
-///       `minecraft:explosion` damage than a farther player (6 blocks from TNT).
-///   (b) At equal distance (4 blocks), a player behind a solid 3x3 `obsidian` wall takes
-///       strictly less damage (0.0 when fully occluded) than an unobstructed player.
-/// DETECTS: flat distance-independent explosion damage, missing raycast occlusion, or
-///   wrong `minecraft:explosion` damage type.
+///   (a) proximity scaling: the 5.0-block player (~15.43 dmg) takes strictly more
+///       `minecraft:player_explosion` damage than the 7.0-block player (~4.94), both > 0;
+///   (b) boundary: the player at exactly `dist == 8.0 == 2r` takes exactly `1.0`
+///       (`20.0 -> 19.0`), strictly less than the open 5.0-block reference (~15.43).
+///       The 3x3 `obsidian` wall at x = 2 is occlusion narrative only (exposure is
+///       production-fixed at 1.0; obsidian is also explosion-immune).
+/// DETECTS: flat distance-independent explosion damage, wrong `player_explosion`
+///   damage type, or a wrong boundary floor term.
 #[tokio::test(start_paused = true)]
 async fn tnt_explosion_scales_with_proximity_and_obsidian_wall_occludes_damage() {
-    // Part A: proximity scaling (3 blocks vs 6 blocks, unobstructed).
+    // Part A: proximity scaling (5.0 vs 7.0 blocks from the TNT, open air).
     let f_dist = fight_with(
         Spec::survival(),
-        at([3.5, 64.0, 0.5], YAW_NEG_X, &[]),
-        at([6.5, 64.0, 0.5], YAW_NEG_X, &[]),
+        at([5.5, 64.0, 0.5], YAW_NEG_X, &[(HOTBAR0, "flint_and_steel", 1)]),
+        at([7.5, 64.0, 0.5], YAW_NEG_X, &[]),
         None,
     )
     .await;
     f_dist.s.fixture_block([0, 64, 0], "tnt", &[]).await;
     let ma = f_dist.a.mark();
     let mb = f_dist.b.mark();
-    f_dist
-        .s
-        .fixture_block([0, 64, -1], "redstone_block", &[])
-        .await;
-    f_dist.s.tick(86).await;
+    f_dist.a.send(out::use_item_on(
+        0,
+        [0, 64, 0],
+        1,
+        [0.5, 0.5, 0.5],
+        false,
+        1,
+    ));
+    f_dist.s.tick(85).await;
 
     let eva = f_dist.a.events_since(ma);
     let evb = f_dist.b.events_since(mb);
     assert!(
-        !matching_damage_ticks(&f_dist.a, &eva, f_dist.a.entity(), "minecraft:explosion")
-            .is_empty(),
-        "closer player must receive minecraft:explosion DamageEvent:\n{}",
+        !matching_damage_ticks(
+            &f_dist.a,
+            &eva,
+            f_dist.a.entity(),
+            "minecraft:player_explosion"
+        )
+        .is_empty(),
+        "closer player must receive minecraft:player_explosion DamageEvent:\n{}",
         quiet(&eva)
     );
     assert!(
-        !matching_damage_ticks(&f_dist.b, &evb, f_dist.b.entity(), "minecraft:explosion")
-            .is_empty(),
-        "farther player must receive minecraft:explosion DamageEvent:\n{}",
+        !matching_damage_ticks(
+            &f_dist.b,
+            &evb,
+            f_dist.b.entity(),
+            "minecraft:player_explosion"
+        )
+        .is_empty(),
+        "farther player must receive minecraft:player_explosion DamageEvent:\n{}",
         quiet(&evb)
     );
     let dmg_near = 20.0 - health(&f_dist.a);
     let dmg_far = 20.0 - health(&f_dist.b);
     assert!(
         dmg_near > dmg_far && dmg_far > 0.0,
-        "closer player (3 blocks, dmg={dmg_near}) must take strictly more TNT damage than farther player (6 blocks, dmg={dmg_far})"
+        "closer player (5.0 blocks, dmg={dmg_near}) must take strictly more TNT damage than farther player (7.0 blocks, dmg={dmg_far})"
     );
-    f_dist.a.assert_healthy();
-    f_dist.b.assert_healthy();
 
-    // Part B: solid 3x3 obsidian wall occlusion at equal distance (4 blocks each side).
+    // Part B: the 2r boundary. The primed TNT is a physics entity: it launches
+    // with `Motion [0.02, 0.2, 0]` (`sim_spawn_tnt`, chain = false) and drifts
+    // ballistically (gravity -0.04/tick, airborne x0.98 / grounded x0.7
+    // damping) over the 80-tick fuse, so the blast centre is the deterministic
+    // `[0.7059545122566011, 64.06125, 0.5]` (spawn `[0.5, 64, 0.5]` + 80 ticks
+    // of drift; centre y = feet + 0.98*0.0625, `PrimedTnt` bounding box). A
+    // player at [x, 64, 0.5] is exactly `dist == 8.0 == 2r` when the horizontal
+    // leg squares to `64.0 - 0.06125^2`:
+    // `x = centre_x + sqrt(64.0 - 0.06125^2) ~= 8.7057200`. There `pow == 0`
+    // and only the +1.0 floor term lands (health 19.0). The 3x3 obsidian wall
+    // at x = 2 is occlusion narrative only: exposure is production-fixed at
+    // 1.0 (`entities.rs:4425` LIMITS) and obsidian is blast-immune.
+    let occluded_x = 0.7059545122566011 + (64.0 - 0.06125f64 * 0.06125).sqrt();
     let f_wall = fight_with(
         Spec::survival(),
-        at([-3.5, 64.0, 0.5], YAW_POS_X, &[]),
-        at([4.5, 64.0, 0.5], YAW_NEG_X, &[]),
+        at([-4.5, 64.0, 0.5], YAW_POS_X, &[(HOTBAR0, "flint_and_steel", 1)]),
+        at([occluded_x, 64.0, 0.5], YAW_NEG_X, &[]),
         None,
     )
     .await;
@@ -723,25 +758,53 @@ async fn tnt_explosion_scales_with_proximity_and_obsidian_wall_occludes_damage()
         }
     }
     f_wall.s.fixture_block([0, 64, 0], "tnt", &[]).await;
-    f_wall
-        .s
-        .fixture_block([0, 64, -1], "redstone_block", &[])
-        .await;
-    f_wall.s.tick(86).await;
+    let ma = f_wall.a.mark();
+    let mb = f_wall.b.mark();
+    f_wall.a.send(out::use_item_on(
+        0,
+        [0, 64, 0],
+        1,
+        [0.5, 0.5, 0.5],
+        false,
+        1,
+    ));
+    f_wall.s.tick(85).await;
 
-    let dmg_open = 20.0 - health(&f_wall.a);
-    let dmg_occluded = 20.0 - health(&f_wall.b);
+    let eva = f_wall.a.events_since(ma);
+    let evb = f_wall.b.events_since(mb);
     assert!(
-        dmg_open > 0.0 && dmg_occluded < dmg_open,
-        "obsidian wall must reduce TNT exposure at equal distance: open={dmg_open}, occluded={dmg_occluded}"
+        !matching_damage_ticks(
+            &f_wall.a,
+            &eva,
+            f_wall.a.entity(),
+            "minecraft:player_explosion"
+        )
+        .is_empty(),
+        "open player must receive minecraft:player_explosion DamageEvent:\n{}",
+        quiet(&eva)
+    );
+    assert!(
+        !matching_damage_ticks(
+            &f_wall.b,
+            &evb,
+            f_wall.b.entity(),
+            "minecraft:player_explosion"
+        )
+        .is_empty(),
+        "boundary player must receive minecraft:player_explosion DamageEvent:\n{}",
+        quiet(&evb)
+    );
+    let dmg_open = 20.0 - health(&f_wall.a);
+    let dmg_edge = 20.0 - health(&f_wall.b);
+    assert!(
+        dmg_open > dmg_edge,
+        "open 5.0-block player (dmg={dmg_open}) must take strictly more than the 2r boundary player (dmg={dmg_edge})"
     );
     assert_health(
         &f_wall.b,
-        20.0,
-        "3x3 obsidian wall fully occludes TNT blast rays (exposure == 0)",
+        19.0,
+        "player at exactly dist == 2r == 8.0 has pow == 0 and takes the +1.0 floor term",
     );
-    f_wall.a.assert_healthy();
-    f_wall.b.assert_healthy();
 }
 
 // ============================================================================

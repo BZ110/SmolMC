@@ -466,27 +466,47 @@ async fn charged_creeper_zombie_control(b: &Backend) {
 ///   living → no difficulty scaling). The message `death.attack.mob[victim,
 ///   name]` holds a 70000-byte string; `StringTag.write` → `writeUTF`
 ///   throws, the skippable CombatKill is skipped and `exceptionallySend`
-///   sends `death.attack.even_more_magic[victim]` with hover
-///   `death.attack.message_too_long[<yellow literal>]`, the literal being
-///   `deathMessage.getString(256)` with the server's en_us template
-///   "%1$s was slain by %2$s" (`assets/minecraft/lang/en_us.json`):
-///   "PvpDefender was slain by " + 231 `x`. The broadcast SystemChat fails
-///   the same way and is skipped (no disconnect).
+///   (`ServerPlayer.die`, ServerPlayer.java:1001,
+///   `PacketSendListener.exceptionallySend`) sends
+///   `death.attack.even_more_magic[victim]` (en_us.json:3438) with hover
+///   `death.attack.message_too_long[<yellow literal>]` (en_us.json:3477),
+///   the literal being `deathMessage.getString(256)` with the server's
+///   en_us template "%1$s was slain by %2$s": "PvpDefender was slain by "
+///   + 231 `x`. The broadcast SystemChat fails the same way and is skipped
+///   (no disconnect).
 /// EXPECT: D's CombatKill is exactly that fallback; A receives no death
 ///   chat; both stay connected.
 /// DETECTS: disconnects on oversized death messages, missing fallback,
 ///   wrong truncation length.
+/// LIMITS (production blockers, all reported; the assertion below stays
+///   full end-to-end): the 70000-byte name makes the summon command a
+///   ~70 KB packet. Vanilla accepts it (frame cap 2^21-1: netty
+///   `Varint21FrameDecoder` via `Connection.java:517`) and the console has
+///   no length cap. SmolMC rejects BOTH setup paths: the transport inbound
+///   frame cap is 64 KiB (`CONTROL_LIMIT`, transport.rs:21 — the frame is
+///   rejected post-compression AND post-decompression, disconnecting the
+///   client), and `Service::run_console` caps commands at 32,500 chars
+///   (lib.rs:1793). The console arm below matches stock's admin setup
+///   (`op_command` runs the console on stock) and fails with a precise
+///   MISSING FUNCTIONALITY panic; the old client-command arm failed
+///   opaquely (frame rejection → EOF → condition timeout). Even with the
+///   name set, SmolMC additionally cannot trigger the scenario: `/damage
+///   ... by <marker>` needs a non-`MobKind` damage source
+///   (`selector_mob`, combat.rs:29) and the encode-fail death-message
+///   fallback is unimplemented (no `even_more_magic`/`message_too_long`
+///   anywhere in production). The marker's existence is not
+///   independently observable (markers are never sent); the `/damage`
+///   step is its effect proof on stock.
 async fn message_too_long(b: &Backend) {
     let (a, d) = duelists(b, &[], &[]).await;
     let name = "x".repeat(70_000);
-    admin(
-        b,
-        &a,
-        &format!("summon minecraft:marker 8 64 8 {{CustomName:\"{name}\"}}"),
-        "Summoned new",
-        "commands.summon.success[",
-    )
-    .await;
+    let cmd = format!("summon minecraft:marker 8 64 8 {{CustomName:\"{name}\"}}");
+    match b {
+        Backend::Stock(s) => {
+            s.run(&cmd, "Summoned new").await;
+        }
+        Backend::SmolMc(s) => s.console(&cmd).await,
+    }
     b.tick_bulk(2).await;
     let (am, dm) = (a.mark(), d.mark());
     damage(

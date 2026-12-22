@@ -109,6 +109,7 @@ Repro: `scripts/vanilla_likeness/test.sh vanilla_likeness::combat::edge_death2_<
 | CMB-edge_death2-06 | MISSING | `second_hit_extends_combat_end_measured` | PlayerCombatEnter/End | none (same as CMB-edge_death-03) |
 | CMB-edge_death2-07 | MISSING | `anchor_overworld_explodes_intentional_design` | respawn anchor block | `fixture_block` cannot represent respawn_anchor |
 | CMB-edge_death2-08 | MISSING | `hardcore_respawn_switches_to_spectator` | `hardcore=true` server | no hardcore setting in `harness::Spec` |
+| CMB-edge_death2-09 | MISSING | `oversized_death_message_even_more_magic` (+ stock witness) | 70000-byte `CustomName` marker killed by `/damage ... mob_attack by` it: oversized `death.attack.mob` encode throws, `PacketSendListener.exceptionallySend` fallback (`ServerPlayer.die`, ServerPlayer.java:1001-1010) sends `death.attack.even_more_magic` (en_us.json:3438) + hover `death.attack.message_too_long[<yellow 256-char literal>]` (en_us.json:3477); vanilla frame cap 2^21-1 (netty `Varint21FrameDecoder` via `Connection.java:517`) accepts the ~70 KB summon packet | four production blockers, in order: (A) inbound frame cap 64 KiB (`CONTROL_LIMIT`, transport.rs:21; checked pre- AND post-decompression) rejects the client-command summon and disconnects; (B) `Service::run_console` caps commands at 32,500 chars (lib.rs:1793) — the console setup path is rejected too (current first failure: `MISSING FUNCTIONALITY` at `Server::console`); (C) `/damage ... by <marker>` needs a non-`MobKind` damage source (`selector_mob`, combat.rs:29; `MobKind::from_name` mobs.rs:246 has no marker); (D) no encode-fail death-message fallback anywhere in production (no `even_more_magic`/`message_too_long`). Repro: `test.sh vanilla_likeness::combat::edge_death2_misc::oversized_death_message_even_more_magic` |
 
 ## Open questions
 
@@ -120,6 +121,21 @@ Repro: `scripts/vanilla_likeness/test.sh vanilla_likeness::combat::edge_death2_<
 
 ## Harness issues and requests
 
+- **t38d (2026-12-22, remediation, base 7caa5c4):** `oversized_death_message_even_more_magic`
+  root-caused (CMB-edge_death2-09). The old client-command summon precondition
+  failed opaquely: the ~70 KB `ServerboundChatCommand` frame exceeds the
+  transport inbound cap (`CONTROL_LIMIT` 64 KiB, transport.rs:21), the frame is
+  rejected (`frame exceeds phase budget`, also checked post-decompression) and
+  the client is disconnected — visible in the s95 log as
+  `closed: Some("read: unexpected end of file")` with no feedback. The test now
+  sets the precondition through `Server::console` (symmetric with stock, where
+  `op_command` already runs the console), which fails with a precise
+  `MISSING FUNCTIONALITY` panic at `Service::run_console`'s 32,500-char cap
+  (lib.rs:1793) until production lifts it. All end-to-end assertions unchanged;
+  the row stays a valid red until CMB-edge_death2-09 A–D are fixed. Vanilla
+  citations: frame cap 2^21-1 (netty `Varint21FrameDecoder` via
+  `Connection.java:517`); fallback `ServerPlayer.die` ServerPlayer.java:1001;
+  lang keys en_us.json:3438/3477. No harness file was changed.
 - `smolmc-flat-hardcore` reference profile (patch: `combat-edge_death2-harness.patch`; applied in main).
 - The harness client's inbound work budget (8 MiB/s, `Connection::new(..., ByteBudget)`)
   is too small for vanilla's chunk stream at the auto-acknowledged 64 chunks/tick;

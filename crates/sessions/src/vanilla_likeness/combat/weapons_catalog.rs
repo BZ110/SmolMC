@@ -4,6 +4,17 @@
 //!   `Attributes.ATTACK_SPEED` (base 4.0).
 //! EXPECT: holding each tool/weapon in hotbar 0 syncs its exact `attack_damage` and
 //!   `attack_speed` attribute modifiers and deals exact full-charge melee damage `1.0 + mod`.
+//! SPEARS: `ServerGamePacketListenerImpl.handleAttack` (`server/network/ServerGamePacketListenerImpl.java:2092`)
+//!   skips `PIERCING_WEAPON` items, so an attack packet never damages a spear; the STAB
+//!   player action (`ServerGamePacketListenerImpl.java:1468-1480`) runs `PiercingWeapon.attack`
+//!   (`world/item/component/PiercingWeapon.java`), which reads the `ATTACK_DAMAGE` attribute
+//!   (player base 1.0 `Player.java:210` + `0.0 + material.attackDamageBonus()`
+//!   `Item.java:543`, `ToolMaterial.java:22-28`) and scales it by `baseDamageScaleFactor`
+//!   (`Player.java:1168-1172`: 0.2 + s^2*0.8; full charge s=1 -> x1.0). The ray starts at
+//!   eye + look*minReach with `AttackRange(2.0, 4.5, 2.0, 6.5, 0.125, 0.5)` (`Item.java:543`,
+//!   `AttackRange.java:29`), so the target must stand beyond 2.0 blocks and be aimed at;
+//!   `MINIMUM_ATTACK_CHARGE` 1.0 (`Item.java:543`) requires full charge
+//!   (`Player.cannotAttackWithItem`, `Player.java:1794-1799`).
 //! DETECTS: missing weapon/tool registrations (e.g. copper tools, spears, mace, trident),
 //!   wrong damage/speed tables, or missing `UpdateAttributes`.
 
@@ -74,14 +85,51 @@ async fn check_weapon_melee_damage(item: &str, dmg_mod: f64, spd_mod: f64) {
     let bid = b.entity();
     s.until(&a, 10, "target paired", |st| st.entities.contains_key(&bid))
         .await;
+    // Spears are `PIERCING_WEAPON` items: `handleAttack` skips attack packets
+    // for them (ServerGamePacketListenerImpl.java:2092), and damage comes only
+    // from the STAB player action (ServerGamePacketListenerImpl.java:1468-1480),
+    // whose ray starts at eye + look*minReach with `AttackRange(2.0, 4.5, ...)`
+    // (Item.java:543, AttackRange.java:29). Aim the attacker at +x, stand the
+    // target beyond the 2.0 minimum reach, and send a STAB action.
+    let spear = matches!(
+        item,
+        "wooden_spear"
+            | "stone_spear"
+            | "copper_spear"
+            | "iron_spear"
+            | "golden_spear"
+            | "diamond_spear"
+            | "netherite_spear"
+    );
+    let target_pos = if spear { [3.5, 64.0, 0.5] } else { [2.0, 64.0, 0.5] };
     a.move_to([0.5, 64.0, 0.5], true);
-    b.move_to([2.0, 64.0, 0.5], true);
+    if spear {
+        a.send_all(vec![
+            out::move_pos_rot([0.5, 64.0, 0.5], -90.0, 0.0, true),
+            out::client_tick_end(),
+        ]);
+    }
+    b.move_to(target_pos, true);
     s.fixture_inventory(&a, &[(36, item, 1)]).await;
     let atk_speed = (4.0 + spd_mod).max(0.1);
-    let charge_ticks = (20.0 / atk_speed).ceil() as u64 + 3;
+    let charge_ticks = if spear {
+        // `MINIMUM_ATTACK_CHARGE` 1.0 (Item.java:543) requires a full charge
+        // (`Player.cannotAttackWithItem`, Player.java:1794-1799); CHARGE ticks
+        // is the proven full-charge wait (largest spear delay is 23 ticks).
+        super::CHARGE
+    } else {
+        (20.0 / atk_speed).ceil() as u64 + 3
+    };
     s.tick(charge_ticks).await;
     let m = b.mark();
-    a.send(out::attack(bid));
+    if spear {
+        a.send_all(vec![
+            out::player_action(out::STAB, [0; 3], 0, 1),
+            out::client_tick_end(),
+        ]);
+    } else {
+        a.send(out::attack(bid));
+    }
     s.tick(2).await;
     let want_hp = (20.0 - (1.0 + dmg_mod) as f32).max(0.0);
     let got_hp = b.st().health.map(|h| h.0);

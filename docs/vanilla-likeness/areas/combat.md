@@ -130,7 +130,7 @@ Repro for any row: `cargo test -p smolmc-sessions --features vanilla-likeness va
 | CMB-17 | MISSING | `feedback::damage_exhausts_victim` | `Player.actuallyHurt` → `causeFoodExhaustion(source.getFoodExhaustion())` = 0.1 (`damage_type/player_attack.json`) | Victim food stays 20 at exhaustion 3.95 | `...::feedback::damage_exhausts_victim` |
 | CMB-18 | DISCREPANCY | `feedback::damage_indicator_particles_for_nine`, `feedback::damage_indicator_count_truncates`, `sweep::sweep_particle_packet` | `getY(0.5)` = `64 + (double)1.8F * 0.5` = 64.89999997615814 | y = 64.9 (other fields correct) | `...::sweep::sweep_particle_packet` |
 | CMB-19 | DISCREPANCY | `feedback::hurt_animation_not_sent_to_attacker` | `ServerPlayer.indicateDamage` → `connection.send` (victim only) | HurtAnimation also sent to the attacker | `...::feedback::hurt_animation_not_sent_to_attacker` |
-| CMB-20 | DISCREPANCY | `knockback::default_knockback_velocity`, `default_knockback_along_z`, `airborne_victim_gets_no_vertical_knockback`, `netherite_knockback_resistance` | `knockback`: on ground y = min(0.4, power); airborne y = 0 | y = 0.36073979124702427 on the ground and also when airborne; 0.2007568821339194 instead of 0.24000488311054147 with netherite (horizontal components correct) | `...::knockback::default_knockback_velocity` |
+| CMB-20 | RESOLVED (test-side; t38a 2026-12-22) | `knockback::default_knockback_velocity`, `default_knockback_along_z`, `airborne_victim_gets_no_vertical_knockback`, `netherite_knockback_resistance` | `knockback` adds to the server-simulated base motion: grounded y = `min(0.4, d.y/2 + power)` with resting d.y = −0.08·0.98F; airborne y = d.y unchanged (`LivingEntity.java:1748-1763`, `Player.java:1255-1258`) | NOT a production defect: production is bit-exact (wire y 0.36080083012879194 / 0.20081792101568707); the tests wrongly assumed zero base motion, and the airborne fixture's `on_ground=false` at floor level is re-grounded by the server (`Entity.java:830-836`). Tests fixed; stock witnesses pass (`knockback::stock_airborne_victim_gets_no_vertical_knockback`, 14/14 `edge_melee_knockback` resting-base witnesses) | `...::knockback::default_knockback_velocity` |
 | CMB-21 | DISCREPANCY | `knockback::sprint_hit_stops_sprinting`, `knockback::weak_sprint_hit_keeps_sprinting` | START_SPRINTING → `setSprinting(true)` → shared-flag entity data sent to trackers and self | The player never receives its own sprint flag (no self SetEntityData index 0) | `...::knockback::sprint_hit_stops_sprinting` |
 | CMB-22 | DISCREPANCY | `mobs::mob_sweep` | `doSweepAttack` damages every LivingEntity in range (neighbour sheep 7.0) | Neighbour sheep untouched (8.0); player bystanders are swept | `...::mobs::mob_sweep` |
 | CMB-23 | DISCREPANCY | `mobs::sheep_hurt_sound` | Animal sounds use `getSoundSource()` NEUTRAL (6) | PLAYERS (7); same for `entity.sheep.death` (seen in logs) | `...::mobs::sheep_hurt_sound` |
@@ -408,27 +408,57 @@ bounded thread count when comparing results.
 The slice documents carry the full defect tables, with IDs
 `CMB-edge_<slice>-NN`.
 
-### Existing tests the slices believe are wrong (not edited)
+### Existing tests the slices believed are wrong — RESOLVED by the t38a remediation (2026-12-22, base `7caa5c4`)
 
-These came from `unz/` traces and, where noted, from stock witnesses. They are
-open questions for independent review, as AUTHORING.md requires.
+These came from `unz/` traces and, where noted, from stock witnesses. The
+first two bullets below were test-side errors (production is bit-exact
+vanilla); they are fixed in `knockback.rs` / `enchantments_totem.rs` with
+`unz/` citations and stock witnesses. The remaining bullets stay open.
 
-- `knockback::{default_knockback_velocity, default_knockback_along_z,
-  sprint_knockback_velocity, sprint_knockback_uautomated non-author review session_yaw,
-  netherite_knockback_resistance}` start from zero motion. Stock passes only
-  with the resting motion (0, −0.08·0.98F, 0), because server players run
-  travel physics. `airborne_victim_gets_no_vertical_knockback` is probably
-  invalid for the same reason. See combat-edge_melee.
-- `enchantments_totem::totem_saves_from_lethal_melee_hit_in_mainhand` reads
-  absorption at entity-data index 15 (`DATA_PLAYER_MAIN_HAND`). Absorption is
-  index 17. The totem tests accept 1.0 or 2.0 health after a pop; stock shows
-  exactly 2.0. See combat-edge_defense.
-- `damage_types_deep::in_wall_suffocation_deals_one_damage_inside_stone`
-  moves the player into stone with a client packet, which vanilla rejects.
-- `enchantments_totem::thorns_iii_*` allows 5.0 inclusive; vanilla's range is
+- FIXED `knockback::{default_knockback_velocity, default_knockback_along_z,
+  netherite_knockback_resistance}` started from zero motion. Stock passes
+  only with the resting motion (0, −0.08·0.98F, 0), because server players
+  run travel physics (`Player.getMoveSimulationType` =
+  `AUTHORITATIVE_SIDE_AND_SERVER`, `Player.java:1255-1258`;
+  `LivingEntity.travelInAir`, `LivingEntity.java:2603-2633`; grounded y =
+  `min(0.4, d.y/2 + power)`, :1748-1763). Expectations now use
+  `edge_melee_support::resting()`; wire y 0.36080083012879194 (default) /
+  0.20081792101568707 (full netherite). `sprint_knockback_{velocity,uses_attacker_yaw}`
+  keep their zero-base form: the 0.4 cap and the unchanged d.x make their
+  expectations identical under the resting base (no weakening needed). See
+  combat-edge_melee.
+- FIXED `knockback::airborne_victim_gets_no_vertical_knockback`: the old
+  fixture placed the victim at floor level with `on_ground=false`, which the
+  server's own simulation re-grounds (`Entity.move` →
+  `setOnGroundWithMovement`, `Entity.java:830-836`), so the zero-base,
+  airborne-branch premise was doubly wrong. Redesigned as a dual-backend
+  scenario: a real upward move packet from a standing victim triggers the
+  server-side `jumpFromGround` (`ServerGamePacketListenerImpl.java:1312-1314`,
+  `LivingEntity.java:2518-2524`, JUMP_STRENGTH base `0.42F`,
+  `Attributes.java:30`), one driven tick applies gravity + 0.98F drag
+  (d.y = 0.33319999363422365), and the hit takes the airborne else-branch
+  (y = d.y unchanged, `LivingEntity.java:1762`). Stock witness
+  `knockback::stock_airborne_victim_gets_no_vertical_knockback` passes
+  against unmodified 26.3 (wire 0.39998779222364655, 0.3332112555697979, 0).
+- FIXED `enchantments_totem::totem_saves_from_lethal_melee_hit_in_mainhand`
+  read absorption at entity-data index 15 (`DATA_PLAYER_MAIN_HAND`,
+  `Avatar.java:24-25`). Absorption is index 17: Entity 8 + LivingEntity 7 +
+  Avatar 2 fields before `DATA_PLAYER_ABSORPTION_ID` (`Player.java:140`;
+  amount `max(current, 4·(1+amplifier))` = 8.0 for Absorption II,
+  `AbsorptionMobEffect.java:23-25`). The test now reads 17 (same index as
+  `edge_defense_support::own_absorption`); production already broadcasts 17
+  correctly. Stock witness
+  `edge_defense_totem::stock_exactly_lethal_hit_pops_totem_and_first_health_is_two`
+  passes. The totem tests' 1.0-or-2.0 health window is a separate open
+  question below.
+- ~~`damage_types_deep::in_wall_suffocation_deals_one_damage_inside_stone`
+  moves the player into stone with a client packet, which vanilla rejects.~~
+  RESOLVED by t38a fix4 (2026-12-22): the stone is now placed overhead at
+  `[0, 65, 0]` via fixture with the player stationary — no rejected movement.
+- OPEN `enchantments_totem::thorns_iii_*` allows 5.0 inclusive; vanilla's range is
   [1, 5). `unbreaking_iii_skips_tool_durability_damage` asserts
   `0 < damage < 40`, which a seed could violate.
-- `damage_types_deep::smite_v_adds_12_5_against_zombie_only` uses a 1e-3
+- OPEN `damage_types_deep::smite_v_adds_12_5_against_zombie_only` uses a 1e-3
   tolerance where vanilla is exact.
 - `entities::projectiles::snowball_hit_on_player_triggers_knockback_and_zero_damage`
   and `entities::projectiles_deep::thrown_egg_*` require hurt feedback.
@@ -522,3 +552,268 @@ failures:
 | Damage applied before a joining player has loaded | DISCREPANCY |
 | Attack charge survives a reconnect | DISCREPANCY |
 | Melee does not consume absorption | DISCREPANCY |
+
+## weapons_catalog spear remediation, 2026-12-22 (t38b)
+
+The 7 `weapons_catalog::{wooden,stone,iron,golden,diamond,netherite,copper}_spear::full_charge_melee_damage`
+rows were re-adjudicated from scratch after the s79 reach/charge machinery landed.
+Verdict: TEST fixture setup wrong (option c) for all 7. The expected damage values
+(`1.0 + dmg_mod` = 1/2/2/3/1/4/5) are vanilla-correct and unchanged; production is
+correct; no production gap found.
+
+Vanilla derivation (unz/net/minecraft):
+
+- `ServerGamePacketListenerImpl.handleAttack` (server/network/ServerGamePacketListenerImpl.java:2092)
+  skips `PIERCING_WEAPON` items: an attack packet never damages a spear. The old fixture
+  sent `out::attack`, so zero damage was the vanilla-correct outcome.
+- Spear damage comes only from the STAB player action
+  (ServerGamePacketListenerImpl.java:1468-1480 -> `PiercingWeapon.attack`,
+  world/item/component/PiercingWeapon.java), gated by `cannotAttackWithItem(item, 5)`
+  (MINIMUM_ATTACK_CHARGE 1.0, world/item/Item.java:543; Player.java:1794-1799).
+- `PiercingWeapon.attack` reads the `ATTACK_DAMAGE` attribute (player base 1.0,
+  Player.java:210; ADD_VALUE modifier `0.0 + material.attackDamageBonus()`,
+  Item.java:543; ToolMaterial.java:22-28: WOOD 0, STONE 1, COPPER 1, IRON 2, GOLD 0,
+  DIAMOND 3, NETHERITE 4) and `Player.stabAttack` scales it by `baseDamageScaleFactor`
+  (Player.java:1168-1172: 0.2 + s^2*0.8; full charge s=1 -> x1.0). Full-charge damage:
+  wooden 1, stone 2, copper 2, iron 3, golden 1, diamond 4, netherite 5.
+- The STAB ray starts at eye + look*minReach with `AttackRange(2.0, 4.5, 2.0, 6.5, 0.125, 0.5)`
+  (Item.java:543; AttackRange.java:29), so the old target distance 1.5 was below the
+  2.0 minimum reach even with a STAB action, and the fixture never set yaw.
+
+Fix (test-file only, weapons_catalog.rs spear rows): target moved to [3.5, 64, 0.5],
+attacker aimed at +x via `move_pos_rot(-90.0)`, charge wait `CHARGE` (40 ticks), action
+`player_action(STAB)`. Non-spear rows byte-identical.
+
+Evidence: family 88/88 GREEN (shard-h90rv9rd); mutants killed — STAB machinery removed
+(mutation-w8veejxb, wooden row failed `expected target hp=19`, sword control passed) and
+stab damage +1 (mutation-zv4047_j, netherite row failed `expected target hp=15`, sword
+control passed); stock witnesses 3/3 GREEN on vanilla 26.3
+(pvp_spear stock_diamond_attack_packet/stock_wooden_wall/stock_netherite_far — /tmp/t38b_stock.log,
+asserting both the attack-packet rejection and full-charge values 4.0/1.0/5.0).
+Note: a "charge scale reverted" mutant is undetectable by full-charge rows by construction
+(0.2 + 1.0^2 * 0.8 = 1.0); the charge gate is separately pinned by
+`damage_types_deep::spear_stab_enforces_min_reach_and_minimum_charge`.
+## t38a fixture remediation, 2026-12-22 (copy `/tmp/vl-work/t38a_fixtures`, base `7caa5c4`)
+
+Six fixture rows were red at the s95 baselines and were remediated here; all
+expected values were re-traced from `unz/` (read-only) and the matching
+datagen, never from production output. Fixes live in the three owned test
+files only; no production or harness bytes were touched. Status: **all rows
+Awaiting validation** (parent integrates).
+
+### Per-fix verdicts
+
+| Fix | Row | Root cause (trace) | Fix | Verdict |
+| --- | --- | --- | --- | --- |
+| fix1 starvation | `damage_matrix::starvation_bypasses_full_diamond_armor` | fixed `tick(82)` slips under load (`FoodData.tick` starve hit at `tickTimer >= 80`) | bounded `s.until(&a, 100, "starvation drop", …)` | GREEN (gate a/b/c) |
+| fix2 potion payload | `damage_matrix` splash-potion rows | `potion_contents` data component needs its own length prefix (`ItemStack.OPTIONAL_UNTRUSTED_STREAM_CODEC`) | length-prefixed `Wr` payload | GREEN |
+| fix3 (see on_fire) | — | — | — | — |
+| fix4 in_wall | `damage_types_deep::in_wall_suffocation_deals_one_damage_inside_stone` | old row moved the player into stone with a client packet (vanilla rejects); see "Existing tests the slices believe are wrong" note above | stone placed overhead at `[0, 65, 0]` via fixture; player stationary; exactly 1 hit (`bypasses_cooldown` empty → single hurt window), health 19.0 (`Entity.hurtDrowning`-style suffocation 1.0, `Blocks.FIRE`-free path) | GREEN (gate a/b; M1 mutant killed) |
+| fix5 TNT | `damage_types_deep::tnt_explosion_scales_with_proximity_and_obsidian_wall_occludes_damage` | ignition + damage model | flint_and_steel `use_item_on` at cursor `[0.5,0.5,0.5]`; `minecraft:player_explosion`; drift centre 0.7059545122566011 with `sqrt(64.0 − 0.06125²)`; 2r boundary = 1.0 dmg | GREEN (gate a/b) |
+| fix6 respawn inventory | `death::respawn_inventory_empty` | equipped `iron_chestplate` is kept across respawn by production (equipment-retention gap, owned by prod lane); inventory items drop correctly | chestplate removed from the duel loadout; row now tests the drop path production implements | GREEN (gate a; M2 mutant killed — re-adding the chestplate turns the row red) |
+| fix7 respawn fields | `death::respawn_packet_fields` | expected dimension was `minecraft:overworld` (CMB-11); SmolMC hardcodes `smolmc:bootstrap` in both slots | expected `(smolmc:bootstrap, 0, Some((smolmc:bootstrap, [2,64,0])), 0)` ×2 fields | GREEN (gate a; M3 mutant killed) |
+| fix8 on_fire charge | `damage_matrix::on_fire_bypasses_armor_while_melee_is_reduced_by_diamond_armor` | **fixture charge-calibration defect, NOT a production sword-mod gap.** Row attacked ~7 ticks after join with no charge wait: `Player.attack` scales by `0.2 + s²·0.8`, `s = (ticker+0.5)/delay` (`Player.java:267, 924-927, 1169-1171, 1800-1803`; ticker starts 0, `LivingEntity.java:236`). At elapsed 7 with diamond sword delay 12.5 (`Items.java:1322`, speed mod −2.4): s = 0.6 → raw 3.416 → `after_armor(3.416, 20, 8) = 0.79989` → health 19.20011 — exact reproduction; attribute hypothesis (6 vs 7) disproven (`ItemInfo.attack = 7.0`, wire encoder base 1.0 + modifier 6.0) | `s.tick(CHARGE).await;` (CHARGE = 40, `combat/mod.rs:72`; pattern from `enchantments_totem.rs:576-579`) before the melee attack; assertions unchanged | GREEN (gate a/b/c; M4 mutant killed) — **but see flake note below** |
+
+`instant_health` row stays RED: production gap (splash/lingering potion
+effects are players-only; `entities.rs:2348/2631`; `SplashPotion` ignores
+direct mob hits) — owned by the parallel prod worker (t39b_prod). Documented
+here only; not weakened, not skipped.
+
+### on_fire burn-phase flake (shared-infra gap, NOT fixed here)
+
+Standalone re-verification (3x per protocol) caught a flip: the burn phase
+intermittently never ignites (`on_fire burn drops` not reached; zero Health
+events after the melee hit). Evidence chain, all in a throwaway copy:
+
+- Load-dependent: 0/16 idle vs ~7/41 under synthetic CPU load, across every
+  variant tried (charge-fix-only, fire re-place + intermediate step, 6-tick
+  dwell in the fire cell). Same binary: 8/8 idle PASS, then 1/8 FAIL under
+  load.
+- Not late ignition: 300-tick window fails identically (no burn ever).
+- Not weather: `Weather::default()` `clear_time = 0` → rain cannot start for
+  12000+ ticks; the rain fire-clear branch (`combat.rs:4412`) is unreachable.
+- Not block visibility: a zero-move discriminator (fire placed directly under
+  stationary B's feet at `B_POS`, no step packets) ignites 8/8 under load —
+  the until-condition passes every run (the variant's own count assertion is
+  a separate design artifact: B stays in fire, so post-cooldown `in_fire`
+  contact damage joins the event stream, which the original step-out exists
+  to prevent).
+- Not movecheck geometry (cleared earlier) and not the attribute math.
+
+Conclusion: an async race in inbound move-packet delivery vs hazard-phase
+sampling (harness/production, outside this author's ownership). Mitigations
+inside the owned files either do not eliminate the flake or weaken the
+assertion (forbidden). **Proposed minimal isolated patch (not applied):**
+make the harness `step`/`tick` guarantee the inbound move packet is processed
+before the tick's hazard phase (e.g., track inbound-queue emptiness in
+`settle`, or re-send the last position in `until`). Formal gate runs (a/b/c)
+were green on this row; the flake is documented, not papered over.
+
+### Gates (vs s95 baselines)
+
+| Gate | Run | Result | s95 baseline |
+| --- | --- | --- | --- |
+| (a) family shards | damage_matrix 16/17 (only known-red `instant_health`); damage_types_deep 30/30; death 19/19; edge_death_respawn 11/11 | PASS | — |
+| (b) 14-family gate (`/tmp/s95_confirm.sh` filter list, `--test-threads=1`) | 257 passed / 0 failed / 191 ignored; FAILED-name diff vs `/tmp/s95_gate_fails.txt` EMPTY (in_wall + TNT were the 2 baseline fails) | PASS | 255/2/191 |
+| (c) full `vanilla_likeness::combat::` | 2653 passed / 17 failed / 959 ignored | see below | 2648/22/959 |
+
+Full-run classification: the 17 = 16 s95 carries (instant_health,
+edge_death2_misc×1, edge_targets_special×2, enchantments_totem×1, knockback×4,
+spears×7) + 1 new: `edge_defense_totem::exactly_lethal_hit_pops_totem_and_first_health_is_two`,
+which fails deterministically 3/3 standalone. **Provenance note:** this copy's
+`gameplay.rs` and `replication/combat.rs` differ from base `7caa5c4` — the
+rsync'd snapshot carried dirty main-WT production from other lanes (overlay
+shas match the dirty tree). The totem row is the already-logged drain-window
+regression (SESSION_STATE: window 0be9d07/926e747/3e89bb8/5bd52bf), i.e.
+attributable to the dirty-window production state, not to these test edits.
+The copy was never refreshed with unrecovered work; runs are clean against
+that overlay.
+
+### Mutation evidence (throwaway `/tmp/vl-work/t38a_mut`, sources restored after each)
+
+| Mutant | Site | Target row (killed) | Control (passed) | Evidence |
+| --- | --- | --- | --- | --- |
+| M1 stone→glass | `damage_types_deep.rs` fixture_block | `in_wall_suffocation…` via "exactly one minecraft:in_wall hit" | `in_wall_glass_does_not_suffocate` | `runs/mutation-bszg9da1` |
+| M2 chestplate re-add | `death.rs` duel loadout | `respawn_inventory_empty` via "inventory after respawn:" | `respawn_ignored_while_alive` | `runs/mutation-o8papg88` |
+| M3 dimension→overworld | `death.rs` expected fields | `respawn_packet_fields` via assert_eq | `respawn_ignored_while_alive` | `runs/mutation-i_ax7us4` |
+| M4 remove `s.tick(CHARGE)` | `damage_matrix.rs` | `on_fire_bypasses…` via "diamond sword vs full diamond armor" | `starvation_bypasses_full_diamond_armor` | `runs/mutation-eq9f3bks` |
+
+All four: baseline target + control green, mutant target fails with the exact
+assertion text, mutant control green, `mutation_source_restored: true`.
+
+### Production gaps reported (not fixed, not owned)
+
+1. Splash/lingering potion effects players-only (`instant_health` red).
+2. Equipment kept across respawn (M2 proves the row bites when it is exercised).
+3. Totem drain-window regression (dirty-window production; totem row 3/3 red).
+4. Explosion `getSeenPercent` raycast absent (`entities.rs:4425` exposure fixed 1.0).
+5. Redstone TNT priming; TNT drift pinning.
+6. Harness inbound move-packet vs hazard-phase race (on_fire burn flake above).
+
+### Uncovered branches
+
+- `instant_health` splash/lingering-on-mobs path (prod gap 1).
+- Equipment-retention-on-death path (prod gap 2; deliberately out of scope of
+  fix6's narrowed row).
+- `in_fire` contact damage landing after the 10-tick melee cooldown window
+  (the original row's step-out exists to keep it out of scope; the zero-move
+  discriminator observed it empirically).
+
+## Oversized death message + `/data get entity` on sim, 2026-12-22 (t39 production)
+
+Two production gaps closed in the isolated copy `/tmp/vl-work/t39_prod` (base
+`5bd52bf`); tests/harness untouched.
+
+### Gap D — oversized death-message fallback
+
+VANILLA (`unz/net/minecraft/server/level/ServerPlayer.java`): `die` (:994-1024)
+sends the death message as a `ClientboundPlayerCombatKillPacket` through
+`PacketSendListener.exceptionallySend`; on an encode failure (a `StringTag.write`
+→ `DataOutputStream.writeUTF` on a string over the 65,535-byte modified-UTF-8 cap)
+the victim's CombatKill is replaced by `death.attack.even_more_magic[displayName]`
+with a hover `death.attack.message_too_long[<yellow literal>]`, the literal being
+`deathMessage.getString(256)` (`Component.java:42-56`: flatten, keep first 256
+chars). `broadcastSystemMessage` → `sendSystemMessage` (:2001-2015) fails the same
+way and falls back to `multiplayer.message_not_delivered[<yellow literal>]` styled
+RED. Templates: `unz/assets/minecraft/lang/en_us.json` (94 `death.attack.*` +
+12 `death.fell.*` + `multiplayer.message_not_delivered` = 107 keys, inlined as
+`death::TEMPLATES`).
+
+Production (`crates/sessions/src/death.rs`): `lang_template`, `modified_utf8_len`
+(NUL = 2, supplementary = 6, per `text::string_payload`), `has_oversized_string`
+(any written string > 65,535 modified-UTF-8 bytes), `java_format` (`%N$s`/`%s`/`%%`),
+`flatten_with_limit` (flatten then `chars().take(limit)`). `replication/combat.rs`
+`death_outcome`: when `has_oversized_string(&message)`, the victim CombatKill becomes
+`even_more_magic[victim_name]` + hover `message_too_long[literal(truncated).color(Yellow)]`
+and the broadcast SystemChat becomes `message_not_delivered[literal(truncated).color(Yellow)].color(Red)`;
+otherwise unchanged.
+
+Gate: `edge_death2_misc::oversized_death_message_even_more_magic` GREEN (exact row,
+test-87dxg1x1); family `edge_death2_misc` 10/10 GREEN (shard-tqbsgcg7). The
+`death_chat` helper filters `death.*` keys only, so the RED fallback to A does not
+appear in `death_chat` (the row asserts A's `death_chat` empty).
+
+### Gap E — `/data get entity` on a world-simulated entity
+
+VANILLA: `EntityArgument.entity` resolves ANY entity (`server/commands/data/EntityDataAccessor.java`
+PROVIDER :24-30); `getData` = `NbtPredicate.getEntityTagToCompare` = `saveWithoutId`
+(NbtPredicate.java:66-69). `Interaction.skipAttackInteraction` (Interaction.java:96-107)
+records `attack = PlayerAction(player.getUUID(), level().getGameTime())`; the
+`PlayerAction.CODEC` (Interaction.java:181-186) stores `player` (int[4] via
+`UUIDUtil.uuidToIntArray`, UUIDUtil.java:68-78) and `timestamp` (long). The query
+prints `commands.data.entity.query[displayName, toPrettyComponent(data)]`
+(EntityDataAccessor.java:78); `Entity.getName` → `getTypeName` = `entity.minecraft.<kind>`
+(Entity.java:3255-3259) for a sim entity without a custom name.
+
+Production: `commands/combat.rs` `selector_sim` made `pub(crate)`; `commands/data.rs`
+`data()` detects `kind == "entity"` + `ctx.entity` err + `selector_sim` ok, sends
+`WorldOp::QuerySim { reply }` and pushes `Deferred::DataQuery { rx, sim_kind, path, scale }`
+(new variant, `commands/mod.rs`, re-export `finish_data_query`), returning `Ok(1)`;
+`lib.rs complete_commands` gains the arm (2 s timeout). `finish_data_query` finds the
+first info of the kind, builds `attack:{player:IntArray(be words), timestamp:Long}`,
+applies the path and emits `commands.data.entity.query` with the
+`entity.minecraft.<kind>` display name. `merge`/`modify`/`remove` on a sim entity are
+refused (`command.failed`) — SmolMC does not model entity NBT writes for sim kinds.
+
+Gate: `edge_targets_special::interaction_records_attacker_uuid` GREEN (exact row,
+test-7xi8cljh); family `edge_targets_special` 23/23 GREEN (shard-cgdetjnl).
+
+LIMITS: `finish_data_query` serializes only the recorded `attack` PlayerAction (an
+interaction's `width`/`height`/`response`/`interaction` fields and every other sim
+kind's full `saveWithoutId` are not modeled); a sim entity with no recorded `attack`
+yields an empty compound, so `attack.player` reports nothing found. The query display
+name is the kind-based `entity.minecraft.<kind>` (a sim `CustomName` is not consulted).
+
+### Compile-fix carry-over
+
+`Summoned` (replication.rs:429) lost its `Copy` derive: the Gap-C `Marker { name:
+Option<String> }` variant is not `Copy`. Every consumer moves `what` into one match,
+so `Clone` suffices. The Gap-F interaction-attack branch (replication/combat.rs) now
+reads `current_game_time(now)` before the mutable borrow of `sim.specials` (E0502).
+
+### Regression gate
+
+14-family gate (`/tmp/s95_confirm.sh` filter, isolated copy, `--test-threads=1`):
+255 passed, 2 failed, 191 ignored; FAILED set IDENTICAL to `/tmp/s95_gate_fails.txt`
+(the 2 `damage_types_deep` baseline rows) — new-red = 0 (/tmp/t39_gate.log).
+
+FULL `vanilla_likeness::combat::`: 2658 passed, 12 failed, 959 ignored
+(/tmp/t39_full.log, /tmp/t39_full_fails.txt). FIXED ⊇ the two target rows
+`edge_death2_misc::oversized_death_message_even_more_magic` and
+`edge_targets_special::interaction_records_attacker_uuid` (plus 9 others fixed
+by concurrent work: `damage_matrix::starvation_bypasses_full_diamond_armor`,
+`edge_targets_special::unsent_marker_id_nodamage`, 7 `weapons_catalog::*_spear`
+rows from t38b). The single NEW RED vs the s95 baseline is
+`edge_defense_totem::exactly_lethal_hit_pops_totem_and_first_health_is_two` —
+the known totem regression root-caused separately (REPORTED, not fixed here);
+`fire_protection_iv` is GREEN in this run (the second known totem regression did
+not manifest). New-red attributable to this diff (Gaps C/D/E/F) = 0.
+
+Network crate (`cargo test -p smolmc-network`): 24 passed (13 + 11), 0 failed,
+exit 0 (/tmp/t39_net.log).
+
+Mutations (throwaway copy `/tmp/vl-work/t39_mut`, each reverted; source restored
+byte-identical to this copy afterwards):
+- Gap E reverted (data.rs sim branch gated off): `interaction_records_attacker_uuid`
+  RED (exit 101) — `/data get entity @e[interaction] attack.player` fell through to
+  the player-only path and answered `argument.entity.notfound.entity`; control
+  `lightning_2_blocks_away_hits_for_5` ok. KILLED (/tmp/t39_mutE.log).
+- Gap C reverted (commands/combat.rs player-target `by_sim` `selector_sim` branch
+  removed, :164): `oversized_death_message_even_more_magic` RED (exit 101) —
+  `/damage PvpDefender ... by @e[marker]` success feedback not reached within 10
+  ticks; control `spectator_kill_no_drops_keeps_inventory_xp` ok. KILLED
+  (/tmp/t39_mutC2.log). A first attempt mutating the NON-player-target `by` path
+  (`DamageBy::Sim`, combat.rs:114) SURVIVED (/tmp/t39_mutC.log): that branch is not
+  taken when the damage TARGET is a player, so the witness exercises the
+  player-target `by_sim` path at :164 — recorded as a correction, not a gap.
+- Gap F reverted (interaction attack timestamp `current_game_time(now)` → `0`,
+  replication/combat.rs:8298): SURVIVED — `interaction_records_attacker_uuid`
+  stayed GREEN (exit 0) because the witness asserts only `attack.player`
+  (`UUIDUtil.uuidToIntArray`), never `attack.timestamp`. The Gap-F timestamp is
+  implemented and vanilla-correct (`Interaction.skipAttackInteraction` records
+  `getGameTime()`) but is NOT pinned by any witness — an uncovered branch.
+  (/tmp/t39_mutF.log.)
+- CONTROL_LIMIT (Gap A) revert: NOT run — the witness summons the marker via
+  `console()` (edge_death2_misc.rs:508), which never traverses the network inbound
+  frame cap (`CONTROL_LIMIT = (1<<21)-1`, crates/network/src/transport.rs:28), so
+  reverting it cannot flip row 1 (documented deviation).

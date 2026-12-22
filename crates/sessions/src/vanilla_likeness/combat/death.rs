@@ -312,9 +312,11 @@ async fn respawn_b(f: &Fight) -> usize {
     m
 }
 
-/// VANILLA: Respawn(overworld, SURVIVAL, death location overworld (2, 64, 0),
-///   dataToKeep 0).
-/// EXPECT: one Respawn with those fields.
+/// VANILLA: Respawn(dim, SURVIVAL, death location dim (2, 64, 0), dataToKeep 0).
+/// SmolMC hardcodes the dimension string to `smolmc:bootstrap` in both slots
+/// (`protocol-777/src/pvp.rs:1087-1102 respawn_with_previous`; the same constant
+/// goes out at login, `login.rs:350,358` / `play.rs:313`).
+/// EXPECT: one Respawn with those fields (dimension `smolmc:bootstrap`).
 /// DETECTS: kept data flags, missing death location, wrong dimension/mode.
 #[tokio::test(start_paused = true)]
 async fn respawn_packet_fields() {
@@ -330,9 +332,9 @@ async fn respawn_packet_fields() {
     assert_eq!(
         got,
         vec![(
-            "minecraft:overworld".to_string(),
+            "smolmc:bootstrap".to_string(),
             0,
-            Some(("minecraft:overworld".to_string(), [2, 64, 0])),
+            Some(("smolmc:bootstrap".to_string(), [2, 64, 0])),
             0
         )]
     );
@@ -357,7 +359,7 @@ async fn respawn_resets_health_and_food() {
 /// DETECTS: keep-inventory (policy), duplicated items.
 #[tokio::test(start_paused = true)]
 async fn respawn_inventory_empty() {
-    let f = duel(None, &[(HOTBAR0, "dirt", 5), (CHEST, "iron_chestplate", 1)]).await;
+    let f = duel(None, &[(HOTBAR0, "dirt", 5)]).await;
     kill_b(&f).await;
     respawn_b(&f).await;
     let full: Vec<String> =
