@@ -4087,6 +4087,17 @@ impl InstanceDir {
             let pose = member.pending.lock().unwrap().latest.state;
             let p = pose.position;
             let (water, lava, in_fire) = hazard_contact(&ctx.terrain, pose);
+            // `Entity.checkInsideBlocks` sweeps the movement segment every
+            // tick, so leaving lava re-ignites even when THIS pass observes
+            // the post-move pose: swap in this pass's contact and keep the
+            // previous pass's value for the exit-tick sweep below. Per-pass
+            // state — the ingress-side `sim_player_fluid_contact` flips
+            // `game.in_lava` between passes and must not feed the sweep.
+            let lava_prev = self
+                .members
+                .get_mut(&id)
+                .map(|m| std::mem::replace(&mut m.lava_prev_pass, lava))
+                .unwrap_or(false);
             let in_water_eye = eyes_in_water(&ctx.terrain, pose);
             let hz = block_hazards(&ctx.terrain, pose);
             self.sync_fluid_hazards(id, p, water, lava, now);
@@ -4255,6 +4266,21 @@ impl InstanceDir {
                         damages.push((1.0, game.damage_types.on_fire, false, None));
                     }
                     game.fire_ticks -= 1;
+                }
+                // Exit-tick re-ignition sweep: `LivingEntity.aiStep` ->
+                // `Entity.checkInsideBlocks` sweeps the movement segment
+                // (`collidedWithFluid` along `movementThisTick`), and
+                // `LavaFluid.entityInside` re-ignites (`igniteForSeconds`
+                // 15, max semantics) — so the exit tick's decrement is
+                // refreshed and the burn cadence restarts from the full 300,
+                // under ANY packet/pass delivery order (the `fire.rs`
+                // exit-ordering race). Water wins: the extinguish above and
+                // the rain clear below outrank the sweep, matching vanilla's
+                // net water/rain extinguish. LIMIT: pose-transition trigger
+                // only — grazing cells the bounding box never enters are not
+                // swept (same limit as the pose-only `hazard_contact`).
+                if lava_prev && !lava && !water && !fire_res {
+                    game.fire_ticks = game.fire_ticks.max(300);
                 }
                 // `Entity.applyEffectsFromBlocks`: `isInRain` -> `clearFire`.
                 if game.fire_ticks > 0

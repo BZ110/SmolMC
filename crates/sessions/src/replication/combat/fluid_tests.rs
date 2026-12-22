@@ -77,10 +77,16 @@ async fn lava_damage_uses_the_hurt_window_instead_of_an_independent_clock() {
 
     ingress.lock().unwrap().latest.state.position = spawn;
     let exit = entry + Duration::from_millis(550);
-    for tick in 0..20 {
+    for tick in 0..21 {
         index.sim_tick_hazards(exit + Duration::from_millis(tick * 50));
         assert_eq!(health(), 12.0);
     }
-    index.sim_tick_hazards(exit + Duration::from_millis(1000));
+    // Re-derivation under the exit-tick re-ignition sweep: the exit tick's
+    // decrement (300 -> 299) is refreshed to 300, so the remaining counter
+    // runs one tick behind the pre-sweep timeline. The loop's last pass
+    // (exit + 1000) ends at 280 and the hit pass (exit + 1050) starts at
+    // 280 (`% 20 == 0`), landing the first post-exit on_fire hit there —
+    // one tick later than the pre-sweep exit + 1000 witness.
+    index.sim_tick_hazards(exit + Duration::from_millis(1050));
     assert_eq!(health(), 11.0);
 }

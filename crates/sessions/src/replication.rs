@@ -1593,6 +1593,11 @@ struct Member {
     critical: Option<mpsc::Sender<gameplay::Delivery>>,
     /// Tab-list state; `None` for members outside the player list.
     presence: Option<Arc<crate::social::Presence>>,
+    /// Lava contact at this member's LAST hazard pass (`sim_tick_hazards`),
+    /// for the exit-tick re-ignition sweep. Per-pass state: the ingress-side
+    /// `sim_player_fluid_contact` flips `game.in_lava` between passes and
+    /// must not update this — it would erase the previous pass's observation.
+    lava_prev_pass: bool,
 }
 
 impl InstanceDir {
@@ -1723,6 +1728,7 @@ impl InstanceDir {
                 game,
                 critical,
                 presence: social.as_ref().map(|s| Arc::clone(&s.presence)),
+                lava_prev_pass: false,
             },
         );
         if resume_fluids && let Some(ctx) = self.world_ctx() {
