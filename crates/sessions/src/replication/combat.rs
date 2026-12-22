@@ -925,17 +925,24 @@ impl InstanceDir {
                             // already ran (attack commands and sweeps are
                             // processed between passes). Vanilla sets the
                             // on-fire flag on the victim's next `baseTick`
-                            // (`Entity.java:603`) and flushes it in the same
-                            // tick's `ChunkMap` pass (`ServerLevel.java:443`
-                            // → `ChunkMap.java:1367` →
+                            // (`Entity.java:603`) and flushes via the
+                            // ChunkMap pass (`ServerLevel.tick:387` →
+                            // `ChunkMap.tick():1332/1366-1367` →
                             // `ServerEntity.sendDirtyEntityData` :410-417 →
-                            // `sendToTrackingPlayersAndSelf` :1560-1568):
-                            // delivery one tick after ignition, independent
-                            // of the pass phase. The apply-then-mark hazard
-                            // transition publishes on mark+1 — here two ticks
-                            // after the ignition, outside the vanilla window.
-                            // Mark the member so the next pass publishes the
-                            // transition in the marking pass itself. An
+                            // `sendToTrackingPlayersAndSelf` :1560-1568);
+                            // that pass runs BEFORE the entity tick loop
+                            // (`ServerLevel.tick:413-436`), so a flag set in
+                            // the entity phase flushes at the NEXT pass:
+                            // vanilla observes T+1 for pre-`baseTick`
+                            // ignites and T+2 for post-level-phase attacks
+                            // (validator R1; `ServerLevel.java:443` is
+                            // entityManager storage, not the flush). The
+                            // apply-then-mark hazard transition publishes on
+                            // mark+1 — here two ticks after the ignition,
+                            // outside the pinned window. Mark the member so
+                            // the next pass publishes the transition in the
+                            // marking pass itself (uniform T+1 = vanilla's
+                            // fast end, inside every pinned observable). An
                             // in-pass ignite (mob weapon hit, projectile:
                             // inside the pass, before its hazard sub-pass)
                             // keeps the mark/apply split — the pass marks and
@@ -4435,12 +4442,17 @@ impl InstanceDir {
                     game.fire_flag_pending = Some(burning);
                     // `fire_ignite_between`: the mark comes from an ignition
                     // that landed between passes (see `ignite_player`).
-                    // Vanilla flushes that dirty flag in the SAME tick's
-                    // `ChunkMap` pass, so publish it here — not one pass
-                    // later. In-pass ignitions keep the mark/apply split:
-                    // the flag lands on the pass after this one (vanilla
-                    // `baseTick` marks, the same tick's `entityManager.tick`
-                    // flushes; delivery one tick after the attack tick).
+                    // Vanilla's ChunkMap flush pass runs BEFORE the entity
+                    // tick loop (`ServerLevel.tick:413-436`; validator R1 —
+                    // `ServerLevel.java:443` is entityManager storage, not
+                    // the flush), so a flag marked during the entity phase
+                    // flushes at the NEXT pass; publishing here keeps delivery
+                    // at T+1 (vanilla's fast end of {T+1, T+2}; out-of-pass
+                    // attacks observe T+2 in vanilla — both inside the pinned
+                    // window). In-pass ignitions keep the mark/apply split: the
+                    // flag lands on the pass after this one (vanilla `baseTick`
+                    // marks, the next pass's ChunkMap flush sends; delivery one
+                    // tick after the attack tick).
                     if fire_ignite_between {
                         game.on_fire_flag = burning;
                         bcast_pkts.push(pvp::entity_shared_flags(id, game.shared_flags()));
