@@ -1043,6 +1043,15 @@ impl Directory {
         }
     }
     async fn run(mut self, mut receiver: mpsc::Receiver<Command>) {
+        // O4a backlog-depth-adaptive drain: two loop-local budget knobs (no new
+        // shared state, no ingress atomics). A sustained command backlog saturates
+        // the inner drain's cap/window; AIMD grows both together (the cap binds
+        // first per O1) toward 128 cmds / 4 ms so drain follows arrival, and an
+        // empty queue shrinks them back toward the 32 / 1 ms base. The ceilings
+        // are the safety bound; the combat break and yield-per-outer-iteration
+        // are unchanged (O4a is not O2 — no priority reordering).
+        let mut budget: usize = 32;
+        let mut window = std::time::Duration::from_millis(1);
         'commands: loop {
             let due = self.item_due.first().map(|e| e.0);
             // `PlayerList.tick` latency broadcast: scheduled only while
@@ -1075,20 +1084,37 @@ impl Directory {
                 break;
             }
             let start = Instant::now();
-            for _ in 1..32 {
+            let mut drained = 0usize;
+            // Set only when the inner loop stops on try_recv Err (queue drained
+            // empty). A cap/window/natural-exhaustion exit leaves it false and is
+            // the saturation signal (a backlog remains).
+            let mut ended_by_empty = false;
+            for _ in 1..budget {
                 // A sweep may produce reliable state for many recipients. Let
                 // their existing writers drain before the next gameplay action;
                 // retaining movement batching and the same bounded queue sizes.
-                if combat || start.elapsed() >= std::time::Duration::from_millis(1) {
+                if combat || start.elapsed() >= window {
                     break;
                 }
                 let Ok(command) = receiver.try_recv() else {
+                    ended_by_empty = true;
                     break;
                 };
                 combat = matches!(&command, Command::Action { .. });
+                drained += 1;
                 if !self.command(command) {
                     break 'commands;
                 }
+            }
+            // AIMD update (o4a memo §(a)): grow on saturation only when the batch
+            // was near-full (drained >= budget*3/4); shrink on an empty queue. Cap
+            // and window scale together; ceilings 128 / 4 ms, floors 32 / 1 ms.
+            if ended_by_empty {
+                budget = (budget / 2).max(32);
+                window = (window / 2).max(std::time::Duration::from_millis(1));
+            } else if drained * 4 >= budget * 3 {
+                budget = (budget * 2).min(128);
+                window = (window * 2).min(std::time::Duration::from_millis(4));
             }
             tokio::task::yield_now().await;
         }
