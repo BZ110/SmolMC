@@ -406,6 +406,18 @@ pub struct State {
     /// stats change every tick (alive / not-sleeping gating), so the
     /// emitter always includes them; `deaths` is emitted on change
     /// against [`Self::stats_sent_deaths`].
+    ///
+    /// Both reset instants are DRIVEN-TICK GRID samples: the connection
+    /// loop stamps them with a fresh `Instant::now()` at the point of use,
+    /// never the loop-top cached `now` (which can lag the virtual clock by
+    /// one 50 ms boundary when an iteration sampled it before a harness
+    /// advance released the delivery). The virtual clock only moves in
+    /// exact 50 ms steps, so a fresh read is always on the grid and
+    /// [`Self::stats_ticks`] counts exact tick boundaries: vanilla grants
+    /// `TIME_SINCE_REST` on every dead/awake tick from the reset tick
+    /// INCLUSIVE (`ServerPlayer.die` resets, then `ServerPlayer.tick`
+    /// `awardStat` per tick), and `REQUEST_STATS` in the packet phase
+    /// observes the pre-grant state of its own tick.
     pub stats_deaths: u32,
     pub stats_rest_at: Instant,
     pub stats_alive_at: Option<Instant>,
@@ -1065,7 +1077,9 @@ impl State {
         self.load_ready_at = now;
     }
     /// `markClientUnloadedAfterDeath` (`ServerPlayer.die`): the player waits
-    /// for the respawn before becoming loaded again.
+    /// for the respawn before becoming loaded again. `now` must be a fresh
+    /// (grid-aligned) clock read at the point of use — see the
+    /// [`Self::stats_rest_at`] contract.
     pub fn mark_client_unloaded_after_death(&mut self, now: Instant) {
         self.waiting_respawn = true;
         // `ServerPlayer.die`: `awardStat(DEATHS)` and reset both custom
@@ -1076,6 +1090,8 @@ impl State {
     }
     /// The alive timer restarts at the respawn (`TIME_SINCE_DEATH` only
     /// counts while alive; `TIME_SINCE_REST` keeps its death/sleep reset).
+    /// `now` must be a fresh (grid-aligned) clock read at the point of use —
+    /// see the [`Self::stats_rest_at`] contract.
     pub fn stats_respawn(&mut self, now: Instant) {
         self.stats_alive_at = Some(now);
     }

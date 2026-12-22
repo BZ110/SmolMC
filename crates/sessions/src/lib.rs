@@ -3328,8 +3328,13 @@ impl Service {
                         let mut g = game.lock().unwrap();
                         g.reset(now, spawn_point);
                         // `ServerPlayer.tick`: TIME_SINCE_DEATH counts from
-                        // the respawn while alive.
-                        g.stats_respawn(now);
+                        // the respawn while alive. The anchor is a FRESH
+                        // clock read: the loop-top `now` can lag the driven
+                        // 50 ms grid by one boundary (the iteration sampled
+                        // it before the harness advance that released this
+                        // delivery), and a lagged anchor would leak wake
+                        // jitter into the AwardStats elapsed counts.
+                        g.stats_respawn(Instant::now());
                         // `handleClientCommand` PERFORM_RESPAWN:
                         // `restartClientLoadTimerAfterRespawn` — not loaded
                         // until ServerboundPlayerLoaded or 60 ticks.
@@ -3932,7 +3937,7 @@ impl Service {
                         // effects one tick ahead of the 60/RemoveEntities
                         // corpse removal when the kill came from the
                         // owner's direct attack (see the corpse block).
-                        gameplay::Delivery::Died=>{player.dead=true;player.corpse_visible=true;let mut player_kill=false;if let Some(game) = &game {let g = game.lock().unwrap();player_kill = g.last_hurt_by_player.is_some_and(|(_, at)| g.last_hit_pos.saturating_sub(at) <= 100);drop(g);game.lock().unwrap().mark_client_unloaded_after_death(now);}let stamp = Instant::now();corpse_due = Some(stamp + Duration::from_secs(1));corpse_effects_due = Some(stamp + if player_kill { Duration::from_millis(950) } else { Duration::from_secs(1) });replica_lease.update(player.replica())?;},
+                        gameplay::Delivery::Died=>{player.dead=true;player.corpse_visible=true;let mut player_kill=false;if let Some(game) = &game {let g = game.lock().unwrap();player_kill = g.last_hurt_by_player.is_some_and(|(_, at)| g.last_hit_pos.saturating_sub(at) <= 100);drop(g);game.lock().unwrap().mark_client_unloaded_after_death(Instant::now());}let stamp = Instant::now();corpse_due = Some(stamp + Duration::from_secs(1));corpse_effects_due = Some(stamp + if player_kill { Duration::from_millis(950) } else { Duration::from_secs(1) });replica_lease.update(player.replica())?;},
                         gameplay::Delivery::Respawn=>{respawn_plan=self.resolve_respawn_plan(&game,membership.handle,entity);respawning=true},
                         gameplay::Delivery::Teleport(target_pos)|gameplay::Delivery::CommandTeleport(target_pos)=>{ let keep_rotation = matches!(event, gameplay::Delivery::CommandTeleport(_));
                             player.position = target_pos;
@@ -4233,14 +4238,23 @@ impl Service {
                         if let Some(game) = &game {
                             let stats = {
                                 let mut g = game.lock().unwrap();
+                                // The query observes the PRE-GRANT state of
+                                // its own tick (`handleClientCommand` runs in
+                                // the packet phase, before `ServerPlayer.tick`
+                                // awards), so both elapsed counts use one FRESH
+                                // clock read: the loop-top `now` can lag the
+                                // driven 50 ms grid by one boundary, which
+                                // would leak wake jitter into AwardStats.
+                                let stats_now = Instant::now();
                                 let t_death = if g.dead {
                                     0
                                 } else {
-                                    g.stats_alive_at.map_or(0, |at| g.stats_ticks(at, now))
+                                    g.stats_alive_at
+                                        .map_or(0, |at| g.stats_ticks(at, stats_now))
                                 };
                                 let mut entries = vec![
                                     (8, 3, t_death),
-                                    (8, 4, g.stats_ticks(g.stats_rest_at, now)),
+                                    (8, 4, g.stats_ticks(g.stats_rest_at, stats_now)),
                                 ];
                                 for (key, value) in g.take_dirty_stats() {
                                     entries.push((key.0, key.1, value));
