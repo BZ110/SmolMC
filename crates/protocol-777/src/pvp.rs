@@ -1005,10 +1005,16 @@ pub fn sheep_grazing(id: i32) -> Vec<u8> {
     entity_event(id, 10)
 }
 pub fn block_break_effect(pos: [i32; 3], state: i32) -> Vec<u8> {
+    level_event(2001, pos, state)
+}
+/// `ServerLevel.levelEvent` → `ClientboundLevelEventPacket(id, pos, data, false)`:
+/// the i32 event id, the packed block position, the i32 data and the
+/// `global` flag (always `false` from the server).
+pub fn level_event(event: i32, pos: [i32; 3], data: i32) -> Vec<u8> {
     let mut out = Encoder::new(0x2f);
-    out.raw(&2001i32.to_be_bytes());
+    out.raw(&event.to_be_bytes());
     out.raw(&crate::play::pack_block_pos(pos).to_be_bytes());
-    out.raw(&state.to_be_bytes());
+    out.raw(&data.to_be_bytes());
     out.boolean(false);
     out.finish()
 }
