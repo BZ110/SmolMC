@@ -617,6 +617,10 @@ struct DirectDamage {
     /// A partly blocked hit: `hurtServer` ran `onBlocked`, never
     /// `broadcastDamageEvent` (LivingEntity.java:1313-1317).
     blocked: bool,
+    /// `ServerPlayer.indicateDamage` yaw override for projectile hits
+    /// (`dealDefaultKnockback` derives it from the launch deltaMovement);
+    /// `None` keeps the legacy 0 default.
+    hurt_yaw: Option<f32>,
 }
 
 /// An attributed hit (`/damage`): its exact `ClientboundDamageEventPacket`
@@ -1681,7 +1685,7 @@ impl InstanceDir {
             Some(a) => (a.event, a.hurt_yaw, a.suppress_event),
             None => (
                 pvp::damage_from(target, info.damage_type, info.source, info.direct),
-                0.,
+                info.hurt_yaw.unwrap_or(0.),
                 false,
             ),
         };
@@ -2197,6 +2201,7 @@ impl InstanceDir {
                 velocity,
                 old_inv,
                 blocked,
+                hurt_yaw: None,
             },
         );
         true
@@ -2461,6 +2466,7 @@ impl InstanceDir {
                 velocity,
                 old_inv,
                 blocked,
+                hurt_yaw: None,
             },
             Some(Attributed {
                 event: pvp::damage_event(
@@ -3146,6 +3152,13 @@ impl InstanceDir {
         let Some((old_inv, dmg_type, fresh, next_vel)) = hurt_result else {
             unreachable!("`fully_blocked` handled above");
         };
+        // `LivingEntity.dealDefaultKnockback`: the HurtAnimation yaw for
+        // a projectile hit derives from the launch deltaMovement
+        // (`Mth.atan2(-dz, -dx)`), minus the victim's yaw.
+        let hurt_yaw = self.members.get(&target).map(|member| {
+            let pose = member.state.borrow().state;
+            ((-vel[2]).atan2(-vel[0]) * 57.2957763671875 - f64::from(pose.rotation[0])) as f32
+        });
         self.finish_direct_damage(
             shared,
             DirectDamage {
@@ -3157,6 +3170,7 @@ impl InstanceDir {
                 velocity: Some(next_vel),
                 old_inv,
                 blocked,
+                hurt_yaw,
             },
         );
         // `LivingEntity.hurtServer` fires the combat-trigger pair at the END
@@ -3415,6 +3429,7 @@ impl InstanceDir {
                 velocity: None,
                 old_inv,
                 blocked,
+                hurt_yaw: None,
             },
         );
     }
@@ -3555,6 +3570,7 @@ impl InstanceDir {
                 velocity: None,
                 old_inv,
                 blocked,
+                hurt_yaw: None,
             },
         );
         // The effects apply only to a landed hit (vanilla restores the fire
@@ -3643,6 +3659,7 @@ impl InstanceDir {
                 velocity: None,
                 old_inv,
                 blocked: false,
+                hurt_yaw: None,
             },
         );
     }
@@ -3709,6 +3726,7 @@ impl InstanceDir {
                 velocity: None,
                 old_inv,
                 blocked: false,
+                hurt_yaw: None,
             },
         );
         // `onHitEntity`: levitation 200 (amplifier 0) only on a landed hit.
@@ -3767,6 +3785,7 @@ impl InstanceDir {
                 velocity: None,
                 old_inv,
                 blocked: false,
+                hurt_yaw: None,
             },
         );
     }
@@ -3856,6 +3875,7 @@ impl InstanceDir {
                 velocity: None,
                 old_inv,
                 blocked,
+                hurt_yaw: None,
             },
         );
         false
