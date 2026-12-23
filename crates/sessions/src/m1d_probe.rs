@@ -674,6 +674,12 @@ async fn pump(
                     let _ = pos;
                     continue;
                 }
+                if kind == wire::pvp::ENTITY_EXPERIENCE_ORB {
+                    // Mending-era XP orbs (s75 `f02bf67`) drop on mob
+                    // death: transient pickup targets, never PlayerInfo
+                    // members (orb wire contract is vl-suite territory).
+                    continue;
+                }
                 assert!(info.contains(&uuid));
                 assert_eq!(kind, 159);
                 r.take(24).unwrap();
@@ -1190,8 +1196,11 @@ async fn pump(
                     r.finish().unwrap();
                     continue;
                 }
+                // 3/9/31 legacy flow events; 60 = the `tickDeath` poof
+                // (`LivingEntity.java:579-585`, s76 `87631c7`), broadcast
+                // 20 ticks after the death event.
                 assert!(
-                    matches!(status, 3 | 9 | 31),
+                    matches!(status, 3 | 9 | 31 | 60),
                     "entity {entity} entity event {status}"
                 );
                 r.finish().unwrap();
@@ -1200,6 +1209,8 @@ async fn pump(
                     3 => observation.lock().unwrap().death_animations.push(entity),
                     // `FishingHook.retrieve`: the hooked entity is reeled in.
                     31 => {}
+                    // The `tickDeath` poof carries no extra probe state.
+                    60 => {}
                     _ => unreachable!(),
                 }
             }
@@ -1431,9 +1442,61 @@ async fn pump(
                     "minecraft:entity.arrow.shoot" => {
                         // `BowItem.releaseUsing`: pitch
                         // `1 / (nextFloat() * 0.4 + 1.2) + pow * 0.5`.
+                        // The wall-clock draw makes `pow` timing-dependent
+                        // (charged shots land 1.125..=1.333; a late release
+                        // under load drops toward the uncharged floor
+                        // 0.625), so pin the full formula envelope.
                         assert_eq!(cat, 7);
                         assert_eq!(vol, 1.0);
-                        assert!((1.0..=1.34).contains(&pitch), "arrow shoot pitch {pitch}");
+                        assert!((0.6..=1.35).contains(&pitch), "arrow shoot pitch {pitch}");
+                    }
+                    // S1-B consumable sounds (`Consumable.
+                    // emitParticlesAndSounds`, Consumable.java:96-104):
+                    // EAT chew = PLAYERS(7), vol `nextBoolean ? 0.5 : 1.0`,
+                    // pitch `triangle(1.0, 0.2)`; food completion adds a
+                    // NEUTRAL(6) burst at vol 1.0 / `triangle(1.0, 0.4)`
+                    // plus the PLAYERS burp.
+                    "minecraft:entity.generic.eat" => {
+                        if cat == 6 {
+                            assert_eq!(vol, 1.0);
+                            assert!((0.6..=1.4).contains(&pitch), "eat burst pitch {pitch}");
+                        } else {
+                            assert_eq!(cat, 7);
+                            assert!(vol == 0.5 || vol == 1.0);
+                            assert!((0.8..=1.2).contains(&pitch), "eat chew pitch {pitch}");
+                        }
+                    }
+                    // DRINK sounds (potion/milk chew + completion bursts at
+                    // vol 0.5 / `randomBetween(0.9, 1.0)`); the honey bottle
+                    // is DRINK-animated but food-animated completion reuses
+                    // the NEUTRAL burst formula.
+                    "minecraft:item.honey_bottle.drink" | "minecraft:entity.generic.drink" => {
+                        if cat == 6 {
+                            assert_eq!(vol, 1.0);
+                            assert!((0.6..=1.4).contains(&pitch), "drink burst pitch {pitch}");
+                        } else {
+                            assert_eq!(cat, 7);
+                            assert_eq!(vol, 0.5);
+                            assert!((0.9..1.0).contains(&pitch), "drink pitch {pitch}");
+                        }
+                    }
+                    "minecraft:entity.player.burp" => {
+                        assert_eq!(cat, 7);
+                        assert_eq!(vol, 0.5);
+                        assert!((0.9..1.0).contains(&pitch), "burp pitch {pitch}");
+                    }
+                    // S3-fall viewer sounds (`LivingEntity.causeFallDamage`,
+                    // LivingEntity.java:1917-1922): faller-excluded PLAYERS
+                    // voice at 1.0/1.0 plus the block fall sound at 0.5/0.75.
+                    "minecraft:entity.player.big_fall" | "minecraft:entity.player.small_fall" => {
+                        assert_eq!(cat, 7);
+                        assert_eq!(vol, 1.0);
+                        assert_eq!(pitch, 1.0);
+                    }
+                    "minecraft:block.grass.fall" => {
+                        assert_eq!(cat, 7);
+                        assert_eq!(vol, 0.5);
+                        assert_eq!(pitch, 0.75);
                     }
                     _ => {
                         assert!(vol == if chest { 0.5 } else { 1. } || vol == 4.0);
@@ -1653,7 +1716,10 @@ async fn pump(
             // SetExperience (`ServerPlayer.doTick` after join and respawn),
             // border (`InitializeBorder`, `SetBorder*`) and tick-rate
             // (`TickingState`, `TickingStep`) state from `sendLevelInfo`.
-            0x63 | 0x60 | 0x0c | 0x69 | 0x2c | 0x5a..=0x5e | 0x82 | 0x83 => {}
+            // 0x03 AwardStats: stat deltas (vl suite covers the wire
+            // contract); the legacy probe tolerates them like other
+            // ambient state packets.
+            0x63 | 0x60 | 0x0c | 0x69 | 0x2c | 0x5a..=0x5e | 0x82 | 0x83 | 0x03 => {}
             other => panic!("unexpected probe packet {other:x}"),
         }
         if matches!(id, 0x01 | 0x4e) {
@@ -8070,8 +8136,14 @@ async fn effects_potions_and_pvp_utility_projectiles() {
     // 2. Drink InstantHealth II Potion -> heals + consumes potion
     a.send(vec![0x36, 0, 1]).await;
     a.send(item_use(0, 2)).await;
+    // S1-B (`5bd52bf`): the potion stack is always empty and the hand
+    // becomes the glass-bottle remainder (`Items.POTION
+    // .usingConvertsTo(GLASS_BOTTLE)`, Items.java:1571), so slot 37 now
+    // carries the bottle instead of `Empty`.
     a.wait(|o| {
-        o.finish_uses >= 2 && o.stacks[37] == Item::Empty && o.health.is_some_and(|h| h >= 19.0)
+        o.finish_uses >= 2
+            && o.stacks[37] == Item::named("minecraft:glass_bottle", 1).unwrap()
+            && o.health.is_some_and(|h| h >= 19.0)
     })
     .await;
 
