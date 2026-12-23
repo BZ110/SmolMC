@@ -310,13 +310,24 @@ pub fn closed(why: &'static str) -> io::Error {
 /// unknown-packet-id message.
 pub fn serverbound_packet_name(id: i32) -> Option<&'static str> {
     Some(match id {
+        0x02 => "block_entity_tag_query",
         0x08 => "chat_command_signed",
+        0x11 => "container_button_click",
         0x14 => "container_slot_state_changed",
         0x15 => "cookie_response",
+        0x17 => "debug_subscription_request",
+        0x19 => "entity_tag_query",
+        0x23 => "paddle_boat",
         0x28 => "player_abilities",
+        0x31 => "rename_item",
+        0x32 => "resource_pack",
+        0x33 => "seen_advancements",
+        0x34 => "select_trade",
         0x35 => "set_beacon",
         0x37 => "set_command_block",
         0x38 => "set_command_minecart",
+        0x3f => "spectator_action",
+        0x40 => "teleport_to_entity",
         0x44 => "custom_click_action",
         _ => return None,
     })

@@ -4539,6 +4539,28 @@ impl Service {
                 // `handlePickItemFromEntity`: SmolMC's mobs live on the
                 // replication task; the request is accepted and ignored.
                 Some(0x25) => continue,
+                // `handlePingRequest` (SGPLI:2074-2077): the sole
+                // play-side pong site — echo the timestamp verbatim to
+                // the same connection (no `resetLastActionTime`).
+                Some(0x26) => {
+                    let mut r = Reader::new(&packet);
+                    // The matched leading byte is the packet id (0x26).
+                    let nonce = r
+                        .varint()
+                        .and_then(|_| r.take(8).map(|b| i64::from_be_bytes(b.try_into().unwrap())));
+                    match nonce {
+                        Ok(nonce) => {
+                            let pong = play::ping_response(nonce);
+                            deadline(5, connection.outbound.send(&pong)).await?;
+                        }
+                        Err(_) => {
+                            let p = social::decode_failure("ping");
+                            deadline(5, connection.outbound.send(&p)).await?;
+                            return Err(social::closed("ping decode failure"));
+                        }
+                    }
+                    continue;
+                }
                 // `resetLastActionTime` handlers: attack, container
                 // clicks, interact, place recipe, player action and
                 // command, punch, carried item, sign, spectate, use item.

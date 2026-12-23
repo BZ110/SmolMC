@@ -74,6 +74,14 @@ fn long(r: &mut Reader<'_>) -> Result<i64, ProtocolError> {
     ))
 }
 
+/// `ClientboundPongResponsePacket` (id 0x3f): the play-phase ping echo —
+/// the timestamp rides verbatim (`ServerGamePacketListenerImpl.java:2074-2077`).
+pub fn ping_response(nonce: i64) -> Vec<u8> {
+    let mut out = Encoder::new(0x3f);
+    out.raw(&nonce.to_be_bytes());
+    out.finish()
+}
+
 pub fn decode(bytes: &[u8]) -> Result<Event, ProtocolError> {
     let mut r = Reader::new(bytes);
     let id = r.varint()?;
@@ -150,10 +158,10 @@ pub fn decode(bytes: &[u8]) -> Result<Event, ProtocolError> {
             })
         }
         0x28 => {
+            // `ServerboundPlayerAbilitiesPacket`: one byte,
+            // `isFlying = (bitfield & 2) != 0`; bits 0 and 2-7 are
+            // ignored without validation.
             let flags = r.byte()?;
-            if flags & !2 != 0 {
-                return Err(ProtocolError::UnexpectedPacket);
-            }
             Event::Flying(flags & 2 != 0)
         }
         0x2a => {
@@ -168,9 +176,11 @@ pub fn decode(bytes: &[u8]) -> Result<Event, ProtocolError> {
         0x29 => {
             let action = r.varint()?;
             let pos = unpack_block_pos(long(&mut r)? as u64);
-            let direction = r.byte()?;
+            // `Direction.from3DDataValue` wraps any byte; the handler has
+            // no face gate (PAF-01).
+            let direction = r.byte()? % 6;
             let sequence = r.varint()?;
-            if !(0..=8).contains(&action) || direction > 5 || sequence < 0 {
+            if !(0..=8).contains(&action) || sequence < 0 {
                 return Err(ProtocolError::UnexpectedPacket);
             }
             Event::ReadOnlyAction { pos, sequence }
@@ -194,6 +204,134 @@ pub fn decode(bytes: &[u8]) -> Result<Event, ProtocolError> {
         0x0c | 0x27 | 0x39 => {
             crate::pvp::decode(bytes)?;
             return Ok(Event::Ignored);
+        }
+        // Gate-failure no-ops keep the connection (handlers cited per id
+        // in `vanilla_likeness::protocol::packet_sb_ignore_paths*` and
+        // `packet_sb_ignore_paths_ext`). Each arm parses the FULL vanilla
+        // body so truncated or out-of-range frames still fault faithfully
+        // through the shared play fault path.
+        0x02 => {
+            // `ServerboundBlockEntityTagQueryPacket`: transactionId +
+            // ONE packed BlockPos long (`BlockPos.of(readLong)`).
+            r.varint()?;
+            r.take(8)?;
+            Event::Ignored
+        }
+        0x11 => {
+            // `ServerboundContainerButtonClickPacket`: CONTAINER_ID +
+            // buttonId (both plain VarInts).
+            r.varint()?;
+            r.varint()?;
+            Event::Ignored
+        }
+        0x14 => {
+            // `ServerboundContainerSlotStateChangedPacket`: slotId first,
+            // then containerId, then the state boolean.
+            r.varint()?;
+            r.varint()?;
+            r.boolean()?;
+            Event::Ignored
+        }
+        0x17 => {
+            // `ServerboundDebugSubscriptionRequestPacket`: VarInt count +
+            // per-entry VarInt registry ids (store-only handler).
+            let count = r.varint()?;
+            for _ in 0..count.max(0) {
+                r.varint()?;
+            }
+            Event::Ignored
+        }
+        0x19 => {
+            // `ServerboundEntityTagQueryPacket`: two VarInts.
+            r.varint()?;
+            r.varint()?;
+            Event::Ignored
+        }
+        0x23 => {
+            // `ServerboundPaddleBoatPacket`: left + right booleans.
+            r.boolean()?;
+            r.boolean()?;
+            Event::Ignored
+        }
+        0x31 => {
+            // `ServerboundRenameItemPacket`: readUtf() with the vanilla
+            // `32767 * 4`-byte encoded cap.
+            let length = r.varint()?;
+            if length < 0 || length as usize > 32767 * 4 {
+                return Err(ProtocolError::StringTooLong);
+            }
+            r.take(length as usize)?;
+            Event::Ignored
+        }
+        0x32 => {
+            // `ServerboundResourcePackPacket`: UUID (two longs) + action
+            // enum; DECLINED without a required pack is a silent no-op.
+            r.take(16)?;
+            r.varint()?;
+            Event::Ignored
+        }
+        0x33 => {
+            // `ServerboundSeenAdvancementsPacket`: Action enum (VarInt
+            // ordinal); only OPENED_TAB (0) carries a tab identifier.
+            match r.varint()? {
+                0 => {
+                    let length = r.varint()?;
+                    if length < 0 || length as usize > 32767 * 4 {
+                        return Err(ProtocolError::StringTooLong);
+                    }
+                    r.take(length as usize)?;
+                }
+                1 => {}
+                _ => return Err(ProtocolError::UnexpectedPacket),
+            }
+            Event::Ignored
+        }
+        0x34 => {
+            // `ServerboundSelectTradePacket`: one VarInt (MerchantMenu
+            // gate — silent with any other menu).
+            r.varint()?;
+            Event::Ignored
+        }
+        0x35 => {
+            // `ServerboundSetBeaconPacket`: two optional effects, each a
+            // presence flag + VarInt id; the id is bounds-checked against
+            // the mob-effect registry so an out-of-range id faults like
+            // vanilla's `readEnum`.
+            for _ in 0..2 {
+                if r.boolean()? {
+                    let id = r.varint()?;
+                    if !(0..crate::components::MOB_EFFECT_COUNT).contains(&id) {
+                        return Err(ProtocolError::UnexpectedPacket);
+                    }
+                }
+            }
+            Event::Ignored
+        }
+        0x3f => {
+            // `ServerboundSpectatorActionPacket`: OPTIONAL_VAR_INT —
+            // VarInt 0 IS the absent encoding (`[0x3f][0x00]`).
+            r.varint()?;
+            Event::Ignored
+        }
+        0x40 => {
+            // `ServerboundTeleportToEntityPacket`: UUID (16 bytes).
+            r.take(16)?;
+            Event::Ignored
+        }
+        0x44 => {
+            // `ServerboundCustomClickActionPacket`: Identifier (varint
+            // length + UTF-8) + optional NBT (varint length; NO flag byte
+            // — a TAG_End 0x00 payload is absent).
+            let length = r.varint()?;
+            if length < 0 || length as usize > 32767 * 4 {
+                return Err(ProtocolError::StringTooLong);
+            }
+            r.take(length as usize)?;
+            let nbt = r.varint()?;
+            if nbt > 0 {
+                r.take(nbt as usize)?;
+            }
+            Event::Ignored
         }
         0x2f => {
             if !(0..4).contains(&r.varint()?) {
@@ -505,7 +643,9 @@ mod tests {
         b[1..9].copy_from_slice(&f64::NAN.to_be_bytes());
         assert!(decode(&b).is_err());
         assert!(decode(&[0x21, 4]).is_err());
-        assert!(decode(&[0x28, 4]).is_err());
+        // `ServerboundPlayerAbilitiesPacket` ignores bits outside bit 1:
+        // flag byte 4 decodes as Flying(false), not a fault.
+        assert!(decode(&[0x28, 4]).is_ok());
     }
     #[test]
     fn coordinate_and_control_wire_fixtures() {
