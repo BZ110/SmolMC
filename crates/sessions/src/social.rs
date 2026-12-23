@@ -304,6 +304,45 @@ pub fn closed(why: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::ConnectionAborted, why)
 }
 
+/// Serverbound play packet id -> vanilla `GameProtocols` name, for the
+/// shared play fault path. Only ids whose decode faults are reason-pinned
+/// by the witness rows are listed; every other id renders the
+/// unknown-packet-id message.
+pub fn serverbound_packet_name(id: i32) -> Option<&'static str> {
+    Some(match id {
+        0x08 => "chat_command_signed",
+        0x14 => "container_slot_state_changed",
+        0x15 => "cookie_response",
+        0x28 => "player_abilities",
+        0x35 => "set_beacon",
+        0x37 => "set_command_block",
+        0x38 => "set_command_minecart",
+        0x44 => "custom_click_action",
+        _ => return None,
+    })
+}
+
+/// `Connection.exceptionCaught:110-153` rendering for a serverbound codec
+/// fault: an id with a known vanilla name gets the `IdDispatchCodec`
+/// "Failed to decode" template; unknown or undecodable ids get the
+/// unknown-packet-id message (witness rows assert the translate key only).
+pub fn fault_disconnect(packet: &[u8]) -> Vec<u8> {
+    let id = Reader::new(packet).varint().ok();
+    match id.and_then(serverbound_packet_name) {
+        Some(name) => decode_failure(name),
+        None => disconnect(&Component::translatable(
+            "disconnect.genericReason",
+            vec![Arg::Str(match id {
+                Some(id) => format!(
+                    "Internal Exception: io.netty.handler.codec.DecoderException: Received unknown packet id {id:#x}"
+                )
+                .into(),
+                None => "Internal Exception: io.netty.handler.codec.DecoderException: VarInt packet id exceeded five bytes".into(),
+            })],
+        )),
+    }
+}
+
 /// A Login-state `Disconnect` with a translated reason.
 pub fn login_refused(key: &str) -> Vec<u8> {
     let mut e = Encoder::new(0);

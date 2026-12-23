@@ -4548,52 +4548,62 @@ impl Service {
                 ) => link.act(now),
                 _ => {}
             }
-            if arena
-                && let Some(action) = wire::pvp::decode(&packet).map_err(|error| {
-                    if context.trace {
-                        let mut r = Reader::new(&packet);
-                        eprintln!(
-                            "connection={} rejected_action_packet_id={:?} bytes={} error={error:?}",
-                            context.id,
-                            r.varint().ok(),
-                            packet.len()
-                        );
+            if arena {
+                let arena_action = match wire::pvp::decode(&packet) {
+                    Ok(action) => action,
+                    Err(error) => {
+                        if context.trace {
+                            let mut r = Reader::new(&packet);
+                            eprintln!(
+                                "connection={} rejected_action_packet_id={:?} bytes={} error={error:?}",
+                                context.id,
+                                r.varint().ok(),
+                                packet.len()
+                            );
+                        }
+                        // `Connection.exceptionCaught:110-153`: a codec
+                        // fault renders a `genericReason` Disconnect before
+                        // the close.
+                        let fault = social::fault_disconnect(&packet);
+                        deadline(5, connection.outbound.send(&fault)).await?;
+                        return Err(social::closed("arena_fault"));
                     }
-                    malformed(error)
-                })?
-            {
-                if chests.is_none()
-                    && furnaces.is_none()
-                    && !self.crafting
-                    && matches!(
-                        action,
-                        wire::pvp::Action::MenuClick { .. } | wire::pvp::Action::CloseMenu(_)
-                    )
-                {
-                    return Err(invalid("unexpected container window"));
+                };
+                if let Some(action) = arena_action {
+                    if chests.is_none()
+                        && furnaces.is_none()
+                        && !self.crafting
+                        && matches!(
+                            action,
+                            wire::pvp::Action::MenuClick { .. } | wire::pvp::Action::CloseMenu(_)
+                        )
+                    {
+                        return Err(invalid("unexpected container window"));
+                    }
+                    // `handleAttack` (ServerGamePacketListenerImpl.java:2080):
+                    // the whole handler is gated on `hasClientLoaded() &&
+                    // !isSpectator()` (:2082) — a spectator's attack packet is
+                    // silently ignored — and only a non-spectator that resolves
+                    // its own id as the target falls through to the
+                    // `invalid_entity_attacked` disconnect (:2116).
+                    if action == wire::pvp::Action::Attack(entity)
+                        && !game.as_ref().is_some_and(|g| g.lock().unwrap().mode == 3)
+                    {
+                        let packet =
+                            social::kicked("multiplayer.disconnect.invalid_entity_attacked");
+                        deadline(5, connection.outbound.send(&packet)).await?;
+                        return Err(social::closed("attacked itself"));
+                    }
+                    // `ServerGamePacketListenerImpl.handleUseItem`: the use packet
+                    // carries the client rotation; snap to it BEFORE the replica is
+                    // published so the hub's Use handler (bow/crossbow release)
+                    // reads the corrected look. `absSnapRotationTo` semantics.
+                    if let wire::pvp::Action::Use { rotation, .. } = &action {
+                        player.apply_use_rotation(*rotation);
+                    }
+                    replica_lease.action(action, player.replica(), damage_type)?;
+                    continue;
                 }
-                // `handleAttack` (ServerGamePacketListenerImpl.java:2080):
-                // the whole handler is gated on `hasClientLoaded() &&
-                // !isSpectator()` (:2082) — a spectator's attack packet is
-                // silently ignored — and only a non-spectator that resolves
-                // its own id as the target falls through to the
-                // `invalid_entity_attacked` disconnect (:2116).
-                if action == wire::pvp::Action::Attack(entity)
-                    && !game.as_ref().is_some_and(|g| g.lock().unwrap().mode == 3)
-                {
-                    let packet = social::kicked("multiplayer.disconnect.invalid_entity_attacked");
-                    deadline(5, connection.outbound.send(&packet)).await?;
-                    return Err(social::closed("attacked itself"));
-                }
-                // `ServerGamePacketListenerImpl.handleUseItem`: the use packet
-                // carries the client rotation; snap to it BEFORE the replica is
-                // published so the hub's Use handler (bow/crossbow release)
-                // reads the corrected look. `absSnapRotationTo` semantics.
-                if let wire::pvp::Action::Use { rotation, .. } = &action {
-                    player.apply_use_rotation(*rotation);
-                }
-                replica_lease.action(action, player.replica(), damage_type)?;
-                continue;
             }
             if arena
                 && packet.first() == Some(&0x0d)
@@ -4620,8 +4630,14 @@ impl Service {
                     };
                     if let Some(reason) = reason {
                         deadline(5, connection.outbound.send(&play::disconnect(reason))).await?;
+                        return Err(malformed(error));
                     }
-                    return Err(malformed(error));
+                    // `Connection.exceptionCaught:110-153`: a codec fault on
+                    // the CLIENTBOUND sending flow renders a
+                    // `genericReason` Disconnect before the close.
+                    let fault = social::fault_disconnect(&packet);
+                    deadline(5, connection.outbound.send(&fault)).await?;
+                    return Err(social::closed("play_fault"));
                 }
             };
             // `handleAcceptTeleportPacket`: only the awaited id counts; the
