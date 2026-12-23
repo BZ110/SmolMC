@@ -177,8 +177,9 @@ pub fn decode(bytes: &[u8]) -> Result<Event, ProtocolError> {
             let action = r.varint()?;
             let pos = unpack_block_pos(long(&mut r)? as u64);
             // `Direction.from3DDataValue` wraps any byte; the handler has
-            // no face gate (PAF-01).
-            let direction = r.byte()? % 6;
+            // no face gate (PAF-01). The read-only profile discards the
+            // direction, so the consumed byte is not otherwise used.
+            r.byte()?;
             let sequence = r.varint()?;
             if !(0..=8).contains(&action) || sequence < 0 {
                 return Err(ProtocolError::UnexpectedPacket);
