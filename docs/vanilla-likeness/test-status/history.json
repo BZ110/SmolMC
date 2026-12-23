@@ -339,5 +339,29 @@
       }
     },
     "results": "runs/protocol-campaign-close.tsv"
+  },
+  {
+    "id": "ci-restoration-2026-12-22",
+    "date": "2026-12-22",
+    "label": "CI restoration s103-s105 (fmt/clippy/test gates green); pre-protocol-campaign stats",
+    "passed": 7171,
+    "failed": 6131,
+    "missing": 117,
+    "ignored": 2669,
+    "evidence": {
+      "log": {
+        "path": "target/vl-status/run.log",
+        "sha256": "ad7310b5538ea9eae04024766dafbd9290ed95212b2712a522d4eb62b5d17d59"
+      },
+      "failure_index": {
+        "path": "target/vl-status/failures.tsv",
+        "sha256": "ee99df0427d461cdee234dcb19036ff71689fcd433b7789f0770cc9224839284"
+      },
+      "registrations": {
+        "path": "target/vl-status/tests.txt",
+        "sha256": "49a219eeba4b21824662aa313f2ca5f2dc03adbb2946a18e29eeee3cb613d916"
+      }
+    },
+    "results": "runs/ci-restoration-2026-12-22.tsv"
   }
 ]

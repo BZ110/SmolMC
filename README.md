@@ -17,22 +17,25 @@
 
 **Green** Passed · **Red** Re-implementation required · **Gray** Failed, possible missing functionality
 
-The December 21 snapshot (`protocol-campaign-close`) passed **6,950 of 13,389**
-executed tests (**51.9%**), up from **6,745 of 13,099 (51.5%)**. The run
-accounted for all **16,173 registrations**, including **2,666 ignored** cases.
-Among the **15,781** tests in both snapshots, **166** previously failing tests
-now pass and **3** previously passing tests now fail.
+The `ci-restoration-2026-12-22` snapshot passed **7,171 of 13,419**
+executed tests (**53.4%**), up from **6,950 of 13,389 (51.9%)**. The run
+accounted for all **16,088 registrations**, including **2,669 ignored**
+cases. Among the **16,051** tests in both snapshots, **200** previously
+failing tests now pass; the five that flipped the other way are `unz`
+reference-archive tests that could not resolve the read-only tree from
+the snapshot worktree (verified passing with the archive linked — no
+real regressions).
 
-Combat rose to **98.8%**, World held at **66.2%**, and Survival at **48.2%**.
-The entity suite holds at **1,143** executed cases (20.5% passing); its **875**
-re-implementation reds, most added by the entity unmask campaign, record known
-vanilla-parity gaps. The Protocol campaign closed the same day: 24 integrated
-parity slices took the suite to **401 registered** cases — **256 executed**,
-whose **197** defect-reds each carry a source-traced vanilla contract and a
+Combat reached **100.0%**, World held at **66.6%**, and Survival rose to
+**91.2%**. The entity suite holds at **1,143** executed cases (20.2%
+passing); its **880** re-implementation reds, most added by the entity
+unmask campaign, record known vanilla-parity gaps. The Protocol defect
+ledger stands at **401 registered** cases — **256 executed**, whose
+**197** defect-reds each carry a source-traced vanilla contract and a
 defect ID ([DEFECTS.md](docs/vanilla-likeness/DEFECTS.md)), plus **145**
 ignored stock witnesses verified in the differential runs — so the low
-protocol pass rate reflects documented re-implementation work rather than
-regressions.
+protocol pass rate reflects documented re-implementation work rather
+than regressions.
 
 [Open run history and individual test results](docs/vanilla-likeness/test-status/README.md)
 

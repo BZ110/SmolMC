@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="111" height="20" viewBox="0 0 111 20" role="img" aria-labelledby="badge-title">
-<title id="badge-title">Entities · 234 of 1,143 tests passed (20.5%)</title>
+<title id="badge-title">Entities · 231 of 1,143 tests passed (20.2%)</title>
 <clipPath id="badge-shape"><rect width="111" height="20" rx="3"/></clipPath>
 <g clip-path="url(#badge-shape)">
 <rect width="111" height="20" fill="#424a53"/>
@@ -7,6 +7,6 @@
 </g>
 <g fill="#fff" text-anchor="middle" font-family="Verdana, sans-serif" font-size="11">
 <text x="32" y="14">Entities</text>
-<text x="87.5" y="14">20.5%</text>
+<text x="87.5" y="14">20.2%</text>
 </g>
 </svg>
