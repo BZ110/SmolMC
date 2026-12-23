@@ -840,57 +840,279 @@ pub static POTION_EFFECTS: [&[EffectSpec]; 46] = [
     /* 1 mundane */ &[],
     /* 2 thick */ &[],
     /* 3 awkward */ &[],
-    /* 4 night_vision */ &[EffectSpec { kind: EffectKind::NightVision, amplifier: 0, duration_ticks: 3600 }],
-    /* 5 long_night_vision */ &[EffectSpec { kind: EffectKind::NightVision, amplifier: 0, duration_ticks: 9600 }],
-    /* 6 invisibility */ &[EffectSpec { kind: EffectKind::Invisibility, amplifier: 0, duration_ticks: 3600 }],
-    /* 7 long_invisibility */ &[EffectSpec { kind: EffectKind::Invisibility, amplifier: 0, duration_ticks: 9600 }],
-    /* 8 leaping */ &[EffectSpec { kind: EffectKind::JumpBoost, amplifier: 0, duration_ticks: 3600 }],
-    /* 9 long_leaping */ &[EffectSpec { kind: EffectKind::JumpBoost, amplifier: 0, duration_ticks: 9600 }],
-    /* 10 strong_leaping */ &[EffectSpec { kind: EffectKind::JumpBoost, amplifier: 1, duration_ticks: 1800 }],
-    /* 11 fire_resistance */ &[EffectSpec { kind: EffectKind::FireResistance, amplifier: 0, duration_ticks: 3600 }],
-    /* 12 long_fire_resistance */ &[EffectSpec { kind: EffectKind::FireResistance, amplifier: 0, duration_ticks: 9600 }],
-    /* 13 swiftness */ &[EffectSpec { kind: EffectKind::Speed, amplifier: 0, duration_ticks: 3600 }],
-    /* 14 long_swiftness */ &[EffectSpec { kind: EffectKind::Speed, amplifier: 0, duration_ticks: 9600 }],
-    /* 15 strong_swiftness */ &[EffectSpec { kind: EffectKind::Speed, amplifier: 1, duration_ticks: 1800 }],
-    /* 16 slowness */ &[EffectSpec { kind: EffectKind::Slowness, amplifier: 0, duration_ticks: 1800 }],
-    /* 17 long_slowness */ &[EffectSpec { kind: EffectKind::Slowness, amplifier: 0, duration_ticks: 4800 }],
-    /* 18 strong_slowness */ &[EffectSpec { kind: EffectKind::Slowness, amplifier: 3, duration_ticks: 400 }],
-    /* 19 turtle_master */ &[
-        EffectSpec { kind: EffectKind::Slowness, amplifier: 3, duration_ticks: 400 },
-        EffectSpec { kind: EffectKind::Resistance, amplifier: 2, duration_ticks: 400 },
+    /* 4 night_vision */
+    &[EffectSpec {
+        kind: EffectKind::NightVision,
+        amplifier: 0,
+        duration_ticks: 3600,
+    }],
+    /* 5 long_night_vision */
+    &[EffectSpec {
+        kind: EffectKind::NightVision,
+        amplifier: 0,
+        duration_ticks: 9600,
+    }],
+    /* 6 invisibility */
+    &[EffectSpec {
+        kind: EffectKind::Invisibility,
+        amplifier: 0,
+        duration_ticks: 3600,
+    }],
+    /* 7 long_invisibility */
+    &[EffectSpec {
+        kind: EffectKind::Invisibility,
+        amplifier: 0,
+        duration_ticks: 9600,
+    }],
+    /* 8 leaping */
+    &[EffectSpec {
+        kind: EffectKind::JumpBoost,
+        amplifier: 0,
+        duration_ticks: 3600,
+    }],
+    /* 9 long_leaping */
+    &[EffectSpec {
+        kind: EffectKind::JumpBoost,
+        amplifier: 0,
+        duration_ticks: 9600,
+    }],
+    /* 10 strong_leaping */
+    &[EffectSpec {
+        kind: EffectKind::JumpBoost,
+        amplifier: 1,
+        duration_ticks: 1800,
+    }],
+    /* 11 fire_resistance */
+    &[EffectSpec {
+        kind: EffectKind::FireResistance,
+        amplifier: 0,
+        duration_ticks: 3600,
+    }],
+    /* 12 long_fire_resistance */
+    &[EffectSpec {
+        kind: EffectKind::FireResistance,
+        amplifier: 0,
+        duration_ticks: 9600,
+    }],
+    /* 13 swiftness */
+    &[EffectSpec {
+        kind: EffectKind::Speed,
+        amplifier: 0,
+        duration_ticks: 3600,
+    }],
+    /* 14 long_swiftness */
+    &[EffectSpec {
+        kind: EffectKind::Speed,
+        amplifier: 0,
+        duration_ticks: 9600,
+    }],
+    /* 15 strong_swiftness */
+    &[EffectSpec {
+        kind: EffectKind::Speed,
+        amplifier: 1,
+        duration_ticks: 1800,
+    }],
+    /* 16 slowness */
+    &[EffectSpec {
+        kind: EffectKind::Slowness,
+        amplifier: 0,
+        duration_ticks: 1800,
+    }],
+    /* 17 long_slowness */
+    &[EffectSpec {
+        kind: EffectKind::Slowness,
+        amplifier: 0,
+        duration_ticks: 4800,
+    }],
+    /* 18 strong_slowness */
+    &[EffectSpec {
+        kind: EffectKind::Slowness,
+        amplifier: 3,
+        duration_ticks: 400,
+    }],
+    /* 19 turtle_master */
+    &[
+        EffectSpec {
+            kind: EffectKind::Slowness,
+            amplifier: 3,
+            duration_ticks: 400,
+        },
+        EffectSpec {
+            kind: EffectKind::Resistance,
+            amplifier: 2,
+            duration_ticks: 400,
+        },
     ],
-    /* 20 long_turtle_master */ &[
-        EffectSpec { kind: EffectKind::Slowness, amplifier: 3, duration_ticks: 800 },
-        EffectSpec { kind: EffectKind::Resistance, amplifier: 2, duration_ticks: 800 },
+    /* 20 long_turtle_master */
+    &[
+        EffectSpec {
+            kind: EffectKind::Slowness,
+            amplifier: 3,
+            duration_ticks: 800,
+        },
+        EffectSpec {
+            kind: EffectKind::Resistance,
+            amplifier: 2,
+            duration_ticks: 800,
+        },
     ],
-    /* 21 strong_turtle_master */ &[
-        EffectSpec { kind: EffectKind::Slowness, amplifier: 5, duration_ticks: 400 },
-        EffectSpec { kind: EffectKind::Resistance, amplifier: 3, duration_ticks: 400 },
+    /* 21 strong_turtle_master */
+    &[
+        EffectSpec {
+            kind: EffectKind::Slowness,
+            amplifier: 5,
+            duration_ticks: 400,
+        },
+        EffectSpec {
+            kind: EffectKind::Resistance,
+            amplifier: 3,
+            duration_ticks: 400,
+        },
     ],
-    /* 22 water_breathing */ &[EffectSpec { kind: EffectKind::WaterBreathing, amplifier: 0, duration_ticks: 3600 }],
-    /* 23 long_water_breathing */ &[EffectSpec { kind: EffectKind::WaterBreathing, amplifier: 0, duration_ticks: 9600 }],
-    /* 24 healing */ &[EffectSpec { kind: EffectKind::InstantHealth, amplifier: 0, duration_ticks: 1 }],
-    /* 25 strong_healing */ &[EffectSpec { kind: EffectKind::InstantHealth, amplifier: 1, duration_ticks: 1 }],
-    /* 26 harming */ &[EffectSpec { kind: EffectKind::InstantDamage, amplifier: 0, duration_ticks: 1 }],
-    /* 27 strong_harming */ &[EffectSpec { kind: EffectKind::InstantDamage, amplifier: 1, duration_ticks: 1 }],
-    /* 28 poison */ &[EffectSpec { kind: EffectKind::Poison, amplifier: 0, duration_ticks: 900 }],
-    /* 29 long_poison */ &[EffectSpec { kind: EffectKind::Poison, amplifier: 0, duration_ticks: 1800 }],
-    /* 30 strong_poison */ &[EffectSpec { kind: EffectKind::Poison, amplifier: 1, duration_ticks: 432 }],
-    /* 31 regeneration */ &[EffectSpec { kind: EffectKind::Regeneration, amplifier: 0, duration_ticks: 900 }],
-    /* 32 long_regeneration */ &[EffectSpec { kind: EffectKind::Regeneration, amplifier: 0, duration_ticks: 1800 }],
-    /* 33 strong_regeneration */ &[EffectSpec { kind: EffectKind::Regeneration, amplifier: 1, duration_ticks: 450 }],
-    /* 34 strength */ &[EffectSpec { kind: EffectKind::Strength, amplifier: 0, duration_ticks: 3600 }],
-    /* 35 long_strength */ &[EffectSpec { kind: EffectKind::Strength, amplifier: 0, duration_ticks: 9600 }],
-    /* 36 strong_strength */ &[EffectSpec { kind: EffectKind::Strength, amplifier: 1, duration_ticks: 1800 }],
-    /* 37 weakness */ &[EffectSpec { kind: EffectKind::Weakness, amplifier: 0, duration_ticks: 1800 }],
-    /* 38 long_weakness */ &[EffectSpec { kind: EffectKind::Weakness, amplifier: 0, duration_ticks: 4800 }],
-    /* 39 luck */ &[EffectSpec { kind: EffectKind::Luck, amplifier: 0, duration_ticks: 6000 }],
-    /* 40 slow_falling */ &[EffectSpec { kind: EffectKind::SlowFalling, amplifier: 0, duration_ticks: 1800 }],
-    /* 41 long_slow_falling */ &[EffectSpec { kind: EffectKind::SlowFalling, amplifier: 0, duration_ticks: 4800 }],
-    /* 42 wind_charged */ &[EffectSpec { kind: EffectKind::WindCharged, amplifier: 0, duration_ticks: 3600 }],
-    /* 43 weaving */ &[EffectSpec { kind: EffectKind::Weaving, amplifier: 0, duration_ticks: 3600 }],
-    /* 44 oozing */ &[EffectSpec { kind: EffectKind::Oozing, amplifier: 0, duration_ticks: 3600 }],
-    /* 45 infested */ &[EffectSpec { kind: EffectKind::Infested, amplifier: 0, duration_ticks: 3600 }],
+    /* 22 water_breathing */
+    &[EffectSpec {
+        kind: EffectKind::WaterBreathing,
+        amplifier: 0,
+        duration_ticks: 3600,
+    }],
+    /* 23 long_water_breathing */
+    &[EffectSpec {
+        kind: EffectKind::WaterBreathing,
+        amplifier: 0,
+        duration_ticks: 9600,
+    }],
+    /* 24 healing */
+    &[EffectSpec {
+        kind: EffectKind::InstantHealth,
+        amplifier: 0,
+        duration_ticks: 1,
+    }],
+    /* 25 strong_healing */
+    &[EffectSpec {
+        kind: EffectKind::InstantHealth,
+        amplifier: 1,
+        duration_ticks: 1,
+    }],
+    /* 26 harming */
+    &[EffectSpec {
+        kind: EffectKind::InstantDamage,
+        amplifier: 0,
+        duration_ticks: 1,
+    }],
+    /* 27 strong_harming */
+    &[EffectSpec {
+        kind: EffectKind::InstantDamage,
+        amplifier: 1,
+        duration_ticks: 1,
+    }],
+    /* 28 poison */
+    &[EffectSpec {
+        kind: EffectKind::Poison,
+        amplifier: 0,
+        duration_ticks: 900,
+    }],
+    /* 29 long_poison */
+    &[EffectSpec {
+        kind: EffectKind::Poison,
+        amplifier: 0,
+        duration_ticks: 1800,
+    }],
+    /* 30 strong_poison */
+    &[EffectSpec {
+        kind: EffectKind::Poison,
+        amplifier: 1,
+        duration_ticks: 432,
+    }],
+    /* 31 regeneration */
+    &[EffectSpec {
+        kind: EffectKind::Regeneration,
+        amplifier: 0,
+        duration_ticks: 900,
+    }],
+    /* 32 long_regeneration */
+    &[EffectSpec {
+        kind: EffectKind::Regeneration,
+        amplifier: 0,
+        duration_ticks: 1800,
+    }],
+    /* 33 strong_regeneration */
+    &[EffectSpec {
+        kind: EffectKind::Regeneration,
+        amplifier: 1,
+        duration_ticks: 450,
+    }],
+    /* 34 strength */
+    &[EffectSpec {
+        kind: EffectKind::Strength,
+        amplifier: 0,
+        duration_ticks: 3600,
+    }],
+    /* 35 long_strength */
+    &[EffectSpec {
+        kind: EffectKind::Strength,
+        amplifier: 0,
+        duration_ticks: 9600,
+    }],
+    /* 36 strong_strength */
+    &[EffectSpec {
+        kind: EffectKind::Strength,
+        amplifier: 1,
+        duration_ticks: 1800,
+    }],
+    /* 37 weakness */
+    &[EffectSpec {
+        kind: EffectKind::Weakness,
+        amplifier: 0,
+        duration_ticks: 1800,
+    }],
+    /* 38 long_weakness */
+    &[EffectSpec {
+        kind: EffectKind::Weakness,
+        amplifier: 0,
+        duration_ticks: 4800,
+    }],
+    /* 39 luck */
+    &[EffectSpec {
+        kind: EffectKind::Luck,
+        amplifier: 0,
+        duration_ticks: 6000,
+    }],
+    /* 40 slow_falling */
+    &[EffectSpec {
+        kind: EffectKind::SlowFalling,
+        amplifier: 0,
+        duration_ticks: 1800,
+    }],
+    /* 41 long_slow_falling */
+    &[EffectSpec {
+        kind: EffectKind::SlowFalling,
+        amplifier: 0,
+        duration_ticks: 4800,
+    }],
+    /* 42 wind_charged */
+    &[EffectSpec {
+        kind: EffectKind::WindCharged,
+        amplifier: 0,
+        duration_ticks: 3600,
+    }],
+    /* 43 weaving */
+    &[EffectSpec {
+        kind: EffectKind::Weaving,
+        amplifier: 0,
+        duration_ticks: 3600,
+    }],
+    /* 44 oozing */
+    &[EffectSpec {
+        kind: EffectKind::Oozing,
+        amplifier: 0,
+        duration_ticks: 3600,
+    }],
+    /* 45 infested */
+    &[EffectSpec {
+        kind: EffectKind::Infested,
+        amplifier: 0,
+        duration_ticks: 3600,
+    }],
 ];
 
 /// Maps a potion-kind tag (the wire-registry index stored in sidecar
@@ -906,10 +1128,10 @@ pub fn potion_kind_from_name(name: &str) -> Option<u8> {
     // Pre-26.3 command aliases (`/give` input surface) → registry names.
     match name {
         "instant_health" | "health" => Some(24), // healing
-        "regen" => Some(31),                      // regeneration
-        "speed" => Some(13),                      // swiftness
-        "instant_damage" => Some(26),             // harming
-        "strong_instant_damage" => Some(27),      // strong_harming
+        "regen" => Some(31),                     // regeneration
+        "speed" => Some(13),                     // swiftness
+        "instant_damage" => Some(26),            // harming
+        "strong_instant_damage" => Some(27),     // strong_harming
         _ => None,
     }
 }

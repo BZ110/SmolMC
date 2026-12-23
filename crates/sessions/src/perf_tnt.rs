@@ -139,11 +139,19 @@ async fn tnt_scaling_probe() {
         let pos = st.position;
         let covered = positions
             .iter()
-            .filter(|p| st.chunks.contains_key(&(p[0].div_euclid(16), p[2].div_euclid(16))))
+            .filter(|p| {
+                st.chunks
+                    .contains_key(&(p[0].div_euclid(16), p[2].div_euclid(16)))
+            })
             .count();
         println!(
             "TNT_DIAG client={} position={:?} arena_spawn={:?} loaded_chunks={} positions_chunk_covered={}/{}",
-            st.name, pos, spawn, st.chunks.len(), covered, positions.len()
+            st.name,
+            pos,
+            spawn,
+            st.chunks.len(),
+            covered,
+            positions.len()
         );
     }
 
@@ -155,7 +163,10 @@ async fn tnt_scaling_probe() {
     // events are counted as auxiliary signals only and never gate completion.
     let before: Vec<i32> = {
         let st = clients[0].st();
-        positions.iter().map(|p| st.block(*p).unwrap_or(-1)).collect()
+        positions
+            .iter()
+            .map(|p| st.block(*p).unwrap_or(-1))
+            .collect()
     };
     let mut done = vec![false; total];
     let mut done_count = 0usize;
@@ -179,10 +190,7 @@ async fn tnt_scaling_probe() {
                 let p = positions[cbase + k];
                 let cmd = format!(
                     "summon minecraft:tnt {} {} {} {{fuse:{}}}",
-                    p[0],
-                    p[1],
-                    p[2],
-                    FUSE
+                    p[0], p[1], p[2], FUSE
                 );
                 c.send(out::chat_command(&cmd));
             }

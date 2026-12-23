@@ -947,7 +947,9 @@ impl InstanceDir {
                             // inside the pass, before its hazard sub-pass)
                             // keeps the mark/apply split — the pass marks and
                             // the next publishes, exactly one tick later.
-                            self.members.get_mut(&target).unwrap()
+                            self.members
+                                .get_mut(&target)
+                                .unwrap()
                                 .fire_ignite_between_passes = true;
                         }
                     }
@@ -7134,8 +7136,7 @@ impl InstanceDir {
                 let (name, drink) = consumable_sound(active.item.id());
                 let (vol, pitch) = consume_vol_pitch(drink);
                 let pos = source.state.position;
-                game.active_use.as_mut().unwrap().chew_at =
-                    next_chew_at(at, active.started, ticks);
+                game.active_use.as_mut().unwrap().chew_at = next_chew_at(at, active.started, ticks);
                 drop(game);
                 self.voice_with(id, pos, name, vol, pitch);
                 self.sync_block_deadline(id);
@@ -7231,8 +7232,7 @@ impl InstanceDir {
                             // ServerPlayer.java:2273-2278). A full-inventory
                             // drop is a recorded follow-up.
                             if let Some(name) = use_remainder_name(held.id()) {
-                                if let Some(rem) =
-                                    pvp::Item::named(&format!("minecraft:{name}"), 1)
+                                if let Some(rem) = pvp::Item::named(&format!("minecraft:{name}"), 1)
                                 {
                                     if game.inventory.slots[slot].count() == 0 {
                                         game.inventory.slots[slot] = rem;
@@ -7292,8 +7292,7 @@ impl InstanceDir {
                                 post_effects.push((crate::effects::EffectKind::Poison, 0, 100));
                             }
                         }
-                        if held.id() == 1533
-                            && game.effects.has(crate::effects::EffectKind::Poison)
+                        if held.id() == 1533 && game.effects.has(crate::effects::EffectKind::Poison)
                         {
                             // `Consumables.HONEY_BOTTLE`
                             // `RemoveStatusEffectsConsumeEffect(POISON)`:

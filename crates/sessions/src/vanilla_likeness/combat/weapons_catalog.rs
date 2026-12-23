@@ -101,7 +101,11 @@ async fn check_weapon_melee_damage(item: &str, dmg_mod: f64, spd_mod: f64) {
             | "diamond_spear"
             | "netherite_spear"
     );
-    let target_pos = if spear { [3.5, 64.0, 0.5] } else { [2.0, 64.0, 0.5] };
+    let target_pos = if spear {
+        [3.5, 64.0, 0.5]
+    } else {
+        [2.0, 64.0, 0.5]
+    };
     a.move_to([0.5, 64.0, 0.5], true);
     if spear {
         a.send_all(vec![

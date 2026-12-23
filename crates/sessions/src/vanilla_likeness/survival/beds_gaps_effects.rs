@@ -150,9 +150,7 @@ async fn sleepers_needed_pct33_three_players_one_sleeper_announces_skipping_nigh
     // Positive evidence the sleep registered: observer sees Pose.SLEEPING.
     let poses = meta(&b.events_since(mb), a.entity(), 6);
     assert!(
-        poses
-            .iter()
-            .any(|(_, v)| matches!(v, MetaValue::Pose(2))),
+        poses.iter().any(|(_, v)| matches!(v, MetaValue::Pose(2))),
         "PRECONDITION Alice asleep (pose 2) at pct 33:\n{}",
         ctx(&b.events_since(mb))
     );
@@ -216,9 +214,7 @@ async fn sleepers_needed_pct50_three_players_one_sleeper_shows_one_of_two() {
 
     let poses = meta(&b.events_since(mb), a.entity(), 6);
     assert!(
-        poses
-            .iter()
-            .any(|(_, v)| matches!(v, MetaValue::Pose(2))),
+        poses.iter().any(|(_, v)| matches!(v, MetaValue::Pose(2))),
         "PRECONDITION Alice asleep (pose 2) at pct 50:\n{}",
         ctx(&b.events_since(mb))
     );
@@ -278,9 +274,7 @@ async fn sleepers_needed_pct67_three_players_one_sleeper_shows_one_of_three() {
 
     let poses = meta(&b.events_since(mb), a.entity(), 6);
     assert!(
-        poses
-            .iter()
-            .any(|(_, v)| matches!(v, MetaValue::Pose(2))),
+        poses.iter().any(|(_, v)| matches!(v, MetaValue::Pose(2))),
         "PRECONDITION Alice asleep (pose 2) at pct 67:\n{}",
         ctx(&b.events_since(mb))
     );
@@ -340,9 +334,7 @@ async fn pct_zero_without_sleepers_never_skips_night() {
     s.tick(30).await;
     let ev1 = a.events_since(m1);
     assert!(
-        !overlays(&ev1)
-            .iter()
-            .any(|k| k.starts_with("sleep.")),
+        !overlays(&ev1).iter().any(|k| k.starts_with("sleep.")),
         "no sleep announcement with zero sleepers at pct 0 (SleepStatus.update \
          cannot announce):\n{}",
         ctx(&ev1)
@@ -561,9 +553,7 @@ async fn daylight_during_sleep_wakes_player_without_time_skip() {
     // PRECONDITION: Alice is asleep and the bed is occupied.
     let poses = meta(&b.events_since(mb), a.entity(), 6);
     assert!(
-        poses
-            .iter()
-            .any(|(_, v)| matches!(v, MetaValue::Pose(2))),
+        poses.iter().any(|(_, v)| matches!(v, MetaValue::Pose(2))),
         "PRECONDITION Alice asleep before daylight:\n{}",
         ctx(&b.events_since(mb))
     );
@@ -673,22 +663,15 @@ async fn kill_while_sleeping_wakes_respawns_near_bed() {
     s.tick(2).await;
     let poses = meta(&b.events_since(mb), a.entity(), 6);
     assert!(
-        poses
-            .iter()
-            .any(|(_, v)| matches!(v, MetaValue::Pose(2))),
+        poses.iter().any(|(_, v)| matches!(v, MetaValue::Pose(2))),
         "PRECONDITION Alice asleep before /kill:\n{}",
         ctx(&b.events_since(mb))
     );
 
     // The kill itself: gate on the command feedback, then observe.
     let (ma, mb2) = (a.mark(), b.mark());
-    s.command_feedback(
-        &a,
-        "kill Alice",
-        "commands.kill.success.single[Alice]",
-        5,
-    )
-    .await;
+    s.command_feedback(&a, "kill Alice", "commands.kill.success.single[Alice]", 5)
+        .await;
     s.tick(4).await;
 
     let me = a.entity();
@@ -789,9 +772,7 @@ async fn sleep_triggers_slept_in_bed_advancement() {
     // PRECONDITION: the sleep actually happened (observer pose + bed).
     let poses = meta(&b.events_since(mb), a.entity(), 6);
     assert!(
-        poses
-            .iter()
-            .any(|(_, v)| matches!(v, MetaValue::Pose(2))),
+        poses.iter().any(|(_, v)| matches!(v, MetaValue::Pose(2))),
         "PRECONDITION Alice asleep (the trigger's prerequisite):\n{}",
         ctx(&b.events_since(mb))
     );

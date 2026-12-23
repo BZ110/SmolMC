@@ -1524,7 +1524,12 @@ pub fn finish_data_query(
     if let Some((uuid, ts)) = info.attack {
         let words: Vec<i32> = (0..4)
             .map(|i| {
-                i32::from_be_bytes([uuid[4 * i], uuid[4 * i + 1], uuid[4 * i + 2], uuid[4 * i + 3]])
+                i32::from_be_bytes([
+                    uuid[4 * i],
+                    uuid[4 * i + 1],
+                    uuid[4 * i + 2],
+                    uuid[4 * i + 3],
+                ])
             })
             .collect();
         kv.push((
@@ -1555,11 +1560,18 @@ pub fn finish_data_query(
     };
     if let Some(scale) = scale {
         let Some(v) = as_f64(&selected) else {
-            ctx.failure(*CommandError::with_args(
-                "commands.data.get.invalid",
-                vec![Arg::Str(path.as_ref().map(|p| p.raw.clone()).unwrap_or_default().into())],
-            )
-            .message);
+            ctx.failure(
+                *CommandError::with_args(
+                    "commands.data.get.invalid",
+                    vec![Arg::Str(
+                        path.as_ref()
+                            .map(|p| p.raw.clone())
+                            .unwrap_or_default()
+                            .into(),
+                    )],
+                )
+                .message,
+            );
             return;
         };
         let result = floor(v * scale);
@@ -1567,7 +1579,12 @@ pub fn finish_data_query(
             tr(
                 "commands.data.entity.get",
                 vec![
-                    Arg::Str(path.as_ref().map(|p| p.raw.clone()).unwrap_or_default().into()),
+                    Arg::Str(
+                        path.as_ref()
+                            .map(|p| p.raw.clone())
+                            .unwrap_or_default()
+                            .into(),
+                    ),
                     name.into(),
                     Arg::Str(format!("{scale:.2}").into()),
                     result.into(),

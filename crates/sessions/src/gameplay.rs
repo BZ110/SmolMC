@@ -1675,8 +1675,8 @@ impl State {
     /// (starvation/saturation flips) still emit.
     pub fn food_sync(&mut self) -> Option<Vec<u8>> {
         let sat_zero = self.saturation == 0.0;
-        let pop_unresolved = self.pending_pop_health_at.is_some()
-            && self.pending_pop_health == Some(self.health);
+        let pop_unresolved =
+            self.pending_pop_health_at.is_some() && self.pending_pop_health == Some(self.health);
         if !pop_unresolved
             && (self.health != self.last_sent_health
                 || self.food != self.last_sent_food

@@ -1929,9 +1929,7 @@ impl Service {
                     Ok(Ok(infos)) => {
                         commands::finish_data_query(&mut ctx, infos, &sim_kind, path, scale)
                     }
-                    _ => {
-                        ctx.failure(smolmc_protocol_777::text::Component::key("command.failed"))
-                    }
+                    _ => ctx.failure(smolmc_protocol_777::text::Component::key("command.failed")),
                 },
             }
         }
@@ -4876,8 +4874,7 @@ impl Service {
                                 // drain packet would land at k=0, outside the
                                 // `> n` observation window.
                                 let next = g.tick_deadline(g.tick(now) + 1);
-                                g.food_tick_at =
-                                    Some(g.food_tick_at.map_or(next, |t| t.max(next)));
+                                g.food_tick_at = Some(g.food_tick_at.map_or(next, |t| t.max(next)));
                             }
                             let armed = std::mem::take(&mut g.food_move_armed);
                             armed
@@ -4907,10 +4904,8 @@ impl Service {
                                 (starve, pkt)
                             };
                             if starve > 0. {
-                                replica_lease.survival_damage(
-                                    starve,
-                                    self.registries.damage_types.starve,
-                                )?;
+                                replica_lease
+                                    .survival_damage(starve, self.registries.damage_types.starve)?;
                             }
                             if let Some(pkt) = pkt {
                                 deadline(5, connection.outbound.send(&pkt)).await?;
@@ -5582,9 +5577,15 @@ mod tests {
         let base = Instant::now();
         let mut w = RateWindow::new(base);
         for i in 0..256 {
-            assert_eq!(w.observe(base + Duration::from_millis(i)), RateAction::Process);
+            assert_eq!(
+                w.observe(base + Duration::from_millis(i)),
+                RateAction::Process
+            );
         }
-        assert_eq!(w.observe(base + Duration::from_millis(500)), RateAction::Shed);
+        assert_eq!(
+            w.observe(base + Duration::from_millis(500)),
+            RateAction::Shed
+        );
         // Next second: the window resets and the full budget returns.
         let next = base + Duration::from_secs(1);
         assert_eq!(w.observe(next), RateAction::Process);
@@ -5594,7 +5595,10 @@ mod tests {
                 RateAction::Process
             );
         }
-        assert_eq!(w.observe(next + Duration::from_millis(500)), RateAction::Shed);
+        assert_eq!(
+            w.observe(next + Duration::from_millis(500)),
+            RateAction::Shed
+        );
     }
 
     #[test]
@@ -5608,16 +5612,28 @@ mod tests {
         for window in 0..RATE_SHED_WINDOW_LIMIT {
             let wstart = base + Duration::from_secs(window as u64);
             for i in 0..256 {
-                assert_eq!(w.observe(wstart + Duration::from_millis(i)), RateAction::Process);
+                assert_eq!(
+                    w.observe(wstart + Duration::from_millis(i)),
+                    RateAction::Process
+                );
             }
-            assert_eq!(w.observe(wstart + Duration::from_millis(500)), RateAction::Shed);
+            assert_eq!(
+                w.observe(wstart + Duration::from_millis(500)),
+                RateAction::Shed
+            );
         }
         // Window N+1: budget processes, then the excess escalates.
         let wstart = base + Duration::from_secs(RATE_SHED_WINDOW_LIMIT as u64);
         for i in 0..256 {
-            assert_eq!(w.observe(wstart + Duration::from_millis(i)), RateAction::Process);
+            assert_eq!(
+                w.observe(wstart + Duration::from_millis(i)),
+                RateAction::Process
+            );
         }
-        assert_eq!(w.observe(wstart + Duration::from_millis(500)), RateAction::Kick);
+        assert_eq!(
+            w.observe(wstart + Duration::from_millis(500)),
+            RateAction::Kick
+        );
 
         // Streak reset: a window without shedding breaks the run, so a later
         // single-window burst sheds without escalating.
@@ -5626,19 +5642,34 @@ mod tests {
         for window in 0..RATE_SHED_WINDOW_LIMIT {
             let wstart = base + Duration::from_secs(window as u64);
             for i in 0..256 {
-                assert_eq!(w2.observe(wstart + Duration::from_millis(i)), RateAction::Process);
+                assert_eq!(
+                    w2.observe(wstart + Duration::from_millis(i)),
+                    RateAction::Process
+                );
             }
-            assert_eq!(w2.observe(wstart + Duration::from_millis(500)), RateAction::Shed);
+            assert_eq!(
+                w2.observe(wstart + Duration::from_millis(500)),
+                RateAction::Shed
+            );
         }
         let clean = base + Duration::from_secs(RATE_SHED_WINDOW_LIMIT as u64);
         for i in 0..8 {
-            assert_eq!(w2.observe(clean + Duration::from_millis(i)), RateAction::Process);
+            assert_eq!(
+                w2.observe(clean + Duration::from_millis(i)),
+                RateAction::Process
+            );
         }
         let n1 = base + Duration::from_secs(RATE_SHED_WINDOW_LIMIT as u64 + 1);
         for i in 0..256 {
-            assert_eq!(w2.observe(n1 + Duration::from_millis(i)), RateAction::Process);
+            assert_eq!(
+                w2.observe(n1 + Duration::from_millis(i)),
+                RateAction::Process
+            );
         }
-        assert_eq!(w2.observe(n1 + Duration::from_millis(500)), RateAction::Shed);
+        assert_eq!(
+            w2.observe(n1 + Duration::from_millis(500)),
+            RateAction::Shed
+        );
     }
 
     #[test]
@@ -5755,9 +5786,9 @@ mod tests {
     #[cfg(all(unix, feature = "vanilla-likeness"))]
     #[tokio::test(start_paused = true)]
     async fn rate_burst_sheds_the_excess_and_recovers_in_the_real_play_loop() {
+        use crate::vanilla_likeness::harness::Spec;
         use crate::vanilla_likeness::harness::backend::Backend;
         use crate::vanilla_likeness::harness::packets::out;
-        use crate::vanilla_likeness::harness::Spec;
         let b = Backend::smolmc(Spec::survival()).await;
         let s = match &b {
             Backend::SmolMc(s) => s,
@@ -5845,10 +5876,10 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn rate_flood_escalates_to_vanilla_reason_kick_in_the_real_play_loop() {
         assert_eq!(RATE_SHED_WINDOW_LIMIT, 3, "the approved N");
-        use crate::vanilla_likeness::harness::backend::Backend;
-        use crate::vanilla_likeness::harness::packets::out;
-        use crate::vanilla_likeness::harness::packets::Cb;
         use crate::vanilla_likeness::harness::Spec;
+        use crate::vanilla_likeness::harness::backend::Backend;
+        use crate::vanilla_likeness::harness::packets::Cb;
+        use crate::vanilla_likeness::harness::packets::out;
         let b = Backend::smolmc(Spec::survival()).await;
         let s = match &b {
             Backend::SmolMc(s) => s,

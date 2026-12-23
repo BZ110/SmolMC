@@ -99,9 +99,7 @@ impl Worlds {
                     reconcile_furnace_lights(&weak).await;
                 let mut draining = false;
                 loop {
-                    if draining
-                        && inflight.load(std::sync::atomic::Ordering::Acquire) == 0
-                    {
+                    if draining && inflight.load(std::sync::atomic::Ordering::Acquire) == 0 {
                         break;
                     }
                     let wake = tokio::select! {
@@ -192,14 +190,15 @@ impl Worlds {
                                         return;
                                     };
                                     let result = tokio::task::spawn_blocking(move || {
-                                        let patch = smolmc_world::lighting::recompute_with_emitters(
-                                            &compute_base,
-                                            &previous,
-                                            &prepared,
-                                            &positions,
-                                            &compute_emitters,
-                                        )
-                                        .map_err(|_| WorldError::WorldBudgetExceeded)?;
+                                        let patch =
+                                            smolmc_world::lighting::recompute_with_emitters(
+                                                &compute_base,
+                                                &previous,
+                                                &prepared,
+                                                &positions,
+                                                &compute_emitters,
+                                            )
+                                            .map_err(|_| WorldError::WorldBudgetExceeded)?;
                                         WorldManager::finish_lighting(
                                             &compute_base,
                                             &prepared,
@@ -268,9 +267,8 @@ impl Worlds {
             // rows fixture it; the collision
             // consequences are gameplay (the player
             // suffocates / is pushed out on movement).
-            let result = result.and_then(|overlay| {
-                c.manager.commit_prepared(handle, &original, overlay)
-            });
+            let result =
+                result.and_then(|overlay| c.manager.commit_prepared(handle, &original, overlay));
             if c.light_pending.get(&handle.id) == Some(&handle) {
                 c.light_pending.remove(&handle.id);
             }
@@ -317,19 +315,13 @@ impl Worlds {
                         .then_some(furnaces)
                         .flatten();
                     for (pos, material) in positions.into_iter().zip(materials) {
-                        let state = furnaces.as_ref().map_or_else(
-                            || material.state(),
-                            |f| f.rendered_state(pos, material),
-                        );
-                        packets.push(
-                            smolmc_protocol_777::play::block_correction(
-                                pos, state,
-                            ),
-                        );
+                        let state = furnaces
+                            .as_ref()
+                            .map_or_else(|| material.state(), |f| f.rendered_state(pos, material));
+                        packets.push(smolmc_protocol_777::play::block_correction(pos, state));
                     }
                 }
-                packets
-                    .push(smolmc_protocol_777::play::block_ack(sequence));
+                packets.push(smolmc_protocol_777::play::block_ack(sequence));
                 if sender
                     .try_send(crate::gameplay::Delivery::TerrainCommitted {
                         world: handle,
@@ -689,24 +681,10 @@ mod parity_fixtures {
             let mut block: Vec<_> = overlay.block_light_sections().collect();
             block.sort_by_key(|(k, _)| (k.0.x, k.0.z, k.1));
             for (k, data) in sky {
-                let _ = write!(
-                    out,
-                    "W{tag} S {}/{}/{} {}\n",
-                    k.1,
-                    k.0.x,
-                    k.0.z,
-                    hex(data)
-                );
+                let _ = write!(out, "W{tag} S {}/{}/{} {}\n", k.1, k.0.x, k.0.z, hex(data));
             }
             for (k, data) in block {
-                let _ = write!(
-                    out,
-                    "W{tag} B {}/{}/{} {}\n",
-                    k.1,
-                    k.0.x,
-                    k.0.z,
-                    hex(data)
-                );
+                let _ = write!(out, "W{tag} B {}/{}/{} {}\n", k.1, k.0.x, k.0.z, hex(data));
             }
             for p in *probes {
                 let _ = write!(
@@ -740,7 +718,11 @@ mod parity_fixtures {
 
     /// Asserts the action actually happened (material edits committed) and the
     /// per-world gate is released (no `light_pending` wedge).
-    fn assert_committed(service: &crate::Service, world: WorldHandle, edits: &[([i32; 3], Material)]) {
+    fn assert_committed(
+        service: &crate::Service,
+        world: WorldHandle,
+        edits: &[([i32; 3], Material)],
+    ) {
         let positions: Vec<[i32; 3]> = edits.iter().map(|&(p, _)| p).collect();
         let expected: Vec<Material> = edits.iter().map(|&(_, m)| m).collect();
         assert_eq!(
@@ -749,7 +731,13 @@ mod parity_fixtures {
             "precondition: edits must be committed for {world:?}"
         );
         assert!(
-            service.worlds.catalog.lock().unwrap().light_pending.is_empty(),
+            service
+                .worlds
+                .catalog
+                .lock()
+                .unwrap()
+                .light_pending
+                .is_empty(),
             "light_pending must be empty after an awaited edit for {world:?}"
         );
     }
@@ -863,7 +851,11 @@ W0 P 10,62,10 0/0
         .unwrap();
         let world = service.default_world().unwrap();
         let edits = storm_edits();
-        service.worlds.edit_terrain(world, edits.clone()).await.unwrap();
+        service
+            .worlds
+            .edit_terrain(world, edits.clone())
+            .await
+            .unwrap();
         assert_committed(&service, world, &edits);
         let overlay = service.worlds.terrain_snapshot(world).unwrap();
         let probes = [
@@ -976,10 +968,7 @@ W0 P 10,62,10 0/0
             [24, 65, 24],
             [0, 64, 8],
         ];
-        let canon = canonical(
-            &[("0", &o0, &probes0), ("1", &o1, &probes1)],
-            &base,
-        );
+        let canon = canonical(&[("0", &o0, &probes0), ("1", &o1, &probes1)], &base);
         expect_digest("multi-world", &canon, EXPECTED_MULTI_WORLD);
         if std::env::var_os("VL_FIXTURE_DUMP").is_some() {
             eprintln!("{canon}");
@@ -1028,7 +1017,11 @@ W0 P 10,62,10 0/0
             [20, 64, 20],
         ];
         let canon = canonical(&[("0", &overlay, &probes)], &base);
-        expect_digest("storm-then-incremental", &canon, EXPECTED_STORM_THEN_INCREMENTAL);
+        expect_digest(
+            "storm-then-incremental",
+            &canon,
+            EXPECTED_STORM_THEN_INCREMENTAL,
+        );
         if std::env::var_os("VL_FIXTURE_DUMP").is_some() {
             eprintln!("{canon}");
         }
@@ -1117,7 +1110,9 @@ W0 P 10,62,10 0/0
             &[([5, 64, 5], Material::Stone), ([6, 64, 6], Material::Stone)],
         );
         assert_eq!(
-            service.read_blocks(world, &[[5, 64, 5], [6, 64, 6]]).unwrap(),
+            service
+                .read_blocks(world, &[[5, 64, 5], [6, 64, 6]])
+                .unwrap(),
             vec![Material::Stone, Material::Stone]
         );
         service.shutdown().await.unwrap();
@@ -1172,11 +1167,7 @@ W0 P 10,62,10 0/0
                 })
                 .collect()
         }
-        async fn submit_world(
-            service: &crate::Service,
-            world: WorldHandle,
-            world_index: usize,
-        ) {
+        async fn submit_world(service: &crate::Service, world: WorldHandle, world_index: usize) {
             for i in 0..SUBMITS {
                 service
                     .worlds
@@ -1230,7 +1221,13 @@ W0 P 10,62,10 0/0
         // Correctness floor: every submit committed and no wedge remains.
         for w in worlds {
             assert!(
-                service.worlds.catalog.lock().unwrap().light_pending.is_empty(),
+                service
+                    .worlds
+                    .catalog
+                    .lock()
+                    .unwrap()
+                    .light_pending
+                    .is_empty(),
                 "probe: light_pending must drain"
             );
             let snap = service.worlds.terrain_snapshot(w).unwrap();

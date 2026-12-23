@@ -1017,7 +1017,7 @@ impl Item {
             1097 => Some((3, Self::food_saturation(3, 0.3), false)), // porkchop
             1098 => Some((8, Self::food_saturation(8, 0.8), false)), // cooked_porkchop
             1100 => Some((4, Self::food_saturation(4, 1.2), true)),  // golden_apple (alwaysEdible)
-            1101 => Some((4, Self::food_saturation(4, 1.2), true)),  // enchanted_golden_apple (alwaysEdible)
+            1101 => Some((4, Self::food_saturation(4, 1.2), true)), // enchanted_golden_apple (alwaysEdible)
             1190 => Some((2, Self::food_saturation(2, 0.1), false)), // cod
             1191 => Some((2, Self::food_saturation(2, 0.1), false)), // salmon
             1192 => Some((1, Self::food_saturation(1, 0.1), false)), // tropical_fish
@@ -1044,13 +1044,13 @@ impl Item {
             1402 => Some((10, Self::food_saturation(10, 0.6), false)), // rabbit_stew (stew(10))
             1415 => Some((2, Self::food_saturation(2, 0.3), false)), // mutton
             1416 => Some((6, Self::food_saturation(6, 0.8), false)), // cooked_mutton
-            1434 => Some((4, Self::food_saturation(4, 0.3), true)),  // chorus_fruit (alwaysEdible)
+            1434 => Some((4, Self::food_saturation(4, 0.3), true)), // chorus_fruit (alwaysEdible)
             1438 => Some((1, Self::food_saturation(1, 0.6), false)), // beetroot
             1440 => Some((6, Self::food_saturation(6, 0.6), false)), // beetroot_soup (stew(6))
-            1492 => Some((6, Self::food_saturation(6, 0.6), true)),  // suspicious_stew (stew(6), alwaysEdible)
+            1492 => Some((6, Self::food_saturation(6, 0.6), true)), // suspicious_stew (stew(6), alwaysEdible)
             1525 => Some((2, Self::food_saturation(2, 0.1), false)), // sweet_berries
             1526 => Some((2, Self::food_saturation(2, 0.1), false)), // glow_berries
-            1533 => Some((6, Self::food_saturation(6, 0.1), true)),  // honey_bottle (alwaysEdible)
+            1533 => Some((6, Self::food_saturation(6, 0.1), true)), // honey_bottle (alwaysEdible)
             _ => None,
         }
     }

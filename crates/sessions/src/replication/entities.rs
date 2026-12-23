@@ -2415,8 +2415,7 @@ impl InstanceDir {
                             let Some(mob) = self.mobs.entities.get(&mob_id) else {
                                 continue;
                             };
-                            if !splash_mob_affected(mob.kind, mob.health, mob.dying())
-                            {
+                            if !splash_mob_affected(mob.kind, mob.health, mob.dying()) {
                                 continue;
                             }
                             let body = mob.aabb();
@@ -2827,11 +2826,7 @@ impl InstanceDir {
         let (heal, harm) = kind.instant_amounts(amplifier);
         let inverted =
             mob_kind.undead() || mob_kind == crate::replication::mobs::MobKind::WitherBoss;
-        let (heal, harm) = if inverted {
-            (harm, heal)
-        } else {
-            (heal, harm)
-        };
+        let (heal, harm) = if inverted { (harm, heal) } else { (heal, harm) };
         let heal_amt = (f64::from(heal) * scale + 0.5) as i32;
         let harm_amt = (f64::from(harm) * scale + 0.5) as i32;
         let max = mob_kind.max_health();

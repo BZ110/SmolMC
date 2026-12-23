@@ -296,7 +296,11 @@ async fn chorus_fruit_teleport_markers_are_atomic() {
         ctx(&ev)
     );
     let slot = a.st().inventory.get(36).cloned().unwrap_or_default();
-    assert!(slot.is_empty(), "chorus fruit must be consumed; got {}", slot.show());
+    assert!(
+        slot.is_empty(),
+        "chorus fruit must be consumed; got {}",
+        slot.show()
+    );
     // Atomicity invariant over the five observable teleport markers.
     let pp: Vec<u64> = ev
         .iter()
@@ -322,7 +326,13 @@ async fn chorus_fruit_teleport_markers_are_atomic() {
         .filter(|s| s.1 == "block.chorus_fruit.teleport")
         .map(|s| s.0)
         .collect();
-    let mut all: Vec<u64> = pp.iter().chain(ge.iter()).chain(ee46.iter()).chain(snd.iter()).copied().collect();
+    let mut all: Vec<u64> = pp
+        .iter()
+        .chain(ge.iter())
+        .chain(ee46.iter())
+        .chain(snd.iter())
+        .copied()
+        .collect();
     all.sort_unstable();
     all.dedup();
     assert!(
@@ -335,9 +345,18 @@ async fn chorus_fruit_teleport_markers_are_atomic() {
             !pp.is_empty() && !ge.is_empty() && !ee46.is_empty() && !snd.is_empty(),
             "partial teleport state at tick {t}: pp={pp:?} ge={ge:?} ee46={ee46:?} snd={snd:?}"
         );
-        assert_ne!(a.position(), p0, "teleport markers at tick {t} but position unchanged");
+        assert_ne!(
+            a.position(),
+            p0,
+            "teleport markers at tick {t} but position unchanged"
+        );
     } else {
-        assert_eq!(a.position(), p0, "no teleport markers but position changed; context:\n{}", ctx(&ev));
+        assert_eq!(
+            a.position(),
+            p0,
+            "no teleport markers but position changed; context:\n{}",
+            ctx(&ev)
+        );
     }
     a.assert_healthy();
 }
@@ -390,7 +409,11 @@ async fn suspicious_stew_empty_component_applies_nothing() {
         ctx(&ev)
     );
     let slot = a.st().inventory.get(36).cloned().unwrap_or_default();
-    assert_eq!((slot.name(), slot.count), ("bowl", 1), "usingConvertsTo(BOWL)");
+    assert_eq!(
+        (slot.name(), slot.count),
+        ("bowl", 1),
+        "usingConvertsTo(BOWL)"
+    );
     a.assert_healthy();
 }
 
@@ -532,6 +555,10 @@ async fn creative_mode_eats_bread_at_full_food() {
         ctx(&ev)
     );
     let slot = a.st().inventory.get(36).cloned().unwrap_or_default();
-    assert!(slot.is_empty(), "bread must be consumed; got {}", slot.show());
+    assert!(
+        slot.is_empty(),
+        "bread must be consumed; got {}",
+        slot.show()
+    );
     a.assert_healthy();
 }

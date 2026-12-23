@@ -683,7 +683,11 @@ async fn tnt_explosion_scales_with_proximity_and_obsidian_wall_occludes_damage()
     // Part A: proximity scaling (5.0 vs 7.0 blocks from the TNT, open air).
     let f_dist = fight_with(
         Spec::survival(),
-        at([5.5, 64.0, 0.5], YAW_NEG_X, &[(HOTBAR0, "flint_and_steel", 1)]),
+        at(
+            [5.5, 64.0, 0.5],
+            YAW_NEG_X,
+            &[(HOTBAR0, "flint_and_steel", 1)],
+        ),
         at([7.5, 64.0, 0.5], YAW_NEG_X, &[]),
         None,
     )
@@ -747,7 +751,11 @@ async fn tnt_explosion_scales_with_proximity_and_obsidian_wall_occludes_damage()
     let occluded_x = 0.7059545122566011 + (64.0 - 0.06125f64 * 0.06125).sqrt();
     let f_wall = fight_with(
         Spec::survival(),
-        at([-4.5, 64.0, 0.5], YAW_POS_X, &[(HOTBAR0, "flint_and_steel", 1)]),
+        at(
+            [-4.5, 64.0, 0.5],
+            YAW_POS_X,
+            &[(HOTBAR0, "flint_and_steel", 1)],
+        ),
         at([occluded_x, 64.0, 0.5], YAW_NEG_X, &[]),
         None,
     )

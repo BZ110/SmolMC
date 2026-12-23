@@ -31,7 +31,7 @@
 //! WHY (tolerance): the motion travels as LpVec3 (15-bit quantisation); the
 //! expected value is the vanilla value passed through the exact LpVec3
 //! write/read (`formulas::lp_vec3_roundtrip`), compared exactly.
-use super::edge_melee_support::{arena, atk, exact, first_motion, mv, p, S, resting};
+use super::edge_melee_support::{S, arena, atk, exact, first_motion, mv, p, resting};
 use super::formulas::*;
 use super::*;
 use crate::vanilla_likeness::harness::backend::Backend;

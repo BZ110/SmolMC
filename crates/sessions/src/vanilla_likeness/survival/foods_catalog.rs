@@ -69,7 +69,6 @@ async fn check_not_edible(item: &str) {
     let food = super::healths(&ev);
     assert!(
         food.iter().all(|&(_, _, f, s)| f == 10 && s == 0.0),
-
         "{item}: FOOD-only bucket must not change vitals (no CONSUMABLE component); SetHealth: {food:?}"
     );
     let slot = a.st().inventory[36].clone();

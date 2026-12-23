@@ -390,11 +390,9 @@ async fn on_fire_bypasses_armor_while_melee_is_reduced_by_diamond_armor() {
     let burns: Vec<u64> = ev
         .iter()
         .filter_map(|e| match e.pkt {
-            Cb::DamageEvent { id, source_type, .. }
-                if id == b.entity()
-                    && source_type
-                        == damage_type_id(&b, "minecraft:on_fire") =>
-            {
+            Cb::DamageEvent {
+                id, source_type, ..
+            } if id == b.entity() && source_type == damage_type_id(&b, "minecraft:on_fire") => {
                 Some(e.tick)
             }
             _ => None,

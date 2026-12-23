@@ -29,8 +29,11 @@ struct TempSaveDir(PathBuf);
 impl TempSaveDir {
     fn new(tag: &str) -> Self {
         let n = SAVE_SEQ.fetch_add(1, Relaxed);
-        let dir = std::env::temp_dir()
-            .join(format!("smolmc_vl_hunger_gaps_{tag}_{}_{}", std::process::id(), n));
+        let dir = std::env::temp_dir().join(format!(
+            "smolmc_vl_hunger_gaps_{tag}_{}_{}",
+            std::process::id(),
+            n
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("create temp save dir");
         Self(dir)
@@ -176,7 +179,8 @@ async fn food_starvation_timer_persists_across_restart() {
         ctx(&ev)
     );
     assert_eq!(
-        dmg[0].1, "minecraft:starve",
+        dmg[0].1,
+        "minecraft:starve",
         "starvation damage type; context:\n{}",
         ctx(&ev)
     );
@@ -213,7 +217,11 @@ async fn starve_difficulty_case(
     let n = s.now();
     s.tick(window).await;
     let ev = a.events_since(m);
-    let out = (observed(&ev, n, window), damage_events(&a, &ev, a.entity()), n);
+    let out = (
+        observed(&ev, n, window),
+        damage_events(&a, &ev, a.entity()),
+        n,
+    );
     if alive {
         a.assert_healthy();
     }
@@ -251,7 +259,10 @@ async fn normal_starvation_from_five_hits_below_ten() {
     );
     assert_eq!(
         dmg,
-        vec![(n + 78, "minecraft:starve".to_string()), (n + 158, "minecraft:starve".to_string())],
+        vec![
+            (n + 78, "minecraft:starve".to_string()),
+            (n + 158, "minecraft:starve".to_string())
+        ],
         "NORMAL starvation hits"
     );
 }
@@ -286,7 +297,10 @@ async fn normal_starvation_from_two_stops_at_one() {
 #[tokio::test(start_paused = true)]
 async fn normal_starvation_at_one_health_deals_no_damage() {
     let (got, dmg, _n) = starve_difficulty_case(1.0, "normal", 2, 200, true).await;
-    assert!(got.is_empty(), "no starvation at 1 HP on NORMAL; got {got:?}");
+    assert!(
+        got.is_empty(),
+        "no starvation at 1 HP on NORMAL; got {got:?}"
+    );
     assert!(dmg.is_empty(), "no DamageEvents expected; got {dmg:?}");
 }
 
@@ -398,10 +412,14 @@ async fn ground_move(s: &Server, a: &Client, dx: f64) -> u64 {
 ///   `Entity.updateSwimming` (baseTick) sets the SWIMMING shared flag
 ///   (`isSprinting && isUnderWater && !isPassenger`, feet fluid water).
 async fn swim_setup(s: &Server, a: &Client) {
-    s.fixture_block([0, 64, 0], "water", &[("level", "0")]).await;
-    s.fixture_block([0, 65, 0], "water", &[("level", "0")]).await;
-    s.fixture_block([1, 64, 0], "water", &[("level", "0")]).await;
-    s.fixture_block([1, 65, 0], "water", &[("level", "0")]).await;
+    s.fixture_block([0, 64, 0], "water", &[("level", "0")])
+        .await;
+    s.fixture_block([0, 65, 0], "water", &[("level", "0")])
+        .await;
+    s.fixture_block([1, 64, 0], "water", &[("level", "0")])
+        .await;
+    s.fixture_block([1, 65, 0], "water", &[("level", "0")])
+        .await;
     s.tick(3).await;
     a.send(out::player_command(a.entity(), out::START_SPRINTING, 0));
     s.tick(1).await;
@@ -414,8 +432,10 @@ async fn swim_setup(s: &Server, a: &Client) {
 ///   for both the source and destination column, no sprint → `updateSwimming`
 ///   never sets the flag; the player stands on-ground with eyes in water.
 async fn eye_in_water_setup(s: &Server, a: &Client) {
-    s.fixture_block([0, 65, 0], "water", &[("level", "0")]).await;
-    s.fixture_block([1, 65, 0], "water", &[("level", "0")]).await;
+    s.fixture_block([0, 65, 0], "water", &[("level", "0")])
+        .await;
+    s.fixture_block([1, 65, 0], "water", &[("level", "0")])
+        .await;
     s.tick(3).await;
     let p = a.position();
     step(s, a, p, true).await;
@@ -469,8 +489,10 @@ async fn swimming_one_metre_exhaustion_control_below_threshold() {
 async fn underwater_walking_one_metre_exhaustion_crosses_threshold() {
     let cost = 0.01f32 * 100.0f32 * 0.01f32;
     bracket_ok(cost, 3.995, 3.985);
-    let (got, c) =
-        bracket(3.995, eye_in_water_setup, async |s, a| ground_move(s, a, 1.0).await).await;
+    let (got, c) = bracket(3.995, eye_in_water_setup, async |s, a| {
+        ground_move(s, a, 1.0).await
+    })
+    .await;
     assert_eq!(got, crossed(), "{c}");
 }
 
@@ -479,7 +501,9 @@ async fn underwater_walking_one_metre_exhaustion_crosses_threshold() {
 /// DETECTS: underwater-walking exhaustion above 0.01/m.
 #[tokio::test(start_paused = true)]
 async fn underwater_walking_one_metre_exhaustion_control_below_threshold() {
-    let (got, c) =
-        bracket(3.985, eye_in_water_setup, async |s, a| ground_move(s, a, 1.0).await).await;
+    let (got, c) = bracket(3.985, eye_in_water_setup, async |s, a| {
+        ground_move(s, a, 1.0).await
+    })
+    .await;
     assert_eq!(got, vec![], "{c}");
 }
