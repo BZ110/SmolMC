@@ -1313,8 +1313,8 @@ impl InstanceDir {
                     let dist = len.sqrt();
                     let power = 1.0 - dist / 8.0;
                     let k = power * power * 0.1 / dist;
-                    for axis in 0..3 {
-                        orb.velocity[axis] += delta[axis] * k;
+                    for (velocity, delta) in orb.velocity.iter_mut().zip(delta) {
+                        *velocity += delta * k;
                     }
                 }
             }
