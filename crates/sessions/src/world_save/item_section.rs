@@ -19,6 +19,8 @@ const FURNACE_RECORD_BYTES: usize = 12 + 3 * STACK_BYTES + 6;
 const SURVIVAL_PLAYER_MAX_BYTES: usize = 4
     + 4
     + 4
+    + 4 // `foodExhaustionLevel` (V9 record; FoodData.java:81-93)
+    + 4 // `foodTickTimer` (V9 record; FoodData.java:81-93)
     + 1
     + 24
     + 1
@@ -70,7 +72,9 @@ impl Items {
     }
 
     pub fn format(&self, crafting: bool) -> Format {
-        if self.player_survival.values().any(|s| s.has_v8_state()) {
+        if self.player_survival.values().any(|s| s.has_v9_state()) {
+            Format::V9
+        } else if self.player_survival.values().any(|s| s.has_v8_state()) {
             Format::V8
         } else if self.has_v7_state() {
             Format::V7
@@ -286,7 +290,7 @@ impl Items {
                 }
                 write_furnaces(out, &self.furnaces);
             }
-            Format::V6 | Format::V7 | Format::V8 => {
+            Format::V6 | Format::V7 | Format::V8 | Format::V9 => {
                 out.push(
                     u8::from(self.chest_anchor.is_some())
                         | (u8::from(crafting) << 1)
@@ -323,7 +327,7 @@ impl Items {
                 }
             }
         }
-        if matches!(format, Format::V7 | Format::V8) {
+        if matches!(format, Format::V7 | Format::V8 | Format::V9) {
             out.extend(self.day_time.to_be_bytes());
             out.extend(self.time_rate.to_be_bytes());
             for uuid in self.players.keys() {
@@ -347,8 +351,15 @@ impl Items {
                     out.push(amp);
                     out.extend(ticks.to_be_bytes());
                 }
-                if format == Format::V8 {
+                if format == Format::V8 || format == Format::V9 {
                     state.player.encode(out);
+                }
+                if format == Format::V9 {
+                    // `FoodData.addAdditionalSaveData` (FoodData.java:88-93):
+                    // the V9 record extends V8 with the persisted food
+                    // fields; V7/V8 records stop at the effects/player state.
+                    out.extend(state.exhaustion.to_be_bytes());
+                    out.extend(state.food_timer.to_be_bytes());
                 }
             }
         }
@@ -412,7 +423,7 @@ impl Items {
                 let chests = chest.map(|c| vec![c]).unwrap_or_default();
                 (chest_anchor, chests, furnace_origin, furnaces)
             }
-            Format::V6 | Format::V7 | Format::V8 => {
+            Format::V6 | Format::V7 | Format::V8 | Format::V9 => {
                 let [flags] = take_bytes::<1>(&mut bytes)?;
                 if flags & !7 != 0 {
                     return Err(invalid("invalid world save item flags"));
@@ -454,8 +465,8 @@ impl Items {
             .checked_mul(record_bytes)
             .ok_or_else(|| invalid("invalid world save item account count"))?;
         if count > MAX_ACCOUNTS
-            || (!matches!(format, Format::V7 | Format::V8) && bytes.len() != needed)
-            || (matches!(format, Format::V7 | Format::V8) && bytes.len() < needed)
+            || (!matches!(format, Format::V7 | Format::V8 | Format::V9) && bytes.len() != needed)
+            || (matches!(format, Format::V7 | Format::V8 | Format::V9) && bytes.len() < needed)
         {
             return Err(invalid("invalid world save item account count"));
         }
@@ -499,7 +510,7 @@ impl Items {
         let mut day_time = 6000i64;
         let mut time_rate = 1.0f32;
         let mut player_survival = BTreeMap::new();
-        if matches!(format, Format::V7 | Format::V8) {
+        if matches!(format, Format::V7 | Format::V8 | Format::V9) {
             day_time = i64::from_be_bytes(take_bytes(&mut trailer)?);
             time_rate = f32::from_be_bytes(take_bytes(&mut trailer)?);
             if day_time < 0 || !time_rate.is_finite() || !(0.0..=100.0).contains(&time_rate) {
@@ -530,16 +541,29 @@ impl Items {
                     let ticks = i32::from_be_bytes(take_bytes(&mut trailer)?);
                     effects.push((id, amp, ticks));
                 }
-                let player = if format == Format::V8 {
+                let player = if format == Format::V8 || format == Format::V9 {
                     crate::commands::player::PlayerSave::decode(&take_bytes(&mut trailer)?)
                         .ok_or_else(|| invalid("invalid world save player state"))?
                 } else {
                     crate::commands::player::PlayerSave::default()
                 };
+                // `FoodData.readAdditionalSaveData` (FoodData.java:81-86):
+                // the V9 record carries the persisted food fields after the
+                // player-state record; V7/V8 saves load the vanilla defaults.
+                let (exhaustion, food_timer) = if format == Format::V9 {
+                    (
+                        f32::from_be_bytes(take_bytes(&mut trailer)?),
+                        i32::from_be_bytes(take_bytes(&mut trailer)?),
+                    )
+                } else {
+                    (0.0, 0)
+                };
                 let state = SavedPlayerState {
                     health,
                     food,
                     saturation,
+                    exhaustion,
+                    food_timer,
                     respawn_pos,
                     effects,
                     player,
@@ -561,7 +585,7 @@ impl Items {
             players,
             day_time,
             time_rate,
-            clock_custom: matches!(format, Format::V7 | Format::V8),
+            clock_custom: matches!(format, Format::V7 | Format::V8 | Format::V9),
             player_survival,
         })
     }

@@ -674,6 +674,16 @@ pub(crate) struct SavedPlayerState {
     pub health: f32,
     pub food: i32,
     pub saturation: f32,
+    /// `FoodData.exhaustionLevel` (`foodExhaustionLevel` key,
+    /// `FoodData.addAdditionalSaveData`/`readAdditionalSaveData`,
+    /// FoodData.java:81-93): persisted with the food fields (V9 record),
+    /// restored on join so the `FoodData.tick` drain continues from the
+    /// saved level.
+    pub exhaustion: f32,
+    /// `FoodData.tickTimer` (`foodTickTimer` key, FoodData.java:81-93):
+    /// the in-flight regen/starvation timer; restoring it lets a
+    /// starvation chain that reached its 80th-tick threshold continue.
+    pub food_timer: i32,
     pub respawn_pos: Option<[f64; 3]>,
     pub effects: Vec<(i32, u8, i32)>,
     /// Game modes, experience, flight and forced spawn (`commands/player.rs`).
@@ -686,6 +696,11 @@ impl Default for SavedPlayerState {
             health: 20.0,
             food: 20,
             saturation: 5.0,
+            // Vanilla load defaults (`FoodData.readAdditionalSaveData`,
+            // FoodData.java:81-86): `getIntOr("foodTickTimer", 0)` and
+            // `getFloatOr("foodExhaustionLevel", 0.0F)`.
+            exhaustion: 0.0,
+            food_timer: 0,
             respawn_pos: None,
             effects: Vec::new(),
             player: crate::commands::player::PlayerSave::default(),
@@ -698,6 +713,8 @@ impl SavedPlayerState {
         (self.health - 20.0).abs() < 1e-4
             && self.food == 20
             && (self.saturation - 5.0).abs() < 1e-4
+            && self.exhaustion == 0.0
+            && self.food_timer == 0
             && self.respawn_pos.is_none()
             && self.effects.is_empty()
     }
@@ -707,12 +724,28 @@ impl SavedPlayerState {
         !self.player.is_default()
     }
 
+    /// Whether the V9 record's persisted food fields are needed: the V7/V8
+    /// records cannot carry `exhaustion`/`food_timer`, so any non-default
+    /// value forces V9 (checked before V8/V7 in `Items::format`).
+    pub fn has_v9_state(&self) -> bool {
+        self.exhaustion != 0.0 || self.food_timer != 0
+    }
+
     pub fn valid(&self) -> bool {
         self.health.is_finite()
             && (0.0..=20.0).contains(&self.health)
             && (0..=20).contains(&self.food)
             && self.saturation.is_finite()
             && (0.0..=20.0).contains(&self.saturation)
+            // `addExhaustion` caps at 40.0 (`FoodData.java:107-109`); the
+            // drain only subtracts a 4.0 chunk above 4.0, so 0.0 is the
+            // floor. V7/V8 records always decode the defaults (0.0/0), so
+            // these bounds bind V9 records only.
+            && self.exhaustion.is_finite()
+            && (0.0..=40.0).contains(&self.exhaustion)
+            // `FoodData.tick` resets `tickTimer` to 0 at `>= 80` inside the
+            // same tick, so 79 is the largest value observable between ticks.
+            && (0..=79).contains(&self.food_timer)
             && self
                 .respawn_pos
                 .is_none_or(|p| p.iter().all(|v| v.is_finite() && v.abs() <= 100_000.0))
@@ -729,6 +762,8 @@ impl SavedPlayerState {
             health: g.health.clamp(0.0, 20.0),
             food: g.food.clamp(0, 20),
             saturation: g.saturation.clamp(0.0, 20.0),
+            exhaustion: g.exhaustion.clamp(0.0, 40.0),
+            food_timer: g.food_timer.clamp(0, 79),
             respawn_pos: g.respawn_pos,
             effects: g.effects.snapshot(now),
             player: g.player.save(g.mode),
@@ -769,6 +804,11 @@ impl AccountLease {
                 g.health = entry.survival.health.clamp(1.0, 20.0);
                 g.food = entry.survival.food.clamp(0, 20);
                 g.saturation = entry.survival.saturation.clamp(0.0, 20.0);
+                // `FoodData.readAdditionalSaveData` (FoodData.java:81-86):
+                // the exhaustion level and the in-flight regen/starvation
+                // timer restore alongside food/saturation.
+                g.exhaustion = entry.survival.exhaustion.clamp(0.0, 40.0);
+                g.food_timer = entry.survival.food_timer.clamp(0, 79);
                 g.respawn_pos = entry.survival.respawn_pos;
                 g.player.restore(&entry.survival.player);
                 if let Some(mode) = entry.survival.player.mode {

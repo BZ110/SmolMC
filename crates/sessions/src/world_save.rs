@@ -22,6 +22,9 @@ const MULTI_CHEST_MAGIC: &[u8; 8] = b"SMOLWS06";
 const SURVIVAL_MAGIC: &[u8; 8] = b"SMOLWS07";
 /// V7 plus per-player game modes, experience, flight and forced spawn.
 const PLAYER_STATE_MAGIC: &[u8; 8] = b"SMOLWS08";
+/// V8 plus the persisted `FoodData` fields (`foodExhaustionLevel`,
+/// `foodTickTimer` — `FoodData.java:81-93`) per player.
+const FOOD_PERSIST_MAGIC: &[u8; 8] = b"SMOLWS09";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Format {
@@ -33,6 +36,7 @@ pub(super) enum Format {
     V6,
     V7,
     V8,
+    V9,
 }
 
 impl Format {
@@ -46,6 +50,7 @@ impl Format {
             Self::V6 => MULTI_CHEST_MAGIC,
             Self::V7 => SURVIVAL_MAGIC,
             Self::V8 => PLAYER_STATE_MAGIC,
+            Self::V9 => FOOD_PERSIST_MAGIC,
         }
     }
 
@@ -59,6 +64,7 @@ impl Format {
             b"SMOLWS06" => Some(Self::V6),
             b"SMOLWS07" => Some(Self::V7),
             b"SMOLWS08" => Some(Self::V8),
+            b"SMOLWS09" => Some(Self::V9),
             _ => None,
         }
     }

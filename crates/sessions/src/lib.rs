@@ -3160,6 +3160,25 @@ impl Service {
                 .await?;
             (inbox, lease)
         };
+        // `Player.readAdditionalSaveData` restored the food state
+        // (`inventory::AccountLease::attach`). Vanilla's `FoodData.tick`
+        // runs on EVERY `doTick` of a surviving player
+        // (`ServerPlayer.java:750`), so an in-flight starvation chain
+        // (food <= 0) must continue from the rejoin boundary: arm the food
+        // deadline and register it on the block-deadline heap exactly like
+        // the SetVitals control path (`replication/ui.rs`) does — otherwise
+        // an idle rejoining player's chain never fires
+        // (`process_block_deadlines` visits registered entries only).
+        if let Some(game) = &game {
+            let starve_in_flight = {
+                let g = game.lock().unwrap();
+                g.food <= 0 && g.survival && !g.dead
+            };
+            if starve_in_flight {
+                game.lock().unwrap().arm_food_tick(Instant::now());
+                replica_lease.sync_deadline()?;
+            }
+        }
         let mut wake = Arc::clone(&inbox.wake);
         let mut peer_view = replication::View::default();
         let mut visible_items: Arc<[i32]> = Arc::from([]);
