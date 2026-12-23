@@ -1322,7 +1322,7 @@ impl State {
         }
         attrs.sort_unstable();
         let equipment = self.inventory.main().speed_modifier();
-        let mut snapshots: Vec<(i32, f64, Vec<(&str, f64, i32)>)> = Vec::new();
+        let mut snapshots: Vec<smolmc_protocol_777::pvp::AttributeSync<'_>> = Vec::new();
         for &attr in &attrs {
             let default_base = Self::EFFECT_ATTRS
                 .iter()
@@ -1331,10 +1331,10 @@ impl State {
                 .unwrap_or(0.0);
             let base = self.attr_base.get(&attr).copied().unwrap_or(default_base);
             let mut mods: Vec<(&str, f64, i32)> = Vec::new();
-            if attr == crate::item_attrs::ATTR_ATTACK_SPEED {
-                if let Some(v) = equipment {
-                    mods.push(("minecraft:base_attack_speed", v as f64, 0));
-                }
+            if attr == crate::item_attrs::ATTR_ATTACK_SPEED
+                && let Some(v) = equipment
+            {
+                mods.push(("minecraft:base_attack_speed", v as f64, 0));
             }
             for e in &self.effects.entries {
                 if let Some((_, ea, mid, amount, op, _)) =

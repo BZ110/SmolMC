@@ -1167,7 +1167,10 @@ pub fn attributes(id: i32, main: Item) -> Vec<u8> {
 /// The server builds the collection from `AttributeMap.getAttributesToSync`
 /// (`ServerEntity.sendDirtyEntityData`), carrying each instance's base value
 /// and its full modifier set (`AttributeInstance.getModifiers`).
-pub fn attributes_snapshot(id: i32, snapshots: &[(i32, f64, Vec<(&str, f64, i32)>)]) -> Vec<u8> {
+/// One `AttributeSnapshot` row: attribute registry id, base value, and the
+/// instance's modifiers as `(name, amount, operation id)`.
+pub type AttributeSync<'a> = (i32, f64, Vec<(&'a str, f64, i32)>);
+pub fn attributes_snapshot(id: i32, snapshots: &[AttributeSync<'_>]) -> Vec<u8> {
     let mut o = Encoder::new(0x86);
     o.varint(id);
     o.varint(snapshots.len() as i32);

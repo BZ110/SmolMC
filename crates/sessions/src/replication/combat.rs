@@ -4861,10 +4861,10 @@ impl InstanceDir {
                 // `LivingEntity.onEffectAdded`/`onEffectUpdated` dirty the
                 // effect's registered attributes; `ServerEntity
                 // .sendDirtyEntityData` syncs the dirty syncable instances.
-                if res.speed_changed || game.effect_attr_signature() != attr_pre {
-                    if let Some(pkt) = game.effect_attributes_packet(id, &attr_pre) {
-                        own.push(pkt);
-                    }
+                if (res.speed_changed || game.effect_attr_signature() != attr_pre)
+                    && let Some(pkt) = game.effect_attributes_packet(id, &attr_pre)
+                {
+                    own.push(pkt);
                 }
                 if res.flags_changed {
                     bcast.push(pvp::entity_shared_flags(id, game.shared_flags()));
@@ -7472,10 +7472,10 @@ impl InstanceDir {
                 // (`LivingEntity.onEffectsRemoved`/`onEffectUpdated` →
                 // `refreshDirtyAttributes`); the resync carries the post-state
                 // modifiers (empty once the effect is gone).
-                if tick.speed_changed || game.effect_attr_signature() != attr_pre {
-                    if let Some(pkt) = game.effect_attributes_packet(id, &attr_pre) {
-                        own.push(pkt);
-                    }
+                if (tick.speed_changed || game.effect_attr_signature() != attr_pre)
+                    && let Some(pkt) = game.effect_attributes_packet(id, &attr_pre)
+                {
+                    own.push(pkt);
                 }
                 if tick.flags_changed {
                     bcast.push(pvp::entity_shared_flags(id, game.shared_flags()));
