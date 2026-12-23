@@ -33,6 +33,20 @@ pub enum Event {
     Input(u8),
     Chat(String),
     Command(String),
+    /// `ServerboundChatCommandSignedPacket`: wire body only; the
+    /// last-seen validation, illegal-char gate and signature mismatch
+    /// are session-layer responsibilities (`handleSignedChatCommand`,
+    /// SGPLI:1782-1791).
+    SignedCommand {
+        command: String,
+        /// `ArgumentSignatures` entry count (list(8) bound).
+        signatures: u8,
+        /// `LastSeenMessages.Update`: VAR_INT offset, fixedBitSet(20)
+        /// (3 raw bytes), BYTE checksum.
+        offset: i32,
+        acknowledged: [u8; 3],
+        checksum: u8,
+    },
     /// `ServerboundChangeDifficultyPacket` (`Difficulty.STREAM_CODEC`:
     /// `ByIdMap.continuous(..., WRAP)` over ids 0-3).
     ChangeDifficulty(u8),
@@ -105,6 +119,45 @@ pub fn decode(bytes: &[u8]) -> Result<Event, ProtocolError> {
                 .map_err(|_| ProtocolError::InvalidUtf8)?;
             crate::presence::validate_chat_characters(command)?;
             Event::Command(command.to_owned())
+        }
+        0x08 => {
+            // `ServerboundChatCommandSignedPacket` composite order:
+            // STRING_UTF8 command, INSTANT, LONG salt,
+            // `ArgumentSignatures` (list(8) of stringUtf8(16) name +
+            // 256-byte MessageSignature), `LastSeenMessages.Update`.
+            let length = r.varint()?;
+            if length < 0 || length as usize > 32767 * 4 {
+                return Err(ProtocolError::StringTooLong);
+            }
+            let command = std::str::from_utf8(r.take(length as usize)?)
+                .map_err(|_| ProtocolError::InvalidUtf8)?
+                .to_owned();
+            r.take(8)?; // timeStamp INSTANT (LONG millis)
+            r.take(8)?; // salt LONG
+            let count = r.varint()?;
+            if count < 0 || count as usize > 8 {
+                return Err(ProtocolError::UnexpectedPacket);
+            }
+            for _ in 0..count {
+                // stringUtf8(16) argument name (the signature-material
+                // depth is out of the witness scope).
+                let name = r.varint()?;
+                if name < 0 || name as usize > 48 {
+                    return Err(ProtocolError::StringTooLong);
+                }
+                r.take(name as usize)?;
+                r.take(256)?;
+            }
+            let offset = r.varint()?;
+            let acknowledged: [u8; 3] = r.take(3)?.try_into().unwrap();
+            let checksum = r.byte()?;
+            Event::SignedCommand {
+                command,
+                signatures: count as u8,
+                offset,
+                acknowledged,
+                checksum,
+            }
         }
         0x09 => return crate::presence::chat(bytes).map(Event::Chat),
         0x06 => {

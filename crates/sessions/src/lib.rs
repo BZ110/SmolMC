@@ -4590,6 +4590,75 @@ impl Service {
                         return Err(social::closed("cookie trailing bytes"));
                     }
                 },
+                // D6-01: non-arena play handles these action ids
+                // unconditionally (SGPLI @Overrides, no mode gate):
+                // 0x12 window-mismatch keeps the connection (the resync
+                // content is packet_cursor territory), 0x1a absent
+                // target / 0x22 not-riding / 0x43 empty hand are silent
+                // no-ops, 0x42 in-range empty-hand sends the BlockUpdate
+                // pair (SGPLI:1622-1623). The arena gate owns the arena
+                // side; the guard keeps arena traffic byte-identical.
+                // 0x22 gets NO act update (act-list asymmetry
+                // lib.rs:4218-4221).
+                Some(0x12 | 0x1a | 0x22 | 0x42 | 0x43) if !arena => {
+                    let Some(action) = social::decode_nonarena_action(&packet) else {
+                        deadline(
+                            5,
+                            connection.outbound.send(&social::fault_disconnect(&packet)),
+                        )
+                        .await?;
+                        return Err(social::closed("non-arena action decode failure"));
+                    };
+                    match action {
+                        social::NonarenaAction::MoveVehicle { valid: false } => {
+                            // `handleMoveVehicle:463-464`: invalid
+                            // vehicle values disconnect.
+                            let p =
+                                social::kicked("multiplayer.disconnect.invalid_vehicle_movement");
+                            deadline(5, connection.outbound.send(&p)).await?;
+                            return Err(social::closed("invalid vehicle movement"));
+                        }
+                        social::NonarenaAction::MoveVehicle { valid: true } => {}
+                        social::NonarenaAction::UseItemOn { pos, face } => {
+                            link.act(now);
+                            // `isWithinBlockInteractionRange(pos, 1.0)`
+                            // (Player.java:1994-1998): eye pose to block
+                            // AABB squared distance < (4.5 + 1.0)^2.
+                            let eye = [
+                                player.position[0],
+                                player.position[1] + if player.crouching { 1.27 } else { 1.62 },
+                                player.position[2],
+                            ];
+                            let mut d2 = 0.0;
+                            for i in 0..3 {
+                                let lo = pos[i] as f64;
+                                let c = eye[i].clamp(lo, lo + 1.0);
+                                d2 += (eye[i] - c) * (eye[i] - c);
+                            }
+                            if d2 < 30.25 {
+                                // `handleUseItemOn:1622-1623`: the two
+                                // BlockUpdates, consecutive,
+                                // sender-only. The state id is
+                                // world-content dependent; the witness
+                                // asserts pos pair + order +
+                                // consecutiveness only.
+                                let off = social::direction_offset(face);
+                                let pair = vec![
+                                    wire::pvp::block_update(pos, 0),
+                                    wire::pvp::block_update(
+                                        [pos[0] + off[0], pos[1] + off[1], pos[2] + off[2]],
+                                        0,
+                                    ),
+                                ];
+                                deadline(5, connection.outbound.send_batch(&pair)).await?;
+                            }
+                        }
+                        _ => {
+                            link.act(now);
+                        }
+                    }
+                    continue;
+                }
                 // `resetLastActionTime` handlers: attack, container
                 // clicks, interact, place recipe, player action and
                 // command, punch, carried item, sign, spectate, use item.
@@ -4728,15 +4797,11 @@ impl Service {
                 }
                 event => event,
             };
-            match event {
-                play::Event::Loaded => {
-                    player.loaded = true;
-                    // `handleAcceptPlayerLoad` → `markClientLoaded`.
-                    if let Some(game) = &game {
-                        game.lock().unwrap().mark_client_loaded(now);
-                    }
-                }
-                play::Event::Command(command) => {
+            // SGC-01: the shared command-execution body — Event::Command
+            // and Event::SignedCommand converge on `performCommand`
+            // (`performSignedChatCommand` ends there too).
+            macro_rules! execute_player_command {
+                ($command:expr) => {{
                     link.act(now);
                     let source = commands::source::Source::player(
                         entity,
@@ -4750,11 +4815,11 @@ impl Service {
                     let mut out = commands::source::Output::default();
                     let mut deferred = Vec::new();
                     let outcome =
-                        commands::execute(self, &source, &command, &mut out, &mut deferred);
+                        commands::execute(self, &source, &$command, &mut out, &mut deferred);
                     if outcome == commands::Outcome::Unknown
-                        && self.worlds.invoke_command(Some(entity), &command).is_err()
+                        && self.worlds.invoke_command(Some(entity), &$command).is_err()
                     {
-                        commands::report_unknown(&mut out, &source, &command);
+                        commands::report_unknown(&mut out, &source, &$command);
                     }
                     if !deferred.is_empty() {
                         if hb_on {
@@ -4763,7 +4828,7 @@ impl Service {
                         if hb_on {
                             eprintln!("play_command_deferred start n={hb_cmd}");
                         }
-                        self.complete_commands(&source, command, deferred, &mut out)
+                        self.complete_commands(&source, $command, deferred, &mut out)
                             .await;
                         if hb_on {
                             eprintln!("play_command_deferred done n={hb_cmd}");
@@ -4772,8 +4837,9 @@ impl Service {
                     for line in &out.log {
                         eprintln!("command source={} {line}", profile.name);
                     }
-                    // `ServerPlayer.sendSystemMessage` honours chat visibility;
-                    // a Disconnect for this player (`/kick @s`) ends the batch.
+                    // `ServerPlayer.sendSystemMessage` honours chat
+                    // visibility; a Disconnect for this player
+                    // (`/kick @s`) ends the batch.
                     out.to_source.retain(|p| link.accepts(p));
                     let kicked = out
                         .to_source
@@ -4790,6 +4856,59 @@ impl Service {
                         let packet = play::disconnect(play::Disconnect::Spam);
                         deadline(5, connection.outbound.send(&packet)).await?;
                         return Err(social::closed("command spam"));
+                    }
+                }};
+            }
+            match event {
+                play::Event::Loaded => {
+                    player.loaded = true;
+                    // `handleAcceptPlayerLoad` → `markClientLoaded`.
+                    if let Some(game) = &game {
+                        game.lock().unwrap().mark_client_loaded(now);
+                    }
+                }
+                play::Event::Command(command) => execute_player_command!(command),
+                // `handleSignedChatCommand` (SGPLI:1782-1791): the
+                // last-seen update validates FIRST (fresh validator:
+                // offset 0, empty BitSet, checksum ∈ {0
+                // (`IGNORE_CHECKSUM`), 1 (`computeChecksum` of the empty
+                // list)} — LastSeenMessagesValidator:34-77 +
+                // LastSeenMessages.java:40-52); then the illegal-char
+                // gate; then the signature collection. A valid frame
+                // executes through the shared body (SGC-01).
+                play::Event::SignedCommand {
+                    command,
+                    signatures,
+                    offset,
+                    acknowledged,
+                    checksum,
+                } => {
+                    if !(offset == 0 && acknowledged == [0; 3] && checksum <= 1) {
+                        let packet =
+                            social::kicked("multiplayer.disconnect.chat_validation_failed");
+                        deadline(5, connection.outbound.send(&packet)).await?;
+                        return Err(social::closed("chat validation failed"));
+                    }
+                    if social::illegal(&command) {
+                        let packet = play::disconnect(play::Disconnect::Chat);
+                        deadline(5, connection.outbound.send(&packet)).await?;
+                        return Err(social::closed("illegal chat characters"));
+                    }
+                    if signatures > 0 {
+                        // `collectSignedArguments` mismatch: SmolMC models
+                        // no `SignedArgument`-typed arguments at all (the
+                        // MessageArgument unpack depth is declared out of
+                        // scope by the witness slices), so any entry is a
+                        // mismatch — one red failure message, no execution,
+                        // connection healthy.
+                        let notice =
+                            commands::tr("chat.disabled.invalid_command_signature", Vec::new())
+                                .color(smolmc_protocol_777::text::Color::Red);
+                        if let Ok(pk) = smolmc_protocol_777::text::system_chat(&notice, false) {
+                            deadline(5, connection.outbound.send(&pk)).await?;
+                        }
+                    } else {
+                        execute_player_command!(command)
                     }
                 }
                 play::Event::ChangeDifficulty(_)

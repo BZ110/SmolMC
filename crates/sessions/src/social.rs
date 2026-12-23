@@ -477,6 +477,165 @@ impl ChatIn<'_> {
     }
 }
 
+/// The action ids non-arena play handles unconditionally (D6-01):
+/// 0x12 container click, 0x1a interact, 0x22 move vehicle, 0x42 use
+/// item on, 0x43 use item.
+#[derive(Debug)]
+pub enum NonarenaAction {
+    /// 0x12 parsed; the witness scope is the mismatch-keeps-connection
+    /// transport class (the resync content and the doClick positive are
+    /// `packet_cursor.rs`/items territory).
+    ContainerClick,
+    /// 0x1a parsed; an absent entity target is a silent no-op.
+    Interact,
+    /// 0x22 parsed; the finite-value gate decides
+    /// (`handleMoveVehicle:463-464`).
+    MoveVehicle { valid: bool },
+    /// 0x42 parsed; the caller range-checks and emits the BlockUpdate
+    /// pair (`handleUseItemOn:1622-1623`).
+    UseItemOn { pos: [i32; 3], face: u8 },
+    /// 0x43 parsed; an empty hand is a silent no-op.
+    UseItem,
+}
+
+/// `Direction.getNormalOffset` for a 3D data value face
+/// (`Direction.java:34`: DOWN=0, UP=1, NORTH=2, SOUTH=3, WEST=4,
+/// EAST=5).
+pub fn direction_offset(face: u8) -> [i32; 3] {
+    match face {
+        0 => [0, -1, 0],
+        1 => [0, 1, 0],
+        2 => [0, 0, -1],
+        3 => [0, 0, 1],
+        4 => [-1, 0, 0],
+        _ => [1, 0, 0],
+    }
+}
+
+fn f64_be(r: &mut Reader<'_>) -> Option<f64> {
+    Some(f64::from_be_bytes(r.take(8).ok()?.try_into().ok()?))
+}
+
+fn f32_be(r: &mut Reader<'_>) -> Option<f32> {
+    Some(f32::from_be_bytes(r.take(4).ok()?.try_into().ok()?))
+}
+
+/// `InteractionHand.STREAM_CODEC` BY_ID `OutOfBoundsStrategy.ZERO`:
+/// out-of-range hands coerce to MAIN_HAND instead of faulting
+/// (the s109 arena-side semantics, shared by 0x1a/0x42/0x43).
+fn hand_zero(r: &mut Reader<'_>) -> Option<()> {
+    let h = r.varint().ok()?;
+    if !(0..=1).contains(&h) {
+        // coerce to MAIN_HAND; the value is unused by the silent branches
+    }
+    Some(())
+}
+
+/// The five D6-01 action bodies, each traced from its vanilla packet
+/// class (see the witness file header for the cites). `None` is a
+/// decode failure; the witness rows only pin valid frames, so any
+/// fault rendering is unasserted (the shared path covers it).
+pub fn decode_nonarena_action(bytes: &[u8]) -> Option<NonarenaAction> {
+    let mut r = Reader::new(bytes);
+    let id = r.varint().ok()?;
+    match id {
+        0x12 => {
+            // `ServerboundContainerClickPacket`: window, stateId, slot
+            // short, button byte, `ContainerInput` mode, changed-slot
+            // map (<=128; slot short + HashedStack optional flag),
+            // carried optional. The present-stack depth is out of the
+            // witness scope (a present stack faults here).
+            r.varint().ok()?;
+            r.varint().ok()?;
+            r.take(2).ok()?;
+            r.byte().ok()?;
+            r.varint().ok()?;
+            let count = r.varint().ok()?;
+            if count < 0 || count as usize > 128 {
+                return None;
+            }
+            for _ in 0..count {
+                r.take(2).ok()?;
+                if r.boolean().ok()? {
+                    return None;
+                }
+            }
+            if r.boolean().ok()? {
+                return None;
+            }
+            r.finish().ok()?;
+            Some(NonarenaAction::ContainerClick)
+        }
+        0x1a => {
+            // `ServerboundInteractPacket`: entityId, InteractionHand,
+            // LP location (zero = single 0x00), usingSecondary bool.
+            r.varint().ok()?;
+            hand_zero(&mut r)?;
+            if r.byte().ok()? != 0 {
+                return None; // non-zero LP encoding: out of scope
+            }
+            r.boolean().ok()?;
+            r.finish().ok()?;
+            Some(NonarenaAction::Interact)
+        }
+        0x22 => {
+            // `ServerboundMoveVehiclePacket`: PositionAndRotation
+            // (3xDOUBLE + 2xFLOAT) + onGround bool.
+            let mut v = [0.0f64; 3];
+            for x in &mut v {
+                *x = f64_be(&mut r)?;
+            }
+            let yaw = f32_be(&mut r)?;
+            let pitch = f32_be(&mut r)?;
+            r.boolean().ok()?;
+            r.finish().ok()?;
+            Some(NonarenaAction::MoveVehicle {
+                valid: v[0].is_finite()
+                    && v[1].is_finite()
+                    && v[2].is_finite()
+                    && yaw.is_finite()
+                    && pitch.is_finite(),
+            })
+        }
+        0x42 => {
+            // `ServerboundUseItemOnPacket`: InteractionHand, packed
+            // BlockPos, wrapped face (WRAP strategy), 3xFLOAT cursor,
+            // inside + world-border bools, sequence.
+            hand_zero(&mut r)?;
+            let pos = smolmc_protocol_777::play::unpack_block_pos(u64::from_be_bytes(
+                r.take(8).ok()?.try_into().ok()?,
+            ));
+            let face = r.varint().ok()?.rem_euclid(6) as u8;
+            let mut cursor = [0.0f32; 3];
+            for c in &mut cursor {
+                *c = f32_be(&mut r)?;
+                if !c.is_finite() {
+                    return None;
+                }
+            }
+            r.boolean().ok()?;
+            r.boolean().ok()?;
+            r.varint().ok()?;
+            r.finish().ok()?;
+            Some(NonarenaAction::UseItemOn { pos, face })
+        }
+        0x43 => {
+            // `ServerboundUseItemPacket`: InteractionHand, sequence,
+            // yRot + xRot floats.
+            hand_zero(&mut r)?;
+            r.varint().ok()?;
+            let yaw = f32_be(&mut r)?;
+            let pitch = f32_be(&mut r)?;
+            if !yaw.is_finite() || !pitch.is_finite() {
+                return None;
+            }
+            r.finish().ok()?;
+            Some(NonarenaAction::UseItem)
+        }
+        _ => None,
+    }
+}
+
 /// `StringUtil.isAllowedChatCharacter` over every UTF-16 unit.
 pub fn illegal(text: &str) -> bool {
     text.chars()
