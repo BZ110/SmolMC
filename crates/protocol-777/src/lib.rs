@@ -25,6 +25,9 @@ pub enum ProtocolError {
     InvalidUtf8,
     StringTooLong,
     UnexpectedPacket,
+    /// `StringUtil.isValidPlayerName` rejection (LGO-01) — distinct from
+    /// decode faults so the handler's `validState` reason can render.
+    InvalidName,
     InvalidMovement,
     IllegalChatCharacters,
     InvalidIntent,
@@ -40,13 +43,15 @@ impl fmt::Display for ProtocolError {
 impl Error for ProtocolError {}
 
 /// Returns (signed value, consumed bytes). Nonminimal encodings are accepted.
+///
+/// GMD-01: faithful to `VarInt.java:28-43` — a 5th byte contributes its
+/// low 7 bits with NO high-nibble check; the accumulator wraps through
+/// `u32`/`i32` exactly like the Java int (e.g. `[FF FF FF FF 10]` →
+/// 268435455, `[FF;5]` → −1). Only a 6th continuation bit overflows.
 pub fn decode_varint(input: &[u8]) -> Result<(i32, usize), ProtocolError> {
     let mut value = 0u32;
     for index in 0..5 {
         let byte = *input.get(index).ok_or(ProtocolError::Truncated)?;
-        if index == 4 && byte & 0xf0 != 0 {
-            return Err(ProtocolError::VarIntOverflow);
-        }
         value |= u32::from(byte & 0x7f) << (7 * index);
         if byte & 0x80 == 0 {
             return Ok((value as i32, index + 1));
@@ -206,16 +211,38 @@ fn string_packet(id: i32, value: &str) -> Vec<u8> {
 }
 
 pub fn status_response() -> Vec<u8> {
-    status_response_with("SmolMC Stage 1: status only (login unavailable)", 0, 0)
+    // Stage-1 status-only path (`crates/network/tests/status.rs` pins the
+    // object description and `enforcesSecureChat: false`; there is no
+    // property chain here). The full server path is `status_response_with`.
+    let json = serde_json::json!({
+        "version": {"name": MINECRAFT_VERSION, "protocol": PROTOCOL_VERSION},
+        "players": {"max": 0, "online": 0, "sample": []},
+        "description": {"text": "SmolMC Stage 1: status only (login unavailable)"},
+        "enforcesSecureChat": false
+    });
+    string_packet(0, &json.to_string())
 }
 
-pub fn status_response_with(description: &str, online: usize, max_players: usize) -> Vec<u8> {
-    // Static, honest status: no authenticated players or world capacity in M1A.
+/// Full server status (`MinecraftServer.buildServerStatus:1157-1161`).
+///
+/// LGO-05: `description` is the plain MOTD string — vanilla serializes a
+/// literal `Component` with empty style as a bare JSON string
+/// (`Component.tryCollapseToString`); SmolMC MOTDs are plain text, so the
+/// collapse is total. LGO-06: `enforcesSecureChat` is the caller-computed
+/// property conjunction (`DedicatedServer.enforceSecureProfile:685-689` —
+/// `enforce-secure-profile && online-mode`; the profile-key conjunct has no
+/// SmolMC counterpart).
+pub fn status_response_with(
+    description: &str,
+    online: usize,
+    max_players: usize,
+    enforce_secure_chat: bool,
+) -> Vec<u8> {
     let json = serde_json::json!({
         "version": {"name": MINECRAFT_VERSION, "protocol": PROTOCOL_VERSION},
         "players": {"max": max_players, "online": online, "sample": []},
-        "description": {"text": description},
-        "enforcesSecureChat": false
+        "description": description,
+        "enforcesSecureChat": enforce_secure_chat
     });
     string_packet(0, &json.to_string())
 }
@@ -256,12 +283,28 @@ mod tests {
             encode_varint(value, &mut bytes);
             assert_eq!(decode_varint(&bytes), Ok((value, bytes.len())));
         }
+        // GMD-01: vanilla `VarInt.java:28-43` throws only PAST five bytes
+        // (a 5th byte still carrying the continuation bit reads a 6th →
+        // overflow); a TERMINATED 5th byte contributes its low 7 bits with
+        // NO high-nibble check and wraps like the Java int — `[FF FF FF FF
+        // 10]` → 268435455. The old code rejected the terminated high-nibble
+        // case (the GMD-01 defect); the unterminated pins below are vanilla.
         assert_eq!(
             decode_varint(&[0x80; 5]),
             Err(ProtocolError::VarIntOverflow)
         );
         assert_eq!(
             decode_varint(&[0xff; 5]),
+            Err(ProtocolError::VarIntOverflow)
+        );
+        assert_eq!(
+            decode_varint(&[0xff, 0xff, 0xff, 0xff, 0x10]),
+            Ok((268_435_455, 5))
+        );
+        assert_eq!(decode_varint(&[0xff, 0xff, 0xff, 0xff, 0x7f]), Ok((-1, 5)));
+        // A 6th byte is never consumed (the 5-byte cap stands).
+        assert_eq!(
+            decode_varint(&[0x80, 0x80, 0x80, 0x80, 0x80, 0x00]),
             Err(ProtocolError::VarIntOverflow)
         );
         assert_eq!(decode_varint(&[0x80]), Err(ProtocolError::Truncated));

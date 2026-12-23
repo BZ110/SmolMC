@@ -512,20 +512,30 @@ pub fn in_range_of_ground(t: &smolmc_world::collision::TerrainSnapshot, pos: [f6
             .is_some_and(|r| -r.delta[1] < 1.0)
 }
 
+/// `handleChangeGameMode` decode outcome (GMD-02): `Trailing` carries the
+/// extra-byte count for the `PacketDecoder` rendering
+/// (`PacketDecoder.java:41-44` — leftover bytes throw BEFORE the handler);
+/// `Decode` is any body fault (the shared `IdDispatchCodec` fault text).
+#[derive(Debug)]
+pub enum GamemodeFault {
+    Decode,
+    Trailing(usize),
+}
+
 /// `ServerGamePacketListenerImpl.handleChangeGameMode`: the command a
 /// gamemaster's request runs (`GameModeCommand.setGameMode(player, mode)`
 /// reports with the player's own source, exactly as `/gamemode <mode>`),
 /// or `None` for a player without `COMMANDS_GAMEMASTER` (level 2).
 /// `GameType.STREAM_CODEC` maps unknown ids to survival (`ByIdMap.continuous`
 /// with `ZERO`).
-pub fn change_game_mode_request(
-    packet: &[u8],
-    level: u8,
-) -> Result<Option<String>, smolmc_protocol_777::ProtocolError> {
+pub fn change_game_mode_request(packet: &[u8], level: u8) -> Result<Option<String>, GamemodeFault> {
     let mut r = smolmc_protocol_777::Reader::new(packet);
-    r.varint()?;
-    let id = r.varint()?;
-    r.finish()?;
+    r.varint().map_err(|_| GamemodeFault::Decode)?;
+    let id = r.varint().map_err(|_| GamemodeFault::Decode)?;
+    let trailing = r.remaining().len();
+    if trailing > 0 {
+        return Err(GamemodeFault::Trailing(trailing));
+    }
     if level < 2 {
         return Ok(None);
     }

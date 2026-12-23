@@ -437,6 +437,11 @@ fn permission(s: &str) -> Option<u8> {
 pub struct ServerProperties {
     pub raw: Properties,
     pub online_mode: bool,
+    /// `DedicatedServerProperties.java:175` default true; feeds the status
+    /// `enforcesSecureChat` conjunction (`DedicatedServer.java:685-689`).
+    /// LIMIT: vanilla's third conjunct (`canValidateProfileKeys`) has no
+    /// SmolMC counterpart — profile keys are never verified.
+    pub enforce_secure_profile: bool,
     pub server_ip: String,
     pub server_port: i32,
     pub motd: String,
@@ -483,6 +488,7 @@ impl ServerProperties {
         let had_white_list = raw.get("white-list").is_some();
         let mut p = Self {
             online_mode: true,
+            enforce_secure_profile: true,
             server_ip: String::new(),
             server_port: 25565,
             motd: "A Minecraft Server".into(),
@@ -519,6 +525,7 @@ impl ServerProperties {
                 .map_or(default, |v| v.eq_ignore_ascii_case("true"))
         };
         p.online_mode = boolean(&raw, "online-mode", true);
+        p.enforce_secure_profile = boolean(&raw, "enforce-secure-profile", true);
         p.server_ip = raw.get("server-ip").unwrap_or("").to_owned();
         p.server_port = int(&raw, "server-port", 25565);
         p.motd = raw.get("motd").unwrap_or("A Minecraft Server").to_owned();
@@ -568,8 +575,12 @@ impl ServerProperties {
                 raw.set(key, *default);
             }
         }
-        let typed: [(&str, String); 21] = [
+        let typed: [(&str, String); 22] = [
             ("online-mode", p.online_mode.to_string()),
+            (
+                "enforce-secure-profile",
+                p.enforce_secure_profile.to_string(),
+            ),
             ("server-port", p.server_port.to_string()),
             ("max-players", p.max_players.to_string()),
             ("difficulty", DIFFICULTIES[usize::from(p.difficulty)].into()),
@@ -734,6 +745,13 @@ pub struct Settings {
     /// `hardcore` (`MinecraftServer.isHardcore`): respawns switch to
     /// spectator (`ServerGamePacketListenerImpl.handleClientCommand`).
     pub hardcore: bool,
+    /// `online-mode` (`DedicatedServerProperties.onlineMode`): feeds the
+    /// status `enforcesSecureChat` conjunction.
+    pub online_mode: bool,
+    /// `enforce-secure-profile` (`DedicatedServerProperties.java:175`):
+    /// feeds the status `enforcesSecureChat` conjunction. LIMIT: vanilla's
+    /// third conjunct (`canValidateProfileKeys`) has no SmolMC counterpart.
+    pub enforce_secure_profile: bool,
 }
 
 impl Default for Settings {
@@ -747,6 +765,8 @@ impl Default for Settings {
             view_distance: LIBRARY_VIEW_DISTANCE,
             simulation_distance: LIBRARY_VIEW_DISTANCE,
             hardcore: false,
+            online_mode: true,
+            enforce_secure_profile: true,
         }
     }
 }

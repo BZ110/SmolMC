@@ -1772,6 +1772,8 @@ impl Service {
             view_distance: props.view_distance,
             simulation_distance: props.simulation_distance,
             hardcore: props.hardcore,
+            online_mode: props.online_mode,
+            enforce_secure_profile: props.enforce_secure_profile,
         };
         self.commands
             .ops
@@ -2608,6 +2610,9 @@ impl Service {
                 &self.settings.motd,
                 count,
                 usize::try_from(self.settings.max_players).unwrap_or(0),
+                // `DedicatedServer.java:685-689`: enforce-secure-profile
+                // AND online-mode (no profile-key conjunct in SmolMC).
+                self.settings.enforce_secure_profile && self.settings.online_mode,
             ))
             .await?;
         context.status_sent();
@@ -2622,8 +2627,56 @@ impl Service {
         connection: &mut Connection,
         context: &ConnectionContext,
     ) -> io::Result<(SessionLease, i32, Arc<login::Profile>)> {
-        let (username, _untrusted_claim) =
-            login::login_start(&connection.inbound.read_packet().await?).map_err(malformed)?;
+        // LGO-01..04: `ServerLoginPacketListenerImpl` dispatches packets
+        // by id in the current state (HELLO → KEY), and a fault renders a
+        // LoginDisconnect before the close (`Connection.exceptionCaught`
+        // → `sendLoginDisconnect`, then close).
+        let (username, _untrusted_claim) = {
+            let packet = connection.inbound.read_packet().await?;
+            match wire::decode_varint(&packet).map(|(id, _)| id) {
+                Ok(0) => match login::login_start(&packet) {
+                    Ok(pair) => pair,
+                    // The handler's `validState` reason for an out-of-
+                    // charset name (`StringUtil.isValidPlayerName`).
+                    Err(wire::ProtocolError::InvalidName) => {
+                        let _ = connection
+                            .outbound
+                            .send(&login::disconnect_login_generic_reason(
+                                "Internal Exception: java.lang.IllegalStateException: Invalid characters in username",
+                            ))
+                            .await;
+                        return Err(social::closed("invalid player name"));
+                    }
+                    // Any hello body fault is a decode failure: the
+                    // DecoderException names the packet, never the cause
+                    // (`ServerboundHelloPacket.read` → exceptionCaught).
+                    Err(_) => {
+                        let _ = connection
+                            .outbound
+                            .send(&login::disconnect_login_generic_reason(
+                                "Internal Exception: io.netty.handler.codec.DecoderException: Failed to decode packet 'serverbound/minecraft:hello'",
+                            ))
+                            .await;
+                        return Err(social::closed("hello decode failure"));
+                    }
+                },
+                // LGO-02/03: a custom-query (2) or cookie (4) answer in
+                // the login state is the unexpected-query disconnect
+                // (`ServerLoginPacketListenerImpl:256-258`, `:280-282`).
+                Ok(2) | Ok(4) => {
+                    let _ = connection
+                        .outbound
+                        .send(&login::disconnect_login_key(
+                            "multiplayer.disconnect.unexpected_query_response",
+                        ))
+                        .await;
+                    return Err(social::closed("login-state unexpected query"));
+                }
+                // Unregistered ids keep the pre-dispatch observable
+                // (silent malformed close).
+                _ => return Err(malformed(wire::ProtocolError::UnexpectedPacket)),
+            }
+        };
         let challenge = self.auth.begin()?;
         connection
             .outbound
@@ -2632,8 +2685,37 @@ impl Service {
                 &challenge.token,
             ))
             .await?;
-        let (secret, token) =
-            login::key_response(&connection.inbound.read_packet().await?).map_err(malformed)?;
+        // KEY state: only the encryption response (1) advances; a second
+        // hello is the `validState` ISE (`handleHello:124`), query/cookie
+        // keep the LGO-02/03 fault.
+        let (secret, token) = {
+            let packet = connection.inbound.read_packet().await?;
+            match wire::decode_varint(&packet).map(|(id, _)| id) {
+                Ok(1) => match login::key_response(&packet) {
+                    Ok(pair) => pair,
+                    Err(error) => return Err(malformed(error)),
+                },
+                Ok(0) => {
+                    let _ = connection
+                        .outbound
+                        .send(&login::disconnect_login_generic_reason(
+                            "Internal Exception: java.lang.IllegalStateException: Unexpected hello packet",
+                        ))
+                        .await;
+                    return Err(social::closed("duplicate hello"));
+                }
+                Ok(2) | Ok(4) => {
+                    let _ = connection
+                        .outbound
+                        .send(&login::disconnect_login_key(
+                            "multiplayer.disconnect.unexpected_query_response",
+                        ))
+                        .await;
+                    return Err(social::closed("login-state unexpected query"));
+                }
+                _ => return Err(malformed(wire::ProtocolError::UnexpectedPacket)),
+            }
+        };
         let key = self.auth.decrypt(secret, token, &challenge).await?;
         connection.enable_encryption(&key)?;
         let profile = match self.auth.verify(&username, &key).await {
@@ -4540,10 +4622,23 @@ impl Service {
                     let command =
                         match commands::player::change_game_mode_request(&packet, permission) {
                             Ok(command) => command,
-                            Err(_) => {
+                            Err(commands::player::GamemodeFault::Decode) => {
                                 let packet = social::decode_failure("change_game_mode");
                                 deadline(5, connection.outbound.send(&packet)).await?;
                                 return Err(social::closed("change game mode decode failure"));
+                            }
+                            // GMD-02: leftover bytes render the
+                            // `PacketDecoder` IOException message
+                            // (`PacketDecoder.java:41-44`), thrown before
+                            // the handler — not the body-decode fault.
+                            Err(commands::player::GamemodeFault::Trailing(extra)) => {
+                                let packet = social::trailing_bytes(
+                                    "change_game_mode",
+                                    "ServerboundChangeGameModePacket",
+                                    extra,
+                                );
+                                deadline(5, connection.outbound.send(&packet)).await?;
+                                return Err(social::closed("change game mode trailing bytes"));
                             }
                         };
                     if let Some(command) = command {

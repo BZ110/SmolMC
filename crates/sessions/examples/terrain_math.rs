@@ -103,7 +103,11 @@ fn main() {
             .map(|n| Item::named(&format!("minecraft:{n}"), 1).expect("vanilla item")),
         ) {
             for grounded in [true, false] {
-                let progress = smolmc_sessions::gameplay::mining_progress(m, item, grounded);
+                // No active effects: the attribute terms use their vanilla
+                // defaults (`mining_progress` doc).
+                let effects = smolmc_sessions::effects::ActiveEffects::default();
+                let progress =
+                    smolmc_sessions::gameplay::mining_progress(m, item, grounded, &effects);
                 mining.push(serde_json::json!({"block":m.state(),"item":item.id(),"grounded":grounded,"progress":if progress.is_finite(){progress as f64}else{-1.}}));
             }
         }

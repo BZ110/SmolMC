@@ -7765,9 +7765,12 @@ impl InstanceDir {
             return;
         }
         game.advance_motion(now);
-        let progress =
-            gameplay::mining_progress(mining.material, mining.item, game.motion_state().2, &game.effects)
-                * (elapsed + 1) as f32;
+        let progress = gameplay::mining_progress(
+            mining.material,
+            mining.item,
+            game.motion_state().2,
+            &game.effects,
+        ) * (elapsed + 1) as f32;
         let stage = (progress * 10.).clamp(0., 9.) as i32;
         mining.feedback_count = mining.feedback_count.wrapping_add(1);
         let hit = smolmc_protocol_777::play::mining_hit(

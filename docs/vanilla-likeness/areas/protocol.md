@@ -232,6 +232,37 @@ Accepted bytes: `packet_gamemode.rs` sha256 `59a2311f…`, registration between
 | GMD-01 | DISCREPANCY | VarInt 5th byte high nibble UNCHECKED (`network/VarInt.java:28-43`): `[FF FF FF FF 10]` → `0x10<<28` Java-int wrap → 268435455 → `util/ByIdMap.java:92-94` ZERO → SURVIVAL + full A/I/G/A + `gameMode.survival` feedback | `decode_varint` (`protocol-777/src/lib.rs:47-49`) rejects → VarIntOverflow → `lib.rs:3568-3572` "Failed to decode packet" Disconnect; trace `[]` | `varint_above_i32_wraps_to_survival` (stock passes) |
 | GMD-02 | DISCREPANCY | Trailing bytes → `network/PacketDecoder.java:41-44` IOException "…was larger than I expected, found N bytes extra…" → netty `DecoderException(cause)` → `Connection.java:110-139` Internal-Exception kick | Answers with the body-decode reason (`social.rs:285-295`) | `trailing_bytes_disconnect_with_packet_decoder_reason` (stock passes) |
 
+P2 deltas (coordinator, s121): LGO-01..06 + GMD-01/02 fixed in production —
+`lifecycle_preplay` 10/10 (6 reds flipped, 4 green parity rows intact),
+`packet_gamemode` 7/7 smolmc (both reds flipped). LGO-01: `login_start`
+charset is now `StringUtil.isValidPlayerName` (printable 33..=126, EMPTY
+valid; >16 still fails at the `readUtf(16)` decode bound) and login faults
+deliver a LoginDisconnect before the close (`Connection.exceptionCaught` →
+`sendLoginDisconnect`): hello body faults render the DecoderException
+packet name, charset faults the handler's ISE reason. LGO-02/03/04: the
+login head is an id-dispatching state machine (HELLO → KEY) — custom query
+(2)/cookie (4) in any login state → bare `unexpected_query_response`
+translation; a second hello → ISE "Unexpected hello packet" genericReason.
+LGO-05/06: the server status path collapses the MOTD to a bare JSON string
+(`Component.tryCollapseToString` — SmolMC MOTDs are plain text, so the
+collapse is total) and `enforcesSecureChat` is the `enforce-secure-profile`
+∧ `online-mode` conjunction (new typed properties, default true; LIMIT:
+vanilla's third conjunct `canValidateProfileKeys` has no SmolMC
+counterpart). The Stage-1 `status_response()` path keeps its pinned object
+shape/`false` (network project test). GMD-01: `decode_varint` no longer
+rejects a TERMINATED 5th-byte high nibble — it wraps like the Java int
+(`[FF FF FF FF 10]` → 268435455 → `ByIdMap` ZERO → SURVIVAL);
+unterminated 5-byte varints still overflow (vanilla reads a 6th byte).
+The project unit pins are re-pinned to the wrap contract (strengthening,
+not weakening); `decode_frame_length` is unaffected (≤3-byte prefix).
+GMD-02: the 0x05 arm splits body-decode faults from trailing bytes —
+the latter renders the `PacketDecoder` IOException reason via
+`social::trailing_bytes` (the SBC-02 cookie precedent). Unledgered
+adjacent rows recorded by the P2 scout for a later wave: LOGIN_SECONDS 15s
+vs vanilla `MAX_TICKS_BEFORE_LOGIN` 600 ticks ≈ 30s; HANDSHAKE_SECONDS 5s;
+trailing-reason class for the other six wired play ids (0x09/0x06/0x0a/
+0x0c/0x24/0x26).
+
 ## Book-pair defects (wave 2, 2026-12-20)
 
 `protocol::packet_book_chat` integrated from gate-1 ACCEPT (automated non-author

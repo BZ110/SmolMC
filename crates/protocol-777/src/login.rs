@@ -61,8 +61,12 @@ pub fn login_start(bytes: &[u8]) -> Result<(String, [u8; 16]), ProtocolError> {
         return Err(ProtocolError::UnexpectedPacket);
     }
     let name = reader.string(16)?.to_owned();
-    if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
-        return Err(ProtocolError::UnexpectedPacket);
+    // `StringUtil.isValidPlayerName` (`StringUtil.java:76-80`): no char
+    // ≤ 32 or ≥ 127; the EMPTY name is valid. The ≤16 bound is the
+    // `readUtf(16)` decode bound above (StringTooLong), so a 17-char name
+    // never reaches this check (LGO-01).
+    if !name.bytes().all(|b| (33..=126).contains(&b)) {
+        return Err(ProtocolError::InvalidName);
     }
     let mut uuid = [0; 16];
     uuid.copy_from_slice(reader.take(16)?);
@@ -143,6 +147,22 @@ pub fn disconnect_login_versioned(key: &str, version: &str) -> Vec<u8> {
 pub fn disconnect_login_key(key: &str) -> Vec<u8> {
     let mut out = Encoder::new(0);
     out.string(&serde_json::json!({ "translate": key }).to_string());
+    out.finish()
+}
+
+/// `LoginDisconnect` carrying a raw `genericReason` argument — the
+/// `Connection.exceptionCaught` rendering of a thrown cause
+/// (`Connection.java:122`: `"Internal Exception: " + String.valueOf(cause)`).
+/// LGO-01/04 fault reasons.
+pub fn disconnect_login_generic_reason(reason: &str) -> Vec<u8> {
+    let mut out = Encoder::new(0);
+    out.string(
+        &serde_json::json!({
+            "translate": "disconnect.genericReason",
+            "with": [reason]
+        })
+        .to_string(),
+    );
     out.finish()
 }
 
@@ -453,10 +473,17 @@ mod tests {
         for end in 0..fixture.len() {
             assert!(login_start(&fixture[..end]).is_err());
         }
-        let mut bad = fixture.clone();
-        bad[2] = b'!';
-        assert!(login_start(&bad).is_err());
-        bad = fixture;
+        // LGO-01 re-pin: `!` (char 33) is printable ASCII — the old
+        // alphanumeric-only rule was over-strict against
+        // `StringUtil.isValidPlayerName` (`StringUtil.java:76-80`).
+        let mut printable = fixture.clone();
+        printable[2] = b'!';
+        assert_eq!(login_start(&printable).unwrap().0, "!est");
+        // char 32 (space) is still rejected.
+        let mut space = fixture.clone();
+        space[2] = b' ';
+        assert!(login_start(&space).is_err());
+        let mut bad = fixture;
         bad.push(0);
         assert!(login_start(&bad).is_err());
     }
