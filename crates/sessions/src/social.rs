@@ -200,6 +200,15 @@ pub fn server_data(motd: &str) -> Vec<u8> {
     e.finish()
 }
 
+/// `ClientboundSetHeldSlotPacket` (`PlayerList.placeNewPlayer` →
+/// `connection.send(new ClientboundSetHeldSlotPacket(player.getInventory()
+/// .getSelectedSlot()))`): the single VarInt selected hotbar slot.
+pub fn held_slot(slot: i32) -> Vec<u8> {
+    let mut e = Encoder::new(0x6b);
+    e.varint(slot);
+    e.finish()
+}
+
 /// One list entry's fields for the actions in `actions`.
 pub struct Entry<'a> {
     pub profile: &'a Profile,

@@ -3028,41 +3028,69 @@ impl Service {
         // `minecraft:fly_into_wall` (`LivingEntity.handleFallFlyingCollisions`).
         let fly_into_wall = crate::damage::id("minecraft:fly_into_wall").unwrap_or(-1);
         let mut move_rules = gamerules::of(membership.handle.id);
-        // `PlayerList.sendLevelInfo`: border first, then (after the clock
-        // and spawn) the weather, then the tick-rate state.
+        // `PlayerList.sendLevelInfo` inputs: border + weather, and the
+        // tick-rate packets (`ServerTickRateManager.updateJoiningPlayer`).
         let mut world_env = self.commands.env.world(membership.handle.id);
         let (border_init, env_join) = self.env_join_packets(&world_env);
+        let tick = &self.commands.env.tick;
+        // `PlayerList.placeNewPlayer` head, in vanilla order: abilities, held
+        // slot, UpdateRecipes, RecipeBookSettings + Add, the first teleport,
+        // ServerData, then the `createPlayerInitializing` player-info update
+        // (all eight Action bits → one 0xFF byte). These all precede
+        // `sendLevelInfo` and the inventory menu.
+        let abilities_packet = if arena {
+            wire::ui::player_abilities(
+                commands::player::ability_flags(game_mode, player.flying),
+                0.05,
+                0.1,
+            )
+        } else {
+            play::abilities(false)
+        };
+        let mut head: Vec<Vec<u8>> = vec![abilities_packet, social::held_slot(0)];
+        if self.crafting {
+            // UpdateRecipes (step 5) precedes RecipeBookSettings + Add
+            // (`ServerRecipeBook.sendInitialRecipeBook`, step 7).
+            head.push(furnace::furnace_inputs());
+            head.push(wire::recipes::recipe_book_settings());
+            head.push(crafting::book());
+        }
+        head.push(play::center(player.view.center().x, player.view.center().z));
+        head.push(play::position(1, config.spawn, [0.0, 0.0]));
+        head.push(social::server_data(&self.settings.motd));
+        head.push(social::info_update(
+            social::action::ALL,
+            &[social::Entry {
+                profile: &profile,
+                mode: game_mode as i32,
+                latency: 0,
+                hat: false,
+            }],
+        ));
+        for packet in &head {
+            deadline(5, connection.outbound.send(packet)).await?;
+        }
+        // `PlayerList.sendLevelInfo`: InitializeBorder, full clock sync,
+        // default spawn, weather, LEVEL_CHUNKS_LOAD_START, then the
+        // tick-rate state.
         deadline(5, connection.outbound.send(&border_init)).await?;
         for packet in [
-            play::default_spawn(self.advertised_spawn(&world_env, config.spawn)),
-            if arena {
-                wire::ui::player_abilities(
-                    commands::player::ability_flags(game_mode, player.flying),
-                    0.05,
-                    0.1,
-                )
-            } else {
-                play::abilities(false)
-            },
             self.env_clock_sync(
                 game.as_ref().is_some_and(|g| g.lock().unwrap().survival),
                 membership.handle,
             ),
-            play::center(player.view.center().x, player.view.center().z),
-            play::start_loading(),
-            play::position(1, config.spawn, [0.0, 0.0]),
-            // `PlayerList.placeNewPlayer`: ServerData after the first
-            // teleport; the player list follows from the replication task.
-            social::server_data(&self.settings.motd),
+            play::default_spawn(self.advertised_spawn(&world_env, config.spawn)),
         ] {
             deadline(5, connection.outbound.send(&packet)).await?;
         }
         for packet in &env_join {
             deadline(5, connection.outbound.send(packet)).await?;
         }
-        // `ServerTickRateManager.updateJoiningPlayer`.
-        let tick = &self.commands.env.tick;
-        for packet in [tick.state_packet(), tick.step_packet(Instant::now())] {
+        for packet in [
+            play::start_loading(),
+            tick.state_packet(),
+            tick.step_packet(Instant::now()),
+        ] {
             deadline(5, connection.outbound.send(&packet)).await?;
         }
         if let Some(game) = &game {
@@ -3101,19 +3129,18 @@ impl Service {
                     effect_pkts,
                 )
             };
-            if self.crafting {
-                deadline(5, connection.outbound.send(&crafting::book())).await?;
-                deadline(5, connection.outbound.send(&furnace::furnace_inputs())).await?;
+            for epkt in &effect_pkts {
+                deadline(5, connection.outbound.send(epkt)).await?;
             }
+            // `ServerPlayer.sendPostEffects`, then `initInventoryMenu`
+            // (`placeNewPlayer`'s last packet).
+            deadline(5, connection.outbound.send(&play::post_effects())).await?;
             deadline(5, connection.outbound.send(&packet)).await?;
             deadline(5, connection.outbound.send(&attributes)).await?;
             deadline(5, connection.outbound.send(&health_pkt)).await?;
             let xp_pkt = game.lock().unwrap().player.xp.take_packet();
             if let Some(p) = xp_pkt {
                 deadline(5, connection.outbound.send(&p)).await?;
-            }
-            for epkt in &effect_pkts {
-                deadline(5, connection.outbound.send(epkt)).await?;
             }
         }
         let hub = self.hub().await;

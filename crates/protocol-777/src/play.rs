@@ -502,7 +502,9 @@ pub fn position_keep_rotation(id: i32, pos: [f64; 3]) -> Vec<u8> {
 }
 pub fn default_spawn(pos: [i32; 3]) -> Vec<u8> {
     let mut out = Encoder::new(0x63);
-    out.string("smolmc:bootstrap");
+    // `LevelData.RespawnData`: GlobalPos dimension key (`Level.OVERWORLD`
+    // from `createCommonSpawnInfo`) + packed position + yaw/pitch floats.
+    out.string("minecraft:overworld");
     out.raw(&pack_block_pos(pos).to_be_bytes());
     out.raw(&0f32.to_be_bytes());
     out.raw(&0f32.to_be_bytes());
@@ -512,6 +514,15 @@ pub fn game_mode(mode: i32) -> Vec<u8> {
     let mut out = Encoder::new(0x27);
     out.byte(3);
     out.raw(&(mode as f32).to_be_bytes());
+    out.finish()
+}
+/// `ClientboundPostEffectsPacket` (`ServerPlayer.sendPostEffects`, always sent
+/// during `placeNewPlayer`): the list of effect identifiers to re-apply after
+/// a reload. A new player has none — `ByteBufCodecs.list()` writes a VarInt
+/// count of 0.
+pub fn post_effects() -> Vec<u8> {
+    let mut out = Encoder::new(0x53);
+    out.varint(0);
     out.finish()
 }
 pub fn start_loading() -> Vec<u8> {

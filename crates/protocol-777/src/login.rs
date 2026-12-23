@@ -396,8 +396,14 @@ pub fn play_login_with_rules(
     let mut out = Encoder::new(0x32);
     out.raw(&entity_id.to_be_bytes());
     out.boolean(rules.hardcore);
-    out.varint(1);
-    out.string("smolmc:bootstrap");
+    // `PlayerList.placeNewPlayer:167` → `ClientboundLoginPacket`: the level
+    // keys (`MinecraftServer.levelKeys()` — the three vanilla dimensions) and
+    // the player's spawn dimension (`createCommonSpawnInfo` →
+    // `Level.OVERWORLD` by default).
+    out.varint(3);
+    out.string("minecraft:overworld");
+    out.string("minecraft:the_nether");
+    out.string("minecraft:the_end");
     out.varint(max_players);
     out.varint(rules.view_distance);
     out.varint(rules.simulation_distance);
@@ -405,7 +411,7 @@ pub fn play_login_with_rules(
     out.boolean(rules.show_death_screen);
     out.boolean(rules.limited_crafting);
     out.varint(dimension_type);
-    out.string("smolmc:bootstrap");
+    out.string("minecraft:overworld");
     out.raw(&0i64.to_be_bytes());
     out.varint(mode);
     out.varint(previous.map_or(0, |m| m + 1)); // optional previous game type

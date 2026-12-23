@@ -82,6 +82,21 @@ pub fn book(recipes: &[Display]) -> Vec<u8> {
     out.finish()
 }
 
+/// `ClientboundRecipeBookSettingsPacket` (`ServerRecipeBook
+/// .sendInitialRecipeBook`, sent right before `ClientboundRecipeBookAddPacket`):
+/// `RecipeBookSettings.STREAM_CODEC` composes four `TypeSettings` (crafting,
+/// furnace, blast furnace, smoker), each `TypeSettings.STREAM_CODEC` = two
+/// booleans (open, filtering). A fresh joiner has every book closed and
+/// unfiltered (`TypeSettings.DEFAULT`).
+pub fn recipe_book_settings() -> Vec<u8> {
+    let mut out = Encoder::new(0x4d);
+    for _ in 0..4 {
+        out.boolean(false); // open
+        out.boolean(false); // filtering
+    }
+    out.finish()
+}
+
 pub fn ghost(window: i32, recipe: &Display) -> Vec<u8> {
     let mut out = Encoder::new(0x40);
     out.varint(window);

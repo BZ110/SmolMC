@@ -215,7 +215,11 @@ impl Default for Inventory {
             potion_kinds: [0; 46],
             cursor: Item::Empty,
             selected: 0,
-            revision: 0,
+            // `ContainerSynchronizer.sendInitialData` → `container
+            // .incrementStateId()`: a fresh menu's stateId is 0, so the first
+            // full sync carries 1 (`(0 + 1) & 32767`). SmolMC's `revision`
+            // plays the stateId role and is sent verbatim, so it starts at 1.
+            revision: 1,
             crafting: None,
             drag: DragState::default(),
             broken: 0,

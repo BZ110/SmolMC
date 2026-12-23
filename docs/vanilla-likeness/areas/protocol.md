@@ -956,6 +956,23 @@ files are not imported. See [REFERENCE.md](../REFERENCE.md).
 | JOIN-04 | DISCREPANCY / POLICY | `AbstractContainerMenu.incrementStateId` yields first state ID 1. Fresh `Player` inventory is empty. | State ID 0 and a configured starter kit. | `join_inventory_sync_has_46_slots_and_state_id_one`, `join_new_player_inventory_is_empty` |
 | JOIN-05 | MISSING / DISCREPANCY | `placeNewPlayer` broadcasts the translated join message to existing players. `createPlayerInitializing` selects all initialization actions. | Existing player receives no join notice, initial action mask is `0x8f`. | `join_existing_player_receives_translatable_join_message`, `join_player_info_initializing_action_set_is_complete` |
 
+Join deltas (coordinator, s119): JOIN-01..03/05 fixed in production — Login and
+`SetDefaultSpawnPosition` name `minecraft:overworld` with the three vanilla level
+keys; the `placeNewPlayer` head now emits SetHeldSlot, UpdateRecipes,
+RecipeBookSettings + Add and a synchronous `createPlayerInitializing`
+PlayerInfoUpdate (action mask `0xFF`) in vanilla relative order, then
+`sendLevelInfo` (border, SetTime, default spawn, weather, LEVEL_CHUNKS_LOAD_START,
+TickingState/Step), then active effects, PostEffects (empty list) and
+`initInventoryMenu`. JOIN-04 splits: the container stateId half is fixed
+(`Inventory` revision starts at 1, first sync carries state 1); the
+empty-inventory half stays red by decision — SmolMC's accepted M3 combat starter
+kit (`Inventory::default` swords + `build_kit` armor/blocks, load-bearing for
+m1d_probe) is a POLICY divergence from a vanilla empty inventory, as the oracle
+docblock states. `state_transitions::container_set_content_and_slot_increment_state_id`
+remains an inherited unledgered red: a chest window shares the player revision
+(it reaches 4 after `fixture_inventory` + placement), so matching vanilla needs
+per-menu stateIds — outside the 44-ID join scope.
+
 ## Pre-login defects
 
 | ID | Class | Expectation | Observed in `antigravity-resume-handshake.log` |
