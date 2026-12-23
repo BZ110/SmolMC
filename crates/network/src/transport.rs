@@ -309,9 +309,15 @@ unsafe fn cfb8_fast(
 }
 
 struct StreamCipher {
+    // `register` and `encrypt` exist solely for the ARMv8 fast path
+    // (`cfb8_fast`, reached only from the aarch64-only arm of `apply`), so
+    // they are cfg-gated exactly like `keys`; on other architectures they
+    // would be write-only dead fields.
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
     register: [u8; 16],
     #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
     keys: Option<[u32; 44]>,
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
     encrypt: bool,
     crypter: Crypter,
 }
@@ -321,9 +327,11 @@ impl StreamCipher {
             .map_err(|_| invalid("cannot initialize stream cipher"))?;
         cipher.pad(false);
         Ok(Self {
+            #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
             register: *key,
             #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
             keys: std::arch::is_aarch64_feature_detected!("aes").then(|| expand_aes128(key)),
+            #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
             encrypt: matches!(mode, Mode::Encrypt),
             crypter: cipher,
         })
@@ -334,9 +342,11 @@ impl StreamCipher {
         let mut cipher = Crypter::new(Cipher::aes_128_cfb8(), mode, key, Some(key)).unwrap();
         cipher.pad(false);
         Self {
+            #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
             register: *key,
             #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
             keys: None,
+            #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
             encrypt: matches!(mode, Mode::Encrypt),
             crypter: cipher,
         }
