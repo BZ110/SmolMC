@@ -1031,7 +1031,7 @@ impl Service {
         // (SmolMC: the nether dimension).
         let can_set_spawn = cfg.dimension == 1;
         if (forced || charges() > 0) && can_set_spawn {
-            if let Some((pos, yaw)) = anchor_stand_up(&blk, cfg.pos) {
+            if let Some((pos, yaw)) = anchor_stand_up(blk, cfg.pos) {
                 plan.spawn_point = Some(pos);
                 plan.rotation = [yaw, 0.0];
                 plan.dim_id = if cfg.dimension == 1 {
@@ -3037,7 +3037,7 @@ impl Service {
             if hb_on {
                 hb_iter += 1;
             }
-            if hb_on && hb_iter % 64 == 0 {
+            if hb_on && hb_iter.is_multiple_of(64) {
                 eprintln!("play_loop iter={hb_iter} crit={hb_crit} in={hb_in} cmd={hb_cmd}");
             }
             if corpse_due.is_some_and(|due| now >= due) {
@@ -3458,7 +3458,7 @@ impl Service {
                         let _ = openssl::rand::rand_bytes(&mut seed);
                         let pkt = wire::pvp::positioned_sound(
                             "minecraft:block.respawn_anchor.deplete",
-                            pos.map(|c| f64::from(c)),
+                            pos.map(f64::from),
                             i64::from_be_bytes(seed),
                             4,
                             1.0,
@@ -4069,7 +4069,7 @@ impl Service {
                 due = due.min(viewer_due);
             }
             let packet = tokio::select! {
-                _=tokio::time::sleep_until(due)=>{ if hb_on && hb_iter % 64 == 0 { eprintln!("play_sleep iter={hb_iter} due={due:?} crit={hb_crit} in={hb_in} cmd={hb_cmd}"); } continue },
+                _=tokio::time::sleep_until(due)=>{ if hb_on && hb_iter.is_multiple_of(64) { eprintln!("play_sleep iter={hb_iter} due={due:?} crit={hb_crit} in={hb_in} cmd={hb_cmd}"); } continue },
                 event=critical_message(&mut inbox.critical)=>{
                     if hb_on {
                         hb_crit += 1;
@@ -4207,7 +4207,8 @@ impl Service {
                     let packet=message.ok_or_else(||io::Error::other("replication directory closed"))?;
                     deadline(5,social::forward(&mut link,&packet,&mut peer_view,&inbox,&mut connection.outbound)).await?;continue;
                 },
-                packet=connection.inbound.read_packet()=>{{ if hb_on { hb_in += 1; } if hb_on && hb_in % 64 == 1 { eprintln!("play_inbound n={hb_in}"); } packet? }},
+                packet=connection.inbound.read_packet()=>{{ if hb_on { hb_in += 1; }
+                if hb_on && hb_in % 64 == 1 { eprintln!("play_inbound n={hb_in}"); } packet? }},
             };
             let now = Instant::now();
             match rate.observe(now) {
@@ -4223,7 +4224,7 @@ impl Service {
                     // stops ticking) — the recorded world-sim freeze. The
                     // guard's processing bound is unchanged.
                     let n = self.metrics.rate_shed.fetch_add(1, Relaxed);
-                    if n % 1024 == 0 {
+                    if n.is_multiple_of(1024) {
                         eprintln!(
                             "rate_shed connection={} reason=inbound total={}",
                             context.id,
@@ -4845,7 +4846,7 @@ impl Service {
                         .await?;
                     }
                     if let Some(game) = &game {
-                        let (close, fall_damage, hunger_dirty, health_pkt) = {
+                        let (close, fall_damage, _hunger_dirty, health_pkt) = {
                             let mut game = game.lock().unwrap();
                             let (fall_damage, hunger_dirty) = game.pose_survival(
                                 player.replica().state,
@@ -4876,8 +4877,8 @@ impl Service {
                                 let next = g.tick_deadline(g.tick(now) + 1);
                                 g.food_tick_at = Some(g.food_tick_at.map_or(next, |t| t.max(next)));
                             }
-                            let armed = std::mem::take(&mut g.food_move_armed);
-                            armed
+
+                            std::mem::take(&mut g.food_move_armed)
                         };
                         if food_armed {
                             // `ServerPlayer.doTick` runs ONE combined
@@ -5743,6 +5744,7 @@ mod tests {
     /// clock no client auto-reply traffic arrives (keepalives/SetTime are
     /// tick-driven), so the classified count is exact. Busy-yield keeps
     /// the runtime non-idle throughout.
+    #[cfg(all(unix, feature = "vanilla-likeness"))]
     async fn drain_classified(
         s: &crate::vanilla_likeness::harness::Server,
         base_observed: u64,

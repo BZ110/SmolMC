@@ -537,7 +537,7 @@ fn decode_death_protection(b: &[u8]) -> Option<Vec<DeathProtectionEffect>> {
                 match decode_dmg_set(&mut c)? {
                     DmgSet::Types(ids) => out.push(DeathProtectionEffect::RemoveEffects(
                         ids.into_iter()
-                            .filter_map(|id| crate::effects::EffectKind::from_id(id))
+                            .filter_map(crate::effects::EffectKind::from_id)
                             .collect(),
                     )),
                     DmgSet::Tag(_) => out.push(DeathProtectionEffect::RemoveEffects(Vec::new())),
@@ -640,7 +640,7 @@ impl InstanceDir {
     /// world-sim scheduling for live entities).
     fn shed_critical(&self, id: i32, reason: &str) {
         let n = self.metrics.critical_shed.fetch_add(1, Relaxed);
-        if n % 1024 == 0 {
+        if n.is_multiple_of(1024) {
             eprintln!("critical_shed member={id} reason={reason} total={}", n + 1);
         }
     }
@@ -1698,13 +1698,13 @@ impl InstanceDir {
                 hurt_pkt = Some(pvp::hurt(target, hurt_yaw));
             }
         }
-        if info.fresh {
-            if let Some(vel) = info.velocity {
-                self.critical(
-                    target,
-                    gameplay::Delivery::packets(None, vec![pvp::velocity(target, vel)]),
-                );
-            }
+        if info.fresh
+            && let Some(vel) = info.velocity
+        {
+            self.critical(
+                target,
+                gameplay::Delivery::packets(None, vec![pvp::velocity(target, vel)]),
+            );
         }
         if dead {
             self.metrics.combat_deaths.fetch_add(1, Relaxed);
@@ -2196,7 +2196,7 @@ impl InstanceDir {
                 fresh,
                 velocity,
                 old_inv,
-                blocked: blocked,
+                blocked,
             },
         );
         true
@@ -3210,6 +3210,7 @@ impl InstanceDir {
     ///   (`data/minecraft/advancement/story/deflect_arrow.json`
     ///   `deflected_projectile`): damage type in `#minecraft:is_projectile`
     ///   and `blocked` (`damageBlocked > 0`).
+    ///
     /// `PlayerAdvancements.award` announces each first completion once, to
     /// all listed players, while `show_advancement_messages` is on; the
     /// grant itself is NOT gated by the rule (vanilla: `award` grants
@@ -3310,6 +3311,7 @@ impl InstanceDir {
     /// `minecraft:fireworks` with the shooter as the cause and the rocket
     /// as the direct entity; no knockback. The PvP rule rejects a
     /// player-caused hit (`canHarmPlayer`).
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn apply_firework_damage(
         &mut self,
         shooter: i32,
@@ -3341,7 +3343,7 @@ impl InstanceDir {
                         .map(|c| c.team.load(Relaxed))
                 })
         };
-        let can = team_of(shooter).map_or(true, |s| {
+        let can = team_of(shooter).is_none_or(|s| {
             crate::commands::scoreboard::word::can_harm(s, team_of(target).unwrap_or(0))
         });
         let hurttable = self
@@ -3428,6 +3430,7 @@ impl InstanceDir {
     /// `WitherSkull.onHitEntity` leaves `witherSeconds` 0 otherwise), and a
     /// landed fireball ignites the victim for 5 s (`igniteForSeconds(5.0)`
     /// → 100 fire ticks → exactly 4 accepted 1.0 fire ticks).
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn apply_hurting_projectile_hit(
         &mut self,
         kind: super::entities::HurtingKind,
@@ -4647,6 +4650,7 @@ impl InstanceDir {
 
     /// `LivingEntity.addEffect` (commands, the control API, food). Instant
     /// effects tick on the next server tick.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn apply_effect(
         &mut self,
         id: i32,
@@ -4701,6 +4705,7 @@ impl InstanceDir {
     /// source; lasting effects scale the duration by the same rounding and
     /// drop it when it would end within 20 ticks
     /// (`MobEffectInstance.endsWithin`).
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn apply_splash_scaled(
         &mut self,
         id: i32,
@@ -4768,6 +4773,7 @@ impl InstanceDir {
         self.sync_block_deadline(id);
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn apply_effect_with(
         &mut self,
         id: i32,
@@ -7247,14 +7253,13 @@ impl InstanceDir {
                             // (`handleExtraItemsCreatedOnUse`,
                             // ServerPlayer.java:2273-2278). A full-inventory
                             // drop is a recorded follow-up.
-                            if let Some(name) = use_remainder_name(held.id()) {
-                                if let Some(rem) = pvp::Item::named(&format!("minecraft:{name}"), 1)
-                                {
-                                    if game.inventory.slots[slot].count() == 0 {
-                                        game.inventory.slots[slot] = rem;
-                                    } else {
-                                        let _leftover = game.inventory.insert(rem);
-                                    }
+                            if let Some(name) = use_remainder_name(held.id())
+                                && let Some(rem) = pvp::Item::named(&format!("minecraft:{name}"), 1)
+                            {
+                                if game.inventory.slots[slot].count() == 0 {
+                                    game.inventory.slots[slot] = rem;
+                                } else {
+                                    let _leftover = game.inventory.insert(rem);
                                 }
                             }
                             game.inventory.changed();
@@ -7659,6 +7664,10 @@ impl InstanceDir {
         mining.feedback_at = Some(game.tick_deadline(game.tick(now) + 1));
         game.mining = Some(mining);
     }
+    // Production packet handling routes through `action_movement` (the
+    // `Command::Action` dispatch); this wrapper is exercised by the
+    // `replication::items` test suite.
+    #[allow(dead_code)]
     pub(super) fn action(
         &mut self,
         id: i32,
@@ -8109,7 +8118,7 @@ impl InstanceDir {
             1 => (0.5, 1.0),
             2 => (1.5, 3.0),
             3 => (2.5, 3.0),
-            4 | 5 | 6 => (1.0, 2.0),
+            4..=6 => (1.0, 2.0),
             _ => (2.0, 2.0),
         };
         let mut game = shared.lock().unwrap();
@@ -8739,7 +8748,7 @@ impl InstanceDir {
                 // damage)`. The parts are never tracked, so the visibility
                 // checks below would reject them — handle before.
                 if self.dragon_parts.contains_key(&target) {
-                    let pend = self.members[&id].pending.lock().unwrap().latest;
+                    let _pend = self.members[&id].pending.lock().unwrap().latest;
                     drop(game);
                     self.dragon_part_attacked(
                         id,
@@ -9556,13 +9565,7 @@ impl InstanceDir {
                         let multi = game.inventory.slots[bow_slot]
                             .enchantment_level(multi_id)
                             .min(1);
-                        let wear = if rocket {
-                            3
-                        } else if multi > 0 {
-                            3
-                        } else {
-                            1
-                        };
+                        let wear = if rocket || multi > 0 { 3 } else { 1 };
                         if game.mode != 1
                             && game.item_config.policy != gameplay::InventoryPolicy::ArenaKit
                         {
@@ -10054,7 +10057,7 @@ impl InstanceDir {
                                 // arrow burn (LIMIT: overrides a potion tip).
                                 if game.inventory.slots[bow_slot].enchantments().iter().any(
                                     |(e, _)| {
-                                        Some(*e as u8)
+                                        Some(*e)
                                             == smolmc_protocol_777::components::enchantment_id(
                                                 "flame",
                                             )
@@ -10247,10 +10250,7 @@ impl InstanceDir {
                                     &mut value,
                                 );
                                 for copy in 0..=copies {
-                                    smolmc_protocol_777::encode_varint(
-                                        i32::from(ammo.id()),
-                                        &mut value,
-                                    );
+                                    smolmc_protocol_777::encode_varint(ammo.id(), &mut value);
                                     smolmc_protocol_777::encode_varint(1, &mut value);
                                     smolmc_protocol_777::encode_varint(
                                         i32::from(copy > 0),
@@ -10905,15 +10905,15 @@ fn block_hazards(
                     }
                     // `CampfireBlock.entityInside`: lit campfires hurt for
                     // their fire damage (CAMPFIRE 1, SOUL_CAMPFIRE 2).
-                    "minecraft:campfire" | "minecraft:soul_campfire" => {
-                        if b.property("lit") == Some("true") {
-                            let dmg = if b.block().name == "minecraft:soul_campfire" {
-                                2.0
-                            } else {
-                                1.0
-                            };
-                            hz.campfire = hz.campfire.max(dmg);
-                        }
+                    "minecraft:campfire" | "minecraft:soul_campfire"
+                        if b.property("lit") == Some("true") =>
+                    {
+                        let dmg = if b.block().name == "minecraft:soul_campfire" {
+                            2.0
+                        } else {
+                            1.0
+                        };
+                        hz.campfire = hz.campfire.max(dmg);
                     }
                     _ => {}
                 }

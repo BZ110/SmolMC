@@ -400,6 +400,8 @@ pub struct Job {
     updated: Vec<([i32; 3], Material)>,
     /// `Items` container data of the placements that carried block-entity
     /// NBT (`/setblock` only; `/fill` and `/clone` model no NBT).
+    // Shared block-entity `Items` payload across /setblock, /fill, /clone.
+    #[allow(clippy::type_complexity)]
     items: Vec<([i32; 3], Vec<(u8, pvp::Item)>)>,
     message: Component,
 }

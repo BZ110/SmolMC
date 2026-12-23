@@ -179,10 +179,13 @@ fn projectile_spec(item: &str) -> Option<ProjectileSpec> {
 }
 
 impl InstanceDir {
+    // `items` parameter type is shared with `WorldOp::CommandBlocks`.
+    #[allow(clippy::type_complexity)]
     pub(super) fn command_blocks(
         &mut self,
         destroyed: &[([i32; 3], Material)],
         updated: &[([i32; 3], Material)],
+        // `items` payload type is shared with `WorldOp::CommandBlocks`.
         items: &[([i32; 3], Vec<(u8, pvp::Item)>)],
     ) {
         let at = Instant::now();
@@ -254,11 +257,14 @@ impl InstanceDir {
     /// broadcasts `TRIGGERED=true` (`setBlock(..., 2)` = UPDATE_CLIENTS),
     /// a falling edge only clears the flag (the scheduled tick is not
     /// cancelled).
+    // `items` parameter type is shared with `WorldOp::CommandBlocks`.
+    #[allow(clippy::type_complexity)]
     fn dispenser_command_updates(
         &mut self,
         ctx: &entities::WorldCtx,
         destroyed: &[([i32; 3], Material)],
         updated: &[([i32; 3], Material)],
+        // `items` payload type is shared with `WorldOp::CommandBlocks`.
         items: &[([i32; 3], Vec<(u8, pvp::Item)>)],
         at: Instant,
     ) {
@@ -393,12 +399,10 @@ impl InstanceDir {
                 None => return,
             };
             let mut replace: Option<usize> = None;
-            let mut odds = 1u32;
             for index in 0..state.items.len() {
-                if entities::random_below(odds) == 0 {
+                if entities::random_below(index as u32 + 1) == 0 {
                     replace = Some(index);
                 }
-                odds += 1;
             }
             replace
         };

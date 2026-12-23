@@ -789,23 +789,6 @@ impl State {
             self.in_water = t.block(feet).is_water();
         }
     }
-    pub(crate) fn occupies_boxes(&self, pos: [i32; 3], boxes: &[[f64; 6]]) -> bool {
-        let body = smolmc_world::collision::Aabb::player(self.known_position, false);
-        boxes.iter().any(|b| {
-            body.intersects(smolmc_world::collision::Aabb {
-                min: [
-                    pos[0] as f64 + b[0],
-                    pos[1] as f64 + b[1],
-                    pos[2] as f64 + b[2],
-                ],
-                max: [
-                    pos[0] as f64 + b[3],
-                    pos[1] as f64 + b[4],
-                    pos[2] as f64 + b[5],
-                ],
-            })
-        })
-    }
     pub fn build_kit(&mut self) {
         self.inventory.slots[37] = Item::IronPickaxe;
         for (slot, name) in [
@@ -948,7 +931,7 @@ impl State {
         let speed_mod = if crate::item_attrs::has_component(hand) {
             comp
         } else {
-            f64::from(hand.speed_modifier().map_or(0., f64::from)) + comp
+            hand.speed_modifier().map_or(0., f64::from) + comp
         };
         let speed = ((4.0 + speed_mod) * self.effects.attack_speed_factor()).clamp(0.0, 1024.0);
         let delay = (1.0 / speed * 20.0) as f32;
@@ -1607,7 +1590,7 @@ impl State {
         let diff = self.rules.difficulty();
         if diff == 0 && self.natural_regeneration() {
             let count = self.tick(now);
-            if count % 20 == 0 {
+            if count.is_multiple_of(20) {
                 if self.health < self.max_health() && self.health > 0. {
                     self.health = (self.health + 1.0).min(self.max_health());
                 }
@@ -1615,7 +1598,7 @@ impl State {
                     self.saturation += 1.0;
                 }
             }
-            if count % 10 == 0 && self.food < 20 {
+            if count.is_multiple_of(10) && self.food < 20 {
                 self.food += 1;
             }
         }

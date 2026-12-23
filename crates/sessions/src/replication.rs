@@ -340,6 +340,8 @@ pub enum WorldOp {
         updated: Vec<([i32; 3], smolmc_world::Material)>,
         /// `Items` container data of the non-strict placements that
         /// carried block-entity NBT (`/setblock` only).
+        // Shared block-entity `Items` payload across /setblock, /fill, /clone.
+        #[allow(clippy::type_complexity)]
         items: Vec<([i32; 3], Vec<(u8, pvp::Item)>)>,
     },
     /// The world's environment (`crate::env`) changed outside its task:

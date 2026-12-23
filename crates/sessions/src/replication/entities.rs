@@ -477,8 +477,6 @@ pub(super) struct ExperienceOrbSim {
     pub velocity: [f64; 3],
     /// `DATA_VALUE` — the orb's experience value (entity data index 8).
     pub value: i32,
-    /// `count` — orbs stack by value (`merge`); one pickup per count.
-    pub count: i32,
     /// `age` — `tick` increments once per tick; `>= 6000` discards.
     pub age: i32,
     /// `followingPlayer` member id cache (`followNearbyPlayer` keeps it
@@ -900,16 +898,16 @@ impl InstanceDir {
                 }
                 let mut power_level = 0;
                 for &(ench, level) in item.enchantments() {
-                    if Some(ench as u8) == power_id {
+                    if Some(ench) == power_id {
                         power_level = power_level.max(level);
                     }
-                    if Some(ench as u8) == infinity_id {
+                    if Some(ench) == infinity_id {
                         infinity_bow = true;
                     }
                     // `punch.json`: `max_level` 2, `#arrows` direct
                     // attackers; the level rides the arrow as
                     // `firedFromWeapon`'s enchantment for `doKnockback`.
-                    if Some(ench as u8) == punch_id {
+                    if Some(ench) == punch_id {
                         punch = punch.max(level);
                     }
                 }
@@ -1257,7 +1255,6 @@ impl InstanceDir {
                 position: pos,
                 velocity: [0.; 3],
                 value,
-                count: 1,
                 age: 0,
                 follower: None,
                 viewers,
@@ -1355,8 +1352,8 @@ impl InstanceDir {
                 }
                 None => false,
             };
-            for axis in 0..3 {
-                orb.velocity[axis] *= 0.98;
+            for v in &mut orb.velocity {
+                *v *= 0.98;
             }
             // `Player.aiStep` (lines 458-484) collection: the first
             // eligible player whose box inflated by (1.0, 0.5, 1.0)
@@ -1439,7 +1436,7 @@ impl InstanceDir {
             if d2 > 64.0 {
                 continue;
             }
-            if best.map_or(true, |(bd, _)| d2 < bd) {
+            if best.is_none_or(|(bd, _)| d2 < bd) {
                 best = Some((d2, pid));
             }
         }
@@ -1474,7 +1471,7 @@ impl InstanceDir {
                 !g.dead
                     && g.mode != 3
                     && g.health > 0.0
-                    && g.xp_pickup_ready_at.map_or(true, |t| now >= t)
+                    && g.xp_pickup_ready_at.is_none_or(|t| now >= t)
             }) {
                 continue;
             }
@@ -2224,8 +2221,8 @@ impl InstanceDir {
             // check reads that same delta; FireCharge has neither.
             if !matches!(t.kind, ThrowableKind::FireCharge) {
                 t.velocity[1] -= 0.03;
-                for i in 0..3 {
-                    t.velocity[i] *= 0.99;
+                for v in &mut t.velocity {
+                    *v *= 0.99;
                 }
             }
             let mut hit: Option<([f64; 3], [i32; 3], Option<i32>)> = None;
@@ -2799,6 +2796,7 @@ impl InstanceDir {
     /// at the kind's max health and rebroadcasts the health metadata.
     /// LIMIT: lasting effects are not applied to mobs (they carry no effect
     /// state).
+    #[allow(clippy::too_many_arguments)]
     fn apply_splash_scaled_mob(
         &mut self,
         mob_id: i32,
@@ -3417,8 +3415,8 @@ impl InstanceDir {
                     for i in 0..3 {
                         arrow.position[i] += arrow.velocity[i];
                     }
-                    for i in 0..3 {
-                        arrow.velocity[i] *= 0.99;
+                    for v in &mut arrow.velocity {
+                        *v *= 0.99;
                     }
                     let snap = EntitySnapshot {
                         position: arrow.position,
@@ -4033,8 +4031,8 @@ impl InstanceDir {
                 // `LlamaSpit.tick`: after the move, drag 0.99 then gravity
                 // 0.06 (`getDefaultGravity`). LIMIT: the water/no-air
                 // discard checks are not modelled (the arena is dry).
-                for i in 0..3 {
-                    proj.velocity[i] *= 0.99;
+                for v in &mut proj.velocity {
+                    *v *= 0.99;
                 }
                 proj.velocity[1] -= 0.06;
             }

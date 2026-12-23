@@ -459,12 +459,16 @@ mod tests {
             decode(&p.finish()).unwrap(),
             Event::Command("arena b".into())
         );
-        // `readUtf()`: up to 32767 UTF-16 units.
+        // `readUtf()`: vanilla caps the encoded length at `32767 * 4` bytes
+        // and does not recount after decoding (see the `0x07` arm above).
         let mut p = Encoder::new(7);
         p.string(&"a".repeat(32767));
         assert!(decode(&p.finish()).is_ok());
         let mut p = Encoder::new(7);
-        p.string(&"a".repeat(32768));
+        p.string(&"a".repeat(32767 * 4));
+        assert!(decode(&p.finish()).is_ok());
+        let mut p = Encoder::new(7);
+        p.string(&"a".repeat(32767 * 4 + 1));
         assert!(decode(&p.finish()).is_err());
         assert!(decode(&[7, 1, b'a', 0]).is_err());
         assert!(decode(&[8, 0]).is_err());
