@@ -192,9 +192,11 @@ async fn food_starvation_timer_persists_across_restart() {
 
 /// Sets food to 0 directly through the vitals fixture (a precondition, not
 /// the behaviour under test: the gate below). The food.rs jump bracket is
-/// deliberately NOT used: jump exhaustion does not cross the threshold in the
-/// current production (`exhaustion::jump_exhaustion_crosses_threshold` fails
-/// red) and would mask every difficulty row with the same empty stream.
+/// deliberately NOT used: starvation requires food already at 0 for the whole
+/// window, which jump exhaustion cannot reach. (An older note here claimed
+/// `exhaustion::jump_exhaustion_crosses_threshold` fails red; that row is
+/// green — shard-dolfb2v5 — the exclusion rests only on the food-level
+/// precondition.)
 ///
 /// PHASE DERIVATION: `fixture_vitals` applies food 0 between ticks and its
 /// internal `tick(1)` runs the first `FoodData.tick` with food ≤ 0 →
@@ -241,14 +243,11 @@ async fn starve_difficulty_case(
 ///   the phase n+78 is derived in the helper doc.
 /// DETECTS: EASY-only starvation on a NORMAL server, wrong floor, wrong
 ///   interval.
-/// LIMITS: masked today by the SETVITALS-ARMING gap, not by missing
-///   difficulty branches: SF-1 already implements NORMAL/HARD starvation
-///   (effects_matrix `normal_difficulty_starvation_stops_at_one_health` /
-///   `hard_difficulty_starvation_kills_player_to_zero` are green via
-///   jump-driven arming), but food 0 applied directly through the `SetVitals`
-///   control op never arms the starvation timer/chain — vanilla has no such
-///   distinction (`FoodData.tick` runs every tick, `ServerPlayer.java:750`,
-///   regardless of how food hit 0).
+/// LIMITS: requires the SUR-09 SetVitals deadline registration — before the
+///   fix, food 0 applied through the `SetVitals` control op never armed the
+///   starvation timer/chain (`FoodData.tick` runs every tick regardless of
+///   how food hit 0, `ServerPlayer.java:750`, no such distinction); the
+///   mutation gate re-verifies this with the registration-removal mutant.
 #[tokio::test(start_paused = true)]
 async fn normal_starvation_from_five_hits_below_ten() {
     let (got, dmg, n) = starve_difficulty_case(5.0, "normal", 2, 200, true).await;

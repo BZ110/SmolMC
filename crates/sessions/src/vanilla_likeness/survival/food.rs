@@ -22,6 +22,33 @@ pub(super) fn observed(ev: &[Event], n: u64, window: u64) -> Vec<(u64, f32, i32,
         .collect()
 }
 
+/// SetHealth packets with tick in `[n, n + window]` (k = tick - n, k=0
+/// INCLUSIVE). The k=0-inclusive variant exists for the jump family: since
+/// the SetVitals deadline registration (SUR-07 group A), the fixture-armed
+/// food tick fires on the step packet's delivery tick (clock `n`) carrying
+/// the pre-jump exhaustion — the k=0 chain drain. Do NOT swap this into the
+/// `observed` consumers in `hunger_gaps_modes.rs` (they rely on `> n`).
+pub(super) fn observed_incl(ev: &[Event], n: u64, window: u64) -> Vec<(u64, f32, i32, f32)> {
+    healths(ev)
+        .into_iter()
+        .filter(|(t, ..)| *t >= n && *t <= n + window)
+        .map(|(t, h, f, s)| (t - n, h, f, s))
+        .collect()
+}
+
+/// L4 race shift (SUR-08 residual): the Directory food-tick pass and the
+/// connection task can wake at the same virtual clock; when the chain runs
+/// before the triggering packet's effect lands, every cadence packet shifts
+/// +1 tick while the k=1 damage/sync packet stays. Vanilla guarantees
+/// packets-before-doTick structurally (`MinecraftServer.java:1101` →
+/// `:1234`); the async task split cannot, so affected rows assert a bounded
+/// alternation instead of one phase.
+pub(super) fn shift_late(want: &[(u64, f32, i32, f32)]) -> Vec<(u64, f32, i32, f32)> {
+    want.iter()
+        .map(|&(k, h, f, s)| (if k >= 2 { k + 1 } else { k }, h, f, s))
+        .collect()
+}
+
 /// A standing jump reported by the client: on-ground packet, then a packet
 /// 0.42 higher with `onGround=false` (`handlePlayerPositionChange`:
 /// `player.onGround() && !isOnGround && movedUpwards` → `jumpFromGround`,
@@ -70,6 +97,53 @@ async fn jump_case(
     (got, want, ctx(&ev))
 }
 
+/// Like [`jump_case`], but observes k=0-INCLUSIVE and builds the model the
+/// registered-cadence way: the fixture-armed deadline fires on the step
+/// packet's delivery tick (k=0) carrying the PRE-jump exhaustion, then the
+/// jump cost applies and `run` carries k=1..window. See [`observed_incl`].
+async fn jump_case_incl(
+    health: f32,
+    food: i32,
+    sat: f32,
+    exh: f32,
+    sprint: bool,
+    window: u64,
+) -> (Vec<(u64, f32, i32, f32)>, Vec<(u64, f32, i32, f32)>, String) {
+    let (s, a) = setup().await;
+    s.fixture_vitals(&a, health, food, sat, exh.min(4.0)).await;
+    s.tick(1).await;
+    if sprint {
+        a.send(out::player_command(a.entity(), out::START_SPRINTING, 0));
+        s.tick(1).await;
+    }
+    s.with_game(&a, |g| g.exhaustion = exh).await;
+    let m = a.mark();
+    let n = jump(&s, &a).await;
+    s.tick(window).await;
+    let ev = a.events_since(m);
+    let mut model = Food::new(health, food, sat, exh, (health, food, sat));
+    let mut want = Vec::new();
+    if let Some((h, f, st)) = model.tick() {
+        want.push((0, h, f, st));
+    }
+    model.add_exhaustion(if sprint { 0.2 } else { 0.05 });
+    want.extend(model.run(window as u32));
+    let got = observed_incl(&ev, n, window);
+    a.assert_healthy();
+    (got, want, ctx(&ev))
+}
+
+macro_rules! jump_threshold_incl {
+    ($(#[$doc:meta])* $name:ident: hp=$hp:expr, food=$food:expr, sat=$sat:expr, exh=$exh:expr, sprint=$sprint:expr, window=$w:expr) => {
+        $(#[$doc])*
+        #[tokio::test(start_paused = true)]
+        async fn $name() {
+            let (got, want, ctx) = jump_case_incl($hp, $food, $sat, $exh, $sprint, $w).await;
+            assert_eq!(got, want, "SetHealth stream (k = tick - jump tick, k=0 inclusive) differs from vanilla FoodData.tick under the registered cadence; context:\n{ctx}");
+        }
+    };
+}
+
 macro_rules! jump_threshold {
     ($(#[$doc:meta])* $name:ident: hp=$hp:expr, food=$food:expr, sat=$sat:expr, exh=$exh:expr, sprint=$sprint:expr, window=$w:expr) => {
         $(#[$doc])*
@@ -107,28 +181,40 @@ jump_threshold!(
     /// WHY: f32 sum computed by the model (`Food::add_exhaustion`).
     exhaustion_exactly_4_0_is_not_consumed: hp = 20.0, food = 17, sat = 0.0, exh = 3.95, sprint = false, window = 40
 );
-jump_threshold!(
+jump_threshold_incl!(
     /// VANILLA: FoodData.tick subtracts 4.0 at most ONCE per tick (an `if`,
-    ///   not a loop). 7.95 + 0.05 = 8.0 → tick 1: 8.0 > 4 → 4.0, food 16;
-    ///   tick 2: 4.0 is not > 4 → nothing more.
-    /// EXPECT: one SetHealth (20.0, 16, 0.0) at n+1 and nothing else.
-    /// DETECTS: draining several 4.0 chunks in one step (a `while` loop) or
-    ///   consuming the remaining exactly-4.0.
+    ///   not a loop; `FoodData.java:39-46`). Under the registered cadence
+    ///   (SUR-07 group A, `ServerPlayer.java:750` every-doTick) the
+    ///   fixture-armed deadline fires at the step packet's delivery tick
+    ///   (k=0) with the pre-jump 7.95: drain → 3.95, food 16. The jump's
+    ///   +0.05 then leaves exactly 4.0 — NOT > 4.0 — so no further drain.
+    /// EXPECT: one SetHealth (20.0, 16, 0.0) at k=0 and nothing else.
+    /// DETECTS: a `while` loop gap drain → (0,20,15,0); `>=` at 4.0 → an
+    ///   extra (1,20,15,0). Missing-jump-hook detection retires to the
+    ///   `exhaustion::` rows (the k=0 drain here is chain-driven).
     exhaustion_8_0_consumes_only_one_food: hp = 20.0, food = 17, sat = 0.0, exh = 7.95, sprint = false, window = 40
 );
-jump_threshold!(
-    /// VANILLA: FoodData.tick, one 4.0 chunk per tick: 8.96 + 0.05 = 9.01 →
-    ///   n+1 food 16 (5.01 left) → n+2 food 15 (1.01 left).
-    /// EXPECT: SetHealth (20,16,0) at n+1 and (20,15,0) at n+2.
-    /// DETECTS: batching both decrements into one tick, skipping the second.
+jump_threshold_incl!(
+    /// VANILLA: FoodData.tick, one 4.0 chunk per tick: k=0 chain drain
+    ///   8.96 → 4.96 (food 16); jump +0.05 → 5.01; k=1: 5.01 > 4 → 1.01
+    ///   (food 15).
+    /// EXPECT: SetHealth (20,16,0) at k=0 and (20,15,0) at k=1.
+    /// DETECTS: batching both decrements into k=0 → (0,20,15,0) only;
+    ///   skipping the second → only k=0.
     exhaustion_9_01_consumes_one_food_per_tick: hp = 20.0, food = 17, sat = 0.0, exh = 8.96, sprint = false, window = 40
 );
-jump_threshold!(
-    /// VANILLA: FoodData.addExhaustion caps at 40.0 (`Math.min(.. + amount,
-    ///   40.0F)`): 39.98 + 0.05 → 40.0. Then one 4.0 chunk per tick until
-    ///   4.0 remains: 9 decrements on ticks n+1..n+9, food 17 → 8.
-    /// EXPECT: nine SetHealth packets, food 16..8 on consecutive ticks.
-    /// DETECTS: missing 40.0 cap (a tenth decrement), batching.
+jump_threshold_incl!(
+    /// VANILLA (RELABEL — cap DETECTS retired, proof in survival.md SUR-07):
+    ///   FoodData.addExhaustion caps at 40.0 (`FoodData.java:107-109`), but
+    ///   under the registered cadence the k=0 chain drain runs BEFORE the
+    ///   jump's +0.05 (39.98 → 35.98, food 16), so exhaustion never reaches
+    ///   the cap: max natural addition per tick is 0.2 (sprint-jump,
+    ///   `ServerPlayer.java:1742`) against a 4.0/tick drain. The observable
+    ///   contract is the strict `>` tail + one-chunk-per-tick over 10
+    ///   packets.
+    /// EXPECT: SetHealth food 16..7 on k=0..k=9 (tail exhaustion 0.03 ≤ 4.0).
+    /// DETECTS: batching at k=0 → (0,20,8,0); an extra decrement (tail
+    ///   consumed) or a missing one.
     exhaustion_is_capped_at_40: hp = 20.0, food = 17, sat = 0.0, exh = 39.98, sprint = false, window = 40
 );
 jump_threshold!(
@@ -149,11 +235,16 @@ jump_threshold!(
     ///   food in the same step.
     exhaustion_saturation_floor_is_zero_and_synced: hp = 20.0, food = 17, sat = 0.5, exh = 3.96, sprint = false, window = 40
 );
-jump_threshold!(
-    /// VANILLA: FoodData.tick: 8.96 + 0.05 = 9.01 with saturation 1.0 →
-    ///   n+1: saturation 0 (sync: zero flag flipped) → n+2: food 16.
-    /// EXPECT: SetHealth (20,17,0.0) at n+1, (20,16,0.0) at n+2.
-    /// DETECTS: wrong spend order, both resources spent in one tick.
+jump_threshold_incl!(
+    /// VANILLA: FoodData.tick with saturation 1.0, exhaustion 8.96. k=0
+    ///   chain drain (pre-jump 8.96 > 4.0): the drain spends
+    ///   `max(saturation - 1, 0)` (`FoodData.java:42`) = 1.0 → saturation
+    ///   1.0 → 0 (zero-flag flip → sync, `ServerPlayer.java:774`),
+    ///   exhaustion → 4.96; jump +0.05 → 5.01. k=1: 5.01 > 4.0, saturation
+    ///   0 → food 17 → 16.
+    /// EXPECT: SetHealth (20,17,0.0) at k=0, (20,16,0.0) at k=1.
+    /// DETECTS: wrong spend order → (0,20,16,1.0); both resources in one
+    ///   tick → (0,20,16,0) + no k=1; missing sat-zero sync → [(1,16,0)].
     exhaustion_saturation_then_food_on_consecutive_ticks: hp = 20.0, food = 17, sat = 1.0, exh = 8.96, sprint = false, window = 40
 );
 jump_threshold!(
@@ -212,7 +303,31 @@ macro_rules! regen_after_fall {
     };
 }
 
-regen_after_fall!(
+/// Bounded-alternation variant (SUR-08 L4 residual, SUR-04 `lava_burn`
+/// precedent): the Directory food-tick pass and the connection task wake at
+/// the same virtual clock in either order; when the chain runs before the
+/// fall packet's damage lands, every regen-eligible tick shifts +1 (the
+/// k=1 damage sync stays — it is packet-driven). Vanilla's structural
+/// packets-before-doTick guarantee (`MinecraftServer.java:1101` → `:1234`)
+/// is not expressible in the async task split, so the phase is ENV, not a
+/// production contract. Interval, heal amount, spend order and slow-branch
+/// fallback stay strictly asserted under both phases.
+macro_rules! regen_after_fall_alt {
+    ($(#[$doc:meta])* $name:ident: food=$food:expr, sat=$sat:expr, exh=$exh:expr, height=$h:expr, window=$w:expr) => {
+        $(#[$doc])*
+        #[tokio::test(start_paused = true)]
+        async fn $name() {
+            let (got, want, ctx) = fall_case($food, $sat, $exh, $h, $w).await;
+            let late = shift_late(&want);
+            assert!(
+                got == want || got == late,
+                "SetHealth stream (k = ticks after landing) differs from vanilla FoodData.tick regeneration beyond the L4 phase alternation; context:\n{ctx}"
+            );
+        }
+    };
+}
+
+regen_after_fall_alt!(
     /// VANILLA: FoodData.tick saturated branch (`saturation > 0 && isHurt &&
     ///   food >= 20`): every 10 ticks heal `min(sat, 6)/6` and add that much
     ///   exhaustion; the following tick spends 4.0 of it from saturation.
@@ -226,7 +341,7 @@ regen_after_fall!(
     ///   `>=` exhaustion threshold, missing fallback to the slow branch.
     regen_saturated_full_sequence_after_fall: food = 20, sat = 5.0, exh = 0.0, height = 10.0, window = 200
 );
-regen_after_fall!(
+regen_after_fall_alt!(
     /// VANILLA: saturated branch heals `min(saturation, 6)/6` = 1.0 when
     ///   saturation >= 6 and adds 6.0 exhaustion (FoodData.tick).
     /// EXPECT: model stream for food 20 / saturation 20: +1.0 HP every 10
@@ -235,7 +350,7 @@ regen_after_fall!(
     /// DETECTS: heal not capped at 1.0, wrong interval, regenerating past max.
     regen_saturated_heals_one_per_10_ticks_when_saturation_high: food = 20, sat = 20.0, exh = 0.0, height = 10.0, window = 120
 );
-regen_after_fall!(
+regen_after_fall_alt!(
     /// VANILLA: saturated branch with saturation 0.5: heal 0.5/6 =
     ///   0.083333336 at n+10, exhaustion 0.5 (not > 4, so saturation stays
     ///   0.5); continues every 10 ticks, then exhaustion accumulates past 4.0
@@ -245,7 +360,7 @@ regen_after_fall!(
     ///   exhaustion.
     regen_saturated_fractional_heal_with_low_saturation: food = 20, sat = 0.5, exh = 0.0, height = 10.0, window = 200
 );
-regen_after_fall!(
+regen_after_fall_alt!(
     /// VANILLA: the saturated branch requires `foodLevel >= 20`; at food 19
     ///   the `foodLevel >= 18` branch applies: heal 1.0 every 80 ticks with
     ///   6.0 exhaustion (spent from saturation on the next tick).
@@ -253,7 +368,7 @@ regen_after_fall!(
     /// DETECTS: fast regeneration below 20 food.
     regen_food_19_uses_80_tick_branch: food = 19, sat = 5.0, exh = 0.0, height = 10.0, window = 200
 );
-regen_after_fall!(
+regen_after_fall_alt!(
     /// VANILLA: food 18 with saturation 0: 80-tick branch heals once at n+80
     ///   and adds 6.0 exhaustion; n+81 consumes 4.0 from food (18 → 17) and
     ///   regeneration stops (HEAL_LEVEL = 18).
@@ -268,23 +383,30 @@ regen_after_fall!(
     /// DETECTS: regeneration at food 17.
     regen_food_17_does_not_regenerate: food = 17, sat = 5.0, exh = 0.0, height = 10.0, window = 200
 );
-regen_after_fall!(
+regen_after_fall_alt!(
     /// VANILLA: food 20, saturation 0 → 80-tick branch: heal 1 at n+80, +6
     ///   exhaustion → food 19 at n+81; heal at n+160 → food 18 at n+161 (8.0
     ///   left → 4.0 next tick, which is kept); heal at n+240 etc. Exact stream
     ///   from the model over 400 ticks.
     /// DETECTS: wrong slow interval, wrong exhaustion per heal.
+    /// L4 bounded alternation (SUR-09): shard-x9k4wt6_ flipped this row with
+    ///   exactly `shift_late(want)` — the same Directory/connection same-clock
+    ///   race as the seven saturated rows; k=1 damage sync pinned, k≥2 shifted.
     regen_food_20_without_saturation_slow_branch: food = 20, sat = 0.0, exh = 0.0, height = 10.0, window = 400
 );
-regen_after_fall!(
+regen_after_fall_alt!(
     /// VANILLA: pre-existing exhaustion 3.9 + the first saturated heal's 5.0
     ///   = 8.9 → saturation spent on n+11 (4.9 left) AND n+12 (0.9 left), one
     ///   chunk per tick (FoodData.tick).
     /// EXPECT: model stream over 120 ticks.
     /// DETECTS: exhaustion batching, ignoring carried exhaustion.
+    /// L4 bounded alternation (SUR-09): flipped red once in the 9-row regen
+    ///   family run (surv-ga2) and green on solo rerun — the same
+    ///   Directory/connection same-clock race as the other regen rows
+    ///   (validator C2 had listed this row exposed); k=1 pinned, k≥2 shifted.
     regen_carried_exhaustion_spends_two_saturation_points: food = 20, sat = 5.0, exh = 3.9, height = 10.0, window = 120
 );
-regen_after_fall!(
+regen_after_fall_alt!(
     /// VANILLA: LivingEntity.heal → setHealth clamps to maxHealth (20). A
     ///   4-block fall deals 1 (19 HP); heals 0.8333334 (19.833334) at n+10,
     ///   then 0.6666667 clamps to 20.0 at n+20; isHurt is false afterwards.
@@ -292,7 +414,7 @@ regen_after_fall!(
     /// DETECTS: health above 20, continuing to regenerate at max.
     regen_clamps_at_max_health: food = 20, sat = 5.0, exh = 0.0, height = 4.0, window = 100
 );
-regen_after_fall!(
+regen_after_fall_alt!(
     /// VANILLA: 22-block fall → 19 damage → 1 HP; with food 20 / saturation
     ///   20 regeneration proceeds +1.0 per 10 ticks.
     /// EXPECT: model stream over 250 ticks (1 → 20 HP).

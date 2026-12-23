@@ -804,6 +804,15 @@ impl InstanceDir {
                             game.health_packet()
                         };
                         self.critical(entity, gameplay::Delivery::packets(None, vec![pkt]));
+                        // `FoodData.tick` runs every tick regardless of how
+                        // food hit 0 (`ServerPlayer.java:750`), so the armed
+                        // food deadline must enter the block-deadline heap
+                        // here exactly like the move path's
+                        // `sync_deadline()` (lib.rs move handler) — otherwise
+                        // an idle player's starvation chain never fires
+                        // (`process_block_deadlines` visits registered
+                        // entries only).
+                        self.sync_block_deadline(entity);
                         true
                     } else {
                         false

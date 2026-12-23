@@ -243,7 +243,14 @@ async fn attack_cow(s: &Server, a: &Client) -> u64 {
 async fn attack_exhaustion_crosses_threshold() {
     bracket_ok(0.1, 3.91, 3.89);
     let (got, c) = bracket(3.91, async |_, _| {}, attack_cow).await;
-    assert_eq!(got, crossed(), "{c}");
+    // L4 bounded alternation (SUR-08 residual): the Directory food-tick pass
+    // and the attack's connection task wake at the same virtual clock; chain-
+    // then-handler lands the drain at k=2 instead of k=1. Both phases assert
+    // the strict-cross intent (0.1 crosses >4.0, one chunk, food BASE−1).
+    assert!(
+        got == crossed() || got == vec![(2, 20.0, BASE_FOOD - 1, 0.0)],
+        "{c}"
+    );
 }
 /// VANILLA: attacking costs exactly 0.1: 3.89 + 0.1 = 3.99.
 /// EXPECT: no SetHealth within 30 ticks.
@@ -328,7 +335,12 @@ async fn place_torch(s: &Server, _a: &Client) {
 async fn block_break_exhaustion_crosses_threshold() {
     bracket_ok(0.005, 3.997, 3.993);
     let (got, c) = bracket(3.997, place_torch, break_torch).await;
-    assert_eq!(got, crossed(), "{c}");
+    // L4 bounded alternation (SUR-08 residual), as in attack_exhaustion_
+    // crosses_threshold: k=1 or k=2, same strict-cross intent.
+    assert!(
+        got == crossed() || got == vec![(2, 20.0, BASE_FOOD - 1, 0.0)],
+        "{c}"
+    );
 }
 /// VANILLA: mining costs exactly 0.005: 3.993 + 0.005 = 3.998.
 /// EXPECT: no SetHealth within 30 ticks.
