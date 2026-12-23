@@ -53,6 +53,8 @@ use tokio::time::{Duration, Instant};
 /// Clientbound packet ids (protocol 777).
 pub const DISGUISED_CHAT: u8 = 0x21;
 pub const DISCONNECT: u8 = 0x20;
+/// Configuration-state `ClientboundDisconnectPacket` (`configuration_cb` 0x02).
+pub const CONFIG_DISCONNECT: u8 = 0x02;
 pub const PLAYER_CHAT: u8 = 0x42;
 pub const PLAYER_INFO_REMOVE: u8 = 0x46;
 pub const PLAYER_INFO_UPDATE: u8 = 0x47;
@@ -278,6 +280,35 @@ pub fn disconnect(reason: &Component) -> Vec<u8> {
     let mut e = Encoder::new(DISCONNECT as i32);
     e.raw(&reason.to_nbt());
     e.finish()
+}
+
+/// A Configuration-state `Disconnect` (CB id 0x02) carrying `reason`.
+/// `Connection.exceptionCaught:135` sends `ClientboundDisconnectPacket`
+/// here (not the login variant): `sendLoginDisconnect` is false in
+/// Configuration (`Connection.java:75,133-141`).
+pub fn config_disconnect(reason: &Component) -> Vec<u8> {
+    let mut e = Encoder::new(CONFIG_DISCONNECT as i32);
+    e.raw(&reason.to_nbt());
+    e.finish()
+}
+
+/// `finishCurrentTask:236-242` ISE rendered through
+/// `Connection.exceptionCaught:122`: the throwable's `toString()`
+/// (class name + ": " + message) wrapped as the `disconnect.genericReason`
+/// argument. `current`/`requested` are `ConfigurationTask.Type` ids
+/// (`ConfigurationTask.java:16-21`, `toString` returns the id).
+pub fn task_finish_fault(current: &str, requested: &str) -> Component {
+    Component::translatable(
+        "disconnect.genericReason",
+        vec![Arg::Str(
+            format!(
+                "Internal Exception: java.lang.IllegalStateException: \
+                 Unexpected request for task finish, current task: {current}, \
+                 requested: {requested}"
+            )
+            .into(),
+        )],
+    )
 }
 
 /// `Connection.exceptionCaught` for a serverbound decode failure:

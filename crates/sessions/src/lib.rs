@@ -426,6 +426,10 @@ impl Drop for SessionLease {
 
 pub struct RegistrySet {
     packets: Vec<Arc<[u8]>>,
+    /// Known-pack MISMATCH batch (`SynchronizeRegistriesTask.handleResponse:49`
+    /// → empty negotiated set → `packRegistry:44-52` cannot skip contents):
+    /// the same 32 registries with `Optional.of(encodedElement)` per entry.
+    packets_full: Vec<Arc<[u8]>>,
     dimension_id: i32,
     /// Position of `minecraft:the_nether` in the synchronised
     /// `dimension_type` order (the `Holder<DimensionType>` id a Respawn
@@ -452,6 +456,7 @@ impl RegistrySet {
             return Err(invalid("registry inventory incomplete"));
         }
         let mut packets = Vec::with_capacity(entries.len());
+        let mut packets_full = Vec::with_capacity(entries.len());
         let mut dimension_id = None;
         let mut nether_dimension_id = None;
         let mut dimension_names: Vec<String> = Vec::new();
@@ -578,6 +583,7 @@ impl RegistrySet {
                 }
             }
             packets.push(Arc::<[u8]>::from(login::registry_data(name, &names)));
+            packets_full.push(Arc::<[u8]>::from(login::registry_data_full(name, &names)));
         }
         let tags: serde_json::Value = serde_json::from_str(include_str!("../data/tag_names.json"))
             .map_err(|_| invalid("tag inventory invalid"))?;
@@ -680,6 +686,7 @@ impl RegistrySet {
         };
         Ok(Self {
             packets,
+            packets_full,
             dimension_id: dimension_id
                 .ok_or_else(|| invalid("overworld dimension type missing"))?,
             nether_dimension_id: nether_dimension_id
@@ -703,6 +710,62 @@ impl RegistrySet {
             .and_then(|i| self.dimension_names.get(i))
             .map(String::as_str)
     }
+}
+
+/// `ServerConfigurationPacketListenerImpl.configurationTasks` queue order:
+/// synchronize_registries → prepare_spawn → join_world
+/// (`startConfiguration:84-102`, `returnToWorld:104-109`); `currentTask`
+/// tracks whichever task `startNextTask:216-233` last dispatched. The ids
+/// are the `ConfigurationTask.Type` strings (`ConfigurationTask.java:16-21`,
+/// `toString` returns the id) used in the fault rendering.
+#[derive(Clone, Copy, PartialEq)]
+enum ConfigTask {
+    SynchronizeRegistries,
+    PrepareSpawn,
+    JoinWorld,
+}
+
+impl ConfigTask {
+    fn id(self) -> &'static str {
+        match self {
+            Self::SynchronizeRegistries => "synchronize_registries",
+            Self::PrepareSpawn => "prepare_spawn",
+            Self::JoinWorld => "join_world",
+        }
+    }
+}
+
+/// `finishCurrentTask:236-242` ISE → `Connection.exceptionCaught:122`:
+/// the genericReason Disconnect packet goes out first (the fault is raised
+/// while the CLIENTBOUND sending flow is active, `Connection.java:134-135`),
+/// then the session ends with `social::closed` so no second disconnect
+/// renders.
+async fn task_fault(
+    connection: &mut Connection,
+    current: ConfigTask,
+    requested: &str,
+) -> io::Result<()> {
+    let packet = social::config_disconnect(&social::task_finish_fault(current.id(), requested));
+    connection.outbound.send(&packet).await?;
+    Err(social::closed("configuration task fault"))
+}
+
+/// `PrepareSpawnTask` tick-progress model: the spawn point is static and
+/// the test harness freezes the virtual clock for the whole handshake, so
+/// the task completes once the inbound stream quiesces for this REAL-time
+/// window (reset on every packet) — a virtual sleep would deadlock joins,
+/// and `Server::tick` only advances virtual time.
+const PREPARE_SPAWN_QUIESCENCE: std::time::Duration = std::time::Duration::from_millis(150);
+
+/// One quiescence window: resolves after `after` of real time (the harness
+/// freezes tokio's clock, so a virtual timer must not be used here).
+fn quiescence(after: std::time::Duration) -> tokio::sync::oneshot::Receiver<()> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    std::thread::spawn(move || {
+        std::thread::sleep(after);
+        let _ = tx.send(());
+    });
+    rx
 }
 
 pub(crate) type SharedWorldClock = Arc<Mutex<(i64, bool, bool)>>;
@@ -2634,14 +2697,44 @@ impl Service {
         Ok((lease, entity, Arc::new(profile)))
     }
     async fn configure(&self, connection: &mut Connection) -> io::Result<()> {
+        // `ServerConfigurationPacketListenerImpl.startConfiguration:84-102`:
+        // the brand payload goes out FIRST (`BrandPayload("vanilla")`,
+        // `MinecraftServer.getServerModName:1332-1334`); ServerLinks stays
+        // unsent while the dedicated-server link list is empty
+        // (`DedicatedServer.java:908-914`); then the enabled-feature flags
+        // (`WorldDataConfiguration.DEFAULT` → `FeatureFlags.VANILLA_SET`).
+        // A fresh server queues no optional tasks (no code of conduct, no
+        // resource pack).
+        connection.outbound.send(&login::brand()).await?;
         connection.outbound.send(&login::enabled_features()).await?;
+        // `startNextTask:216-233` dispatches the first queued task,
+        // synchronize_registries; `SynchronizeRegistriesTask.start:32-34`
+        // sends the known-pack request. Queue: [synchronize_registries,
+        // prepare_spawn, join_world].
         connection
             .outbound
             .send(&login::select_known_packs())
             .await?;
-        let mut known = false;
-        for _ in 0..16 {
-            let packet = connection.inbound.read_packet().await?;
+        let mut current = ConfigTask::SynchronizeRegistries;
+        loop {
+            let packet = match current {
+                ConfigTask::PrepareSpawn => {
+                    // `PrepareSpawnTask.tick():79-101` completes the task
+                    // once the spawn chunks are ready; the listener `tick()`
+                    // then finishes it and `JoinWorldTask.start:16` sends
+                    // the finish packet. Modelled as an inbound quiescence
+                    // window (see PREPARE_SPAWN_QUIESCENCE).
+                    tokio::select! {
+                        packet = connection.inbound.read_packet() => packet?,
+                        _ = quiescence(PREPARE_SPAWN_QUIESCENCE) => {
+                            current = ConfigTask::JoinWorld;
+                            connection.outbound.send(&[3]).await?;
+                            continue;
+                        }
+                    }
+                }
+                _ => connection.inbound.read_packet().await?,
+            };
             let mut reader = Reader::new(&packet);
             match reader.varint().map_err(malformed)? {
                 0 => {
@@ -2650,14 +2743,47 @@ impl Service {
                 }
                 2 => login::custom_payload(&packet, 2).map_err(malformed)?,
                 7 => {
-                    if !login::known_pack_response(&packet).map_err(malformed)? {
-                        return Err(io::Error::new(
-                            io::ErrorKind::Unsupported,
-                            "known pack declined",
-                        ));
+                    // `handleSelectKnownPacks:150-158`: the negotiation
+                    // field is never cleared, so EVERY reply re-runs
+                    // `handleResponse` (a full re-send) before
+                    // `finishCurrentTask` — a second reply therefore
+                    // re-sends the batch and then ISEs (CFG-03).
+                    let matched = login::known_pack_response(&packet).map_err(malformed)?;
+                    // `SynchronizeRegistriesTask.handleResponse:45-52`: an
+                    // equal reply negotiates the requested core pack
+                    // (contents skipped); an unequal reply negotiates the
+                    // EMPTY set (`Set.of()`), so every entry carries full
+                    // contents (CFG-02: continue, never reject).
+                    let packets = if matched {
+                        &self.registries.packets
+                    } else {
+                        &self.registries.packets_full
+                    };
+                    for p in packets {
+                        connection.outbound.send(p).await?;
+                        tokio::task::yield_now().await;
                     }
-                    known = true;
-                    break;
+                    connection.outbound.send(&self.registries.tags).await?;
+                    // `finishCurrentTask(SynchronizeRegistriesTask.TYPE):155-156`
+                    match current {
+                        ConfigTask::SynchronizeRegistries => {
+                            current = ConfigTask::PrepareSpawn;
+                        }
+                        other => {
+                            return task_fault(connection, other, "synchronize_registries").await;
+                        }
+                    }
+                }
+                3 => {
+                    // `handleConfigurationFinished:166-168`:
+                    // `finishCurrentTask(JoinWorldTask.TYPE)`; on success
+                    // the queue is empty and the caller binds the play
+                    // protocol and spawns (`:170-190`).
+                    login::empty_packet(&packet, 3).map_err(malformed)?;
+                    match current {
+                        ConfigTask::JoinWorld => return Ok(()),
+                        other => return task_fault(connection, other, "join_world").await,
+                    }
                 }
                 _ => {
                     return Err(invalid(
@@ -2666,32 +2792,6 @@ impl Service {
                 }
             }
         }
-        if !known {
-            return Err(invalid("too many pre-configuration packets"));
-        }
-        for packet in &self.registries.packets {
-            connection.outbound.send(packet).await?;
-            tokio::task::yield_now().await;
-        }
-        connection.outbound.send(&self.registries.tags).await?;
-        connection.outbound.send(&[3]).await?; // Finish Configuration
-        for _ in 0..16 {
-            let packet = connection.inbound.read_packet().await?;
-            let mut reader = Reader::new(&packet);
-            match reader.varint().map_err(malformed)? {
-                0 => {
-                    connection.requested_view_distance =
-                        login::client_information(&packet, 0).map_err(malformed)?;
-                }
-                2 => login::custom_payload(&packet, 2).map_err(malformed)?,
-                3 => {
-                    login::empty_packet(&packet, 3).map_err(malformed)?;
-                    return Ok(());
-                }
-                _ => return Err(invalid("unexpected configuration acknowledgement")),
-            }
-        }
-        Err(invalid("too many configuration packets"))
     }
     /// PROTOTYPE diagnostic wrapper (SMOLMC_PLAY_LOG): the harness calls
     /// `play` directly, so the exit log lives here rather than in `handle`.

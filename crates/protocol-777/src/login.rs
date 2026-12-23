@@ -163,6 +163,18 @@ pub fn enabled_features() -> Vec<u8> {
     out.finish()
 }
 
+/// `ServerConfigurationPacketListenerImpl.startConfiguration:85` sends the
+/// brand payload FIRST: `ClientboundCustomPayloadPacket(BrandPayload("vanilla"))`
+/// with `getServerModName()` = `"vanilla"` (`MinecraftServer.java:1332-1334`).
+/// Wire: configuration CB `CUSTOM_PAYLOAD` (0x01) + payload identifier
+/// STRING_UTF8 + BrandPayload STRING_UTF8.
+pub fn brand() -> Vec<u8> {
+    let mut out = Encoder::new(1);
+    out.string("minecraft:brand");
+    out.string("vanilla");
+    out.finish()
+}
+
 pub fn select_known_packs() -> Vec<u8> {
     let mut out = Encoder::new(15);
     out.varint(1);
@@ -200,6 +212,28 @@ pub fn registry_data(registry: &str, entries: &[String]) -> Vec<u8> {
     for entry in entries {
         out.string(entry);
         out.boolean(false);
+    }
+    out.finish()
+}
+
+/// Known-pack MISMATCH variant (`SynchronizeRegistriesTask.handleResponse:49`
+/// → `RegistrySynchronization.packRegistry:44-52`): with the empty negotiated
+/// set no entry can skip contents (`canSkipContents` false), so every
+/// `PackedRegistryEntry` carries `Optional.of(encodedElement)`. SmolMC ships
+/// zero copied registry assets and the witness pins only the PRESENCE of the
+/// contents (exact values are datagen territory — the shape test's LIMITS);
+/// a minimal valid TAG stands in: an empty compound. Root tags carry no name
+/// field here, the same convention as `disconnect_common` ("network NBT has
+/// no root name").
+pub fn registry_data_full(registry: &str, entries: &[String]) -> Vec<u8> {
+    let mut out = Encoder::new(7);
+    out.string(registry);
+    out.varint(entries.len() as i32);
+    for entry in entries {
+        out.string(entry);
+        out.boolean(true);
+        out.byte(0x0a); // TAG_Compound
+        out.byte(0x00); // immediate TAG_End
     }
     out.finish()
 }
