@@ -1198,9 +1198,11 @@ async fn pump(
                 }
                 // 3/9/31 legacy flow events; 60 = the `tickDeath` poof
                 // (`LivingEntity.java:579-585`, s76 `87631c7`), broadcast
-                // 20 ticks after the death event.
+                // 20 ticks after the death event; 67 = drowning damage
+                // (`LivingEntity.java:443-446`, survival S3 air sweep
+                // `660216b`), broadcast when air supply hits -20.
                 assert!(
-                    matches!(status, 3 | 9 | 31 | 60),
+                    matches!(status, 3 | 9 | 31 | 60 | 67),
                     "entity {entity} entity event {status}"
                 );
                 r.finish().unwrap();
@@ -1211,6 +1213,9 @@ async fn pump(
                     31 => {}
                     // The `tickDeath` poof carries no extra probe state.
                     60 => {}
+                    // The drowning broadcast rides the air-supply sync; the
+                    // probe only tracks the resulting health drop.
+                    67 => {}
                     _ => unreachable!(),
                 }
             }
