@@ -354,6 +354,81 @@ pub fn fault_disconnect(packet: &[u8]) -> Vec<u8> {
     }
 }
 
+/// `PacketDecoder.java:44` rendering for trailing bytes after a decoded
+/// body (netty 4.2.x wraps the IOException in a DecoderException, so
+/// `String.valueOf` renders both layers). The packet path and class name
+/// are per-packet; the shared shape is
+/// `Packet <stage>/serverbound/minecraft:<name> (<Class>) was larger than
+/// I expected, found <n> bytes extra whilst reading packet
+/// serverbound/minecraft:<name>`.
+pub fn trailing_bytes(name: &str, class: &str, extra: usize) -> Vec<u8> {
+    disconnect(&Component::translatable(
+        "disconnect.genericReason",
+        vec![Arg::Str(std::borrow::Cow::Owned(format!(
+            "Internal Exception: io.netty.handler.codec.DecoderException: java.io.IOException: Packet play/serverbound/minecraft:{name} ({class}) was larger than I expected, found {extra} bytes extra whilst reading packet serverbound/minecraft:{name}"
+        )))],
+    ))
+}
+
+/// A cookie-body decode outcome: `Trailing` carries the extra-byte count
+/// for the `PacketDecoder` rendering; `Decode` is any body fault (the
+/// `IdDispatchCodec` wrapper replaces the thrown exception's own text).
+#[derive(Debug)]
+pub enum CookieFault {
+    Trailing(usize),
+    Decode,
+}
+
+/// `Identifier.parse` (`Identifier.java:47-53,63-80,243-289`): split on
+/// the first ':' — with a separator both the namespace
+/// (`[a-z0-9_.-]`, `:266-272`) and the path (`[a-z0-9/._-]`, `:275-289`)
+/// must validate; without one the whole string is the path (default
+/// namespace). `isValidPath("")` is true (empty loop), so the empty key
+/// is valid.
+fn valid_identifier(value: &str) -> bool {
+    let (namespace, path) = match value.split_once(':') {
+        Some((ns, p)) => (Some(ns), p),
+        None => (None, value),
+    };
+    if let Some(ns) = namespace
+        && !ns
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '.' | '-'))
+    {
+        return false;
+    }
+    path.chars()
+        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '/' | '.' | '_' | '-'))
+}
+
+/// `ServerboundCookieResponsePacket.java:11-22` wire: identifier
+/// (`FriendlyByteBuf.java:524-526` `readUtf(32767)` + `Identifier.parse`
+/// validation) + nullable payload (boolean flag; varint size checked
+/// BEFORE any payload bytes are read, cap
+/// `ClientboundStoreCookiePacket.MAX_PAYLOAD_SIZE = 5120`,
+/// `FriendlyByteBuf.java:218-229`). The frame must be fully consumed;
+/// leftovers are the `PacketDecoder` trailing branch.
+pub fn decode_cookie(bytes: &[u8]) -> Result<(), CookieFault> {
+    let mut r = Reader::new(bytes);
+    r.varint().map_err(|_| CookieFault::Decode)?; // the packet id
+    let key = r.string(32767).map_err(|_| CookieFault::Decode)?;
+    if !valid_identifier(key) {
+        return Err(CookieFault::Decode);
+    }
+    let present = r.boolean().map_err(|_| CookieFault::Decode)?;
+    if present {
+        let size = r.varint().map_err(|_| CookieFault::Decode)?;
+        if size < 0 || size as usize > 5120 {
+            return Err(CookieFault::Decode);
+        }
+        r.take(size as usize).map_err(|_| CookieFault::Decode)?;
+    }
+    if !r.remaining().is_empty() {
+        return Err(CookieFault::Trailing(r.remaining().len()));
+    }
+    Ok(())
+}
+
 /// A Login-state `Disconnect` with a translated reason.
 pub fn login_refused(key: &str) -> Vec<u8> {
     let mut e = Encoder::new(0);

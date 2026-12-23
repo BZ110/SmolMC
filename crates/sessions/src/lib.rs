@@ -4561,6 +4561,35 @@ impl Service {
                     }
                     continue;
                 }
+                // `handleCookieResponse` (SCPLI.java:118-121): the whole
+                // body is an unconditional `disconnect(
+                // DISCONNECT_UNEXPECTED_QUERY)`; key/payload never gate.
+                // The wire contract still decodes, so the observable
+                // classes stay distinct: a body fault renders the shared
+                // IdDispatchCodec fault, trailing bytes render the
+                // PacketDecoder message, a valid frame renders the
+                // handler reason and closes (SBC-01/02).
+                Some(0x15) => match social::decode_cookie(&packet) {
+                    Ok(()) => {
+                        let p = social::kicked("multiplayer.disconnect.unexpected_query_response");
+                        deadline(5, connection.outbound.send(&p)).await?;
+                        return Err(social::closed("cookie_response"));
+                    }
+                    Err(social::CookieFault::Decode) => {
+                        let p = social::fault_disconnect(&packet);
+                        deadline(5, connection.outbound.send(&p)).await?;
+                        return Err(social::closed("cookie decode failure"));
+                    }
+                    Err(social::CookieFault::Trailing(extra)) => {
+                        let p = social::trailing_bytes(
+                            "cookie_response",
+                            "ServerboundCookieResponsePacket",
+                            extra,
+                        );
+                        deadline(5, connection.outbound.send(&p)).await?;
+                        return Err(social::closed("cookie trailing bytes"));
+                    }
+                },
                 // `resetLastActionTime` handlers: attack, container
                 // clicks, interact, place recipe, player action and
                 // command, punch, carried item, sign, spectate, use item.
