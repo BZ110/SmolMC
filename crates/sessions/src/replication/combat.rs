@@ -8821,8 +8821,7 @@ impl InstanceDir {
                 // (`ServerLevel.java:1196-1197`) → BlockUpdate +
                 // BlockEntityData to every chunk tracker (sender included).
                 let uuid = self.members[&id].profile.uuid;
-                let stripped =
-                    std::array::from_fn(|i| crate::signs::strip_formatting(&lines[i]));
+                let stripped = std::array::from_fn(|i| crate::signs::strip_formatting(&lines[i]));
                 let mat = game
                     .terrain
                     .as_ref()
