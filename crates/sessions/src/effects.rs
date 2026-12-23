@@ -374,6 +374,17 @@ impl ActiveEffects {
         self.has(EffectKind::SlowFalling) || self.has(EffectKind::Levitation)
     }
 
+    /// `Attributes.SAFE_FALL_DISTANCE`: base 3.0 plus Jump Boost's ADD_VALUE
+    /// `1.0 × (amp + 1)` (`MobEffects.java:16-42` JUMP_BOOST registration;
+    /// `LivingEntity.calculateFallDamage` subtracts the attribute value).
+    pub fn safe_fall_distance(&self) -> f64 {
+        let mut safe = 3.0_f64;
+        if let Some(amp) = self.amplifier(EffectKind::JumpBoost) {
+            safe += 1.0 * (f64::from(amp) + 1.0);
+        }
+        safe
+    }
+
     pub fn speed_attribute(&self) -> f64 {
         let mut mul = 1.0_f64;
         if let Some(amp) = self.amplifier(EffectKind::Speed) {

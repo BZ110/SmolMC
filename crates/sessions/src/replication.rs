@@ -1468,6 +1468,28 @@ impl Directory {
                     && index.members.get(&entity).is_some_and(|m| m.token == token)
                 {
                     index.critical_batch.replace(Some(HashMap::new()));
+                    // `LivingEntity.causeFallDamage` (`LivingEntity.java:1917-1922`):
+                    // dmg > 0 → playSound(getFallDamageSound(dmg), 1.0, 1.0) FIRST
+                    // (dmg > 4 → big, `LivingEntity.java:1779-1781`) +
+                    // playBlockFallSound (grass SoundType, vol 0.5, pitch
+                    // 0.75), THEN hurt. Player.playSound excludes the faller —
+                    // viewers only.
+                    if crate::death::is_fall(damage_type) && damage > 0. {
+                        let pos = index.members[&entity]
+                            .pending
+                            .lock()
+                            .unwrap()
+                            .latest
+                            .state
+                            .position;
+                        let name = if damage > 4.0 {
+                            "entity.player.big_fall"
+                        } else {
+                            "entity.player.small_fall"
+                        };
+                        index.voice_with(entity, pos, name, 1.0, 1.0);
+                        index.voice_with(entity, pos, "block.grass.fall", 0.5, 0.75);
+                    }
                     // Fall damage from a move packet: handled with the
                     // client's packets, before the tick's cooldown decrement.
                     index.apply_damage(

@@ -503,6 +503,22 @@ impl Material {
             2032 | 2033 | 2036 | 2037 | 2040 | 2041 | 2044 | 2045
         )
     }
+    /// `HayBlock.fallOn` — damage modifier 0.2.
+    pub fn is_hay_block(self) -> bool {
+        self.block().name == "minecraft:hay_block"
+    }
+    /// `SlimeBlock.fallOn` (not sneaking) — damage modifier 0.0.
+    pub fn is_slime_block(self) -> bool {
+        self.block().name == "minecraft:slime_block"
+    }
+    /// Any colored bed state EXCEPT straw beds: vanilla `Blocks.BED`
+    /// registers `fallDistanceReduction(0.5F)` on the 16-color bed family
+    /// (`Blocks.java:286-290`); `STRAW_BED` (`:291`) has NO reduction, so
+    /// the bare `ends_with("_bed")` match must exclude it.
+    pub fn is_bed(self) -> bool {
+        let name = self.block().name;
+        name.ends_with("_bed") && name != "minecraft:straw_bed"
+    }
     /// `minecraft:respawn_anchor` (any charge level; `CHARGE` is a state
     /// property, the protocol ids shift with it).
     pub fn is_respawn_anchor(self) -> bool {

@@ -782,7 +782,14 @@ impl InstanceDir {
     /// chewing sounds and the completion burst (`Consumable.
     /// emitParticlesAndSounds`: `user.playSound`, `except = self`, PLAYERS
     /// source, 16-block range).
-    fn voice_with(&self, id: i32, position: [f64; 3], name: &str, volume: f32, pitch: f32) {
+    pub(super) fn voice_with(
+        &self,
+        id: i32,
+        position: [f64; 3],
+        name: &str,
+        volume: f32,
+        pitch: f32,
+    ) {
         let mut bytes = [0u8; 8];
         let _ = openssl::rand::rand_bytes(&mut bytes);
         let packets: Arc<[Vec<u8>]> = vec![pvp::player_sound(
@@ -4262,6 +4269,7 @@ impl InstanceDir {
                 }
 
                 // Drowning / air supply
+                let air_before = game.air_supply;
                 if in_water_eye && !game.effects.has_water_breathing() {
                     // `LivingEntity.decreaseAirSupply` (`LivingEntity.java:596-607`):
                     // the oxygen bonus (Respiration's `oxygen_bonus` on the
@@ -4272,7 +4280,13 @@ impl InstanceDir {
                         game.air_supply -= 1;
                     }
                     if game.air_supply <= -20 {
+                        // Drowning branch (`LivingEntity.java:442-447`,
+                        // `:506-508`): setAirSupply(0) FIRST, then
+                        // broadcastEntityEvent(67), then hurtServer(drown,
+                        // 2.0). The clamp lands before the sync below, so
+                        // -20 is never observed by the client.
                         game.air_supply = 0;
+                        own_pkts.push(pvp::entity_event(id, 67));
                         damages.push((
                             2.0,
                             game.damage_types.drown,
@@ -4284,12 +4298,14 @@ impl InstanceDir {
                 } else if game.air_supply < 300 {
                     game.air_supply = (game.air_supply + 4).min(300);
                 }
-                if (game.last_synced_air - game.air_supply).abs() >= 10
-                    || (game.last_synced_air < 300 && game.air_supply == 300)
-                    || (game.last_synced_air > 0 && game.air_supply <= 0)
-                {
+                // `ServerEntity.sendDirtyEntityData` (`ServerEntity.java:410-431`):
+                // every `setAirSupply` change marks the data dirty and the next
+                // sendChanges syncs the RAW current value — no batching gate, no
+                // non-negative clamp (negative air is entity data like any other
+                // int; only the `<= -20` clamp above keeps -20 unseen).
+                if game.air_supply != air_before {
                     game.last_synced_air = game.air_supply;
-                    own_pkts.push(pvp::entity_air_supply(id, game.air_supply.max(0)));
+                    own_pkts.push(pvp::entity_air_supply(id, game.air_supply));
                 }
 
                 let fire_res = game.effects.has_fire_resistance();

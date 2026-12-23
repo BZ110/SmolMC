@@ -26,10 +26,14 @@ pub(super) async fn water_shaft(s: &Server) {
 /// Enters the shaft; returns `n`.
 async fn submerge(s: &Server, a: &Client) -> u64 {
     send_move(a, [0.5, 61.0, 0.5], true);
-    // INFRA: make sure the server has read the move before the first tick;
-    // otherwise the first underwater doTick can slip to n + 2 (observed 1/5
-    // repeats of drowning_repeats_every_20_ticks before this settle).
-    s.settle().await;
+    // No settle: the move must land one virtual tick AFTER the send so the
+    // first underwater doTick is n + 1 (the row anchor; same pattern as
+    // fire.rs `enter_lava`, whose first lava hit is n + 1). Settling here
+    // pinned ingress into tick n itself, letting tick n's hazard pass see
+    // the water and shifting every air event one tick early (observed
+    // drown at n + 319). The pre-settle variant slipped to n + 2 in 1/5
+    // repeats; if that reappears, the ingress wake ordering is the defect
+    // to fix in production/harness — not a settle here.
     let n = s.now();
     s.tick(1).await;
     n

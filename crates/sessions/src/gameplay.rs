@@ -2191,18 +2191,40 @@ impl State {
             });
         let mut fall_damage = 0.;
         let landed_fall = prev_fall + (prev_pos[1] - pose.position[1]).max(0.);
-        if supported && landed_fall > 0. && !in_climbable_or_water {
+        // `Entity.checkFallDamage` (`Entity.java:1673-1689`): damage applies
+        // only when the PACKET reports onGround=true (the client flag, never
+        // the terrain probe — a position resting on terrain while reporting
+        // off-ground keeps its fallDistance); the landing block's `fallOn`
+        // then modifies the fall (HayBlock 0.2, SlimeBlock 0.0, BED
+        // `fallDistanceReduction(0.5F)` pre-multiplies fd), and the packet's
+        // own reset above clears the distance.
+        if packet_on_ground && landed_fall > 0. && !in_climbable_or_water {
             let mut effective_fall = landed_fall;
+            let mut dmg_mod = 1.0_f64;
             if let Some(t) = &self.terrain {
                 let bx = pose.position[0].floor() as i32;
                 let bz = pose.position[2].floor() as i32;
                 let feet = t.block([bx, pose.position[1].floor() as i32, bz]);
-                let under = t.block([bx, (pose.position[1] - 0.05).floor() as i32, bz]);
-                if feet.is_white_bed() || under.is_white_bed() {
+                // `Entity.getOnPosLegacy` (`Entity.java:1125-1127`): the
+                // landing-block probe is floor(y − 0.2), not floor(y − 0.05)
+                // (frac(y) ∈ [0.05, 0.2) would miss the block below).
+                let under = t.block([bx, (pose.position[1] - 0.2).floor() as i32, bz]);
+                if feet.is_hay_block() || under.is_hay_block() {
+                    dmg_mod = 0.2;
+                } else if feet.is_slime_block() || under.is_slime_block() {
+                    dmg_mod = 0.0;
+                } else if feet.is_bed() || under.is_bed() {
                     effective_fall *= 0.5;
                 }
             }
-            fall_damage = (((effective_fall + 1.0e-6) - 3.0).floor() as i32).max(0) as f32;
+            // `LivingEntity.calculateFallDamage` (`LivingEntity.java:1962-1970`):
+            // floor(power × modifier × FALL_DAMAGE_MULTIPLIER) with power =
+            // max(0, fd + 1e-6 − SAFE_FALL_DISTANCE); the base 3.0 carries
+            // JUMP_BOOST's ADD_VALUE `1.0 × (amp + 1)`.
+            // FALL_DAMAGE_MULTIPLIER stays 1.0 (no effect modifies it here).
+            let safe = self.effects.safe_fall_distance();
+            let power = ((effective_fall + 1.0e-6) - safe).max(0.);
+            fall_damage = (power * dmg_mod).floor() as i32 as f32;
             if fall_damage > 0. {
                 self.pending_fall = Some((landed_fall as f32, self.fall_location()));
             }
