@@ -297,10 +297,19 @@ pub fn decode(bytes: &[u8]) -> Result<Option<Action>, E> {
             }
         }
         0x42 => {
-            let hand = bounded(&mut r, 1)? as u8;
+            // `InteractionHand.STREAM_CODEC` BY_ID uses
+            // `OutOfBoundsStrategy.ZERO`: out-of-range hands coerce to
+            // MAIN_HAND instead of faulting.
+            let hand = {
+                let h = r.varint()?;
+                if (0..=1).contains(&h) { h } else { 0 }
+            } as u8;
             let pos =
                 crate::play::unpack_block_pos(u64::from_be_bytes(r.take(8)?.try_into().unwrap()));
-            let face = bounded(&mut r, 5)? as u8;
+            // `BlockHitResult` decodes `Direction.BY_3D_DATA` via
+            // `Mth.floorMod(idx, 6)`: any signed VarInt face wraps instead
+            // of faulting (`-1` -> EAST).
+            let face = r.varint()?.rem_euclid(6) as u8;
             let mut cursor = [0.0f32; 3];
             for v in &mut cursor {
                 *v = finite(&mut r)?;
@@ -333,10 +342,9 @@ pub fn decode(bytes: &[u8]) -> Result<Option<Action>, E> {
             let action = bounded(&mut r, 8)?;
             let pos =
                 crate::play::unpack_block_pos(u64::from_be_bytes(r.take(8)?.try_into().unwrap()));
-            let face = r.byte()?;
-            if face > 5 {
-                return Err(E::UnexpectedPacket);
-            }
+            // `Direction.from3DDataValue` indexes `BY_3D_DATA[abs(data % 6)]`
+            // and the handler has no face gate: any byte wraps.
+            let face = r.byte()? % 6;
             let sequence = bounded(&mut r, i32::MAX)?;
             match action {
                 0..=3 => Action::Dig {
