@@ -17,6 +17,13 @@ libc = "0.2"
 [dev-dependencies]
 serde_json.workspace = true
 
-[lints]
-workspace = true
+# The workspace sets `[workspace.lints.rust] unsafe_code = "forbid"`. Cargo does not support
+# additive lint inheritance (`lints.workspace = true` cannot be combined with a local override),
+# so this crate declares its own `unsafe_code = "allow"` for the ARMv8 AES-128-CFB8 fast path
+# (runtime-gated by `is_aarch64_feature_detected!("aes")`, OpenSSL fallback retained). This
+# intentionally decouples the crate from future workspace lint additions; see
+# .agent-state/agent/runs/upstream-research/C1-UNSAFE-DESIGN-DECISION.md for the reviewed design
+# decision and unsafe-surface inventory.
+[lints.rust]
+unsafe_code = "allow"
 

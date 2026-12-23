@@ -138,17 +138,224 @@ impl Deref for Packet {
     }
 }
 
-struct StreamCipher(Crypter);
+/// FIPS-197 AES S-box (public-domain table; the mode semantics below are the
+/// documented AES-128-CFB8 construction, verified bit-identical against the
+/// OpenSSL `aes_128_cfb8` reference by `stream_cipher_matches_openssl_cfb8`).
+/// Private and aarch64-gated: consumed only by the key expansion below, not
+/// part of the public API and absent on other architectures.
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+const SBOX: [u8; 256] = [
+    0x63, 0x7c, 0x77, 0x7b, 0xf2, 0x6b, 0x6f, 0xc5, 0x30, 0x01, 0x67, 0x2b, 0xfe, 0xd7, 0xab, 0x76,
+    0xca, 0x82, 0xc9, 0x7d, 0xfa, 0x59, 0x47, 0xf0, 0xad, 0xd4, 0xa2, 0xaf, 0x9c, 0xa4, 0x72, 0xc0,
+    0xb7, 0xfd, 0x93, 0x26, 0x36, 0x3f, 0xf7, 0xcc, 0x34, 0xa5, 0xe5, 0xf1, 0x71, 0xd8, 0x31, 0x15,
+    0x04, 0xc7, 0x23, 0xc3, 0x18, 0x96, 0x05, 0x9a, 0x07, 0x12, 0x80, 0xe2, 0xeb, 0x27, 0xb2, 0x75,
+    0x09, 0x83, 0x2c, 0x1a, 0x1b, 0x6e, 0x5a, 0xa0, 0x52, 0x3b, 0xd6, 0xb3, 0x29, 0xe3, 0x2f, 0x84,
+    0x53, 0xd1, 0x00, 0xed, 0x20, 0xfc, 0xb1, 0x5b, 0x6a, 0xcb, 0xbe, 0x39, 0x4a, 0x4c, 0x58, 0xcf,
+    0xd0, 0xef, 0xaa, 0xfb, 0x43, 0x4d, 0x33, 0x85, 0x45, 0xf9, 0x02, 0x7f, 0x50, 0x3c, 0x9f, 0xa8,
+    0x51, 0xa3, 0x40, 0x8f, 0x92, 0x9d, 0x38, 0xf5, 0xbc, 0xb6, 0xda, 0x21, 0x10, 0xff, 0xf3, 0xd2,
+    0xcd, 0x0c, 0x13, 0xec, 0x5f, 0x97, 0x44, 0x17, 0xc4, 0xa7, 0x7e, 0x3d, 0x64, 0x5d, 0x19, 0x73,
+    0x60, 0x81, 0x4f, 0xdc, 0x22, 0x2a, 0x90, 0x88, 0x46, 0xee, 0xb8, 0x14, 0xde, 0x5e, 0x0b, 0xdb,
+    0xe0, 0x32, 0x3a, 0x0a, 0x49, 0x06, 0x24, 0x5c, 0xc2, 0xd3, 0xac, 0x62, 0x91, 0x95, 0xe4, 0x79,
+    0xe7, 0xc8, 0x37, 0x6d, 0x8d, 0xd5, 0x4e, 0xa9, 0x6c, 0x56, 0xf4, 0xea, 0x65, 0x7a, 0xae, 0x08,
+    0xba, 0x78, 0x25, 0x2e, 0x1c, 0xa6, 0xb4, 0xc6, 0xe8, 0xdd, 0x74, 0x1f, 0x4b, 0xbd, 0x8b, 0x8a,
+    0x70, 0x3e, 0xb5, 0x66, 0x48, 0x03, 0xf6, 0x0e, 0x61, 0x35, 0x57, 0xb9, 0x86, 0xc1, 0x1d, 0x9e,
+    0xe1, 0xf8, 0x98, 0x11, 0x69, 0xd9, 0x8e, 0x94, 0x9b, 0x1e, 0x87, 0xe9, 0xce, 0x55, 0x28, 0xdf,
+    0x8c, 0xa1, 0x89, 0x0d, 0xbf, 0xe6, 0x42, 0x68, 0x41, 0x99, 0x2d, 0x0f, 0xb0, 0x54, 0xbb, 0x16,
+];
+
+/// FIPS-197 AES-128 key expansion: 44 words grouped into 11 round-key blocks.
+/// Gated to the little-endian aarch64 targets that consume it, so the symbol is
+/// not dead code (and does not trip `-D warnings`) on other architectures.
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+fn expand_aes128(key: &[u8; 16]) -> [u32; 44] {
+    let mut w = [0u32; 44];
+    for i in 0..4 {
+        w[i] = u32::from_be_bytes(key[4 * i..4 * i + 4].try_into().unwrap());
+    }
+    let mut rcon = 0x01u32;
+    for i in 4..44 {
+        let mut t = w[i - 1];
+        if i % 4 == 0 {
+            t = ((SBOX[((t >> 16) & 0xff) as usize] as u32) << 24)
+                | ((SBOX[((t >> 8) & 0xff) as usize] as u32) << 16)
+                | ((SBOX[(t & 0xff) as usize] as u32) << 8)
+                | (SBOX[(t >> 24) as usize] as u32);
+            t ^= rcon << 24;
+            // Rcon doubles in GF(2^8) mod 0x11B.
+            rcon = if rcon & 0x80 == 0 {
+                rcon << 1
+            } else {
+                (rcon << 1) ^ 0x1b
+            };
+        }
+        w[i] = w[i - 4] ^ t;
+    }
+    w
+}
+
+/// One AES-128 block encryption, in place. `rk` is the expanded key schedule
+/// from [`expand_aes128`]. ARMv8 crypto intrinsics (stable `aarch64_neon_crypto`
+/// since 1.72). Empirically established on this toolchain (uniform- and
+/// non-uniform-vector probes, byte-exact against an independent Python model):
+/// `vaeseq_u8(x, k)` computes `SubBytes(ShiftRows(x ⊕ k))` — AddRoundKey
+/// FIRST, then ShiftRows, then SubBytes; it does NOT include MixColumns.
+/// `vaesmcq_u8` is plain MixColumns. The bit-identical-to-OpenSSL/FIPS-197 C.1
+/// chain (matching `aesv8-armx.pl` `gen_block`) is therefore:
+/// `s = pt; 9× { s = AESMC(AESE(s, rk[r])) }; s = AESE(s, rk[9]); s ⊕= rk[10]`.
+/// Pinned by `aes128_matches_fips197_kat` and the OpenSSL-equivalence fuzz.
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+type Vec16 = core::arch::aarch64::uint8x16_t;
+/// Load the 11 AES-128 round keys as byte-order-corrected NEON vectors.
+/// Round-key words are big-endian u32 values (FIPS-197) stored little-endian in
+/// memory, so `vld1q_u8` reads each word's bytes reversed; `vrev32q_u8` restores
+/// the natural AES byte order the AESE/AESMC state lanes expect (the state
+/// itself is loaded from natural bytes, so only the key schedule is reversed).
+/// Shared by the production CFB8 path and the FIPS-197 KAT so the KAT pins the
+/// exact key-ordering the shipped chain uses. Baseline NEON only (no `aes`
+/// target feature needed for load/byte-reverse).
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[inline]
+fn aes128_round_keys(rk: &[u32; 44]) -> [Vec16; 11] {
+    use core::arch::aarch64::*;
+    let base = rk.as_ptr().cast::<u8>();
+    // SAFETY: `rk` is a 44-word (176-byte) schedule; `base.add(16 * r)` for
+    // `r in 0..=10` stays in bounds. `vld1q_u8`/`vrev32q_u8` are pure register
+    // intrinsics.
+    std::array::from_fn(|r| unsafe { vrev32q_u8(vld1q_u8(base.add(16 * r))) })
+}
+/// One AES-128 block encryption of state `s` under the 11 precomputed round-key
+/// vectors. This is the single source of truth for the block chain, shared by
+/// the production [`cfb8_fast`] path and `aes128_matches_fips197_kat`, so the
+/// KAT pins the shipped chain rather than a mirror. `vaeseq_u8(x, k)` computes
+/// `SubBytes(ShiftRows(x ⊕ k))` (AddRoundKey first; no MixColumns); `vaesmcq_u8`
+/// is MixColumns. Chain (matching OpenSSL `aesv8-armx.pl` `gen_block`):
+/// `9× { s = AESMC(AESE(s, rk[r])) }; s = AESE(s, rk[9]); s ⊕= rk[10]`.
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[target_feature(enable = "aes")]
+#[inline]
+unsafe fn aes128_encrypt_block(s: Vec16, rk: &[Vec16; 11]) -> Vec16 {
+    // SAFETY: callers carry the matching `#[target_feature(enable = "aes")]`
+    // (`cfb8_fast`, the KAT). Under that target feature the `aes` intrinsics
+    // below have their safety requirement satisfied without an inner `unsafe`
+    // block (edition 2024); all operations are pure register intrinsics.
+    // Constant indices into the loop-invariant round-key array let LLVM keep all
+    // 11 keys register-resident across the caller's per-byte CFB loop (no loop,
+    // no reload), matching the hand-unrolled schedule exactly.
+    use core::arch::aarch64::*;
+    let mut blk = s;
+    // Rounds 1..9: AESE (ARK+SR+SB) then AESMC (MixColumns), keys rk[0..8].
+    blk = vaeseq_u8(blk, rk[0]);
+    blk = vaesmcq_u8(blk);
+    blk = vaeseq_u8(blk, rk[1]);
+    blk = vaesmcq_u8(blk);
+    blk = vaeseq_u8(blk, rk[2]);
+    blk = vaesmcq_u8(blk);
+    blk = vaeseq_u8(blk, rk[3]);
+    blk = vaesmcq_u8(blk);
+    blk = vaeseq_u8(blk, rk[4]);
+    blk = vaesmcq_u8(blk);
+    blk = vaeseq_u8(blk, rk[5]);
+    blk = vaesmcq_u8(blk);
+    blk = vaeseq_u8(blk, rk[6]);
+    blk = vaesmcq_u8(blk);
+    blk = vaeseq_u8(blk, rk[7]);
+    blk = vaesmcq_u8(blk);
+    blk = vaeseq_u8(blk, rk[8]);
+    blk = vaesmcq_u8(blk);
+    // Round 10: AESE with rk[9], no MixColumns, then final AddRoundKey rk[10].
+    blk = vaeseq_u8(blk, rk[9]);
+    veorq_u8(blk, rk[10])
+}
+
+/// AES-128-CFB8 with the 16-byte feedback register carried across calls.
+/// Encryption feeds the OUTPUT byte back (standard CFB); decryption feeds the
+/// INPUT byte back (the received ciphertext), matching OpenSSL `aes_128_cfb8`
+/// in both modes — verified bit-identical by the fuzz test below.
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[target_feature(enable = "aes")]
+unsafe fn cfb8_fast(
+    input: &[u8],
+    output: &mut [u8],
+    register: &mut [u8; 16],
+    rk: &[u32; 44],
+    encrypt: bool,
+) {
+    // SAFETY: the caller (`StreamCipher::apply`) only reaches this path when the
+    // ARMv8 `aes` feature was detected at runtime and this function is declared
+    // with the matching `#[target_feature(enable = "aes")]`. `rk` is a
+    // 44-word (176-byte) schedule; `output` is guaranteed at least `input.len()`
+    // bytes by the caller's `debug_assert!` and the frame-size preconditions at
+    // every call site, so the `get_unchecked_mut` write is in bounds. All
+    // operations are pure register NEON/crypto intrinsics plus that write.
+    unsafe {
+        use core::arch::aarch64::*;
+        // Load the byte-order-corrected round keys ONCE, hoisted out of the
+        // per-byte loop. CFB8 is inherently serial (one AES block per plaintext
+        // byte); keeping the schedule register-resident avoids reloading and
+        // re-reversing 11 words every byte. The block chain below is the shared
+        // [`aes128_encrypt_block`] that the FIPS-197 KAT pins.
+        let keys = aes128_round_keys(rk);
+        let mut k = vld1q_u8(register.as_ptr());
+        for (i, &b) in input.iter().enumerate() {
+            let blk = aes128_encrypt_block(k, &keys);
+            let o = b ^ vgetq_lane_u8(blk, 0);
+            *output.get_unchecked_mut(i) = o;
+            let fb = if encrypt { o } else { b };
+            // register = register[1..16] ++ fb
+            k = vextq_u8(k, vdupq_n_u8(fb), 1);
+        }
+        vst1q_u8(register.as_mut_ptr(), k);
+    }
+}
+
+struct StreamCipher {
+    register: [u8; 16],
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    keys: Option<[u32; 44]>,
+    encrypt: bool,
+    crypter: Crypter,
+}
 impl StreamCipher {
     fn new(key: &[u8; 16], mode: Mode) -> io::Result<Self> {
         let mut cipher = Crypter::new(Cipher::aes_128_cfb8(), mode, key, Some(key))
             .map_err(|_| invalid("cannot initialize stream cipher"))?;
         cipher.pad(false);
-        Ok(Self(cipher))
+        Ok(Self {
+            register: *key,
+            #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+            keys: std::arch::is_aarch64_feature_detected!("aes").then(|| expand_aes128(key)),
+            encrypt: matches!(mode, Mode::Encrypt),
+            crypter: cipher,
+        })
+    }
+    /// OpenSSL-only construction for the equivalence fuzz (test builds only).
+    #[cfg(test)]
+    fn openssl_only(key: &[u8; 16], mode: Mode) -> Self {
+        let mut cipher = Crypter::new(Cipher::aes_128_cfb8(), mode, key, Some(key)).unwrap();
+        cipher.pad(false);
+        Self {
+            register: *key,
+            #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+            keys: None,
+            encrypt: matches!(mode, Mode::Encrypt),
+            crypter: cipher,
+        }
     }
     fn apply(&mut self, input: &[u8], output: &mut [u8]) -> io::Result<usize> {
+        debug_assert!(output.len() >= input.len());
+        #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+        if let Some(rk) = self.keys.as_ref() {
+            // SAFETY: `keys` is `Some` only when the ARMv8 `aes` feature was
+            // detected at runtime, and `cfb8_fast` is declared with the
+            // matching `target_feature`. `rk` is borrowed (not copied) so the
+            // 176-byte key schedule is not cloned on every call.
+            unsafe {
+                cfb8_fast(input, output, &mut self.register, rk, self.encrypt);
+            };
+            return Ok(input.len());
+        }
         let used = self
-            .0
+            .crypter
             .update(input, output)
             .map_err(|_| invalid("stream cipher error"))?;
         if used != input.len() {
@@ -576,6 +783,116 @@ mod tests {
     use super::*;
     use std::time::Duration;
     use tokio::{io::duplex, time::timeout};
+
+    /// FIPS-197 C.1 AES-128 known-answer vector, run through the SAME
+    /// [`aes128_round_keys`] + [`aes128_encrypt_block`] helpers the production
+    /// [`cfb8_fast`] path uses, so this KAT pins the shipped chain and key
+    /// ordering rather than a mirror. Skipped (not SIGILL) where the ARMv8
+    /// crypto extension is absent.
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    #[test]
+    fn aes128_matches_fips197_kat() {
+        if !std::arch::is_aarch64_feature_detected!("aes") {
+            eprintln!("skipping FIPS-197 KAT: ARMv8 aes extension not available");
+            return;
+        }
+        let key: [u8; 16] = [
+            0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d,
+            0x0e, 0x0f,
+        ];
+        let sched = expand_aes128(&key);
+        let mut block: [u8; 16] = [
+            0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd,
+            0xee, 0xff,
+        ];
+        unsafe {
+            let keys = aes128_round_keys(&sched);
+            let state = core::arch::aarch64::vld1q_u8(block.as_ptr());
+            let out = aes128_encrypt_block(state, &keys);
+            core::arch::aarch64::vst1q_u8(block.as_mut_ptr(), out);
+        }
+        assert_eq!(
+            block,
+            [
+                0x69, 0xc4, 0xe0, 0xd8, 0x6a, 0x7b, 0x04, 0x30, 0xd8, 0xcd, 0xb7, 0x80, 0x70, 0xb4,
+                0xc5, 0x5a
+            ],
+            "AES-128 block encryption diverged from FIPS-197 C.1"
+        );
+    }
+
+    /// Bit-equivalence of the ARMv8 fast path against the OpenSSL
+    /// `aes_128_cfb8` reference (the wire standard): random keys, random
+    /// lengths, both modes, single-call and split-chunk continuity, and a
+    /// cross-mode round trip. Deterministic PRNG, no flake.
+    #[test]
+    fn stream_cipher_matches_openssl_cfb8() {
+        let mut seed = 0x5dee_ce66_d1b3_2717u64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 32) as u8
+        };
+        for case in 0..2_000 {
+            let key: [u8; 16] = core::array::from_fn(|_| next());
+            // Length schedule: mostly small/medium for broad coverage, plus a
+            // few production-magnitude sizes (>= BATCH_BYTES) so register carry
+            // over long streams is pinned, not just sub-300-byte cases.
+            let n = match case {
+                1_990 => 1_024,
+                1_991 => 16 * 1_024, // BATCH_BYTES
+                1_992 => 64 * 1_024,
+                _ => (case % 300) as usize,
+            };
+            let input: Vec<u8> = (0..n).map(|_| next()).collect();
+            for (mode, mname) in [(Mode::Encrypt, "enc"), (Mode::Decrypt, "dec")] {
+                let mut fast = StreamCipher::new(&key, mode).unwrap();
+                // On aarch64 with the crypto extension present the fast path MUST
+                // be active, or this equivalence check would compare OpenSSL
+                // against OpenSSL (vacuous). This makes the claim non-vacuous on
+                // every host that can actually run it.
+                #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+                if std::arch::is_aarch64_feature_detected!("aes") {
+                    assert!(
+                        fast.keys.is_some(),
+                        "case {case} mode {mname}: ARMv8 aes detected but fast path inactive"
+                    );
+                }
+                let mut reference = StreamCipher::openssl_only(&key, mode);
+                let mut a = vec![0u8; n + 16];
+                let mut b = vec![0u8; n + 16];
+                let ua = fast.apply(&input, &mut a).unwrap();
+                let ub = reference.apply(&input, &mut b).unwrap();
+                assert_eq!(ua, ub, "case {case} mode {mname}: used length");
+                assert_eq!(&a[..ua], &b[..ub], "case {case} mode {mname}: single call");
+                // Split-chunk continuity: the register must carry across calls
+                // exactly like one call over the concatenation.
+                if n > 1 {
+                    let mut fast2 = StreamCipher::new(&key, mode).unwrap();
+                    let mut c = vec![0u8; n + 16];
+                    let mut off = 0;
+                    while off < n {
+                        let end = (off + 1 + n / 3).min(n);
+                        let u = fast2.apply(&input[off..end], &mut c[off..]).unwrap();
+                        assert_eq!(u, end - off);
+                        off = end;
+                    }
+                    assert_eq!(&c[..n], &b[..n], "case {case} mode {mname}: split chunks");
+                }
+            }
+        }
+        // Cross-mode round trip: fast-encrypt then reference-decrypt.
+        let key = [7u8; 16];
+        let input: Vec<u8> = (0..512u32).map(|i| (i * 31) as u8).collect();
+        let mut enc = StreamCipher::new(&key, Mode::Encrypt).unwrap();
+        let mut cipher = vec![0u8; input.len()];
+        enc.apply(&input, &mut cipher).unwrap();
+        let mut dec = StreamCipher::openssl_only(&key, Mode::Decrypt);
+        let mut plain = vec![0u8; input.len()];
+        dec.apply(&cipher, &mut plain).unwrap();
+        assert_eq!(plain, input, "fast encrypt / openssl decrypt round trip");
+    }
 
     #[tokio::test]
     async fn one_peer_cannot_spend_the_global_inbound_allowance() {
