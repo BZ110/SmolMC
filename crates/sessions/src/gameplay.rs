@@ -213,11 +213,24 @@ pub(crate) struct Mining {
     pub feedback_count: u8,
 }
 /// Vanilla `BlockStateBase.getDestroyProgress` for the held item's `Tool` component
-/// (rules over the block's tool-set membership bits), with the airborne penalty.
-/// `Player.getDestroySpeed` (`Player.java:591-596`) adds the Efficiency
+/// (rules over the block's tool-set membership bits), with the
+/// `Player.getDestroySpeed` effect multipliers and the airborne penalty.
+/// `Player.getDestroySpeed` (`Player.java:591-619`) adds the Efficiency
 /// `MINING_EFFICIENCY` attribute (`levels_squared`) only while the item's
-/// own speed is above `1.0F`.
-pub fn mining_progress(material: smolmc_world::Material, item: Item, grounded: bool) -> f32 {
+/// own speed is above `1.0F`; `MobEffectUtil.hasDigSpeed` (`MobEffectUtil.java:29-47`:
+/// HASTE or CONDUIT_POWER, amplifier `max(a, b)`) multiplies by
+/// `1.0F + (float)(amp + 1) * 0.2F` (`Player.java:598-600`); MINING_FATIGUE
+/// multiplies by `(float) Math.pow(0.3D, (double)(amp + 1))`
+/// (`Player.java:602-607`). LIMIT: the `BLOCK_BREAK_SPEED`/`SUBMERGED_MINING_SPEED`
+/// attribute terms use their vanilla defaults (1.0/0.2, `Attributes.java:18,45`) —
+/// SmolMC's `/attribute` whitelist does not reach them and the eye-in-fluid
+/// state is not plumbed here.
+pub fn mining_progress(
+    material: smolmc_world::Material,
+    item: Item,
+    grounded: bool,
+    effects: &crate::effects::ActiveEffects,
+) -> f32 {
     let info = material.info();
     if info.hardness < 0. {
         return 0.;
@@ -225,6 +238,15 @@ pub fn mining_progress(material: smolmc_world::Material, item: Item, grounded: b
     let mut speed = item.tool().map_or(1., |tool| tool.speed(info.tools));
     if speed > 1.0 {
         speed += crate::enchant::mining_efficiency(item);
+    }
+    if let Some(amp) = effects
+        .amplifier(crate::effects::EffectKind::Haste)
+        .max(effects.amplifier(crate::effects::EffectKind::ConduitPower))
+    {
+        speed *= 1.0f32 + (i32::from(amp) + 1) as f32 * 0.2f32;
+    }
+    if let Some(amp) = effects.amplifier(crate::effects::EffectKind::MiningFatigue) {
+        speed *= 0.3f64.powf(f64::from(i32::from(amp) + 1)) as f32;
     }
     if !grounded {
         speed /= 5.;

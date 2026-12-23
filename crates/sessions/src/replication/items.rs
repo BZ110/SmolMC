@@ -1086,8 +1086,18 @@ mod tests {
         let worn = Item::new(1047, 1, 249).unwrap();
         assert_eq!(loot(Material::Stone, worn), block(1));
         assert_eq!(
-            gameplay::mining_progress(Material::Stone, worn, true),
-            gameplay::mining_progress(Material::Stone, Item::IronPickaxe, true)
+            gameplay::mining_progress(
+                Material::Stone,
+                worn,
+                true,
+                &crate::effects::ActiveEffects::default()
+            ),
+            gameplay::mining_progress(
+                Material::Stone,
+                Item::IronPickaxe,
+                true,
+                &crate::effects::ActiveEffects::default()
+            )
         );
     }
     #[test]

@@ -254,6 +254,13 @@ pub struct ActiveEffect {
     pub expires_at: Instant,
     pub infinite: bool,
     pub next_tick_at: Option<Instant>,
+    /// `LivingEntity.tickEffects` (`LivingEntity.java:885-887`): the earliest
+    /// instant at which the post-decrement remaining duration is a positive
+    /// multiple of 600 and the instance is re-sent (`onEffectUpdated(effect,
+    /// false, null)` — no attribute refresh). `None` while no such boundary
+    /// lies in the instance's remaining life; infinite instances never
+    /// resync (duration stays -1 and `-1 % 600 != 0`).
+    pub resync_at: Option<Instant>,
     pub show_particles: bool,
     pub show_icon: bool,
     /// `MobEffectInstance.ambient` (`MobEffectInstance.java:39`): drives the
@@ -285,7 +292,8 @@ pub struct ApplyResult {
 #[derive(Default)]
 pub struct EffectTick {
     pub expired_ids: Vec<i32>,
-    /// `onEffectUpdated` packets for downgrades to a hidden instance.
+    /// `onEffectUpdated` packets: hidden-instance downgrades and the
+    /// 600-boundary duration resync (`LivingEntity.java:885-887`).
     pub updated: Vec<Vec<u8>>,
     pub heal: f32,
     pub poison_damage: f32,
@@ -333,6 +341,7 @@ impl ActiveEffects {
                     .then_some(e.expires_at)
                     .into_iter()
                     .chain(e.next_tick_at)
+                    .chain(e.resync_at)
             })
             .min()
     }
@@ -480,6 +489,47 @@ impl ActiveEffects {
             };
             now + ticks(offset)
         });
+        entry.resync_at = Self::resync_deadline(entry.expires_at, entry.infinite, now);
+    }
+
+    /// UpdateMobEffect flags for the instance's own state
+    /// (`ClientboundUpdateMobEffectPacket.java:16-19,36-51`): ambient(1) |
+    /// visible(2) | showIcon(4). The blend bit (8) belongs to
+    /// `onEffectAdded` only — `onEffectUpdated` packets (hidden-effect
+    /// upgrade, 600-boundary resync) never carry it.
+    fn resync_flags(e: &ActiveEffect) -> u8 {
+        let mut f = 0u8;
+        if e.ambient {
+            f |= FLAG_AMBIENT;
+        }
+        if e.show_particles {
+            f |= FLAG_VISIBLE;
+        }
+        if e.show_icon {
+            f |= FLAG_SHOW_ICON;
+        }
+        f
+    }
+
+    /// The earliest instant after `now` at which the post-decrement remaining
+    /// duration is a positive multiple of 600. Vanilla checks
+    /// `effect.getDuration() % 600 == 0` after every `tickDownDuration`
+    /// decrement (`LivingEntity.java:885-887`, `MobEffectInstance.java:235-243`);
+    /// infinite instances keep duration -1 (`MobEffectInstance.mapDuration`
+    /// guards `isInfiniteDuration`), so they never hit the boundary. With
+    /// `left` ticks remaining at `now`, the first boundary after the next
+    /// tick is `600 * floor((left - 1) / 600)`, reached `left - 600 * floor(
+    /// (left - 1) / 600)` ∈ [1, 600] ticks after `now`.
+    fn resync_deadline(expires_at: Instant, infinite: bool, now: Instant) -> Option<Instant> {
+        if infinite {
+            return None;
+        }
+        let left = left_ticks(expires_at, now);
+        let m = if left > 0 { (left - 1) / 600 } else { 0 };
+        if m == 0 {
+            return None;
+        }
+        Some(now + ticks((left - 600 * m) as u32))
     }
 
     fn state(&self) -> (f64, bool, bool, f32) {
@@ -566,6 +616,7 @@ impl ActiveEffects {
                 expires_at,
                 infinite,
                 next_tick_at: None,
+                resync_at: None,
                 show_particles,
                 show_icon,
                 ambient,
@@ -774,6 +825,41 @@ impl ActiveEffects {
                     },
                     FLAG_VISIBLE | FLAG_SHOW_ICON,
                 ));
+                // `LivingEntity.java:885-887`: the same tick's `% 600` check
+                // runs against the restored instance's duration; a positive
+                // multiple re-sends the instance packet (identical wire
+                // contents — `onEffectUpdated(effect, false, null)`).
+                let left = left_ticks(e.expires_at, now);
+                if !e.infinite && left > 0 && left % 600 == 0 {
+                    out.updated.push(ui::update_mob_effect(
+                        entity_id,
+                        e.kind.id(),
+                        i32::from(e.amplifier),
+                        left.min(i64::from(i32::MAX)) as i32,
+                        Self::resync_flags(e),
+                    ));
+                }
+            }
+            // `LivingEntity.tickEffects` (`LivingEntity.java:880-887`): after
+            // the `tickServer` decrement, a surviving instance whose remaining
+            // duration is a positive multiple of 600 is re-sent
+            // (`onEffectUpdated(effect, false, null)` → UpdateMobEffect with
+            // the instance's ambient/visible/icon bits and no blend; no
+            // attribute refresh). The loop also catches boundaries a
+            // late-arriving `now` stepped over.
+            while e.resync_at.is_some_and(|at| at <= now) && now < e.expires_at {
+                let at = e.resync_at.expect("resync_at checked");
+                let left = left_ticks(e.expires_at, at);
+                if left > 0 && left % 600 == 0 {
+                    out.updated.push(ui::update_mob_effect(
+                        entity_id,
+                        e.kind.id(),
+                        i32::from(e.amplifier),
+                        left.min(i64::from(i32::MAX)) as i32,
+                        Self::resync_flags(e),
+                    ));
+                }
+                e.resync_at = Self::resync_deadline(e.expires_at, e.infinite, at);
             }
             i += 1;
         }

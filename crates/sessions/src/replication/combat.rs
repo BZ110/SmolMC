@@ -6350,6 +6350,7 @@ impl InstanceDir {
                                     material,
                                     item,
                                     source.state.on_ground,
+                                    &game.effects,
                                 ) * (tick.saturating_sub(mining.start) + 1) as f32;
                                 if progress >= if action == 0 { 1. } else { 0.7 } {
                                     desired = Some(Material::Air);
@@ -6374,6 +6375,7 @@ impl InstanceDir {
                                             material,
                                             item,
                                             source.state.on_ground,
+                                            &game.effects,
                                         );
                                         if per_tick.is_finite() && per_tick > 0. {
                                             let ticks = (1. / per_tick).ceil() as u64;
@@ -7764,7 +7766,7 @@ impl InstanceDir {
         }
         game.advance_motion(now);
         let progress =
-            gameplay::mining_progress(mining.material, mining.item, game.motion_state().2)
+            gameplay::mining_progress(mining.material, mining.item, game.motion_state().2, &game.effects)
                 * (elapsed + 1) as f32;
         let stage = (progress * 10.).clamp(0., 9.) as i32;
         mining.feedback_count = mining.feedback_count.wrapping_add(1);
@@ -8866,6 +8868,7 @@ impl InstanceDir {
                         mining.material,
                         mining.item,
                         source.state.on_ground,
+                        &game.effects,
                     ) * (game.tick(now).saturating_sub(mining.start) + 1) as f32;
                     let stage = (progress * 10.).clamp(0., 9.) as i32;
                     if stage != mining.last_stage {
