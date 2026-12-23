@@ -525,6 +525,35 @@ pub fn post_effects() -> Vec<u8> {
     out.varint(0);
     out.finish()
 }
+/// Network id of `minecraft:sign` in the `minecraft:block_entity_type`
+/// registry (datagen table mirrored by the harness at
+/// `vanilla_likeness/generated/ids.rs` `BLOCK_ENTITY_TYPES`, index 7).
+pub const BLOCK_ENTITY_SIGN: i32 = 7;
+/// `ClientboundOpenSignEditorPacket` (0x3d): `BlockPos.STREAM_CODEC` then
+/// the `SignTextSlot` id-mapper varint (`ClientboundOpenSignEditorPacket.java:12`,
+/// `SignTextSlot.java:17`). Sent to the interacting player only
+/// (`ServerPlayer.openTextEdit`, `ServerPlayer.java:1506-1509`).
+pub fn open_sign_editor(pos: [i32; 3], slot: u8) -> Vec<u8> {
+    let mut out = Encoder::new(0x3d);
+    out.raw(&pack_block_pos(pos).to_be_bytes());
+    out.varint(slot as i32);
+    out.finish()
+}
+/// `ClientboundBlockEntityDataPacket` (0x06): `BlockPos`, the block-entity
+/// type id varint, then the raw NBT — a NAMELESS root compound (the harness
+/// decoder and the `TRUSTED_STREAM_CODEC` path read entries directly after
+/// the root tag byte). Sign payload shape per `SignBlockEntity.saveAdditional`
+/// (`SignBlockEntity.java:111-120`): `front_text`/`back_text`
+/// (`SignText.CODEC`: `messages` list of four components; `filtered_messages`
+/// omitted while equal, `SignText.java:115-117`; `color`/`has_glowing_text`
+/// omitted at defaults) + `is_waxed`.
+pub fn block_entity_data(pos: [i32; 3], kind: i32, nbt: &[u8]) -> Vec<u8> {
+    let mut out = Encoder::new(0x06);
+    out.raw(&pack_block_pos(pos).to_be_bytes());
+    out.varint(kind);
+    out.raw(nbt);
+    out.finish()
+}
 pub fn start_loading() -> Vec<u8> {
     let mut out = Encoder::new(0x27);
     out.byte(13);

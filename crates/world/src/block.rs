@@ -488,6 +488,14 @@ impl Material {
             })
             .unwrap_or(self)
     }
+    /// `Block` class membership for the sign-editor flow: any `SignBlock`
+    /// state (`minecraft:*_sign` floor, `minecraft:*_wall_sign` wall).
+    /// `HangingSignBlock` (`*_hanging_sign`) is a separate vanilla class
+    /// with no text editor, so it is excluded.
+    pub fn is_sign(self) -> bool {
+        let name = self.block().name;
+        name.ends_with("_sign") && !name.ends_with("_hanging_sign")
+    }
     /// `BlockState.isSuffocating` for the common case: a full opaque cube.
     pub fn suffocating(self) -> bool {
         // Vanilla `isSuffocating`: `Blocks.SOUL_SAND` overrides to always

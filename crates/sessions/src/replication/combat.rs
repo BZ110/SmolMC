@@ -743,6 +743,31 @@ impl InstanceDir {
             );
         }
     }
+    /// `ServerLevel.sendBlockUpdated`-style chunk broadcast (flags 3:
+    /// BlockUpdate + BlockEntityData): deliver to every member whose
+    /// published view contains the block's chunk. Vanilla's chunk trackers
+    /// include the interacting player, and a successful sign update always
+    /// comes from a player tracking the sign, so the sender is included.
+    pub(super) fn broadcast_chunk(&self, pos: [i32; 3], packets: Vec<Vec<u8>>) {
+        let chunk = ChunkPos {
+            x: pos[0].div_euclid(16),
+            z: pos[2].div_euclid(16),
+        };
+        let packets: Arc<[Vec<u8>]> = packets.into();
+        let at = Instant::now();
+        for (mid, member) in &self.members {
+            if member.pending.lock().unwrap().latest.view.contains(chunk) {
+                self.critical(
+                    *mid,
+                    gameplay::Delivery::Packets {
+                        entity: None,
+                        packets: Arc::clone(&packets),
+                        at,
+                    },
+                );
+            }
+        }
+    }
     fn effects(&self, id: i32, position: [f64; 3], range: f64, packets: Vec<Vec<u8>>) {
         let packets: Arc<[Vec<u8>]> = packets.into();
         let at = Instant::now();
@@ -5907,6 +5932,62 @@ impl InstanceDir {
                 packets.push(play::block_ack(sequence));
                 return Some(packets);
             }
+            // `SignBlock.useWithoutItem` (empty-hand dispatch:
+            // `SignBlock.java:112` TRY_WITH_EMPTY_HAND →
+            // `ServerPlayerGameMode.java:383,432-433`): a fresh sign opens
+            // the text editor for the ACTING player only —
+            // `openTextEdit` (`SignBlock.java:178-181`) records the editor
+            // uuid and `ServerPlayer.openTextEdit` (`ServerPlayer.java:1506-1509`)
+            // sends BlockUpdate(pos) + OpenSignEditor(pos, slot) to the
+            // actor's connection. The single-editor gate
+            // `otherPlayerIsEditingSign` (`:136`, `:183-187`) excludes a
+            // DIFFERENT uuid; the same player re-opens unconditionally.
+            // `player.mayBuild()` = `abilities.mayBuild` (`Player.java:1573`)
+            // is false for adventure; spectators were refused above.
+            // LIMITS: waxed signs and the `hasEditableText` gate are
+            // unreachable here (SmolMC stores plain strings only, fixture
+            // signs unwaxed); sign-item placement stays rejected by the
+            // generic placement gate.
+            if let pvp::Action::Place { .. } = action
+                && !bypass_use
+                && clicked_mat.is_sign()
+            {
+                let mut packets = vec![play::block_correction(
+                    clicked,
+                    game.rendered_block(clicked, clicked_mat),
+                )];
+                if fresh
+                    && distance < 30.25
+                    && geometry.base.bounds.contains(clicked)
+                    && gameplay::block_in_reach(
+                        clicked,
+                        game.storage_position(),
+                        source.state.crouching,
+                    )
+                    && game.mode != 2
+                {
+                    let uuid = self.members[&id].profile.uuid;
+                    let editing_other = self
+                        .signs
+                        .get(&clicked)
+                        .and_then(|s| s.editor)
+                        .is_some_and(|u| u != uuid);
+                    if !editing_other {
+                        let slot = crate::signs::sign_slot(
+                            source.state.position,
+                            clicked,
+                            clicked_mat
+                                .property("rotation")
+                                .and_then(|v| v.parse().ok())
+                                .unwrap_or(0),
+                        );
+                        self.signs.entry(clicked).or_default().editor = Some(uuid);
+                        packets.push(play::open_sign_editor(clicked, slot));
+                    }
+                }
+                packets.push(play::block_ack(sequence));
+                return Some(packets);
+            }
             // `RespawnAnchorBlock.useWithoutItem`: CHARGE 0 → PASS;
             // `canSetSpawn` = the environment attribute
             // `RESPAWN_ANCHOR_WORKS` (overworld false, nether true) → else
@@ -8725,6 +8806,57 @@ impl InstanceDir {
                 drop(game);
                 if let Some(packets) = packets {
                     self.critical(id, gameplay::Delivery::packets(None, packets));
+                }
+            }
+            pvp::Action::SignUpdate { pos, lines, slot } => {
+                // `ServerGamePacketListenerImpl.handleSignUpdate:2374-2399`:
+                // strip each line (`ChatFormatting.stripFormatting`), then
+                // `updateSignText` — the position must hold a sign BE, and
+                // the sender must be the allowed editor
+                // (`SignBlockEntity.updateSignText:149-159`); a non-editor
+                // is warn-only ignored (SGN-03: a valid 0x3e never
+                // disconnects), and a non-sign position is a silent no-op.
+                // A passing update stores the lines, clears the editor and
+                // `sendBlockUpdated(pos, state, state, 3)`
+                // (`ServerLevel.java:1196-1197`) → BlockUpdate +
+                // BlockEntityData to every chunk tracker (sender included).
+                let uuid = self.members[&id].profile.uuid;
+                let stripped =
+                    std::array::from_fn(|i| crate::signs::strip_formatting(&lines[i]));
+                let mat = game
+                    .terrain
+                    .as_ref()
+                    .map(|t| t.block(pos))
+                    .filter(|m| m.is_sign());
+                let sync = mat.and_then(|mat| {
+                    let editor_ok = self
+                        .signs
+                        .get(&pos)
+                        .and_then(|s| s.editor)
+                        .is_some_and(|u| u == uuid);
+                    if !editor_ok {
+                        return None;
+                    }
+                    let state = game.rendered_block(pos, mat);
+                    let sign = self.signs.entry(pos).or_default();
+                    if slot == 1 {
+                        sign.front = stripped;
+                    } else {
+                        sign.back = stripped;
+                    }
+                    sign.editor = None;
+                    Some(vec![
+                        pvp::block_update(pos, state),
+                        smolmc_protocol_777::play::block_entity_data(
+                            pos,
+                            smolmc_protocol_777::play::BLOCK_ENTITY_SIGN,
+                            &crate::signs::sign_bed_nbt(&sign.front, &sign.back),
+                        ),
+                    ])
+                });
+                drop(game);
+                if let Some(packets) = sync {
+                    self.broadcast_chunk(pos, packets);
                 }
             }
             pvp::Action::Punch => {

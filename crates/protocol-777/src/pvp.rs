@@ -128,6 +128,14 @@ pub enum Action {
         pitch: f32,
         on_ground: bool,
     },
+    /// `ServerboundSignUpdatePacket`: BlockPos, four lines (each
+    /// `stringUtf8(384)`, fixed-size list — no length prefix), then the
+    /// `SignTextSlot` id varint (BACK 0 / FRONT 1).
+    SignUpdate {
+        pos: [i32; 3],
+        lines: [String; 4],
+        slot: u8,
+    },
 }
 fn bounded(r: &mut Reader<'_>, max: i32) -> Result<i32, E> {
     let n = r.varint()?;
@@ -359,6 +367,23 @@ pub fn decode(bytes: &[u8]) -> Result<Option<Action>, E> {
                 8 => Action::Stab,
                 _ => return Ok(None),
             }
+        }
+        0x3e => {
+            // `ServerboundSignUpdatePacket.STREAM_CODEC`
+            // (`ServerboundSignUpdatePacket.java:15`): BlockPos, then
+            // `stringUtf8(384).apply(fixedSizeList(4))` — exactly four
+            // varint-length-prefixed UTF-8 strings, no list length
+            // (`ByteBufCodecs.java:565`), then the `SignTextSlot`
+            // id-mapper varint (`SignTextSlot.java:17`). An out-of-range
+            // slot faults the codec (unknown IdMapper id), as in vanilla.
+            let pos =
+                crate::play::unpack_block_pos(u64::from_be_bytes(r.take(8)?.try_into().unwrap()));
+            let mut lines = std::array::from_fn(|_| String::new());
+            for line in &mut lines {
+                *line = r.string(384)?.to_owned();
+            }
+            let slot = bounded(&mut r, 1)? as u8;
+            Action::SignUpdate { pos, lines, slot }
         }
         _ => return Ok(None),
     };

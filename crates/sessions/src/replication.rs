@@ -967,6 +967,10 @@ struct InstanceDir {
     members: HashMap<i32, Member>,
     occupants: HashMap<ChunkPos, HashSet<i32>>,
     subscribers: HashMap<ChunkPos, HashSet<i32>>,
+    /// Per-position sign state (SGN-01..03): the `SignBlockEntity` fields
+    /// SmolMC mirrors hub-side — `allowedPlayerEditor` + stored front/back
+    /// text (no BE store exists).
+    signs: HashMap<[i32; 3], crate::signs::SignState>,
     drops: items::Drops,
     sim: entities::SimEntities,
     fluids: fluids::FluidSim,
@@ -1645,6 +1649,7 @@ impl InstanceDir {
             members: HashMap::new(),
             occupants: HashMap::new(),
             subscribers: HashMap::new(),
+            signs: HashMap::new(),
             drops: items::Drops::default(),
             sim: entities::SimEntities::default(),
             dispensers: HashMap::new(),

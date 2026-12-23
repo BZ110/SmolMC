@@ -40,6 +40,7 @@ mod movecheck;
 mod perf;
 mod player;
 mod replication;
+mod signs;
 mod social;
 mod storage;
 // Opt-in vanilla behavioral parity suite; see docs/vanilla-likeness/README.md.

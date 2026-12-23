@@ -153,6 +153,29 @@ for the world area: sign BlockEntityData sync absent at base (established
 | SGN-02 | MISSING | SB 0x3e handler (`ServerGamePacketListenerImpl.java:2374-2399` → `SignBlockEntity.updateSignText:149-159` uuid gate → store + `sendBlockUpdated(pos,state,state,3)` → BlockEntityData to trackers, `SignBlockEntity.java:266-268`; formatting strip `ChatFormatting.java:12,26-28` — '§z' survives) | Handler and sign BlockEntityData sync absent | `sign_update_by_placer…`, `sign_update_strips_formatting…`, `sign_update_at_non_sign_position_is_noop` |
 | SGN-03 | DISCREPANCY | Vanilla ACCEPTS a valid 0x3e from a non-editor silently (warn-only, `SignBlockEntity.java:156-157`) | SmolMC actively disconnects: `lib.rs:3651-3654` resetLastActionTime arm does not consume → `play.rs:235` UnexpectedPacket → malformed-packet disconnect | `sign_update_from_other_player_is_ignored` |
 
+Sign deltas (coordinator, s120): SGN-01..03 fixed in production — family
+11/11 green (baseline 11 red at `3adfe7c`). New `crates/sessions/src/signs.rs`
+holds session-state sign text: hub-level `signs: HashMap<[i32;3], SignState>`
+(LIMIT: SmolMC has no block-entity store, so sign text is per-hub session
+state, not persisted world data); `ChatFormatting` strip reproduces
+`§[0-9A-FK-OR]` (K-O is a RANGE) with '§z'-style codes surviving;
+`Mth.atan2` is a faithful replica of the vanilla 257-entry polynomial
+approximation (`asin(i/256)`/`cos` tables from `Mth` static init, measured
+max deviation from libm 7.5e-6 rad, axis cases exact) used for the
+FRONT/BACK slot derivation with the inclusive `degreesDifferenceAbs ≤ 90`
+boundary. Sign use (`block_action`): actor-only CB 0x3d `OpenSignEditor`,
+single-editor uuid gate (second use while first edits opens nothing),
+non-sign positions untouched. SB 0x3e (`process_action`): editor uuid gate
+stores stripped text and broadcasts BlockUpdate + nameless-root BED NBT
+(`minecraft:sign` id 7, `SignBlockEntity.java:266-268` shape; harness reads
+entries directly after the root tag byte); non-editor valid updates are
+warn-only no-ops (SGN-03). LIMITS recorded: adventure gating is
+`game.mode != 2` (no abilities mirror; mayBuild=false for adventure,
+spectators already refused); waxed signs and `hasEditableText` are
+unreachable in the current catalog (no waxed rows); sign-placement BED sync
+(`world::edge_chunks_blocks::sign_placement_sends_block_entity_data_after_block_update`)
+remains a separate registered-red world-area row, out of SGN scope.
+
 ## Login-phase lifecycle defects (wave 1, 2026-12-20)
 
 `protocol::lifecycle_preplay` integrated after gate-1 ACCEPT → stock witness →
