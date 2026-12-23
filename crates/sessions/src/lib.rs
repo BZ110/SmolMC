@@ -2373,11 +2373,13 @@ impl Service {
             }
             wire::Intent::Transfer => {
                 context.login_rejected();
+                // `DedicatedServerProperties.acceptsTransfers` defaults to
+                // false: the structured `transfers_disabled` translation.
                 deadline(
                     HANDSHAKE_SECONDS,
-                    connection
-                        .outbound
-                        .send(&login::disconnect_login("Transfers are not supported.")),
+                    connection.outbound.send(&login::disconnect_login_key(
+                        "multiplayer.disconnect.transfers_disabled",
+                    )),
                 )
                 .await?;
                 return connection.outbound.shutdown().await;
@@ -2386,10 +2388,20 @@ impl Service {
         }
         if hello.protocol != wire::PROTOCOL_VERSION {
             context.login_rejected();
+            // `ServerHandshakePacketListenerImpl.beginLogin`: the
+            // outdated-client translation applies strictly below the 754
+            // cutoff; at or above it the incompatible one. Both carry the
+            // server version as the sole component argument.
+            let key = if hello.protocol < 754 {
+                "multiplayer.disconnect.outdated_client"
+            } else {
+                "multiplayer.disconnect.incompatible"
+            };
             deadline(
                 HANDSHAKE_SECONDS,
-                connection.outbound.send(&login::disconnect_login(
-                    "Minecraft 26.3 (protocol 777) is required.",
+                connection.outbound.send(&login::disconnect_login_versioned(
+                    key,
+                    wire::MINECRAFT_VERSION,
                 )),
             )
             .await?;
@@ -2516,7 +2528,15 @@ impl Service {
         if !self.settings.enable_status {
             return connection.outbound.shutdown().await;
         }
-        wire::decode_status_request(&connection.inbound.read_packet().await?).map_err(malformed)?;
+        let first = connection.inbound.read_packet().await?;
+        if wire::decode_status_request(&first).is_err() {
+            // `ServerStatusPacketListenerImpl.handlePingRequest`: a ping may
+            // be the first request — answer it with the pong, then close.
+            let nonce = wire::decode_ping(&first).map_err(malformed)?;
+            connection.outbound.send(&wire::pong(nonce)).await?;
+            context.pong_sent();
+            return connection.outbound.shutdown().await;
+        }
         let count = self.metrics.active_sessions.load(Relaxed);
         connection
             .outbound

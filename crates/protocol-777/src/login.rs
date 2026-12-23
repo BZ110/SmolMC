@@ -130,6 +130,22 @@ pub fn disconnect_login(reason: &str) -> Vec<u8> {
     out.finish()
 }
 
+/// `LoginDisconnect` with a translatable reason and a single version
+/// argument (`ServerHandshakePacketListenerImpl.beginLogin` passes the
+/// server version as the sole component argument).
+pub fn disconnect_login_versioned(key: &str, version: &str) -> Vec<u8> {
+    let mut out = Encoder::new(0);
+    out.string(&serde_json::json!({ "translate": key, "with": [version] }).to_string());
+    out.finish()
+}
+
+/// `LoginDisconnect` with a bare translatable reason (no arguments).
+pub fn disconnect_login_key(key: &str) -> Vec<u8> {
+    let mut out = Encoder::new(0);
+    out.string(&serde_json::json!({ "translate": key }).to_string());
+    out.finish()
+}
+
 /// Common/config/play disconnect uses an anonymous NBT string text component.
 /// Callers provide only fixed, bounded ASCII diagnostic text.
 pub fn disconnect_common(id: i32, reason: &str) -> Vec<u8> {
