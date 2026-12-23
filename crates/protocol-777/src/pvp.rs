@@ -1157,6 +1157,32 @@ pub fn abilities() -> Vec<u8> {
 pub fn attributes(id: i32, main: Item) -> Vec<u8> {
     attributes_with_speed(id, main, 0.1f64)
 }
+/// `ClientboundUpdateAttributesPacket` (0x86) with explicit per-attribute
+/// snapshots. `ClientboundUpdateAttributesPacket.STREAM_CODEC`: VarInt entity
+/// id, then `AttributeSnapshot.STREAM_CODEC.apply(ByteBufCodecs.list(128))`;
+/// each snapshot is `Attribute.STREAM_CODEC` (the attribute registry VarInt
+/// id), `ByteBufCodecs.DOUBLE` base, then the modifier collection
+/// (`MODIFIER_STREAM_CODEC`: Identifier, DOUBLE amount, `Operation.STREAM_CODEC`
+/// VarInt id — ADD_VALUE 0, ADD_MULTIPLIED_BASE 1, ADD_MULTIPLIED_TOTAL 2).
+/// The server builds the collection from `AttributeMap.getAttributesToSync`
+/// (`ServerEntity.sendDirtyEntityData`), carrying each instance's base value
+/// and its full modifier set (`AttributeInstance.getModifiers`).
+pub fn attributes_snapshot(id: i32, snapshots: &[(i32, f64, Vec<(&str, f64, i32)>)]) -> Vec<u8> {
+    let mut o = Encoder::new(0x86);
+    o.varint(id);
+    o.varint(snapshots.len() as i32);
+    for (attribute, base, modifiers) in snapshots {
+        o.varint(*attribute);
+        o.raw(&base.to_be_bytes());
+        o.varint(modifiers.len() as i32);
+        for (name, amount, op) in modifiers {
+            o.string(name);
+            o.raw(&amount.to_be_bytes());
+            o.varint(*op);
+        }
+    }
+    o.finish()
+}
 pub fn attributes_with_speed(id: i32, main: Item, move_speed: f64) -> Vec<u8> {
     let mut o = Encoder::new(0x86);
     o.varint(id);

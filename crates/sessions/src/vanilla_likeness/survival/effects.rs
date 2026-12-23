@@ -530,11 +530,6 @@ attribute_modifier! {
     slowness_0_attribute_modifier: "slowness", amp = 0, attribute = "movement_speed", base = 0.10000000149011612, id = "minecraft:effect.slowness", amount = -0.15000000596046448, op = 2;
     /// VANILLA: slowness amp 3 → -0.15000000596046448 × 4.
     slowness_3_attribute_modifier: "slowness", amp = 3, attribute = "movement_speed", base = 0.10000000149011612, id = "minecraft:effect.slowness", amount = -0.15000000596046448 * 4.0, op = 2;
-    /// VANILLA: MobEffects.HASTE: attack_speed (syncable, base 4.0)
-    ///   +0.10000000149011612 × (amp + 1), op 2. Empty hands → no other modifier.
-    haste_0_attribute_modifier: "haste", amp = 0, attribute = "attack_speed", base = 4.0, id = "minecraft:effect.haste", amount = 0.10000000149011612, op = 2;
-    /// VANILLA: MobEffects.MINING_FATIGUE: attack_speed -0.10000000149011612 × (amp + 1), op 2.
-    mining_fatigue_2_attribute_modifier: "mining_fatigue", amp = 2, attribute = "attack_speed", base = 4.0, id = "minecraft:effect.mining_fatigue", amount = -0.10000000149011612 * 3.0, op = 2;
     /// VANILLA: MobEffects.JUMP_BOOST: safe_fall_distance (base 3.0) +1.0 × (amp + 1), op 0.
     jump_boost_1_attribute_modifier: "jump_boost", amp = 1, attribute = "safe_fall_distance", base = 3.0, id = "minecraft:effect.jump_boost", amount = 2.0, op = 0;
     /// VANILLA: MobEffects.HEALTH_BOOST: max_health (base 20) +4.0 × (amp + 1), op 0.
@@ -545,6 +540,94 @@ attribute_modifier! {
     luck_0_attribute_modifier: "luck", amp = 0, attribute = "luck", base = 0.0, id = "minecraft:effect.luck", amount = 1.0, op = 0;
     /// VANILLA: MobEffects.UNLUCK: luck -1.0 × (amp + 1), op 0.
     unluck_0_attribute_modifier: "unluck", amp = 0, attribute = "luck", base = 0.0, id = "minecraft:effect.unluck", amount = -1.0, op = 0;
+}
+/// VANILLA: MobEffects.HASTE (`MobEffects.java:18`): attack_speed (syncable,
+///   base 4.0, `Attributes.java:16`) modifier `minecraft:effect.haste`
+///   +0.10000000149011612 × (amp + 1), ADD_MULTIPLIED_TOTAL (op 2). The
+///   fixture default kit holds an iron sword in the main hand
+///   (`Inventory::default`, `inventory.rs:208-212`); its `base_attack_speed`
+///   modifier ((double) -2.4F, `ToolMaterial.java:41-51` + `Items.java:1317`,
+///   ADD_VALUE op 0, id `Item.java:129`) is a transient instance modifier
+///   (`LivingEntity.collectEquipmentChanges:3139-3147`) and
+///   `AttributeInstance.getModifiers` (`AttributeInstance.java:61-63`) puts
+///   EVERY instance modifier on the wire snapshot
+///   (`ClientboundUpdateAttributesPacket.java:34`).
+/// EXPECT: snapshot {attack_speed, base 4.0, [(minecraft:base_attack_speed,
+///   -2.4000000953674316, 0), (minecraft:effect.haste,
+///   0.10000000149011612, 2)]} (equipment modifier first: insertion order).
+/// DETECTS: missing/duplicated effect modifier, dropped equipment modifier,
+///   wrong op or amount scaling.
+/// LIMITS: amendment 2026-12-22 (G-A): prior EXPECT omitted the equipment
+///   modifier ("empty hands") while the fixture kit gives an iron sword; the
+///   amended bytes are the captured left stream of the pre-amendment failing
+///   run (shard-ttlu7i9s), verified faithful against the cited sources.
+#[tokio::test(start_paused = true)]
+async fn haste_0_attribute_modifier() {
+    let (s, a, _t0, m) = given(20.0, "haste", 0, 600).await;
+    s.tick(2).await;
+    let ev = a.events_since(m);
+    let snap = last_attribute(&ev, a.entity(), "attack_speed");
+    let want = AttributeSnapshot {
+        attribute: vanilla::attribute("attack_speed"),
+        base: 4.0,
+        modifiers: vec![
+            (
+                "minecraft:base_attack_speed".to_string(),
+                -2.4000000953674316,
+                0,
+            ),
+            ("minecraft:effect.haste".to_string(), 0.10000000149011612, 2),
+        ],
+    };
+    assert_eq!(
+        snap,
+        Some(want),
+        "UpdateAttributes attack_speed after haste amp 0; context:\n{}",
+        ctx(&ev)
+    );
+}
+/// VANILLA: MobEffects.MINING_FATIGUE (`MobEffects.java:19`): attack_speed
+///   modifier `minecraft:effect.mining_fatigue` -0.10000000149011612 ×
+///   (amp + 1), ADD_MULTIPLIED_TOTAL (op 2); amp 2 → -0.30000000447034836.
+///   The fixture kit's iron sword equipment modifier belongs in the snapshot
+///   exactly as in `haste_0_attribute_modifier` above (transient instance
+///   modifier, `AttributeInstance.java:61-63`).
+/// EXPECT: snapshot {attack_speed, base 4.0, [(minecraft:base_attack_speed,
+///   -2.4000000953674316, 0), (minecraft:effect.mining_fatigue,
+///   -0.30000000447034836, 2)]}.
+/// DETECTS: missing/duplicated effect modifier, dropped equipment modifier,
+///   wrong op or amp scaling (×3).
+/// LIMITS: amendment 2026-12-22 (G-A): prior EXPECT omitted the equipment
+///   modifier; amended bytes are the captured left stream of the
+///   pre-amendment failing run (shard-ttlu7i9s), verified faithful.
+#[tokio::test(start_paused = true)]
+async fn mining_fatigue_2_attribute_modifier() {
+    let (s, a, _t0, m) = given(20.0, "mining_fatigue", 2, 600).await;
+    s.tick(2).await;
+    let ev = a.events_since(m);
+    let snap = last_attribute(&ev, a.entity(), "attack_speed");
+    let want = AttributeSnapshot {
+        attribute: vanilla::attribute("attack_speed"),
+        base: 4.0,
+        modifiers: vec![
+            (
+                "minecraft:base_attack_speed".to_string(),
+                -2.4000000953674316,
+                0,
+            ),
+            (
+                "minecraft:effect.mining_fatigue".to_string(),
+                -0.30000000447034836,
+                2,
+            ),
+        ],
+    };
+    assert_eq!(
+        snap,
+        Some(want),
+        "UpdateAttributes attack_speed after mining_fatigue amp 2; context:\n{}",
+        ctx(&ev)
+    );
 }
 /// VANILLA: onEffectsRemoved → MobEffect.removeAttributeModifiers; the
 ///   attribute becomes dirty and is re-sent without the modifier.

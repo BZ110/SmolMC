@@ -1671,7 +1671,12 @@ impl InstanceDir {
         }
         packets.extend(breaks);
         if let Some((ids, speed_pkt)) = cleared {
-            let mut own = vec![speed_pkt];
+            let mut own = Vec::new();
+            // Empty when no active effect touches a syncable attribute —
+            // vanilla sends no UpdateAttributes when nothing is dirty.
+            if !speed_pkt.is_empty() {
+                own.push(speed_pkt);
+            }
             if !ids.is_empty() {
                 packets.push(pvp::effect_particles(target, &[], false));
             }
@@ -4836,6 +4841,7 @@ impl InstanceDir {
                     dmg = Some((harm, dtype));
                 }
             } else {
+                let attr_pre = game.effect_attr_signature();
                 let res = game.effects.apply(
                     id,
                     kind,
@@ -4852,8 +4858,13 @@ impl InstanceDir {
                 if res.absorption_changed {
                     game.defer_absorption_sync(now);
                 }
-                if res.speed_changed {
-                    own.push(game.speed_packet(id));
+                // `LivingEntity.onEffectAdded`/`onEffectUpdated` dirty the
+                // effect's registered attributes; `ServerEntity
+                // .sendDirtyEntityData` syncs the dirty syncable instances.
+                if res.speed_changed || game.effect_attr_signature() != attr_pre {
+                    if let Some(pkt) = game.effect_attributes_packet(id, &attr_pre) {
+                        own.push(pkt);
+                    }
                 }
                 if res.flags_changed {
                     bcast.push(pvp::entity_shared_flags(id, game.shared_flags()));
@@ -4920,6 +4931,15 @@ impl InstanceDir {
         };
         let (ids, speed_pkt, abs_pkt, flags_pkt) = {
             let mut game = shared.lock().unwrap();
+            // `LivingEntity.removeAllEffects` (`LivingEntity.java:1021-1033`)
+            // strips every effect modifier (`onEffectsRemoved` →
+            // `MobEffect.removeAttributeModifiers`), then `refreshDirtyAttributes`
+            // resyncs the dirtied instances WITHOUT the removed modifiers
+            // (`ClientboundUpdateAttributesPacket.AttributeSnapshot` writes the
+            // base as a full `DOUBLE` plus the instance's remaining modifier
+            // set). The pre-clear signature names the attributes to resync;
+            // post-clear their modifier list is empty.
+            let attr_pre = game.effect_attr_signature();
             let ids = game.effects.clear();
             let abs_pkt = (game.last_synced_absorption != 0.0).then(|| {
                 game.last_synced_absorption = 0.0;
@@ -4927,22 +4947,15 @@ impl InstanceDir {
             });
             (
                 ids,
-                // `LivingEntity.removeAllEffects` (`LivingEntity.java:1021-1033`)
-                // strips every effect modifier, then `refreshDirtyAttributes`
-                // resyncs `MOVEMENT_SPEED`. The resynced base is the player's
-                // attribute base — `Player.createAttributes`
-                // (`Player.java:210`): `Attributes.MOVEMENT_SPEED,
-                // 0.10000000149011612D` (= `(double) 0.1F`), with NO modifiers
-                // (`ClientboundUpdateAttributesPacket.AttributeSnapshot` writes
-                // the base as a full `DOUBLE`). `speed_packet`'s folded
-                // `speed_attribute()` would carry the f64 `0.1` base instead,
-                // which is a different double than vanilla's `0.10000000149011612`.
-                pvp::attributes_with_speed(id, game.inventory.main(), 0.10000000149011612),
+                game.effect_attributes_packet(id, &attr_pre),
                 abs_pkt,
                 pvp::entity_shared_flags(id, game.shared_flags()),
             )
         };
-        let mut own = vec![speed_pkt];
+        let mut own = Vec::new();
+        if let Some(pkt) = speed_pkt {
+            own.push(pkt);
+        }
         let mut bcast = vec![flags_pkt];
         if !ids.is_empty() {
             bcast.push(pvp::effect_particles(id, &[], false));
@@ -7407,6 +7420,7 @@ impl InstanceDir {
                 let mut own = Vec::new();
                 let mut bcast = Vec::new();
                 let mut hits: Vec<(f32, i32)> = Vec::new();
+                let attr_pre = game.effect_attr_signature();
                 let tick = game.effects.tick(id, now);
                 for eid in &tick.expired_ids {
                     own.push(smolmc_protocol_777::ui::remove_mob_effect(id, *eid));
@@ -7454,8 +7468,14 @@ impl InstanceDir {
                 if tick.absorption_changed {
                     game.defer_absorption_sync(now);
                 }
-                if tick.speed_changed {
-                    own.push(game.speed_packet(id));
+                // Expiry/upgrade dirties the effect's registered attributes
+                // (`LivingEntity.onEffectsRemoved`/`onEffectUpdated` →
+                // `refreshDirtyAttributes`); the resync carries the post-state
+                // modifiers (empty once the effect is gone).
+                if tick.speed_changed || game.effect_attr_signature() != attr_pre {
+                    if let Some(pkt) = game.effect_attributes_packet(id, &attr_pre) {
+                        own.push(pkt);
+                    }
                 }
                 if tick.flags_changed {
                     bcast.push(pvp::entity_shared_flags(id, game.shared_flags()));

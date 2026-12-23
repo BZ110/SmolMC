@@ -1174,12 +1174,189 @@ impl State {
             self.fall_distance
         }
     }
+    /// `MobEffects` attribute registrations whose attribute is client-syncable
+    /// (`MobEffects.java:16-42`; syncable = `Attributes.java`
+    /// `setSyncable(true)` — `AttributeMap.onAttributeModified` only adds the
+    /// instance to `attributesToSync` when `isClientSyncable`). Fields: effect
+    /// kind, attribute registry id (`Attributes.java` registration order),
+    /// modifier id, base amount, operation id (`AttributeModifier.Operation`:
+    /// ADD_VALUE 0, ADD_MULTIPLIED_BASE 1, ADD_MULTIPLIED_TOTAL 2), attribute
+    /// base value. The unsynced registrations (STRENGTH/WEAKNESS →
+    /// attack_damage, INVISIBILITY → waypoint_transmit_range) are absent on
+    /// purpose: their modifiers never appear in
+    /// `ClientboundUpdateAttributesPacket`.
+    const EFFECT_ATTRS: &[(crate::effects::EffectKind, i32, &'static str, f64, i32, f64)] = &[
+        // `Attributes.MOVEMENT_SPEED` id 26; player base `(double) 0.1F` =
+        // 0.10000000149011612 (`Player.createAttributes`, `Player.java:210`).
+        (
+            crate::effects::EffectKind::Speed,
+            26,
+            "minecraft:effect.speed",
+            0.20000000298023224,
+            2,
+            0.10000000149011612,
+        ),
+        (
+            crate::effects::EffectKind::Slowness,
+            26,
+            "minecraft:effect.slowness",
+            -0.15000000596046448,
+            2,
+            0.10000000149011612,
+        ),
+        // `Attributes.ATTACK_SPEED` id 5, base 4.0 (`Attributes.java:16`,
+        // `Attributes.DEFAULT_ATTACK_SPEED`).
+        (
+            crate::effects::EffectKind::Haste,
+            5,
+            "minecraft:effect.haste",
+            0.10000000149011612,
+            2,
+            4.0,
+        ),
+        (
+            crate::effects::EffectKind::MiningFatigue,
+            5,
+            "minecraft:effect.mining_fatigue",
+            -0.10000000149011612,
+            2,
+            4.0,
+        ),
+        // `Attributes.SAFE_FALL_DISTANCE` id 29, base 3.0 (`Attributes.java:40`).
+        (
+            crate::effects::EffectKind::JumpBoost,
+            29,
+            "minecraft:effect.jump_boost",
+            1.0,
+            0,
+            3.0,
+        ),
+        // `Attributes.MAX_HEALTH` id 23, base 20.0 (`Attributes.java:34`).
+        (
+            crate::effects::EffectKind::HealthBoost,
+            23,
+            "minecraft:effect.health_boost",
+            4.0,
+            0,
+            20.0,
+        ),
+        // `Attributes.MAX_ABSORPTION` id 22, base 0.0 (`Attributes.java:33`).
+        (
+            crate::effects::EffectKind::Absorption,
+            22,
+            "minecraft:effect.absorption",
+            4.0,
+            0,
+            0.0,
+        ),
+        // `Attributes.LUCK` id 21, base 0.0 (`Attributes.java:32`).
+        (
+            crate::effects::EffectKind::Luck,
+            21,
+            "minecraft:effect.luck",
+            1.0,
+            0,
+            0.0,
+        ),
+        (
+            crate::effects::EffectKind::Unluck,
+            21,
+            "minecraft:effect.unluck",
+            -1.0,
+            0,
+            0.0,
+        ),
+    ];
+    /// Change signature for `ClientboundUpdateAttributesPacket` emission:
+    /// sorted `(effect registry id, amplifier)` over the active effects that
+    /// carry a syncable attribute modifier. Vanilla syncs an attribute only
+    /// while its instance is dirty (`AttributeMap.getAttributesToSync`); an
+    /// effect add/update/removal dirties exactly its registered attributes
+    /// (`LivingEntity.onEffectAdded`/`onEffectUpdated`/`onEffectsRemoved` →
+    /// `MobEffect.addAttributeModifiers`/`removeAttributeModifiers`), and a
+    /// no-change re-application does not (`MobEffectInstance.update` false →
+    /// no `onEffectUpdated` refresh).
+    pub fn effect_attr_signature(&self) -> Vec<(i32, i32)> {
+        let mut sig: Vec<(i32, i32)> = self
+            .effects
+            .entries
+            .iter()
+            .filter(|e| Self::EFFECT_ATTRS.iter().any(|(k, ..)| *k == e.kind))
+            .map(|e| (e.kind.id(), i32::from(e.amplifier)))
+            .collect();
+        sig.sort_unstable();
+        sig
+    }
+    /// `ClientboundUpdateAttributesPacket` for the attributes touched by
+    /// `pre` (the signature captured before a change) and the current effect
+    /// state: one snapshot per attribute — registry id, base value
+    /// (`/attribute ... base set` override, else the vanilla default), and
+    /// the instance's full modifier set: the main-hand equipment modifier
+    /// first when the attribute is ATTACK_SPEED (`LivingEntity
+    /// .collectEquipmentChanges` adds the item's `base_attack_speed` as a
+    /// transient modifier — `ToolMaterial.java:41-51`, `Item.java:129` —
+    /// and `AttributeInstance.getModifiers` returns every modifier), then
+    /// the active effects' modifiers in application order, each scaled by
+    /// `amount × (amplifier + 1)` (`MobEffect.AttributeTemplate.create`,
+    /// `MobEffect.java:214-218`). `None` when nothing is affected — vanilla
+    /// sends no packet when `attributesToSync` is empty
+    /// (`ServerEntity.sendDirtyEntityData`, `ServerEntity.java:421-428`).
+    pub fn effect_attributes_packet(&self, id: i32, pre: &[(i32, i32)]) -> Option<Vec<u8>> {
+        let mut attrs: Vec<i32> = Vec::new();
+        for &(kind_id, _) in pre {
+            for (k, attr, ..) in Self::EFFECT_ATTRS {
+                if k.id() == kind_id && !attrs.contains(attr) {
+                    attrs.push(*attr);
+                }
+            }
+        }
+        for e in &self.effects.entries {
+            for (k, attr, ..) in Self::EFFECT_ATTRS {
+                if *k == e.kind && !attrs.contains(attr) {
+                    attrs.push(*attr);
+                }
+            }
+        }
+        if attrs.is_empty() {
+            return None;
+        }
+        attrs.sort_unstable();
+        let equipment = self.inventory.main().speed_modifier();
+        let mut snapshots: Vec<(i32, f64, Vec<(&str, f64, i32)>)> = Vec::new();
+        for &attr in &attrs {
+            let default_base = Self::EFFECT_ATTRS
+                .iter()
+                .find(|(_, a, ..)| *a == attr)
+                .map(|(_, _, _, _, _, b)| *b)
+                .unwrap_or(0.0);
+            let base = self.attr_base.get(&attr).copied().unwrap_or(default_base);
+            let mut mods: Vec<(&str, f64, i32)> = Vec::new();
+            if attr == crate::item_attrs::ATTR_ATTACK_SPEED {
+                if let Some(v) = equipment {
+                    mods.push(("minecraft:base_attack_speed", v as f64, 0));
+                }
+            }
+            for e in &self.effects.entries {
+                if let Some((_, ea, mid, amount, op, _)) =
+                    Self::EFFECT_ATTRS.iter().find(|(k, ..)| *k == e.kind)
+                    && *ea == attr
+                {
+                    mods.push((mid, *amount * (f64::from(e.amplifier) + 1.0), *op));
+                }
+            }
+            snapshots.push((attr, base, mods));
+        }
+        Some(smolmc_protocol_777::pvp::attributes_snapshot(
+            id, &snapshots,
+        ))
+    }
+    /// The current affected-attribute `UpdateAttributes` packet; an empty
+    /// `Vec` when no active effect touches a syncable attribute. The resume
+    /// path only calls this when the movement speed differs from the base,
+    /// so the packet is non-empty there.
     pub fn speed_packet(&self, id: i32) -> Vec<u8> {
-        smolmc_protocol_777::pvp::attributes_with_speed(
-            id,
-            self.inventory.main(),
-            self.effects.speed_attribute(),
-        )
+        self.effect_attributes_packet(id, &self.effect_attr_signature())
+            .unwrap_or_default()
     }
     /// A hit from a client packet (melee): vanilla handles packets at the
     /// start of the tick, before `baseTick` decrements the damage cooldown.
