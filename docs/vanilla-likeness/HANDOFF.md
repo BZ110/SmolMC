@@ -1,5 +1,84 @@
 # vanilla-likeness HANDOFF (resume here)
 
+## SURVIVAL CAMPAIGN CLOSED — hunger_gaps + attribute cluster + F1b, 2026-12-23
+
+The Survival-area parity expansion ran end to end in IMPLEMENT mode
+(user-authorized production fixes), all slices pushed:
+
+- **SUR-08** S3-air/S3-fall slice (2026-12-22, earlier cycle).
+- **SUR-09** hunger_gaps Group A — SetVitals arming (`11cfb00`; validator
+  ACCEPT zero residuals, mutations 7/7).
+- **SUR-10** attribute G-A (`6289520`; shard 384P/13F zero new reds,
+  mutations 5/5).
+- **SUR-11** Group B persistence + join arming + SMOLWS09 additive save gate
+  (`7a2030c`; validator ACCEPT A-H; `check_world_save.py` EXIT=0; mutations
+  httl1w1h/94ksq_xc killed, w7ednni2 recorded survival — `arm_food_tick`
+  internal guard).
+- **SUR-12** attribute G-B/G-C — duration resync + vanilla-order mining
+  (`b16df95`; validator ACCEPT-with-items, P1 closed; mutations wtaobtvg/
+  6tme9vya/c5srffqp killed, tyfnvrs6 recorded survival — L2 k-window).
+- **SUR-13** F1b — suppress pre-damage move-path food sync; starvation
+  ordering (`c1ebf9b`; validator ACCEPT-with-items, items closed; mutations
+  5d1ziols/psfgk46j/povhlvqh + M5 re-run w3lp1qvq killed; area gate
+  389P/10F zero new reds).
+- **SUR-14** suspicious stew component ty-55 + eat-branch application
+  (`65a8d6b`; validator ACCEPT-with-items, all 3 items closed; mutations 4/4
+  8bsn6wy1/5a4urcnk/38telrlo/82xbb6h3; components 37/37).
+- **SUR-15** hunger_gaps Group C — creative eating + non-survival SetHealth
+  wire (`802db05`; validator ACCEPT + reconstruction re-audit ACCEPT;
+  mutations 4/4 82ijqebm/x7ekm87g/39o8yphq/kqpijde2 incl. amendment
+  non-vacuity; eating 71/71).
+
+SUR-07 stays PARTIAL (sub-gaps 1/3/4 fixed via SUR-09/11/14; remainder
+recorded in `areas/survival.md`).
+
+**Validator firewall closure**: the creative-row row-558 assertion amendment
+(`slot.is_empty()` → `("bread", 1)` — vanilla creative does NOT consume;
+`ItemStack.consume` `hasInfiniteMaterials` gate, Player.java:1282-1284
+instabuild) carries its unz citation chain + exact post-fix stream provenance
+in the SUR-15 area row.
+
+**Disaster recovery**: an external /tmp wipe destroyed all author copies
+mid-campaign. SUR-13's chain control row was lost pre-compaction; it was
+re-authored fresh (unz-grounded, first-run green, firewall clean), re-killed
+under M5 (w3lp1qvq), and passed a fresh scoped validator audit (ACCEPT, no
+items) pinned to the audited bytes.
+
+**Stock differential**: N/A for the survival vitals/effects slices —
+`fixture_vitals` is SmolMC-control-plane only (survival.md control-plane
+note); recorded per AGENT_DEBRIEF §8 instead of per-row.
+
+**Residuals / follow-ups (no authorization claimed)**:
+- Recorded earlier: L1 hidden-upgrade ambient flag; L2 optional
+  stage-progression row; regen-timer continuation on rejoin; F4/F5 latent;
+  SUR-10 join full-sync + equipment-change emission.
+- Adventure-mode eating gap (SUR-15 validator item 3, pre-existing): vanilla
+  `isSurvival` includes ADVENTURE (GameType.java:95-97); SmolMC crafting-off +
+  adventure blocks eating.
+- L4 harness flakes (recorded, never amended into production claims):
+  `air::air_regenerates_four_per_tick`, `food::exhaustion_is_capped_at_40`
+  (green exact-rerun on identical bytes, test-gtmw_0h1).
+- Expected-survival mutants recorded as sensitivity gaps: w7ednni2, tyfnvrs6
+  (above); stew bound mutants closed by the SUR-14 unit tests.
+- Survival sweep residual reds (inherited set): resistance, levitation
+  fly-kick, damage_taken PVP, fall::absorption.
+
+**Full-suite gate**: integrated-tree run (`vanilla_likeness::`, single-
+threaded, HEAD `c1ebf9b`) reached 12,829/16,310 (78.7%) before the 4-hour
+runner cap (SIGTERM; log `close-fullsuite/full-vl.log`; an earlier unfiltered
+attempt was aborted for scope error — `full-ABORTED-unfiltered.log`).
+Coverage included every campaign-adjacent area: **survival 399 tests → 4
+reds = exactly the inherited residual set** (resistance, levitation fly-kick,
+damage_taken PVP, fall::absorption; both L4 flakes — air regen + food cap —
+green); protocol 257 → 64 reds, all registered families (BUN bundle = open
+ID, JOIN-04 policy red, differential, air_effects) — no SetHealth/component
+regressions; combat 5 reds = respawn-edge family, unrelated to campaign
+hunks. The bulk (2,501 crafting + 1,955 blocks + 908 entities + 288 items +
+157 world reds) is at inherited defect-report scale — blocks/crafting
+matrices dominate; the lane's same-era full run is the cross-check.
+Uncovered gap: world-family tail (no code shared with the campaign slices).
+**Verdict: zero new reds attributable to SUR-08..SUR-15.**
+
 ## PROTOCOL DEFECT-REMEDIATION CAMPAIGN CLOSED — 37/44 fixed, 2026-12-24
 
 The 44 protocol defect IDs recorded by the oracle wave (waves 1–5,
