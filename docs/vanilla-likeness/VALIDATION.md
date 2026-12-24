@@ -1,5 +1,17 @@
 # Independent Vanilla Parity Validation Ledger
 
+## Survival parity campaign wave, 2026-12-23/24
+
+**All slices gated — automated non-author review, NOT independent human review.** Covers SUR-08..SUR-15 (hunger_gaps Groups A–D, attribute cluster G-A/G-B/G-C, F1b move-path ordering): `11cfb00`, `6289520`, `7a2030c`, `b16df95`, `c1ebf9b`, `65a8d6b`, `802db05`.
+
+- **Gate-1 (automated non-author review):** fresh non-author validators per slice: Group A ACCEPT zero residuals; attribute G-A ACCEPT; Group B ACCEPT (A–H); G-B/G-C ACCEPT-with-items (P1 closed); F1b ACCEPT-with-items (items closed; its control row was lost in an external /tmp wipe, re-authored under firewall, and passed a fresh scoped audit ACCEPT no items); stew ACCEPT-with-items (all 3 items closed); Group C ACCEPT + reconstruction re-audit ACCEPT (source-equivalent).
+- **Gate-2 (SmolMC):** combined shard-bfp066cd 8/8; eating 71/71; survival sweep 391P/6F (5 inherited reds + 1 flake); full-suite gate on the integrated tree reached 12,829/16,310 before the 4-hour runner cap — zero new reds attributable to the campaign (survival reds = exactly the inherited 4; both L4 flakes green).
+- **Gate-3 (Live unmodified Stock 26.3):** N/A — `fixture_vitals` is SmolMC-control-plane only (survival.md control-plane note; AGENT_DEBRIEF §8).
+- **Gate-4 (Mutations):** Group C 4/4 KILLED (`82ijqebm`/`x7ekm87g`/`39o8yphq`/`kqpijde2` — the last proves the row-558 amendment non-vacuous); stew 4/4 (`8bsn6wy1`/`5a4urcnk`/`38telrlo`/`82xbb6h3`); F1b 4/4 (`5d1ziols`/`psfgk46j`/`povhlvqh` + M5 re-run `w3lp1qvq`); attribute 5/5 + `wtaobtvg`/`6tme9vya`/`c5srffqp` (`tyfnvrs6` recorded survival); Group B `httl1w1h`/`94ksq_xc` (`w7ednni2` recorded survival).
+- **Firewall closure:** the row-558 amendment (creative eating does NOT consume the stack) carries its unz citation chain + exact post-fix stream provenance in the SUR-15 area row.
+
+Per-slice detail: [areas/survival.md](areas/survival.md); campaign close: [HANDOFF](HANDOFF.md).
+
 ## Entity expansion wave on 32c9cce, 2026-12-15
 
 **Gate-1 validated — `ACCEPT_WITH_RESIDUALS` (blocking set EMPTY; automated non-author review, NOT independent human review).** Covers `edge_bucket2`, `edge_shear2`, `edge_tax_amphibian`, and `edge_tax_monsters_melee` (41 dual scenario pairs + 6 offline checks = 88 tests).
