@@ -3362,6 +3362,7 @@ impl Service {
                     };
                     let vehicle = g.vehicle;
                     g.vehicle = None;
+                    g.vehicle_passengers.clear();
                     g.mounted_at = None;
                     g.vehicle_motion = [0.; 3];
                     drop(g);
@@ -4695,6 +4696,48 @@ impl Service {
                         commands::execute(self, &source, &command, &mut out, &mut deferred);
                         out.to_source.retain(|p| link.accepts(p));
                         deadline(5, send_packets(&mut connection.outbound, &out.to_source)).await?;
+                    }
+                    continue;
+                }
+                Some(0x03) => {
+                    // `ServerboundSelectBundleItemPacket` (:14,24-27): VarInt
+                    // slotId, VarInt selectedItemIndex; the constructor
+                    // rejects `selectedItemIndex < -1` (IAE → IdDispatchCodec
+                    // decode failure). `setSelectedBundleItemIndex`
+                    // (`AbstractContainerMenu.java:371-378`) bounds the slot
+                    // to the menu's 46 slots (out-of-range: silent no-op) and
+                    // `Mutable.toggleSelectedItem` (`BundleContents.java:
+                    // 277-279`) toggles: the same index or an out-of-bounds
+                    // index clears to -1. No container sync on this path
+                    // (`BundleItem.java:100,117,146,161` contrast).
+                    let mut r = Reader::new(&packet[1..]);
+                    let pair = r
+                        .varint()
+                        .and_then(|slot| r.varint().map(|index| (slot, index)));
+                    let Some((slot, index)) = pair.ok().filter(|(_, index)| *index >= -1) else {
+                        deadline(
+                            5,
+                            connection
+                                .outbound
+                                .send(&social::decode_failure("bundle_item_selected")),
+                        )
+                        .await?;
+                        return Err(social::closed("bundle select decode failure"));
+                    };
+                    if (0..46).contains(&slot)
+                        && let Some(game) = &game
+                    {
+                        let mut g = game.lock().unwrap();
+                        let held = g.inventory.slots[slot as usize];
+                        if let Some(len) = crate::replication::items::bundle_contents_len(held) {
+                            let cur = g.bundle_selected;
+                            g.bundle_selected = if cur != index && (0..len as i32).contains(&index)
+                            {
+                                index
+                            } else {
+                                -1
+                            };
+                        }
                     }
                     continue;
                 }

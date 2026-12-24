@@ -52,6 +52,9 @@ pub mod ty {
     pub const SUSPICIOUS_STEW_EFFECTS: u16 = 55;
     /// `DataComponents.CHARGED_PROJECTILES` (`TYPE_NAMES` index 51).
     pub const CHARGED_PROJECTILES: u16 = 51;
+    /// `DataComponents.BUNDLE_CONTENTS` (`TYPE_NAMES` index 52, between
+    /// `charged_projectiles` 51 and `potion_contents` 53).
+    pub const BUNDLE_CONTENTS: u16 = 52;
     /// `DataComponents.FIREWORKS` (`TYPE_NAMES` index 71).
     pub const FIREWORKS: u16 = 71;
     /// Number of registered component types.
@@ -840,6 +843,18 @@ fn validate(t: u16, r: &mut Reader<'_>) -> Result<(), E> {
             for _ in 0..bounded(r, 0, 256)? {
                 bounded(r, 0, MOB_EFFECT_COUNT - 1)?;
                 r.varint()?;
+            }
+        }
+        ty::BUNDLE_CONTENTS => {
+            // `BundleContents.STREAM_CODEC` (`BundleContents.java:39-44`):
+            // a list of `ItemStackTemplate` — per template VarInt item id,
+            // VarInt count, VarInt added, VarInt removed
+            // (`ItemStackTemplate.java:24-27`).
+            for _ in 0..bounded(r, 0, 64)? {
+                bounded(r, 0, i32::MAX)?;
+                bounded(r, 0, 99)?;
+                bounded(r, 0, 99)?;
+                bounded(r, 0, 99)?;
             }
         }
         _ => return Err(E::UnexpectedPacket),

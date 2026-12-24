@@ -207,6 +207,61 @@ impl Drops {
         self.entities.values().map(|item| item.expires).min()
     }
 }
+/// `BundleContents` wire helpers (BUN-02): the `bundle_contents` patch
+/// payload is the raw `BundleContents.STREAM_CODEC` list — VarInt count,
+/// then per template VarInt item, VarInt count, VarInt added, VarInt
+/// removed (`ItemStackTemplate.java:24-27`). `added`/`removed` are
+/// template bookkeeping; the throw path keeps them zero.
+pub(crate) fn parse_bundle_contents(item: pvp::Item) -> Option<Vec<(i32, i32)>> {
+    let bytes = item
+        .patch()?
+        .get(smolmc_protocol_777::components::ty::BUNDLE_CONTENTS)?;
+    let mut r = crate::Reader::new(bytes);
+    let count = r.varint().ok()?;
+    if !(0..=64).contains(&count) {
+        return None;
+    }
+    let mut items = Vec::new();
+    for _ in 0..count {
+        let id = r.varint().ok()?;
+        let n = r.varint().ok()?;
+        r.varint().ok()?;
+        r.varint().ok()?;
+        items.push((id, n));
+    }
+    r.finish().ok()?;
+    Some(items)
+}
+
+pub(crate) fn bundle_contents_len(item: pvp::Item) -> Option<usize> {
+    parse_bundle_contents(item).map(|items| items.len())
+}
+
+pub(crate) fn encode_bundle_contents(items: &[(i32, i32)]) -> Vec<u8> {
+    fn put(out: &mut Vec<u8>, mut v: i32) {
+        loop {
+            let mut b = (v & 0x7f) as u8;
+            v >>= 7;
+            if v != 0 {
+                b |= 0x80;
+                out.push(b);
+            } else {
+                out.push(b);
+                break;
+            }
+        }
+    }
+    let mut out = Vec::new();
+    put(&mut out, items.len() as i32);
+    for (id, n) in items {
+        put(&mut out, *id);
+        put(&mut out, *n);
+        put(&mut out, 0);
+        put(&mut out, 0);
+    }
+    out
+}
+
 fn cell(p: [f64; 3]) -> ChunkPos {
     ChunkPos {
         x: (p[0] / 16.).floor() as i32,

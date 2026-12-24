@@ -1200,6 +1200,7 @@ impl Directory {
                 index.item_tick(now);
                 index.sim_tick(now);
                 index.sim_tick_spear_use(now);
+                index.sim_tick_bundle_use(now);
                 if let Some(ctx) = index.world_ctx() {
                     index.sim_tick_mobs(&ctx, now);
                 }
@@ -1255,6 +1256,9 @@ impl Directory {
                 // `LivingEntity.updateUsingItem`: a spear in use runs its
                 // contact pass every tick, so the instance must keep ticking.
                 || i.has_active_spear_use()
+                // `LivingEntity.updateUsingItem`: a bundle in use runs its
+                // `onUseTick` drop pass every tick (BUN-02).
+                || i.has_active_bundle_use()
                 // `Player.hurtServer` queued a `removeEntitiesOnShoulder`
                 // removal: the 20-tick window is evaluated with the world
                 // tick, so the instance keeps ticking even though the
@@ -2328,6 +2332,14 @@ impl View {
                 sent.tracker = tracker;
             } else {
                 self.flush_packets(output).await?;
+                // `ServerEntity.addPairing:322-329` → `sendPairingData`:
+                // AddEntity + data + equipment + SetPassengers ride ONE
+                // live bundle; the outbound encoder frames it as
+                // `[delimiter, ..., delimiter]` (`BundlerInfo.
+                // unbundlePacket:22-33`).
+                output
+                    .send(&smolmc_protocol_777::play::bundle_delimiter())
+                    .await?;
                 output
                     .send(&presence::spawn(id, &peer.uuid, r.state))
                     .await?;
@@ -2346,13 +2358,29 @@ impl View {
                     output.send(&pvp::sleeping_data(id, sleeping)).await?;
                 }
                 if let Some(game) = &peer.game {
-                    let (equipment, health) = {
+                    let (equipment, health, vehicle_passengers) = {
                         let g = game.lock().unwrap();
-                        (g.inventory.equipment(id), pvp::metadata(id, g.health))
+                        (
+                            g.inventory.equipment(id),
+                            pvp::metadata(id, g.health),
+                            g.vehicle
+                                .filter(|_| !g.vehicle_passengers.is_empty())
+                                .map(|v| (v, g.vehicle_passengers.clone())),
+                        )
                     };
                     output.send(&equipment).await?;
                     output.send(&health).await?;
+                    // `sendPairingData:377-379`: a passenger's pairing
+                    // bundles its vehicle's SetPassengers.
+                    if let Some((vehicle, passengers)) = vehicle_passengers {
+                        output
+                            .send(&pvp::set_passengers(vehicle, &passengers))
+                            .await?;
+                    }
                 }
+                output
+                    .send(&smolmc_protocol_777::play::bundle_delimiter())
+                    .await?;
                 self.sent.insert(
                     id,
                     Sent {

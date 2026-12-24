@@ -155,6 +155,9 @@ pub enum UseKind {
     /// `KineticWeapon` (the spears): the use tick runs the windup and the
     /// contact conditions (`damageEntities`).
     Spear,
+    /// `BundleItem`: a 200-tick use whose `onUseTick:260-271` drops the
+    /// contents one template at a time.
+    Bundle,
 }
 #[derive(Clone, Copy, Debug)]
 pub struct ActiveUse {
@@ -338,6 +341,17 @@ pub struct State {
     pub(crate) last_sent_food: i32,
     pub(crate) last_sent_sat_zero: bool,
     pub(crate) active_use: Option<ActiveUse>,
+    /// `BundleContents.Mutable.selectedItem` (-1 = NO_SELECTED_ITEM_INDEX,
+    /// `BundleContents.java:40,58`): the bundle selection toggled by
+    /// `ServerboundSelectBundleItemPacket` and consumed (cleared) by the
+    /// next throw's `removeOne:285-297`. Not wire-serialized.
+    pub(crate) bundle_selected: i32,
+    /// Mirror of the ridden vehicle's passenger list, updated at
+    /// mount/unmount so the pairing pump (`ServerEntity.sendPairingData:
+    /// 377-379` bundles a passenger's vehicle SetPassengers) can frame it
+    /// without hub access. LIMIT: rebuilt at mount events, not fresh per
+    /// pairing.
+    pub(crate) vehicle_passengers: Vec<i32>,
     pub(crate) shield_cooldown_until: Option<Instant>,
     pub(crate) respawn_pos: Option<[f64; 3]>,
     /// Dimension index into `commands::exec::DIMENSIONS` (0 overworld,
@@ -696,6 +710,8 @@ impl State {
             last_sent_food: i32::MIN,
             last_sent_sat_zero: true,
             active_use: None,
+            bundle_selected: -1,
+            vehicle_passengers: Vec::new(),
             shield_cooldown_until: None,
             respawn_pos: None,
             respawn_dim: 0,

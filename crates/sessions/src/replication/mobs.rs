@@ -1569,11 +1569,25 @@ impl InstanceDir {
             let had = viewers.contains(&viewer);
             if visible && !had {
                 viewers.insert(viewer);
+                // `ServerEntity.addPairing:322-329` → `sendPairingData`:
+                // AddEntity + metadata + equipment + SetPassengers (when
+                // the entity has passengers) ride ONE live bundle packet;
+                // the outbound encoder frames it as
+                // `[delimiter, ..., delimiter]` (`BundlerInfo.
+                // unbundlePacket:22-33`).
+                let mut framed = vec![smolmc_protocol_777::play::bundle_delimiter()];
+                framed.extend(spawn_packets.iter().cloned());
+                if let Some(m) = self.mobs.entities.get(&id)
+                    && !m.passengers.is_empty()
+                {
+                    framed.push(pvp::set_passengers(id, &m.passengers));
+                }
+                framed.push(smolmc_protocol_777::play::bundle_delimiter());
                 self.critical(
                     viewer,
                     gameplay::Delivery::Packets {
                         entity: None,
-                        packets: Arc::from(spawn_packets.to_vec()),
+                        packets: Arc::from(framed),
                         at: now,
                     },
                 );
@@ -1868,8 +1882,10 @@ impl InstanceDir {
         }
         let veh_pos = mob.position;
         let veh_height = mob.kind.dims().1;
+        let mut vehicle_passengers: Vec<i32> = Vec::new();
         if let Some(m) = self.mobs.entities.get_mut(&vehicle) {
             m.passengers.push(player);
+            vehicle_passengers = m.passengers.clone();
         }
         // The `SetPassengers` waits for the next tick's flush (a `/ride`
         // command's feedback precedes the packet).
@@ -1884,6 +1900,8 @@ impl InstanceDir {
             let mut game = shared.lock().unwrap();
             game.vehicle = Some(vehicle);
             game.mounted_at = Some(now);
+            // Mirror for the pairing pump (`sendPairingData:377-379`).
+            game.vehicle_passengers = vehicle_passengers;
         }
         // `Entity.positionRider` replica sync: the riding entity's tracked
         // position becomes the vehicle seat (so rays/targeting hit the

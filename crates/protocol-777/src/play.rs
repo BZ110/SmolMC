@@ -107,6 +107,15 @@ pub fn open_book(hand: i32) -> Vec<u8> {
     out.finish()
 }
 
+/// `ClientboundBundleDelimiterPacket` (id 0x00): zero payload. Every live
+/// `ClientboundBundlePacket` expands outbound to
+/// `[delimiter, sub-packets..., delimiter]` (`BundlerInfo.
+/// unbundlePacket:22-33` via `PacketBundleUnpacker.java:14-28`); the live
+/// bundle type itself has no wire id.
+pub fn bundle_delimiter() -> Vec<u8> {
+    Encoder::new(0x00).finish()
+}
+
 pub fn decode(bytes: &[u8]) -> Result<Event, ProtocolError> {
     let mut r = Reader::new(bytes);
     let id = r.varint()?;

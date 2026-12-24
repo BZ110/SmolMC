@@ -4098,6 +4098,20 @@ impl InstanceDir {
         })
     }
 
+    /// `LivingEntity.updateUsingItem`: a bundle in use runs its
+    /// `onUseTick` drop pass every tick, so the instance must keep ticking.
+    pub(super) fn has_active_bundle_use(&self) -> bool {
+        self.members.values().any(|m| {
+            m.game.as_ref().is_some_and(|g| {
+                g.lock()
+                    .unwrap()
+                    .active_use
+                    .as_ref()
+                    .is_some_and(|u| u.kind == gameplay::UseKind::Bundle)
+            })
+        })
+    }
+
     /// `Player.hurtServer` → `removeEntitiesOnShoulder` queued by
     /// `hurt_phase`: the instance must keep ticking to evaluate the
     /// `timeEntitySatOnShoulder + 20 < gameTime` window, even though the
@@ -9757,6 +9771,12 @@ impl InstanceDir {
                     // The `SetPassengers` joins the next tick's flush.
                     self.ride_sync_pending.push((id, target));
                     game.vehicle = Some(target);
+                    // Mirror the vehicle's passenger list for the pairing
+                    // pump (`ServerEntity.sendPairingData:377-379` bundles
+                    // a passenger's vehicle SetPassengers).
+                    if let Some(m) = self.mobs.entities.get(&target) {
+                        game.vehicle_passengers = m.passengers.clone();
+                    }
                     game.mounted_at = Some(now);
                     game.reset_charge(now);
                 } else {
@@ -10245,6 +10265,24 @@ impl InstanceDir {
                     // here (BOK-01). LIMIT: SmolMC represents the book by
                     // item id (no component gate).
                     open_book_pkt = Some(smolmc_protocol_777::play::open_book(i32::from(hand)));
+                } else if held.id()
+                    == smolmc_protocol_777::items::item_id("minecraft:bundle").unwrap_or(-1)
+                    && super::items::bundle_contents_len(held).is_some_and(|len| len > 0)
+                {
+                    // `BundleItem.use:166-170`: a bundle WITH contents
+                    // starts a 200-tick use (`getUseDuration:247-250`);
+                    // `onUseTick:260-271` drops one template per fire
+                    // (`sim_tick_bundle_use`). An empty bundle matches
+                    // nothing (BUN-02).
+                    game.active_use = Some(gameplay::ActiveUse {
+                        hand,
+                        item: held,
+                        kind: gameplay::UseKind::Bundle,
+                        started: now,
+                        finish_at: None,
+                        chew_at: None,
+                    });
+                    flags_pkt = Some(pvp::living_flags(id, if hand == 1 { 0x03 } else { 0x01 }));
                 }
                 drop(game);
                 if let Some(pkt) = open_book_pkt {
@@ -10949,6 +10987,107 @@ impl InstanceDir {
         }
     }
 
+    /// `BundleItem.onUseTick:260-271` via `LivingEntity.updateUsingItem`
+    /// (:3711-3715): while a bundle is in use, the first tick drops one
+    /// content (remaining == 200 == `getUseDuration`), then every 2 ticks
+    /// while remaining < 190 (188, 186, ...).
+    /// `Mutable.removeOne:285-297` removes the selected template when in
+    /// bounds, else index 0, and clears the selection.
+    /// LIMIT: vanilla's random drop velocity (`createItemStackToDrop`) and
+    /// the `item.bundle.drop_contents` sound are not modelled; dropped
+    /// stacks lose any component patch.
+    pub(super) fn sim_tick_bundle_use(&mut self, now: Instant) {
+        let users: Vec<i32> = self
+            .members
+            .iter()
+            .filter_map(|(&pid, m)| {
+                let g = m.game.as_ref()?.lock().unwrap();
+                g.active_use
+                    .as_ref()
+                    .filter(|u| u.kind == gameplay::UseKind::Bundle)
+                    .map(|_| pid)
+            })
+            .collect();
+        for id in users {
+            self.bundle_drop_tick(id, now);
+        }
+    }
+
+    fn bundle_drop_tick(&mut self, id: i32, now: Instant) {
+        let Some(m) = self.members.get(&id) else {
+            return;
+        };
+        let position = m.pending.lock().unwrap().latest.state.position;
+        let (ticks_used, held, hand) = {
+            let g = m.game.as_ref().unwrap().lock().unwrap();
+            let Some(u) = g
+                .active_use
+                .as_ref()
+                .filter(|u| u.kind == gameplay::UseKind::Bundle)
+            else {
+                return;
+            };
+            let ticks_used = now.saturating_duration_since(u.started).as_millis() as i64 / 50;
+            (ticks_used, u.item, u.hand)
+        };
+        let remaining = 200i64 - ticks_used;
+        if !(ticks_used == 0 || (remaining > 0 && remaining < 190 && remaining % 2 == 0)) {
+            return;
+        }
+        let Some(mut items) = super::items::parse_bundle_contents(held) else {
+            return;
+        };
+        if items.is_empty() {
+            return;
+        }
+        let (item_id, count) = {
+            let mut g = m.game.as_ref().unwrap().lock().unwrap();
+            let sel = g.bundle_selected;
+            let idx = if (0..items.len() as i32).contains(&sel) {
+                sel as usize
+            } else {
+                0
+            };
+            let (item_id, count) = items.remove(idx);
+            g.bundle_selected = -1;
+            let bytes = super::items::encode_bundle_contents(&items);
+            let slot = if hand == 1 {
+                45
+            } else {
+                36 + g.inventory.selected as usize
+            };
+            let mut builder = smolmc_protocol_777::components::Builder::new();
+            if builder
+                .set(smolmc_protocol_777::components::ty::BUNDLE_CONTENTS, bytes)
+                .is_ok()
+                && let Some(patch) = smolmc_protocol_777::components::intern(builder.build())
+                && let Some(updated) =
+                    pvp::Item::with_components(held.id() as i32, held.count(), held.damage(), patch)
+            {
+                g.inventory.slots[slot] = updated;
+                if let Some(u) = g.active_use.as_mut()
+                    && u.kind == gameplay::UseKind::Bundle
+                {
+                    u.item = updated;
+                }
+            }
+            (item_id, count)
+        };
+        if let Some(stack) = pvp::Item::new(item_id, count.max(1) as u8, 0)
+            && let Some(reservation) = self.reserve_item(gameplay::ItemConfig::default())
+        {
+            // `LivingEntity.drop` → ItemEntity with the 40-tick (2 s)
+            // pickup delay keeps the test window pickup-free.
+            self.item_spawn(
+                stack,
+                position,
+                [0.0; 3],
+                std::time::Duration::from_secs(2),
+                reservation,
+            );
+        }
+    }
+
     fn spear_contact(&mut self, id: i32, now: Instant) {
         let Some(m) = self.members.get(&id) else {
             return;
@@ -11093,6 +11232,7 @@ impl InstanceDir {
         if let Some(shared) = self.members.get(&target).and_then(|m| m.game.clone()) {
             let mut g = shared.lock().unwrap();
             g.vehicle = None;
+            g.vehicle_passengers.clear();
         }
         let pkt = pvp::set_passengers(boat, &[]);
         let mut recipients: Vec<i32> = self
