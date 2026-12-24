@@ -1,5 +1,60 @@
 # vanilla-likeness HANDOFF (resume here)
 
+## PROTOCOL DEFECT-REMEDIATION CAMPAIGN CLOSED — 37/44 fixed, 2026-12-24
+
+The 44 protocol defect IDs recorded by the oracle wave (waves 1–5,
+2026-12-20/21) are triaged end to end. Production-fix batches (all pushed):
+CONN-01–03 `46e7440` (s107), shared play fault path `bc3e587` (s108, PLY-01/02
++ ADV-01/SBA-02 decode-fault class), DIR-01/02+PAF-01 `29c7037` (s109),
+SBA-01/SBI-01/02/SBP-01 `4383dc5` (s110), HRT-01 `f3865fb` (s113), SBC-01/02
+`53a5968` (s115), SGC-01+D6-01 `e5e30ea` (s116), CFG-01–04 `0ae6c5b` (s118),
+JOIN-01–05 `627eb47` (s119), SGN-01–03 `8c75054`+`8f56a71` (s120), LGO-01–06+
+GMD-01/02 `87a946f` (s121), CUR-01 + review finding S-1 `427de04`+`6f2463d`
+(s122). Ledger deltas in `areas/protocol.md`.
+
+**Status: 37/44 fixed; 7 open; 1 policy split.** JOIN-04 splits — container
+stateId half fixed (revision starts at 1); empty-inventory half stays red by
+decision (M3 combat starter kit is accepted POLICY). The 7 open IDs —
+BOK-01–03, MAP-01, BUN-01–02, SP-01 — are MISSING-class subsystem gaps
+(book emitter + edit handler, map subsystem + 0x34 stream, bundle delimiter
+framing + components ty-52 arm, saved live position), carrying 17 registered
+red defect-report tests (stock-verified; unchanged red at s121/s122 full
+runs). They are feature-scale implementations, NOT campaign overruns; a
+follow-up wave needs explicit authorization.
+
+**s122 evidence (final batch):** window-0 RemoteView mirror faithful to
+`RemoteSlot`/`HashedStack` (PLACEHOLDER/Synced/Predicted + match promotion),
+prediction capture from `changedSlots`/`carriedItem`, per-packet-stateId
+diff-gated 0x14/0x62 with revision rewind, fullResyncNeeded fallback,
+grid-aware `personal_view`; wall-sign slot derivation
+`FACING.toYRot()` + wall-shape centres (`Block.boxZ` 5-arg overload
+`(sizeX, minY, maxY, minZ, maxZ)` — delegation proof `Block.java:200-210`).
+Gates: packet_cursor 8/8 (baseline 8 red), sign 12/12, items::sync 4 flipped
+green, crafting parity 2501, units 16/16 + protocol-777 37/37. Mutations
+KILLED: S-1 north-arm (`mutation-7pbku21e`), cursor-diff removal
+(`mutation-diuggao7`), centre-discriminating wall-sign (`mutation-yegvn1y4`).
+Fresh validator (automated review, not independent human review) ACCEPTED
+both rows after re-audit: its F-S1 centre-table REJECT was withdrawn — the
+reviewer mis-substituted the `Block.boxZ` argument order (proved by the
+4-arg overload's Y-range delegation); residuals F-C1/F-C2/F-C3 + test
+doc-block recorded in `areas/protocol.md`.
+
+**Full suite at `427de04`:** 7329 passed / 6091 failed / 2669 ignored vs
+s121 baseline 6102 failed. Name-level diff: −12 expected flips (8 packet_cursor
++ 4 items::sync), −1 statistical flake green (`looting_iii_cow`), +2
+pre-existing flakes (husk daylight-burn boundary: 3/6 red at baseline vs 5/6
+at s122, n=6 each — pre-existing; `gamerule_mob_drops…cow_loot` passes in
+isolation — load flake). ZERO true regressions. CI: fmt + lint GREEN at
+`6f2463d`; the test stage is systemically cancelled by the pre-existing
+15-min `timeout-minutes` in ci.yml (no-touch). Hygiene rule learned: never
+put literal agent-session ids in tracked docs (`check_repo_hygiene.py`).
+
+**Unledgered observations for later waves:** LOGIN_SECONDS 15s vs 30s; six
+trailing-reason play ids; no 0x6e CloseContainer emitter (window-0 mirror is
+click-triggered, not per-tick `broadcastChanges`); dead-player click branch;
+per-menu stateId backlog (chest window shares the player revision); arrow-test
+order flake (`full_draw_arrow_hits`); husk daylight flake (above).
+
 ## PROTOCOL CAMPAIGN FULLY CLOSED — 24 slices through PAF-01, 2026-12-21
 
 Closing full-suite run (16,270 registered): **6950 passed / 6439 failed /
