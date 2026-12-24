@@ -315,8 +315,8 @@ impl Inventory {
     /// window-0 item view the send carried (grid-aware when the personal
     /// crafting grid is active).
     pub fn mark_synced(&mut self, view: &[Item; 46]) {
-        for k in 0..46 {
-            self.remote[k].force(view[k]);
+        for (k, item) in view.iter().enumerate() {
+            self.remote[k].force(*item);
         }
         self.remote[46].force(self.cursor);
     }
@@ -329,10 +329,10 @@ impl Inventory {
         carried: Option<(i32, i32)>,
     ) {
         for &(slot, pred) in changed {
-            if let Ok(i) = usize::try_from(slot) {
-                if i < 46 {
-                    self.remote[i] = RemoteView::Predicted(pred);
-                }
+            if let Ok(i) = usize::try_from(slot)
+                && i < 46
+            {
+                self.remote[i] = RemoteView::Predicted(pred);
             }
         }
         self.remote[46] = RemoteView::Predicted(carried);
@@ -347,11 +347,11 @@ impl Inventory {
     pub fn diff_packets(&mut self, view: &[Item; 46]) -> (Vec<Vec<u8>>, usize) {
         let mut out = Vec::new();
         let mut slots = 0usize;
-        for k in 0..46 {
-            if !self.remote[k].matches(view[k]) {
+        for (k, item) in view.iter().enumerate() {
+            if !self.remote[k].matches(*item) {
                 self.changed();
-                out.push(pvp::container_set_slot(0, self.revision, k as i16, view[k]));
-                self.remote[k].force(view[k]);
+                out.push(pvp::container_set_slot(0, self.revision, k as i16, *item));
+                self.remote[k].force(*item);
                 slots += 1;
             }
         }
