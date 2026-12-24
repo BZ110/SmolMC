@@ -349,6 +349,17 @@ reconcile), registration before `packet_cursor`.
 | ID | Class | Vanilla expectation and source | Observed | Tests |
 | --- | --- | --- | --- | --- |
 | BOK-01 | MISSING | CB 0x3b `OpenBook(hand)` to the actor only, sole send site `ServerPlayer.openItemGui:1582-1590` gated `has(WRITTEN_BOOK_CONTENT)`; off-hand echoes `hand=1` (`InteractionHand.java:13-20`) | No emitter anywhere (`replication/combat.rs` Action::Use has zero book branches); writable-book control row non-vacuous (fails at its own positive control) | `open_book_written_book_use_sends_open_book_to_actor`, `open_book_off_hand_use_echoes_off_hand`, `open_book_is_not_sent_for_writable_book` |
+
+BOK-01..03 delta (coordinator, s124): fixed in production — packet_book_chat
+5/5 red->green (`c4eeab9`). SB 0x18 decode (VAR_INT slot, stringUtf8 pages/
+title per `ServerboundEditBookPacket.java:12-26`); `handleEditBook:1108-1127`
+hotbar gate (`Inventory.java:118-120`), out-of-gate slot = silent no-op
+(BOK-03); titled edit transmutes writable->written in place (`signBook:
+1140-1153`; BOK-02); written-book use emits CB 0x3b `OpenBook(hand)` to the
+ACTING connection only (`openItemGui:1582-1590`; BOK-01). items:: family
+exactly at the s122 baseline (288 fails, zero new/fixed); protocol-777
+units 37/37; sign_editor 12/12. LIMIT: the `WRITTEN_BOOK_CONTENT` gate is
+represented by the item id.
 | BOK-02 | MISSING + DISCREPANCY | SB 0x18 `handleEditBook:1109-1127` → `signBook:1139-1153` transmute to WRITTEN_BOOK + setItem | signBook handler absent AND SmolMC closes the connection on a valid in-gate 0x18 (`play.rs:243` UnexpectedPacket → `lib.rs:3723-3743` malformed close) | `edit_book_with_title_signs_writable_book` |
 | BOK-03 | DISCREPANCY | Out-of-gate slot (not `isHotbarSlot` and ≠40) → SILENT no-op (`Inventory.java:118-120` = 0..=8) | SmolMC disconnects on ANY 0x18 regardless of slot | `edit_book_at_non_hotbar_slot_is_silently_ignored` |
 
@@ -379,6 +390,32 @@ sites in unz — not authorable as a server-sender test in 26.3.
 | --- | --- | --- | --- | --- |
 | MAP-01 | MISSING | Empty-map use transforms the held stack to filled_map with map_id (`EmptyMapItem.use:19-41` → `heldItemTransformedTo` → `ServerPlayerGameMode.useItem:342,356,367`); holder-only 0x34 MapItemData stream per held map (`ServerPlayer.synchronizeSpecialItemUpdates:829-841`, `MapItemSavedData.nextUpdatePacket:526-546`) | Map subsystem wholly absent: SB 0x43 → `link.act` only (`lib.rs:3678-3681`), no map_id producer, no 0x34 emitter (stock witnesses prove the vanilla side exists) | `empty_map_use_transforms_held_stack_to_filled_map_with_map_id`, `map_data_packet_after_empty_map_use_goes_to_holder_only`, `map_fill_stream_converges_to_silence_when_stationary` (all three `::smolmc`; repro filter `vanilla_likeness::protocol::packet_map_tablist::`) |
 
+MAP-01 delta (coordinator, s126): fixed in production — packet_map 9/9
+smolmc green at every commit (`e527aec`/`f689f29`/`e8f7fca`; latest
+shard-r1676zic) and the itemframe stock witnesses 3/3 ×3 at `e8f7fca`
+(shard-omtlds7f / shard-64mmqz7h / shard-sib1hfpp, threads=1) after the
+bounded former-holder window fix (f689f29, validator N1: 60-tick window
+from the source-derived ≤ ~50-tick bound — arbitrary HoldingPlayer tick
+residue survive framing, ServerEntity.java:112 phase + ≤ 4 more fires;
+mutation-79hk_6wq holder-only delivery KILLED at the window, sensitivity
+preserved). The map subsystem is implemented: empty-map use → filled_map +
+map_id (`EmptyMapItem.use:19-41`); holder-self 0x34
+(`synchronizeSpecialItemUpdates:829-841`); frame path level-wide broadcast
+(`ServerEntity.sendChanges:109-137`) + 50-tick decorations-only resends
+(%10 fire × %5 phase, `MapItemSavedData.java:538`); `/summon` Facing NBT
+parity (`ItemFrame.java:378`, Direction data2d). Critical-consumer fix:
+deliveries > BATCH_BYTES (16384) previously errored in `queue_batch`
+(`transport.rs:683-684`) and killed the connection task — the first
+full-patch map packet is 16402 B; the critical Packets arm now mirrors the
+presence batcher (bounded chunks, oversized sent in place). Mutations 5/5
+KILLED at e527aec (map-id start, data2d identity, isInsideMap gate, resend
+disable, 49/50 period — xbgw9or7/rir8sufb/nt9okaye/5kpgyuyp/l9raog1x).
+New rows: `fixed_frame_rejects_map_insertion` (`ItemFrame.java:389-390`
+PASS gate) + the SmolMC-only 50-tick period assertion. Open notes
+(validator, documented not fixed): D6 boundary/rotation coverage, D8
+`send_packets` duplication, D9 count>1 branch, D10 data2d out-of-range
+conflation, D11 prune latency.
+
 ## Bundle wire + selection defects (wave 2, 2026-12-20)
 
 `protocol::packet_bundle` integrated from gate-1 ACCEPT (automated non-author
@@ -403,6 +440,22 @@ excludes it from this slice. Accepted bytes: `packet_bundle.rs` sha256
 | --- | --- | --- | --- | --- |
 | BUN-01 | MISSING | Delimiter-framed pairing: exactly two `ClientboundBundleDelimiterPacket` (id 0x00, zero payload) per bundle around the sub-packets (`BundlerInfo.unbundlePacket:18-29`, `ServerEntity.addPairing:322-329`); inherited red root cause | Zero delimiter send sites in `replication/` — AddEntity+EntityData sent with no framing; same root cause as inherited `state_transitions` pairing red (test-gtewu1av) | `bundle_wire_form_is_delimiter_framing_pairing` |
 | BUN-02 | MISSING (setup mask) | SB-select → throw chain: `handleBundleItemSelectedPacket:594-598` → `setSelectedBundleItemIndex:371-378` → `Mutable.toggleSelectedItem:287-289`/`removeOne:295-306` → `BundleItem.onUseTick:260-271` (drop at remaining==200, then <190 && even → 188); selected-first / default stone-first / toggle-off stone-first | `bundle_contents` unrepresentable: `components::validate` has no arm (ty 52 → default `Err(UnexpectedPacket)`, `components.rs:799`) — documented setup mask, red by design; stock carries the real chain (4/4 green) | `bundle_throw_drops_selected_item_first`, `bundle_throw_without_selection_drops_template_order`, `bundle_reselect_same_index_toggles_selection_off` (all three `::smolmc`; stock twins `::stock`) |
+
+BUN-01..02 delta (coordinator, s125): fixed in production — packet_bundle
+4/4 red->green + bundle_selection_bounds red->green + BONUS FLIP
+state_transitions::entity_pairing_wraps_add_entity_and_metadata_in_bundle_
+delimiter red->green (`d58556c`). Delimiter framing (0x00 zero-payload)
+around pairing bundles (`BundlerInfo.unbundlePacket:18-29`,
+`ServerEntity.addPairing:322-329` + `sendPairingData:331-379`; the
+player-pairing pump mirrors at mount — LIMIT: not rebuilt fresh per
+pairing); bundle_contents component arm (ty 52, `BundleContents.java:
+39-44`); SB select (0x03) bounds (-1 → decode-failure disconnect; slot
+outside the 46 menu slots = silent no-op) + toggle semantics
+(`Mutable.toggleSelectedItem:277-279`); use arms a 200-tick use
+(`BundleItem.use:166-170`) dropping one template per `onUseTick:260-271`
+(selected-first, 40-tick pickup delay). edge_chunks_track /
+edge_session_misc zero new failures; the three pairing CONTENT tests stay
+red — JOIN-04 starter-kit POLICY (documented, not weakened).
 
 ## Player-abilities SB defects (wave 2, 2026-12-20)
 
@@ -521,6 +574,16 @@ world-tick driven (ChunkMap.tick ← ServerLevel.tick:387 — frozen stock needs
 | --- | --- | --- | --- | --- |
 | SP-01 | MISSING | Rejoin after restart delivers the saved pose as the first `ClientboundPlayerPositionPacket` (`PrepareSpawnTask.java:55-71,241` + `PlayerList.java:188`); DUPLICATES `WLD-edge_dims-01` (same root cause, `/tp`-setup variant, recorded in `areas/world-edge_dims.md`) | Rejoin teleport is `([0.5, 64.0, 0.5], 0.0, 0.0)` — the arena spawn; the world save has no live-position field (`PlayerSave`, `SavedPlayerState`), and join assigns `spawn_at(config.spawn)` (`lib.rs:2357,2462`) | `saved_position_and_rotation_restore_on_rejoin_smolmc`, `latest_position_before_restart_is_the_restored_one_smolmc`; repro filter `vanilla_likeness::protocol::saved_position::` |
 
+SP-01 delta (coordinator, s123): fixed in production — saved_position 2/2
+red->green (`80537b9`). SavedPlayerState gains live_pose (pos/yaw/pitch)
+captured from the server-authoritative PlayerCell pose at checkpoint/
+disconnect; world save V10 (SMOLWS10); join resolves the saved pose before
+the join head (snapTo-equivalent + MoveCheck first_good) and the first
+teleport carries it (`PrepareSpawnTask:55-71,235-242`). Bonus flip:
+WLD-edge_dims-01 position_and_rotation_persist_across_rejoin red->green
+(same root cause). check_world_save.py passes; world_save units 2/2.
+LIMIT: the saved-Dimension branch is unmodelled (single-world save).
+
 ## Play-ping echo defects (wave 3, 2026-12-21)
 
 `protocol::packet_sb_ping` integrated from gate-1 ACCEPT (automated non-author
@@ -583,6 +646,20 @@ evidence (/tmp/vl-work/prot-itemframe-diag, source-only).
 | ID | Class | Vanilla expectation and source | Observed | Tests |
 | --- | --- | --- | --- | --- |
 | (behind MAP-01) | MISSING (setup masks) | Framed map → dimension-wide 0x34 stream with full first patch + decorations-only resends (ServerEntity.java:111-137, MapItemSavedData tickCarriedBy/nextUpdatePacket) | Fixture unreachable on SmolMC transport (map subsystem absent — MAP-01); stock witnesses carry the vanilla proof | `framed_map_broadcast_reaches_every_player_in_the_level`, `framed_map_outside_map_area_sends_no_decoration`, `framed_map_decoration_stream_resend_invariants` (both `_smolmc`/`_stock`); repro filter `vanilla_likeness::protocol::packet_map_itemframe::` |
+
+ItemFrame delta (coordinator, s126): the three rows behind MAP-01 are
+GREEN on SmolMC (see the MAP-01 delta in the wave-2 section) — the setup
+masks recorded at integration are retired. Stock: 3/3 in wave-3; the s126
+re-run exposed the immediate former-holder check (simultaneity vanilla
+does not guarantee) — fixed with bounded 60-tick `until` windows in both
+scenarios plus strengthened outside-area A-side asserts (whole-frame
+decode, mapId/scale/locked; f689f29 + e8f7fca), 3/3 ×3 at e8f7fca. The
+fixed-frame PASS gate gained its mutant (mutation-5iu4wxn9, `hang_fixed`
+disabled → KILLED) and a committed non-vacuous row
+(`fixed_frame_rejects_map_insertion`). Mutation battery 7/7 KILLED
+(xbgw9or7, rir8sufb, nt9okaye, 5kpgyuyp, l9raog1x, 79hk_6wq,
+5iu4wxn9). Validator final: production ACCEPT; automated review, not
+human review.
 
 ## SB ignore-path extension defects (wave 3, 2026-12-21)
 

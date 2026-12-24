@@ -17,25 +17,35 @@
 
 **Green** Passed · **Red** Re-implementation required · **Gray** Failed, possible missing functionality
 
-The `ci-restoration-2026-12-22` snapshot passed **7,171 of 13,419**
-executed tests (**53.4%**), up from **6,950 of 13,389 (51.9%)**. The run
-accounted for all **16,088 registrations**, including **2,669 ignored**
-cases. Among the **16,051** tests in both snapshots, **200** previously
-failing tests now pass; the five that flipped the other way are `unz`
-reference-archive tests that could not resolve the read-only tree from
-the snapshot worktree (verified passing with the archive linked — no
-real regressions).
+The `s126-map-closeout` snapshot passed **7,521 of 13,627** executed
+tests (**55.2%**), up from **7,171 of 13,419 (53.4%)** at
+`ci-restoration-2026-12-22`. The run accounted for **16,311 of 16,312**
+binary registrations (**2,684 ignored**); the 16,313th registration
+(`packet_map_itemframe::fixed_frame_rejects_map_insertion`) landed after
+the suite run and is verified by the family shard (9/9 smolmc; the
+itemframe stock witnesses went 3/3 ×3 after the bounded former-holder
+window fix — `f689f29` + `e8f7fca`). Among the vanilla-likeness
+tests in both ledgers, **27** previously failing tests now pass — the
+s123–s126 defect-ID closures (saved live position, written-book open/
+sign, bundle delimiter framing + select/throw, and the map subsystem).
+Three flipped the other way and were each triaged as a flake or
+pre-existing condition (concurrent-lighting timing re-ran green;
+statistical loot; knockback-vs-reach combat RNG 4/8 vs 6/6 at
+`d58556c`) — zero deterministic regressions.
+`tests::declining_core_pack_is_explicitly_unsupported` stalls
+pre-existing at `d58556c` (config-phase unit test; excluded from both
+snapshots' verdicts; fix = separate authorization).
 
-Combat reached **100.0%**, World held at **66.6%**, and Survival rose to
-**91.2%**. The entity suite holds at **1,143** executed cases (20.2%
-passing); its **880** re-implementation reds, most added by the entity
+Combat holds at **99.8%**, World at **66.9%**, and Survival rose to
+**98.7%**. The entity suite holds at **1,143** executed cases (**20.5%**
+passing); its **909** re-implementation reds, most added by the entity
 unmask campaign, record known vanilla-parity gaps. The Protocol defect
-ledger stands at **401 registered** cases — **256 executed**, whose
-**197** defect-reds each carry a source-traced vanilla contract and a
-defect ID ([DEFECTS.md](docs/vanilla-likeness/DEFECTS.md)), plus **145**
-ignored stock witnesses verified in the differential runs — so the low
-protocol pass rate reflects documented re-implementation work rather
-than regressions.
+ledger stands at **402** registered cases — **257** executed, whose
+**53** defect-reds each carry a source-traced vanilla contract
+([DEFECTS.md](docs/vanilla-likeness/DEFECTS.md)), plus **145** ignored
+stock witnesses verified in the differential runs. The 44-ID protocol
+defect campaign is closed: 37 IDs fixed in s107–s122 and the final seven
+(SP-01, BOK-01..03, BUN-01..02, MAP-01) in s123–s126.
 
 [Open run history and individual test results](docs/vanilla-likeness/test-status/README.md)
 
