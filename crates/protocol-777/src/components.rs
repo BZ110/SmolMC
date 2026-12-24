@@ -46,6 +46,10 @@ pub mod ty {
     pub const STORED_ENCHANTMENTS: u16 = 45;
     /// `DataComponents.POTION_CONTENTS` (`TYPE_NAMES` index 53).
     pub const POTION_CONTENTS: u16 = 53;
+    /// `DataComponents.SUSPICIOUS_STEW_EFFECTS` (`TYPE_NAMES` index 55,
+    /// between `potion_duration_scale` 54 and `writable_book_content` 56;
+    /// `DataComponents.java:282`).
+    pub const SUSPICIOUS_STEW_EFFECTS: u16 = 55;
     /// `DataComponents.CHARGED_PROJECTILES` (`TYPE_NAMES` index 51).
     pub const CHARGED_PROJECTILES: u16 = 51;
     /// `DataComponents.FIREWORKS` (`TYPE_NAMES` index 71).
@@ -276,6 +280,9 @@ pub struct Patch {
     damage_resistant: Option<HolderSetIds>,
     /// `minecraft:fireworks`: the explosion count (`Fireworks.explosions`).
     firework_explosions: Option<i32>,
+    /// `minecraft:suspicious_stew_effects`: `(effect registry id, duration)`
+    /// pairs in wire order (`SuspiciousStewEffects.Entry.STREAM_CODEC`).
+    suspicious_stew_effects: Option<Box<[(i32, i32)]>>,
 }
 
 impl Patch {
@@ -316,6 +323,11 @@ impl Patch {
     /// `minecraft:fireworks` explosion count, when the patch carries one.
     pub fn firework_explosions(&self) -> Option<i32> {
         self.firework_explosions
+    }
+    /// `minecraft:suspicious_stew_effects`: `(effect registry id, duration)`
+    /// pairs in wire order; `None` without the component.
+    pub fn suspicious_stew_effects(&self) -> Option<&[(i32, i32)]> {
+        self.suspicious_stew_effects.as_deref()
     }
     pub fn unbreakable(&self) -> bool {
         self.unbreakable
@@ -437,6 +449,22 @@ impl Builder {
             let n = r.varint().ok()?;
             Some(n)
         });
+        // `SuspiciousStewEffects.STREAM_CODEC`
+        // (`SuspiciousStewEffects.java:30`): List<Entry>, each entry an
+        // effect registry id VarInt + duration VAR_INT (`:70`). `validate`
+        // already accepted the shape; malformed bytes degrade to `None`.
+        let stew_effects = read(ty::SUSPICIOUS_STEW_EFFECTS).and_then(|v| {
+            let mut r = Reader::new(v);
+            let n = r.varint().ok()?;
+            if !(0..=256).contains(&n) {
+                return None;
+            }
+            let mut entries = Vec::with_capacity(usize::try_from(n).ok()?);
+            for _ in 0..n {
+                entries.push((r.varint().ok()?, r.varint().ok()?));
+            }
+            Some(entries.into_boxed_slice())
+        });
         Patch {
             enchantments: enchants(ty::ENCHANTMENTS),
             stored_enchantments: enchants(ty::STORED_ENCHANTMENTS),
@@ -446,6 +474,7 @@ impl Builder {
             unbreakable: read(ty::UNBREAKABLE).is_some(),
             damage_resistant,
             firework_explosions: fireworks,
+            suspicious_stew_effects: stew_effects,
             added: self
                 .added
                 .into_iter()
@@ -796,6 +825,23 @@ fn validate(t: u16, r: &mut Reader<'_>) -> Result<(), E> {
                 }
             }
         }
+        ty::SUSPICIOUS_STEW_EFFECTS => {
+            // `SuspiciousStewEffects.STREAM_CODEC`
+            // (`SuspiciousStewEffects.java:30`): a list of `Entry`; each
+            // entry is the effect registry id VarInt — bounded like the
+            // `ApplyStatusEffectsConsumeEffect` ids above, because
+            // `MobEffect.STREAM_CODEC` is
+            // `ByteBufCodecs.holderRegistry(MOB_EFFECT)`
+            // (`MobEffect.java:43`) — then a plain VAR_INT duration
+            // (`Entry.STREAM_CODEC`, `:70`). The 160 default lives in
+            // `Entry.CODEC`'s `lenientOptionalFieldOf("duration", 160)`
+            // (`:68`, `DEFAULT_DURATION` `:28`); the wire always carries
+            // an explicit duration.
+            for _ in 0..bounded(r, 0, 256)? {
+                bounded(r, 0, MOB_EFFECT_COUNT - 1)?;
+                r.varint()?;
+            }
+        }
         _ => return Err(E::UnexpectedPacket),
     }
     Ok(())
@@ -950,5 +996,72 @@ mod tests {
         assert!(bad.set(ty::CUSTOM_NAME, vec![8, 0, 1, b'x']).is_ok());
         assert!(bad.set(ty::CUSTOM_NAME, vec![10, 9, 0, 0, 0]).is_err());
         assert!(bad.set(5, Vec::new()).is_err());
+    }
+
+    #[test]
+    fn suspicious_stew_effects_effect_id_bound() {
+        // `Entry.STREAM_CODEC` (`SuspiciousStewEffects.java:70`): the
+        // effect registry id is bounded `0..=MOB_EFFECT_COUNT - 1`
+        // (`MobEffect.STREAM_CODEC` = `ByteBufCodecs.holderRegistry`,
+        // `MobEffect.java:43`).
+        let mut b = Builder::new();
+        // 40 > MOB_EFFECT_COUNT - 1 = 39 (160 = VarInt 0xA0 0x01).
+        assert!(b
+            .set(ty::SUSPICIOUS_STEW_EFFECTS, vec![1, 40, 0xA0, 0x01])
+            .is_err());
+        // The boundary id 39 is accepted.
+        assert!(b
+            .set(ty::SUSPICIOUS_STEW_EFFECTS, vec![1, 39, 0xA0, 0x01])
+            .is_ok());
+    }
+
+    #[test]
+    fn suspicious_stew_effects_list_bound_and_truncation() {
+        let mut b = Builder::new();
+        // List bound: VarInt 257 > 256 (257 encodes as 0x81 0x02).
+        assert!(b
+            .set(ty::SUSPICIOUS_STEW_EFFECTS, vec![0x81, 0x02])
+            .is_err());
+        // Truncated entry (duration missing) is rejected at validate — so
+        // build()'s decode fallback to None is defensive-only for interned
+        // patches (no public API can store a truncated payload).
+        assert!(b.set(ty::SUSPICIOUS_STEW_EFFECTS, vec![1, 0]).is_err());
+    }
+
+    #[test]
+    fn suspicious_stew_effects_decode_roundtrip() {
+        // `SuspiciousStewEffects.STREAM_CODEC`
+        // (`SuspiciousStewEffects.java:30`): VarInt count, then per entry
+        // effect id VarInt + duration VAR_INT; build() decodes to
+        // `(effect id, duration)` pairs in wire order.
+        let mut b = Builder::new();
+        // Valid single entry (speed, 160 = VarInt 0xA0 0x01).
+        assert!(b
+            .set(ty::SUSPICIOUS_STEW_EFFECTS, vec![1, 0, 0xA0, 0x01])
+            .is_ok());
+        let h = intern(b.build()).unwrap();
+        assert_ne!(h, 0);
+        assert_eq!(
+            get(h).unwrap().suspicious_stew_effects(),
+            Some(&[(0i32, 160i32)][..])
+        );
+        // Two entries keep wire order through the decode.
+        let enc = |v: i32| {
+            let mut out = Vec::new();
+            encode_varint(v, &mut out);
+            out
+        };
+        let mut payload = enc(2);
+        payload.extend(enc(0));
+        payload.extend(enc(160));
+        payload.extend(enc(1));
+        payload.extend(enc(200));
+        let mut b2 = Builder::new();
+        assert!(b2.set(ty::SUSPICIOUS_STEW_EFFECTS, payload).is_ok());
+        let h2 = intern(b2.build()).unwrap();
+        assert_eq!(
+            get(h2).unwrap().suspicious_stew_effects(),
+            Some(&[(0i32, 160i32), (1i32, 200i32)][..])
+        );
     }
 }

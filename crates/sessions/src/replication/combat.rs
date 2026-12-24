@@ -7394,6 +7394,26 @@ impl InstanceDir {
                         }
                         game.food = (game.food + nutr).min(20);
                         game.saturation = (game.saturation + sat).min(game.food as f32);
+                        // `Consumable.onConsume` runs every
+                        // `ConsumableListener` — for suspicious stew,
+                        // `SuspiciousStewEffects.onConsume`
+                        // (`SuspiciousStewEffects.java:37-46`) — BEFORE the
+                        // on-consume effects and before `stack.consume(1,
+                        // user)` (`Consumable.java:68-77`). Each entry
+                        // applies as `new MobEffectInstance(entry.effect,
+                        // entry.duration)` — amplifier 0
+                        // (`SuspiciousStewEffects.java:72-74`).
+                        if let Some(entries) =
+                            held.patch().and_then(|p| p.suspicious_stew_effects())
+                        {
+                            for &(effect_id, duration) in entries {
+                                if let Some(kind) =
+                                    crate::effects::EffectKind::from_id(effect_id)
+                                {
+                                    post_effects.push((kind, 0, duration));
+                                }
+                            }
+                        }
                         if held.id() == pvp::Item::GoldenApple.id() {
                             post_effects.push((crate::effects::EffectKind::Regeneration, 1, 100));
                             post_effects.push((crate::effects::EffectKind::Absorption, 0, 2400));
