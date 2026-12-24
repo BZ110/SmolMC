@@ -118,9 +118,11 @@
 //! parameter — so `ChunkMap.tick` → `ServerEntity.sendChanges` executes per
 //! main-loop iteration (wall clock) while frozen: the `% 10` gate
 //! (`ServerEntity.java:112`) counts wall-clock iterations, a 0x34 can arrive
-//! before any tick step (D5), stamped cadence is non-deterministic (D3:
-//! irregular 6-9 tick intervals, stream stops ~90-100 stamped ticks after
-//! the interact), and killing the frame stops the stream (D2). The
+//! before any tick step (D5), stamped cadence is non-deterministic
+//! (historical wave-3 diag D3 observed irregular 6-9 tick intervals and a
+//! ~90-100 stamped-tick stream lifetime — the diag artifact is no longer on
+//! disk; historical observation, not a current claim), and killing the
+//! frame stops the stream (D2). The
 //! source-derived 10-tick gate × %5 phase = 50-tick decoration period holds
 //! for a normally ticking world only; the rows below assert resend STRUCTURE,
 //! never the period. The holder-self path is one-shot here (D1: zero packets
@@ -420,14 +422,19 @@ async fn framed_map_preconditions(b: &Backend) -> (Client, Client, [f64; 3], [i6
 /// map left A's hand — `tickCarriedBy:179-181` re-dirties A's decorations
 /// EVERY fire (the inventory check fails → `removeDecoration:251-259`, whose
 /// `setDecorationsDirty` is unconditional `:258`), so A's phase advances
-/// exactly one step per fire and the worst case is 5 fires to the next
-/// `tick % 5 == 0` emission. Empirical bound (diag D3): consecutive watcher
-/// decoration packets are 5 fires apart and were stamped ≤ 9 ticks apart, so
-/// 5 fires ≤ ~9 ticks; the bounded 20-tick window is ≥ 2× that bound and ≪
-/// the observed ~90-100-tick stream lifetime — a holder-only-delivery
-/// mutation still fails this row. A's first-packet patch/decoration
-/// composition is deliberately NOT asserted — it is wall-clock-driven on
-/// stock under the frozen harness, not a stable vanilla claim.
+/// exactly one step per fire. Source-derived bound (validator re-audit):
+/// A's `HoldingPlayer` SURVIVES framing with an arbitrary `tick` residue
+/// (the `placedInFrame` branch skips the removal path; `synchronizeSpecial-
+/// ItemUpdates` advanced the counter every tick while A held the map) →
+/// first fire ≤ 10 ticks after the interact (`ServerEntity.java:112` phase)
+/// + up to 4 more fires ⇒ ≤ ~50 server ticks. The bounded 60-tick window
+/// covers that bound (and the frozen harness's faster wall-clock fires —
+/// historical wave-3 diag D3 observed 5-fire intervals ≤ ~9 stamped ticks,
+/// artifact no longer on disk) while ≪ the stream lifetime — a holder-only-
+/// delivery mutation still fails this row (`until` panics at 60). A's
+/// first-packet patch/decoration composition is deliberately NOT asserted —
+/// it is wall-clock-driven on stock under the frozen harness, not a stable
+/// vanilla claim.
 async fn scenario_framed_map_broadcast(b: &Backend) {
     let (a, watcher, frame_pos, map_origin, frame_id) = framed_map_preconditions(b).await;
     let wm = watcher.mark();
@@ -506,15 +513,16 @@ async fn scenario_framed_map_broadcast(b: &Backend) {
         (0, 0, 128, 128, 16384),
         "first patch covers the full map (HoldingPlayer ctor :500-508 + createPatch :510-524)"
     );
-    // Bounded A window, NOT simultaneity (scenario LIMITS derivation): A's
-    // first frame-path packet is phase-gated on stock — worst case 5 frame
-    // fires to A's `tick % 5 == 0` emission (`MapItemSavedData.java:538`),
-    // ≤ ~9 stamped ticks empirically per diag D3; 20 ticks is ≥ 2× that
-    // bound and ≪ the ~90-100-tick stream lifetime, so a holder-only
-    // delivery mutation still fails here (`until` panics on timeout).
+    // Bounded A window, NOT simultaneity (scenario LIMITS derivation):
+    // A's first frame-path packet is phase-gated on stock — arbitrary
+    // HoldingPlayer tick residue + the %5 emission phase
+    // (`MapItemSavedData.java:538`) put the bound at ≤ ~50 server ticks
+    // (first fire ≤ 10 + 4 more fires); 60 covers it (and the faster
+    // wall-clock fires of the frozen harness) while a holder-only
+    // delivery mutation still fails here (`until` panics at 60).
     b.until(
         &a,
-        20,
+        60,
         "the former holder's first frame-path MapItemData",
         |st| st.events[am..].iter().any(|e| e.id == cb::MAP_ITEM_DATA),
     )
@@ -583,13 +591,13 @@ async fn framed_map_broadcast_reaches_every_player_in_the_level_stock() {
 /// magnitude is rejected by the movement check as in vanilla), the expectation
 /// is backend-independent. The teleport destination chunk must exist
 /// server-side before `/summon` (bounded settle steps). The former holder's
-/// first 0x34 is waited for with the SAME bounded 20-tick window as the
+/// first 0x34 is waited for with the SAME bounded 60-tick window as the
 /// broadcast row, NOT simultaneity: A's emission is phase-gated
 /// (`dirtyDecorations && tick++ % 5 == 0`, MapItemSavedData.java:538;
 /// decorations re-dirtied every fire by tickCarriedBy:179-181 →
-/// removeDecoration:258), worst case 5 fires, ≤ ~9 stamped ticks per diag
-/// D3; 20 ≥ 2× that bound and ≪ the ~90-100-tick stream lifetime, so a
-/// holder-only-delivery mutation still fails this row.
+/// removeDecoration:258) over an arbitrary surviving-HoldingPlayer tick
+/// residue ⇒ ≤ ~50 server ticks source-derived bound; 60 covers it, and a
+/// holder-only-delivery mutation still fails this row (`until` panics at 60).
 async fn scenario_framed_map_outside_area(b: &Backend) {
     let (a, watcher) = map_holder_watcher(b).await;
     let before = a.st().inventory[36].clone();
@@ -695,17 +703,17 @@ async fn scenario_framed_map_outside_area(b: &Backend) {
     );
     // Positive trigger evidence: the map really entered the frame AND the
     // level-wide broadcast reached the former holder. Bounded window, NOT
-    // simultaneity (same derivation as the broadcast row's LIMITS): A's
-    // first frame-path packet is phase-gated on stock — worst case 5 frame
-    // fires to A's `tick % 5 == 0` emission (`MapItemSavedData.java:538`;
-    // decorations re-dirtied every fire by `tickCarriedBy:179-181` →
-    // `removeDecoration:258`), ≤ ~9 stamped ticks empirically per diag D3;
-    // 20 ticks is ≥ 2× that bound and ≪ the ~90-100-tick stream lifetime,
-    // so a holder-only delivery mutation still fails here (`until` panics
-    // on timeout).
+    // simultaneity (same derivation as the broadcast row's LIMITS):
+    // A's first frame-path packet is phase-gated on stock — arbitrary
+    // HoldingPlayer tick residue + the %5 emission phase
+    // (`MapItemSavedData.java:538`; decorations re-dirtied every fire by
+    // `tickCarriedBy:179-181` → `removeDecoration:258`) put the bound at
+    // ≤ ~50 server ticks (first fire ≤ 10 + 4 more fires); 60 covers it
+    // (and the faster wall-clock fires of the frozen harness) while a
+    // holder-only delivery mutation still fails here (`until` panics at 60).
     b.until(
         &a,
-        20,
+        60,
         "the former holder's first frame-path MapItemData",
         |st| st.events[am..].iter().any(|e| e.id == cb::MAP_ITEM_DATA),
     )
@@ -777,9 +785,10 @@ async fn framed_map_outside_map_area_sends_no_decoration_stock() {
 /// (50 → 10/60/1000).
 /// LIMITS: the STOCK stamped cadence is NOT asserted — module HARNESS
 /// FINDING: under the frozen stock harness `sendChanges` runs per main-loop
-/// iteration (wall clock), so stamped cadence is non-deterministic (diag D3:
-/// irregular 6-9 tick intervals; the stream stops ~90-100 stamped ticks after
-/// the interact). The source-derived 10-tick gate × %5 phase = 50-tick
+/// iteration (wall clock), so stamped cadence is non-deterministic (a
+/// historical wave-3 diag D3 observed irregular 6-9 tick intervals and a
+/// ~90-100 stamped-tick stream lifetime; the artifact is no longer on disk —
+/// historical observation only). The source-derived 10-tick gate × %5 phase = 50-tick
 /// decoration period (`ServerEntity.java:112` × `MapItemSavedData.java:538`)
 /// IS asserted on SmolMC, whose item pass is deterministic. Only the
 /// watcher's stream is asserted; the former holder's parallel stream derives
