@@ -411,10 +411,23 @@ async fn framed_map_preconditions(b: &Backend) -> (Client, Client, [f64; 3], [i6
 /// a framed map, a missing/extra/wrong-position/wrong-rotation FRAME
 /// decoration, a partial first patch, per-tick resends, trailing bytes.
 /// LIMITS: the watcher's exact-packet count relies on there being no repaint
-/// source once the map is framed (static frame, no hand copy). A's
-/// first-packet patch/decoration composition is deliberately NOT asserted —
-/// it is wall-clock-driven on stock under the frozen harness (module HARNESS
-/// FINDING), not a stable vanilla claim.
+/// source once the map is framed (static frame, no hand copy). A's first
+/// frame-path packet is PHASE-GATED, not simultaneous with the watcher's:
+/// the frame path fires every %10 `ServerEntity` iterations (ServerEntity.
+/// java:112; wall clock under the frozen harness — module HARNESS FINDING),
+/// and A's emission needs `dirtyDecorations && tick++ % 5 == 0`
+/// (MapItemSavedData.java:538) with an arbitrary HoldingPlayer phase once the
+/// map left A's hand — `tickCarriedBy:179-181` re-dirties A's decorations
+/// EVERY fire (the inventory check fails → `removeDecoration:251-259`, whose
+/// `setDecorationsDirty` is unconditional `:258`), so A's phase advances
+/// exactly one step per fire and the worst case is 5 fires to the next
+/// `tick % 5 == 0` emission. Empirical bound (diag D3): consecutive watcher
+/// decoration packets are 5 fires apart and were stamped ≤ 9 ticks apart, so
+/// 5 fires ≤ ~9 ticks; the bounded 20-tick window is ≥ 2× that bound and ≪
+/// the observed ~90-100-tick stream lifetime — a holder-only-delivery
+/// mutation still fails this row. A's first-packet patch/decoration
+/// composition is deliberately NOT asserted — it is wall-clock-driven on
+/// stock under the frozen harness, not a stable vanilla claim.
 async fn scenario_framed_map_broadcast(b: &Backend) {
     let (a, watcher, frame_pos, map_origin, frame_id) = framed_map_preconditions(b).await;
     let wm = watcher.mark();
@@ -493,9 +506,15 @@ async fn scenario_framed_map_broadcast(b: &Backend) {
         (0, 0, 128, 128, 16384),
         "first patch covers the full map (HoldingPlayer ctor :500-508 + createPatch :510-524)"
     );
+    // Bounded A window, NOT simultaneity (scenario LIMITS derivation): A's
+    // first frame-path packet is phase-gated on stock — worst case 5 frame
+    // fires to A's `tick % 5 == 0` emission (`MapItemSavedData.java:538`),
+    // ≤ ~9 stamped ticks empirically per diag D3; 20 ticks is ≥ 2× that
+    // bound and ≪ the ~90-100-tick stream lifetime, so a holder-only
+    // delivery mutation still fails here (`until` panics on timeout).
     b.until(
         &a,
-        12,
+        20,
         "the former holder's first frame-path MapItemData",
         |st| st.events[am..].iter().any(|e| e.id == cb::MAP_ITEM_DATA),
     )
@@ -563,7 +582,14 @@ async fn framed_map_broadcast_reaches_every_player_in_the_level_stock() {
 /// `backend.rs` `move_player`'s server command — a raw move packet of that
 /// magnitude is rejected by the movement check as in vanilla), the expectation
 /// is backend-independent. The teleport destination chunk must exist
-/// server-side before `/summon` (bounded settle steps).
+/// server-side before `/summon` (bounded settle steps). The former holder's
+/// first 0x34 is waited for with the SAME bounded 20-tick window as the
+/// broadcast row, NOT simultaneity: A's emission is phase-gated
+/// (`dirtyDecorations && tick++ % 5 == 0`, MapItemSavedData.java:538;
+/// decorations re-dirtied every fire by tickCarriedBy:179-181 →
+/// removeDecoration:258), worst case 5 fires, ≤ ~9 stamped ticks per diag
+/// D3; 20 ≥ 2× that bound and ≪ the ~90-100-tick stream lifetime, so a
+/// holder-only-delivery mutation still fails this row.
 async fn scenario_framed_map_outside_area(b: &Backend) {
     let (a, watcher) = map_holder_watcher(b).await;
     let before = a.st().inventory[36].clone();
@@ -667,13 +693,38 @@ async fn scenario_framed_map_outside_area(b: &Backend) {
         (0, 0, 128, 128, 16384),
         "first patch covers the full map (HoldingPlayer ctor :500-508 + createPatch :510-524)"
     );
-    // Positive trigger evidence: the map really entered the frame.
+    // Positive trigger evidence: the map really entered the frame AND the
+    // level-wide broadcast reached the former holder. Bounded window, NOT
+    // simultaneity (same derivation as the broadcast row's LIMITS): A's
+    // first frame-path packet is phase-gated on stock — worst case 5 frame
+    // fires to A's `tick % 5 == 0` emission (`MapItemSavedData.java:538`;
+    // decorations re-dirtied every fire by `tickCarriedBy:179-181` →
+    // `removeDecoration:258`), ≤ ~9 stamped ticks empirically per diag D3;
+    // 20 ticks is ≥ 2× that bound and ≪ the ~90-100-tick stream lifetime,
+    // so a holder-only delivery mutation still fails here (`until` panics
+    // on timeout).
+    b.until(
+        &a,
+        20,
+        "the former holder's first frame-path MapItemData",
+        |st| st.events[am..].iter().any(|e| e.id == cb::MAP_ITEM_DATA),
+    )
+    .await;
     let a_got = map_data_events(&a, am);
     assert!(
         !a_got.is_empty(),
         "the former holder must also receive the frame-path broadcast: \
          ServerEntity.java:120-130 iterates level.players(), not trackers"
     );
+    let ad = decode_map_data(&a_got[0].raw);
+    assert_eq!(
+        ad.consumed,
+        a_got[0].raw.len(),
+        "the codec must consume the whole frame"
+    );
+    assert_eq!(ad.map_id, 0, "mapId (MapIndex.java:22,30)");
+    assert_eq!(ad.scale, 0, "scale byte");
+    assert!(!ad.locked, "locked (createFresh passes false)");
     b.refresh_inventory(&a).await;
     let held = a.st().inventory[36].clone();
     assert!(
