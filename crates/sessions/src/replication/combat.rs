@@ -5973,14 +5973,26 @@ impl InstanceDir {
                         .and_then(|s| s.editor)
                         .is_some_and(|u| u != uuid);
                     if !editing_other {
-                        let slot = crate::signs::sign_slot(
-                            source.state.position,
-                            clicked,
-                            clicked_mat
-                                .property("rotation")
-                                .and_then(|v| v.parse().ok())
-                                .unwrap_or(0),
-                        );
+                        // Wall signs derive the y-rotation from FACING
+                        // and the centre from the wall-shape bounds, not
+                        // from the (absent) `rotation` property (review
+                        // finding S-1; `WallSignBlock.java:77-84`).
+                        let slot = if clicked_mat.block().name.ends_with("_wall_sign") {
+                            crate::signs::wall_sign_slot(
+                                source.state.position,
+                                clicked,
+                                clicked_mat.property("facing"),
+                            )
+                        } else {
+                            crate::signs::sign_slot(
+                                source.state.position,
+                                clicked,
+                                clicked_mat
+                                    .property("rotation")
+                                    .and_then(|v| v.parse().ok())
+                                    .unwrap_or(0),
+                            )
+                        };
                         self.signs.entry(clicked).or_default().editor = Some(uuid);
                         packets.push(play::open_sign_editor(clicked, slot));
                     }
@@ -8736,6 +8748,7 @@ impl InstanceDir {
                 slot,
                 button,
                 kind,
+                ..
             } => {
                 let g = &mut *game;
                 if !g.menu.as_ref().is_some_and(|menu| menu.id() == window) {
@@ -8754,6 +8767,11 @@ impl InstanceDir {
                 if g.inventory.main() != old_main {
                     g.reset_charge(now);
                 }
+                // CUR-01: open-menu windows keep the full-content resend;
+                // force the window-0 mirror so it stays honest for the
+                // shared-slot window-0 diff path.
+                let slots = g.inventory.slots;
+                g.inventory.mark_synced(&slots);
                 packets.extend([g.inventory_packet(), g.inventory.attributes(id)]);
                 let equipment = g.inventory.equipment(id);
                 drop(game);
@@ -8768,6 +8786,9 @@ impl InstanceDir {
                 }
             }
             pvp::Action::Click { .. } | pvp::Action::Close if game.menu.is_some() => {
+                // CUR-01: full-content resend forces the window-0 mirror.
+                let slots = game.inventory.slots;
+                game.inventory.mark_synced(&slots);
                 self.critical(
                     id,
                     gameplay::Delivery::packets(None, vec![game.inventory_packet()]),
@@ -9505,6 +9526,23 @@ impl InstanceDir {
             | pvp::Action::Drop { .. }
             | pvp::Action::Close => {
                 let old = game.inventory.main();
+                // CUR-01: seed the window-0 remote view from the client's
+                // predictions before the authoritative click runs
+                // (`handleContainerClick:2264-2272`), and remember the
+                // echoed stateId for the full-resync gate (`:2260`).
+                let rev_before = game.inventory.revision;
+                let click_state = if let pvp::Action::Click {
+                    state,
+                    changed,
+                    carried,
+                    ..
+                } = &action
+                {
+                    game.inventory.seed_predictions(changed, *carried);
+                    Some(*state)
+                } else {
+                    None
+                };
                 let allow = game.item_config.policy != gameplay::InventoryPolicy::ArenaKit;
                 let wants_drop = match action {
                     pvp::Action::Drop { .. } => game.inventory.main() != pvp::Item::Empty,
@@ -9532,6 +9570,7 @@ impl InstanceDir {
                         slot,
                         button,
                         kind: 5,
+                        ..
                     } if state >= 0 => {
                         let crafting = game.crafting;
                         game.inventory.quick_craft_personal(slot, button, crafting);
@@ -9542,6 +9581,7 @@ impl InstanceDir {
                         slot,
                         button,
                         kind,
+                        ..
                     } if game.crafting && (0..5).contains(&slot) => {
                         crate::crafting::Grid::Personal.click(
                             &mut game.inventory,
@@ -9576,10 +9616,43 @@ impl InstanceDir {
                         .flatten()
                 });
                 let attributes = Some(game.inventory.attributes(id));
-                let contents = game.inventory_packet();
                 let equipment = game.inventory.equipment(id);
+                // CUR-01: a stale echoed stateId forces the full resend
+                // (`fullResyncNeeded`, `handleContainerClick:2260,2274-2278`);
+                // a valid one emits the `broadcastChanges` diffs instead.
+                // Both carry the grid-aware window-0 view when the personal
+                // crafting grid is active.
+                let stale_click = click_state.is_some_and(|s| s != rev_before);
+                let view = if game.crafting {
+                    crate::crafting::personal_view(&game.inventory)
+                } else {
+                    game.inventory.slots
+                };
+                let diff = if stale_click {
+                    None
+                } else {
+                    // Vanilla increments the stateId once per emitted packet
+                    // (`ServerPlayer.java:337,347`), never per click; rewind
+                    // the click's own increment so the diffs carry
+                    // packet-driven stateIds the mirror can echo back.
+                    game.inventory.revision = rev_before;
+                    let (packets, _) = game.inventory.diff_packets(&view);
+                    Some(packets)
+                };
+                let contents = if stale_click {
+                    game.inventory.mark_synced(&view);
+                    Some(game.inventory_packet())
+                } else {
+                    None
+                };
                 drop(game);
-                let mut own = vec![contents];
+                let mut own = Vec::new();
+                if let Some(contents) = contents {
+                    own.push(contents);
+                }
+                if let Some(diff) = diff {
+                    own.extend(diff);
+                }
                 if let Some(attributes) = attributes {
                     own.push(attributes);
                 }

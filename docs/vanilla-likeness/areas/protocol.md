@@ -92,6 +92,32 @@ WITHDRAWN (invalid expectation); see CFG-01–04 below.
 | --- | --- | --- | --- | --- |
 | CUR-01 | MISSING + DISCREPANCY | Diff-gated `ClientboundSetCursorItemPacket` (sole send site `ServerPlayer.sendCarriedChange`; `AbstractContainerMenu.synchronizeCarriedToRemote`) paired with diff `ClientboundContainerSetSlotPacket` after valid-stateId clicks | No standalone 0x62 encoder exists; cursor state travels only inside full `ContainerContent` resync (`protocol-777/src/pvp.rs:342-353`), and clicks resend full content instead of diffs | all 8 `protocol::packet_cursor::*::smolmc` (stock 8/8 passes) |
 
+CUR-01 delta (coordinator, s122): fixed in production — family 8/8 green
+(baseline 8 red at `87a946f`). New window-0 remote-view mirror
+(`inventory.rs` `RemoteView`: PLACEHOLDER/Synced/Predicted, faithful to
+`RemoteSlot.java:10-67` incl. the match-time hash promotion); client
+predictions are now captured from `changedSlots`/`carriedItem`
+(`handleContainerClick:2264-2272`) instead of being discarded. A click
+with a valid echoed stateId emits the `broadcastChanges` diffs (SetSlot
+in index order, each incrementing the stateId per
+`ServerPlayer.java:345-348`, then the stateId-less CursorItem,
+`:350-353`); a stale echoed stateId forces the full resend
+(`:2260,2274-2278`). The diff view is grid-aware when the personal
+crafting grid is active (result + 2×2 overlay, `crafting.rs
+personal_view`). Side effect: four registered-red `items::sync`
+container-diff rows flip green (`sync_correct_prediction_sends_no_
+container_packets`, `sync_set_slot_state_ids_increment_per_packet`,
+`sync_wrong_carried_prediction_corrected_by_set_cursor`,
+`sync_wrong_slot_prediction_corrected_by_single_set_slot`). LIMITS:
+the mirror is window-0 only — open-menu windows keep full resends and
+per-menu stateIds remain the deferred backlog row; diffs are
+click-triggered rather than the per-tick `broadcastChanges`
+(`ServerPlayer.java:665-677`); the close path returns the cursor via
+`insert_range` and emits the slot+cursor diffs synchronously, with no
+`0x6e` PlayerInventory emitter (vanilla sends one per placed slot,
+`Inventory.java:325`; the oracle asserts mirror state, not packet
+kind).
+
 ## Configuration lifecycle defects (wave 1, 2026-12-20)
 
 | ID | Class | Vanilla expectation and source | Observed | Tests |
@@ -175,6 +201,19 @@ spectators already refused); waxed signs and `hasEditableText` are
 unreachable in the current catalog (no waxed rows); sign-placement BED sync
 (`world::edge_chunks_blocks::sign_placement_sends_block_entity_data_after_block_update`)
 remains a separate registered-red world-area row, out of SGN scope.
+
+SGN wall-sign delta (coordinator, s122, review finding S-1): wall-sign
+slot derivation fixed — `WallSignBlock.java:77-84` derives the sign
+y-rotation from `FACING.toYRot()` (`(data2d&3)·90`: north 180 / south
+0 / west 90 / east 270) and the centre from the wall-shape bounds
+(`SHAPES = Shapes.rotateHorizontal(Block.boxZ(16, 4.5, 12.5, 14, 16))`
+→ panel on the side opposite the facing: north z=15/16, south z=1/16,
+east x=1/16, west x=15/16), not the absent `rotation` property plus
+(0.5, 0.5, 0.5). New row
+`wall_sign_facing_north_used_from_north_opens_editor_front_slot`
+(authored in isolated copy `sgn-wall-01` at `87a946f`; red there —
+BACK 0 emitted — green with `signs.rs wall_sign_slot`; standing-sign
+path unchanged, family 12/12).
 
 ## Login-phase lifecycle defects (wave 1, 2026-12-20)
 

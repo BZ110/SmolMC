@@ -3205,6 +3205,14 @@ impl Service {
                             .push(wire::pvp::player_absorption(entity, g.effects.absorption));
                     }
                 }
+                // CUR-01: the join inventory send forces the window-0
+                // remote view (`sendInitialData` → `RemoteSlot.force`).
+                let view = if g.crafting {
+                    crate::crafting::personal_view(&g.inventory)
+                } else {
+                    g.inventory.slots
+                };
+                g.inventory.mark_synced(&view);
                 (
                     g.inventory_packet(),
                     g.inventory.attributes(entity),

@@ -3039,21 +3039,27 @@ mod tests {
             state: -1,
             slot: 9,
             button: 0,
-            kind: 0
+            kind: 0,
+            changed: vec![],
+            carried: None
         }));
         assert_eq!(inv.slots, before);
         assert!(inv.apply(&Action::Click {
             state: 1,
             slot: 9,
             button: 0,
-            kind: 0
+            kind: 0,
+            changed: vec![],
+            carried: None
         }));
         assert_eq!(inv.cursor, Item::DiamondSword);
         assert!(inv.apply(&Action::Click {
             state: 2,
             slot: 36,
             button: 1,
-            kind: 0
+            kind: 0,
+            changed: vec![],
+            carried: None
         }));
         assert_eq!(inv.main(), Item::DiamondSword);
         assert_eq!(inv.cursor, Item::Empty);
@@ -3061,7 +3067,9 @@ mod tests {
             state: 3,
             slot: 5,
             button: 0,
-            kind: 0
+            kind: 0,
+            changed: vec![],
+            carried: None
         }));
         assert!(!inv.apply(&Action::Select(10)));
         let count = inv.slots.iter().filter(|i| **i != Item::Empty).count();
@@ -3072,6 +3080,8 @@ mod tests {
                 slot: 36,
                 button: (n % 2) as u8,
                 kind: 1,
+                changed: vec![],
+                carried: None,
             });
         }
         assert_eq!(

@@ -47,7 +47,9 @@ impl Error for ProtocolError {}
 /// GMD-01: faithful to `VarInt.java:28-43` — a 5th byte contributes its
 /// low 7 bits with NO high-nibble check; the accumulator wraps through
 /// `u32`/`i32` exactly like the Java int (e.g. `[FF FF FF FF 10]` →
-/// 268435455, `[FF;5]` → −1). Only a 6th continuation bit overflows.
+/// 268435455, `[FF FF FF FF 0F]` → −1; `[FF;5]` itself overflows — its
+/// 5th byte still carries a continuation bit). Only a 6th continuation
+/// bit overflows.
 pub fn decode_varint(input: &[u8]) -> Result<(i32, usize), ProtocolError> {
     let mut value = 0u32;
     for index in 0..5 {

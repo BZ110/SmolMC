@@ -48,7 +48,7 @@ pub fn strip_formatting(input: &str) -> String {
     out
 }
 
-/// `Mth.fastInvSqrt` (`Mth.java:391-398`): the bit-trick initial guess
+/// `Mth.fastInvSqrt` (`Mth.java:466-474`): the bit-trick initial guess
 /// plus one Newton–Raphson step; pure integer/float arithmetic, no libm.
 fn fast_inv_sqrt(x: f64) -> f64 {
     let xhalf = 0.5 * x;
@@ -147,21 +147,56 @@ fn degrees_difference_abs(a: f32, b: f32) -> f32 {
 }
 
 /// `SignBlockEntity.getSlotPlayerIsFacing` (`SignBlockEntity.java:69-83`):
-/// the player position minus the sign hitbox centre (offset (0.5, 0.5, 0.5),
-/// `SignBlock.getSignHitboxCenterPosition:153-155`),
+/// the player position minus the sign hitbox centre,
 /// `playerYRot = atan2(zd, xd) · 57.2957763671875 − 90`, and the
 /// `degreesDifferenceAbs(signYRot, playerYRot) ≤ 90` (inclusive) test.
 /// Returns the wire slot id: BACK 0 / FRONT 1 (`SignTextSlot.java:11`).
-pub fn sign_slot(player: [f64; 3], pos: [i32; 3], rotation: i32) -> u8 {
-    let xd = player[0] - (f64::from(pos[0]) + 0.5);
-    let zd = player[2] - (f64::from(pos[2]) + 0.5);
+/// The centre and the sign's own y-rotation are supplied by the caller —
+/// standing signs use (0.5, 0.5) + the `rotation` property, wall signs
+/// see [`wall_sign_slot`].
+pub fn sign_slot_centered(
+    player: [f64; 3],
+    pos: [i32; 3],
+    center: [f64; 2],
+    sign_y_rot: f32,
+) -> u8 {
+    let xd = player[0] - (f64::from(pos[0]) + center[0]);
+    let zd = player[2] - (f64::from(pos[2]) + center[1]);
     let player_y_rot = (mth_atan2(zd, xd) * 57.2957763671875) as f32 - 90.0;
-    let sign_y_rot = rotation_degrees(rotation);
     if degrees_difference_abs(sign_y_rot, player_y_rot) <= 90.0 {
         1
     } else {
         0
     }
+}
+
+/// Standing-sign slot: centre (0.5, 0.5)
+/// (`SignBlock.getSignHitboxCenterPosition:153-155`) and the `rotation`
+/// state property through `rotation_degrees`
+/// (`SegmentedAnglePrecision(4).toDegrees`).
+pub fn sign_slot(player: [f64; 3], pos: [i32; 3], rotation: i32) -> u8 {
+    sign_slot_centered(player, pos, [0.5, 0.5], rotation_degrees(rotation))
+}
+
+/// Wall-sign slot (review finding S-1). `WallSignBlock.java:77-79`:
+/// `getYRotationDegrees = FACING.toYRot()` = `(data2d & 3) · 90`
+/// (`Direction.java:463-464`; data2d NORTH 2 / SOUTH 0 / WEST 1 / EAST 3
+/// → 180 / 0 / 90 / 270). Centre = the wall-shape bounds centre
+/// (`WallSignBlock.java:82-84`): `SHAPES = Shapes.rotateHorizontal(
+/// Block.boxZ(16, 4.5, 12.5, 14, 16))` → the base panel box spans
+/// x 0..16, y 4.5..12.5, z 14..16 (centre (8, 8.5, 15)), rotated per
+/// facing about the block centre — the panel sits on the side opposite
+/// the facing: NORTH z=15/16, SOUTH z=1/16, EAST x=1/16, WEST x=15/16;
+/// y centre 8.5/16 (unused — only x/z enter the atan2).
+pub fn wall_sign_slot(player: [f64; 3], pos: [i32; 3], facing: Option<&str>) -> u8 {
+    let (center, sign_y_rot) = match facing {
+        Some("north") => ([0.5, 0.9375], 180.0),
+        Some("south") => ([0.5, 0.0625], 0.0),
+        Some("west") => ([0.9375, 0.5], 90.0),
+        Some("east") => ([0.0625, 0.5], 270.0),
+        _ => ([0.5, 0.5], 0.0),
+    };
+    sign_slot_centered(player, pos, center, sign_y_rot)
 }
 
 fn nbt_name(out: &mut Vec<u8>, s: &str) {

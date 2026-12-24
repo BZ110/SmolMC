@@ -1,4 +1,6 @@
-//! Authoritative player menu subset. Client-predicted stacks never enter this owner.
+//! Authoritative player menu subset. Client-predicted stacks never enter
+//! the authoritative slots; they seed the [`RemoteView`] mirror only
+//! (CUR-01, `RemoteSlot.receive`).
 use smolmc_protocol_777::pvp::{self, Action, Item};
 #[derive(Clone, Debug, Default)]
 pub(crate) struct DragState {
@@ -10,6 +12,52 @@ impl DragState {
     pub(crate) fn clear(&mut self) {
         self.active = false;
         self.slots.clear();
+    }
+}
+
+/// The server-side mirror of the client's view of window 0 — vanilla's
+/// `RemoteSlot` (`RemoteSlot.java:10-67`). PLACEHOLDER always matches
+/// until the first authoritative sync; `force` records a sent stack;
+/// `receive` records the client's `HashedStack` prediction and promotes
+/// to `Synced` when the authoritative stack matches it (`:52-61`).
+#[derive(Clone, Copy, Debug)]
+pub enum RemoteView {
+    /// `RemoteSlot.PLACEHOLDER:10-21` — `matches` is always true.
+    Placeholder,
+    /// `Synchronized.force` (`:37-40`).
+    Synced(Item),
+    /// `Synchronized.receive` (`:42-47`): `None` is `HashedStack.EMPTY`
+    /// (matches an empty stack, `HashedStack.java:14-23`); `Some((id, count))`
+    /// is an `ActualItem` prediction (empty components — a prediction with
+    /// no components cannot match a damaged/componentised stack).
+    Predicted(Option<(i32, i32)>),
+}
+
+impl RemoteView {
+    /// `Synchronized.matches` with the match-time promotion (`:52-61`).
+    fn matches(&mut self, local: Item) -> bool {
+        match *self {
+            RemoteView::Placeholder => true,
+            RemoteView::Synced(sent) => sent == local,
+            RemoteView::Predicted(pred) => {
+                let ok = match pred {
+                    None => local.count() == 0,
+                    Some((id, count)) => {
+                        local.id() == id
+                            && local.count() as i32 == count
+                            && local.damage() == 0
+                            && local.patch().is_none()
+                    }
+                };
+                if ok {
+                    *self = RemoteView::Synced(local);
+                }
+                ok
+            }
+        }
+    }
+    fn force(&mut self, local: Item) {
+        *self = RemoteView::Synced(local);
     }
 }
 pub(crate) trait SlotAccess {
@@ -200,6 +248,9 @@ pub struct Inventory {
     /// Equipment slots whose item broke since the last
     /// [`Inventory::take_broken`] (`BROKE_*` bits).
     pub(crate) broken: u8,
+    /// Window-0 remote-view mirror (CUR-01): 46 slots + cursor at 46.
+    /// PLACEHOLDER until the first authoritative sync marks it.
+    pub(crate) remote: [RemoteView; 47],
 }
 /// `LivingEntity.onEquippedItemBroken` slots.
 pub(crate) const BROKE_MAINHAND: u8 = 1;
@@ -223,6 +274,7 @@ impl Default for Inventory {
             crafting: None,
             drag: DragState::default(),
             broken: 0,
+            remote: [RemoteView::Placeholder; 47],
         }
     }
 }
@@ -255,6 +307,59 @@ impl Inventory {
     }
     pub fn changed(&mut self) {
         self.revision = (self.revision + 1) & 32767;
+    }
+    /// Every authoritative full-content send to this owner is a vanilla
+    /// `force` on the whole mirror (`sendInitialData:336-343` →
+    /// `RemoteSlot.force:37-40`): the client now believes exactly what
+    /// the server holds, so the next click diffs from here. `view` is the
+    /// window-0 item view the send carried (grid-aware when the personal
+    /// crafting grid is active).
+    pub fn mark_synced(&mut self, view: &[Item; 46]) {
+        for k in 0..46 {
+            self.remote[k].force(view[k]);
+        }
+        self.remote[46].force(self.cursor);
+    }
+    /// `handleContainerClick:2264-2272` — seed the mirror from the
+    /// client's predictions under `suppressRemoteUpdates`; slot indices
+    /// are bounds-checked (`AbstractContainerMenu.java:349-355`).
+    pub fn seed_predictions(
+        &mut self,
+        changed: &[(i16, Option<(i32, i32)>)],
+        carried: Option<(i32, i32)>,
+    ) {
+        for &(slot, pred) in changed {
+            if let Ok(i) = usize::try_from(slot) {
+                if i < 46 {
+                    self.remote[i] = RemoteView::Predicted(pred);
+                }
+            }
+        }
+        self.remote[46] = RemoteView::Predicted(carried);
+    }
+    /// `broadcastChanges:225-251` window-0 diffs: per-slot
+    /// `synchronizeSlotToRemote:303-315` in index order over the given
+    /// view (grid-aware when the personal grid is active), then
+    /// `synchronizeCarriedToRemote:331-343`. Each emitted SetSlot
+    /// increments the stateId (`ServerPlayer.java:345-348`); the cursor
+    /// packet carries no stateId (`:350-353`). Returns the packets and
+    /// the number of SetSlot emissions.
+    pub fn diff_packets(&mut self, view: &[Item; 46]) -> (Vec<Vec<u8>>, usize) {
+        let mut out = Vec::new();
+        let mut slots = 0usize;
+        for k in 0..46 {
+            if !self.remote[k].matches(view[k]) {
+                self.changed();
+                out.push(pvp::container_set_slot(0, self.revision, k as i16, view[k]));
+                self.remote[k].force(view[k]);
+                slots += 1;
+            }
+        }
+        if !self.remote[46].matches(self.cursor) {
+            out.push(pvp::set_cursor_item(self.cursor));
+            self.remote[46].force(self.cursor);
+        }
+        (out, slots)
     }
     pub(crate) fn clear_drag(&mut self) {
         self.drag.clear();
@@ -349,6 +454,7 @@ impl Inventory {
                 slot,
                 button,
                 kind,
+                ..
             } => {
                 // Vanilla uses a mismatched revision to request a full resync;
                 // it still executes the click against authoritative slots.
@@ -881,6 +987,8 @@ mod tests {
                 slot,
                 button,
                 kind,
+                changed: vec![],
+                carried: None,
             },
             true,
         )
@@ -898,7 +1006,9 @@ mod tests {
                         state: revision,
                         slot,
                         button: 0,
-                        kind: 0
+                        kind: 0,
+                        changed: vec![],
+                        carried: None
                     },
                     false
                 )
@@ -970,7 +1080,9 @@ mod tests {
             state: -1,
             slot: 36,
             button: 0,
-            kind: 0
+            kind: 0,
+            changed: vec![],
+            carried: None
         }));
         for (slot, button, kind) in [
             (0, 0, 0),
@@ -984,7 +1096,9 @@ mod tests {
                 state: inv.revision,
                 slot,
                 button,
-                kind
+                kind,
+                changed: vec![],
+                carried: None
             }));
             assert_eq!(inv.slots, before);
         }
@@ -1089,6 +1203,8 @@ mod tests {
             slot: 13,
             button: 0,
             kind: 0,
+            changed: vec![],
+            carried: None,
         });
         assert_eq!(inv.cursor, Item::Empty);
         assert_eq!(inv.slots[13], coal.with_count(1));

@@ -538,7 +538,15 @@ impl InstanceDir {
         let Some(g) = self.members.get(&id).and_then(|m| m.game.as_ref()) else {
             return;
         };
-        let g = g.lock().unwrap();
+        let mut g = g.lock().unwrap();
+        // CUR-01: a full-content send forces the whole window-0 remote view
+        // (`sendInitialData` → `RemoteSlot.force`), so the next click diffs.
+        let view = if g.crafting {
+            crate::crafting::personal_view(&g.inventory)
+        } else {
+            g.inventory.slots
+        };
+        g.inventory.mark_synced(&view);
         let own = vec![g.inventory_packet(), g.inventory.attributes(id)];
         let equipment = g.inventory.equipment(id);
         drop(g);

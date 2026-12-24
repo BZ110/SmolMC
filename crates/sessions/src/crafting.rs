@@ -911,14 +911,21 @@ fn result(grid: &[Item; 9], size: Grid) -> Item {
     size.recipe(grid).map_or(Item::Empty, Display::result)
 }
 
-pub(crate) fn personal_contents(player: &Inventory) -> Vec<u8> {
+/// The window-0 view the client sees: result + 2×2 grid overlay on
+/// `Inventory::slots` (`personal_contents`' item view, extracted for the
+/// CUR-01 remote mirror so diff and full sends share one view).
+pub(crate) fn personal_view(player: &Inventory) -> [Item; 46] {
     let mut slots = player.slots;
     let grid = player.crafting_grid();
     slots[0] = result(grid, Grid::Personal);
     for (slot, &cell) in slots[1..5].iter_mut().zip(Grid::Personal.cells()) {
         *slot = grid[cell];
     }
-    pvp::inventory(player.revision, &slots, player.cursor)
+    slots
+}
+
+pub(crate) fn personal_contents(player: &Inventory) -> Vec<u8> {
+    pvp::inventory(player.revision, &personal_view(player), player.cursor)
 }
 
 struct GridAndPlayer<'a> {

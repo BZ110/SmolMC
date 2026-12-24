@@ -90,6 +90,11 @@ pub enum Action {
         slot: i16,
         button: u8,
         kind: u8,
+        /// Client-predicted slot contents (`changedSlots`), for the
+        /// `RemoteSlot.receive` mirror seed (`handleContainerClick:2264-2270`).
+        changed: Vec<(i16, Option<(i32, i32)>)>,
+        /// Client-predicted cursor (`carriedItem`, `:2272`).
+        carried: Option<(i32, i32)>,
     },
     MenuClick {
         window: i32,
@@ -97,6 +102,8 @@ pub enum Action {
         slot: i16,
         button: u8,
         kind: u8,
+        changed: Vec<(i16, Option<(i32, i32)>)>,
+        carried: Option<(i32, i32)>,
     },
     PlaceRecipe {
         window: i32,
@@ -153,10 +160,13 @@ fn finite(r: &mut Reader<'_>) -> Result<f32, E> {
         Err(E::UnexpectedPacket)
     }
 }
-fn hashed(r: &mut Reader<'_>) -> Result<(), E> {
+/// `HashedStack` decode: bounded, and the prediction is CAPTURED
+/// (item id, count) for the `RemoteSlot.receive` mirror (CUR-01;
+/// `RemoteSlot.java:44-47`). The patch-map/set payloads stay consumed.
+fn hashed(r: &mut Reader<'_>) -> Result<Option<(i32, i32)>, E> {
     if r.boolean()? {
-        bounded(r, 65535)?;
-        bounded(r, 99)?;
+        let item = bounded(r, 65535)?;
+        let count = bounded(r, 99)?;
         let n = bounded(r, 256)?;
         for _ in 0..n {
             bounded(r, 65535)?;
@@ -166,8 +176,9 @@ fn hashed(r: &mut Reader<'_>) -> Result<(), E> {
         for _ in 0..n {
             bounded(r, 65535)?;
         }
+        return Ok(Some((item, count)));
     }
-    Ok(())
+    Ok(None)
 }
 pub fn decode(bytes: &[u8]) -> Result<Option<Action>, E> {
     let mut r = Reader::new(bytes);
@@ -271,17 +282,20 @@ pub fn decode(bytes: &[u8]) -> Result<Option<Action>, E> {
             let button = r.byte()?;
             let kind = bounded(&mut r, 6)? as u8;
             let n = bounded(&mut r, 128)?;
+            let mut changed = Vec::with_capacity(n as usize);
             for _ in 0..n {
-                r.take(2)?;
-                hashed(&mut r)?;
+                let s = i16::from_be_bytes(r.take(2)?.try_into().unwrap());
+                changed.push((s, hashed(&mut r)?));
             }
-            hashed(&mut r)?;
+            let carried = hashed(&mut r)?;
             if window == 0 {
                 Action::Click {
                     state,
                     slot,
                     button,
                     kind,
+                    changed,
+                    carried,
                 }
             } else {
                 Action::MenuClick {
@@ -290,6 +304,8 @@ pub fn decode(bytes: &[u8]) -> Result<Option<Action>, E> {
                     slot,
                     button,
                     kind,
+                    changed,
+                    carried,
                 }
             }
         }
@@ -444,6 +460,29 @@ pub fn menu_contents(window: i32, state: i32, slots: &[Item], cursor: Item) -> V
         stack(&mut o, *item);
     }
     stack(&mut o, cursor);
+    o.finish()
+}
+
+/// `ClientboundSetCursorItemPacket` (0x62): a single OPTIONAL `ItemStack`
+/// (`ClientboundSetCursorItemPacket.java:9-21`, `ItemStack.java:143-168` —
+/// empty encodes as one VarInt 0). No stateId and no increment
+/// (`ServerPlayer.java:350-353` is the sole send site). CUR-01.
+pub fn set_cursor_item(item: Item) -> Vec<u8> {
+    let mut o = Encoder::new(0x62);
+    stack(&mut o, item);
+    o.finish()
+}
+
+/// `ClientboundContainerSetSlotPacket` (0x14): window, stateId VarInt,
+/// slot Short, OPTIONAL stack (`ClientboundContainerSetSlotPacket.java:26-35`).
+/// Each diff emission increments the menu stateId
+/// (`ServerPlayer.java:345-348`). CUR-01.
+pub fn container_set_slot(window: i32, state: i32, slot: i16, item: Item) -> Vec<u8> {
+    let mut o = Encoder::new(0x14);
+    o.varint(window);
+    o.varint(state);
+    o.raw(&(slot as u16).to_be_bytes());
+    stack(&mut o, item);
     o.finish()
 }
 pub fn open_chest(window: i32) -> Vec<u8> {
@@ -1444,7 +1483,7 @@ mod tests {
         }
     }
     #[test]
-    fn hashed_click_predictions_are_bounded_discarded_and_exact() {
+    fn hashed_click_predictions_are_bounded_captured_and_exact() {
         let mut p = Encoder::new(0x12);
         p.varint(0);
         p.varint(3);
@@ -1459,13 +1498,17 @@ mod tests {
         p.varint(1);
         p.varint(0);
         p.varint(0);
+        // CUR-01: predictions are CAPTURED for the RemoteSlot mirror seed
+        // (`RemoteSlot.java:44-47`), not discarded.
         assert_eq!(
             decode(&p.finish()).unwrap(),
             Some(Action::Click {
                 state: 3,
                 slot: 36,
                 button: 0,
-                kind: 0
+                kind: 0,
+                changed: vec![(36, None)],
+                carried: Some((1045, 1)),
             })
         );
     }

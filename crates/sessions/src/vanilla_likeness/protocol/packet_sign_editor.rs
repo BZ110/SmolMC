@@ -210,6 +210,30 @@ async fn await_sign_block_update(server: &Server, client: &Client, pos: [i32; 3]
         .await;
 }
 
+/// Same bounded precondition wait as `await_sign_block_update`, for the
+/// wall-sign row: matches the `oak_wall_sign` state prefix (the standing-sign
+/// helper's `oak_sign` prefix does NOT match `oak_wall_sign[...]`).
+async fn await_wall_sign_block_update(server: &Server, client: &Client, pos: [i32; 3]) {
+    server
+        .until(
+            client,
+            60,
+            &format!("oak_wall_sign block update at {pos:?}"),
+            |s| {
+                s.events.iter().any(|e| match &e.pkt {
+                    Cb::BlockUpdate { pos: p, state } => {
+                        *p == pos && vanilla::describe_state(*state).starts_with("oak_wall_sign")
+                    }
+                    Cb::SectionBlocks { updates } => updates.iter().any(|(p, st)| {
+                        *p == pos && vanilla::describe_state(*st).starts_with("oak_wall_sign")
+                    }),
+                    _ => false,
+                })
+            },
+        )
+        .await;
+}
+
 /// Vanilla: an empty-hand use of a sign opens the FRONT editor for the
 /// acting player only.
 ///
@@ -394,6 +418,76 @@ async fn sign_use_from_west_opens_editor_front_at_ninety_degree_threshold() {
         editors,
         vec![(SIGN_POS, 1)],
         "west player (exactly 90° off) must get OpenSignEditor(FRONT=1); got {editors:?}\n{}",
+        fmt_events(&ev)
+    );
+    a.assert_healthy();
+}
+
+/// Vanilla: an empty-hand use of a NORTH-facing WALL sign by a player due
+/// north of it opens the FRONT slot — the wall sign's Y rotation comes from
+/// its `facing` property (NORTH → 180°), not from a `rotation` property
+/// (wall signs have none), and its hitbox centre is the wall-shape bounds
+/// centre, not (0.5, 0.5, 0.5).
+///
+/// VANILLA: `WallSignBlock extends SignBlock` (`WallSignBlock.java:25`), so
+///   empty-hand use dispatches to `SignBlock.java:123-149` `useWithoutItem`
+///   (via `SignBlock.java:112` TRY_WITH_EMPTY_HAND) →
+///   `SignBlockEntity.java:69-83` `getSlotPlayerIsFacing`:
+///   `signYRot = WallSignBlock.java:77-79 getYRotationDegrees = FACING.toYRot()`;
+///   `Direction.java:463-464 toYRot = (data2d & 3) * 90` with NORTH data2d = 2
+///   (`Direction.java:34 NORTH(2, 3, 2, …)`, ctor arg 3 = data2d,
+///   `Direction.java:75-84`) → 180°. Hitbox centre = wall-shape bounds centre
+///   (`WallSignBlock.java:82-84 getSignHitboxCenterPosition`; base
+///   `Block.boxZ(16, 4.5, 12.5, 14, 16)` = box (0, 4.5, 12.5)–(16, 14, 16)
+///   (`Block.java:206-210`), NORTH = identity rotation (`Shapes.java:335-344`)
+///   → centre (0.5, 0.578125, 0.890625)), NOT the standing-sign default
+///   (0.5, 0.5, 0.5) (`SignBlock.java:153-155`). Player at [2.5, 64, −1]
+///   (due north, same x centre-line, smaller z): xd = 0, zd = −1 −
+///   1.890625 = −2.890625 → `atan2(−2.890625, 0) = −90°` →
+///   `playerYRot = −90 − 90 = −180` → `Mth.degreesDifferenceAbs(180, −180) =
+///   |wrapDegrees(−360)| = 0 ≤ 90` → FRONT (1) (`SignBlockEntity.java:79`,
+///   `Mth.java:255-261`, `SignTextSlot.java:11`). Gate
+///   `mayBuild && hasEditableText` passes (fresh survival player, fresh sign).
+/// PATH: console fixture oak_wall_sign[facing=north] → A moves due north →
+///   A use_item_on (empty hand, face NORTH=2) → useWithoutItem →
+///   openTextEdit (`SignBlock.java:178-181`) → OpenSignEditor(pos, FRONT).
+/// EXPECT: A receives exactly one OPEN_SIGN_EDITOR (id 0x3d) decoding to
+///   (SIGN_POS, 1).
+/// WHY: exact float trace above; this is the counterexample to deriving the
+///   slot from a `rotation` property (wall signs define only FACING +
+///   WATERLOGGED, `WallSignBlock.java:98`; absent → a `rotation`-based
+///   derivation defaults to 0° → difference 180° → BACK) or from the
+///   standing-sign hitbox centre.
+/// DETECTS: slot computed as BACK (0) from the absent rotation property,
+///   hardcoded (0.5, 0.5, 0.5) centre applied to wall signs, missing editor
+///   packet for wall signs entirely.
+/// LIMITS: fixture places the sign by the console path (SmolMC rejects
+///   player-placed signs — see `sign_use_sends_open_sign_editor_to_actor_only`
+///   LIMITS); only the facing=north row of the wall-orientation matrix is
+///   covered here; no wall block behind the sign (SmolMC `fixture_block`
+///   places without placement validation — same assumption as every sibling
+///   row); stock witness skipped per the module doc.
+#[tokio::test(start_paused = true)]
+async fn wall_sign_facing_north_used_from_north_opens_editor_front_slot() {
+    let server = Server::start(Spec::survival()).await;
+    let a = server.join("A").await;
+    server.tick(2).await;
+    server
+        .fixture_block(SIGN_POS, "oak_wall_sign", &[("facing", "north")])
+        .await;
+    server.tick(2).await;
+    a.move_to([2.5, 64.0, -1.0], true);
+    server.tick(2).await;
+    await_wall_sign_block_update(&server, &a, SIGN_POS).await;
+    let m = a.mark();
+    a.send(out::use_item_on(0, SIGN_POS, 2, [0.5, 0.5, 0.0], false, 1));
+    server.tick(6).await;
+    let ev = a.events_since(m);
+    let editors = editor_events(&ev);
+    assert_eq!(
+        editors,
+        vec![(SIGN_POS, 1)],
+        "wall sign facing north must open the editor on the FRONT slot; got {editors:?}\n{}",
         fmt_events(&ev)
     );
     a.assert_healthy();
