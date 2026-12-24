@@ -9781,7 +9781,9 @@ impl InstanceDir {
                     game.reset_charge(now);
                 } else {
                     let old_main = game.inventory.main();
-                    if self.mob_interact(id, target, hand, source.state, &mut game) {
+                    if self.item_frame_map_interact(id, target, hand, source.state, &mut game)
+                        || self.mob_interact(id, target, hand, source.state, &mut game)
+                    {
                         if old_main != game.inventory.main() {
                             self.main_changed(id, &mut game, now, old_main);
                         }
@@ -9814,6 +9816,8 @@ impl InstanceDir {
                 let mut flags_pkt = None;
                 let mut use_snd: Option<&str> = None;
                 let mut open_book_pkt = None;
+                let mut map_used = false;
+                let mut map_pkt = None;
                 if game.item_config.policy != gameplay::InventoryPolicy::ArenaKit
                     && let Some(slot) = held.use_equip_slot()
                 {
@@ -10283,10 +10287,33 @@ impl InstanceDir {
                         chew_at: None,
                     });
                     flags_pkt = Some(pvp::living_flags(id, if hand == 1 { 0x03 } else { 0x01 }));
+                } else if held.id()
+                    == smolmc_protocol_777::items::item_id("minecraft:map").unwrap_or(-1)
+                {
+                    // `EmptyMapItem.use:20-41` → `MapItem.create:45-74`:
+                    // the transform creates the saved data (first map of a
+                    // fresh instance is id 0, `MapIndex.java:22,30`) and
+                    // `ServerPlayerGameMode.useItem:353-368` puts the
+                    // filled_map in the hand; the holder-self first packet
+                    // (`ServerPlayer.java:829-841`) follows (witness bound:
+                    // 2 ticks; SmolMC emits it with the use).
+                    map_used = true;
+                    map_pkt = self.use_empty_map(
+                        index,
+                        &mut game,
+                        source.state.position,
+                        f64::from(source.state.rotation[0]),
+                    );
                 }
                 drop(game);
                 if let Some(pkt) = open_book_pkt {
                     self.critical(id, gameplay::Delivery::packets(None, vec![pkt]));
+                }
+                if map_used {
+                    if let Some(pkt) = map_pkt {
+                        self.critical(id, gameplay::Delivery::packets(None, vec![pkt]));
+                    }
+                    self.inventory_sync(id);
                 }
                 if equipped_armor {
                     self.inventory_sync(id);
@@ -11010,6 +11037,149 @@ impl InstanceDir {
             .collect();
         for id in users {
             self.bundle_drop_tick(id, now);
+        }
+    }
+
+    /// `EmptyMapItem.use:20-41` + `MapItem.create:45-74` +
+    /// `MapIndex.getNextMapId:21-34`: consume the held empty map; when the
+    /// stack empties, create the fresh saved data (the first map of a fresh
+    /// instance is id 0) and put the transformed filled_map (carrying
+    /// `map_id`, `MapItem.java:55`) in the hand. Returns the holder-self
+    /// first packet (`ServerPlayer.synchronizeSpecialItemUpdates:829-841`)
+    /// when the transform applied. LIMIT: the terrain fill
+    /// (`MapItem.update:76-201`) is not modelled — the colors stay zero and
+    /// no repaint packets follow, which is the convergence invariant the
+    /// witnesses assert for a static world.
+    fn use_empty_map(
+        &mut self,
+        slot: usize,
+        game: &mut gameplay::State,
+        pos: [f64; 3],
+        yaw: f64,
+    ) -> Option<Vec<u8>> {
+        // `EmptyMapItem.use:24-31`: `consume(1)`; the transformed branch
+        // applies only when the stack empties.
+        game.inventory.slots[slot].take(1);
+        game.inventory.changed();
+        if game.inventory.slots[slot].count() != 0 {
+            return None;
+        }
+        self.map_next_id += 1;
+        let map_id = self.map_next_id;
+        let data = super::maps::MapSavedData::fresh(pos);
+        self.maps.insert(map_id, data);
+        game.inventory.slots[slot] = super::maps::filled_map_item(map_id)?;
+        game.inventory.changed();
+        Some(super::maps::holder_packet(map_id, &data, pos, yaw))
+    }
+
+    /// `ItemFrame.interact:384-417`: an EMPTY frame plus a held item WITH
+    /// saved map data → `setItem` (the stack copied at count 1, `:294-300`)
+    /// and `itemStack.consume(1, player)` (`:401`). The frame path
+    /// (`ServerEntity.sendChanges:109-137`) then broadcasts the map packet
+    /// to EVERY player of the level (`:120`, insertion order, no tracking
+    /// filter) on the next `% 10` gate tick; SmolMC emits the first packet
+    /// immediately (the witness bounds it at 11 ticks). LIMIT: the
+    /// `isTrackedCountOverLimit(256)` gate (`:395`) is unobservable here;
+    /// an occupied frame only rotates (`:404-409`, no map data) and creative
+    /// non-consumption follows the local `mode != 1` convention.
+    fn item_frame_map_interact(
+        &mut self,
+        player: i32,
+        target: i32,
+        hand: u8,
+        pose: EntitySnapshot,
+        game: &mut gameplay::State,
+    ) -> bool {
+        if !matches!(game.mode, 0..=2) {
+            return false;
+        }
+        let Some(mob) = self.mobs.entities.get(&target) else {
+            return false;
+        };
+        if !matches!(
+            mob.kind,
+            crate::replication::mobs::MobKind::ItemFrame
+                | crate::replication::mobs::MobKind::GlowItemFrame
+        ) || mob.hang_item.is_some()
+            // `ItemFrame.interact:389-390`: a fixed frame returns PASS.
+            || mob.hang_fixed
+            || !mob.viewers.contains(&player)
+            || !mob.can_be_hit(pose, game.terrain.as_ref(), 3.0)
+        {
+            return false;
+        }
+        let slot = if hand == 0 {
+            36 + usize::from(game.inventory.selected)
+        } else {
+            45
+        };
+        let held = game.inventory.slots[slot];
+        let Some(map_id) = super::maps::map_id_of(held) else {
+            return false;
+        };
+        let Some(data) = self.maps.get(&map_id).copied() else {
+            return false;
+        };
+        if game.mode != 1 {
+            game.inventory.slots[slot].take(1);
+            game.inventory.changed();
+        }
+        let (frame_pos, facing) = {
+            let mob = self.mobs.entities.get_mut(&target).unwrap();
+            mob.hang_item = Some(held);
+            (mob.position, mob.hang_facing)
+        };
+        // `ServerEntity.sendChanges:109-137` re-fires per registered frame
+        // holder — register the framed map for the resend stream.
+        self.map_frames.insert(
+            target,
+            super::maps::MapFrame {
+                map_id,
+                pos: frame_pos,
+                facing,
+            },
+        );
+        // `ServerEntity.sendChanges:120-130`: every player of the level —
+        // NOT the frame's viewers.
+        let pkt = super::maps::frame_packet(map_id, &data, frame_pos, facing);
+        for &mid in self.members.keys() {
+            self.critical(mid, gameplay::Delivery::packets(None, vec![pkt.clone()]));
+        }
+        true
+    }
+
+    /// `ServerEntity.sendChanges:109-137` frame-path resend: the 10-tick
+    /// gate fires every fire and re-dirties decorations
+    /// (`tickCarriedBy:179-181` removes the ticking player's marker
+    /// unconditionally → `removeDecoration:258`), but
+    /// `nextUpdatePacket:538` emits them only on the `tick++ % 5 == 0`
+    /// phase — every 5th fire, i.e. a 50-tick period. Colors never
+    /// re-dirty once framed (`MapItem.update:192` repaints HAND-slot
+    /// copies, and a framed map is in no inventory), so the patch is
+    /// absent. Frames whose entity is gone stop the stream. LIMIT: one
+    /// shared phase counter (vanilla's `ServerEntity.tickCount` is
+    /// per-entity); the witnesses assert resend structure, never the
+    /// period.
+    pub(super) fn map_frame_tick_pass(&mut self) {
+        if self.map_frames.is_empty() {
+            return;
+        }
+        self.map_frame_tick = self.map_frame_tick.wrapping_add(1);
+        if !self.map_frame_tick.is_multiple_of(50) {
+            return;
+        }
+        self.map_frames
+            .retain(|frame_id, _| self.mobs.entities.contains_key(frame_id));
+        for frame in self.map_frames.values() {
+            let Some(data) = self.maps.get(&frame.map_id).copied() else {
+                continue;
+            };
+            let pkt =
+                super::maps::frame_resend_packet(frame.map_id, &data, frame.pos, frame.facing);
+            for &mid in self.members.keys() {
+                self.critical(mid, gameplay::Delivery::packets(None, vec![pkt.clone()]));
+            }
         }
     }
 

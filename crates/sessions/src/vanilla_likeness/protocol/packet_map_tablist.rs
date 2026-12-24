@@ -622,8 +622,9 @@ async fn map_data_packet_after_empty_map_use_goes_to_holder_only_stock() {
 /// a crash/disconnect from the null path.
 /// LIMITS: the negative assertion's trigger evidence is the held item itself
 /// (mirror slot 36 = filled_map, no map_id component) plus 10 advanced ticks;
-/// SmolMC passes vacuously until map support exists (it emits no 0x34 at
-/// all) — the stock witness proves the vanilla side of this branch.
+/// with MAP-01 implemented the negative holds on SmolMC (the null-saved-data
+/// gate is the only 0x34 source for that stack) — the stock witness proves
+/// the vanilla side of this branch.
 async fn scenario_filled_map_without_map_id_sends_nothing(b: &Backend) {
     let (a, _watcher) = holder_watcher(b, "filled_map").await;
     let held = a.st().inventory[36].clone();
@@ -696,10 +697,10 @@ async fn filled_map_without_map_id_sends_no_map_data_stock() {
 /// a packet carrying neither patch nor decorations.
 /// LIMITS: the burst's exact length and the tail packets' patch shapes are
 /// timing-dependent (chunk generation) and NOT asserted — only convergence
-/// is. SmolMC currently has no map support at all, so it fails at the first
-/// packet (EXPECTED-MISSING, same defect class as the two map-positive
-/// tests); the stock witness carries the vanilla proof. The first-packet
-/// check makes this test non-vacuous on SmolMC by design (never weakened).
+/// is. With MAP-01 implemented the row converges on SmolMC (first packet
+/// only — a static world has no repaint source); the stock witness carries
+/// the vanilla proof. The first-packet check makes this test non-vacuous on
+/// SmolMC by design (never weakened).
 async fn scenario_map_fill_converges(b: &Backend) {
     let (a, _watcher) = holder_watcher(b, "map").await;
     let m0 = a.mark();

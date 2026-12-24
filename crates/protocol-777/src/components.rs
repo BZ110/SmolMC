@@ -55,6 +55,10 @@ pub mod ty {
     /// `DataComponents.BUNDLE_CONTENTS` (`TYPE_NAMES` index 52, between
     /// `charged_projectiles` 51 and `potion_contents` 53).
     pub const BUNDLE_CONTENTS: u16 = 52;
+    /// `DataComponents.MAP_ID` (`TYPE_NAMES` index 48, between
+    /// `stored_enchantments` 45 and `charged_projectiles` 51;
+    /// `DataComponents.java` registry order).
+    pub const MAP_ID: u16 = 48;
     /// `DataComponents.FIREWORKS` (`TYPE_NAMES` index 71).
     pub const FIREWORKS: u16 = 71;
     /// Number of registered component types.
@@ -856,6 +860,11 @@ fn validate(t: u16, r: &mut Reader<'_>) -> Result<(), E> {
                 bounded(r, 0, 99)?;
                 bounded(r, 0, 99)?;
             }
+        }
+        ty::MAP_ID => {
+            // `DataComponents.MAP_ID` is a `VarIntComponent`
+            // (`MapId.java:21` VAR_INT): one non-negative VarInt.
+            bounded(r, 0, i32::MAX)?;
         }
         _ => return Err(E::UnexpectedPacket),
     }

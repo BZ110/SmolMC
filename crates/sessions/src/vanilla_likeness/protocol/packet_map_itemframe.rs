@@ -82,20 +82,14 @@
 //!   (`ItemStack.CODEC`) and `Facing` (`Direction.LEGACY_ID_CODEC`, 3D data
 //!   value; default DOWN, `ItemFrame.java:366-382`).
 //!
-//! SMOLMC CLASSIFICATION (read-only inspection, EXPECTED-MISSING): the map
-//! subsystem is wholly absent — SB `use_item` 0x43 and SB interact 0x1a are
-//! resetLastActionTime no-ops (`crates/sessions/src/lib.rs` act arm —
-//! reviewed snapshot :3831-3834, main at integration :4219-4222;
-//! `Some(0x01 | 0x11 | 0x12 | 0x1a | … | 0x43) => link.act(now)`), there is
-//! no map saved-data store and no 0x34 emitter (MAP-01, proven by the
-//! `packet_map_tablist` reds and the stock witnesses). `/summon` frame NBT
-//! parses only `Item:{id,count}` (`crates/sessions/src/commands/handlers.rs`
-//! `hang_flags`), never `map_id`. The framed-map fixture is therefore
-//! UNREACHABLE on the SmolMC transport: every row below reds at the bounded
-//! holder-self packet wait — the empty→filled map transform that creates the
-//! saved data never happens (SB 0x43 is a no-op) — and stays RED as a defect
-//! report behind the same MAP-01 root cause (setup mask recorded per test).
-//! The stock witnesses carry the vanilla-side proof.
+//! SMOLMC CLASSIFICATION (post MAP-01): the map subsystem is IMPLEMENTED
+//! (`crates/sessions/src/replication/maps.rs` + the Use/Interact arms and the
+//! `map_frames` resend stream in `replication/combat.rs` + the `map_id`
+//! component in `protocol-777`). Every row below is GREEN on the SmolMC
+//! backend; the stock witnesses carry the vanilla-side proof. History: before
+//! MAP-01 the SB 0x43/0x1a arms were resetLastActionTime no-ops, no map
+//! saved-data store and no 0x34 emitter existed, and every row reds as a
+//! defect report behind MAP-01 (setup masks).
 //!
 //! DEDUP (read-only): `protocol/packet_map_tablist.rs` covers the holder-self
 //! send site (`ServerPlayer.synchronizeSpecialItemUpdates:829-841`), the
@@ -318,9 +312,9 @@ async fn map_holder_watcher(b: &Backend) -> (Client, Client) {
 async fn summon_south_frame(b: &Backend, observer: &Client, pos: [f64; 3]) -> i32 {
     match b {
         Backend::SmolMc(s) => {
-            // SmolMC's summon NBT parser reads only Item/Fixed/Invulnerable
-            // for frames (handlers.rs `hang_flags`); Facing is ignored —
-            // the scenario never reaches this branch (map support absent).
+            // `/summon` NBT parity: `handlers.rs` `spawn_flags_from_snbt` →
+            // `hang_flags` parses `Facing` (3D legacy data value) into the
+            // frame's hang flags (`ItemFrame.java:378`).
             let id = s
                 .fixture_mob_configured("item_frame", pos, "{NoAI:1b,Facing:3b}")
                 .await;
@@ -416,14 +410,11 @@ async fn framed_map_preconditions(b: &Backend) -> (Client, Client, [f64; 3], [i6
 /// DETECTS: holder-only delivery (the watcher gap), a PLAYER marker left on
 /// a framed map, a missing/extra/wrong-position/wrong-rotation FRAME
 /// decoration, a partial first patch, per-tick resends, trailing bytes.
-/// LIMITS: SmolMC reds at the bounded holder-self packet wait (the map
-/// transform that creates the saved data never happens — module header), so
-/// this row is EXPECTED-MISSING behind MAP-01 with a setup mask; the stock
-/// witness carries the vanilla proof. The watcher's exact-packet count
-/// relies on there being no repaint source once the map is framed (static
-/// frame, no hand copy). A's first-packet patch/decoration composition is
-/// deliberately NOT asserted — it is wall-clock-driven under the frozen
-/// harness (module HARNESS FINDING), not a stable vanilla claim.
+/// LIMITS: the watcher's exact-packet count relies on there being no repaint
+/// source once the map is framed (static frame, no hand copy). A's
+/// first-packet patch/decoration composition is deliberately NOT asserted —
+/// it is wall-clock-driven on stock under the frozen harness (module HARNESS
+/// FINDING), not a stable vanilla claim.
 async fn scenario_framed_map_broadcast(b: &Backend) {
     let (a, watcher, frame_pos, map_origin, frame_id) = framed_map_preconditions(b).await;
     let wm = watcher.mark();
@@ -568,12 +559,11 @@ async fn framed_map_broadcast_reaches_every_player_in_the_level_stock() {
 /// DETECTS: a FRAME decoration emitted for an out-of-map frame (missing
 /// `isInsideMap` gate), a missing decorations Optional (wrong presence
 /// logic), a PLAYER marker surviving on a framed map.
-/// LIMITS: SmolMC reds at the bounded holder-self packet wait (the map
-/// transform that creates the saved data never happens — module header),
-/// EXPECTED-MISSING behind MAP-01 with setup mask; the 200-block teleport is
-/// fixture plumbing (both backends), the expectation is backend-independent.
-/// The teleport destination chunk must exist server-side before `/summon`
-/// (bounded settle steps).
+/// LIMITS: the 200-block teleport is fixture plumbing (both backends, via
+/// `backend.rs` `move_player`'s server command — a raw move packet of that
+/// magnitude is rejected by the movement check as in vanilla), the expectation
+/// is backend-independent. The teleport destination chunk must exist
+/// server-side before `/summon` (bounded settle steps).
 async fn scenario_framed_map_outside_area(b: &Backend) {
     let (a, watcher) = map_holder_watcher(b).await;
     let before = a.st().inventory[36].clone();
@@ -598,18 +588,20 @@ async fn scenario_framed_map_outside_area(b: &Backend) {
     let pos = a.position();
     let map_origin = [pos[0].floor() as i64, pos[2].floor() as i64];
     // Teleport A far from the map center (fixture: the frame must be
-    // interactable, and out-of-map requires |delta| > 63).
+    // interactable, and out-of-map requires |delta| > 63). The authoritative
+    // reposition goes through the server command: a raw move packet of this
+    // magnitude crosses the moved-wrongly limit and is rejected by the
+    // movement check — as in vanilla (`backend.rs` `move_player`: "the
+    // authoritative reposition goes through the command").
     let far: [f64; 3] = [200.0, 64.0, 200.0];
-    match b {
-        Backend::SmolMc(_) => a.move_to(far, true),
-        Backend::Stock(s) => {
-            s.tp("FrameHolder", far, None).await;
-        }
-    }
+    b.move_player(&a, "FrameHolder", far, None).await;
     // Bounded settle: the destination chunk must exist server-side before
     // /summon accepts the position (chunk streaming after a teleport).
     b.tick(5).await;
     let frame_id = summon_south_frame(b, &a, far).await;
+    // Re-mark AFTER the use so the former-holder window below holds only
+    // frame-path packets (the holder-self packet was consumed above).
+    let am = a.mark();
     let wm = watcher.mark();
     a.send(out::interact(
         frame_id,
@@ -720,7 +712,8 @@ async fn framed_map_outside_map_area_sends_no_decoration_stock() {
 /// PATH: use → summon SOUTH frame → interact → first (full) packet → 120
 /// bounded observation ticks.
 /// EXPECT: at least one further 0x34 for the watcher inside the window (the
-/// stream is not one-shot); EVERY further packet: whole-frame decode, mapId
+/// stream is not one-shot); on SmolMC at least TWO further packets spaced
+/// exactly 50 ticks apart; EVERY further packet: whole-frame decode, mapId
 /// 0, scale 0, locked false, NO patch, and exactly [FRAME (type 1) at the
 /// clamped frame position, SOUTH rotation].
 /// WHY: the watcher's first packet consumed the `tick 0 % 5 == 0` phase;
@@ -729,17 +722,18 @@ async fn framed_map_outside_map_area_sends_no_decoration_stock() {
 /// never runs for a framed map.
 /// DETECTS: a resend carrying a patch (phantom repaint source), a missing or
 /// changed FRAME decoration, a missing decorations Optional, trailing bytes,
-/// a one-shot stream (no resends).
-/// LIMITS: the exact period is NOT asserted — module HARNESS FINDING: under
-/// the frozen stock harness `sendChanges` runs per main-loop iteration (wall
-/// clock), so stamped cadence is non-deterministic (diag D3: irregular 6-9
-/// tick intervals; the stream stops ~90-100 stamped ticks after the
-/// interact); the source-derived 10-tick gate × %5 phase = 50-tick decoration
-/// period is a normally-ticking-world claim. SmolMC reds at the bounded
-/// holder-self packet wait (module header) — EXPECTED-MISSING behind MAP-01
-/// with setup mask. Only the watcher's stream is asserted; the former
-/// holder's parallel stream derives from the same two counters but its
-/// composition is wall-clock dependent and NOT asserted.
+/// a one-shot stream (no resends), a wrong SmolMC resend period
+/// (50 → 10/60/1000).
+/// LIMITS: the STOCK stamped cadence is NOT asserted — module HARNESS
+/// FINDING: under the frozen stock harness `sendChanges` runs per main-loop
+/// iteration (wall clock), so stamped cadence is non-deterministic (diag D3:
+/// irregular 6-9 tick intervals; the stream stops ~90-100 stamped ticks after
+/// the interact). The source-derived 10-tick gate × %5 phase = 50-tick
+/// decoration period (`ServerEntity.java:112` × `MapItemSavedData.java:538`)
+/// IS asserted on SmolMC, whose item pass is deterministic. Only the
+/// watcher's stream is asserted; the former holder's parallel stream derives
+/// from the same two counters but its composition is wall-clock dependent and
+/// NOT asserted.
 async fn scenario_framed_map_cadence(b: &Backend) {
     let (a, watcher, frame_pos, map_origin, frame_id) = framed_map_preconditions(b).await;
     let wm = watcher.mark();
@@ -774,6 +768,30 @@ async fn scenario_framed_map_cadence(b: &Backend) {
          the 120-tick window (the frame-path stream is not one-shot): first \
          packet at tick {tick1}, window closed"
     );
+    if matches!(b, Backend::SmolMc(_)) {
+        // Committed sensitivity for the period derived in the doc header:
+        // SmolMC's item pass is deterministic, so the 50-tick period (%10
+        // fire gate × %5 decoration phase) is asserted here. Stock stamped
+        // cadence is wall-clock driven (HARNESS FINDING) and stays
+        // structure-only.
+        let ticks: Vec<_> = later.iter().map(|e| e.tick).collect();
+        assert!(
+            ticks.len() >= 2,
+            "a 120-tick window must span at least two 50-tick resends \
+             (got {}): ticks {ticks:?}",
+            ticks.len()
+        );
+        for pair in ticks.windows(2) {
+            assert_eq!(
+                pair[1] - pair[0],
+                50,
+                "SmolMC resend period must be exactly 50 ticks \
+                 (`ServerEntity.java:112` %10 fire gate × \
+                 `MapItemSavedData.java:538` %5 decoration phase): \
+                 ticks {ticks:?}"
+            );
+        }
+    }
     let want = expected_frame_decoration(frame_pos, map_origin, 0 /* SOUTH data2d */);
     for e in &later {
         let d = decode_map_data(&e.raw);
@@ -818,6 +836,111 @@ async fn scenario_framed_map_cadence(b: &Backend) {
     }
     a.assert_healthy();
     watcher.assert_healthy();
+}
+
+/// VANILLA: `ItemFrame.interact:389-390` — a FIXED frame returns
+/// `InteractionResult.PASS` as its FIRST statement, before the empty-frame
+/// map branch (`:394-402`): no `setItem`, no `consume(1)`, no
+/// `gameEvent(BLOCK_CHANGE)` — and therefore no map-data packet.
+/// PATH: use (saved data id 0 created — positive trigger) → summon a
+/// `{Fixed:1b}` SOUTH frame → SB interact while holding the filled map.
+/// EXPECT: the held stack stays `filled_map` (nothing consumed) and the
+/// watcher receives NO 0x34 within 12 ticks (covers the `% 10` fire gate: a
+/// broken gate would broadcast on the interact tick itself or by the next
+/// fire).
+/// WHY: the `fixed` check precedes every branch of `interact`; `Fixed` is
+/// parsed from `/summon` NBT on both backends (SmolMC `handlers.rs`
+/// `hang_flags`; vanilla entity NBT).
+/// DETECTS: a missing fixed gate (map inserted + consumed + broadcast), a
+/// fixed frame silently eating the item.
+/// LIMITS: SmolMC-side gate only (no stock witness registered — the
+/// vanilla-side proof is the source cite above); fixed-frame ROTATION
+/// parity is out of scope (map branch only).
+async fn scenario_fixed_frame_rejects_map_insertion(b: &Backend) {
+    let (a, watcher) = map_holder_watcher(b).await;
+    let am = a.mark();
+    a.send(out::use_item(0, 1, 0.0, 0.0));
+    b.quiet().await;
+    b.until(&a, 10, "holder-self MapItemData after the use", |st| {
+        st.events[am..].iter().any(|e| e.id == cb::MAP_ITEM_DATA)
+    })
+    .await;
+    let pos = a.position();
+    let frame_pos = [pos[0].floor() + 2.0, pos[1].floor(), pos[2].floor()];
+    let frame_id = match b {
+        Backend::SmolMc(s) => {
+            let id = s
+                .fixture_mob_configured("item_frame", frame_pos, "{NoAI:1b,Facing:3b,Fixed:1b}")
+                .await;
+            s.tick(1).await;
+            id
+        }
+        Backend::Stock(s) => {
+            let mark = watcher.mark();
+            s.summon(
+                "minecraft:item_frame",
+                frame_pos,
+                Some("{NoAI:1b,Facing:3b,Fixed:1b}"),
+            )
+            .await;
+            s.step(1).await;
+            watcher
+                .events_since(mark)
+                .iter()
+                .find_map(|e| match e.pkt {
+                    Cb::AddEntity { id, kind: k, .. }
+                        if k == vanilla::entity_type("item_frame") =>
+                    {
+                        Some(id)
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| {
+                    panic!("MISSING FUNCTIONALITY: stock summon item_frame emitted no AddEntity (chunk not loaded?)")
+                })
+        }
+    };
+    // The use must have produced the filled map before the frame is tried.
+    b.refresh_inventory(&a).await;
+    let held_before = a.st().inventory[36].clone();
+    assert_eq!(
+        (held_before.name(), held_before.count),
+        ("filled_map", 1),
+        "precondition: the use transformed the stack: {}",
+        held_before.show()
+    );
+    let wm = watcher.mark();
+    a.send(out::interact(
+        frame_id,
+        0,
+        [frame_pos[0] + 0.5, frame_pos[1] + 0.5, frame_pos[2] + 0.5],
+        false,
+    ));
+    b.tick(12).await;
+    let got = map_data_events(&watcher, wm);
+    assert!(
+        got.is_empty(),
+        "a FIXED frame returns PASS before the map branch \
+         (ItemFrame.java:389-390): no insertion, no 0x34 — got {}: {}",
+        got.len(),
+        fmt_events(&got)
+    );
+    b.refresh_inventory(&a).await;
+    let held = a.st().inventory[36].clone();
+    assert_eq!(
+        (held.name(), held.count),
+        ("filled_map", 1),
+        "the fixed frame must not consume the map (ItemFrame.java:389-390 \
+         PASS): {}",
+        held.show()
+    );
+    a.assert_healthy();
+    watcher.assert_healthy();
+}
+
+#[tokio::test(start_paused = true)]
+async fn fixed_frame_rejects_map_insertion() {
+    scenario_fixed_frame_rejects_map_insertion(&Backend::smolmc(Spec::survival()).await).await;
 }
 
 #[tokio::test(start_paused = true)]

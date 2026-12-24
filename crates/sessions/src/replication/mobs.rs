@@ -967,6 +967,11 @@ pub(super) struct Mob {
     pub hang_item: Option<Item>,
     pub hang_fixed: bool,
     pub hang_invulnerable: bool,
+    /// `ItemFrame.facing` from the `/summon` NBT `Facing` tag
+    /// (`Direction.LEGACY_ID_CODEC` 3D data value, `ItemFrame.java:366-382`;
+    /// default DOWN when absent). Only the frame-path map decoration
+    /// rotation reads it (`tickCarriedBy:216-217` → `get2DDataValue() * 90`).
+    pub hang_facing: Option<i32>,
     /// `VehicleEntity` damage model: accumulated `damage` (DATA_ID_DAMAGE,
     /// index 10), `hurtTime` (index 8) and `hurtDir` (index 9, flips per
     /// hit, starts 1).
@@ -1444,6 +1449,7 @@ impl InstanceDir {
             hang_item: None,
             hang_fixed: false,
             hang_invulnerable: false,
+            hang_facing: None,
             veh_damage: 0.0,
             veh_hurt_time: 0,
             veh_hurt_dir: 1,

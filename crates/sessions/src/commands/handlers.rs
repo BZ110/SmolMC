@@ -1181,6 +1181,45 @@ pub(crate) fn equipment_from_snbt(nbt: Option<&str>) -> Option<Item> {
     equipment_from_nbt(Some(&Value::Nbt(tag)))
 }
 
+/// Body armor, `ArmorStand` flags, `ItemFrame`/`Painting` hang flags
+/// (including the `Facing` 3D legacy data value, `ItemFrame.java:378`) and
+/// `VehicleEntity` flags from a raw SNBT string (service/control API — the
+/// same NBT `/summon` applies; `SummonCommand.createEntity`).
+pub(crate) fn spawn_flags_from_snbt(
+    nbt: Option<&str>,
+) -> (
+    Option<Item>,
+    crate::replication::StandFlags,
+    crate::replication::HangFlags,
+    crate::replication::VehFlags,
+) {
+    let Some(nbt) = nbt else {
+        return (
+            None,
+            crate::replication::StandFlags::default(),
+            crate::replication::HangFlags::default(),
+            crate::replication::VehFlags::default(),
+        );
+    };
+    let mut r = super::reader::Reader::new(nbt);
+    let Some(tag) = super::snbt::parse_compound(&mut r).ok() else {
+        return (
+            None,
+            crate::replication::StandFlags::default(),
+            crate::replication::HangFlags::default(),
+            crate::replication::VehFlags::default(),
+        );
+    };
+    let value = Value::Nbt(tag);
+    let value = Some(&value);
+    (
+        body_from_nbt(value),
+        stand_flags(value),
+        hang_flags(value),
+        veh_flags(value),
+    )
+}
+
 /// `Equipment.body` of a summon tag (wolf armor, horse/nautilus armor, a
 /// sulfur cube's swallowed block). `None` when the tag carries no body
 /// stack. LIMIT: the body slot's enchantment components are not decoded
@@ -1259,10 +1298,19 @@ fn hang_flags(nbt: Option<&Value>) -> crate::replication::HangFlags {
         let id = smolmc_protocol_777::items::item_id(&id?)?;
         smolmc_protocol_777::pvp::Item::new(id, count.unwrap_or(1).max(1), 0)
     });
+    let facing = tag.get("Facing").and_then(|t| match t {
+        // `Direction.LEGACY_ID_CODEC` (`ItemFrame.java:378`): the 3D data
+        // value (DOWN=0, UP=1, NORTH=2, SOUTH=3, WEST=4, EAST=5).
+        super::snbt::Tag::Byte(b) => Some(i32::from(*b)),
+        super::snbt::Tag::Short(s) => Some(i32::from(*s)),
+        super::snbt::Tag::Int(i) => Some(*i),
+        _ => None,
+    });
     crate::replication::HangFlags {
         fixed: tag.get("Fixed").is_some_and(snbt_nonzero),
         invulnerable: tag.get("Invulnerable").is_some_and(snbt_nonzero),
         item,
+        facing,
     }
 }
 

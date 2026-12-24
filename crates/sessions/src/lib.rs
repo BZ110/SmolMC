@@ -2143,6 +2143,10 @@ impl Service {
             pos,
             None,
             None,
+            Default::default(),
+            Default::default(),
+            Default::default(),
+            None,
             false,
             false,
             None,
@@ -2151,10 +2155,11 @@ impl Service {
         )
         .await
     }
-    /// `/summon`-style spawn with an SNBT tag (equipment mainhand, owner,
-    /// `NoAI`, fixed `UUID`). Hurting projectiles (`small_fireball`,
-    /// `wither_skull`) route through `SummonProjectile` and reply with the
-    /// spawned entity id.
+    /// `/summon`-style spawn with an SNBT tag (equipment mainhand/body,
+    /// owner, `NoAI`, fixed `UUID`, armor-stand/item-frame/vehicle flags —
+    /// the same NBT surface `/summon` applies). Hurting projectiles
+    /// (`small_fireball`, `wither_skull`) route through `SummonProjectile`
+    /// and reply with the spawned entity id.
     pub async fn spawn_mob_configured(
         &self,
         world: WorldHandle,
@@ -2191,11 +2196,16 @@ impl Service {
         }
         let (owner, uuid, no_ai, no_gravity, health, creeper) =
             commands::handlers::mob_nbt_from_snbt(nbt);
+        let (body, stand, hang, veh) = commands::handlers::spawn_flags_from_snbt(nbt);
         self.spawn_mob_inner(
             world,
             kind,
             pos,
             commands::handlers::equipment_from_snbt(nbt),
+            body,
+            stand,
+            hang,
+            veh,
             owner,
             no_ai,
             no_gravity,
@@ -2212,6 +2222,10 @@ impl Service {
         kind: &str,
         pos: [f64; 3],
         equipment: Option<smolmc_protocol_777::pvp::Item>,
+        body: Option<smolmc_protocol_777::pvp::Item>,
+        stand: replication::StandFlags,
+        hang: replication::HangFlags,
+        veh: replication::VehFlags,
         owner: Option<[u8; 16]>,
         no_ai: bool,
         no_gravity: bool,
@@ -2235,10 +2249,10 @@ impl Service {
                     kind: mob_kind,
                     pos,
                     equipment,
-                    body: None,
-                    stand: replication::StandFlags::default(),
-                    hang: replication::HangFlags::default(),
-                    veh: replication::VehFlags::default(),
+                    body,
+                    stand,
+                    hang,
+                    veh,
                     creeper,
                     owner,
                     no_ai,
@@ -4368,7 +4382,8 @@ impl Service {
                     }
                     let (event,_charge)=match event? {gameplay::Delivery::Charged{payload,charge}=>(*payload,Some(charge)),event=>(event,None)};
                     let events=match event {gameplay::Delivery::Batch(events)=>events,event=>vec![event]};
-                    for event in events {match event {
+                    for event in events {
+                        match event {
                         gameplay::Delivery::Batch(_)|gameplay::Delivery::Charged{..}=>return Err(invalid("nested critical batch")),
                         gameplay::Delivery::Items{world,packets,visible}=>{if world==membership.handle.id{deadline(5,social::drain(&mut link,&mut inbox,&mut peer_view,&mut connection.outbound)).await?;deadline(5,peer_view.flush(&mut connection.outbound,&inbox)).await?;for batch in packets.chunks(64){deadline(5,connection.outbound.send_batch(batch)).await?;tokio::task::yield_now().await;}visible_items=visible;}},
                         gameplay::Delivery::TerrainCommitted{world,packets,at}=>{if world==membership.handle {for batch in packets.chunks(64){deadline(5,connection.outbound.send_batch(batch)).await?;}#[cfg(test)]crate::perf::BLOCK_WRITE.record(at.elapsed().as_micros()as u64);}#[cfg(not(test))]let _=at;},
@@ -4378,7 +4393,29 @@ impl Service {
                                 deadline(5,peer_view.flush(&mut connection.outbound,&inbox)).await?;
                                 if !peer_view.contains(target){continue;}
                             }
-                            for batch in packets.chunks(64){deadline(5,connection.outbound.send_batch(batch)).await?;}
+                            // Mirror the presence batcher's oversized handling
+                            // (`replication.rs` `PacketBatcher::packet`): one
+                            // packet above `BATCH_BYTES` (e.g. a full 128x128
+                            // map patch) cannot ride `send_batch`, so flush the
+                            // accumulated batch first and send it as a single
+                            // framed packet (bounded by `OUTPUT_LIMIT`).
+                            use smolmc_network::transport::{BATCH_BYTES, BATCH_PACKETS};
+                            let mut batch: Vec<Vec<u8>> = Vec::new();
+                            let mut batch_bytes = 0usize;
+                            for packet in packets.iter().cloned() {
+                                if !batch.is_empty() && (batch.len() == BATCH_PACKETS || batch_bytes + packet.len() > BATCH_BYTES) {
+                                    deadline(5,connection.outbound.send_batch(&batch)).await?;
+                                    batch.clear();
+                                    batch_bytes = 0;
+                                }
+                                if packet.len() > BATCH_BYTES {
+                                    deadline(5,connection.outbound.send(&packet)).await?;
+                                } else {
+                                    batch_bytes += packet.len();
+                                    batch.push(packet);
+                                }
+                            }
+                            if !batch.is_empty() {deadline(5,connection.outbound.send_batch(&batch)).await?;}
                             #[cfg(test)] crate::perf::CRITICAL_WRITE.record(at.elapsed().as_micros() as u64);
                             #[cfg(not(test))] let _=at;
                         },

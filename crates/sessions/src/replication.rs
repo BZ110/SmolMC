@@ -34,6 +34,7 @@ mod environment;
 mod explosion_trigger;
 mod fluids;
 pub(crate) mod items;
+mod maps;
 pub(super) mod mobs;
 mod portal;
 mod sleep;
@@ -386,7 +387,7 @@ pub struct CreeperFlags {
 }
 
 /// `BlockAttachedEntity` `/summon` NBT SmolMC honours (`Fixed`,
-/// `Invulnerable`, the frame's `Item` compound).
+/// `Invulnerable`, the frame's `Item` compound and `Facing`).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct HangFlags {
     /// `Fixed:1b`: only bypassing/creative sources reach the kill path.
@@ -395,6 +396,9 @@ pub struct HangFlags {
     pub invulnerable: bool,
     /// `Item:{id,count}` — the frame's content (`DATA_ITEM`).
     pub item: Option<smolmc_protocol_777::pvp::Item>,
+    /// `Facing` (`Direction.LEGACY_ID_CODEC` 3D data value,
+    /// `ItemFrame.java:366-382`); `None` keeps the DOWN default.
+    pub facing: Option<i32>,
 }
 
 /// `/summon` NBT for `VehicleEntity` kinds: `Motion`, `NoGravity` and
@@ -973,6 +977,19 @@ struct InstanceDir {
     signs: HashMap<[i32; 3], crate::signs::SignState>,
     drops: items::Drops,
     sim: entities::SimEntities,
+    /// `MapIndex.getNextMapId:21-34`: starts at -1 and pre-increments, so the
+    /// first map of a fresh instance is id 0.
+    map_next_id: i32,
+    /// `MapItemSavedData` store keyed by map id (`ServerLevel.getFreeMapId`
+    /// consumers resolve through the item's `map_id` component).
+    maps: HashMap<i32, maps::MapSavedData>,
+    /// Framed maps driving the `ServerEntity.sendChanges:109-137` resend
+    /// stream, keyed by the frame entity id.
+    map_frames: HashMap<i32, maps::MapFrame>,
+    /// Shared phase counter for the resend stream (LIMIT: vanilla's
+    /// `ServerEntity.tickCount` is per-entity; SmolMC shares one 50-tick
+    /// gate — the %10 fire × %5 decoration phase — across frames).
+    map_frame_tick: u64,
     fluids: fluids::FluidSim,
     pub(super) mobs: mobs::MobStore,
     /// `VehicleEntity` synched-data batching: `ChunkMap.sendChanges` runs
@@ -1221,6 +1238,9 @@ impl Directory {
                 // sensors' vibration pass runs with the
                 // world tick.
                 index.vibration_tick(now);
+                // `ChunkMap`/`ServerEntity.sendChanges` frame-path map
+                // resends ride the same per-tick pass.
+                index.map_frame_tick_pass();
                 index.item_next = now + std::time::Duration::from_millis(50);
             }
             index.sleep_tick(now);
@@ -1656,6 +1676,10 @@ impl InstanceDir {
             signs: HashMap::new(),
             drops: items::Drops::default(),
             sim: entities::SimEntities::default(),
+            map_next_id: -1,
+            maps: HashMap::new(),
+            map_frames: HashMap::new(),
+            map_frame_tick: 0,
             dispensers: HashMap::new(),
             fluids: fluids::FluidSim::default(),
             mobs: mobs::MobStore::default(),

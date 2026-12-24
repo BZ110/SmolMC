@@ -514,6 +514,7 @@ impl InstanceDir {
                     mob.hang_fixed = hang.fixed;
                     mob.hang_invulnerable = hang.invulnerable;
                     mob.hang_item = hang.item;
+                    mob.hang_facing = hang.facing;
                     // `VehicleEntity` summon NBT: the motion lands before
                     // the first tick's physics; the spawn motion packet
                     // already went out with zero (LIMIT: the fixture's
