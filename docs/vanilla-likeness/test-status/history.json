@@ -363,5 +363,29 @@
       }
     },
     "results": "runs/ci-restoration-2026-12-22.tsv"
+  },
+  {
+    "id": "survival-campaign-close-2026-12-24",
+    "date": "2026-12-24",
+    "label": "survival-campaign-close",
+    "passed": 7358,
+    "failed": 5952,
+    "missing": 113,
+    "ignored": 2669,
+    "evidence": {
+      "log": {
+        "path": ".agent-state/agent/runs/vl-status-close/full.log",
+        "sha256": "aae5ce2e7d63d01bcf325b1ec1b80b872dc7b02d4475474b9dff828bea9a001b"
+      },
+      "failure_index": {
+        "path": ".agent-state/agent/runs/vl-status-close/failures.tsv",
+        "sha256": "acf876f48e65c0126f9bd3999a72fa6fcb87a59408423520cda106b600f15638"
+      },
+      "registrations": {
+        "path": ".agent-state/agent/runs/vl-status-close/vl-tests.txt",
+        "sha256": "f9bcec2e88f2efde932a3efb3273cef0b31e54560bdab1d70d38c8a8c830ade9"
+      }
+    },
+    "results": "runs/survival-campaign-close-2026-12-24.tsv"
   }
 ]

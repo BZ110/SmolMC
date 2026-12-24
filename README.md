@@ -17,35 +17,32 @@
 
 **Green** Passed · **Red** Re-implementation required · **Gray** Failed, possible missing functionality
 
-The `s126-map-closeout` snapshot passed **7,521 of 13,627** executed
-tests (**55.2%**), up from **7,171 of 13,419 (53.4%)** at
-`ci-restoration-2026-12-22`. The run accounted for **16,311 of 16,312**
-binary registrations (**2,684 ignored**); the 16,313th registration
-(`packet_map_itemframe::fixed_frame_rejects_map_insertion`) landed after
-the suite run and is verified by the family shard (9/9 smolmc; the
-itemframe stock witnesses went 3/3 ×3 after the bounded former-holder
-window fix — `f689f29` + `e8f7fca`). Among the vanilla-likeness
-tests in both ledgers, **27** previously failing tests now pass — the
-s123–s126 defect-ID closures (saved live position, written-book open/
-sign, bundle delimiter framing + select/throw, and the map subsystem).
-Three flipped the other way and were each triaged as a flake or
-pre-existing condition (concurrent-lighting timing re-ran green;
-statistical loot; knockback-vs-reach combat RNG 4/8 vs 6/6 at
-`d58556c`) — zero deterministic regressions.
-`tests::declining_core_pack_is_explicitly_unsupported` stalls
-pre-existing at `d58556c` (config-phase unit test; excluded from both
-snapshots' verdicts; fix = separate authorization).
+The `survival-campaign-close-2026-12-24` snapshot passed **7,358 of 13,423**
+executed tests (**54.8%**), up from **7,171 of 13,419 (53.4%)** at
+`ci-restoration-2026-12-22` — the last recorded snapshot. (The s126 closeout
+paragraph's 7,521/13,627 used a broader binary-registration accounting that
+included ~204 non-parity core tests; the denominators are not comparable.)
+This run regenerates the badges, grid, and history deferred at s126; it ran
+at `8472d66` (code-identical to the s126 closeout point, including all
+survival-campaign commits). The run accounts for **16,092 of 16,313** binary
+registrations (**2,669 ignored**); the 221 filtered out are non-parity core
+tests, including `tests::declining_core_pack_is_explicitly_unsupported`,
+which stalls pre-existing and is excluded from parity verdicts (fix =
+separate authorization).
 
-Combat holds at **99.8%**, World at **66.9%**, and Survival rose to
-**98.7%**. The entity suite holds at **1,143** executed cases (**20.5%**
-passing); its **909** re-implementation reds, most added by the entity
-unmask campaign, record known vanilla-parity gaps. The Protocol defect
-ledger stands at **402** registered cases — **257** executed, whose
-**53** defect-reds each carry a source-traced vanilla contract
-([DEFECTS.md](docs/vanilla-likeness/DEFECTS.md)), plus **145** ignored
-stock witnesses verified in the differential runs. The 44-ID protocol
-defect campaign is closed: 37 IDs fixed in s107–s122 and the final seven
-(SP-01, BOK-01..03, BUN-01..02, MAP-01) in s123–s126.
+Net **+187 passes** vs ci-restoration: the survival campaign (SUR-08..15 —
+SetVitals arming, SMOLWS09 food persistence + join arming, attribute wire +
+duration resync, vanilla-order mining speed, starvation→SetHealth
+post-damage ordering, suspicious stew ty-55 component, creative eating +
+non-survival SetHealth wire) flipping registered defect-reds green, the
+s123–s126 defect-ID closures, and newly registered tests passing from the
+start. **Survival rose to 98.7%** (394/399; reds = the 4 recorded inherited
+residuals + 1 recorded L4 air flake; zero new reds attributable to the
+campaign — cross-checked by the campaign's full-suite gate `sh_2a6613a8`).
+Protocol holds at **79.8%** (206/258) with the s123–s126 closures landed;
+Combat **99.8%**, World **66.9%**, Harness & core **100%**. The failure bulk
+(crafting 2,501, blocks 1,955, entities 909) is registered defect-report
+scale.
 
 [Open run history and individual test results](docs/vanilla-likeness/test-status/README.md)
 
