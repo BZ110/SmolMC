@@ -24,6 +24,9 @@ const SURVIVAL_PLAYER_MAX_BYTES: usize = 4
     + 1
     + 24
     + 1
+    + 24 // `SavedPosition.Pos` (V10 record; ServerPlayer.java:2509-2514)
+    + 8 // `SavedPosition.Rotation` (V10 record; Vec2 yRot/xRot)
+    + 1
     + crate::effects::MAX_EFFECTS * 9
     + crate::commands::player::PlayerSave::BYTES;
 pub(super) const MAX_ACCOUNTS: usize = 1024;
@@ -72,7 +75,9 @@ impl Items {
     }
 
     pub fn format(&self, crafting: bool) -> Format {
-        if self.player_survival.values().any(|s| s.has_v9_state()) {
+        if self.player_survival.values().any(|s| s.has_v10_state()) {
+            Format::V10
+        } else if self.player_survival.values().any(|s| s.has_v9_state()) {
             Format::V9
         } else if self.player_survival.values().any(|s| s.has_v8_state()) {
             Format::V8
@@ -290,7 +295,7 @@ impl Items {
                 }
                 write_furnaces(out, &self.furnaces);
             }
-            Format::V6 | Format::V7 | Format::V8 | Format::V9 => {
+            Format::V6 | Format::V7 | Format::V8 | Format::V9 | Format::V10 => {
                 out.push(
                     u8::from(self.chest_anchor.is_some())
                         | (u8::from(crafting) << 1)
@@ -327,7 +332,7 @@ impl Items {
                 }
             }
         }
-        if matches!(format, Format::V7 | Format::V8 | Format::V9) {
+        if matches!(format, Format::V7 | Format::V8 | Format::V9 | Format::V10) {
             out.extend(self.day_time.to_be_bytes());
             out.extend(self.time_rate.to_be_bytes());
             for uuid in self.players.keys() {
@@ -351,15 +356,32 @@ impl Items {
                     out.push(amp);
                     out.extend(ticks.to_be_bytes());
                 }
-                if format == Format::V8 || format == Format::V9 {
+                if matches!(format, Format::V8 | Format::V9 | Format::V10) {
                     state.player.encode(out);
                 }
-                if format == Format::V9 {
+                if matches!(format, Format::V9 | Format::V10) {
                     // `FoodData.addAdditionalSaveData` (FoodData.java:88-93):
                     // the V9 record extends V8 with the persisted food
                     // fields; V7/V8 records stop at the effects/player state.
                     out.extend(state.exhaustion.to_be_bytes());
                     out.extend(state.food_timer.to_be_bytes());
+                }
+                if format == Format::V10 {
+                    // `Entity.addAdditionalSaveData` (:2246 `Pos`, :2250
+                    // `Rotation`) + `ServerPlayer.java:481`: the V10 record
+                    // extends V9 with the saved live pose; earlier records
+                    // keep the configured-spawn fallback.
+                    match state.live_pose {
+                        Some((pos, yaw, pitch)) => {
+                            out.push(1);
+                            for v in pos {
+                                out.extend(v.to_be_bytes());
+                            }
+                            out.extend(yaw.to_be_bytes());
+                            out.extend(pitch.to_be_bytes());
+                        }
+                        None => out.push(0),
+                    }
                 }
             }
         }
@@ -423,7 +445,7 @@ impl Items {
                 let chests = chest.map(|c| vec![c]).unwrap_or_default();
                 (chest_anchor, chests, furnace_origin, furnaces)
             }
-            Format::V6 | Format::V7 | Format::V8 | Format::V9 => {
+            Format::V6 | Format::V7 | Format::V8 | Format::V9 | Format::V10 => {
                 let [flags] = take_bytes::<1>(&mut bytes)?;
                 if flags & !7 != 0 {
                     return Err(invalid("invalid world save item flags"));
@@ -465,8 +487,10 @@ impl Items {
             .checked_mul(record_bytes)
             .ok_or_else(|| invalid("invalid world save item account count"))?;
         if count > MAX_ACCOUNTS
-            || (!matches!(format, Format::V7 | Format::V8 | Format::V9) && bytes.len() != needed)
-            || (matches!(format, Format::V7 | Format::V8 | Format::V9) && bytes.len() < needed)
+            || (!matches!(format, Format::V7 | Format::V8 | Format::V9 | Format::V10)
+                && bytes.len() != needed)
+            || (matches!(format, Format::V7 | Format::V8 | Format::V9 | Format::V10)
+                && bytes.len() < needed)
         {
             return Err(invalid("invalid world save item account count"));
         }
@@ -510,7 +534,7 @@ impl Items {
         let mut day_time = 6000i64;
         let mut time_rate = 1.0f32;
         let mut player_survival = BTreeMap::new();
-        if matches!(format, Format::V7 | Format::V8 | Format::V9) {
+        if matches!(format, Format::V7 | Format::V8 | Format::V9 | Format::V10) {
             day_time = i64::from_be_bytes(take_bytes(&mut trailer)?);
             time_rate = f32::from_be_bytes(take_bytes(&mut trailer)?);
             if day_time < 0 || !time_rate.is_finite() || !(0.0..=100.0).contains(&time_rate) {
@@ -541,7 +565,7 @@ impl Items {
                     let ticks = i32::from_be_bytes(take_bytes(&mut trailer)?);
                     effects.push((id, amp, ticks));
                 }
-                let player = if format == Format::V8 || format == Format::V9 {
+                let player = if matches!(format, Format::V8 | Format::V9 | Format::V10) {
                     crate::commands::player::PlayerSave::decode(&take_bytes(&mut trailer)?)
                         .ok_or_else(|| invalid("invalid world save player state"))?
                 } else {
@@ -550,13 +574,35 @@ impl Items {
                 // `FoodData.readAdditionalSaveData` (FoodData.java:81-86):
                 // the V9 record carries the persisted food fields after the
                 // player-state record; V7/V8 saves load the vanilla defaults.
-                let (exhaustion, food_timer) = if format == Format::V9 {
+                let (exhaustion, food_timer) = if matches!(format, Format::V9 | Format::V10) {
                     (
                         f32::from_be_bytes(take_bytes(&mut trailer)?),
                         i32::from_be_bytes(take_bytes(&mut trailer)?),
                     )
                 } else {
                     (0.0, 0)
+                };
+                // `Entity.readAdditionalSaveData` (:2327-2329 `Pos`/`Rotation`,
+                // `ServerPlayer.java` `Dimension`): the V10 record extends V9
+                // with the saved live pose; earlier records fall back to the
+                // configured spawn (PrepareSpawnTask's findSpawn path).
+                let live_pose = if format == Format::V10 {
+                    let [has_pose] = take_bytes(&mut trailer)?;
+                    match has_pose {
+                        0 => None,
+                        1 => Some((
+                            [
+                                f64::from_be_bytes(take_bytes(&mut trailer)?),
+                                f64::from_be_bytes(take_bytes(&mut trailer)?),
+                                f64::from_be_bytes(take_bytes(&mut trailer)?),
+                            ],
+                            f32::from_be_bytes(take_bytes(&mut trailer)?),
+                            f32::from_be_bytes(take_bytes(&mut trailer)?),
+                        )),
+                        _ => return Err(invalid("invalid world save saved-pose flag")),
+                    }
+                } else {
+                    None
                 };
                 let state = SavedPlayerState {
                     health,
@@ -565,6 +611,7 @@ impl Items {
                     exhaustion,
                     food_timer,
                     respawn_pos,
+                    live_pose,
                     effects,
                     player,
                 };
@@ -585,7 +632,7 @@ impl Items {
             players,
             day_time,
             time_rate,
-            clock_custom: matches!(format, Format::V7 | Format::V8 | Format::V9),
+            clock_custom: matches!(format, Format::V7 | Format::V8 | Format::V9 | Format::V10),
             player_survival,
         })
     }

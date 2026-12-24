@@ -25,6 +25,11 @@ const PLAYER_STATE_MAGIC: &[u8; 8] = b"SMOLWS08";
 /// V8 plus the persisted `FoodData` fields (`foodExhaustionLevel`,
 /// `foodTickTimer` — `FoodData.java:81-93`) per player.
 const FOOD_PERSIST_MAGIC: &[u8; 8] = b"SMOLWS09";
+/// V9 plus each player's saved live pose (`SavedPosition` Pos/Rotation,
+/// `ServerPlayer.java:2509-2514`, written by `Entity.java:2246,2250` and
+/// `ServerPlayer.java:481`): the pose at save time, restored on join via
+/// `PrepareSpawnTask`'s `snapTo` before `placeNewPlayer`.
+const POSITION_MAGIC: &[u8; 8] = b"SMOLWS10";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Format {
@@ -37,6 +42,7 @@ pub(super) enum Format {
     V7,
     V8,
     V9,
+    V10,
 }
 
 impl Format {
@@ -51,6 +57,7 @@ impl Format {
             Self::V7 => SURVIVAL_MAGIC,
             Self::V8 => PLAYER_STATE_MAGIC,
             Self::V9 => FOOD_PERSIST_MAGIC,
+            Self::V10 => POSITION_MAGIC,
         }
     }
 
@@ -65,6 +72,7 @@ impl Format {
             b"SMOLWS07" => Some(Self::V7),
             b"SMOLWS08" => Some(Self::V8),
             b"SMOLWS09" => Some(Self::V9),
+            b"SMOLWS10" => Some(Self::V10),
             _ => None,
         }
     }

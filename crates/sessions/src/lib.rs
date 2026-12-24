@@ -3101,10 +3101,41 @@ impl Service {
             player.flying = g.player.flying && matches!(game_mode, 1 | 3);
             op_session.cell.mode.store(game_mode, Relaxed);
         }
+        // `PrepareSpawnTask.start` (48-85) + `Ready.spawn` (:235-242): with
+        // playerdata present, the saved live pose (world save V10
+        // `live_pose`; vanilla `SavedPosition` Pos/Rotation,
+        // `ServerPlayer.java:2509-2514`) is `snapTo`'d onto the player
+        // BEFORE `placeNewPlayer`, and the join teleport then carries that
+        // pose (`PlayerList.java:188` → `teleport`:1442-1455). Absent
+        // playerdata keeps the configured safe spawn (the
+        // `PlayerSpawnFinder.findSpawn` fallback). LIMIT: the saved
+        // `Dimension` branch (PrepareSpawnTask:59-67) is not modelled —
+        // the world save is single-world.
+        let saved_pose = if uses_items {
+            self.item_accounts
+                .lock()
+                .unwrap()
+                .get(&profile.uuid)
+                .and_then(|entry| entry.survival.live_pose)
+        } else {
+            None
+        };
+        let (join_pos, join_rot) = match saved_pose {
+            Some((pos, yaw, pitch)) => (pos, [yaw, pitch]),
+            None => (config.spawn, [0.0, 0.0]),
+        };
+        if saved_pose.is_some() {
+            player.spawn_at(join_pos);
+            op_session.cell.set_pos(join_pos);
+            op_session.cell.set_rot(join_rot);
+            if let Some(game) = &game {
+                game.lock().unwrap().reposition(Instant::now(), join_pos);
+            }
+        }
         let mut teleport_id = 1i32;
         // Vanilla movement validation state and the world's game rules
         // (re-read on world switches only, never per packet).
-        let mut moves = movecheck::MoveCheck::new(self.tick_index(Instant::now()), config.spawn);
+        let mut moves = movecheck::MoveCheck::new(self.tick_index(Instant::now()), join_pos);
         // `LivingEntity.travelFallFlying` server travel state, seeded by
         // `sync_fall_flying` when `isFallFlying` rises.
         let mut glide = elytra::Glide::new(0, [0.; 3]);
@@ -3139,7 +3170,7 @@ impl Service {
             head.push(crafting::book());
         }
         head.push(play::center(player.view.center().x, player.view.center().z));
-        head.push(play::position(1, config.spawn, [0.0, 0.0]));
+        head.push(play::position(1, join_pos, join_rot));
         head.push(social::server_data(&self.settings.motd));
         head.push(social::info_update(
             social::action::ALL,

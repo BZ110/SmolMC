@@ -791,6 +791,15 @@ pub(crate) struct SavedPlayerState {
     /// starvation chain that reached its 80th-tick threshold continue.
     pub food_timer: i32,
     pub respawn_pos: Option<[f64; 3]>,
+    /// The player's live pose at save time — `SavedPosition` `Pos`/`Rotation`
+    /// (`ServerPlayer.java:2509-2514`, written from the live pose by
+    /// `Entity.java:2246,2250` and `ServerPlayer.java:481`, saved on
+    /// disconnect/stop via `PlayerList.java:312`/`MinecraftServer.java:679`).
+    /// Restored on join by `PrepareSpawnTask`'s `snapTo` (:241) before
+    /// `placeNewPlayer`, which delivers it as the first teleport
+    /// (`PlayerList.java:188`). V10 record only; `None` keeps the configured
+    /// safe spawn (the `PlayerSpawnFinder.findSpawn` fallback).
+    pub live_pose: Option<([f64; 3], f32, f32)>,
     pub effects: Vec<(i32, u8, i32)>,
     /// Game modes, experience, flight and forced spawn (`commands/player.rs`).
     pub player: crate::commands::player::PlayerSave,
@@ -808,6 +817,7 @@ impl Default for SavedPlayerState {
             exhaustion: 0.0,
             food_timer: 0,
             respawn_pos: None,
+            live_pose: None,
             effects: Vec::new(),
             player: crate::commands::player::PlayerSave::default(),
         }
@@ -837,6 +847,13 @@ impl SavedPlayerState {
         self.exhaustion != 0.0 || self.food_timer != 0
     }
 
+    /// Whether the V10 record's saved live pose is needed: the V7–V9 records
+    /// cannot carry `live_pose`, so any saved pose forces V10 (checked before
+    /// V9/V8/V7 in `Items::format`).
+    pub fn has_v10_state(&self) -> bool {
+        self.live_pose.is_some()
+    }
+
     pub fn valid(&self) -> bool {
         self.health.is_finite()
             && (0.0..=20.0).contains(&self.health)
@@ -855,6 +872,15 @@ impl SavedPlayerState {
             && self
                 .respawn_pos
                 .is_none_or(|p| p.iter().all(|v| v.is_finite() && v.abs() <= 100_000.0))
+            // `Entity.absSnapTo`/`absSnapRotationTo` keep the live pose finite,
+            // `xRot` clamped to [-90, 90]; the position bound mirrors
+            // `respawn_pos` (world-edge scale guard).
+            && self.live_pose.is_none_or(|(p, yaw, pitch)| {
+                p.iter().all(|v| v.is_finite() && v.abs() <= 100_000.0)
+                    && yaw.is_finite()
+                    && pitch.is_finite()
+                    && (-90.0..=90.0).contains(&pitch)
+            })
             && self.effects.len() <= crate::effects::MAX_EFFECTS
             && self.effects.iter().all(|&(id, amp, ticks)| {
                 crate::effects::EffectKind::from_id(id).is_some()
@@ -871,6 +897,15 @@ impl SavedPlayerState {
             exhaustion: g.exhaustion.clamp(0.0, 40.0),
             food_timer: g.food_timer.clamp(0, 79),
             respawn_pos: g.respawn_pos,
+            // `Entity.addAdditionalSaveData` (:2246 `Pos`, :2250
+            // `Rotation = Vec2(getYRot(), getXRot())`) + `ServerPlayer.java:481`
+            // (`Dimension`): the server-authoritative pose the movement
+            // handler last accepted (`PlayerCell` is updated on every
+            // accepted move), i.e. the pose a quit/stop save serialises.
+            live_pose: g.team_cell.as_ref().map(|cell| {
+                let rot = cell.rot();
+                (cell.pos(), rot[0], rot[1])
+            }),
             effects: g.effects.snapshot(now),
             player: g.player.save(g.mode),
         }
