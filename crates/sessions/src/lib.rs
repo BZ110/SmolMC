@@ -5388,7 +5388,28 @@ impl Service {
                                 } else {
                                     0.
                                 };
-                                let pkt = g.food_sync();
+                                // `ServerPlayer.doTick`'s SetHealth compare
+                                // (`ServerPlayer.java:774-779`) runs AFTER
+                                // `FoodData.tick` (`:750`) — including the
+                                // starvation `hurtServer`
+                                // (`FoodData.java:66-74`), which applies the
+                                // damage INSIDE the tick. The starve damage
+                                // here is applied asynchronously below, and
+                                // its health packet carries the post-damage
+                                // vitals (the chain branch at `combat.rs`
+                                // food-tick applies damage before its sync);
+                                // building a pre-damage sync here would emit
+                                // the extra packet the single doTick compare
+                                // never produces. Skipping the compare leaves
+                                // `last_sent` untouched, so a blocked or
+                                // fully-absorbed hit defers the delta to the
+                                // next re-armed chain `food_sync` (one tick,
+                                // self-healing) instead of losing it.
+                                let pkt = if starve > 0. {
+                                    None
+                                } else {
+                                    g.food_sync()
+                                };
                                 (starve, pkt)
                             };
                             if starve > 0. {

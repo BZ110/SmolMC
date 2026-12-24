@@ -506,3 +506,207 @@ async fn underwater_walking_one_metre_exhaustion_control_below_threshold() {
     .await;
     assert_eq!(got, vec![], "{c}");
 }
+
+// ---- G9: move-path starvation sync ordering (F1b follow-up) ---------------
+
+/// Drives the contrived F1b subcase state and returns `(server, client, n)`
+/// with `n` the current virtual tick: food already 0 with the starvation
+/// timer at 79, saturation 0.5 (the doTick compare's saturation-zero flag
+/// recorded FALSE by the fixture's own health packet — the drain's
+/// sat 0.5 → 0 must FLIP it for `food_sync` to emit) and exhaustion 4.05.
+///
+/// PHASE DERIVATION: `fixture_vitals(food 0, sat 0.5, exh 4.0)` applies
+/// the state and its internal `tick(1)` runs the first chain
+/// `FoodData.tick` with food ≤ 0 → `tickTimer = 1` (`FoodData.java:66-74`);
+/// the fixture's exhaustion stays ≤ 4.0 (the `food.rs` `jump_case` clamp
+/// precedent) so that tick cannot drain; the test's own `tick(78)` brings
+/// the timer to 79 (the same derivation
+/// `food_starvation_timer_persists_across_restart` relies on: after
+/// fixture + 78 ticks the 80th tick has NOT happened). The precondition
+/// assert below proves no hit fired. `with_game` (documented escape
+/// hatch) then raises exhaustion to 4.05 with NO tick in between:
+/// `fixture_vitals` cannot set it directly because the fixture's internal
+/// `tick(1)` would run a chain `FoodData.tick` that drains the >4.0 chunk
+/// (sat 0.5 → 0) and takes the timer 79 → 80, firing the starve damage
+/// through the correctly-ordered chain branch before the trigger packet
+/// exists. With the clock frozen (`settle`) the chain deadline sits at
+/// the next boundary, so nothing consumes the state before the trigger.
+async fn starve_subcase_setup() -> (Server, Client, u64) {
+    let (s, a) = setup().await;
+    s.fixture_vitals(&a, 20.0, 0, 0.5, 4.0).await;
+    let m = a.mark();
+    s.tick(78).await;
+    let ev = a.events_since(m);
+    assert!(
+        damage_events(&a, &ev, a.entity()).is_empty(),
+        "precondition: the 80-tick starvation timer must not have fired \
+         within 78 ticks of food 0 (timer reaches 79 here); context:\n{}",
+        ctx(&ev)
+    );
+    s.with_game(&a, |g| {
+        g.exhaustion = 4.05;
+    })
+    .await;
+    s.settle().await;
+    let n = s.now();
+    (s, a, n)
+}
+
+/// VANILLA: `ServerPlayer.doTick` runs `foodData.tick(this)`
+/// (ServerPlayer.java:750) BEFORE the SetHealth compare/send
+/// (ServerPlayer.java:774-779), and `FoodData.tick` applies the starvation
+/// damage INSIDE the tick (`FoodData.java:66-74`: `tickTimer >= 80` →
+/// `player.hurtServer(level, player.damageSources().starve(), 1.0F)`). The
+/// exhaustion-drain half (`FoodData.java:39-46`, strict `> 4.0`,
+/// saturation first) runs in the SAME call, before the starvation branch.
+/// Contrived subcase: food 0, timer 79, sat 0.5, exhaustion 4.05. The
+/// trigger packet's jump hook (`ServerPlayer.jumpFromGround` →
+/// `causeFoodExhaustion(0.05F)`, rising ground departure) arms the
+/// move-path `FoodData.tick`; that single call drains sat 0.5 → 0 AND
+/// takes the timer 79 → 80 → starve 1.0 (EASY gate `health > 10.0F` at
+/// 20 HP — the first clause of FoodData.java:69 holds at any difficulty).
+/// Vanilla's one doTick compare then sends exactly ONE SetHealth carrying
+/// the POST-damage vitals (19.0, 0, 0.0); a pre-damage (20.0, 0, 0.0) is
+/// never produced. The saturation flip is load-bearing: the fixture's own
+/// health packet records `lastFoodSaturationZero = false` (sat 0.5), so
+/// the drain's sat 0.5 → 0 flips the compare's third clause
+/// (`ServerPlayer.java:774`) and `food_sync` MUST emit — exactly the
+/// delta the move path leaks pre-damage.
+/// PATH: move packet → `pose_survival` jump hook → `add_exhaustion` →
+///   move-path `food_tick` (starve 1.0) → async `survival_damage` → the
+///   damage path's own SetHealth (post-damage vitals).
+/// EXPECT: SetHealth stream in (n, n+6] = exactly one packet
+///   (19.0, 0, 0.0); exactly one `minecraft:starve` DamageEvent; no
+///   (20.0, 0, 0.0) anywhere in the window.
+/// WHY: doTick ordering — the damage precedes the vitals sync within one
+///   tick, so the pre-damage packet is the extra packet the single
+///   doTick compare never emits.
+/// DETECTS: the move path building/sending its `food_sync` BEFORE the
+///   async starve damage is applied (the recorded F1b ordering
+///   asymmetry): an extra pre-damage (20.0, 0, 0.0) followed by
+///   (19.0, 0, 0.0).
+/// LIMITS: the post-damage packet's tick phase is the async damage-path
+///   delivery (the documented L4 residual class: the async task split
+///   cannot guarantee vanilla's packets-before-doTick phase; the control
+///   row pins the same state through the correctly-ordered chain branch).
+///   Two precondition manipulations are REQUIRED for determinism (both
+///   documented in the body): the on-ground packet first (the jump hook
+///   reads the PREVIOUS packet's ground state, `setOnGroundWithMovement`)
+///   and the chain-deadline push past the delivery boundary (the L4
+///   same-clock wake would otherwise let the chain branch consume the
+///   subcase first and the move path never runs — observed vacuous
+///   passes 2/2 before the push). Residual (SUR-13 row + the lib.rs fix
+///   comment): a blocked starve hit (full absorption, `item_active=false`)
+///   while a food delta exists defers the delta one tick to the re-armed
+///   chain `food_sync` — self-healing, vs vanilla's same-tick send; a
+///   contrived corner with no fixture here.
+#[tokio::test(start_paused = true)]
+async fn move_path_starvation_emits_single_post_damage_sync() {
+    let (s, a, _n) = starve_subcase_setup().await;
+    // Push the chain deadline TWO boundaries (100 ms) past the delivery
+    // boundary: the step packet below consumes the tick at +1, the jump
+    // packet is delivered at +2, and the chain (re-registered from the
+    // pushed deadline) can only fire at +3 — inside the observation
+    // window, where the subcase state (timer reset at the hit, exhaustion
+    // 0.10 ≤ 4.0) produces nothing. Without the push the chain pass at
+    // the delivery boundary races the packet (observed chain-first 2/2,
+    // vacuous); the push is a precondition phase shift, not a behaviour
+    // stand-in: the chain still ticks every boundary.
+    s.with_game(&a, |g| {
+        if let Some(t) = g.food_tick_at {
+            g.food_tick_at = Some(t + std::time::Duration::from_millis(100));
+        }
+    })
+    .await;
+    // On-ground packet first: the jump hook fires only on a rising
+    // departure whose PREVIOUS packet reported ground (`ground_before` =
+    // `motion_ground`, `setOnGroundWithMovement`); its tick consumes the
+    // +1 boundary (chain pass there skips: deadline pushed).
+    let p = a.position();
+    step(&s, &a, p, true).await;
+    let m = a.mark();
+    let n = s.now();
+    // Rising departure from the ground: the jump hook adds 0.05
+    // exhaustion and arms the move-path FoodData.tick at the +2 boundary.
+    send_move(&a, [p[0], p[1] + 0.41999998688697815, p[2]], false);
+    s.tick(6).await;
+    let ev = a.events_since(m);
+    assert_eq!(
+        observed(&ev, n, 6),
+        vec![(1, 19.0, 0, 0.0)],
+        "move-path starvation must emit exactly the post-damage SetHealth \
+         (one packet), never a pre-damage (20.0, 0, 0.0); context:\n{}",
+        ctx(&ev)
+    );
+    let dmg = damage_events(&a, &ev, a.entity());
+    assert_eq!(
+        dmg.len(),
+        1,
+        "exactly one starve hit for the subcase; context:\n{}",
+        ctx(&ev)
+    );
+    assert_eq!(dmg[0].1, "minecraft:starve", "starvation damage type");
+    a.assert_healthy();
+}
+
+/// Control for `move_path_starvation_emits_single_post_damage_sync`: the
+/// SAME contrived subcase state (food 0, timer 79, sat 0.5 with the
+/// last-sent saturation-zero flag FALSE, exhaustion 4.05) driven through
+/// the CHAIN food tick instead of a move packet — no jump, no move packet,
+/// no deadline push: `starve_subcase_setup` ends settled with the chain
+/// deadline at the next boundary, so the first tick after the mark is the
+/// chain's own `FoodData.tick`.
+/// VANILLA: `ServerPlayer.doTick` runs `foodData.tick(this)`
+/// (ServerPlayer.java:750) BEFORE the single SetHealth compare/send
+/// (ServerPlayer.java:774-779). The chain tick takes the exhaustion drain
+/// FIRST (`FoodData.java:39-46`: strict `> 4.0` → `-= 4.0`, one food unit
+/// saturation-first — sat 0.5 → `max(0.5 − 1, 0)` = 0, flipping the
+/// compare's saturation-zero clause), THEN the starvation branch
+/// (`FoodData.java:66-74`: `tickTimer` 79 → 80 → gate `health > 10.0F` at
+/// 20 HP → `hurtServer(starve, 1.0F)` → health 19, timer reset in the same
+/// tick). The one doTick compare then sees health 19 ≠ last-sent 20 and
+/// emits exactly ONE SetHealth carrying the POST-damage vitals
+/// (19.0, 0, 0.0); a pre-damage (20.0, 0, 0.0) is never produced.
+/// PATH: chain deadline at the first boundary → `FoodData.tick` (drain
+///   flips sat 0.5 → 0; timer 80 → starve 1.0 applied INSIDE the tick) →
+///   the damage path's own SetHealth (post-damage vitals).
+/// EXPECT: SetHealth stream in (n, n+6] = exactly one packet
+///   (19.0, 0, 0.0) at k=1; exactly one `minecraft:starve` DamageEvent.
+/// WHY: doTick ordering — damage precedes the vitals sync within one
+///   tick; the chain branch's sync is the correctly-ordered counterpart
+///   the move path must match (the move-path row's defect class).
+/// DETECTS: a chain-path regression that syncs pre-damage vitals or emits
+///   the extra pre-damage packet — this row is the mutation control
+///   (41xfm74s M5) for the move-path row's ordering assertion.
+/// LIMITS: k=1 is the chain-delivery phase (deadline at the settled next
+///   boundary; `observed` counts ticks after the mark). Residual (SUR-13
+///   row + the lib.rs fix comment): a blocked starve hit (full
+///   absorption, `item_active=false`) while a food delta exists defers
+///   the delta one tick to the re-armed chain `food_sync` — self-healing,
+///   vs vanilla's same-tick send; a contrived corner with no fixture
+///   here.
+#[tokio::test(start_paused = true)]
+async fn chain_starvation_sat_flip_syncs_post_damage() {
+    let (s, a, n) = starve_subcase_setup().await;
+    let m = a.mark();
+    // No push, no packets: the settled chain deadline sits at the next
+    // boundary, so the chain consumes the subcase alone at k=1.
+    s.tick(6).await;
+    let ev = a.events_since(m);
+    assert_eq!(
+        observed(&ev, n, 6),
+        vec![(1, 19.0, 0, 0.0)],
+        "chain-driven starvation sync must carry the post-damage vitals \
+         (one packet), never a pre-damage (20.0, 0, 0.0); context:\n{}",
+        ctx(&ev)
+    );
+    let dmg = damage_events(&a, &ev, a.entity());
+    assert_eq!(
+        dmg.len(),
+        1,
+        "exactly one starve hit for the subcase; context:\n{}",
+        ctx(&ev)
+    );
+    assert_eq!(dmg[0].1, "minecraft:starve", "starvation damage type");
+    a.assert_healthy();
+}
