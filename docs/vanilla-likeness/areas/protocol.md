@@ -414,7 +414,14 @@ New rows: `fixed_frame_rejects_map_insertion` (`ItemFrame.java:389-390`
 PASS gate) + the SmolMC-only 50-tick period assertion. Open notes
 (validator, documented not fixed): D6 boundary/rotation coverage, D8
 `send_packets` duplication, D9 count>1 branch, D10 data2d out-of-range
-conflation, D11 prune latency.
+conflation, D11 prune latency. Final-review residuals (validator ACCEPT,
+non-blocking): the fixed-frame scenario's `Backend::Stock` arm is
+unreachable dead code and will rot; per-player `HoldingPlayer.tick` phase
+is unmodelled (SmolMC aligns members on one counter, so the 50-tick period
+is asserted SmolMC-only — stock cadence stays structure-only by design);
+a fixed *occupied* frame can still rotate on SmolMC outside the map
+branch (pre-existing). Campaign tally: **44/44** protocol defect IDs
+closed (s107–s122: 37; s123–s126: 7).
 
 ## Bundle wire + selection defects (wave 2, 2026-12-20)
 
