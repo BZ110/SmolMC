@@ -143,6 +143,15 @@ pub enum Action {
         lines: [String; 4],
         slot: u8,
     },
+    /// `ServerboundEditBookPacket`: raw inventory slot, the page list and
+    /// the optional title. Pages are validated and consumed but not
+    /// carried — SmolMC stacks carry no book-content components, so the
+    /// item-id transmute is the full observable (BOK-02/03;
+    /// `handleEditBook`:1108-1127).
+    EditBook {
+        slot: i32,
+        title: Option<String>,
+    },
 }
 fn bounded(r: &mut Reader<'_>, max: i32) -> Result<i32, E> {
     let n = r.varint()?;
@@ -400,6 +409,27 @@ pub fn decode(bytes: &[u8]) -> Result<Option<Action>, E> {
             }
             let slot = bounded(&mut r, 1)? as u8;
             Action::SignUpdate { pos, lines, slot }
+        }
+        0x18 => {
+            // `ServerboundEditBookPacket.STREAM_CODEC`
+            // (`ServerboundEditBookPacket.java:12-26`): VAR_INT slot (any
+            // int — the handler's gate, not the codec, rejects out-of-range
+            // slots), `stringUtf8(1024).apply(list(100))` pages (VarInt
+            // count then each length-prefixed UTF-8; an over-large count
+            // faults the codec as in vanilla), then the optional
+            // `stringUtf8(32)` title (present flag + string iff present;
+            // `ByteBufCodecs.java:441-457`).
+            let slot = r.varint()?;
+            let pages = bounded(&mut r, 100)?;
+            for _ in 0..pages {
+                r.string(1024)?;
+            }
+            let title = if r.boolean()? {
+                Some(r.string(32)?.to_owned())
+            } else {
+                None
+            };
+            Action::EditBook { slot, title }
         }
         _ => return Ok(None),
     };

@@ -96,6 +96,17 @@ pub fn ping_response(nonce: i64) -> Vec<u8> {
     out.finish()
 }
 
+/// `ClientboundOpenBookPacket` (id 0x3b): the `InteractionHand` VarInt
+/// (`ClientboundOpenBookPacket.java:8-19` + `InteractionHand.java:11-17`;
+/// 0 = MAIN_HAND, 1 = OFF_HAND). Sole send site is
+/// `ServerPlayer.openItemGui:1582-1590` — the acting player's connection
+/// only, never watchers.
+pub fn open_book(hand: i32) -> Vec<u8> {
+    let mut out = Encoder::new(0x3b);
+    out.varint(hand);
+    out.finish()
+}
+
 pub fn decode(bytes: &[u8]) -> Result<Event, ProtocolError> {
     let mut r = Reader::new(bytes);
     let id = r.varint()?;

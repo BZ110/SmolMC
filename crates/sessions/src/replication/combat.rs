@@ -8904,6 +8904,43 @@ impl InstanceDir {
                     self.broadcast_chunk(pos, packets);
                 }
             }
+            pvp::Action::EditBook { slot, title } => {
+                // `ServerGamePacketListenerImpl.handleEditBook` (:1108-1127):
+                // the whole body is gated on `Inventory.isHotbarSlot(slot) ||
+                // slot == 40` (`Inventory.java:118-120`: 0..=8 hotbar, 40
+                // off-hand); any other slot is a silent no-op — no sign, no
+                // sync, no disconnect (BOK-03). Raw inventory slots map to
+                // window-0 menu slots: hotbar i → 36+i, off-hand 40 → 45.
+                if !(slot == 40 || (0..=8).contains(&slot)) {
+                    return;
+                }
+                let index = if slot == 40 { 45 } else { 36 + slot as usize };
+                let held = game.inventory.slots[index];
+                let writable =
+                    smolmc_protocol_777::items::item_id("minecraft:writable_book").unwrap_or(-1);
+                if title.is_some() && held.id() == writable {
+                    // `signBook` (:1140-1153): transmute the writable book
+                    // to a written_book in place (count and damage kept;
+                    // SmolMC stacks carry no page components, so the id
+                    // change is the full observable — BOK-02).
+                    if let Some(signed) = pvp::Item::with_components(
+                        smolmc_protocol_777::items::item_id("minecraft:written_book").unwrap_or(-1),
+                        held.count(),
+                        held.damage(),
+                        0,
+                    ) {
+                        game.inventory.slots[index] = signed;
+                        game.inventory.changed();
+                        drop(game);
+                        self.inventory_sync(id);
+                    }
+                }
+                // Title absent: `updateBookContents` (:1129-1138) sets
+                // WRITABLE_BOOK_CONTENT(pages) — the item id is unchanged
+                // and SmolMC stacks carry no book components, so nothing is
+                // observable; the connection stays healthy. A non-writable
+                // held item fails `signBook`'s gate silently too.
+            }
             pvp::Action::Punch => {
                 if let Some(mining) = game.mining
                     && mining.feedback_at.is_none()
@@ -9756,6 +9793,7 @@ impl InstanceDir {
                 let mut equipped_armor = false;
                 let mut flags_pkt = None;
                 let mut use_snd: Option<&str> = None;
+                let mut open_book_pkt = None;
                 if game.item_config.policy != gameplay::InventoryPolicy::ArenaKit
                     && let Some(slot) = held.use_equip_slot()
                 {
@@ -10196,8 +10234,22 @@ impl InstanceDir {
                         chew_at: first_chew_at(now, ticks),
                     });
                     flags_pkt = Some(pvp::living_flags(id, if hand == 1 { 0x03 } else { 0x01 }));
+                } else if held.id()
+                    == smolmc_protocol_777::items::item_id("minecraft:written_book").unwrap_or(-1)
+                {
+                    // `WrittenBookItem.use` → `ServerPlayer.openItemGui`
+                    // (:1582-1590): the WRITTEN_BOOK_CONTENT gate passes
+                    // for a written book; 0x3b goes to the ACTING player's
+                    // connection only — never watchers. A writable book
+                    // carries WRITABLE_BOOK_CONTENT and matches nothing
+                    // here (BOK-01). LIMIT: SmolMC represents the book by
+                    // item id (no component gate).
+                    open_book_pkt = Some(smolmc_protocol_777::play::open_book(i32::from(hand)));
                 }
                 drop(game);
+                if let Some(pkt) = open_book_pkt {
+                    self.critical(id, gameplay::Delivery::packets(None, vec![pkt]));
+                }
                 if equipped_armor {
                     self.inventory_sync(id);
                 }
