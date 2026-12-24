@@ -1729,11 +1729,10 @@ impl State {
         self.last_sent_health = self.health;
         self.last_sent_food = self.food;
         self.last_sent_sat_zero = self.saturation == 0.0;
-        if self.survival {
-            smolmc_protocol_777::pvp::health_full(self.health, self.food, self.saturation)
-        } else {
-            smolmc_protocol_777::pvp::health(self.health)
-        }
+        // Vanilla's sole SetHealth send site (ServerPlayer.java:774-779 doTick)
+        // is not mode-gated and carries the real food/saturation values; the
+        // fabricated non-survival shape (food 20 / sat 5.0) would never match.
+        smolmc_protocol_777::pvp::health_full(self.health, self.food, self.saturation)
     }
     pub fn is_blocking(&self, now: Instant) -> bool {
         let Some(u) = self.active_use else {

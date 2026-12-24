@@ -10165,13 +10165,18 @@ impl InstanceDir {
                     });
                     flags_pkt = Some(pvp::living_flags(id, if hand == 1 { 0x03 } else { 0x01 }));
                 } else if let Some((_, _, always_edible)) = held.food_stats()
-                    && game.survival
+                    // `Player.canEat` = `invulnerable || canAlwaysEat || needsFood`
+                    // (Player.java:1565-1566); CREATIVE sets `invulnerable`
+                    // (GameType.java:67-71 via ServerPlayerGameMode.java:93), so
+                    // creative (mode 1) bypasses the survival/food-level gate.
+                    && (game.survival || game.mode == 1)
                     // `Consumable.canConsume` → `Player.canEat(canAlwaysEat)`:
-                    // eating needs `food < 20` (`FoodData.needsFood`) unless the
-                    // item is `.alwaysEdible()` (Foods.java:13,24,25,27,41 —
+                    // eating needs `food < 20` (`FoodData.needsFood`, FoodData.java:103-105)
+                    // unless the item is `.alwaysEdible()` (Foods.java:13,24,25,27,41 —
                     // chorus fruit, golden apple, enchanted golden apple, honey
-                    // bottle, suspicious stew).
-                    && (game.food < 20 || always_edible)
+                    // bottle, suspicious stew); creative's `invulnerable` term
+                    // bypasses `needsFood` entirely.
+                    && (game.food < 20 || always_edible || game.mode == 1)
                 {
                     // `Consumable.consumeTicks()` per item (dried kelp 0.8 s = 16,
                     // honey bottle 2.0 s = 40, every other food 1.6 s = 32 — the
