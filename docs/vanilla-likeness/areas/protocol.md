@@ -215,6 +215,30 @@ east x=1/16, west x=15/16), not the absent `rotation` property plus
 BACK 0 emitted — green with `signs.rs wall_sign_slot`; standing-sign
 path unchanged, family 12/12).
 
+s122 review residuals (validator ses_d5a6a8c7bffeCh7IeMsLT4hjT4,
+re-audit 2026-12-24; both rows ACCEPT): F-C1 (LOW, CUR-01) —
+componentised predictions: `hashed()` flattens predictions to
+(id, count) and `Predicted` matching requires damage==0 with no
+patches, while vanilla `ActualItem.matches` compares the components
+hash (`HashedStack.java:49-51`); a same-components client prediction
+makes SmolMC emit a redundant corrective 0x14 where vanilla stays
+silent — conservative/self-correcting, no state divergence. F-C2
+(LOW, CUR-01) — menu arms `mark_synced` from the raw slot view while
+the paired full send is grid-aware when `game.crafting`; if the
+crafting∧menu-open combination is reachable the mirror is dishonest
+for slots 0..4, next window-0 diff emits redundant SetSlots,
+self-correcting. F-C3 (INFO) — `packet_cursor.rs` module header and
+row NOTEs still describe the pre-fix expected-RED state (stale doc
+comments only). Wall-sign test doc-block
+(`packet_sign_editor.rs:441-443`) carries the reviewer's own box
+misderivation (box (0, 4.5, 12.5)–(16, 14, 16), centre z=0.890625);
+correct vanilla geometry is z 14..16, centre 0.9375, per the
+`Block.java:200-210` overload delegation proof — the row's assertion
+is centre-insensitive for its player position, so it is valid and
+non-gating. All four are doc/conservatism nits deferred to the
+suite-owner documentation pass; no nit corrections are included in
+this wave.
+
 ## Login-phase lifecycle defects (wave 1, 2026-12-20)
 
 `protocol::lifecycle_preplay` integrated after gate-1 ACCEPT → stock witness →
