@@ -215,8 +215,8 @@ east x=1/16, west x=15/16), not the absent `rotation` property plus
 BACK 0 emitted — green with `signs.rs wall_sign_slot`; standing-sign
 path unchanged, family 12/12).
 
-s122 review residuals (validator ses_d5a6a8c7bffeCh7IeMsLT4hjT4,
-re-audit 2026-12-24; both rows ACCEPT): F-C1 (LOW, CUR-01) —
+s122 review residuals (fresh validator re-audit, 2026-12-24;
+both rows ACCEPT): F-C1 (LOW, CUR-01) —
 componentised predictions: `hashed()` flattens predictions to
 (id, count) and `Predicted` matching requires damage==0 with no
 patches, while vanilla `ActualItem.matches` compares the components
