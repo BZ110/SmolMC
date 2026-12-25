@@ -387,5 +387,29 @@
       }
     },
     "results": "runs/survival-campaign-close-2026-12-24.tsv"
+  },
+  {
+    "id": "survival-fixes-2026-12-24",
+    "date": "2026-12-24",
+    "label": "survival-fixes",
+    "passed": 7372,
+    "failed": 5938,
+    "missing": 113,
+    "ignored": 2669,
+    "evidence": {
+      "log": {
+        "path": ".agent-state/agent/runs/vl-status-fixes/full.log",
+        "sha256": "29ad68af1521617a2b0dc2b93fb6d1dd2846b0faded9fd82ccacabc12f64f02d"
+      },
+      "failure_index": {
+        "path": ".agent-state/agent/runs/vl-status-fixes/failures.tsv",
+        "sha256": "529827eb300480af912679e0b6e712ba1ea77b4d64182d67fd6dd4d838957b6c"
+      },
+      "registrations": {
+        "path": ".agent-state/agent/runs/vl-status-fixes/vl-tests.txt",
+        "sha256": "f9bcec2e88f2efde932a3efb3273cef0b31e54560bdab1d70d38c8a8c830ade9"
+      }
+    },
+    "results": "runs/survival-fixes-2026-12-24.tsv"
   }
 ]

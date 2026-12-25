@@ -17,35 +17,34 @@
 
 **Green** Passed · **Red** Re-implementation required · **Gray** Failed, possible missing functionality
 
-The `survival-campaign-close-2026-12-24` snapshot passed **7,358 of 13,423**
-executed tests (**54.8%**), up from **7,171 of 13,419 (53.4%)** at
-`ci-restoration-2026-12-22` — the last recorded snapshot. (The s126 closeout
-paragraph's 7,521/13,627 used a broader binary-registration accounting that
-included ~204 non-parity core tests; the denominators are not comparable.)
-This run regenerates the badges, grid, and history deferred at s126; it ran
-at `8472d66` (code-identical to the s126 closeout point, including all
-survival-campaign commits). The run accounts for **16,092 of 16,313** binary
-registrations (**2,669 ignored**); the 221 filtered out are non-parity core
-tests, including `tests::declining_core_pack_is_explicitly_unsupported`,
-which stalls pre-existing and is excluded from parity verdicts (fix =
-separate authorization).
+The `survival-fixes-2026-12-24` snapshot passed **7,372 of 13,423**
+executed tests (**54.9%**), up from **7,358 of 13,423 (54.8%)** at
+`survival-campaign-close-2026-12-24` and **7,171 of 13,419 (53.4%)** at
+`ci-restoration-2026-12-22`. (The s126 closeout paragraph's 7,521/13,627
+used a broader binary-registration accounting that included ~204 non-parity
+core tests; the denominators are not comparable.) This run accounts for
+**16,092 of 16,313** binary registrations (**2,669 ignored**); the 221
+filtered out are non-parity core tests, including
+`tests::declining_core_pack_is_explicitly_unsupported`, which stalls
+pre-existing and is excluded from parity verdicts (fix = separate
+authorization).
 
-Net **+187 passes** vs ci-restoration: the survival campaign (SUR-08..15 —
-SetVitals arming, SMOLWS09 food persistence + join arming, attribute wire +
-duration resync, vanilla-order mining speed, starvation→SetHealth
-post-damage ordering, suspicious stew ty-55 component, creative eating +
-non-survival SetHealth wire) flipping registered defect-reds green, the
-s123–s126 defect-ID closures, and newly registered tests passing from the
-start. **Survival rose to 98.7%** (394/399; reds = the 4 recorded inherited
-residuals + 1 recorded L4 air flake; zero new reds attributable to the
-campaign — cross-checked by the campaign's full-suite gate `sh_2a6613a8`).
-Protocol holds at **79.8%** (206/258) with the s123–s126 closures landed;
-Combat **99.8%**, World **66.9%**, Harness & core **100%**. The failure bulk
-(crafting 2,501, blocks 1,955, entities 909) is registered defect-report
-scale.
-
-[Open run history and individual test results](docs/vanilla-likeness/test-status/README.md)
-
+**Combat is back to 100.0%** (2,670/2,670): the s119 respawn-fallback
+regression (Login carried the real level key since `627eb47` while the
+world-spawn fallback respawn hardcoded `smolmc:bootstrap`) is fixed by
+unifying the Respawn packet construction on the resolved dimension key
+(`7c0279b`), with the stale `respawn_packet_fields` expectation amended
+under the amendment contract. **Survival rose to 99.5%** (397/399): the four
+inherited residuals are fixed (`86cc265` — starvation bypasses Resistance,
+join-empty fists, same-tick absorption removal, levitation fly-kick
+exemption; SUR-17 + the SUR-16 attribute-snapshot amendment); the two
+remaining reds are both recorded L4 harness flakes (`air_regenerates_four_per_tick`,
+`food::exhaustion_is_capped_at_40`). World **67.1%** (join-empty bonus
+closures: give-command overflow, creative slot set). Protocol **79.5%**
+(53 reds = the 52 registered defect rows + one pre-existing intermittent
+`saved_position` watcher race — verified failing on baseline bytes, not a
+regression). The failure bulk (crafting 2,501, blocks 1,953, entities 907)
+is registered defect-report scale.
 ## Release performance
 
 ### World microbenchmarks

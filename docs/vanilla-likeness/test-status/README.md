@@ -12,16 +12,16 @@ Percentages use the number of executed tests in the row. Ignored cases, includin
 
 | Category | Executed | Passed | Re-implementation required (red) | Possibly missing (gray) | Ignored |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Blocks | 3,844 | 1,889 (49.1%) | 1,893 (49.2%) | 62 (1.6%) | 45 |
-| Combat | 2,670 | 2,665 (99.8%) | 5 (0.2%) | 0 (0.0%) | 960 |
+| Blocks | 3,844 | 1,891 (49.2%) | 1,891 (49.2%) | 62 (1.6%) | 45 |
+| Combat | 2,670 | 2,670 (100.0%) | 0 (0.0%) | 0 (0.0%) | 960 |
 | Crafting | 2,620 | 119 (4.5%) | 2,500 (95.4%) | 1 (0.0%) | 0 |
-| Entities | 1,143 | 234 (20.5%) | 877 (76.7%) | 32 (2.8%) | 870 |
+| Entities | 1,143 | 236 (20.6%) | 875 (76.6%) | 32 (2.8%) | 870 |
 | Items | 1,387 | 1,099 (79.2%) | 288 (20.8%) | 0 (0.0%) | 49 |
-| Protocol | 258 | 206 (79.8%) | 52 (20.2%) | 0 (0.0%) | 145 |
-| Survival | 399 | 394 (98.7%) | 5 (1.3%) | 0 (0.0%) | 0 |
-| World | 1,056 | 706 (66.9%) | 332 (31.4%) | 18 (1.7%) | 594 |
+| Protocol | 258 | 205 (79.5%) | 53 (20.5%) | 0 (0.0%) | 145 |
+| Survival | 399 | 397 (99.5%) | 2 (0.5%) | 0 (0.0%) | 0 |
+| World | 1,056 | 709 (67.1%) | 329 (31.2%) | 18 (1.7%) | 594 |
 | Harness & core | 46 | 46 (100.0%) | 0 (0.0%) | 0 (0.0%) | 6 |
-| **Total** | **13,423** | **7,358 (54.8%)** | **5,952 (44.3%)** | **113 (0.8%)** | **2,669** |
+| **Total** | **13,423** | **7,372 (54.9%)** | **5,938 (44.2%)** | **113 (0.8%)** | **2,669** |
 
 ## Run history
 
@@ -48,6 +48,7 @@ Bars are numbered in run order. Dates use America/Toronto.
 | 15 | 2026-12-21 | Protocol campaign close: 24 slices through PAF-01 (D6 non-arena harness path; DIR/PAF fault classes) | 13,389 | 6,950 (51.9%) | 6,321 (47.2%) | 118 (0.9%) | 2,666 | [TSV](runs/protocol-campaign-close.tsv) |
 | 16 | 2026-12-22 | CI restoration s103-s105 (fmt/clippy/test gates green); pre-protocol-campaign stats | 13,419 | 7,171 (53.4%) | 6,131 (45.7%) | 117 (0.9%) | 2,669 | [TSV](runs/ci-restoration-2026-12-22.tsv) |
 | 17 | 2026-12-24 | survival-campaign-close | 13,423 | 7,358 (54.8%) | 5,952 (44.3%) | 113 (0.8%) | 2,669 | [TSV](runs/survival-campaign-close-2026-12-24.tsv) |
+| 18 | 2026-12-24 | survival-fixes | 13,423 | 7,372 (54.9%) | 5,938 (44.2%) | 113 (0.8%) | 2,669 | [TSV](runs/survival-fixes-2026-12-24.tsv) |
 
 TSVs use test IDs without the shared `vanilla_likeness::` prefix. Older runs with aggregate evidence have no named results here. Source log names and checksums are in [history.json](history.json). See the [suite handoff](../HANDOFF.md) for the original validation records.
 
