@@ -3386,3 +3386,44 @@ Area scopes not yet done (paste into the sub-agent prompt with the brief):
   does not receive its own join message. combat.md lists more (the window
   uses damageCooldownTime, 26.3 has no serverbound swing, getY(0.5) float
   rounding, and others).
+
+## Post-campaign fix phase — combat respawn regression + survival residuals, 2026-12-24
+
+User-directed follow-up to the closed campaign: fix the combat regression
+and satisfy the remaining Survival reds. Both landed with full gates and a
+fresh `survival-fixes-2026-12-24` snapshot (`a74a87f`).
+
+- **Combat 100.0% (2,670/2,670)** — `7c0279b`. The s119 JOIN parity
+  (`627eb47`) made Login carry the real level key, but the same-dimension
+  world-spawn fallback respawn still hardcoded `smolmc:bootstrap`
+  (`respawn_with_previous`) → 5 registered reds since ci-restoration. Fix:
+  unified Respawn packet construction on `dimension_key(respawn_plan.dim_id)`
+  (`PlayerList.respawn` → `createCommonSpawnInfo(player.level())`; mask 0 on
+  death respawn; cross-level keep-3 site untouched). Amendment:
+  `death::respawn_packet_fields` stale bootstrap expectation replaced
+  (vanilla-derived `minecraft:overworld`; unz proof + area record +
+  capture-from-post-fix-stream provenance). Gates: families 22/22, death::
+  19/19 ×2, stock differential 105/105 (`shard-hnnjuy0g`), full `combat::`
+  2,669P/1F (sole red = `damage_matrix::on_fire_bypasses_armor…` intermittent
+  flake — expectation NOT amended), mutations 2/2 KILLED.
+- **Survival 99.5% (397/399)** — `86cc265` (SUR-17 + SUR-16). Four
+  production fixes: starvation bypasses Resistance (`bypass_effects` from
+  `TAG_BYPASSES_EFFECTS`; starve-only tag), join-empty fists (factory swords
+  cleared for new non-ArenaKit accounts; POLICY supersession recorded —
+  JOIN-04 kit-clear stays open), absorption removal same tick window
+  (deadline = damage instant), levitation fly-kick exemption (movecheck
+  `Context.levitation` guard; both the survival and world rows flip green).
+  Amendment: `haste_0_attribute_modifier` / `mining_fatigue_2_attribute_modifier`
+  re-derived effect-only under join-empty (capture-before-write provenance;
+  detection strengthened). Fresh validator ACCEPT; mutations 4/4 KILLED.
+  The 2 remaining reds are recorded L4 harness flakes (air refill ingress,
+  food-cap exhaustion). Air: a coordinator biased-select packet-first
+  experiment was REVERTED (failure signature unchanged; not amended into
+  any claim).
+- **Snapshot** `survival-fixes-2026-12-24` (`a74a87f`): 7,372/13,423
+  (54.9%); protocol 53 reds = 52 registered + one PRE-EXISTING intermittent
+  `saved_position::latest_position_before_restart_is_the_restored_one_smolmc`
+  watcher race — verified failing 5/6 on baseline bytes `7975476` (detached
+  worktree run), i.e. NOT attributable to the fix commits; recorded, not
+  amended. World 67.1% (join-empty bonus closures: give-command overflow,
+  creative slot set).
