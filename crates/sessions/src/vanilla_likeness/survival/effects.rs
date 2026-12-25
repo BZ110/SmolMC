@@ -542,25 +542,30 @@ attribute_modifier! {
     unluck_0_attribute_modifier: "unluck", amp = 0, attribute = "luck", base = 0.0, id = "minecraft:effect.unluck", amount = -1.0, op = 0;
 }
 /// VANILLA: MobEffects.HASTE (`MobEffects.java:18`): attack_speed (syncable,
-///   base 4.0, `Attributes.java:16`) modifier `minecraft:effect.haste`
-///   +0.10000000149011612 × (amp + 1), ADD_MULTIPLIED_TOTAL (op 2). The
-///   fixture default kit holds an iron sword in the main hand
-///   (`Inventory::default`, `inventory.rs:208-212`); its `base_attack_speed`
-///   modifier ((double) -2.4F, `ToolMaterial.java:41-51` + `Items.java:1317`,
-///   ADD_VALUE op 0, id `Item.java:129`) is a transient instance modifier
-///   (`LivingEntity.collectEquipmentChanges:3139-3147`) and
-///   `AttributeInstance.getModifiers` (`AttributeInstance.java:61-63`) puts
-///   EVERY instance modifier on the wire snapshot
-///   (`ClientboundUpdateAttributesPacket.java:34`).
-/// EXPECT: snapshot {attack_speed, base 4.0, [(minecraft:base_attack_speed,
-///   -2.4000000953674316, 0), (minecraft:effect.haste,
-///   0.10000000149011612, 2)]} (equipment modifier first: insertion order).
-/// DETECTS: missing/duplicated effect modifier, dropped equipment modifier,
-///   wrong op or amount scaling.
-/// LIMITS: amendment 2026-12-22 (G-A): prior EXPECT omitted the equipment
-///   modifier ("empty hands") while the fixture kit gives an iron sword; the
-///   amended bytes are the captured left stream of the pre-amendment failing
-///   run (shard-ttlu7i9s), verified faithful against the cited sources.
+///   base 4.0, `Attributes.java:16`; `Player.createAttributes` `Player.java:210`)
+///   modifier `minecraft:effect.haste` +0.10000000149011612 × (amp + 1)
+///   (`MobEffect.AttributeTemplate.create` `MobEffect.java:214-218`),
+///   ADD_MULTIPLIED_TOTAL (op 2); amp 0 → +0.10000000149011612. The snapshot
+///   carries EVERY instance modifier (`AttributeInstance.getModifiers`
+///   `AttributeInstance.java:61-63`,
+///   `ClientboundUpdateAttributesPacket.java:25-36`). Join-empty (Row 3): a
+///   fresh `Player` has an empty `Container` (`placeNewPlayer`), the hand
+///   holds nothing, so the sword's MAINHAND `minecraft:base_attack_speed`
+///   -2.4 modifier ((double) -2.4F, `Items.java:1317 sword(IRON, 3.0, -2.4)`
+///   + `ToolMaterial.createSwordAttributes`, `Item.BASE_ATTACK_SPEED_ID`,
+///   ADD_VALUE op 0) is absent — `LivingEntity.collectEquipmentChanges`
+///   (`LivingEntity.java:3105+`) sees no held item to apply.
+/// EXPECT: snapshot {attack_speed, base 4.0, [(minecraft:effect.haste,
+///   0.10000000149011612, 2)]} — exactly one modifier; any equipment
+///   modifier (sword or otherwise) reappearing fails the equality.
+/// DETECTS: missing/duplicated effect modifier, wrong op or amp scaling,
+///   and any equipment modifier in the snapshot.
+/// LIMITS: amendment 2026-12-24 (SUR-16, join-empty Row 3): the 2026-12-22
+///   (G-A) EXPECT encoded the factory iron sword's equipment modifier; under
+///   the join-empty policy the hand is empty and the effect-only snapshot is
+///   re-derived term-by-term from the unz cites above (amended bytes equal
+///   the captured left stream, `sur16-observed-stream.log`). Fresh
+///   non-author validator re-audit pending — not self-accepted.
 #[tokio::test(start_paused = true)]
 async fn haste_0_attribute_modifier() {
     let (s, a, _t0, m) = given(20.0, "haste", 0, 600).await;
@@ -570,14 +575,11 @@ async fn haste_0_attribute_modifier() {
     let want = AttributeSnapshot {
         attribute: vanilla::attribute("attack_speed"),
         base: 4.0,
-        modifiers: vec![
-            (
-                "minecraft:base_attack_speed".to_string(),
-                -2.4000000953674316,
-                0,
-            ),
-            ("minecraft:effect.haste".to_string(), 0.10000000149011612, 2),
-        ],
+        modifiers: vec![(
+            "minecraft:effect.haste".to_string(),
+            0.10000000149011612,
+            2,
+        )],
     };
     assert_eq!(
         snap,
@@ -588,18 +590,25 @@ async fn haste_0_attribute_modifier() {
 }
 /// VANILLA: MobEffects.MINING_FATIGUE (`MobEffects.java:19`): attack_speed
 ///   modifier `minecraft:effect.mining_fatigue` -0.10000000149011612 ×
-///   (amp + 1), ADD_MULTIPLIED_TOTAL (op 2); amp 2 → -0.30000000447034836.
-///   The fixture kit's iron sword equipment modifier belongs in the snapshot
-///   exactly as in `haste_0_attribute_modifier` above (transient instance
-///   modifier, `AttributeInstance.java:61-63`).
-/// EXPECT: snapshot {attack_speed, base 4.0, [(minecraft:base_attack_speed,
-///   -2.4000000953674316, 0), (minecraft:effect.mining_fatigue,
-///   -0.30000000447034836, 2)]}.
-/// DETECTS: missing/duplicated effect modifier, dropped equipment modifier,
-///   wrong op or amp scaling (×3).
-/// LIMITS: amendment 2026-12-22 (G-A): prior EXPECT omitted the equipment
-///   modifier; amended bytes are the captured left stream of the
-///   pre-amendment failing run (shard-ttlu7i9s), verified faithful.
+///   (amp + 1) (`MobEffect.AttributeTemplate.create` `MobEffect.java:214-218`),
+///   ADD_MULTIPLIED_TOTAL (op 2); amp 2 → -0.30000000447034836. Join-empty
+///   (Row 3): the hand is empty, so — exactly as in `haste_0_attribute_modifier`
+///   above — the sword's MAINHAND `minecraft:base_attack_speed` -2.4 modifier
+///   (`Items.java:1317` + `ToolMaterial.createSwordAttributes`, op 0) is
+///   absent (`LivingEntity.collectEquipmentChanges` `LivingEntity.java:3105+`);
+///   the snapshot carries every remaining instance modifier
+///   (`AttributeInstance.java:61-63`, `ClientboundUpdateAttributesPacket.java:25-36`).
+/// EXPECT: snapshot {attack_speed, base 4.0, [(minecraft:effect.mining_fatigue,
+///   -0.30000000447034836, 2)]} — exactly one modifier; any equipment
+///   modifier reappearing fails the equality.
+/// DETECTS: missing/duplicated effect modifier, wrong op or amp scaling (×3),
+///   and any equipment modifier in the snapshot.
+/// LIMITS: amendment 2026-12-24 (SUR-16, join-empty Row 3): the 2026-12-22
+///   (G-A) EXPECT encoded the factory iron sword's equipment modifier; under
+///   the join-empty policy the hand is empty and the effect-only snapshot is
+///   re-derived term-by-term from the unz cites above (amended bytes equal
+///   the captured left stream, `sur16-observed-stream.log`). Fresh
+///   non-author validator re-audit pending — not self-accepted.
 #[tokio::test(start_paused = true)]
 async fn mining_fatigue_2_attribute_modifier() {
     let (s, a, _t0, m) = given(20.0, "mining_fatigue", 2, 600).await;
@@ -609,18 +618,11 @@ async fn mining_fatigue_2_attribute_modifier() {
     let want = AttributeSnapshot {
         attribute: vanilla::attribute("attack_speed"),
         base: 4.0,
-        modifiers: vec![
-            (
-                "minecraft:base_attack_speed".to_string(),
-                -2.4000000953674316,
-                0,
-            ),
-            (
-                "minecraft:effect.mining_fatigue".to_string(),
-                -0.30000000447034836,
-                2,
-            ),
-        ],
+        modifiers: vec![(
+            "minecraft:effect.mining_fatigue".to_string(),
+            -0.30000000447034836,
+            2,
+        )],
     };
     assert_eq!(
         snap,

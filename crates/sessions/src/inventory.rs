@@ -962,6 +962,28 @@ impl AccountLease {
                 }
                 entry.live = Some(std::sync::Arc::downgrade(&game));
             } else if all.len() < 1024 {
+                // Vanilla join: a fresh `Player` has an empty `Container`
+                // (`placeNewPlayer`'s initial inventory sync carries no
+                // items). The factory default kit (`Inventory::default`:
+                // iron sword slot 36, diamond sword slot 9) is removed for
+                // new non-ArenaKit accounts; only the exact factory stacks
+                // are cleared — any placed, damaged or acquired stack is real
+                // state and is snapshotted as-is. The separate `build_kit`
+                // composition (armor, pickaxe, blocks — `gameplay.rs`) is
+                // untouched here: a full kit-clear for fresh accounts is a
+                // POLICY decision still open (JOIN-04 stays red until then).
+                // ArenaKit worlds never attach an account (the `uses_items`
+                // gate in the join path). The revision stays at its initial 1:
+                // this is the initial state, and the join send is the first
+                // full sync (`revision` starts at 1, `Inventory::default`).
+                if g.item_config.policy != crate::gameplay::InventoryPolicy::ArenaKit {
+                    let factory = Inventory::default().slots;
+                    for slot in [36, 9] {
+                        if g.inventory.slots[slot] == factory[slot] {
+                            g.inventory.slots[slot] = Item::Empty;
+                        }
+                    }
+                }
                 all.insert(
                     uuid,
                     AccountEntry {

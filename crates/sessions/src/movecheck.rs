@@ -69,6 +69,11 @@ pub struct Context<'a> {
     /// `server.allowFlight()` (`allow-flight`).
     pub allow_flight: bool,
     pub crouching: bool,
+    /// `!player.hasEffect(LEVITATION)` term of the `clientIsFloating`
+    /// guard (`ServerGamePacketListenerImpl.java:1348`); a levitating
+    /// player is exempt from the floating kick, and `:336-344` resets
+    /// the float counter while this holds.
+    pub levitation: bool,
     pub geometry: Option<&'a TerrainSnapshot>,
 }
 
@@ -242,6 +247,7 @@ impl MoveCheck {
                 && !cx.allow_flight
                 && !matches!(cx.mode, 1 | 3)
                 && !self.fall_flying
+                && !cx.levitation
                 && no_blocks_around(geometry, target, cx.crouching);
         } else {
             self.collision_below = delta[1] < 0.0 && target[1] <= f64::from(smolmc_world::SURFACE);
@@ -535,6 +541,7 @@ mod tests {
             mode: 0,
             allow_flight: false,
             crouching: false,
+            levitation: false,
             geometry: None,
         }
     }

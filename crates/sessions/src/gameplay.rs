@@ -1467,11 +1467,18 @@ impl State {
     ) -> Option<(f32, bool)> {
         // A `#bypasses_armor` type skips the armor reduction regardless of
         // the caller's `use_armor` gate (`Entity.getDamageAfterAbsorb`);
+        // a `#bypasses_effects` type returns the damage unchanged from
+        // `LivingEntity.getDamageAfterMagicAbsorb` (`LivingEntity.java:2034-2037`:
+        // the `BYPASSES_EFFECTS` early return skips BOTH the Resistance
+        // mitigation and the enchantment protection — `minecraft:starve` is
+        // the only member, `tags/damage_type/bypasses_effects.json`);
         // a `#bypasses_resistance` type skips `MobEffects.RESISTANCE`
         // (`LivingEntity.calcHurtAmount`).
         let bypass_armor = !use_armor
             || crate::damage::info(source.damage_type)
                 .is_some_and(|t| t.is(crate::damage::TAG_BYPASSES_ARMOR));
+        let bypass_effects = crate::damage::info(source.damage_type)
+            .is_some_and(|t| t.is(crate::damage::TAG_BYPASSES_EFFECTS));
         let bypass_resistance = crate::damage::info(source.damage_type)
             .is_some_and(|t| t.is(crate::damage::TAG_BYPASSES_RESISTANCE));
         self.hurt_phase(
@@ -1479,6 +1486,7 @@ impl State {
             now,
             Hurt {
                 bypass_armor,
+                bypass_effects,
                 bypass_resistance,
                 ..Hurt::default()
             },

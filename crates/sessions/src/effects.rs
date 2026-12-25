@@ -463,8 +463,13 @@ impl ActiveEffects {
     }
 
     /// Called after damage reduced the absorption amount: an Absorption
-    /// effect whose amount reached 0 is removed on the next tick
-    /// (`AbsorptionMobEffect.applyEffectTick` returns false).
+    /// effect whose amount reached 0 is removed on the current tick's effect
+    /// pass (`AbsorptionMobEffect.applyEffectTick` returns false; vanilla
+    /// processes the landing packet's damage before `doTick`'s `tickEffects`
+    /// inside the same server tick — `MinecraftServer.processPacketsAndTick`
+    /// `:1101` → `tickConnection` → `ServerPlayer.doTick` — so the removal
+    /// shares the damage tick). The deadline is the damage instant, already
+    /// due, so the next effect pass (same tick window) removes it.
     pub fn absorption_spent(&mut self, now: Instant) {
         if self.absorption <= 0.0
             && let Some(e) = self
@@ -472,7 +477,7 @@ impl ActiveEffects {
                 .iter_mut()
                 .find(|e| e.kind == EffectKind::Absorption)
         {
-            e.next_tick_at = Some(now + TICK);
+            e.next_tick_at = Some(now);
         }
     }
 

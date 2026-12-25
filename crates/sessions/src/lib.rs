@@ -5337,6 +5337,11 @@ impl Service {
                         mode: op_session.cell.mode.load(Relaxed),
                         allow_flight: self.settings.allow_flight,
                         crouching: player.crouching,
+                        levitation: game
+                            .as_ref()
+                            .is_some_and(|g| {
+                                g.lock().unwrap().effects.has(crate::effects::EffectKind::Levitation)
+                            }),
                         geometry: geometry.as_ref(),
                     };
                     let verdict = if player.dead {
