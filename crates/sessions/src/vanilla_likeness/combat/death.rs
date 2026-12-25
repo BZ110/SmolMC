@@ -312,12 +312,22 @@ async fn respawn_b(f: &Fight) -> usize {
     m
 }
 
-/// VANILLA: Respawn(dim, SURVIVAL, death location dim (2, 64, 0), dataToKeep 0).
-/// SmolMC hardcodes the dimension string to `smolmc:bootstrap` in both slots
-/// (`protocol-777/src/pvp.rs:1087-1102 respawn_with_previous`; the same constant
-/// goes out at login, `login.rs:350,358` / `play.rs:313`).
-/// EXPECT: one Respawn with those fields (dimension `smolmc:bootstrap`).
-/// DETECTS: kept data flags, missing death location, wrong dimension/mode.
+/// VANILLA: `PlayerList.respawn` builds the Respawn packet from the live
+///   level — `createCommonSpawnInfo(player.level())` (`PlayerList.java:448-451`;
+///   field order `CommonPlayerSpawnInfo.java:15-17`), so the dimension and the
+///   death-location dimension are the level key (`ServerPlayer.java:2356-2358`
+///   `level.dimension()`), equal to Login's (same factory, `PlayerList.java:167`);
+///   `dataToKeep = keepAll ? 1 : 0` → 0 on a death respawn (`PlayerList.java:447`,
+///   caller `ServerGamePacketListenerImpl.java:2203` passes false). AMENDED
+///   2026-12-24: the expectation encoded the pre-s119 SmolMC divergence
+///   (`smolmc:bootstrap` hardcoded in both slots); s119 (`627eb47`) made Login
+///   carry the level key and the respawn-fallback unification followed — the
+///   stale expectation is replaced by the vanilla-derived one (unz proof +
+///   area record per the amendment contract; fresh re-audit).
+/// EXPECT: one Respawn with dimension `minecraft:overworld`, mode 0, death
+///   location (`minecraft:overworld`, (2, 64, 0)), dataToKeep 0.
+/// DETECTS: kept data flags, missing death location, wrong dimension/mode,
+///   and any bootstrap-name divergence from the Login level key.
 #[tokio::test(start_paused = true)]
 async fn respawn_packet_fields() {
     let f = duel(None, &[]).await;
@@ -332,9 +342,9 @@ async fn respawn_packet_fields() {
     assert_eq!(
         got,
         vec![(
-            "smolmc:bootstrap".to_string(),
+            "minecraft:overworld".to_string(),
             0,
-            Some(("smolmc:bootstrap".to_string(), [2, 64, 0])),
+            Some(("minecraft:overworld".to_string(), [2, 64, 0])),
             0
         )]
     );

@@ -3722,34 +3722,28 @@ impl Service {
                         // `PlayerList.respawn`: the notice precedes Respawn.
                         deadline(5, connection.outbound.send(&env::game_event(0, 0.0))).await?;
                     }
-                    let respawn_pkt = if respawn_plan.dim_id != self.registries.dimension_id {
-                        // A cross-dimension anchor config: the Respawn
-                        // packet carries the resolved dimension's key
-                        // (`PlayerList.respawn` → `respawnInfo.newLevel()`);
-                        // `respawn_with_previous` hardcodes the bootstrap
-                        // name, so use the level-specific packet.
-                        let dim_name = self
-                            .registries
-                            .dimension_key(respawn_plan.dim_id)
-                            .ok_or_else(|| invalid("respawn dimension key missing"))?
-                            .to_owned();
-                        wire::pvp::respawn_packet(
-                            respawn_plan.dim_id,
-                            &dim_name,
-                            &dim_name,
-                            next_mode,
-                            previous,
-                            death_loc,
-                            0,
-                        )
-                    } else {
-                        wire::pvp::respawn_with_previous(
-                            self.registries.dimension_id,
-                            next_mode,
-                            previous,
-                            death_loc,
-                        )
-                    };
+                    // `PlayerList.respawn` → `respawnInfo.newLevel()`: the
+                    // Respawn packet always carries the RESOLVED dimension's
+                    // key — both for a cross-dimension anchor config and for
+                    // the world-spawn fallback. The fallback must carry the
+                    // same level key Login sends (s119 JOIN parity); the
+                    // former `respawn_with_previous` bootstrap name diverged
+                    // from the Login dimension key (regression: the five
+                    // edge_death*_respawn rows).
+                    let dim_name = self
+                        .registries
+                        .dimension_key(respawn_plan.dim_id)
+                        .ok_or_else(|| invalid("respawn dimension key missing"))?
+                        .to_owned();
+                    let respawn_pkt = wire::pvp::respawn_packet(
+                        respawn_plan.dim_id,
+                        &dim_name,
+                        &dim_name,
+                        next_mode,
+                        previous,
+                        death_loc,
+                        0,
+                    );
                     deadline(5, connection.outbound.send(&respawn_pkt)).await?;
                     // `PlayerList.respawn`: the deplete sound plays only when
                     // the copied config's block is a respawn anchor, at the

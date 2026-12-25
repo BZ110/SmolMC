@@ -817,3 +817,83 @@ byte-identical to this copy afterwards):
   `console()` (edge_death2_misc.rs:508), which never traverses the network inbound
   frame cap (`CONTROL_LIMIT = (1<<21)-1`, crates/network/src/transport.rs:28), so
   reverting it cannot flip row 1 (documented deviation).
+
+## Respawn dimension-key unification + respawn_packet_fields amendment, 2026-12-24 (user-directed regression fix)
+
+**Root cause**: s119 (`627eb47`, JOIN-01..05) made Login's SpawnInfo carry the
+real level key (`minecraft:overworld`, `login.rs:434`, pinned by
+`protocol/join.rs:109-114`), but the same-dimension respawn fallback kept
+`respawn_with_previous`'s hardcoded `"smolmc:bootstrap"`
+(`protocol-777/src/pvp.rs:1189-1206`) → 5 registered reds regressed since
+ci-restoration (Combat 100% at `d58b53b`): `edge_death2_respawn::{
+depleted_anchor_spawn_not_valid, missing_bed_notice_before_respawn,
+obstructed_bed_notice_and_world_spawn, spawnpoint_head_obstructed_not_valid}`
+("fallback dimension", `edge_death2_respawn.rs:133`) +
+`edge_death_respawn::respawn_spawn_info_matches_login` (`:95`, Respawn-vs-Login
+SpawnInfo equality).
+
+**Fix (production)**: `lib.rs:~3725-3748` — the packet construction no longer
+branches: both the cross-dimension and world-spawn-fallback paths always
+resolve `registries.dimension_key(respawn_plan.dim_id)` and send
+`respawn_packet(..., 0)`. Vanilla basis: `PlayerList.respawn` builds the
+Respawn packet from `createCommonSpawnInfo(player.level())` = the live level
+key (`PlayerList.java:448-451`); `dataToKeep = keepAll ? 1 : 0` → 0 on a death
+respawn (`PlayerList.java:447`; caller `ServerGamePacketListenerImpl.java:2203`
+passes false). The cross-level teleport site (`lib.rs:~3817-3844`, keep mask 3,
+`ServerPlayer.java:1287-1296`) is untouched. Unresolved respawn plan ⇒
+`dim_id = registries.dimension_id` (`lib.rs:1034-1037`), so unification is
+byte-identical to the old cross-dimension branch for cross-dimension and
+changes ONLY the dimension name for the fallback.
+
+**Amendment (test)**: `combat::death::respawn_packet_fields` encoded the
+pre-s119 divergence (`smolmc:bootstrap` in both dimension slots) as EXPECT;
+the validator (fresh non-author session, automated review) flagged it as the
+one blocking item — the fix turns it into a 6th red. Expectation replaced with
+the vanilla-derived one: dimension `minecraft:overworld`, mode 0, death
+location (`minecraft:overworld`, (2, 64, 0)), dataToKeep 0 (unz:
+`ServerPlayer.java:2356-2358` `level.dimension()`; `CommonPlayerSpawnInfo.
+java:15-17` field order). Doc block rewritten; stream provenance: post-fix
+worktree run of the amended row (green, family 19/19).
+
+**Gates**: families `edge_death_respawn::` 11/11 + `edge_death2_respawn::`
+11/11 (shards `shard-sbv9tx5h`, `shard-1bi6msfq`); `death::` 19/19 post-
+amendment; full `combat::` + re-audit recorded below before integration.
+
+**Mutations (copy `/tmp/vl-work/surv-combat-fix`, isolated, restored)**:
+- Revert-to-bootstrap (`lib.rs:3739-3740` `&dim_name,` → `"smolmc:bootstrap",`):
+  target `missing_bed_notice_before_respawn` RED ("fallback dimension");
+  control `respawn_within_default_radius_10` green — KILLED
+  (`mutation-9obvqzfo`). Phase-dependent: fires only in the same-dimension
+  world-spawn fallback phase.
+- Keep-mask 0→3 (`lib.rs:3744-3746`): target `respawn_spawn_info_matches_login`
+  RED ("Respawn vs Login"); control `respawn_packet_order_vanilla` green —
+  KILLED (`mutation-uw8_d0wa`). Phase-dependent: death respawn only; the
+  cross-level mask-3 site is separate code.
+
+**Re-audit (fresh non-author automated review of the amended bytes)**:
+ACCEPT-with-items → items closed below. The amendment is strictly stronger,
+not a weakening: 4-tuple shape/field order/mode/death-loc/keep unchanged,
+only the two dimension-name strings replaced; the decoder untouched; the new
+expectation equals the server-observed post-fix bytes from both red logs
+(`shard-cysy_p3u`, `shard-n4jnueb0`); every doc cite re-derived and matched
+against unz.
+
+**Item closure**:
+- Copy-side `death::` rerun on the synced amendment (`death.rs` sha
+  `51b14d97…` both sides): **19/19 green**, exit 0 (`shard-lz4gcif3`).
+- Stock differential (`vanilla_likeness::combat::edge_death` prefix, stock
+  backend, 2 threads): **105/105 passed**, 0 failed, exit 0 (`shard-hnnjuy0g`)
+  — the respawn packet shape matches real vanilla 26.3 witnesses.
+- Full `combat::` family gate (worktree, test-threads=1, binary =
+  combat-fix + amendment bytes): **2,669 passed / 1 failed / 960 ignored**,
+  exit 101, 4,495s (`.agent-state/agent/runs/surv-combat-fix/full-combat.log`).
+  The 5 respawn-cluster reds are resolved. Sole red =
+  `damage_matrix::on_fire_bypasses_armor_while_melee_is_reduced_by_diamond_armor`
+  — TRIAGED FLAKE, not attributable to this diff: green in the snapshot run
+  (`survival-campaign-close-2026-12-24`, combat reds = the 5 respawn rows
+  only), green in the survival author's combat-family run on richer bytes
+  (2,668P/2F, both triaged elsewhere), and green on 4/4 solo reruns after an
+  intermittent 2/3 solo failure window — a load/timing intermittent in the
+  fire/armor matrix, unrelated to respawn dimension strings, the starve-only
+  `bypass_effects` term, duel-fixture inventory, or the levitation guard.
+  Recorded as an L4-class residual; the row's expectation is NOT amended.
