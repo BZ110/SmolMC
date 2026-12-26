@@ -531,6 +531,7 @@ impl InstanceDir {
                 moistness,
                 age,
                 age_locked,
+                size,
                 reply,
             } => {
                 let spawned = self
@@ -579,6 +580,31 @@ impl InstanceDir {
                     mob.age_locked = true;
                     let viewers = mob.viewers.clone();
                     self.broadcast_mob(&viewers, vec![super::mobs::age_locked_meta(spawned, true)]);
+                }
+                // `AbstractCubeMob.readAdditionalSaveData` (:111): the
+                // `Size` tag is 0-based; the mob carries `tag + 1` with
+                // `size²` max health (`setCubeMobHealth`). LIMIT: only the
+                // summon tag reshapes health; tag-less summons keep the
+                // registry default.
+                if let Some(size_tag) = size
+                    && spawned != 0
+                    && kind.is_cube()
+                {
+                    let sync = self.mobs.entities.get_mut(&spawned).map(|mob| {
+                        let size = (size_tag + 1).clamp(1, 127) as u32;
+                        mob.cube_size = size;
+                        mob.health = (size * size) as f32;
+                        (size, mob.health, mob.viewers.clone())
+                    });
+                    if let Some((size, health, viewers)) = sync {
+                        self.broadcast_mob(
+                            &viewers,
+                            vec![
+                                pvp::metadata(spawned, health),
+                                super::mobs::cube_size_meta(spawned, size),
+                            ],
+                        );
+                    }
                 }
                 // `TamableAnimal` owner: resolve the summon NBT UUID to
                 // the owner's entity id via the member roster. `NoAI`,

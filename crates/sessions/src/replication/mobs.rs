@@ -93,6 +93,18 @@ pub(super) fn age_locked_meta(id: i32, locked: bool) -> Vec<u8> {
     o.finish()
 }
 
+/// `AbstractCubeMob.ID_SIZE`: data index 18, INT (id 1; declared after
+/// AgeableMob 16-17, `AbstractCubeMob.java:30`).
+pub(super) fn cube_size_meta(id: i32, size: u32) -> Vec<u8> {
+    let mut o = smolmc_protocol_777::login::Encoder::new(0x65);
+    o.varint(id);
+    o.byte(18);
+    o.varint(1);
+    o.varint(size as i32);
+    o.byte(255);
+    o.finish()
+}
+
 /// `ParticleTypes` registry ids (generated PARTICLE_TYPES index; the
 /// `/particle` name table in `commands/registries.rs` pins the order —
 /// cross-checked by `PARTICLE_CRIT = 13` / `PARTICLE_SMOKE = 72`).
@@ -618,6 +630,16 @@ impl MobKind {
         )
     }
 
+    /// `AbstractCubeMob` subclasses: `Slime` plus the `MagmaCube` registry
+    /// spec (`AbstractCubeMob.java:80-117`: `Size` tag, `size²` health).
+    pub fn is_cube(self) -> bool {
+        match self {
+            Self::Slime => true,
+            Self::Spec(s) => s.id == "magma_cube",
+            _ => false,
+        }
+    }
+
     /// `EntityTypes` `fireImmune()` builders (BLAZE, WITHER_SKELETON,
     /// WITHER, ENDER_DRAGON).
     pub const fn fire_immune(self) -> bool {
@@ -1081,6 +1103,9 @@ pub(super) struct Mob {
     /// `forcedAgeTimer` (:129): the 40-tick HAPPY_VILLAGER burst window
     /// opened by a forced feed (only when already 0).
     pub forced_timer: u32,
+    /// `AbstractCubeMob.size` (Slime/MagmaCube; 0 for every other kind):
+    /// the summon `Size` tag plus one, `size²` max health.
+    pub cube_size: u32,
     coat: Option<husbandry::SheepCoat>,
     hurt_until: Instant,
     last_damage: f32,
@@ -1234,6 +1259,13 @@ impl Mob {
     }
 
     fn tick_fire(&mut self, now: Instant, sun: bool, water: bool, lava: bool) -> Option<f32> {
+        if self.kind.fire_immune() {
+            // `Entity.isFireProof`: fire-immune mobs neither ignite nor
+            // take lava/fire damage (`EntityTypes` `fireImmune()` builders;
+            // registry kinds carry the flag in `EntitySpec.fire_immune`).
+            self.fire_ticks = 0;
+            return None;
+        }
         if water {
             self.fire_ticks = 0;
         } else if lava || sun {
@@ -1576,6 +1608,7 @@ impl InstanceDir {
             age_locked: false,
             lock_timer: 0,
             forced_timer: 0,
+            cube_size: 0,
             coat: (kind == MobKind::Sheep).then(husbandry::SheepCoat::default),
             hurt_until: now,
             last_damage: 0.0,
@@ -3194,6 +3227,35 @@ impl InstanceDir {
                     // LIMIT: a peaceful despawn sends no poof (that event
                     // is `tickDeath`-only).
                     self.broadcast_mob(&mob.viewers, vec![pvp::entity_event(id, 60)]);
+                    // `AbstractCubeMob.remove` (:192-217): a dead cube mob
+                    // with size > 1 splits into `getSplitCount()` =
+                    // `2 + random(3)` half-size children (`setUpSplitCube`
+                    // restores full `size²` health). LIMIT: the child xz
+                    // offsets and random yaw stay at the parent position.
+                    if mob.kind.is_cube() && mob.cube_size > 1 {
+                        let half = mob.cube_size / 2;
+                        let count = 2 + u32::from(mob.next_u8() % 3);
+                        for _ in 0..count {
+                            if let Some(cid) =
+                                self.sim_spawn_mob(mob.kind, mob.position, None, None, now)
+                            {
+                                let sync = self.mobs.entities.get_mut(&cid).map(|child| {
+                                    child.cube_size = half;
+                                    child.health = (half * half) as f32;
+                                    (child.health, child.viewers.clone())
+                                });
+                                if let Some((health, cviewers)) = sync {
+                                    self.broadcast_mob(
+                                        &cviewers,
+                                        vec![
+                                            pvp::metadata(cid, health),
+                                            cube_size_meta(cid, half),
+                                        ],
+                                    );
+                                }
+                            }
+                        }
+                    }
                 }
                 self.mob_despawn(id, mob.viewers);
                 continue;

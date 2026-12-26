@@ -280,6 +280,10 @@ pub enum WorldOp {
         /// `AgeableMob` `AgeLocked` summon NBT (`readAdditionalSaveData`
         /// :181): the growth lock flag (data index 17).
         age_locked: bool,
+        /// `AbstractCubeMob` `Size` summon NBT (`readAdditionalSaveData`
+        /// :111): the 0-based tag; cube mobs carry `tag + 1` with `size²`
+        /// health. `None` keeps the registry default.
+        size: Option<i32>,
         reply: Option<oneshot::Sender<i32>>,
     },
     /// `/kill @e[type=<mob>]`: `Entity.kill` on every mob of `kind`.
