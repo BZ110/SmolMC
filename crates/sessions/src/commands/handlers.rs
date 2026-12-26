@@ -1040,17 +1040,18 @@ type MobNbtFields = (
     bool,
     Option<f32>,
     crate::replication::CreeperFlags,
+    Option<i32>,
 );
 
 /// The mob-spawn NBT subset the service/control API honours, from a raw SNBT
 /// string: `Owner` UUID, fixed `UUID`, `NoAI` and `NoGravity`.
 pub(crate) fn mob_nbt_from_snbt(nbt: Option<&str>) -> MobNbtFields {
     let Some(s) = nbt else {
-        return (None, None, false, false, None, Default::default());
+        return (None, None, false, false, None, Default::default(), None);
     };
     let mut r = super::reader::Reader::new(s);
     let Ok(tag) = super::snbt::parse_compound(&mut r) else {
-        return (None, None, false, false, None, Default::default());
+        return (None, None, false, false, None, Default::default(), None);
     };
     (
         uuid_from_tag_key(&tag, "Owner"),
@@ -1059,6 +1060,8 @@ pub(crate) fn mob_nbt_from_snbt(nbt: Option<&str>) -> MobNbtFields {
         tag.get("NoGravity").is_some_and(snbt_nonzero),
         health_from_tag(&tag),
         creeper_flags_from_tag(&tag),
+        // `Entity.readAdditionalSaveData`: `getShortOr("Fire", 0)`.
+        int_from_tag_key(&tag, "Fire"),
     )
 }
 
@@ -1084,6 +1087,18 @@ fn creeper_flags_from_tag(tag: &super::snbt::Tag) -> crate::replication::Creeper
 
 /// `Entity.readAdditionalSaveData`: `Health` (a float; absent keeps the
 /// `Attributes` max).
+/// An integer-ish NBT tag (`Entity.readAdditionalSaveData` `Fire` style:
+/// `getShortOr` accepts byte/short/int/long).
+fn int_from_tag_key(tag: &super::snbt::Tag, key: &str) -> Option<i32> {
+    match tag.get(key) {
+        Some(super::snbt::Tag::Int(i)) => Some(*i),
+        Some(super::snbt::Tag::Short(s)) => Some(i32::from(*s)),
+        Some(super::snbt::Tag::Byte(b)) => Some(i32::from(*b)),
+        Some(super::snbt::Tag::Long(l)) => Some(*l as i32),
+        _ => None,
+    }
+}
+
 fn health_from_tag(tag: &super::snbt::Tag) -> Option<f32> {
     match tag.get("Health") {
         Some(super::snbt::Tag::Float(f)) => Some(*f),
@@ -1705,6 +1720,7 @@ pub fn summon(ctx: &mut Ctx<'_>) -> R {
             health: health(ctx.arg("nbt")),
             anger: anger_nbt(ctx.arg("nbt")),
             air: nbt_int("Air", ctx.arg("nbt")),
+            fire: nbt_int("Fire", ctx.arg("nbt")),
             moistness: nbt_int("Moistness", ctx.arg("nbt")),
             age: nbt_int("Age", ctx.arg("nbt")),
             age_locked: nbt_flag(ctx.arg("nbt"), "AgeLocked", false),

@@ -2184,6 +2184,7 @@ impl Service {
             None,
             None,
             Default::default(),
+            None,
         )
         .await
     }
@@ -2226,7 +2227,7 @@ impl Service {
                 .map_err(|_| control::ControlError::Backpressure)?;
             return Ok(rx.await.unwrap_or(0));
         }
-        let (owner, uuid, no_ai, no_gravity, health, creeper) =
+        let (owner, uuid, no_ai, no_gravity, health, creeper, fire) =
             commands::handlers::mob_nbt_from_snbt(nbt);
         let (body, stand, hang, veh) = commands::handlers::spawn_flags_from_snbt(nbt);
         self.spawn_mob_inner(
@@ -2244,6 +2245,7 @@ impl Service {
             uuid,
             health,
             creeper,
+            fire,
         )
         .await
     }
@@ -2264,6 +2266,7 @@ impl Service {
         uuid: Option<[u8; 16]>,
         health: Option<f32>,
         creeper: replication::CreeperFlags,
+        fire: Option<i32>,
     ) -> Result<i32, control::ControlError> {
         let Some(mob_kind) = replication::mobs::MobKind::from_name(kind) else {
             return Err(control::ControlError::InvalidRequest);
@@ -2293,6 +2296,7 @@ impl Service {
                     health,
                     anger: None,
                     air: None,
+                    fire,
                     moistness: None,
                     age: None,
                     age_locked: false,

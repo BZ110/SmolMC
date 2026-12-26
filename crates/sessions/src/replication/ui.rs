@@ -528,6 +528,7 @@ impl InstanceDir {
                 health,
                 anger,
                 air,
+                fire,
                 moistness,
                 age,
                 age_locked,
@@ -557,6 +558,11 @@ impl InstanceDir {
                     // `Entity.setNoGravity` (the generic `NoGravity:1b`
                     // summon NBT).
                     mob.no_gravity = no_gravity;
+                    // `Entity.readAdditionalSaveData` (:2342):
+                    // `setRemainingFireTicks(getShortOr("Fire", 0))`.
+                    if let Some(fire) = fire {
+                        mob.fire_ticks = fire.max(0);
+                    }
                 }
                 // `AgeableMob.readAdditionalSaveData` (`AgeableMob.java:176-183`):
                 // `Age` flips the baby flag (index 16) for a negative age

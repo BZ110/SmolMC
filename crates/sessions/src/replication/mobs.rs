@@ -1187,7 +1187,7 @@ pub(super) struct Mob {
     death_at: Option<Instant>,
     path: VecDeque<[i32; 3]>,
     repath_at: Instant,
-    fire_ticks: i32,
+    pub(super) fire_ticks: i32,
     next_fire_damage: Instant,
     on_fire_flag: bool,
     panic_until: Option<Instant>,
@@ -1369,13 +1369,20 @@ impl Mob {
                 self.next_fire_damage = now + Duration::from_secs(1);
             }
             self.fire_ticks = self.fire_ticks.max(if lava { 300 } else { 160 });
-        } else if self.fire_ticks > 0 {
-            self.fire_ticks -= 1;
         }
+        // `Entity.baseTick` (:582-592): while `remainingFireTicks > 0`,
+        // the `% 20 == 0` check runs BEFORE the decrement (and the hurt
+        // is gated by `!isInLava()`); the decrement happens every tick.
+        let fire_hit = if self.fire_ticks > 0 {
+            let hit = self.fire_ticks % 20 == 0 && !lava;
+            self.fire_ticks -= 1;
+            hit
+        } else {
+            false
+        };
         if lava {
             Some(4.0)
-        } else if self.fire_ticks > 0 && now >= self.next_fire_damage {
-            self.next_fire_damage = now + Duration::from_secs(1);
+        } else if fire_hit {
             Some(1.0)
         } else {
             None
@@ -3752,8 +3759,24 @@ impl InstanceDir {
                 && !in_rain
                 && mob.random_fraction() < 0.04
                 && exposed_to_sky(&ctx.terrain, mob.position);
+            let burning_before = mob.fire_ticks > 0;
             let fire_damage = mob.tick_fire(now, sun, in_water || in_rain, in_lava);
             let burning = mob.fire_ticks > 0;
+            // `Entity.baseTick` sets the shared flag from
+            // `remainingFireTicks` BEFORE `aiStep`'s EXTINGUISH: a mob
+            // that ignites and is extinguished the same tick still
+            // syncs the ON value first (the OFF follows).
+            let flag_on = burning || burning_before;
+            if flag_on != mob.on_fire_flag {
+                mob.on_fire_flag = flag_on;
+                self.broadcast_mob(
+                    &mob.viewers,
+                    vec![pvp::entity_shared_flags(
+                        id,
+                        if flag_on { 0x01 } else { 0x00 },
+                    )],
+                );
+            }
             if burning != mob.on_fire_flag {
                 mob.on_fire_flag = burning;
                 self.broadcast_mob(

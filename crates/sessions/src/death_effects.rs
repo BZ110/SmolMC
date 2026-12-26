@@ -203,6 +203,7 @@ pub fn fire(
                             health: None,
                             anger: None,
                             air: None,
+                            fire: None,
                             moistness: None,
                             age: None,
                             age_locked: false,

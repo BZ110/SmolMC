@@ -270,6 +270,10 @@ pub enum WorldOp {
         anger: Option<([u8; 16], i32)>,
         /// `Axolotl` `Air` summon NBT — the starting air supply.
         air: Option<i32>,
+        /// `Entity.readAdditionalSaveData` `Fire` summon NBT
+        /// (`getShortOr("Fire", 0)`, Entity.java:2342): the starting
+        /// `remainingFireTicks`.
+        fire: Option<i32>,
         /// `Dolphin` `Moistness` summon NBT — the starting moistness level.
         moistness: Option<i32>,
         /// `AgeableMob` `Age` summon NBT: `setAge` (`AgeableMob.java:145-154`
@@ -1622,7 +1626,7 @@ impl Directory {
                 }
             }
             Command::ControlWorld { instance, op } => {
-                if matches!(op, WorldOp::Summon { .. }) {
+                if matches!(op, WorldOp::Summon { .. } | WorldOp::SpawnMob { .. }) {
                     // `SummonCommand.createEntity` adds the entity outside
                     // any level-tick iteration, and `EntityTickList.add`
                     // during `forEach` (`ensureActiveIsNotIterated` swaps
