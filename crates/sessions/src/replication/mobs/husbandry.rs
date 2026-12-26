@@ -251,6 +251,65 @@ impl InstanceDir {
             }
             return true;
         }
+        // `Creeper.mobInteract` (`Creeper.java:214-233`): a
+        // `#creeper_igniters` item (flint and steel, fire charge) plays
+        // its USE sound, `ignite()`s the creeper (swell dir 1) and
+        // consumes/damages the item. LIMIT: the damageable-item wear is
+        // unmodelled (creative keeps the tool either way).
+        if mob.kind == MobKind::Creeper
+            && (held.id() == Item::FlintAndSteel.id()
+                || Some(held.id())
+                    == smolmc_protocol_777::items::item_id("minecraft:fire_charge"))
+        {
+            {
+                let m = self.mobs.entities.get_mut(&target).unwrap();
+                m.ignited = true;
+                if !m.swelling {
+                    m.swelling = true;
+                    m.swell_ticks = 0;
+                }
+            }
+            let pos = self.mobs.entities[&target].position;
+            let name = if held.id() == Item::FlintAndSteel.id() {
+                "minecraft:item.flintandsteel.use"
+            } else {
+                "minecraft:item.firecharge.use"
+            };
+            let mut seed = [0u8; 8];
+            let _ = openssl::rand::rand_bytes(&mut seed);
+            // `Creeper.mobInteract` :220: pitch `random*0.4 + 0.8`; the
+            // USE sound excludes the igniting player (`playSound(player)`).
+            let pitch =
+                0.8 + ((i64::from_be_bytes(seed) >> 32) as f32 / u32::MAX as f32) * 0.4;
+            let pkt = pvp::mob_sound(name, pos, i64::from_be_bytes(seed), true, pitch);
+            let viewers: std::collections::HashSet<i32> = self.mobs.entities[&target]
+                .viewers
+                .iter()
+                .copied()
+                .filter(|v| *v != player)
+                .collect();
+            // `ignite()` flips DATA_SWELL_DIR to 1 and DATA_IS_IGNITED
+            // (`Creeper.java:133-135`, data 16-18) — the meta syncs to
+            // every tracker; only the USE sound excludes the igniter.
+            let powered = self.mobs.entities[&target].powered;
+            let mut all: std::collections::HashSet<i32> = viewers.clone();
+            all.insert(player);
+            self.broadcast_mob(&all, vec![pvp::creeper_meta(target, 1, powered, true)]);
+            self.broadcast_mob(&viewers, vec![pkt]);
+            if game.mode != 1 {
+                // `Creeper.mobInteract` :224-228: a damageable igniter
+                // takes `hurtAndBreak(1)` (creative keeps it), a plain
+                // stack shrinks by one.
+                if held.id() == Item::FlintAndSteel.id() {
+                    let wear = crate::enchant::process_durability(game.inventory.slots[slot], 1);
+                    game.inventory.slots[slot].wear(wear);
+                } else {
+                    game.inventory.slots[slot].take(1);
+                }
+                game.inventory.changed();
+            }
+            return true;
+        }
         // `AgeableMob.mobInteract` (:66-99): a golden dandelion on an
         // unlocked baby toggles AGE_LOCKED, resets the age to the baby
         // start (`setAge(getBabyStartAge())` :85), opens the 40-tick

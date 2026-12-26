@@ -1236,6 +1236,9 @@ pub(super) struct Mob {
     bow: Option<BowGoal>,
     swell_ticks: i32,
     swelling: bool,
+    /// `Creeper.isIgnited` (:133-135): an ignited creeper keeps
+    /// `setSwellDir(1)` every tick regardless of proximity/targets.
+    ignited: bool,
     /// `Creeper.DATA_IS_POWERED` (entity data 17): doubles the blast radius.
     powered: bool,
     /// `Creeper.droppedSkulls`: set once a charged blast has dropped the
@@ -1383,6 +1386,7 @@ impl Mob {
         self.max_swell = flags.fuse.unwrap_or(30).max(1);
         self.blast_radius = flags.radius.unwrap_or(3.0).max(0.0);
         if flags.ignited {
+            self.ignited = true;
             self.swelling = true;
             self.swell_ticks = 0;
         }
@@ -1492,7 +1496,7 @@ impl Mob {
             packets.push(pvp::equipment_slot(id, 6, body));
         }
         if self.swelling {
-            packets.push(pvp::creeper_meta(id, 1, false, false));
+            packets.push(pvp::creeper_meta(id, 1, self.powered, self.ignited));
         }
         if let Some(coat) = &self.coat {
             packets.push(coat.packet(id));
@@ -1739,6 +1743,7 @@ impl InstanceDir {
             bow: kind.is_bow_archer().then(BowGoal::default),
             swell_ticks: 0,
             swelling: false,
+            ignited: false,
             powered: false,
             dropped_skulls: false,
             max_swell: 30,
@@ -3849,7 +3854,8 @@ impl InstanceDir {
                     .coat
                     .as_ref()
                     .is_some_and(husbandry::SheepCoat::is_grazing);
-            let mut swelling = mob.swelling && !able_to_move && mob.death_at.is_none();
+            let mut swelling = mob.ignited
+                || (mob.swelling && !able_to_move && mob.death_at.is_none());
             let mut aggressive = mob.aggressive && !able_to_move && mob.death_at.is_none();
             // `OwnerHurtByTargetGoal` / `HurtByTargetGoal`: a tamed wolf
             // is neutral until provoked, then engages the anger target
@@ -4100,7 +4106,12 @@ impl InstanceDir {
                             mob.bow = Some(bow);
                         }
                         MobKind::Creeper => {
-                            swelling = can_see && dist <= if mob.swelling { 7.0 } else { 3.0 };
+                            // `Creeper.tick` (:133-135): `isIgnited` forces
+                            // `setSwellDir(1)` every tick; proximity only
+                            // gates the non-ignited start.
+                            swelling = mob.ignited
+                                || (can_see
+                                    && dist <= if mob.swelling { 7.0 } else { 3.0 });
                             if swelling {
                                 mob.path.clear();
                                 mob.repath_at = now;
@@ -4205,7 +4216,7 @@ impl InstanceDir {
                     id,
                     if swelling { 1 } else { -1 },
                     mob.powered,
-                    false,
+                    mob.ignited,
                 ));
             }
             if swelling {
