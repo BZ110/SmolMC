@@ -32,6 +32,7 @@ mod command_blocks;
 mod entities;
 mod environment;
 mod explosion_trigger;
+pub(super) mod entity_specs;
 mod fluids;
 pub(crate) mod items;
 mod maps;

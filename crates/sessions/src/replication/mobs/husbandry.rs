@@ -13,6 +13,45 @@ use tokio::{sync::oneshot, time::Instant};
 const FIRST_DYE: i32 = 1199;
 const FIRST_WOOL: i32 = 250;
 
+/// `unz/data/minecraft/tags/item/<species>_food.json`: the breeding-food
+/// tag each ageable delegate accepts in `Animal.mobInteract`. Species
+/// without an explicit `MobKind` variant (rabbit, turtle, frog, sniffer)
+/// resolve through the generated `MobKind::Spec` registry.
+fn breeding_food(kind: &MobKind) -> Option<&'static [&'static str]> {
+    let names: &[&str] = match kind {
+        MobKind::Cow | MobKind::Sheep | MobKind::Goat => {
+            &["minecraft:wheat"]
+        }
+        MobKind::Pig => &["minecraft:carrot", "minecraft:potato", "minecraft:beetroot"],
+        MobKind::Chicken => &[
+            "minecraft:wheat_seeds",
+            "minecraft:melon_seeds",
+            "minecraft:pumpkin_seeds",
+            "minecraft:beetroot_seeds",
+            "minecraft:torchflower_seeds",
+            "minecraft:pitcher_pod",
+        ],
+        MobKind::Horse => &[
+            "minecraft:wheat",
+            "minecraft:sugar",
+            "minecraft:hay_block",
+            "minecraft:apple",
+            "minecraft:carrot",
+            "minecraft:golden_carrot",
+            "minecraft:golden_apple",
+            "minecraft:enchanted_golden_apple",
+        ],
+        MobKind::Spec(spec) if spec.id == "rabbit" => {
+            &["minecraft:carrot", "minecraft:golden_carrot", "minecraft:dandelion"]
+        }
+        MobKind::Spec(spec) if spec.id == "turtle" => &["minecraft:seagrass"],
+        MobKind::Spec(spec) if spec.id == "frog" => &["minecraft:slime_ball"],
+        MobKind::Spec(spec) if spec.id == "sniffer" => &["minecraft:torchflower_seeds"],
+        _ => return None,
+    };
+    Some(names)
+}
+
 #[derive(Default)]
 pub(super) struct SheepCoat {
     color: u8,
@@ -185,6 +224,28 @@ impl InstanceDir {
         if mob.kind == MobKind::Cow && held.id() == Item::Bucket.id() {
             return self.milk_cow(player, target, slot, pose, game);
         }
+        // `Animal.mobInteract` (`Animal.java`): an adult animal accepts its
+        // `tags/item/<species>_food.json` food — consume one from the actual
+        // hand, `setInLove` (NBT `InLove = 600`) and broadcast
+        // `EntityEvent 18` (IN_LOVE) to trackers. An already-in-love adult
+        // fails `canFallInLove` and feeds nothing.
+        if breeding_food(&mob.kind).is_some_and(|food| {
+            food.iter()
+                .any(|name| smolmc_protocol_777::items::item_id(name) == Some(held.id()))
+        }) {
+            if mob.in_love > 0 {
+                return false;
+            }
+            let mob = self.mobs.entities.get_mut(&target).unwrap();
+            mob.in_love = 600;
+            let viewers = mob.viewers.clone();
+            if game.mode != 1 {
+                game.inventory.slots[slot].take(1);
+                game.inventory.changed();
+            }
+            self.broadcast_mob(&viewers, vec![pvp::entity_event(target, 18)]);
+            return true;
+        }
         let Some(coat) = &mob.coat else {
             return false;
         };
@@ -204,14 +265,13 @@ impl InstanceDir {
         let coat = mob.coat.as_mut().unwrap();
         coat.color = color;
         let coat_packet = coat.packet(target);
-        let position = mob.position;
         let viewers = mob.viewers.clone();
         if game.mode != 1 {
             game.inventory.slots[slot].take(1);
             game.inventory.changed();
         }
         self.broadcast_mob(&viewers, vec![coat_packet]);
-        self.livestock_sound(&viewers, player, "minecraft:item.dye.use", position);
+        self.livestock_sound(&viewers, player, "minecraft:item.dye.use", target);
         true
     }
 
@@ -249,7 +309,7 @@ impl InstanceDir {
             );
         }
         let viewers = &self.mobs.entities[&target].viewers;
-        self.livestock_sound(viewers, player, "minecraft:entity.cow.milk", pose.position);
+        self.livestock_sound(viewers, player, "minecraft:entity.cow.milk", target);
         true
     }
 
@@ -309,13 +369,22 @@ impl InstanceDir {
         viewers: &std::collections::HashSet<i32>,
         except: i32,
         sound: &str,
-        position: [f64; 3],
+        entity: i32,
     ) {
-        // These interactions play their sound immediately on the interacting stock client.
+        // `ServerLevel.playSeededSound(except, entity, …)`: these entity
+        // interactions broadcast a `ClientboundSoundEntityPacket` keyed on the
+        // interacting entity (not a positional packet), source `SoundSource.PLAYERS`
+        // (ordinal 7), volume/pitch 1.0, to every tracker except the actor.
         let mut seed = [0; 8];
         let _ = openssl::rand::rand_bytes(&mut seed);
-        let packet: std::sync::Arc<[Vec<u8>]> =
-            std::sync::Arc::from([pvp::sound(sound, position, i64::from_be_bytes(seed))]);
+        let packet: std::sync::Arc<[Vec<u8>]> = std::sync::Arc::from([pvp::sound_entity(
+            sound,
+            entity,
+            i64::from_be_bytes(seed),
+            7,
+            1.0,
+            1.0,
+        )]);
         let now = Instant::now();
         for &viewer in viewers {
             if viewer != except && self.members.contains_key(&viewer) {

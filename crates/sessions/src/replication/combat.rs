@@ -12057,6 +12057,7 @@ pub(super) fn mob_type_name(kind: super::mobs::MobKind) -> &'static str {
         MobKind::LeashKnot => "leash_knot",
         MobKind::OakBoat => "oak_boat",
         MobKind::Minecart => "minecart",
+        MobKind::Spec(s) => s.id,
     }
 }
 

@@ -240,6 +240,12 @@ pub enum MobKind {
     /// assert position and count only, and the size-1 hitbox stands for
     /// every size (no per-size dimension scaling is modeled).
     Slime,
+    /// A registry-driven mob: any summonable `EntityTypes` class without a
+    /// hand-written variant above. Carries its vanilla facts (attributes,
+    /// dimensions, network id, experience, loot bounds) derived from `unz/`
+    /// by `scripts/vanilla_likeness/entity_specs_derive.py`. Behavior beyond
+    /// the spawned facts (AI goals, interactions) is not modelled here.
+    Spec(&'static super::entity_specs::EntitySpec),
 }
 
 impl MobKind {
@@ -288,7 +294,11 @@ impl MobKind {
             "oak_boat" => Some(Self::OakBoat),
             "minecart" => Some(Self::Minecart),
             "slime" => Some(Self::Slime),
-            _ => None,
+            // Registry fallback: any other summonable `EntityTypes` class
+            // (villager, rabbit, allay, hoglin, ...) spawns with its derived
+            // vanilla facts. Explicit variants above keep priority so their
+            // special behaviour is preserved.
+            _ => super::entity_specs::entity_spec(stripped).map(Self::Spec),
         }
     }
 
@@ -331,7 +341,12 @@ impl MobKind {
             pvp::ENTITY_OAK_BOAT => Some(Self::OakBoat),
             pvp::ENTITY_MINECART => Some(Self::Minecart),
             ENTITY_SLIME => Some(Self::Slime),
-            _ => None,
+            // Registry fallback: explicit variants above keep priority; any
+            // other wire id resolves to its derived spec.
+            _ => super::entity_specs::ENTITY_SPECS
+                .iter()
+                .find(|s| s.network_id == id)
+                .map(Self::Spec),
         }
     }
 
@@ -379,6 +394,7 @@ impl MobKind {
             Self::OakBoat => pvp::ENTITY_OAK_BOAT,
             Self::Minecart => pvp::ENTITY_MINECART,
             Self::Slime => ENTITY_SLIME,
+            Self::Spec(s) => s.network_id,
         }
     }
 
@@ -463,6 +479,7 @@ impl MobKind {
             // size² — the Oozing offspring are size 2 (`SLIME_SIZE`,
             // OozingMobEffect.java:24) → 4.0.
             Self::Slime => 4.0,
+            Self::Spec(s) => s.max_health,
         }
     }
 
@@ -534,30 +551,32 @@ impl MobKind {
             // `EntityTypes.SLIME`: `sized(0.52F, 0.52F)` (the size-1 base;
             // no per-size scaling is modeled).
             Self::Slime => (0.52, 0.52),
+            Self::Spec(s) => (s.width, s.height),
         }
     }
 
     pub const fn is_hostile(self) -> bool {
-        matches!(
-            self,
+        match self {
             Self::Zombie
-                | Self::Husk
-                | Self::Spider
-                | Self::Guardian
-                | Self::IronGolem
-                | Self::Drowned
-                | Self::Vindicator
-                | Self::Evoker
-                | Self::ElderGuardian
-                | Self::WitherBoss
-                | Self::Skeleton
-                | Self::Creeper
-                | Self::Blaze
-                | Self::WitherSkeleton
-                | Self::EnderDragon
-                | Self::Warden
-                | Self::Slime
-        )
+            | Self::Husk
+            | Self::Spider
+            | Self::Guardian
+            | Self::IronGolem
+            | Self::Drowned
+            | Self::Vindicator
+            | Self::Evoker
+            | Self::ElderGuardian
+            | Self::WitherBoss
+            | Self::Skeleton
+            | Self::Creeper
+            | Self::Blaze
+            | Self::WitherSkeleton
+            | Self::EnderDragon
+            | Self::Warden
+            | Self::Slime => true,
+            Self::Spec(s) => s.is_monster,
+            _ => false,
+        }
     }
 
     pub const fn burns_in_daylight(self) -> bool {
@@ -570,15 +589,16 @@ impl MobKind {
     /// `EntityTypes` `fireImmune()` builders (BLAZE, WITHER_SKELETON,
     /// WITHER, ENDER_DRAGON).
     pub const fn fire_immune(self) -> bool {
-        matches!(
-            self,
+        match self {
             Self::Blaze
-                | Self::WitherSkeleton
-                | Self::WitherBoss
-                | Self::EnderDragon
-                | Self::Strider
-                | Self::Warden
-        )
+            | Self::WitherSkeleton
+            | Self::WitherBoss
+            | Self::EnderDragon
+            | Self::Strider
+            | Self::Warden => true,
+            Self::Spec(s) => s.fire_immune,
+            _ => false,
+        }
     }
 
     /// `LivingEntity.dropExperience` animal family: `Animal` (and its
@@ -592,36 +612,39 @@ impl MobKind {
     /// (default 0), the `SulfurCube` 1..2 override and the chicken
     /// jockey's 10 are separate families with no row here.
     pub const fn animal_experience(self) -> bool {
-        matches!(
-            self,
+        match self {
             Self::Cow
-                | Self::Pig
-                | Self::Sheep
-                | Self::Wolf
-                | Self::Horse
-                | Self::Llama
-                | Self::Goat
-                | Self::Bee
-                | Self::Chicken
-                | Self::Parrot
-                | Self::Axolotl
-                | Self::Dolphin
-                | Self::Nautilus
-                | Self::Strider
-        )
+            | Self::Pig
+            | Self::Sheep
+            | Self::Wolf
+            | Self::Horse
+            | Self::Llama
+            | Self::Goat
+            | Self::Bee
+            | Self::Chicken
+            | Self::Parrot
+            | Self::Axolotl
+            | Self::Dolphin
+            | Self::Nautilus
+            | Self::Strider => true,
+            // Registry mobs drop the animal 1–3 XP family when passive.
+            Self::Spec(s) => !s.is_monster,
+            _ => false,
+        }
     }
 
     /// `#minecraft:undead` (`#sensitive_to_smite`).
     pub const fn undead(self) -> bool {
-        matches!(
-            self,
+        match self {
             Self::Zombie
-                | Self::Husk
-                | Self::Drowned
-                | Self::Skeleton
-                | Self::WitherSkeleton
-                | Self::Stray
-        )
+            | Self::Husk
+            | Self::Drowned
+            | Self::Skeleton
+            | Self::WitherSkeleton
+            | Self::Stray => true,
+            Self::Spec(s) => s.undead,
+            _ => false,
+        }
     }
 
     /// `CombatTracker.shouldEnterCombat` and
@@ -696,6 +719,7 @@ impl MobKind {
             Self::Zombie | Self::Husk | Self::Drowned => 2.0,
             // `WitherBoss.createAttributes`: ARMOR 4.
             Self::WitherBoss => 4.0,
+            Self::Spec(s) => s.armor,
             _ => 0.0,
         }
     }
@@ -745,6 +769,7 @@ impl MobKind {
             // `Slime.setSize` (Slime.java:120-128): ATTACK_DAMAGE := size;
             // the Oozing offspring are size 2.
             Self::Slime => 2.0,
+            Self::Spec(s) => s.attack_damage,
             _ => 0.0,
         }
     }
@@ -794,6 +819,9 @@ impl MobKind {
             Self::Minecart => "minecart",
             // `SoundEvents.SLIME_*`: the `entity.slime.*` family.
             Self::Slime => "slime",
+            // Registry mobs use the entity id as the sound namespace
+            // (`entity.<id>.*`); refined per-family as sound rows land.
+            Self::Spec(s) => s.id,
         }
     }
 
@@ -905,6 +933,11 @@ impl MobKind {
             // only, and no registered row kills an Oozing slime — empty
             // rather than a wrong distribution.
             Self::Slime => vec![],
+            // LIMIT: registry-mob loot tables (`EntitySpec.loot`) are the
+            // drops lane's; the item-entity pickup/merge sim that asserts
+            // them is not built yet, so death loot is empty rather than a
+            // wrong distribution. Summon/attribute rows are unblocked here.
+            Self::Spec(_) => vec![],
         }
     }
 }
@@ -982,6 +1015,9 @@ pub(super) struct Mob {
     pub veh_invulnerable: bool,
     /// `NoGravity:1b`: the cart never falls.
     pub veh_no_gravity: bool,
+    /// `Animal.loveTime` (NBT `InLove`): ticks of breeding love left after
+    /// `setInLove(600)`; decremented once per entity tick by `sim_tick_mobs`.
+    pub in_love: u32,
     coat: Option<husbandry::SheepCoat>,
     hurt_until: Instant,
     last_damage: f32,
@@ -1455,6 +1491,7 @@ impl InstanceDir {
             veh_hurt_dir: 1,
             veh_invulnerable: false,
             veh_no_gravity: false,
+            in_love: 0,
             coat: (kind == MobKind::Sheep).then(husbandry::SheepCoat::default),
             hurt_until: now,
             last_damage: 0.0,
@@ -2846,6 +2883,11 @@ impl InstanceDir {
             let Some(mut mob) = self.mobs.entities.remove(&id) else {
                 continue;
             };
+            // `Animal.tick` (`Animal.java` love countdown): `loveTime`
+            // decrements once per entity tick while above zero.
+            if mob.in_love > 0 {
+                mob.in_love -= 1;
+            }
             // `Mob.checkDespawn`: Peaceful discards mobs not allowed in it.
             if mob.death_at.is_some_and(|at| now >= at) || (peaceful && mob.kind.is_hostile()) {
                 if mob.death_at.is_some() {

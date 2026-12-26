@@ -109,6 +109,22 @@ def resolve_attributes(cname, mname, depth=0):
     return attrs
 
 
+def resolve_xp(cname, depth=0):
+    """`Mob.xpReward` is set by a `this.xpReward = <literal>;` in the class
+    constructor (e.g. `Blaze`: 10, `Ghast`: 5). Walk up the superclass chain
+    for the first literal; babies/modifiers are not modelled here."""
+    if depth > 12 or cname not in class_info:
+        return None
+    body_txt = open(class_info[cname]["path"]).read()
+    m = re.search(r"this\.xpReward\s*=\s*(\d+)\s*;", body_txt)
+    if m:
+        return int(m.group(1))
+    sup = class_info[cname].get("super")
+    if sup:
+        return resolve_xp(sup, depth + 1)
+    return None
+
+
 # 3. Parse DefaultAttributes.java: EntityTypes.XYZ -> (ClassName, methodName)
 def_attr_java = open(os.path.join(SRC, "ai/attributes/DefaultAttributes.java")).read()
 DEFAULT_ATTR_CALL = {}
@@ -119,12 +135,18 @@ for m in re.finditer(
     DEFAULT_ATTR_CALL[m.group(1)] = (m.group(2), m.group(3))
 
 # 4. Parse EntityTypes.java
+# `network_id` is the 0-based registration index (the `ENTITY_TYPES` registry
+# ordinal MC assigns on the wire), verified against crates/protocol-777/src/
+# pvp.rs constants (COW 30, PIG 101, SHEEP 114, SKELETON 118, BLAZE 14,
+# ZOMBIE 154, WITHER 149, WARDEN 146).
 et_java = open(os.path.join(SRC, "EntityTypes.java")).read()
 ENTITY_TYPES = {}
-for m in re.finditer(
-    r"public static final EntityType<([\w.]+)>\s+([A-Z0-9_]+)\s*=\s*register\(EntityTypeIds\.([A-Z0-9_]+),\s*(.*?)\);",
-    et_java,
-    re.S,
+for network_id, m in enumerate(
+    re.finditer(
+        r"public static final EntityType<([\w.]+)>\s+([A-Z0-9_]+)\s*=\s*register\(EntityTypeIds\.([A-Z0-9_]+),\s*(.*?)\);",
+        et_java,
+        re.S,
+    )
 ):
     java_type = m.group(1).split(".")[-1]
     const_name = m.group(2)
@@ -138,6 +160,11 @@ for m in re.finditer(
     ctr_m = re.search(r"\.clientTrackingRange\((\d+)\)", expr)
     # EntityType.Builder constructor sets clientTrackingRange = 5
     client_tracking_range = int(ctr_m.group(1)) if ctr_m else 5
+    sized_m = re.search(r"\.sized\(([0-9.eE+F]+)F?,\s*([0-9.eE+F]+)F?\)", expr)
+    width = float(sized_m.group(1).rstrip("Ff")) if sized_m else 0.6
+    height = float(sized_m.group(2).rstrip("Ff")) if sized_m else 1.8
+    eye_m = re.search(r"\.eyeHeight\(([0-9.eE+F]+)F?\)", expr)
+    eye_height = float(eye_m.group(1).rstrip("Ff")) if eye_m else height * 0.85
     ENTITY_TYPES[const_name] = {
         "id": const_name.lower(),
         "java_type": java_type,
@@ -147,6 +174,10 @@ for m in re.finditer(
         "allowed_in_peaceful": allowed_peaceful,
         "no_loot": no_loot,
         "client_tracking_range": client_tracking_range,
+        "network_id": network_id,
+        "width": width,
+        "height": height,
+        "eye_height": eye_height,
     }
 
 
@@ -237,11 +268,29 @@ for const_name in sorted(ENTITY_TYPES.keys()):
     cls, method = DEFAULT_ATTR_CALL[const_name]
     attrs = resolve_attributes(cls, method)
     loot = [] if et["no_loot"] else collect_loot_entries(f"entities/{et['id']}")
+    max_health = attrs.get("MAX_HEALTH", ATTR_DEFAULTS["MAX_HEALTH"])
+    # Spawn-time randomized families (kept in sync with entity_specs_derive.py):
+    # AbstractHorse rolls [15,30] (llama family too); AbstractCubeMob size^2.
+    # SmolMC pins horse/llama 15, cube size 2 -> 4.
+    _chain = []
+    _cur = et["java_type"]
+    while _cur and _cur in class_info and _cur not in _chain:
+        _chain.append(_cur)
+        _cur = class_info[_cur].get("super")
+    if "AbstractHorse" in _chain or et["id"] in ("llama", "trader_llama"):
+        max_health = 15.0
+    if "AbstractCubeMob" in _chain:
+        max_health = 4.0
     mobs.append(
         {
             "id": et["id"],
             "entity_type": f"minecraft:{et['id']}",
-            "max_health": attrs.get("MAX_HEALTH", ATTR_DEFAULTS["MAX_HEALTH"]),
+            "network_id": et["network_id"],
+            "width": et["width"],
+            "height": et["height"],
+            "eye_height": et["eye_height"],
+            "xp": resolve_xp(cls),
+            "max_health": max_health,
             "attack_damage": attrs.get("ATTACK_DAMAGE", ATTR_DEFAULTS["ATTACK_DAMAGE"]),
             "movement_speed": attrs.get("MOVEMENT_SPEED", ATTR_DEFAULTS["MOVEMENT_SPEED"]),
             "armor": attrs.get("ARMOR", ATTR_DEFAULTS["ARMOR"]),
@@ -270,6 +319,11 @@ lines = [
     "pub struct MobSpec {",
     "    pub id: &'static str,",
     "    pub entity_type: &'static str,",
+    "    pub network_id: i32,",
+    "    pub width: f64,",
+    "    pub height: f64,",
+    "    pub eye_height: f64,",
+    "    pub xp: Option<i32>,",
     "    pub max_health: f32,",
     "    pub attack_damage: f32,",
     "    pub movement_speed: f32,",
@@ -292,6 +346,12 @@ for m in mobs:
     lines.append("    MobSpec {")
     lines.append(f'        id: "{m["id"]}",')
     lines.append(f'        entity_type: "{m["entity_type"]}",')
+    lines.append(f'        network_id: {m["network_id"]},')
+    lines.append(f'        width: {m["width"]:.6},')
+    lines.append(f'        height: {m["height"]:.6},')
+    lines.append(f'        eye_height: {m["eye_height"]:.6},')
+    xp = m["xp"]
+    lines.append(f'        xp: {"None" if xp is None else f"Some({xp})"},')
     lines.append(f'        max_health: {m["max_health"]:.6f},')
     lines.append(f'        attack_damage: {m["attack_damage"]:.6f},')
     lines.append(f'        movement_speed: {m["movement_speed"]:.6f},')
