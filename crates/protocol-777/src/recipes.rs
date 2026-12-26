@@ -63,22 +63,63 @@ fn item_set(out: &mut Encoder, items: &[i32]) {
 }
 
 pub fn book(recipes: &[Display]) -> Vec<u8> {
+    let flags = vec![0u8; recipes.len()];
+    book_flags(recipes, &flags, true)
+}
+
+fn book_entry(out: &mut Encoder, id: i32, recipe: &Display, flags: u8) {
+    out.varint(id);
+    recipe.encode(out);
+    out.boolean(false); // group absent
+    out.varint(recipe.category as i32);
+    out.boolean(true); // crafting requirements present
+    let ingredients = recipe.ingredients.iter().filter(|ids| !ids.is_empty());
+    out.varint(ingredients.clone().count() as i32);
+    for ids in ingredients {
+        item_set(out, ids);
+    }
+    out.byte(flags);
+}
+
+/// `ClientboundRecipeBookAddPacket` (`ServerRecipeBook.sendInitialRecipeBook`
+/// :126-141): every entry with a per-entry flags byte (`FLAG_HIGHLIGHT` when
+/// the recipe is unseen), `replace` as given.
+pub fn book_flags(recipes: &[Display], flags: &[u8], replace: bool) -> Vec<u8> {
     let mut out = Encoder::new(0x4b);
     out.varint(recipes.len() as i32);
     for (id, recipe) in recipes.iter().enumerate() {
-        out.varint(id as i32);
-        recipe.encode(&mut out);
-        out.boolean(false); // group absent
-        out.varint(recipe.category as i32);
-        out.boolean(true); // crafting requirements present
-        let ingredients = recipe.ingredients.iter().filter(|ids| !ids.is_empty());
-        out.varint(ingredients.clone().count() as i32);
-        for ids in ingredients {
-            item_set(&mut out, ids);
-        }
-        out.byte(0); // neither highlight nor notify
+        book_entry(&mut out, id as i32, recipe, flags[id]);
     }
-    out.boolean(true); // replace the recipe book
+    out.boolean(replace);
+    out.finish()
+}
+
+/// `ClientboundRecipeBookAddPacket` with a per-entry flags byte and the
+/// given `replace` flag. `ServerRecipeBook.addRecipes`
+/// (`ServerRecipeBook.java:64-87`) builds `Entry(display,
+/// recipe.value().showNotification(), true)` -> flags = (notify ? 1 : 0) |
+/// 2 per entry; `sendInitialRecipeBook` uses (highlight ? 2 : 0) with
+/// `replace = true`.
+pub fn book_add_per_entry(recipes: &[Display], ids: &[i32], flags: &[u8], replace: bool) -> Vec<u8> {
+    let mut out = Encoder::new(0x4b);
+    out.varint(ids.len() as i32);
+    for (n, &id) in ids.iter().enumerate() {
+        if let Some(recipe) = recipes.get(id.unsigned_abs() as usize) {
+            book_entry(&mut out, id, recipe, flags[n]);
+        }
+    }
+    out.boolean(replace);
+    out.finish()
+}
+
+/// `ClientboundRecipeBookRemovePacket` (`ServerRecipeBook.removeRecipes`):
+/// the varint-counted display ids to forget.
+pub fn book_remove(ids: &[i32]) -> Vec<u8> {
+    let mut out = Encoder::new(0x4c);
+    out.varint(ids.len() as i32);
+    for &id in ids {
+        out.varint(id);
+    }
     out.finish()
 }
 
@@ -89,10 +130,17 @@ pub fn book(recipes: &[Display]) -> Vec<u8> {
 /// booleans (open, filtering). A fresh joiner has every book closed and
 /// unfiltered (`TypeSettings.DEFAULT`).
 pub fn recipe_book_settings() -> Vec<u8> {
+    recipe_book_settings_with(&[(false, false); 4])
+}
+
+/// `RecipeBookSettings.STREAM_CODEC` for a player's stored settings (the
+/// `handleRecipeBookChangeSettings` state; `TypeSettings` order: crafting,
+/// furnace, blast furnace, smoker).
+pub fn recipe_book_settings_with(settings: &[(bool, bool); 4]) -> Vec<u8> {
     let mut out = Encoder::new(0x4d);
-    for _ in 0..4 {
-        out.boolean(false); // open
-        out.boolean(false); // filtering
+    for &(open, filtering) in settings {
+        out.boolean(open); // open
+        out.boolean(filtering); // filtering
     }
     out.finish()
 }

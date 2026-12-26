@@ -270,10 +270,10 @@ impl Menu {
     }
 
     pub fn in_reach(&self, position: [f64; 3], crouching: bool) -> bool {
-        crate::gameplay::block_in_reach(self.position, position, crouching)
+        crate::gameplay::menu_block_in_reach(self.position, position, crouching)
             || self
                 .partner
-                .is_some_and(|p| crate::gameplay::block_in_reach(p, position, crouching))
+                .is_some_and(|p| crate::gameplay::menu_block_in_reach(p, position, crouching))
     }
 
     pub fn contents(&self, player: &Inventory) -> Vec<u8> {

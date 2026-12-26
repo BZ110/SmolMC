@@ -31,6 +31,16 @@ const FOOD_PERSIST_MAGIC: &[u8; 8] = b"SMOLWS09";
 /// `PrepareSpawnTask`'s `snapTo` before `placeNewPlayer`.
 const POSITION_MAGIC: &[u8; 8] = b"SMOLWS10";
 
+/// V10 plus per-furnace `cookingTotalTime`, bench type and speed
+/// multiplier state (`AbstractFurnaceBlockEntity.saveAdditional`:
+/// `cooking_total_time`, block entity type, `speed_multiplier`).
+const FURNACE_EXT_MAGIC: &[u8; 8] = b"SMOLWS11";
+
+/// V11 plus each player's `ServerRecipeBook` state (known/highlighted recipe
+/// display ids and the four `(open, filtering)` settings). Vanilla persists
+/// this through the advancements NBT; SmolMC saves it directly.
+const RECIPE_BOOK_MAGIC: &[u8; 8] = b"SMOLWS12";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Format {
     V1,
@@ -43,6 +53,8 @@ pub(super) enum Format {
     V8,
     V9,
     V10,
+    V11,
+    V12,
 }
 
 impl Format {
@@ -58,6 +70,8 @@ impl Format {
             Self::V8 => PLAYER_STATE_MAGIC,
             Self::V9 => FOOD_PERSIST_MAGIC,
             Self::V10 => POSITION_MAGIC,
+            Self::V11 => FURNACE_EXT_MAGIC,
+            Self::V12 => RECIPE_BOOK_MAGIC,
         }
     }
 
@@ -73,6 +87,8 @@ impl Format {
             b"SMOLWS08" => Some(Self::V8),
             b"SMOLWS09" => Some(Self::V9),
             b"SMOLWS10" => Some(Self::V10),
+            b"SMOLWS11" => Some(Self::V11),
+            b"SMOLWS12" => Some(Self::V12),
             _ => None,
         }
     }

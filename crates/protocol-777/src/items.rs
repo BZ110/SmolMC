@@ -333,6 +333,20 @@ impl Item {
         damage: 0,
         patch: 0,
     };
+    /// `minecraft:campfire` (registry index 1527).
+    pub const Campfire: Self = Self {
+        id: 1527,
+        count: 1,
+        damage: 0,
+        patch: 0,
+    };
+    /// `minecraft:soul_campfire` (registry index 1528).
+    pub const SoulCampfire: Self = Self {
+        id: 1528,
+        count: 1,
+        damage: 0,
+        patch: 0,
+    };
     pub const Gravel: Self = Self {
         id: 92,
         count: 1,

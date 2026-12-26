@@ -45,11 +45,21 @@ pub mod ty {
     pub const BLOCKS_ATTACKS: u16 = 37;
     pub const STORED_ENCHANTMENTS: u16 = 45;
     /// `DataComponents.POTION_CONTENTS` (`TYPE_NAMES` index 53).
+    /// `DataComponents` registration index 46: the `DyeColor` ordinal a
+    /// dye item carries (`DyeRecipe` requires `has(DataComponents.DYE)`).
+    pub const DYE: u16 = 46;
+    /// `DataComponents` registration index 47 (`DyedItemColor`): VarInt
+    /// RGB (`0xRRGGBB`).
+    pub const DYED_COLOR: u16 = 47;
     pub const POTION_CONTENTS: u16 = 53;
     /// `DataComponents.SUSPICIOUS_STEW_EFFECTS` (`TYPE_NAMES` index 55,
     /// between `potion_duration_scale` 54 and `writable_book_content` 56;
     /// `DataComponents.java:282`).
     pub const SUSPICIOUS_STEW_EFFECTS: u16 = 55;
+    /// `DataComponents.WRITABLE_BOOK_CONTENT` (`TYPE_NAMES` index 56).
+    pub const WRITABLE_BOOK_CONTENT: u16 = 56;
+    /// `DataComponents.WRITTEN_BOOK_CONTENT` (`TYPE_NAMES` index 57).
+    pub const WRITTEN_BOOK_CONTENT: u16 = 57;
     /// `DataComponents.CHARGED_PROJECTILES` (`TYPE_NAMES` index 51).
     pub const CHARGED_PROJECTILES: u16 = 51;
     /// `DataComponents.BUNDLE_CONTENTS` (`TYPE_NAMES` index 52, between
@@ -61,6 +71,8 @@ pub mod ty {
     pub const MAP_ID: u16 = 48;
     /// `DataComponents.FIREWORKS` (`TYPE_NAMES` index 71).
     pub const FIREWORKS: u16 = 71;
+    /// `DataComponents.BANNER_PATTERNS` (`TYPE_NAMES` index 74).
+    pub const BANNER_PATTERNS: u16 = 74;
     /// Number of registered component types.
     pub const COUNT: u16 = 122;
 }
@@ -637,6 +649,15 @@ fn component(r: &mut Reader<'_>) -> Result<(), E> {
     }
 }
 
+/// `Filterable<T>`: the raw value plus an `Optional` filtered variant.
+fn filterable_component(r: &mut Reader<'_>) -> Result<(), E> {
+    component(r)?;
+    if boolean(r)? {
+        component(r)?;
+    }
+    Ok(())
+}
+
 /// Validates one wire value of a component type SmolMC understands.
 /// Every other type is refused, so a client is never sent bytes SmolMC
 /// could not check.
@@ -865,6 +886,50 @@ fn validate(t: u16, r: &mut Reader<'_>) -> Result<(), E> {
             // `DataComponents.MAP_ID` is a `VarIntComponent`
             // (`MapId.java:21` VAR_INT): one non-negative VarInt.
             bounded(r, 0, i32::MAX)?;
+        }
+        ty::DYE => {
+            // `DyeColor` ordinal (`DyeColor.getId`): 0..=15.
+            bounded(r, 0, 15)?;
+        }
+        ty::DYED_COLOR => {
+            // `DyedItemColor.STREAM_CODEC` = `ByteBufCodecs.INT`
+            // (`DyedItemColor.java`): one fixed 4-byte big-endian RGB.
+            r.take(4)?;
+        }
+        ty::BANNER_PATTERNS => {
+            // `BannerPatternLayers.STREAM_CODEC`: VarInt count, then per
+            // layer `(Holder<BannerPattern>, DyeColor)`; holder id 0 is
+            // inline (Identifier assetId + translationKey strings), the
+            // DyeColor is its ordinal 0..=15.
+            for _ in 0..bounded(r, 0, 64)? {
+                if r.varint()? == 0 {
+                    r.string(32767)?;
+                    r.string(32767)?;
+                }
+                bounded(r, 0, 15)?;
+            }
+        }
+        ty::WRITABLE_BOOK_CONTENT => {
+            // `WritableBookContent.STREAM_CODEC`: List<Filterable<Component>>
+            // pages only.
+            for _ in 0..bounded(r, 0, 100)? {
+                filterable_component(r)?;
+            }
+        }
+        ty::WRITTEN_BOOK_CONTENT => {
+            // `WrittenBookContent.STREAM_CODEC`: Filterable<String> title
+            // (raw + optional filtered), String author, VarInt generation,
+            // List<Filterable<Component>> pages, bool resolved.
+            r.string(32767)?;
+            if boolean(r)? {
+                r.string(32767)?;
+            }
+            r.string(32767)?;
+            bounded(r, 0, i32::from(u16::MAX))?;
+            for _ in 0..bounded(r, 0, 100)? {
+                filterable_component(r)?;
+            }
+            boolean(r)?;
         }
         _ => return Err(E::UnexpectedPacket),
     }

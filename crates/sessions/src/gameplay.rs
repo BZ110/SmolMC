@@ -295,8 +295,11 @@ pub struct State {
     pub(crate) blocks: Option<BlockOwner>,
     pub(crate) chests: Option<Arc<crate::storage::Chests>>,
     pub(crate) furnaces: Option<Arc<crate::furnace::Furnaces>>,
+    pub(crate) brewing: Option<Arc<crate::brewing::BrewingStands>>,
     pub(crate) menu: Option<OpenMenu>,
     pub(crate) crafting: bool,
+    /// Per-player `ServerRecipeBook` state (known/highlight/settings).
+    pub(crate) recipe_book: crate::crafting::BookState,
     next_window: i32,
     pub(crate) block_sequence: i32,
     pub(crate) combat_enabled: bool,
@@ -610,6 +613,7 @@ pub(crate) enum OpenMenu {
     Chest(crate::storage::Menu),
     Crafting(crate::crafting::Menu),
     Furnace(crate::furnace::Menu),
+    Brewing(crate::brewing::Menu),
 }
 impl OpenMenu {
     pub fn id(&self) -> i32 {
@@ -617,13 +621,15 @@ impl OpenMenu {
             Self::Chest(menu) => menu.id,
             Self::Crafting(menu) => menu.id,
             Self::Furnace(menu) => menu.id,
+            Self::Brewing(menu) => menu.id,
         }
     }
-    fn contents(&self, inventory: &Inventory) -> Vec<u8> {
+    fn contents(&self, inventory: &Inventory, limited: bool, known: &[u16]) -> Vec<u8> {
         match self {
             Self::Chest(menu) => menu.contents(inventory),
-            Self::Crafting(menu) => menu.contents(inventory),
+            Self::Crafting(menu) => menu.contents(inventory, limited, known),
             Self::Furnace(menu) => menu.contents(inventory),
+            Self::Brewing(menu) => menu.contents(inventory),
         }
     }
     pub fn click(
@@ -633,16 +639,43 @@ impl OpenMenu {
         slot: i16,
         button: u8,
         kind: u8,
-    ) {
+        limited: bool,
+        known: &[u16],
+    ) -> (i32, Option<u16>) {
         match self {
-            Self::Chest(menu) => menu.click(inventory, state, slot, button, kind),
-            Self::Crafting(menu) => menu.click(inventory, state, slot, button, kind),
-            Self::Furnace(menu) => menu.click(inventory, state, slot, button, kind),
+            Self::Chest(menu) => {
+                menu.click(inventory, state, slot, button, kind);
+                (0, None)
+            }
+            Self::Crafting(menu) => {
+                let award = menu.click(inventory, state, slot, button, kind, limited, known);
+                (0, award)
+            }
+            Self::Furnace(menu) => (menu.click(inventory, state, slot, button, kind), None),
+            Self::Brewing(menu) => {
+                menu.click(inventory, state, slot, button, kind);
+                (0, None)
+            }
         }
     }
 }
 
 pub(crate) fn block_in_reach(block: [i32; 3], position: [f64; 3], crouching: bool) -> bool {
+    block_block_distance_sq(block, position, crouching) < 30.25
+}
+
+/// `AbstractContainerMenu.stillValid` -> `Player.isWithinBlockInteractionRange
+/// (pos, 4.0)`: the squared eye-to-block-AABB distance must stay under
+/// `(4.0 + BLOCK_INTERACTION_RANGE 4.5)^2 = 72.25` (`Attributes.java:19`).
+pub(crate) fn menu_block_in_reach(
+    block: [i32; 3],
+    position: [f64; 3],
+    crouching: bool,
+) -> bool {
+    block_block_distance_sq(block, position, crouching) < 72.25
+}
+
+fn block_block_distance_sq(block: [i32; 3], position: [f64; 3], crouching: bool) -> f64 {
     let eye = [
         position[0],
         position[1] + if crouching { 1.27 } else { 1.62 },
@@ -656,7 +689,6 @@ pub(crate) fn block_in_reach(block: [i32; 3], position: [f64; 3], crouching: boo
             (eye - eye.clamp(lower, lower + 1.)).powi(2)
         })
         .sum::<f64>()
-        < 30.25
 }
 impl State {
     pub fn snapshot(&self) -> crate::control::CombatSnapshot {
@@ -680,8 +712,10 @@ impl State {
             blocks: None,
             chests: None,
             furnaces: None,
+            brewing: None,
             menu: None,
             crafting: false,
+            recipe_book: Default::default(),
             next_window: 1,
             mining: None,
             block_sequence: -1,
@@ -2086,9 +2120,10 @@ impl State {
         let menu = OpenMenu::Crafting(crate::crafting::Menu { position, id });
         self.inventory.clear_drag();
         self.inventory.changed();
+        let (limited, known) = self.book_gate();
         let packets = vec![
             smolmc_protocol_777::pvp::open_crafting_table(id),
-            menu.contents(&self.inventory),
+            menu.contents(&self.inventory, limited, known),
         ];
         self.menu = Some(menu);
         Some(packets)
@@ -2122,22 +2157,69 @@ impl State {
     }
 
     pub(crate) fn furnace_updates(&mut self, now: Instant) -> (Option<Instant>, Vec<Vec<u8>>) {
+        // `AbstractContainerMenu.stillValid` / `ServerPlayer.closeContainer`:
+        // when the furnace block entity is removed (broken) the menu closes
+        // for every open viewer (`AbstractFurnaceBlockEntity` is gone; the
+        // viewers' menus can no longer resolve their container).
+        if let Some(OpenMenu::Furnace(menu)) = &self.menu
+            && !self
+                .furnaces
+                .as_ref()
+                .is_some_and(|furnaces| furnaces.contains(menu.position()))
+            && let Some(window) = self.close_menu()
+        {
+            return (
+                None,
+                vec![
+                    smolmc_protocol_777::pvp::close_menu(window),
+                    self.inventory_packet(),
+                ],
+            );
+        }
         match &mut self.menu {
             Some(OpenMenu::Furnace(menu)) => menu.update(&mut self.inventory, now),
+            Some(OpenMenu::Brewing(menu)) => menu.update(&mut self.inventory, now),
             _ => (None, Vec::new()),
         }
     }
 
+    pub(crate) fn open_brewing(&mut self, at: [i32; 3], now: Instant) -> Option<Vec<Vec<u8>>> {
+        if self.menu.is_some() {
+            return None;
+        }
+        let next = self.next_window.checked_add(1)?;
+        if self.brewing.is_none() {
+            self.brewing = Some(Arc::new(crate::brewing::BrewingStands::default()));
+        }
+        let menu = Arc::clone(self.brewing.as_ref()?).open(at, self.next_window, now)?;
+        self.next_window = next;
+        self.inventory.clear_drag();
+        self.inventory.changed();
+        let packets = menu.initial(&self.inventory);
+        self.menu = Some(OpenMenu::Brewing(menu));
+        Some(packets)
+    }
+
     pub(crate) fn inventory_packet(&self) -> Vec<u8> {
+        let (limited, known) = self.book_gate();
         self.menu.as_ref().map_or_else(
             || {
                 if self.crafting {
-                    crate::crafting::personal_contents(&self.inventory)
+                    crate::crafting::personal_contents(&self.inventory, limited, known)
                 } else {
                     self.inventory.packet()
                 }
             },
-            |menu| menu.contents(&self.inventory),
+            |menu| menu.contents(&self.inventory, limited, known),
+        )
+    }
+
+    /// `(LIMITED_CRAFTING, known display ids)` for the crafting result gate
+    /// (`RecipeCraftingHolder.setRecipeUsed`).
+    pub(crate) fn book_gate(&self) -> (bool, &[u16]) {
+        (
+            self.rules.bool(crate::gamerules::Rule::LimitedCrafting),
+            &self.recipe_book.known,
         )
     }
 
@@ -2166,17 +2248,23 @@ impl State {
                     })
             }
             Some(OpenMenu::Crafting(menu)) => {
-                block_in_reach(menu.position, self.known_position, crouching)
+                menu_block_in_reach(menu.position, self.known_position, crouching)
                     && self.terrain.as_ref().is_some_and(|terrain| {
                         terrain.block(menu.position) == smolmc_world::Material::CraftingTable
                     })
             }
             Some(OpenMenu::Furnace(menu)) => {
-                block_in_reach(menu.position(), self.known_position, crouching)
+                menu_block_in_reach(menu.position(), self.known_position, crouching)
                     && self
                         .furnaces
                         .as_ref()
                         .is_some_and(|furnaces| furnaces.contains(menu.position()))
+            }
+            Some(OpenMenu::Brewing(menu)) => {
+                menu_block_in_reach(menu.position(), self.known_position, crouching)
+                    && self.terrain.as_ref().is_some_and(|terrain| {
+                        terrain.block(menu.position()).info().name == "minecraft:brewing_stand"
+                    })
             }
             None => false,
         }

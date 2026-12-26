@@ -322,7 +322,7 @@ async fn book_cloning_recipe_increments_generation_and_rejects_tattered_copy() {
 
     // `kit.give` replaces the whole inventory, so it runs before the books
     // are inserted through creative-mode slot packets.
-    kit.give(&[(9, "writable_book", 2)]).await;
+    kit.give(&[(9, "writable_book", 1), (11, "writable_book", 1)]).await;
     kit.s.fixture_game_mode(&kit.c, 1).await;
     kit.c
         .send(creative_slot_written_book(36, "Chronicle", "Alex", 0));
@@ -376,7 +376,7 @@ async fn book_cloning_recipe_increments_generation_and_rejects_tattered_copy() {
     kit.click(&inv, inv.inv(10), 0, out::PICKUP, false).await;
     kit.move_stack(&inv, inv.cell(0), inv.inv(36)).await;
     kit.move_stack(&inv, inv.inv(37), inv.cell(0)).await;
-    kit.move_stack(&inv, inv.inv(9), inv.cell(1)).await;
+    kit.move_stack(&inv, inv.inv(11), inv.cell(1)).await;
     assert_stack(
         "tattered (generation=2) book cloning result",
         &kit.slot(&inv, 0),

@@ -406,6 +406,19 @@ impl Inventory {
             self.changed();
         }
     }
+    /// `Inventory.placeItemBackInInventory` (`Inventory.java:330-352`)
+    /// overflow: the grid stacks that did not fit any of the 36 storage
+    /// slots after [`Self::return_crafting`] placed what it could. Callers
+    /// spawn them as `ItemEntity`s (`player.drop`). Clears the grid.
+    pub(crate) fn drain_crafting(&mut self) -> Vec<Item> {
+        let Some(slots) = self.crafting.take() else {
+            return Vec::new();
+        };
+        slots
+            .into_iter()
+            .filter(|stack| *stack != Item::Empty)
+            .collect()
+    }
     fn accepts(slot: usize, item: Item) -> bool {
         (9..46).contains(&slot)
             || (5..9).contains(&slot) && (item == Item::Empty || item.armor_slot() == Some(slot))
@@ -801,6 +814,10 @@ pub(crate) struct SavedPlayerState {
     /// safe spawn (the `PlayerSpawnFinder.findSpawn` fallback).
     pub live_pose: Option<([f64; 3], f32, f32)>,
     pub effects: Vec<(i32, u8, i32)>,
+    /// Per-player `ServerRecipeBook` state (known/highlighted display ids
+    /// and the four `(open, filtering)` settings). Vanilla persists this
+    /// through the advancements NBT; SmolMC saves it directly (V12 record).
+    pub recipe_book: crate::crafting::BookState,
     /// Game modes, experience, flight and forced spawn (`commands/player.rs`).
     pub player: crate::commands::player::PlayerSave,
 }
@@ -819,6 +836,7 @@ impl Default for SavedPlayerState {
             respawn_pos: None,
             live_pose: None,
             effects: Vec::new(),
+            recipe_book: Default::default(),
             player: crate::commands::player::PlayerSave::default(),
         }
     }
@@ -854,6 +872,15 @@ impl SavedPlayerState {
         self.live_pose.is_some()
     }
 
+    /// Whether the V12 record's recipe-book state is needed: the V7–V11
+    /// records cannot carry `recipe_book`, so any non-default state forces
+    /// V12 (checked before V11..V7 in `Items::format`).
+    pub fn has_v12_state(&self) -> bool {
+        !self.recipe_book.known.is_empty()
+            || !self.recipe_book.highlighted.is_empty()
+            || self.recipe_book.settings != [(false, false); 4]
+    }
+
     pub fn valid(&self) -> bool {
         self.health.is_finite()
             && (0.0..=20.0).contains(&self.health)
@@ -887,6 +914,9 @@ impl SavedPlayerState {
                     && amp <= 10
                     && (1..=72_000).contains(&ticks)
             })
+            && self.recipe_book.known.len() <= crate::crafting::RECIPES.len()
+            && self.recipe_book.known.iter().all(|&id| (id as usize) < crate::crafting::RECIPES.len())
+            && self.recipe_book.highlighted.iter().all(|&id| (id as usize) < crate::crafting::RECIPES.len())
     }
 
     pub fn from_state(g: &crate::gameplay::State, now: tokio::time::Instant) -> Self {
@@ -907,6 +937,7 @@ impl SavedPlayerState {
                 (cell.pos(), rot[0], rot[1])
             }),
             effects: g.effects.snapshot(now),
+            recipe_book: g.recipe_book.clone(),
             player: g.player.save(g.mode),
         }
     }
@@ -960,6 +991,8 @@ impl AccountLease {
                         g.effects
                             .restore(0, &entry.survival.effects, tokio::time::Instant::now());
                 }
+                // `ServerRecipeBook` known/highlight/settings restore (V12).
+                g.recipe_book = entry.survival.recipe_book.clone();
                 entry.live = Some(std::sync::Arc::downgrade(&game));
             } else if all.len() < 1024 {
                 // Vanilla join: a fresh `Player` has an empty `Container`

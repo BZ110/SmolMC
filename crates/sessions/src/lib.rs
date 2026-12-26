@@ -23,6 +23,8 @@ pub mod effects;
 mod elytra;
 pub mod enchant;
 pub mod env;
+mod brewing;
+mod campfire;
 mod furnace;
 pub mod gamerules;
 pub mod properties;
@@ -3090,7 +3092,14 @@ impl Service {
                     worlds: Arc::clone(&self.worlds),
                     handle: membership.handle,
                 });
-                g.build_kit();
+                // The `build_kit` composition is an ArenaKit convenience
+                // (matching `State::new`'s policy chain); a vanilla join
+                // starts with an empty `Container` (`placeNewPlayer`'s
+                // initial sync carries no items — see the JOIN-04 note in
+                // `inventory.rs`).
+                if g.item_config.policy == gameplay::InventoryPolicy::ArenaKit {
+                    g.build_kit();
+                }
                 g.reposition(Instant::now(), config.spawn);
             }
         }
@@ -3179,10 +3188,27 @@ impl Service {
         let mut head: Vec<Vec<u8>> = vec![abilities_packet, social::held_slot(0)];
         if self.crafting {
             // UpdateRecipes (step 5) precedes RecipeBookSettings + Add
-            // (`ServerRecipeBook.sendInitialRecipeBook`, step 7).
+            // (`ServerRecipeBook.sendInitialRecipeBook`, step 7): the
+            // settings and the per-entry highlight flags are per-player.
             head.push(furnace::furnace_inputs());
-            head.push(wire::recipes::recipe_book_settings());
-            head.push(crafting::book());
+            let book = game.as_ref().map(|g| {
+                let g = g.lock().unwrap();
+                (
+                    g.recipe_book.settings,
+                    g.recipe_book.known.clone(),
+                    g.recipe_book.highlighted.clone(),
+                )
+            });
+            match book {
+                Some((settings, known, highlighted)) => {
+                    head.push(wire::recipes::recipe_book_settings_with(&settings));
+                    head.push(crafting::book_initial(&known, &highlighted));
+                }
+                None => {
+                    head.push(wire::recipes::recipe_book_settings());
+                    head.push(crafting::book());
+                }
+            }
         }
         head.push(play::center(player.view.center().x, player.view.center().z));
         head.push(play::position(1, join_pos, join_rot));
@@ -3254,7 +3280,8 @@ impl Service {
                 // CUR-01: the join inventory send forces the window-0
                 // remote view (`sendInitialData` → `RemoteSlot.force`).
                 let view = if g.crafting {
-                    crate::crafting::personal_view(&g.inventory)
+                    let (limited, known) = g.book_gate();
+                    crate::crafting::personal_view(&g.inventory, limited, known)
                 } else {
                     g.inventory.slots
                 };
@@ -4305,8 +4332,7 @@ impl Service {
                     due = due.min(next);
                 }
             }
-            if furnaces.is_some()
-                && let Some(game) = &game
+            if let Some(game) = &game
             {
                 let (refresh, packets) = game.lock().unwrap().furnace_updates(now);
                 if let Some(refresh) = refresh {

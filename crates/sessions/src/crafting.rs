@@ -40,7 +40,7 @@ const APPLE: &[i32] = &[1007];
 const BONE: &[i32] = &[1216];
 const EMPTY: &[i32] = &[];
 
-static RECIPES: [Display; 73] = [
+pub(crate) static RECIPES: [Display; 73] = [
     Display {
         width: 1,
         height: 1,
@@ -680,6 +680,180 @@ pub(crate) fn book() -> Vec<u8> {
     recipes::book(&RECIPES)
 }
 
+/// `ClientboundRecipeBookAddPacket` for the display ids with `replace =
+/// false` (the `addRecipes` notification). The notification bit is
+/// per-entry from the recipe's `showNotification`
+/// (`ServerRecipeBook.java:76` -> `Entry(display, showNotification(),
+/// true)`): every generated display notifies (flags 3) except
+/// `crafting_table` (`data/minecraft/recipe/crafting_table.json:13`
+/// `"show_notification": false` -> flags 2).
+pub(crate) fn book_add(ids: &[u16]) -> Vec<u8> {
+    let table = smolmc_protocol_777::items::item_id("minecraft:crafting_table");
+    let iids: Vec<i32> = ids.iter().map(|&i| i as i32).collect();
+    let flags: Vec<u8> = ids
+        .iter()
+        .map(|&id| {
+            let notifies = RECIPES
+                .get(id as usize)
+                .is_none_or(|r| Some(r.output) != table);
+            if notifies {
+                3
+            } else {
+                2
+            }
+        })
+        .collect();
+    recipes::book_add_per_entry(&RECIPES, &iids, &flags, false)
+}
+
+/// `ServerRecipeBook.sendInitialRecipeBook` (`ServerRecipeBook.java:127-141`):
+/// the ADD list iterates `known` only, each entry with `FLAG_HIGHLIGHT`
+/// when unhighlighted-cleared (`Entry(rx, false, highlight.contains(id))`
+/// -> flags = highlight ? 2 : 0), `replace = true`.
+pub(crate) fn book_initial(known: &[u16], highlighted: &[u16]) -> Vec<u8> {
+    let iids: Vec<i32> = known.iter().map(|&i| i as i32).collect();
+    let flags: Vec<u8> = known
+        .iter()
+        .map(|&id| {
+            if highlighted.contains(&id) {
+                2
+            } else {
+                0
+            }
+        })
+        .collect();
+    recipes::book_add_per_entry(&RECIPES, &iids, &flags, true)
+}
+
+/// `ServerRecipeBook.removeRecipes` packet for the display ids.
+pub(crate) fn book_remove(ids: &[u16]) -> Vec<u8> {
+    let iids: Vec<i32> = ids.iter().map(|&i| i as i32).collect();
+    recipes::book_remove(&iids)
+}
+
+/// Per-player `ServerRecipeBook` state (`ServerRecipeBook.java`): the
+/// known recipe display ids (`knownRecipes`, fed by
+/// `addRecipes`/`removeRecipes` and the `recipe_unlocked` advancements),
+/// the highlighted ids (FLAG_HIGHLIGHT until
+/// `handleRecipeBookSeenRecipePacket` clears them) and the
+/// `RecipeBookSettings` (open/filtering per `RecipeBookType`).
+/// LIMIT: vanilla persists the known set through the advancements NBT;
+/// SmolMC persists it directly in the V12 world record.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct BookState {
+    /// Display ids (indices into [`RECIPES`]), kept sorted.
+    pub known: Vec<u16>,
+    /// Highlighted display ids.
+    pub highlighted: Vec<u16>,
+    /// `(open, filtering)` per `RecipeBookType` ordinal
+    /// (CRAFTING 0, FURNACE 1, BLAST_FURNACE 2, SMOKER 3).
+    pub settings: [(bool, bool); 4],
+}
+
+impl Default for BookState {
+    fn default() -> Self {
+        Self {
+            known: Vec::new(),
+            highlighted: Vec::new(),
+            settings: [(false, false); 4],
+        }
+    }
+}
+
+impl BookState {
+    pub fn contains(&self, id: u16) -> bool {
+        self.known.binary_search(&id).is_ok()
+    }
+    /// `ServerRecipeBook.addRecipes` with `FLAG_NOTIFICATION | FLAG_HIGHLIGHT`
+    /// (= 3): adds the id to `known` and highlights it. Returns whether the
+    /// id was newly known (the advancement triggers only fire once).
+    pub fn unlock(&mut self, id: u16) -> bool {
+        let fresh = !self.contains(id);
+        if fresh {
+            self.known.push(id);
+            self.known.sort_unstable();
+            self.highlighted.push(id);
+        }
+        fresh
+    }
+    /// `ServerRecipeBook.removeRecipes` (`/recipe take`): drops the id from
+    /// `known` (and its highlight).
+    pub fn revoke(&mut self, id: u16) -> bool {
+        let before = self.known.len();
+        self.known.retain(|&k| k != id);
+        self.highlighted.retain(|&h| h != id);
+        self.known.len() != before
+    }
+    /// `handleRecipeBookSeenRecipePacket` (`ServerGamePacketListenerImpl
+    /// .java:584-592`): `removeHighlight` clears FLAG_HIGHLIGHT.
+    pub fn seen(&mut self, id: u16) {
+        self.highlighted.retain(|&h| h != id);
+    }
+}
+
+/// The display id (index into [`RECIPES`]) of `recipe`, if it has a book
+/// entry.
+pub(crate) fn recipe_index(recipe: &Display) -> Option<u16> {
+    RECIPES
+        .iter()
+        .position(|r| std::ptr::eq(r, recipe))
+        .map(|i| i as u16)
+}
+
+/// The book displays unlocked by picking up `item` (the
+/// `CriteriaTriggers.INVENTORY_CHANGED` -> `advancement/recipes/*` criterion
+/// match: every display whose ingredient lists contain the item).
+pub(crate) fn unlocked_by(item: i32) -> Vec<u16> {
+    RECIPES
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| {
+            r.ingredients
+                .iter()
+                .any(|ids| ids.contains(&item))
+        })
+        .map(|(i, _)| i as u16)
+        .collect()
+}
+
+/// The book displays producing `item` (`/recipe give <key>` matches the
+/// recipe key, which for every generated display equals the output item).
+pub(crate) fn by_output(item: i32) -> Vec<u16> {
+    RECIPES
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.output == item)
+        .map(|(i, _)| i as u16)
+        .collect()
+}
+
+/// `RecipeCraftingHolder.setRecipeUsed` (`RecipeCraftingHolder.java:32-38`)
+/// gating: with `LIMITED_CRAFTING` enabled, a non-special recipe result is
+/// only produced when the recipe is unlocked in the player's
+/// `ServerRecipeBook`; special recipes (`isSpecial()`) bypass the gate.
+pub(crate) fn result_gated(grid: &[Item; 9], size: Grid, limited: bool, known: &[u16]) -> Item {
+    if !limited {
+        return result(grid, size);
+    }
+    // Special-only grids bypass (`RepairItemRecipe.isSpecial` etc.); a grid
+    // that also matches a standard recipe stays gated.
+    if matched(grid, size).is_none()
+        && dye_result(grid, size).is_none()
+        && special_result(grid, size).is_some()
+    {
+        return special_result(grid, size).unwrap_or(Item::Empty);
+    }
+    let owned = size
+        .recipe(grid)
+        .and_then(recipe_index)
+        .is_some_and(|id| known.binary_search(&id).is_ok());
+    if owned {
+        result(grid, size)
+    } else {
+        Item::Empty
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum Grid {
     Personal,
@@ -739,16 +913,35 @@ impl Grid {
         })
     }
 
-    pub fn click(self, player: &mut Inventory, state: i32, slot: usize, button: u8, kind: u8) {
+    pub fn click(
+        self,
+        player: &mut Inventory,
+        state: i32,
+        slot: usize,
+        button: u8,
+        kind: u8,
+        limited: bool,
+        known: &[u16],
+    ) -> Option<u16> {
         if state < 0 {
-            return;
+            return None;
         }
         player.clear_drag();
         if slot == 0 && state != player.revision {
-            return;
+            return None;
         }
+        let mut awarded = None;
         let changed = if slot == 0 {
-            button <= 1 && matches!(kind, 0 | 1) && take_output(player, self, kind == 1)
+            if button <= 1 && matches!(kind, 0 | 1) {
+                let (taken, id) = take_output(player, self, kind == 1, limited, known);
+                // `ResultSlot.onTake` -> `awardUsedRecipes`
+                // (`ResultSlot.java:68`): taking the crafted result awards
+                // the recipe used.
+                awarded = taken.then_some(id).flatten();
+                taken
+            } else {
+                false
+            }
         } else if let Some(&cell) = self.cells().get(slot - 1) {
             match kind {
                 0 if button <= 1 => {
@@ -808,6 +1001,7 @@ impl Grid {
         if changed {
             player.changed();
         }
+        awarded
     }
 
     pub fn place_recipe(
@@ -838,7 +1032,10 @@ impl Grid {
             1
         };
         for &cell in self.cells() {
-            if insert_slots(&mut slots, grid[cell], (9..45).rev()) != Item::Empty {
+            // `ServerPlaceRecipe.clearGrid` -> `Inventory.placeItemBackIn
+            // Inventory`: storage slots first, in ascending order (the test
+            // fixture expects the moved dirt back at its original slot 9).
+            if insert_slots(&mut slots, grid[cell], 9..45) != Item::Empty {
                 return Some(recipes::ghost(window, recipe));
             }
             grid[cell] = Item::Empty;
@@ -869,6 +1066,12 @@ impl Grid {
         } else if count > 1 {
             None // the already matching grid can still craft
         } else {
+            // `ServerPlaceRecipe.tryPlaceRecipe`'s failure branch:
+            // `clearGrid` commits the returned stacks and the emptied grid
+            // (`inventory.setChanged()`), then the ghost packet follows.
+            player.slots = slots;
+            player.crafting = Some(Box::new(grid));
+            player.changed();
             Some(recipes::ghost(window, recipe))
         }
     }
@@ -1072,25 +1275,401 @@ fn push_varint(out: &mut Vec<u8>, mut v: u32) {
     }
 }
 
+/// The RGB a stack's `minecraft:dyed_color` patch carries (None when the
+/// stack is undyed). Wire: `DyedItemColor.STREAM_CODEC` = `ByteBufCodecs.INT`
+/// — a fixed 4-byte big-endian `0x00RRGGBB`.
+fn dyed_rgb(stack: Item) -> Option<i32> {
+    let wire = stack.patch()?.get(smolmc_protocol_777::components::ty::DYED_COLOR)?;
+    Some(i32::from_be_bytes(wire.try_into().ok()?))
+}
+
+/// The texture-diffuse RGB of a dye item (`DyeColor.textureDiffuseColor`).
+fn dye_rgb(item: i32) -> Option<i32> {
+    crafting_db::DYE_COLORS
+        .iter()
+        .find(|&&(id, _)| id == item)
+        .map(|&(_, rgb)| rgb)
+}
+
+/// `DyedItemColor.applyDyes`: average the RGB channels of the current color
+/// (when present) and every dye, then rescale by the mean intensity over the
+/// result intensity (float math, `(int)` truncation as in Java).
+fn apply_dyes(current: Option<i32>, dyes: &[i32]) -> i32 {
+    let (mut red_total, mut green_total, mut blue_total) = (0i64, 0i64, 0i64);
+    let mut intensity_total = 0i64;
+    let mut count = 0i64;
+    if let Some(rgb) = current {
+        let (r, g, b) = ((rgb >> 16) & 0xff, (rgb >> 8) & 0xff, rgb & 0xff);
+        intensity_total += i64::from(r.max(g).max(b));
+        red_total += i64::from(r);
+        green_total += i64::from(g);
+        blue_total += i64::from(b);
+        count += 1;
+    }
+    for &dye in dyes {
+        let rgb = dye_rgb(dye).unwrap_or(0);
+        let (r, g, b) = ((rgb >> 16) & 0xff, (rgb >> 8) & 0xff, rgb & 0xff);
+        intensity_total += i64::from(r.max(g).max(b));
+        red_total += i64::from(r);
+        green_total += i64::from(g);
+        blue_total += i64::from(b);
+        count += 1;
+    }
+    let (red, green, blue) = (red_total / count, green_total / count, blue_total / count);
+    let average_intensity = intensity_total as f32 / count as f32;
+    let result_intensity = (red.max(green).max(blue)) as f32;
+    let scale = |v: i64| (v as f32 * average_intensity / result_intensity) as i32;
+    (scale(red) << 16) | (scale(green) << 8) | scale(blue)
+}
+
+/// `DyeRecipe.matches` + `assemble`: exactly one target plus at least one
+/// dye item; the result is the target with `dyed_color` blended over any
+/// color it already carries. LIMIT: dye membership is the derived
+/// `DYE_COLORS` item set (vanilla additionally requires the `DYE` data
+/// component, which SmolMC's item model does not store on given stacks).
+fn dye_result(grid: &[Item; 9], size: Grid) -> Option<Item> {
+    let items: Vec<Item> = size
+        .cells()
+        .iter()
+        .map(|&c| grid[c])
+        .filter(|i| i.id() != 0)
+        .collect();
+    if items.len() < 2 {
+        return None;
+    }
+    for spec in crafting_db::DYE_RECIPES {
+        let mut target: Option<Item> = None;
+        let mut dyes: Vec<i32> = Vec::new();
+        let mut ok = true;
+        for &item in &items {
+            if item.id() == spec.target {
+                if target.is_some() {
+                    ok = false;
+                    break;
+                }
+                target = Some(item);
+            } else if dye_rgb(item.id()).is_some() {
+                dyes.push(item.id());
+            } else {
+                ok = false;
+                break;
+            }
+        }
+        if ok && !dyes.is_empty() {
+            let target = target?;
+            let rgb = apply_dyes(dyed_rgb(target), &dyes);
+            // `DyedItemColor.STREAM_CODEC`: fixed 4-byte big-endian RGB.
+            let v = (rgb as u32).to_be_bytes().to_vec();
+            let patch = {
+                use smolmc_protocol_777::components;
+                let mut b = components::Builder::new();
+                let _ = b.set(components::ty::DYED_COLOR, v);
+                components::intern(b.build())
+            };
+            return Some(match patch {
+                Some(h) => Item::with_components(spec.result, spec.count as u8, 0, h)
+                    .expect("dye result in registry"),
+                None => {
+                    Item::new(spec.result, spec.count as u8, 0).expect("dye result in registry")
+                }
+            });
+        }
+    }
+    None
+}
+
 fn result(grid: &[Item; 9], size: Grid) -> Item {
-    matched(grid, size).map_or(Item::Empty, recipe_output)
+    // Standard recipes first; the derive script asserts no standard recipe
+    // mixes a dye target with a dye item, so a dye grid can never shadow.
+    if let Some(r) = matched(grid, size) {
+        return recipe_output(r);
+    }
+    dye_result(grid, size)
+        .or_else(|| special_result(grid, size))
+        .unwrap_or(Item::Empty)
+}
+
+/// TYPE_NAMES index of `banner_patterns` (`DataComponents.BANNER_PATTERNS`,
+/// components.rs TYPE_NAMES).
+const BANNER_PATTERNS: u16 = 74;
+
+/// Whether an item carries a `banner_patterns` patch (a patterned banner).
+fn banner_patterned(item: &Item) -> bool {
+    item.patch()
+        .and_then(|p| p.get(BANNER_PATTERNS))
+        .is_some()
+}
+
+/// `BannerDuplicateRecipe.getRemainingItems` (`BannerDuplicateRecipe.java:120-138`)
+/// and `BookCloningRecipe.getRemainingItems` (`BookCloningRecipe.java:132-148`)
+/// keep-cell: grid items the recipe returns to their own slot instead of
+/// consuming (the patterned banner source; the written-book source). Returns
+/// the grid cell index (within `size.cells()`) to KEEP.
+fn special_keep_cell(grid: &[Item; 9], size: Grid) -> Option<usize> {
+    let cells: Vec<(usize, Item)> = size
+        .cells()
+        .iter()
+        .enumerate()
+        .map(|(ci, &c)| (ci, grid[c]))
+        .filter(|(_, i)| i.id() != 0)
+        .collect();
+    if cells.len() != 2 {
+        return None;
+    }
+    let (_, a) = cells[0];
+    let (_, b) = cells[1];
+    if a.id() == b.id() && crafting_db::SPECIAL_BANNER_IDS.contains(&a.id()) {
+        return match (banner_patterned(&a), banner_patterned(&b)) {
+            (true, false) => Some(cells[0].0),
+            (false, true) => Some(cells[1].0),
+            _ => None,
+        };
+    }
+    book_clone_source(grid, size).map(|(ci, _)| ci)
+}
+
+/// The `WRITTEN_BOOK_CONTENT` generation of a written book — `Some` when the
+/// component is present and within the default allowed range
+/// `0..=1` (`BookCloningRecipe.DEFAULT_BOOK_GENERATION_RANGES`,
+/// `BookCloningRecipe.java:20`). Wire layout: `Filterable<String>` title
+/// (raw + optional filtered), `String` author, `VarInt` generation.
+fn written_book_generation(item: &Item) -> Option<i32> {
+    use smolmc_protocol_777::components;
+    let bytes = item
+        .patch()?
+        .get(components::ty::WRITTEN_BOOK_CONTENT)?;
+    let mut r = smolmc_protocol_777::Reader::new(bytes);
+    r.string(32767).ok()?;
+    if r.boolean().ok()? {
+        r.string(32767).ok()?;
+    }
+    r.string(32767).ok()?;
+    let generation = r.varint().ok()?;
+    (0..=1).contains(&generation).then_some(generation)
+}
+
+/// `BookCloningRecipe.matches` (`BookCloningRecipe.java:59-94`): exactly one
+/// `written_book` source with an allowed-generation `WRITTEN_BOOK_CONTENT`
+/// plus one `writable_book` material. Returns the source item and its grid
+/// cell index when the grid matches.
+fn book_clone_source(grid: &[Item; 9], size: Grid) -> Option<(usize, Item)> {
+    let cells: Vec<(usize, Item)> = size
+        .cells()
+        .iter()
+        .enumerate()
+        .map(|(ci, &c)| (ci, grid[c]))
+        .filter(|(_, i)| i.id() != 0)
+        .collect();
+    if cells.len() != 2 {
+        return None;
+    }
+    let ((ca, a), (cb, b)) = (cells[0], cells[1]);
+    let written = |it: &Item| it.id() == crafting_db::SPECIAL_WRITTEN_BOOK;
+    let writable = |it: &Item| it.id() == crafting_db::SPECIAL_WRITABLE_BOOK;
+    let (ci, src) = if written(&a) && writable(&b) {
+        (ca, a)
+    } else if written(&b) && writable(&a) {
+        (cb, b)
+    } else {
+        return None;
+    };
+    written_book_generation(&src)?;
+    Some((ci, src))
+}
+
+/// `BookCloningRecipe.assemble` (`BookCloningRecipe.java:96-129`) +
+/// `WrittenBookContent.craftCopy` (`WrittenBookContent.java:70-72`): the
+/// result is a written book whose content is the source's with generation
+/// incremented (title/author/pages/resolved unchanged). The generation
+/// VarInt is the only byte that changes (0->1, 1->2: both single-byte);
+/// the source's remaining component patch is carried over
+/// (`TransmuteRecipe.createWithOriginalComponents`).
+fn book_clone_result(source: &Item) -> Option<Item> {
+    use smolmc_protocol_777::components;
+    let bytes = source
+        .patch()?
+        .get(components::ty::WRITTEN_BOOK_CONTENT)?
+        .to_vec();
+    let mut r = smolmc_protocol_777::Reader::new(&bytes);
+    r.string(32767).ok()?;
+    if r.boolean().ok()? {
+        r.string(32767).ok()?;
+    }
+    r.string(32767).ok()?;
+    let gen_off = bytes.len() - r.remaining().len();
+    let generation = r.varint().ok()?;
+    if !(0..=1).contains(&generation) {
+        return None;
+    }
+    let mut gen_bytes = Vec::new();
+    smolmc_protocol_777::encode_varint(generation + 1, &mut gen_bytes);
+    let mut out = bytes;
+    out[gen_off..gen_off + gen_bytes.len()].copy_from_slice(&gen_bytes);
+    let mut b = components::Builder::from_patch(source.patch());
+    let _ = b.set(components::ty::WRITTEN_BOOK_CONTENT, out);
+    let h = components::intern(b.build())?;
+    Some(
+        Item::with_components(crafting_db::SPECIAL_WRITTEN_BOOK, 1, 0, h)
+            .expect("book clone result"),
+    )
+}
+
+/// Special `CustomRecipe` types (`RecipeSerializers.java:10-31`) — the
+/// data-driven entries whose ingredient semantics the id-only DB cannot
+/// express. Each matcher follows the cited source.
+///
+/// LIMITS: `FireworkStarRecipe` shape/trail/twinkle extras are not modelled.
+fn special_result(grid: &[Item; 9], size: Grid) -> Option<Item> {
+    use smolmc_protocol_777::components;
+    let items: Vec<Item> = size
+        .cells()
+        .iter()
+        .map(|&c| grid[c])
+        .filter(|i| i.id() != 0)
+        .collect();
+    if items.is_empty() {
+        return None;
+    }
+    let ids: Vec<i32> = items.iter().map(|i| i.id()).collect();
+
+    // RepairItemRecipe (`RepairItemRecipe.java:28-93`): exactly two stacks
+    // of the same damageable item, each count 1. The result is a FRESH
+    // stack (components stripped — `new ItemStack(first.getItem())`, :70),
+    // durability = max(max1, max2), remaining = (max1-dmg1)+(max2-dmg2)
+    // + durability*5/100 (Java integer division, :67-69), damage =
+    // max(durability - remaining, 0) (:73).
+    if items.len() == 2
+        && ids[0] == ids[1]
+        && items[0].count() == 1
+        && items[1].count() == 1
+        && items[0].max_damage() > 0
+        && items[1].max_damage() > 0
+    {
+        let (max1, max2) = (items[0].max_damage(), items[1].max_damage());
+        let durability = max1.max(max2);
+        let remaining =
+            (max1 - items[0].damage()) + (max2 - items[1].damage()) + durability * 5 / 100;
+        return Some(
+            Item::new(ids[0], 1, durability.saturating_sub(remaining))
+                .expect("repair result in registry"),
+        );
+    }
+
+    // ImbueRecipe (`ImbueRecipe.java:56-86`, `tipped_arrow.json`): full 3x3,
+    // center = source (lingering_potion), other 8 = material (arrow). The
+    // result copies the source's POTION_CONTENTS onto 8 tipped arrows.
+    if matches!(size, Grid::Table) && items.len() == 9 {
+        let center = grid[size.cells()[4]];
+        if center.id() == crafting_db::SPECIAL_LINGERING_POTION
+            && ids
+                .iter()
+                .enumerate()
+                .all(|(i, &id)| i == 4 || id == crafting_db::SPECIAL_ARROW)
+        {
+            let out = crafting_db::SPECIAL_TIPPED_ARROW;
+            let plain = || Item::new(out, 8, 0).expect("imbue result in registry");
+            if let Some(bytes) = center
+                .patch()
+                .and_then(|p| p.get(components::ty::POTION_CONTENTS))
+            {
+                let mut b = components::Builder::new();
+                let _ = b.set(components::ty::POTION_CONTENTS, bytes.to_vec());
+                if let Some(h) = components::intern(b.build()) {
+                    return Some(Item::with_components(out, 8, 0, h).expect("imbue result"));
+                }
+            }
+            return Some(plain());
+        }
+    }
+
+    if items.len() == 2 {
+        // BannerDuplicateRecipe (`BannerDuplicateRecipe.java:40-117`): two
+        // banners of the same color, one patterned and one plain; the result
+        // copies the source's full component patch
+        // (`TransmuteRecipe.createWithOriginalComponents`,
+        // TransmuteRecipe.java:82-84).
+        // ShieldDecorationRecipe (`ShieldDecorationRecipe.java:45-118`):
+        // patterned banner + undecorated shield -> 1 shield, both consumed.
+        let is_banner = |id: i32| crafting_db::SPECIAL_BANNER_IDS.contains(&id);
+        if is_banner(ids[0])
+            && ids[0] == ids[1]
+            && banner_patterned(&items[0]) != banner_patterned(&items[1])
+        {
+            let source = if banner_patterned(&items[0]) {
+                items[0]
+            } else {
+                items[1]
+            };
+            return Some(
+                Item::with_components(ids[0], 1, 0, source.patch_handle())
+                    .expect("banner duplicate result"),
+            );
+        }
+        let is_shield = |it: &Item| it.id() == crafting_db::SPECIAL_SHIELD;
+        if (is_banner(items[0].id()) && is_shield(&items[1]) && banner_patterned(&items[0]))
+            || (is_banner(items[1].id()) && is_shield(&items[0]) && banner_patterned(&items[1]))
+        {
+            return Some(Item::new(crafting_db::SPECIAL_SHIELD, 1, 0).expect("shield result"));
+        }
+        // BookCloningRecipe (`BookCloningRecipe.java:59-129`): one
+        // written_book source (generation 0..=1) + one writable_book ->
+        // a generation-incremented written book.
+        if let Some((_ci, source)) = book_clone_source(grid, size) {
+            if let Some(out) = book_clone_result(&source) {
+                return Some(out);
+            }
+        }
+    }
+
+    let gunpowder = ids
+        .iter()
+        .filter(|&&id| id == crafting_db::SPECIAL_GUNPOWDER)
+        .count();
+    let dyes = ids.iter().filter(|&&id| dye_rgb(id).is_some()).count();
+    // FireworkStarRecipe (`FireworkStarRecipe.java:86-170`,
+    // `firework_star.json`): fuel (gunpowder, at most one) required + >= 1
+    // dye. Result: 1 firework star (FIREWORK_EXPLOSION synthesis: LIMITS).
+    if gunpowder == 1 && dyes >= 1 && items.len() == 1 + dyes {
+        return Some(Item::new(crafting_db::SPECIAL_FIREWORK_STAR, 1, 0).expect("star result"));
+    }
+    // FireworkRocketRecipe (`FireworkRocketRecipe.java:52-107`,
+    // `firework_rocket.json`): shell (paper) exactly 1, fuel (gunpowder)
+    // 1..=3, >= 1 star. Result: 3 rockets.
+    let paper = ids
+        .iter()
+        .filter(|&&id| id == crafting_db::SPECIAL_PAPER)
+        .count();
+    let stars = ids
+        .iter()
+        .filter(|&&id| id == crafting_db::SPECIAL_FIREWORK_STAR)
+        .count();
+    if paper == 1
+        && (1..=3).contains(&gunpowder)
+        && stars >= 1
+        && items.len() == paper + gunpowder + stars
+    {
+        return Some(
+            Item::new(crafting_db::SPECIAL_FIREWORK_ROCKET, 3, 0).expect("rocket result"),
+        );
+    }
+    None
 }
 
 /// The window-0 view the client sees: result + 2×2 grid overlay on
 /// `Inventory::slots` (`personal_contents`' item view, extracted for the
 /// CUR-01 remote mirror so diff and full sends share one view).
-pub(crate) fn personal_view(player: &Inventory) -> [Item; 46] {
+pub(crate) fn personal_view(player: &Inventory, limited: bool, known: &[u16]) -> [Item; 46] {
     let mut slots = player.slots;
     let grid = player.crafting_grid();
-    slots[0] = result(grid, Grid::Personal);
+    slots[0] = result_gated(grid, Grid::Personal, limited, known);
     for (slot, &cell) in slots[1..5].iter_mut().zip(Grid::Personal.cells()) {
         *slot = grid[cell];
     }
     slots
 }
 
-pub(crate) fn personal_contents(player: &Inventory) -> Vec<u8> {
-    pvp::inventory(player.revision, &personal_view(player), player.cursor)
+pub(crate) fn personal_contents(player: &Inventory, limited: bool, known: &[u16]) -> Vec<u8> {
+    pvp::inventory(player.revision, &personal_view(player, limited, known), player.cursor)
 }
 
 struct GridAndPlayer<'a> {
@@ -1152,18 +1731,27 @@ pub(crate) struct Menu {
 }
 
 impl Menu {
-    pub fn contents(&self, player: &Inventory) -> Vec<u8> {
+    pub fn contents(&self, player: &Inventory, limited: bool, known: &[u16]) -> Vec<u8> {
         let mut slots = [Item::Empty; SLOT_COUNT];
         let grid = player.crafting_grid();
-        slots[0] = result(grid, Grid::Table);
+        slots[0] = result_gated(grid, Grid::Table, limited, known);
         slots[1..PLAYER_START].copy_from_slice(grid);
         slots[PLAYER_START..].copy_from_slice(&player.slots[9..45]);
         pvp::menu_contents(self.id, player.revision, &slots, player.cursor)
     }
 
-    pub fn click(&self, player: &mut Inventory, state: i32, slot: i16, button: u8, kind: u8) {
+    pub fn click(
+        &self,
+        player: &mut Inventory,
+        state: i32,
+        slot: i16,
+        button: u8,
+        kind: u8,
+        limited: bool,
+        known: &[u16],
+    ) -> Option<u16> {
         if state < 0 {
-            return;
+            return None;
         }
         if kind == 5 {
             let mut drag = std::mem::take(&mut player.drag);
@@ -1185,16 +1773,15 @@ impl Menu {
             if changed {
                 player.changed();
             }
-            return;
+            return None;
         }
         player.clear_drag();
         if !(0..SLOT_COUNT as i16).contains(&slot) {
-            return;
+            return None;
         }
         let slot = slot as usize;
         if slot < PLAYER_START {
-            Grid::Table.click(player, state, slot, button, kind);
-            return;
+            return Grid::Table.click(player, state, slot, button, kind, limited, known);
         }
         let at = 9 + slot - PLAYER_START;
         let changed = match kind {
@@ -1246,14 +1833,25 @@ impl Menu {
         if changed {
             player.changed();
         }
+        None
     }
 }
 
-fn take_output(player: &mut Inventory, size: Grid, shift: bool) -> bool {
+fn take_output(
+    player: &mut Inventory,
+    size: Grid,
+    shift: bool,
+    limited: bool,
+    known: &[u16],
+) -> (bool, Option<u16>) {
+    // `ResultSlot.onTake` -> `awardUsedRecipes` (`ResultSlot.java:68`):
+    // the display the grid matches before consumption (None for special /
+    // dye-only grids, which have no book entry).
+    let award = size.recipe(&player.crafting_grid()).and_then(recipe_index);
     let mut changed = false;
     // Commit only once a complete output fits. The temporary array is fixed size.
     for _ in 0..if shift { 64 } else { 1 } {
-        let output = result(player.crafting_grid(), size);
+        let output = result_gated(player.crafting_grid(), size, limited, known);
         if output == Item::Empty {
             break;
         }
@@ -1276,12 +1874,21 @@ fn take_output(player: &mut Inventory, size: Grid, shift: bool) -> bool {
         // ResultSlot.onTake: shrink every non-empty grid cell by one, then
         // each cell that emptied takes its original item's craftRemainder
         // (`Item.Properties.craftRemainder`, generated in crafting_db).
+        // `BannerDuplicateRecipe.getRemainingItems` exception: the patterned
+        // source banner is returned to its own slot, so that cell is kept.
+        let keep = special_keep_cell(&player.crafting_grid(), size);
         let grid = player.crafting.as_mut().expect("recipe has inputs");
         let orig: Vec<i32> = size.cells().iter().map(|&c| grid[c].id()).collect();
-        for &cell in size.cells() {
+        for (ci, &cell) in size.cells().iter().enumerate() {
+            if keep == Some(ci) {
+                continue;
+            }
             grid[cell].take(1);
         }
-        for (&cell, &oid) in size.cells().iter().zip(&orig) {
+        for (ci, (&cell, &oid)) in size.cells().iter().zip(&orig).enumerate() {
+            if keep == Some(ci) {
+                continue;
+            }
             if grid[cell].count() == 0 {
                 if let Some(&(_, rem)) = crafting_db::REMAINDERS.iter().find(|(i, _)| *i == oid) {
                     grid[cell] = Item::new(rem, 1, 0).expect("craftRemainder in registry");
@@ -1290,7 +1897,7 @@ fn take_output(player: &mut Inventory, size: Grid, shift: bool) -> bool {
         }
         changed = true;
     }
-    changed
+    (changed, award)
 }
 
 #[cfg(test)]
@@ -1452,19 +2059,19 @@ mod tests {
         };
         // Fresh menu: `revision` starts at 1 (the ContainerSynchronizer
         // stateId role), so a current client sends state 1.
-        menu.click(&mut inventory, 1, 0, 0, 0);
-        menu.click(&mut inventory, 1, 0, 0, 1);
+        menu.click(&mut inventory, 1, 0, 0, 0, false, &[]);
+        menu.click(&mut inventory, 1, 0, 0, 1, false, &[]);
         assert_eq!(inventory.crafting_grid()[0].count(), 3);
         assert_eq!(inventory.slots[9].count(), 62);
         assert_eq!(inventory.cursor.count(), 62);
         inventory.slots[9] = item("minecraft:oak_planks", 60);
-        menu.click(&mut inventory, 1, 0, 0, 1);
+        menu.click(&mut inventory, 1, 0, 0, 1, false, &[]);
         assert_eq!(inventory.slots[9].count(), 64);
         assert_eq!(inventory.crafting_grid()[0].count(), 2);
         inventory.cursor = Item::Empty;
-        menu.click(&mut inventory, 0, 0, 0, 0);
+        menu.click(&mut inventory, 0, 0, 0, 0, false, &[]);
         assert_eq!(inventory.cursor, Item::Empty);
-        menu.click(&mut inventory, 2, 0, 0, 0);
+        menu.click(&mut inventory, 2, 0, 0, 0, false, &[]);
         assert_eq!(inventory.cursor, item("minecraft:oak_planks", 4));
         inventory.return_crafting();
         assert_eq!(inventory.crafting_grid()[0].count(), 1);
@@ -1486,8 +2093,8 @@ mod tests {
             id: 1,
         };
         // Shift-left (button=0) and shift-right (button=1) from player inventory enter 3x3 grid 1..=9.
-        menu.click(&mut inventory, 0, 37, 0, 1);
-        menu.click(&mut inventory, 0, 11, 1, 1);
+        menu.click(&mut inventory, 0, 37, 0, 1, false, &[]);
+        menu.click(&mut inventory, 0, 11, 1, 1, false, &[]);
         assert_eq!(inventory.crafting_grid()[0], logs);
         assert_eq!(inventory.crafting_grid()[1], sticks);
         assert_eq!(inventory.slots[36], Item::Empty);
@@ -1500,14 +2107,14 @@ mod tests {
         for cell in 2..9 {
             inventory.crafting.as_mut().unwrap()[cell] = stone;
         }
-        menu.click(&mut inventory, 0, 38, 0, 1);
+        menu.click(&mut inventory, 0, 38, 0, 1, false, &[]);
         assert_eq!(inventory.slots[37], Item::Empty);
         assert!(inventory.slots[9..36].contains(&dirt));
 
         // PICKUP_ALL (kind=6) on grid/inventory must collect matching grid+main slots but NOT offhand [45].
         inventory.slots[12] = item("minecraft:oak_log", 3);
         inventory.cursor = item("minecraft:oak_log", 1);
-        menu.click(&mut inventory, 0, 1, 0, 6);
+        menu.click(&mut inventory, 0, 1, 0, 6, false, &[]);
         assert_eq!(inventory.cursor, item("minecraft:oak_log", 8));
         assert_eq!(inventory.crafting_grid()[0], Item::Empty);
         assert_eq!(inventory.slots[12], Item::Empty);

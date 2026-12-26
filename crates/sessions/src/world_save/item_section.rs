@@ -15,7 +15,10 @@ const STACK_BYTES: usize = 7;
 const INVENTORY_BYTES: usize = 16 + 1 + 47 * STACK_BYTES;
 const GRID_BYTES: usize = 9 * STACK_BYTES;
 const CHEST_BYTES: usize = 12 + CHEST_SLOTS * STACK_BYTES;
-const FURNACE_RECORD_BYTES: usize = 12 + 3 * STACK_BYTES + 6;
+const FURNACE_RECORD_BYTES: usize = 12 + 3 * STACK_BYTES + 6
+    // V11 record adds `cookingTotalTime` (u16), bench (u8) and
+    // `speedMultiplier > 1` (u8).
+    + 4;
 const SURVIVAL_PLAYER_MAX_BYTES: usize = 4
     + 4
     + 4
@@ -28,7 +31,14 @@ const SURVIVAL_PLAYER_MAX_BYTES: usize = 4
     + 8 // `SavedPosition.Rotation` (V10 record; Vec2 yRot/xRot)
     + 1
     + crate::effects::MAX_EFFECTS * 9
-    + crate::commands::player::PlayerSave::BYTES;
+    + crate::commands::player::PlayerSave::BYTES
+    // V12 record: `ServerRecipeBook` known ids (u16 count + u16 ids),
+    // highlighted ids (same), and the four `(open, filtering)` settings.
+    + 2
+    + crate::crafting::RECIPES.len() * 2
+    + 2
+    + crate::crafting::RECIPES.len() * 2
+    + 8;
 pub(super) const MAX_ACCOUNTS: usize = 1024;
 pub(super) const MAX_BYTES: usize = 1
     + 12
@@ -75,7 +85,18 @@ impl Items {
     }
 
     pub fn format(&self, crafting: bool) -> Format {
-        if self.player_survival.values().any(|s| s.has_v10_state()) {
+        if self.player_survival.values().any(|s| s.has_v12_state()) {
+            // V12 = the V11 layout plus per-player `ServerRecipeBook` state.
+            Format::V12
+        } else if self
+            .furnaces
+            .iter()
+            .any(|&(_, s)| s.bench != 0 || s.speed_fast || s.cook_total != 0)
+        {
+            // V11 = the V10 layout plus per-furnace `cookingTotalTime`,
+            // bench and `speedMultiplier` state.
+            Format::V11
+        } else if self.player_survival.values().any(|s| s.has_v10_state()) {
             Format::V10
         } else if self.player_survival.values().any(|s| s.has_v9_state()) {
             Format::V9
@@ -293,9 +314,9 @@ impl Items {
                         out.extend(coordinate.to_be_bytes());
                     }
                 }
-                write_furnaces(out, &self.furnaces);
+                write_furnaces(out, &self.furnaces, format);
             }
-            Format::V6 | Format::V7 | Format::V8 | Format::V9 | Format::V10 => {
+            Format::V6 | Format::V7 | Format::V8 | Format::V9 | Format::V10 | Format::V11 | Format::V12 => {
                 out.push(
                     u8::from(self.chest_anchor.is_some())
                         | (u8::from(crafting) << 1)
@@ -315,7 +336,7 @@ impl Items {
                         out.extend(coordinate.to_be_bytes());
                     }
                 }
-                write_furnaces(out, &self.furnaces);
+                write_furnaces(out, &self.furnaces, format);
             }
         }
         out.extend((self.players.len() as u16).to_be_bytes());
@@ -332,7 +353,10 @@ impl Items {
                 }
             }
         }
-        if matches!(format, Format::V7 | Format::V8 | Format::V9 | Format::V10) {
+        if matches!(
+            format,
+            Format::V7 | Format::V8 | Format::V9 | Format::V10 | Format::V11 | Format::V12
+        ) {
             out.extend(self.day_time.to_be_bytes());
             out.extend(self.time_rate.to_be_bytes());
             for uuid in self.players.keys() {
@@ -356,17 +380,23 @@ impl Items {
                     out.push(amp);
                     out.extend(ticks.to_be_bytes());
                 }
-                if matches!(format, Format::V8 | Format::V9 | Format::V10) {
+                if matches!(
+                    format,
+                    Format::V8 | Format::V9 | Format::V10 | Format::V11 | Format::V12
+                ) {
                     state.player.encode(out);
                 }
-                if matches!(format, Format::V9 | Format::V10) {
+                if matches!(
+                    format,
+                    Format::V9 | Format::V10 | Format::V11 | Format::V12
+                ) {
                     // `FoodData.addAdditionalSaveData` (FoodData.java:88-93):
                     // the V9 record extends V8 with the persisted food
                     // fields; V7/V8 records stop at the effects/player state.
                     out.extend(state.exhaustion.to_be_bytes());
                     out.extend(state.food_timer.to_be_bytes());
                 }
-                if format == Format::V10 {
+                if matches!(format, Format::V10 | Format::V11 | Format::V12) {
                     // `Entity.addAdditionalSaveData` (:2246 `Pos`, :2250
                     // `Rotation`) + `ServerPlayer.java:481`: the V10 record
                     // extends V9 with the saved live pose; earlier records
@@ -382,6 +412,12 @@ impl Items {
                         }
                         None => out.push(0),
                     }
+                }
+                if format == Format::V12 {
+                    // V12 record: the per-player `ServerRecipeBook` known and
+                    // highlighted display ids (u16 count + u16 ids each), then
+                    // the four `(open, filtering)` settings.
+                    write_recipe_book(out, &state.recipe_book);
                 }
             }
         }
@@ -411,6 +447,7 @@ impl Items {
                     burn_left: u16::from_be_bytes(take_bytes(&mut bytes)?),
                     burn_total: u16::from_be_bytes(take_bytes(&mut bytes)?),
                     progress: u16::from_be_bytes(take_bytes(&mut bytes)?),
+                    ..Snapshot::default()
                 };
                 let position = match location {
                     0 => Some(origin),
@@ -440,12 +477,12 @@ impl Items {
                 let has_origin = flags & 4 != 0;
                 let chest = has_chest.then(|| read_container(&mut bytes)).transpose()?;
                 let furnace_origin = has_origin.then(|| read_position(&mut bytes)).transpose()?;
-                let furnaces = read_furnaces(&mut bytes)?;
+                let furnaces = read_furnaces(&mut bytes, format)?;
                 let chest_anchor = chest.map(|(pos, _)| pos);
                 let chests = chest.map(|c| vec![c]).unwrap_or_default();
                 (chest_anchor, chests, furnace_origin, furnaces)
             }
-            Format::V6 | Format::V7 | Format::V8 | Format::V9 | Format::V10 => {
+            Format::V6 | Format::V7 | Format::V8 | Format::V9 | Format::V10 | Format::V11 | Format::V12 => {
                 let [flags] = take_bytes::<1>(&mut bytes)?;
                 if flags & !7 != 0 {
                     return Err(invalid("invalid world save item flags"));
@@ -477,7 +514,7 @@ impl Items {
                 let furnace_origin = has_furnace_origin
                     .then(|| read_position(&mut bytes))
                     .transpose()?;
-                let furnaces = read_furnaces(&mut bytes)?;
+                let furnaces = read_furnaces(&mut bytes, format)?;
                 (chest_anchor, chests, furnace_origin, furnaces)
             }
         };
@@ -487,10 +524,14 @@ impl Items {
             .checked_mul(record_bytes)
             .ok_or_else(|| invalid("invalid world save item account count"))?;
         if count > MAX_ACCOUNTS
-            || (!matches!(format, Format::V7 | Format::V8 | Format::V9 | Format::V10)
-                && bytes.len() != needed)
-            || (matches!(format, Format::V7 | Format::V8 | Format::V9 | Format::V10)
-                && bytes.len() < needed)
+            || (!matches!(
+                format,
+                Format::V7 | Format::V8 | Format::V9 | Format::V10 | Format::V11 | Format::V12
+            ) && bytes.len() != needed)
+            || (matches!(
+                format,
+                Format::V7 | Format::V8 | Format::V9 | Format::V10 | Format::V11 | Format::V12
+            ) && bytes.len() < needed)
         {
             return Err(invalid("invalid world save item account count"));
         }
@@ -534,7 +575,10 @@ impl Items {
         let mut day_time = 6000i64;
         let mut time_rate = 1.0f32;
         let mut player_survival = BTreeMap::new();
-        if matches!(format, Format::V7 | Format::V8 | Format::V9 | Format::V10) {
+        if matches!(
+            format,
+            Format::V7 | Format::V8 | Format::V9 | Format::V10 | Format::V11 | Format::V12
+        ) {
             day_time = i64::from_be_bytes(take_bytes(&mut trailer)?);
             time_rate = f32::from_be_bytes(take_bytes(&mut trailer)?);
             if day_time < 0 || !time_rate.is_finite() || !(0.0..=100.0).contains(&time_rate) {
@@ -565,7 +609,10 @@ impl Items {
                     let ticks = i32::from_be_bytes(take_bytes(&mut trailer)?);
                     effects.push((id, amp, ticks));
                 }
-                let player = if matches!(format, Format::V8 | Format::V9 | Format::V10) {
+                let player = if matches!(
+                    format,
+                    Format::V8 | Format::V9 | Format::V10 | Format::V11 | Format::V12
+                ) {
                     crate::commands::player::PlayerSave::decode(&take_bytes(&mut trailer)?)
                         .ok_or_else(|| invalid("invalid world save player state"))?
                 } else {
@@ -574,7 +621,10 @@ impl Items {
                 // `FoodData.readAdditionalSaveData` (FoodData.java:81-86):
                 // the V9 record carries the persisted food fields after the
                 // player-state record; V7/V8 saves load the vanilla defaults.
-                let (exhaustion, food_timer) = if matches!(format, Format::V9 | Format::V10) {
+                let (exhaustion, food_timer) = if matches!(
+                    format,
+                    Format::V9 | Format::V10 | Format::V11 | Format::V12
+                ) {
                     (
                         f32::from_be_bytes(take_bytes(&mut trailer)?),
                         i32::from_be_bytes(take_bytes(&mut trailer)?),
@@ -586,7 +636,7 @@ impl Items {
                 // `ServerPlayer.java` `Dimension`): the V10 record extends V9
                 // with the saved live pose; earlier records fall back to the
                 // configured spawn (PrepareSpawnTask's findSpawn path).
-                let live_pose = if format == Format::V10 {
+                let live_pose = if matches!(format, Format::V10 | Format::V11 | Format::V12) {
                     let [has_pose] = take_bytes(&mut trailer)?;
                     match has_pose {
                         0 => None,
@@ -604,6 +654,11 @@ impl Items {
                 } else {
                     None
                 };
+                let recipe_book = if format == Format::V12 {
+                    read_recipe_book(&mut trailer)?
+                } else {
+                    Default::default()
+                };
                 let state = SavedPlayerState {
                     health,
                     food,
@@ -613,6 +668,7 @@ impl Items {
                     respawn_pos,
                     live_pose,
                     effects,
+                    recipe_book,
                     player,
                 };
                 if !state.valid() {
@@ -632,23 +688,87 @@ impl Items {
             players,
             day_time,
             time_rate,
-            clock_custom: matches!(format, Format::V7 | Format::V8 | Format::V9 | Format::V10),
+            clock_custom: matches!(
+                format,
+                Format::V7 | Format::V8 | Format::V9 | Format::V10 | Format::V11 | Format::V12
+            ),
             player_survival,
         })
     }
 }
 
-fn write_furnaces(out: &mut Vec<u8>, furnaces: &[([i32; 3], Snapshot)]) {
+fn write_recipe_book(out: &mut Vec<u8>, book: &crate::crafting::BookState) {
+    out.extend((book.known.len() as u16).to_be_bytes());
+    for &id in &book.known {
+        out.extend(id.to_be_bytes());
+    }
+    out.extend((book.highlighted.len() as u16).to_be_bytes());
+    for &id in &book.highlighted {
+        out.extend(id.to_be_bytes());
+    }
+    for &(open, filtering) in &book.settings {
+        out.push(u8::from(open));
+        out.push(u8::from(filtering));
+    }
+}
+
+fn read_recipe_book(bytes: &mut &[u8]) -> io::Result<crate::crafting::BookState> {
+    let known_count = u16::from_be_bytes(take_bytes(bytes)?) as usize;
+    if known_count > crate::crafting::RECIPES.len() {
+        return Err(invalid("invalid world save recipe-book count"));
+    }
+    let mut known = Vec::with_capacity(known_count);
+    for _ in 0..known_count {
+        let id = u16::from_be_bytes(take_bytes(bytes)?);
+        if id as usize >= crate::crafting::RECIPES.len() {
+            return Err(invalid("invalid world save recipe-book id"));
+        }
+        known.push(id);
+    }
+    let highlighted_count = u16::from_be_bytes(take_bytes(bytes)?) as usize;
+    if highlighted_count > crate::crafting::RECIPES.len() {
+        return Err(invalid("invalid world save recipe-book count"));
+    }
+    let mut highlighted = Vec::with_capacity(highlighted_count);
+    for _ in 0..highlighted_count {
+        let id = u16::from_be_bytes(take_bytes(bytes)?);
+        if id as usize >= crate::crafting::RECIPES.len() {
+            return Err(invalid("invalid world save recipe-book id"));
+        }
+        highlighted.push(id);
+    }
+    let mut settings = [(false, false); 4];
+    for slot in &mut settings {
+        let [open, filtering] = take_bytes::<2>(bytes)?;
+        *slot = (open != 0, filtering != 0);
+    }
+    Ok(crate::crafting::BookState {
+        known,
+        highlighted,
+        settings,
+    })
+}
+
+fn write_furnaces(
+    out: &mut Vec<u8>,
+    furnaces: &[([i32; 3], Snapshot)],
+    format: Format,
+) {
     out.extend((furnaces.len() as u16).to_be_bytes());
     for &(pos, items) in furnaces {
         write_container(out, pos, items.slots);
         for ticks in [items.burn_left, items.burn_total, items.progress] {
             out.extend(ticks.to_be_bytes());
         }
+        if matches!(format, Format::V11 | Format::V12) {
+            out.extend(items.cook_total.to_be_bytes());
+            out.push(items.bench);
+            out.push(u8::from(items.speed_fast));
+        }
     }
 }
 
-fn read_furnaces(bytes: &mut &[u8]) -> io::Result<Vec<([i32; 3], Snapshot)>> {
+fn read_furnaces(bytes: &mut &[u8], format: Format) -> io::Result<Vec<([i32; 3], Snapshot)>> {
     let furnace_count = u16::from_be_bytes(take_bytes(bytes)?) as usize;
     if furnace_count > MAX_FURNACES {
         return Err(invalid("invalid world save furnace count"));
@@ -657,12 +777,18 @@ fn read_furnaces(bytes: &mut &[u8]) -> io::Result<Vec<([i32; 3], Snapshot)>> {
     let mut prev: Option<[i32; 3]> = None;
     for _ in 0..furnace_count {
         let (pos, slots) = read_container(bytes)?;
-        let items = Snapshot {
+        let mut items = Snapshot {
             slots,
             burn_left: u16::from_be_bytes(take_bytes(bytes)?),
             burn_total: u16::from_be_bytes(take_bytes(bytes)?),
             progress: u16::from_be_bytes(take_bytes(bytes)?),
+            ..Snapshot::default()
         };
+        if matches!(format, Format::V11 | Format::V12) {
+            items.cook_total = u16::from_be_bytes(take_bytes(bytes)?);
+            items.bench = take_bytes::<1>(bytes)?[0];
+            items.speed_fast = take_bytes::<1>(bytes)?[0] != 0;
+        }
         if !items.valid() || prev.is_some_and(|last| last >= pos) {
             return Err(invalid("invalid furnace checkpoint"));
         }
@@ -726,4 +852,60 @@ fn busy() -> io::Error {
         io::ErrorKind::WouldBlock,
         "world save inventory transaction is completing",
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// V12 format selection and round-trip with BOTH the V11 furnace
+    /// extension state and the per-player `ServerRecipeBook` state: the
+    /// recipe-book check precedes the furnace check in `Items::format`, and
+    /// the V12 record must carry the furnace-extension fields too.
+    #[test]
+    fn v12_round_trip_furnace_extension_and_recipe_book() {
+        let mut items = Items::empty();
+        items.furnace_origin = Some([1, 2, 3]);
+        items.furnaces.push((
+            [1, 2, 3],
+            Snapshot {
+                cook_total: 7,
+                bench: 1,
+                speed_fast: true,
+                ..Snapshot::default()
+            },
+        ));
+        let uuid = [7u8; 16];
+        items.players.insert(uuid, Inventory::default());
+        items.player_survival.insert(
+            uuid,
+            SavedPlayerState {
+                recipe_book: crate::crafting::BookState {
+                    known: vec![0, 5, 72],
+                    highlighted: vec![5],
+                    settings: [(true, false), (false, true), (false, false), (true, true)],
+                },
+                ..SavedPlayerState::default()
+            },
+        );
+        let format = items.format(true);
+        assert_eq!(format, Format::V12, "recipe-book state forces V12");
+        let mut out = Vec::new();
+        items.encode(&mut out, true, format).expect("encode");
+        let decoded = Items::decode(&out, format).expect("decode");
+        assert_eq!(decoded.format(true), Format::V12);
+        let [(_, items)] = decoded.furnaces[..] else {
+            panic!("furnace extension must survive V12");
+        };
+        assert_eq!(items.cook_total, 7);
+        assert_eq!(items.bench, 1);
+        assert!(items.speed_fast);
+        let book = &decoded.player_survival[&uuid].recipe_book;
+        assert_eq!(book.known, vec![0, 5, 72]);
+        assert_eq!(book.highlighted, vec![5]);
+        assert_eq!(
+            book.settings,
+            [(true, false), (false, true), (false, false), (true, true)]
+        );
+    }
 }

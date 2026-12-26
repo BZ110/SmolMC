@@ -30,6 +30,7 @@ pub mod ops;
 mod packs;
 pub mod player;
 pub mod reader;
+pub(crate) mod recipe;
 pub mod registries;
 mod score_cmds;
 pub mod scoreboard;
@@ -432,6 +433,7 @@ static HANDLERS: &[(&str, Handler)] = &[
     ("pardon-ip", admin::pardon_ip),
     ("playsound", misc::playsound),
     ("random", misc::random),
+    ("recipe", recipe::recipe),
     ("reload", packs::reload),
     ("ride", handlers::ride),
     ("save-all", admin::save_all),

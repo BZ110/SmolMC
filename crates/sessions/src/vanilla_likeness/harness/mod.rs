@@ -1292,6 +1292,11 @@ async fn serve_post_login(
         .worlds
         .handle(instance)
         .map_err(|_| io::Error::other("unknown world"))?;
+    // Mirror `Service::handle`'s `LoginRules`: the game-rule flags come from
+    // the routed world's `GameRules` (a fresh joiner observes the current
+    // `limited_crafting` etc.). Default rule values keep these bytes
+    // identical to the previous `..Default::default()`.
+    let rules = crate::gamerules::of(instance);
     connection
         .outbound
         .send(&login::play_login_with_rules(
@@ -1303,6 +1308,9 @@ async fn serve_post_login(
             login::LoginRules {
                 // CMB-edge_death2-08: the harness join path carries the
                 // service's hardcore setting (identical bytes when false).
+                reduced_debug_info: rules.bool(crate::gamerules::Rule::ReducedDebugInfo),
+                show_death_screen: !rules.bool(crate::gamerules::Rule::ImmediateRespawn),
+                limited_crafting: rules.bool(crate::gamerules::Rule::LimitedCrafting),
                 hardcore: service.settings().hardcore,
                 ..Default::default()
             },

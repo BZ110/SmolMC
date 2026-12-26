@@ -684,6 +684,13 @@ pub enum PlayerOp {
     },
     /// `ServerboundPlayerCommandPacket` STOP_SLEEPING.
     StopSleeping,
+    /// `/recipe give|take <targets> <key|*>`: `ServerPlayer.awardRecipes`
+    /// / `resetRecipes` — display ids to unlock (with FLAG_NOTIFICATION |
+    /// FLAG_HIGHLIGHT) or to revoke.
+    RecipeBook {
+        give: Vec<u16>,
+        take: Vec<u16>,
+    },
     /// `/attribute <target> <attribute> base set <value>`: replaces the
     /// attribute base value (`AttributeCommand.setBaseValue`); the reply
     /// is whether the target member exists.
@@ -976,6 +983,8 @@ struct InstanceDir {
     /// text (no BE store exists).
     signs: HashMap<[i32; 3], crate::signs::SignState>,
     drops: items::Drops,
+    /// Campfire block entities (cooking/cooling tick pass).
+    campfires: crate::campfire::Campfires,
     sim: entities::SimEntities,
     /// `MapIndex.getNextMapId:21-34`: starts at -1 and pre-increments, so the
     /// first map of a fresh instance is id 0.
@@ -1213,6 +1222,9 @@ impl Directory {
             // entity tick this tick sees the ramp value its
             // own packets carry.
             index.env_tick(now);
+            // `CampfireBlock.getTicker` block-entity pass: cooks lit
+            // campfire food every tick, cools unlit progress by 2/tick.
+            index.campfire_tick(now);
             if now >= index.item_next {
                 index.item_tick(now);
                 index.sim_tick(now);
@@ -1675,6 +1687,7 @@ impl InstanceDir {
             subscribers: HashMap::new(),
             signs: HashMap::new(),
             drops: items::Drops::default(),
+            campfires: crate::campfire::Campfires::default(),
             sim: entities::SimEntities::default(),
             map_next_id: -1,
             maps: HashMap::new(),

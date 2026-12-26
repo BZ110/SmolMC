@@ -5802,7 +5802,15 @@ impl InstanceDir {
                     z: clicked[2].div_euclid(16),
                 });
             let fresh = (sequence > game.block_sequence || delayed) && subscribed;
-            game.block_sequence = game.block_sequence.max(sequence);
+            // `ServerGamePacketListenerImpl.handleUseItemOn` processes every
+            // packet: the anti-replay sequence tracks block-break progress
+            // (`ServerboundPlayerActionPacket`), not placements. Advancing it
+            // on `Place` would starve later legitimate `use_item_on`
+            // sequences after a placement (and make consecutive placements
+            // with one sequence impossible).
+            if !matches!(action, pvp::Action::Place { .. }) {
+                game.block_sequence = game.block_sequence.max(sequence);
+            }
             let clicked_mat = geometry.block(clicked);
             let bypass_use = source.state.crouching
                 && (game.inventory.main() != pvp::Item::Empty
@@ -5887,6 +5895,29 @@ impl InstanceDir {
                             "[System] The furnace is in use.",
                         ));
                     }
+                }
+                return Some(packets);
+            }
+            // `BrewingStandBlock.useWithoutItem`: right-clicking a brewing
+            // stand opens its menu (entry created lazily on first open).
+            if clicked_mat.info().name == "minecraft:brewing_stand"
+                && matches!(action, pvp::Action::Place { .. })
+                && !bypass_use
+            {
+                let mut packets = vec![
+                    play::block_correction(clicked, clicked_mat.state()),
+                    play::block_ack(sequence),
+                ];
+                if fresh
+                    && distance < 30.25
+                    && gameplay::block_in_reach(
+                        clicked,
+                        game.storage_position(),
+                        source.state.crouching,
+                    )
+                    && let Some(open) = game.open_brewing(clicked, Instant::now())
+                {
+                    packets.extend(open);
                 }
                 return Some(packets);
             }
@@ -6148,6 +6179,63 @@ impl InstanceDir {
                 };
                 held_slot_used = held_slot;
                 let held = game.inventory.slots[held_slot];
+                // `CampfireBlock.useItemOn` (`:77-105`): food placement is
+                // recipe-gated (creative exempt from consumption), shovels
+                // douse (`ItemTags.DOUSES_CAMPFIRES`). Other held items fall
+                // through to the ordinary placement chain below.
+                if clicked_mat.is_campfire()
+                    && fresh
+                    && distance < 30.25
+                    && geometry.base.bounds.contains(clicked)
+                    && held.id() != 0
+                {
+                    // Sync the mutated slot to the client mirror: the
+                    // `inventory_sync` core (items.rs:629-647), inlined
+                    // because the caller holds the game lock (a nested
+                    // `inventory_sync` would deadlock).
+                    let sync_inv = |game: &mut gameplay::State, packets: &mut Vec<Vec<u8>>| {
+                        let view = if game.crafting {
+                            let (limited, known) = game.book_gate();
+                            crate::crafting::personal_view(&game.inventory, limited, known)
+                        } else {
+                            game.inventory.slots
+                        };
+                        game.inventory.mark_synced(&view);
+                        packets.push(game.inventory_packet());
+                        packets.push(game.inventory.attributes(id));
+                    };
+                    if crate::campfire::douses_campfires(held) {
+                        let mut packets = vec![play::block_ack(sequence)];
+                        if self.campfires.douse(clicked) {
+                            packets.insert(
+                                0,
+                                play::block_correction(
+                                    clicked,
+                                    crate::campfire::doused_state(clicked_mat),
+                                ),
+                            );
+                            let wear = crate::enchant::process_durability(held, 1);
+                            game.inventory.slots[held_slot].wear(wear);
+                            game.inventory.changed();
+                            sync_inv(game, &mut packets);
+                        }
+                        return Some(packets);
+                    }
+                    if crate::campfire::is_campfire_food(held) {
+                        let mut packets = vec![
+                            play::block_correction(clicked, clicked_mat.state()),
+                            play::block_ack(sequence),
+                        ];
+                        if self.campfires.insert_food(clicked, held, Instant::now())
+                            && game.mode != 1
+                        {
+                            game.inventory.slots[held_slot].take(1);
+                            game.inventory.changed();
+                            sync_inv(game, &mut packets);
+                        }
+                        return Some(packets);
+                    }
+                }
                 if game.mode == 0
                     && clicked_mat == Material::Tnt
                     && held.id() == pvp::Item::FlintAndSteel.id()
@@ -6764,6 +6852,24 @@ impl InstanceDir {
                             {
                                 desired = Some(Material::furnace_facing((facing_dir + 2) & 3));
                             }
+                        } else if held.id() == pvp::Item::Campfire.id()
+                            || held.id() == pvp::Item::SoulCampfire.id()
+                        {
+                            // Campfires are not full cubes, so they fail the
+                            // strict `placeable()` rule below; vanilla places
+                            // them as ordinary BlockItems on a support.
+                            let name = if held.id() == pvp::Item::Campfire.id() {
+                                "minecraft:campfire"
+                            } else {
+                                "minecraft:soul_campfire"
+                            };
+                            if let Some(material) = Material::parse(name, None)
+                                && geometry.block(target).info().replaceable
+                                && !clicked_block.air()
+                                && !self.block_occupied(target)
+                            {
+                                desired = Some(material);
+                            }
                         } else if held.id() == pvp::Item::OakDoor.id() {
                             let above = [target[0], target[1] + 1, target[2]];
                             if geometry.block(target).info().replaceable
@@ -6874,7 +6980,12 @@ impl InstanceDir {
                     }) else {
                         return Some(packets);
                     };
-                    let edit = match furnaces.begin_edit(target, placing, Instant::now()) {
+                    let edit = match furnaces.begin_edit(
+                        target,
+                        placing,
+                        material.furnace_type().unwrap_or(0),
+                        Instant::now(),
+                    ) {
                         Ok(edit) => edit,
                         Err(crate::furnace::EditError::Capacity) => {
                             packets.extend(smolmc_protocol_777::presence::system(
@@ -6903,7 +7014,22 @@ impl InstanceDir {
                         ));
                         return Some(packets);
                     };
-                    Some(Box::new(super::items::FurnaceChange { edit, drops }))
+                    Some(Box::new(super::items::FurnaceChange {
+                        xp: edit.xp(),
+                        edit,
+                        drops,
+                    }))
+                } else {
+                    None
+                };
+                // `CampfireBlockEntity` lifecycle: placement registers a lit
+                // campfire; break deregisters it (the in-flight food drops via
+                // the normal loot path — `preRemoveSideEffects` drops
+                // contents; campfires award no XP).
+                let campfire = if material.is_campfire() {
+                    Some((target, true))
+                } else if old.is_campfire() {
+                    Some((target, false))
                 } else {
                     None
                 };
@@ -7129,6 +7255,7 @@ impl InstanceDir {
                         reservation,
                         chest,
                         furnace,
+                        campfire,
                         extra_drops,
                         block_sound,
                         hand_swing,
@@ -8790,14 +8917,46 @@ impl InstanceDir {
                 }
                 let old_main = g.inventory.main();
                 let mut packets = Vec::new();
+                let furnace_center = match &g.menu {
+                    Some(gameplay::OpenMenu::Furnace(menu)) => Some([
+                        menu.position()[0] as f64 + 0.5,
+                        menu.position()[1] as f64 + 0.5,
+                        menu.position()[2] as f64 + 0.5,
+                    ]),
+                    _ => None,
+                };
+                let mut furnace_xp = 0;
+                let mut award = None;
                 if g.menu_in_reach(source.state.crouching) {
-                    g.menu
+                    let limited = g.rules.bool(crate::gamerules::Rule::LimitedCrafting);
+                    let known: Vec<u16> = g.recipe_book.known.clone();
+                    let (xp, aw) = g
+                        .menu
                         .as_mut()
                         .unwrap()
-                        .click(&mut g.inventory, state, slot, button, kind);
+                        .click(
+                            &mut g.inventory,
+                            state,
+                            slot,
+                            button,
+                            kind,
+                            limited,
+                            &known,
+                        );
+                    furnace_xp = xp;
+                    award = aw;
                 } else if let Some(window) = g.close_menu() {
                     packets.push(pvp::close_menu(window));
                 }
+                // `ResultSlot.onTake` -> `awardUsedRecipes`: the crafted
+                // recipe unlocks (FLAG_NOTIFICATION | FLAG_HIGHLIGHT).
+                let mut unlock = Vec::new();
+                if let Some(id) = award
+                    && g.recipe_book.unlock(id)
+                {
+                    unlock = vec![crate::crafting::book_add(&[id])];
+                }
+                packets.extend(unlock);
                 if g.inventory.main() != old_main {
                     g.reset_charge(now);
                 }
@@ -8809,12 +8968,34 @@ impl InstanceDir {
                 packets.extend([g.inventory_packet(), g.inventory.attributes(id)]);
                 let equipment = g.inventory.equipment(id);
                 drop(game);
+                // `FurnaceResultSlot` -> `awardUsedRecipesAndPopExperience`:
+                // the popped experience spawns as orbs at the furnace centre.
+                if let (Some(pos), true) = (furnace_center, furnace_xp > 0) {
+                    self.sim_spawn_experience_orb(pos, furnace_xp);
+                }
                 self.critical(id, gameplay::Delivery::packets(None, packets));
                 self.broadcast_critical(id, vec![equipment], false);
             }
             pvp::Action::CloseMenu(window) => {
                 if game.menu.as_ref().is_some_and(|menu| menu.id() == window) {
                     game.close_menu();
+                    // `CraftingMenu.removed` -> `clearContainer` ->
+                    // `Inventory.placeItemBackInInventory`
+                    // (`Inventory.java:330-352`): stacks that fit no
+                    // storage slot become `ItemEntity`s via `player.drop`
+                    // (40-tick pickup delay).
+                    for stack in game.inventory.drain_crafting() {
+                        if let Some(r) = self.reserve_item(game.item_config) {
+                            let p = source.state.position;
+                            self.item_spawn(
+                                stack,
+                                [p[0], p[1] + 1.32, p[2]],
+                                [0., 0.1, 0.],
+                                std::time::Duration::from_secs(2),
+                                r,
+                            );
+                        }
+                    }
                     drop(game);
                     self.inventory_sync(id);
                 }
@@ -8843,6 +9024,16 @@ impl InstanceDir {
                     }
                     _ => return,
                 };
+                // `ServerPlaceRecipe.craft`: the recipe must be known in the
+                // player's `ServerRecipeBook` — the server validates
+                // unconditionally even with `LIMITED_CRAFTING` disabled
+                // (the client only ever sends known recipes).
+                let Ok(display) = u16::try_from(recipe) else {
+                    return;
+                };
+                if !game.recipe_book.contains(display) {
+                    return;
+                }
                 let old = game.inventory.main();
                 let ghost = grid.place_recipe(&mut game.inventory, window, recipe, max);
                 let changed = game.inventory.main() != old;
@@ -8859,6 +9050,25 @@ impl InstanceDir {
                 self.critical(id, gameplay::Delivery::packets(None, packets));
                 if let Some(equipment) = equipment {
                     self.broadcast_critical(id, vec![equipment], false);
+                }
+            }
+            pvp::Action::RecipeBookSettings { book, open, filtering } => {
+                // `handleRecipeBookChangeSettings`
+                // (`ServerGamePacketListenerImpl.java:594-604`): store the
+                // open/filtering flags per `RecipeBookType` ordinal (CRAFTING
+                // 0, FURNACE 1, BLAST_FURNACE 2, SMOKER 3); out-of-range
+                // types are ignored. No reply packet.
+                if let Ok(slot) = usize::try_from(book) {
+                    if slot < game.recipe_book.settings.len() {
+                        game.recipe_book.settings[slot] = (open, filtering);
+                    }
+                }
+            }
+            pvp::Action::RecipeBookSeen(recipe) => {
+                // `handleSeenRecipePacket` (`:584-592`):
+                // `removeHighlight` clears FLAG_HIGHLIGHT. No reply packet.
+                if let Ok(display) = u16::try_from(recipe) {
+                    game.recipe_book.seen(display);
                 }
             }
             pvp::Action::Dig { .. } | pvp::Action::Place { .. } => {
@@ -9635,6 +9845,7 @@ impl InstanceDir {
                 } else {
                     None
                 };
+                let mut book_packets: Vec<Vec<u8>> = Vec::new();
                 let dropped = match action {
                     pvp::Action::Click {
                         state,
@@ -9650,21 +9861,66 @@ impl InstanceDir {
                     pvp::Action::Click {
                         state,
                         slot,
+                        kind: 3,
+                        ..
+                    } if state >= 0 && (game.mode == 1 || game.mode == 3) => {
+                        // `AbstractContainerMenu.doClick` (:591-595):
+                        // `ContainerInput.CLONE` with infinite materials and
+                        // an empty cursor sets the carried stack to
+                        // `Slot.safeClone` (`Slot.java:127-131`: a
+                        // maxStackSize copy); the source slot is untouched.
+                        if game.inventory.cursor == pvp::Item::Empty
+                            && (5..46).contains(&slot)
+                            && game.inventory.slots[slot as usize] != pvp::Item::Empty
+                        {
+                            let stack = game.inventory.slots[slot as usize];
+                            game.inventory.cursor = stack.with_count(stack.max_count());
+                            game.inventory.changed();
+                        }
+                        pvp::Item::Empty
+                    }
+                    pvp::Action::Click {
+                        state,
+                        slot,
                         button,
                         kind,
                         ..
                     } if game.crafting && (0..5).contains(&slot) => {
-                        crate::crafting::Grid::Personal.click(
+                        let (limited, known) = game.book_gate();
+                        let known = known.to_vec();
+                        if let Some(display) = crate::crafting::Grid::Personal.click(
                             &mut game.inventory,
                             state,
                             slot as usize,
                             button,
                             kind,
-                        );
+                            limited,
+                            &known,
+                        ) && game.recipe_book.unlock(display)
+                        {
+                            book_packets.push(crate::crafting::book_add(&[display]));
+                        }
                         pvp::Item::Empty
                     }
                     pvp::Action::Close if game.crafting => {
                         game.close_menu();
+                        // `CraftingMenu.removed` -> `clearContainer` ->
+                        // `Inventory.placeItemBackInInventory`
+                        // (`Inventory.java:330-352`): stacks that fit no
+                        // storage slot become `ItemEntity`s via
+                        // `player.drop` (40-tick pickup delay).
+                        for stack in game.inventory.drain_crafting() {
+                            if let Some(r) = self.reserve_item(game.item_config) {
+                                let p = source.state.position;
+                                self.item_spawn(
+                                    stack,
+                                    [p[0], p[1] + 1.32, p[2]],
+                                    [0., 0.1, 0.],
+                                    std::time::Duration::from_secs(2),
+                                    r,
+                                );
+                            }
+                        }
                         pvp::Item::Empty
                     }
                     _ => game
@@ -9695,7 +9951,8 @@ impl InstanceDir {
                 // crafting grid is active.
                 let stale_click = click_state.is_some_and(|s| s != rev_before);
                 let view = if game.crafting {
-                    crate::crafting::personal_view(&game.inventory)
+                    let (limited, known) = game.book_gate();
+                    crate::crafting::personal_view(&game.inventory, limited, known)
                 } else {
                     game.inventory.slots
                 };
@@ -9727,6 +9984,7 @@ impl InstanceDir {
                 if let Some(attributes) = attributes {
                     own.push(attributes);
                 }
+                own.extend(book_packets);
                 self.critical(id, gameplay::Delivery::packets(None, own));
                 let mut bcast = vec![equipment];
                 if let Some(flag) = cancel_flag {

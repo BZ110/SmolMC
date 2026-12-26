@@ -110,6 +110,13 @@ pub enum Action {
         recipe: i32,
         max: bool,
     },
+    /// `ServerboundRecipeBookChangeSettingsPacket`: the `RecipeBookType`
+    /// varint plus the open/filtering flags (`handleRecipeBookChangeSettings`
+    /// `ServerGamePacketListenerImpl.java:594-604`).
+    RecipeBookSettings { book: i32, open: bool, filtering: bool },
+    /// `ServerboundSeenRecipePacket`: the display id whose highlight is
+    /// cleared (`handleSeenRecipePacket` `:584-592`).
+    RecipeBookSeen(i32),
     Respawn,
     ClientCommand,
     CreativeSlot {
@@ -431,6 +438,12 @@ pub fn decode(bytes: &[u8]) -> Result<Option<Action>, E> {
             };
             Action::EditBook { slot, title }
         }
+        0x2f => Action::RecipeBookSettings {
+            book: bounded(&mut r, i32::MAX)?,
+            open: r.boolean()?,
+            filtering: r.boolean()?,
+        },
+        0x30 => Action::RecipeBookSeen(bounded(&mut r, i32::MAX)?),
         _ => return Ok(None),
     };
     r.finish()?;
@@ -526,6 +539,15 @@ pub fn open_crafting_table(window: i32) -> Vec<u8> {
 }
 pub fn open_furnace(window: i32) -> Vec<u8> {
     open_menu(window, 14, b"Furnace")
+}
+pub fn open_blast_furnace(window: i32) -> Vec<u8> {
+    open_menu(window, 10, b"Blast Furnace")
+}
+pub fn open_smoker(window: i32) -> Vec<u8> {
+    open_menu(window, 22, b"Smoker")
+}
+pub fn open_brewing_stand(window: i32) -> Vec<u8> {
+    open_menu(window, 11, b"Brewing Stand")
 }
 pub fn menu_property(window: i32, property: i16, value: i16) -> Vec<u8> {
     let mut out = Encoder::new(0x13);

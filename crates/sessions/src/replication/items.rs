@@ -37,6 +37,9 @@ pub struct Outcome {
     pub reservation: Option<Reservation>,
     pub(super) chest: Option<Box<ChestChange>>,
     pub(super) furnace: Option<Box<FurnaceChange>>,
+    /// Campfire registry change from this block interaction:
+    /// (position, placing=true registers a lit campfire, false removes).
+    pub(super) campfire: Option<([i32; 3], bool)>,
     pub(super) extra_drops: Vec<([i32; 3], Item, Reservation)>,
     pub(super) hand_swing: Option<u8>,
     pub(super) block_sound: Option<(&'static str, [i32; 3])>,
@@ -67,6 +70,8 @@ pub(super) struct ChestChange {
 pub(super) struct FurnaceChange {
     pub edit: crate::furnace::Edit,
     pub drops: Vec<(Item, Reservation)>,
+    /// Stored `recipesUsed` experience (`preRemoveSideEffects` pops it).
+    pub xp: i32,
 }
 /// Reserved directory capacity makes commit effects independent of socket IO.
 pub(crate) struct Completion {
@@ -426,6 +431,40 @@ impl InstanceDir {
             .insert(id);
         self.item_publish(id, true);
     }
+
+    /// `CampfireBlock.getTicker` world pass (`CampfireBlock.java:268-282`):
+    /// advance every registered campfire and eject finished food as
+    /// ItemEntities (`cookTick` -> `Containers.dropItemStack`,
+    /// `CampfireBlockEntity.java:58-88`). No XP is awarded (scout trace:
+    /// the recipe `experience` field is furnace-only).
+    pub(super) fn campfire_tick(&mut self, now: Instant) {
+        if self.campfires.is_empty() {
+            return;
+        }
+        let ejected = self.campfires.tick(now);
+        if ejected.is_empty() {
+            return;
+        }
+        let config = self
+            .members
+            .values()
+            .find_map(|m| m.game.as_ref())
+            .map(|g| g.lock().unwrap().item_config)
+            .unwrap_or_default();
+        for (pos, stack) in ejected {
+            let center = [
+                pos[0] as f64 + 0.5,
+                pos[1] as f64 + 0.5,
+                pos[2] as f64 + 0.5,
+            ];
+            if let Some(reservation) = self.reserve_item(config) {
+                // `Containers.dropItemStack` (`Containers.java:38-55`):
+                // block-centre spawn; the random offset/triangle velocity is
+                // cosmetic and not modelled.
+                self.item_spawn(stack, center, [0.0; 3], Duration::from_millis(500), reservation);
+            }
+        }
+    }
     fn item_publish(&mut self, id: i32, moved: bool) {
         let item = &self.drops.entities[&id];
         let pos = cell(item.position);
@@ -597,7 +636,8 @@ impl InstanceDir {
         // CUR-01: a full-content send forces the whole window-0 remote view
         // (`sendInitialData` → `RemoteSlot.force`), so the next click diffs.
         let view = if g.crafting {
-            crate::crafting::personal_view(&g.inventory)
+            let (limited, known) = g.book_gate();
+            crate::crafting::personal_view(&g.inventory, limited, known)
         } else {
             g.inventory.slots
         };
@@ -616,6 +656,18 @@ impl InstanceDir {
         }
     }
     pub(super) fn block_committed(&mut self, recipient: Option<i32>, ok: bool, outcome: Outcome) {
+        if ok
+            && let Some((pos, placing)) = outcome.campfire
+        {
+            // `CampfireBlockEntity` lifecycle: placement registers a lit
+            // campfire, break (`preRemoveSideEffects`) deregisters it (the
+            // in-flight food drops via the normal loot path).
+            if placing {
+                self.campfires.place(pos, Instant::now());
+            } else {
+                self.campfires.remove(pos);
+            }
+        }
         if ok
             && outcome.loot != Item::Empty
             && let Some(r) = outcome.reservation
@@ -652,6 +704,15 @@ impl InstanceDir {
         }
         if ok && let Some(change) = outcome.furnace {
             spawn_spread(self, outcome.pos, change.drops);
+            // `AbstractFurnaceBlockEntity.preRemoveSideEffects`
+            // (:452-460): the stored recipesUsed experience pops as
+            // experience orbs at the block centre.
+            if change.xp > 0 {
+                self.sim_spawn_experience_orb(
+                    outcome.pos.map(|v| f64::from(v) + 0.5),
+                    change.xp,
+                );
+            }
         }
         if ok {
             for (pos, stack, reservation) in outcome.extra_drops {
@@ -875,12 +936,32 @@ impl InstanceDir {
             }
             let equipment = game.inventory.equipment(player);
             let item = self.drops.entities.get_mut(&id).unwrap();
+            let picked_id = item.stack.id();
             let before = item.stack.count();
             item.stack = game.inventory.insert(item.stack);
             let got = before - item.stack.count();
             let empty = item.stack == Item::Empty;
             let equip_changed = equipment != game.inventory.equipment(player);
+            // `ItemEntity.playerTouch` -> `Player` advancements
+            // (`CriteriaTriggers.INVENTORY_CHANGED`): an actual pickup
+            // (got > 0) unlocks every display listing the item as an
+            // ingredient (`advancement/recipes/*`), with the per-entry
+            // `showNotification` flags and `replace = false`.
+            let unlocked: Vec<u16> = if got > 0 {
+                crate::crafting::unlocked_by(picked_id)
+                    .into_iter()
+                    .filter(|&display| game.recipe_book.unlock(display))
+                    .collect()
+            } else {
+                Vec::new()
+            };
             drop(game);
+            if !unlocked.is_empty() {
+                self.item_packets
+                    .entry(player)
+                    .or_default()
+                    .push(crate::crafting::book_add(&unlocked));
+            }
             if got == 0 {
                 continue;
             }

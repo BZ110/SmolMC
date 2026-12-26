@@ -16,12 +16,17 @@ async fn check_brew_mix(input_potion: &str, reagent: &str, want_potion: &str) {
     s.grant_operator(&a).await;
     let pos = [2, 64, 0];
     s.fixture_block(pos, "brewing_stand", &[]).await;
-    // Give blaze_powder (fuel), reagent, and input potion via /give with exact potion_contents component.
+    // Exact-slot fixture for reagent + fuel: /give merges compatible stacks
+    // (Inventory::insert -> insert_slots), so with a blaze_powder reagent the
+    // two blaze_powder /gives would collapse into one stack and starve the
+    // fuel slot. fixture_inventory sets distinct slots without merging;
+    // the input potion is /given LAST (the fixture clears the inventory),
+    // and its /give path records the potion_kinds side-table entry the
+    // stand copies on quick-move (brewing lookup reads stand.kinds).
+    // Menu slots 32/33/34 map to player slots 36/37/38 (potion/reagent/fuel).
+    s.fixture_inventory(&a, &[(37, reagent, 1), (38, "blaze_powder", 1)])
+        .await;
     a.send(out::chat_command(&format!("give Alchemist minecraft:potion[minecraft:potion_contents={{potion:\"minecraft:{input_potion}\"}}] 1")));
-    a.send(out::chat_command(&format!(
-        "give Alchemist minecraft:{reagent} 1"
-    )));
-    a.send(out::chat_command("give Alchemist minecraft:blaze_powder 1"));
     s.tick(3).await;
     let mark = a.mark();
     use_on(&a, pos, 1, face_center(1), 1);
@@ -36,12 +41,20 @@ async fn check_brew_mix(input_potion: &str, reagent: &str, want_potion: &str) {
         panic!("brewing_stand menu never opened for {input_potion}+{reagent}->{want_potion}")
     });
     // BrewingStandMenu slots: 0..=2 bottles, 3 ingredient, 4 fuel, 5..=31 main, 32..=40 hotbar.
-    // Quick-move hotbar slots 32, 33, 34 into bottle(0), ingredient(3), fuel(4).
-    for slot in [32_i16, 33, 34] {
+    // Quick-move hotbar slot 32 (potion) into bottle 0 and slot 33 (reagent)
+    // into ingredient slot 3; place the blaze_powder fuel with the number-key
+    // SWAP click (stand slot 4 <-> hotbar 38): the quick-move scan checks the
+    // ingredient slot before the fuel slot and would swallow a blaze fuel
+    // (vanilla's quickMoveStack tries the fuel slot first for BREWING_FUEL
+    // items, BrewingStandMenu.java:72-76).
+    for slot in [32_i16, 33] {
         let st_id = a.st().window_state;
         a.send(out::container_click(wid, st_id, slot, 0, 1, &[], None));
         s.tick(1).await;
     }
+    let st_id = a.st().window_state;
+    a.send(out::container_click(wid, st_id, 4, 2, 2, &[], None));
+    s.tick(1).await;
     // Wait 400 brewing ticks + 5 margin.
     s.tick(405).await;
     let out_stack = a.st().window_items.first().cloned().unwrap_or_default();

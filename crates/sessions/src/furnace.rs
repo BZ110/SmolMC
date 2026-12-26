@@ -1,7 +1,7 @@
 //! Bounded, world-local furnaces. Cooking advances from elapsed time on access,
 //! save, lighting reconciliation, or a progress update for the current viewer.
 use crate::{
-    crafting::{LOGS, PLANKS},
+    crafting_db,
     inventory::{Inventory, apply_drag, insert_slots, pickup_all, pickup_stack},
 };
 use smolmc_protocol_777::pvp::{self, Item};
@@ -21,47 +21,73 @@ const FUEL: usize = 1;
 const OUTPUT: usize = 2;
 const SLOTS: usize = 3;
 const MENU_SIZE: usize = SLOTS + 36;
-const COOK_TICKS: u16 = 200;
 const TICK: Duration = Duration::from_millis(50);
-const REFRESH: Duration = Duration::from_millis(250);
 pub(crate) const MAX_FURNACES: usize = 64;
 #[cfg(test)]
 pub(crate) const LIT_STATE: i32 = 6883;
 pub(crate) const LIT_EMISSION: u8 = 13;
 
-fn product(item: Item) -> Option<Item> {
-    let id = match item.id() {
-        62 => 1,                          // cobblestone -> stone
-        1017 => 1018,                     // raw iron -> iron ingot
-        1019 => 1020,                     // raw copper -> copper ingot
-        1021 => 1022,                     // raw gold -> gold ingot
-        1097 => 1098,                     // porkchop -> cooked porkchop
-        1260 => 1261,                     // beef -> cooked beef
-        1379 => 1380,                     // potato -> baked potato
-        1415 => 1416,                     // mutton -> cooked mutton
-        88 | 91 => 231,                   // sand and red sand -> glass
-        id if LOGS.contains(&id) => 1011, // supported oak logs and wood -> charcoal
-        _ => return None,
-    };
-    Item::new(id, 1, 0)
-}
-
+/// The recipe-book furnace-input list: every smelting input of the furnace
+/// bench (`AbstractFurnaceBlockEntity`'s quickCheck recipe set), sent in the
+/// UpdateRecipes packet on join and config changes.
 pub(crate) fn furnace_inputs() -> Vec<u8> {
-    let mut items = Vec::with_capacity(10 + LOGS.len());
-    items.extend_from_slice(&[62, 88, 91, 1017, 1019, 1021, 1097, 1260, 1379, 1415]);
-    items.extend_from_slice(LOGS);
-    smolmc_protocol_777::recipes::furnace_inputs(&items)
+    let mut inputs: Vec<i32> = crafting_db::SMELTING
+        .iter()
+        .filter(|r| r.bench == 0)
+        .map(|r| r.input)
+        .collect();
+    inputs.sort_unstable();
+    inputs.dedup();
+    smolmc_protocol_777::recipes::furnace_inputs(&inputs)
 }
 
-fn fuel(item: Item) -> u16 {
-    match item.id() {
-        112 => 16000,
-        1010 | 1011 => 1600,
-        1060 => 100,
-        // Crimson and warped planks are nonflammable.
-        id if LOGS.contains(&id) || PLANKS[..11].contains(&id) => 300,
-        _ => 0,
+/// Vanilla `AbstractFurnaceBlockEntity` cooking, driven by the generated
+/// recipe/fuel database (`crafting_db`, derived from the vanilla 26.3 data):
+/// `product` is `quickCheck.getRecipeFor(SingleRecipeInput)` per bench,
+/// `fuel` resolves the `cooking_fuel` component burn time (the fast variant
+/// for blast furnace and smoker — `predicate/block/fast_cooking.json`).
+fn product(item: Item, bench: u8) -> Option<&'static crafting_db::SmeltRecipe> {
+    crafting_db::SMELTING
+        .iter()
+        .find(|r| r.bench == bench && r.input == item.id())
+}
+
+/// `getTotalCookTime`: `ceil(cookingTime / speedMultiplier)` — `fast` is
+/// the persisted `speedMultiplier > 1` state (set on every lighting from
+/// the block context; smoker and blast furnace resolve the fast value).
+/// `createExperience` (`AbstractFurnaceBlockEntity.java:429-436`):
+/// `Mth.floor(amount * experience)` per recipesUsed entry, summed. LIMIT:
+/// the fractional `+1` chance (level RNG) is not modelled.
+fn used_xp(used: &[(u16, u32)]) -> i32 {
+    let mut xp = 0;
+    for &(idx, count) in used {
+        if let Some(recipe) = crafting_db::SMELTING.get(idx as usize) {
+            xp += ((count as f32) * recipe.xp) as i32;
+        }
     }
+    xp
+}
+
+fn total_cook(cook: i32, bench: u8, fast: bool) -> u16 {
+    let speed = if fast && bench != 0 {
+        crafting_db::SPEED_FAST
+    } else {
+        crafting_db::SPEED_NORMAL
+    };
+    ((cook as f32 / speed) as f64).ceil() as u16
+}
+
+/// `(burn_time, remainder_item_id)` for the fuel stack on this bench.
+fn fuel(item: Item, bench: u8) -> (u16, i32) {
+    crafting_db::FUELS
+        .iter()
+        .find(|f| f.item == item.id())
+        .map_or((0, 0), |f| {
+            (
+                (if bench != 0 { f.burn_fast } else { f.burn }) as u16,
+                f.remainder,
+            )
+        })
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -69,28 +95,51 @@ pub(crate) struct Snapshot {
     pub slots: [Item; SLOTS],
     pub burn_left: u16,
     pub burn_total: u16,
+    /// `cookingTimer` (data 2).
     pub progress: u16,
+    /// `cookingTotalTime` (data 3): `setItem` sets it on every input change
+    /// (`getTotalCookTime`, defaulting to 200 with no recipe); lighting
+    /// rescales it with the bench speed ratio.
+    pub cook_total: u16,
+    /// 0 furnace, 1 blast_furnace, 2 smoker (`Material::furnace_type`).
+    pub bench: u8,
+    /// `speedMultiplier > 1`: set on every lighting from the fuel's
+    /// `cooking_fuel` speed resolved in the block context (smoker and blast
+    /// furnace resolve the fast multiplier); persists until replaced.
+    pub speed_fast: bool,
+    /// `recipesUsed` (`AbstractFurnaceBlockEntity.java:79`): completed cooks
+    /// per smelting recipe index, awarded as experience on result take.
+    /// LIMIT: capped at 8 distinct recipes (vanilla's map is unbounded) and
+    /// not persisted (vanilla NBT `RecipesUsed`).
+    pub used: [(u16, u32); 8],
 }
 
 impl Snapshot {
     pub fn valid(&self) -> bool {
         let [input, fuel_stack, output] = self.slots;
-        matches!(self.burn_total, 0 | 100 | 300 | 1600 | 16000)
+        self.bench <= 2
+            && self.burn_total <= 20_000 // max fuel burn (lava bucket)
             && self.burn_left <= self.burn_total
-            && self.progress < COOK_TICKS
+            && (self.cook_total == 0 || self.progress <= self.cook_total)
             && (self.progress == 0 || self.ready_product().is_some())
-            && (input == Item::Empty || product(input).is_some())
-            && (fuel_stack == Item::Empty || fuel(fuel_stack) > 0)
-            && matches!(
-                output.id(),
-                0 | 1 | 231 | 1011 | 1018 | 1020 | 1022 | 1098 | 1261 | 1380 | 1416
-            )
+            && (input == Item::Empty || product(input, self.bench).is_some())
+            && (fuel_stack == Item::Empty
+                || fuel(fuel_stack, self.bench).0 > 0
+                || fuel_stack.id() == crafting_db::BUCKET)
+            && (output == Item::Empty
+                || product(input, self.bench).is_none_or(|r| {
+                    let result = Item::new(r.result, r.count as u8, 0)
+                        .expect("smelting result in registry");
+                    output.compatible(result)
+                }))
     }
 
     fn ready_product(&self) -> Option<Item> {
-        let result = product(self.slots[INPUT])?;
+        let recipe = product(self.slots[INPUT], self.bench)?;
+        let result = Item::new(recipe.result, recipe.count as u8, 0)?;
         let output = self.slots[OUTPUT];
-        (output == Item::Empty || output.compatible(result) && output.count() < output.max_count())
+        (output == Item::Empty
+            || output.compatible(result) && output.count() + result.count() <= 64.min(result.max_count()))
             .then_some(result)
     }
 
@@ -99,7 +148,7 @@ impl Snapshot {
             self.burn_left as i16,
             self.burn_total as i16,
             self.progress as i16,
-            COOK_TICKS as i16,
+            self.cook_total as i16,
         ]
     }
 
@@ -108,16 +157,34 @@ impl Snapshot {
     }
 
     fn can_ignite(&self) -> bool {
-        self.ready_product().is_some() && fuel(self.slots[FUEL]) > 0
+        self.ready_product().is_some() && fuel(self.slots[FUEL], self.bench).0 > 0
     }
 
+    /// `AbstractFurnaceBlockEntity.setItem(0, ..)`: a different (or empty)
+    /// input stack resets `cookingTotalTime` (recipe lookup at the current
+    /// speed, default 200) and zeroes `cookingTimer`.
+    fn note_input_set(&mut self, old: Item) {
+        let new = self.slots[INPUT];
+        let same = new != Item::Empty && old.compatible(new);
+        if !same {
+            let fast = self.speed_fast;
+            self.cook_total = (new.id() == 0)
+                .then_some(200)
+                .or_else(|| product(new, self.bench).map(|r| total_cook(r.cook, self.bench, fast)))
+                .unwrap_or(200);
+            self.progress = 0;
+        }
+    }
+
+    /// `AbstractFurnaceBlockEntity.serverTick`, batched over elapsed ticks.
+    /// The lighting tick already counts as cooking tick 1, so an item
+    /// completes `cook_total - 1` ticks after the tick `litTimeRemaining`
+    /// first turned nonzero.
     fn advance(&mut self, updated: &mut Instant, now: Instant) {
         let elapsed = now.saturating_duration_since(*updated).as_millis() / TICK.as_millis();
         if elapsed == 0 {
             return;
         }
-        // With one input stack, all possible work fits within 64 cooks and
-        // a single remaining fuel burn. No per-tick catch-up loop is needed.
         let mut ticks = elapsed.min(u128::from(u16::MAX)) as u16;
         *updated = if elapsed > u128::from(u16::MAX) {
             now
@@ -125,28 +192,117 @@ impl Snapshot {
             *updated + TICK * u32::from(ticks)
         };
         while ticks > 0 {
-            let Some(result) = self.ready_product() else {
-                self.burn_left = self.burn_left.saturating_sub(ticks);
-                self.progress = 0;
-                break;
-            };
-            if self.burn_left == 0 {
-                let duration = fuel(self.slots[FUEL]);
-                if duration == 0 {
-                    self.progress = self.progress.saturating_sub(ticks.saturating_mul(2));
+            ticks -= 1;
+            // `if (litTimeRemaining > 0) { wasLit = true; --litTimeRemaining;
+            // isLit = litTimeRemaining > 0; }`
+            let mut is_lit = false;
+            if self.burn_left > 0 {
+                self.burn_left -= 1;
+                is_lit = self.burn_left > 0;
+            }
+            let has_ingredient = self.slots[INPUT].id() != 0;
+            let has_fuel = self.slots[FUEL].id() != 0;
+            if !is_lit && (!has_fuel || !has_ingredient) {
+                if self.progress > 0 {
+                    self.progress = self.progress.saturating_sub(2).min(self.cook_total);
+                }
+                if self.progress == 0 {
+                    // Nothing left that any further tick can change before
+                    // the next input edit: the remainder is a no-op.
                     break;
                 }
-                self.slots[FUEL].take(1);
-                self.burn_total = duration;
-                self.burn_left = duration;
+                continue;
             }
-            let step = ticks.min(self.burn_left).min(COOK_TICKS - self.progress);
-            ticks -= step;
-            self.burn_left -= step;
-            self.progress += step;
-            if self.progress == COOK_TICKS {
-                self.slots[INPUT].take(1);
-                self.slots[OUTPUT] = result.with_count(self.slots[OUTPUT].count() + 1);
+            if !has_ingredient {
+                self.progress = 0;
+                continue;
+            }
+            // `quickCheck.getRecipeFor` — a missing recipe leaves the state
+            // untouched (the timer is NOT reset).
+            let Some(recipe) = product(self.slots[INPUT], self.bench) else {
+                continue;
+            };
+            // Snapshots assembled outside `setItem` (save migration, direct
+            // construction) may lack a total; `getTotalCookTime` falls back
+            // to the recipe's own time at the persisted speed.
+            if self.cook_total == 0 {
+                self.cook_total = total_cook(recipe.cook, self.bench, self.speed_fast);
+            }
+            let burn_result =
+                Item::new(recipe.result, recipe.count as u8, 0).expect("smelting result in registry");
+            let output = self.slots[OUTPUT];
+            if !(output.id() == 0
+                || (output.compatible(burn_result)
+                    && output.count() + burn_result.count() <= 64.min(burn_result.max_count())))
+            {
+                // `canBurn` false: `cookingTimer = 0`.
+                self.progress = 0;
+                continue;
+            }
+            if !is_lit {
+                let (duration, remainder) = fuel(self.slots[FUEL], self.bench);
+                if duration > 0 {
+                    // `consumeFuel`: shrink by one; an emptied stack takes
+                    // the craftRemainder (lava bucket -> bucket).
+                    self.slots[FUEL].take(1);
+                    if self.slots[FUEL].id() == 0 && remainder != 0 {
+                        self.slots[FUEL] = Item::new(remainder, 1, 0).expect("remainder in registry");
+                    }
+                    self.burn_total = duration;
+                    self.burn_left = duration;
+                    // `speedMultiplier = getSpeedMultiplier(level, fuel)`:
+                    // the block-context conditional resolves the fast
+                    // multiplier on smoker and blast furnace.
+                    self.speed_fast = self.bench != 0;
+                    is_lit = true;
+                    if self.cook_total > 0 && self.progress < self.cook_total {
+                        let ratio = self.progress as f32 / self.cook_total as f32;
+                        self.cook_total = total_cook(recipe.cook, self.bench, true);
+                        self.progress = (ratio * self.cook_total as f32).ceil() as u16;
+                    }
+                }
+            }
+            if is_lit {
+                self.progress += 1;
+                if self.progress >= self.cook_total {
+                    self.progress = 0;
+                    self.cook_total = total_cook(recipe.cook, self.bench, true);
+                    // `burn()`: empty result slot takes the stack, otherwise
+                    // it grows by the result count; the input shrinks by one.
+                    if self.slots[OUTPUT].id() == 0 {
+                        self.slots[OUTPUT] = burn_result;
+                    } else {
+                        self.slots[OUTPUT] = self.slots[OUTPUT].with_count(
+                            self.slots[OUTPUT].count() + burn_result.count(),
+                        );
+                    }
+                    let input = self.slots[INPUT];
+                    self.slots[INPUT].take(1);
+                    // Wet sponge under a water bucket in the fuel slot.
+                    if input.id() == crate::crafting_db::WET_SPONGE
+                        && self.slots[FUEL].id() == crate::crafting_db::BUCKET
+                    {
+                        self.slots[FUEL] = Item::new(crate::crafting_db::WATER_BUCKET, 1, 0)
+                            .expect("water_bucket in registry");
+                    }
+                    // `setRecipeUsed` (`AbstractFurnaceBlockEntity.java:380-387`):
+                    // every completed cook accumulates `recipesUsed +1` for
+                    // the recipe; `FurnaceResultSlot` awards and clears them
+                    // on result take.
+                    if let Some(idx) = crafting_db::SMELTING
+                        .iter()
+                        .position(|r| std::ptr::eq(r, recipe))
+                        .filter(|&i| i <= u16::MAX as usize)
+                        .map(|i| i as u16)
+                    {
+                        if let Some(pos) = self.used.iter().position(|(id, _)| *id == idx) {
+                            self.used[pos].1 = self.used[pos].1.saturating_add(1);
+                        } else if let Some(pos) = self.used.iter().position(|&(_, n)| n == 0) {
+                            self.used[pos] = (idx, 1);
+                        }
+                    }
+                }
+            } else {
                 self.progress = 0;
             }
         }
@@ -170,7 +326,9 @@ pub(crate) enum EditError {
 struct Entry {
     items: Snapshot,
     updated: Instant,
-    viewing: bool,
+    /// Open viewer count (`AbstractFurnaceBlockEntity` is shared by every
+    /// open `AbstractFurnaceMenu`; vanilla has no single-viewer lock).
+    viewers: u32,
     editing: bool,
 }
 
@@ -179,7 +337,7 @@ impl Entry {
         Self {
             items,
             updated: now,
-            viewing: false,
+            viewers: 0,
             editing: false,
         }
     }
@@ -401,9 +559,11 @@ impl Furnaces {
         self: &Arc<Self>,
         at: [i32; 3],
         placing: bool,
+        bench: u8,
         now: Instant,
     ) -> Result<Edit, EditError> {
         let mut state = self.state.lock().unwrap();
+        let mut xp = 0;
         let slots = if placing {
             if state.entries.contains_key(&at) || state.placing.contains(&at) {
                 return Err(EditError::Busy);
@@ -417,18 +577,25 @@ impl Furnaces {
             let Some(entry) = state.entries.get_mut(&at) else {
                 return Err(EditError::Unavailable);
             };
-            if entry.viewing || entry.editing {
+            // `AbstractFurnaceBlockEntity.preRemoveSideEffects` runs on break
+            // even while viewers have the menu open (they close through
+            // `stillValid`/`menu_in_reach`), so open viewers do NOT block the
+            // edit; a concurrent terrain edit does.
+            if entry.editing {
                 return Err(EditError::Busy);
             }
             entry.advance(now);
             entry.editing = true;
+            xp = used_xp(&entry.items.used);
             entry.items.slots
         };
         Ok(Edit {
             furnaces: Arc::clone(self),
             position: at,
             placing,
+            bench,
             slots,
+            xp,
             committed: AtomicBool::new(false),
         })
     }
@@ -436,17 +603,17 @@ impl Furnaces {
     pub fn open(self: &Arc<Self>, at: [i32; 3], id: i32, now: Instant) -> Option<Menu> {
         let mut state = self.state.lock().unwrap();
         let entry = state.entries.get_mut(&at)?;
-        if entry.viewing || entry.editing {
+        if entry.editing {
             return None;
         }
-        entry.viewing = true;
+        entry.viewers += 1;
         entry.advance(now);
         Some(Menu {
             id,
             furnaces: Arc::clone(self),
             position: at,
             shown: entry.items,
-            refresh_at: now + REFRESH,
+            shown_data: entry.items.properties(),
         })
     }
 
@@ -463,8 +630,18 @@ pub(crate) struct Edit {
     furnaces: Arc<Furnaces>,
     position: [i32; 3],
     placing: bool,
+    bench: u8,
     pub slots: [Item; SLOTS],
+    /// Stored `recipesUsed` XP at edit start (`preRemoveSideEffects` pops it
+    /// as experience orbs when a breaking edit commits).
+    xp: i32,
     committed: AtomicBool,
+}
+
+impl Edit {
+    pub fn xp(&self) -> i32 {
+        self.xp
+    }
 }
 
 impl Edit {
@@ -476,9 +653,16 @@ impl Edit {
         let mut state = self.furnaces.state.lock().unwrap();
         if self.placing {
             state.placing.remove(&self.position);
-            state
-                .entries
-                .insert(self.position, Entry::new(Snapshot::default(), now));
+            state.entries.insert(
+                self.position,
+                Entry::new(
+                    Snapshot {
+                        bench: self.bench,
+                        ..Snapshot::default()
+                    },
+                    now,
+                ),
+            );
         } else {
             state.entries.remove(&self.position);
             state.published_lit.remove(&self.position);
@@ -508,7 +692,9 @@ pub(crate) struct Menu {
     furnaces: Arc<Furnaces>,
     position: [i32; 3],
     shown: Snapshot,
-    refresh_at: Instant,
+    /// The data values the client last received (`ContainerSynchronizer`
+    /// baseline): data and contents diffs both broadcast every tick.
+    shown_data: [i16; 4],
 }
 
 impl Menu {
@@ -536,10 +722,14 @@ impl Menu {
     }
 
     pub fn initial(&self, player: &Inventory) -> Vec<Vec<u8>> {
-        let mut packets = vec![
-            pvp::open_furnace(self.id),
-            self.contents_with(player, self.shown),
-        ];
+        // The menu type mirrors the bench block (`MENUS` registry: furnace
+        // 14, blast_furnace 10, smoker 22).
+        let open = match self.shown.bench {
+            1 => pvp::open_blast_furnace(self.id),
+            2 => pvp::open_smoker(self.id),
+            _ => pvp::open_furnace(self.id),
+        };
+        let mut packets = vec![open, self.contents_with(player, self.shown)];
         packets.extend(
             self.shown
                 .properties()
@@ -555,61 +745,54 @@ impl Menu {
         player: &mut Inventory,
         now: Instant,
     ) -> (Option<Instant>, Vec<Vec<u8>>) {
-        let Some(items) = self
-            .furnaces
-            .state
-            .lock()
-            .unwrap()
-            .entries
-            .get(&self.position)
-            .map(|entry| entry.items)
-        else {
-            return (None, Vec::new());
-        };
-        if !items.active()
-            && items.slots == self.shown.slots
-            && items.properties() == self.shown.properties()
-        {
-            return (None, Vec::new());
-        }
-        if now < self.refresh_at {
-            return (Some(self.refresh_at), Vec::new());
-        }
         let Some(current) = self.furnaces.snapshot_at(self.position, now) else {
             return (None, Vec::new());
         };
         let mut packets = Vec::new();
+        // `ContainerSynchronizer.syncChanges`: data value diffs are
+        // broadcast every tick.
+        for (i, (now_value, shown_value)) in current
+            .properties()
+            .into_iter()
+            .zip(self.shown_data)
+            .enumerate()
+        {
+            if now_value != shown_value {
+                packets.push(pvp::menu_property(self.id, i as i16, now_value));
+                self.shown_data[i] = now_value;
+            }
+        }
+        // `ServerPlayer.broadcastChanges`: contents diffs broadcast every
+        // tick as well, so the result appears on the completion tick.
         if current.slots != self.shown.slots {
             player.changed();
             packets.push(self.contents_with(player, current));
         }
-        for (i, (current, previous)) in current
-            .properties()
-            .into_iter()
-            .zip(self.shown.properties())
-            .enumerate()
-        {
-            if current != previous {
-                packets.push(pvp::menu_property(self.id, i as i16, current));
-            }
-        }
         self.shown = current;
-        self.refresh_at = now + REFRESH;
-        (current.active().then_some(self.refresh_at), packets)
+        // An active furnace changes every tick (`ContainerSynchronizer`
+        // cadence): wake the viewer loop each tick so data and contents
+        // diffs stay tick-exact.
+        (current.active().then_some(now + TICK), packets)
     }
 
-    pub fn click(&mut self, player: &mut Inventory, state: i32, slot: i16, button: u8, kind: u8) {
+    /// Returns the stored `recipesUsed` experience popped by a result-slot
+    /// take (`FurnaceResultSlot.onTake`/`onQuickCraft` ->
+    /// `awardUsedRecipesAndPopExperience`), for the caller to spawn as
+    /// experience orbs at the furnace.
+    pub fn click(&mut self, player: &mut Inventory, state: i32, slot: i16, button: u8, kind: u8) -> i32 {
         if state < 0 {
-            return;
+            return 0;
         }
         let mut guard = self.furnaces.state.lock().unwrap();
         let Some(entry) = guard.entries.get_mut(&self.position) else {
-            return;
+            return 0;
         };
         entry.advance(Instant::now());
         let items = &mut entry.items;
         let before = items.slots;
+        let bench = items.bench;
         let was_active = items.active();
+        let mut took_output = false;
         let changed = if kind == 5 {
             let mut drag = std::mem::take(&mut player.drag);
             let mut cursor = player.cursor;
@@ -621,8 +804,12 @@ impl Menu {
                 button,
                 &mut access,
                 |idx, item| match idx {
-                    INPUT => product(item).is_some(),
-                    FUEL => fuel(item) > 0,
+                    // `canPlaceItem(0, ..)`: the ingredient slot takes any
+                    // item; the recipe check happens in `serverTick`.
+                    INPUT => true,
+                    // `canPlaceItem(1, ..)`: cooking fuel, or a bucket
+                    // (wet-sponge drying).
+                    FUEL => fuel(item, bench).0 > 0 || item.id() == crafting_db::BUCKET,
                     OUTPUT => false,
                     _ => true,
                 },
@@ -633,7 +820,7 @@ impl Menu {
         } else {
             player.clear_drag();
             if !(0..MENU_SIZE as i16).contains(&slot) {
-                return;
+                return 0;
             }
             let index = slot as usize;
             match (kind, index) {
@@ -646,6 +833,7 @@ impl Menu {
                         let taken = output.take(output.max_count() - cursor.count());
                         if taken != Item::Empty {
                             player.cursor = taken.with_count(cursor.count() + taken.count());
+                            took_output = true;
                         }
                         taken != Item::Empty
                     } else {
@@ -655,11 +843,9 @@ impl Menu {
                 (0, INPUT | FUEL) if button <= 1 => {
                     let cursor = player.cursor;
                     let allowed = cursor == Item::Empty
-                        || if index == INPUT {
-                            product(cursor).is_some()
-                        } else {
-                            fuel(cursor) > 0
-                        };
+                        || index == INPUT
+                        || fuel(cursor, bench).0 > 0
+                        || cursor.id() == crafting_db::BUCKET;
                     allowed
                         && pickup_stack(&mut items.slots[index], &mut player.cursor, button, false)
                 }
@@ -672,17 +858,22 @@ impl Menu {
                 (1, 0..SLOTS) if button <= 1 => {
                     let stack = items.slots[index];
                     items.slots[index] = player.insert_range(stack, (9..45).rev());
-                    stack != items.slots[index]
+                    let moved = stack != items.slots[index];
+                    took_output |= index == OUTPUT && moved;
+                    moved
                 }
                 (1, SLOTS..) if button <= 1 => {
                     let index = 9 + index - SLOTS;
                     let stack = player.slots[index];
                     let mut rest = stack;
-                    if product(rest).is_some() {
-                        rest = insert_slots(&mut items.slots, rest, [INPUT]);
-                    }
-                    if rest == stack && fuel(rest) > 0 {
+                    // Vanilla quick-move: fuel items take the fuel slot
+                    // (`canPlaceItem(1, ..)`); anything else the ingredient
+                    // slot, which accepts any item.
+                    if fuel(rest, bench).0 > 0 || rest.id() == crafting_db::BUCKET {
                         rest = insert_slots(&mut items.slots, rest, [FUEL]);
+                    }
+                    if rest == stack {
+                        rest = insert_slots(&mut items.slots, rest, [INPUT]);
                     }
                     if rest == stack {
                         rest = player.insert_range(stack, if index < 36 { 36..45 } else { 9..36 });
@@ -702,6 +893,7 @@ impl Menu {
                                 && player.slots[hotbar] == Item::Empty
                             {
                                 std::mem::swap(&mut items.slots[OUTPUT], &mut player.slots[hotbar]);
+                                took_output = true;
                                 true
                             } else {
                                 false
@@ -710,11 +902,9 @@ impl Menu {
                         INPUT | FUEL => {
                             let held = player.slots[hotbar];
                             let allowed = held == Item::Empty
-                                || if index == INPUT {
-                                    product(held).is_some()
-                                } else {
-                                    fuel(held) > 0
-                                };
+                                || index == INPUT
+                                || fuel(held, bench).0 > 0
+                                || held.id() == crafting_db::BUCKET;
                             if allowed && items.slots[index] != held {
                                 std::mem::swap(&mut items.slots[index], &mut player.slots[hotbar]);
                                 true
@@ -747,9 +937,20 @@ impl Menu {
                 _ => false,
             }
         };
-        if items.slots[INPUT].id() != before[INPUT].id() {
-            items.progress = 0;
-        }
+        // `FurnaceResultSlot.checkTakeAchievements` ->
+        // `awardUsedRecipesAndPopExperience`
+        // (`AbstractFurnaceBlockEntity.java:397-410`): a result-slot take
+        // pops and clears the stored recipesUsed experience.
+        let xp = if took_output {
+            let xp = used_xp(&items.used);
+            items.used = [(0, 0); 8];
+            xp
+        } else {
+            0
+        };
+        // `AbstractFurnaceBlockEntity.setItem(0, ..)`: a different input
+        // stack resets the recipe total (and the timer).
+        items.note_input_set(before[INPUT]);
         let active_now = items.active();
         if changed || self.shown.slots != items.slots || active_now != was_active {
             self.shown.slots = items.slots;
@@ -757,7 +958,10 @@ impl Menu {
             drop(guard);
             self.furnaces.notify_changed();
             self.furnaces.wake_lighting();
+        } else {
+            drop(guard);
         }
+        xp
     }
 }
 
@@ -771,7 +975,7 @@ impl Drop for Menu {
             .entries
             .get_mut(&self.position)
         {
-            entry.viewing = false;
+            entry.viewers = entry.viewers.saturating_sub(1);
         }
     }
 }
@@ -825,9 +1029,14 @@ mod tests {
         };
         items.advance(&mut updated, now + TICK * 110);
         assert_eq!(items.progress, 110);
-        assert_eq!(items.burn_left, 90);
+        // Stick burns 100 ticks: lit on tick 1, relit on tick 101
+        // (`litTimeRemaining` hits 0, `consumeFuel` refills before the
+        // cooking tick of the same serverTick).
+        assert_eq!(items.burn_left, 91);
         assert_eq!(items.slots[FUEL], stack(1060, 4));
         items.advance(&mut updated, now + TICK * 3000);
+        // One cook completes (output 63 -> 64); the full output then fails
+        // `canBurn`, so no further fuel is consumed.
         assert_eq!(
             items.slots,
             [stack(1017, 3), stack(1060, 4), stack(1018, 64)]
@@ -863,9 +1072,14 @@ mod tests {
         ));
         let now = Instant::now();
         let _menu_a = furnaces.open(a, 1, now).unwrap();
-        assert!(furnaces.open(a, 2, now).is_none());
+        // Vanilla shares one `AbstractFurnaceBlockEntity` across every open
+        // `AbstractFurnaceMenu` (viewers all get `broadcastChanges`): a
+        // second viewer of the same furnace opens — there is no
+        // single-viewer lock.
+        let _menu_a2 = furnaces.open(a, 2, now).unwrap();
         let menu_b = furnaces.open(b, 3, now).unwrap();
         drop(menu_b);
+        drop(_menu_a2);
 
         // Idle until elapsed >= 1 tick ignites furnace a.
         let (changed, lit, next) = furnaces.reconcile_lit(now + TICK, |_| true);
@@ -886,16 +1100,16 @@ mod tests {
         for i in 0..(MAX_FURNACES - 2) {
             edits.push(
                 furnaces
-                    .begin_edit([20 + i as i32, 64, 8], true, now)
+                    .begin_edit([20 + i as i32, 64, 8], true, 0, now)
                     .unwrap(),
             );
         }
         assert_eq!(
-            furnaces.begin_edit([200, 64, 8], true, now).unwrap_err(),
+            furnaces.begin_edit([200, 64, 8], true, 0, now).unwrap_err(),
             EditError::Capacity
         );
         drop(edits.pop());
-        let retry = furnaces.begin_edit([200, 64, 8], true, now).unwrap();
+        let retry = furnaces.begin_edit([200, 64, 8], true, 0, now).unwrap();
         retry.commit();
         for edit in edits {
             edit.commit();
@@ -908,19 +1122,20 @@ mod tests {
         let now = Instant::now();
         let stack = |id, count| Item::new(id, count, 0).unwrap();
         let mut updated = now;
-        // Raw gold smelted with coal block (16000 ticks burn total).
+        // Raw gold smelted with a coal block (16000 ticks burn total).
         let mut items = Snapshot {
             slots: [stack(1021, 1), stack(112, 1), Item::Empty],
             ..Default::default()
         };
         items.advance(&mut updated, now + TICK * 200);
         assert_eq!(items.slots, [Item::Empty, Item::Empty, stack(1022, 1)]);
-        assert_eq!((items.burn_total, items.burn_left), (16000, 15800));
+        // Lit on tick 1 (no decrement), 199 decrements through tick 200.
+        assert_eq!((items.burn_total, items.burn_left), (16000, 15801));
         assert!(items.valid());
 
         // Cobblestone -> stone and raw_copper -> copper_ingot.
-        assert_eq!(product(stack(62, 1)), Some(stack(1, 1)));
-        assert_eq!(product(stack(1019, 1)), Some(stack(1020, 1)));
+        assert_eq!(product(stack(62, 1), 0).map(|r| r.result), Some(1));
+        assert_eq!(product(stack(1019, 1), 0).map(|r| r.result), Some(1020));
 
         let east = Material::furnace_facing(3);
         let furnaces = Furnaces::new(
@@ -948,7 +1163,7 @@ mod tests {
         let furnaces = Arc::new(Furnaces::new(handle, SavedSet::default()));
         let pos = [6, 64, 8];
         let now = Instant::now();
-        furnaces.begin_edit(pos, true, now).unwrap().commit();
+        furnaces.begin_edit(pos, true, 0, now).unwrap().commit();
         let mut menu = furnaces.open(pos, 1, now).unwrap();
         let mut player = Inventory::default();
         let cobble = Item::named("minecraft:cobblestone", 4).unwrap();

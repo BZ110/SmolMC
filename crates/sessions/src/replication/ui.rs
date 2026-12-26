@@ -829,6 +829,34 @@ impl InstanceDir {
                 self.update_sleeping_list(Some((entity, i32::from(mode))));
             }
             PlayerOp::StopSleeping => self.leave_bed(entity),
+            PlayerOp::RecipeBook { give, take } => {
+                // `ServerPlayer.awardRecipes` / `resetRecipes`
+                // (`RecipeCommand.java`): mutate the `ServerRecipeBook`
+                // and notify the owner (ADD flags=3 / REMOVE 0x4c).
+                if let Some(g) = self.members.get(&entity).and_then(|m| m.game.clone()) {
+                    let mut packets = Vec::new();
+                    {
+                        let mut game = g.lock().unwrap();
+                        let added: Vec<u16> = give
+                            .into_iter()
+                            .filter(|&id| game.recipe_book.unlock(id))
+                            .collect();
+                        if !added.is_empty() {
+                            packets.push(crate::crafting::book_add(&added));
+                        }
+                        let removed: Vec<u16> = take
+                            .into_iter()
+                            .filter(|&id| game.recipe_book.revoke(id))
+                            .collect();
+                        if !removed.is_empty() {
+                            packets.push(crate::crafting::book_remove(&removed));
+                        }
+                    }
+                    if !packets.is_empty() {
+                        self.critical(entity, gameplay::Delivery::packets(None, packets));
+                    }
+                }
+            }
             PlayerOp::TeleportPos(pos) => {
                 self.critical(entity, gameplay::Delivery::CommandTeleport(pos));
             }

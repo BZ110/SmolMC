@@ -202,6 +202,11 @@ for f in sorted((DATA / "recipe").glob("*.json")):
         res = j["result"]
         r["result"] = (strip(res["id"]) if "id" in res else None, res.get("count", 1))
         r["add_mc"] = j.get("add_material_count_to_result", False)
+    elif t == "crafting_dye":
+        r["target"] = ingredient(j["target"])
+        r["dye"] = ingredient(j["dye"])
+        res = j["result"]
+        r["result"] = (strip(res["id"]), res.get("count", 1))
     elif t in ("smelting", "blasting", "smoking", "campfire_cooking"):
         r["ing"] = ingredient(j["ingredient"])
         r["cook"] = j["cookingtime"]
@@ -339,5 +344,198 @@ w("pub const REMAINDERS: &[(i32, i32)] = &[")
 for k in sorted(remainder):
     w(f"    ({ITEM_IDX[k]}, {ITEM_IDX[remainder[k]]}),")
 w("];")
+w("")
+w("/// Fixed item ids referenced by production code (wet-sponge drying in")
+w("/// `AbstractFurnaceBlockEntity.burn`).")
+w(f"pub const WET_SPONGE: i32 = {ITEM_IDX['wet_sponge']};")
+w(f"pub const BUCKET: i32 = {ITEM_IDX['bucket']};")
+w(f"pub const WATER_BUCKET: i32 = {ITEM_IDX['water_bucket']};")
+w("/// Potion container items (`BrewingProvider.containers`).")
+w(f"pub const POTION_ITEM: i32 = {ITEM_IDX['potion']};")
+w(f"pub const SPLASH_POTION_ITEM: i32 = {ITEM_IDX['splash_potion']};")
+w(f"pub const LINGERING_POTION_ITEM: i32 = {ITEM_IDX['lingering_potion']};")
+
+# ---- Brewing (VanillaBrewingProvider) ---------------------------------------
+POTIONS = re.findall(
+    r'"([^"]+)"',
+    re.search(r"pub static POTIONS: &\[&str\] = &\[(.*?)\];", ids, re.S).group(1),
+)
+POTION_IDX = {n: i for i, n in enumerate(POTIONS)}
+
+prov = (SRC / "data/recipes/packs/VanillaBrewingProvider.java").read_text()
+containers = re.findall(r"addContainer\(Items\.(\w+)\)", prov)
+transformations = re.findall(
+    r"addContainerTransformation\(Items\.(\w+), Items\.(\w+), Items\.(\w+)\)", prov
+)
+mixes = re.findall(r"buildMix\(Potions\.(\w+), Items\.(\w+), Potions\.(\w+)\)", prov)
+starts = re.findall(r"buildStartMix\(Items\.(\w+), Potions\.(\w+)\)", prov)
+assert containers and transformations and mixes, "brewing provider parse failed"
+
+def brew_item(const):
+    assert const in const_to_item, f"cannot resolve Items.{const}"
+    return ITEM_IDX[strip(const_to_item[const])]
+
+def brew_potion(const):
+    # Java enum constant -> POTIONS registry name (WATER -> "water").
+    name = const.lower()
+    assert name in POTION_IDX, f"unknown potion {const}"
+    return POTION_IDX[name]
+
+brew = []
+potions_used = set()
+for inp, reagent, out in mixes:
+    potions_used.update((inp, out))
+    for c in containers:
+        brew.append((brew_item(c), brew_potion(inp), brew_item(reagent), brew_item(c), brew_potion(out)))
+for reagent, out in starts:
+    # `buildStartMix`: water -> mundane, awkward -> the start potion.
+    potions_used.update(("water", "awkward", out))
+    for c in containers:
+        brew.append((brew_item(c), POTION_IDX["water"], brew_item(reagent), brew_item(c), POTION_IDX["mundane"]))
+        brew.append((brew_item(c), POTION_IDX["awkward"], brew_item(reagent), brew_item(c), brew_potion(out)))
+for tc, tr, to in transformations:
+    for p in sorted(potions_used):
+        # `brewingContainerTransform`: same potion, transformed container.
+        brew.append((brew_item(tc), brew_potion(p), brew_item(tr), brew_item(to), brew_potion(p)))
+brew.sort(key=lambda r: (r[0], r[1], r[2]))
+w("")
+w("/// One brewing recipe (`VanillaBrewingProvider`): container item + input")
+w("/// potion + reagent -> output container + output potion. Potions are")
+w("/// `POTIONS` registry ids.")
+w("pub struct BrewRecipe {")
+w("    pub container: i32,")
+w("    pub input_potion: i32,")
+w("    pub reagent: i32,")
+w("    pub out_container: i32,")
+w("    pub out_potion: i32,")
+w("}")
+w("")
+w("pub static BREWING: &[BrewRecipe] = &[")
+for r in brew:
+    w(f"    BrewRecipe {{ container: {r[0]}, input_potion: {r[1]}, reagent: {r[2]}, out_container: {r[3]}, out_potion: {r[4]} }},")
+w("];")
+w("")
+uses_default = int((DATA / "context_int_provider/brewing/uses_default.json").read_text().strip())
+w("/// Brewing fuel items and their uses per stack unit (`BREWING_FUEL`")
+w("/// component, resolved through `context_int_provider/brewing`).")
+w("pub static BREW_FUELS: &[(i32, i32)] = &[")
+w(f"    ({ITEM_IDX['blaze_powder']}, {uses_default}),")
+w("];")
+print(json.dumps({"brewing": len(brew), "brew_fuel_uses": uses_default}))
+
+# ---- crafting_dye (DyeRecipe) ------------------------------------------------
+dye_src = (SRC / "world/item/DyeColor.java").read_text()
+# Enum constants: NAME(id, "name", textureDiffuseColor, ...).
+dye_constants = re.findall(r'\b([A-Z][A-Z_]+)\((\d+), "([a-z_]+)", (\d+),', dye_src)
+assert len(dye_constants) == 16, "DyeColor parse failed"
+dye_item = {}
+dye_names = set()
+for const, cid, name, rgb in dye_constants:
+    item = f"{name}_dye"
+    assert item in ITEM_SET, f"dye item {item} not in registry"
+    dye_item[ITEM_IDX[item]] = int(rgb)
+    dye_names.add(item)
+
+dye_recipes = [(rid, r) for rid, r in sorted(recipes.items()) if r["type"] == "crafting_dye"]
+dye_tag_set = set()
+for _, r in dye_recipes:
+    assert len(r["target"]) == 1, f"{r['id']}: dye target must be one item"
+    tag_items = set(r["dye"])
+    if not dye_tag_set:
+        dye_tag_set = tag_items
+    assert tag_items == dye_tag_set, f"{r['id']}: dye tag differs from first"
+assert dye_tag_set == dye_names, "dye tag and DyeColor enum disagree"
+# Ordering safety: a grid matching a DyeRecipe holds exactly one target plus
+# only dye items. A standard recipe could compete only if it listed both a
+# dye-recipe target and a dye item; assert none does, so trying standard
+# recipes first can never shadow a DyeRecipe.
+dye_targets = {ITEM_IDX[r["target"][0]] for _, r in dye_recipes}
+for rid, r in recipes.items():
+    if r["type"] not in ("crafting_shaped", "crafting_shapeless", "crafting_transmute"):
+        continue
+    listed = set()
+    for c in r.get("cells", []):
+        listed.update(c or [])
+    for g in r.get("ings", []):
+        listed.update(g)
+    listed.update(r.get("input", []))
+    listed.update(r.get("material", []))
+    assert not (listed & dye_targets and listed & set(dye_item)), (
+        f"{rid}: standard recipe mixes a dye target with a dye item"
+    )
+w("")
+w("/// `DyeColor.textureDiffuseColor` per dye item (`DyeColor.java` enum order).")
+w("pub static DYE_COLORS: &[(i32, i32)] = &[")
+for item in sorted(dye_item):
+    w(f"    ({item}, {dye_item[item]}),")
+w("];")
+w("")
+w("/// One `minecraft:crafting_dye` recipe (`DyeRecipe.java`): exactly one")
+w("/// `target` plus >= 1 `#minecraft:dyes` items; result is the target with")
+w("/// `dyed_color` = `DyedItemColor.applyDyes` blend of the dyes.")
+w("pub struct DyeRecipeSpec {")
+w("    pub target: i32,")
+w("    pub result: i32,")
+w("    pub count: i32,")
+w("}")
+w("")
+w("pub static DYE_RECIPES: &[DyeRecipeSpec] = &[")
+for rid, r in dye_recipes:
+    tgt = ITEM_IDX[r["target"][0]]
+    res = ITEM_IDX[r["result"][0]]
+    w(f"    DyeRecipeSpec {{ target: {tgt}, result: {res}, count: {r['result'][1]} }},")
+w("];")
+print(json.dumps({"dye_recipes": len(dye_recipes), "dye_colors": len(dye_item)}))
+print(json.dumps({"dye_recipes": len(dye_recipes), "dye_colors": len(dye_item)}))
+
+# ---- douses_campfires tag (CampfireBlock douse gate) -------------------------
+douses = tag("douses_campfires")
+assert douses and all(x in ITEM_SET for x in douses), "douses_campfires tag parse failed"
+w("")
+w("/// `ItemTags.DOUSES_CAMPFIRES` (`#minecraft:shovels`,")
+w("/// `tags/item/douses_campfires.json`) — items that douse a lit campfire.")
+w("pub static DOUSES_CAMPFIRES: &[i32] = &[")
+w("    " + ", ".join(str(ITEM_IDX[x]) for x in douses) + ",")
+w("];")
+
+# ---- special-recipe item ids (hardcoded matchers in crafting.rs) ------------
+# `CustomRecipe` types (RecipeSerializers.java:10-31) carry ingredient
+# semantics the id-only DB cannot express; their matchers live in
+# `crafting::special_result` and reference these registry ids.
+SPECIAL_ITEMS = {
+    "SPECIAL_ARROW": "arrow",
+    "SPECIAL_LINGERING_POTION": "lingering_potion",
+    "SPECIAL_TIPPED_ARROW": "tipped_arrow",
+    "SPECIAL_GUNPOWDER": "gunpowder",
+    "SPECIAL_PAPER": "paper",
+    "SPECIAL_FIREWORK_STAR": "firework_star",
+    "SPECIAL_FIREWORK_ROCKET": "firework_rocket",
+    "SPECIAL_SHIELD": "shield",
+    "SPECIAL_WHITE_BANNER": "white_banner",
+    "SPECIAL_WRITTEN_BOOK": "written_book",
+    "SPECIAL_WRITABLE_BOOK": "writable_book",
+}
+w("")
+w("/// Item ids referenced by `crafting::special_result` (special `CustomRecipe`")
+w("/// matchers: `RepairItemRecipe`, `ImbueRecipe`, `FireworkStarRecipe`,")
+w("/// `FireworkRocketRecipe`, `BannerDuplicateRecipe`, `ShieldDecorationRecipe`,")
+w("/// `BookCloningRecipe`).")
+for const, name in SPECIAL_ITEMS.items():
+    assert name in ITEM_IDX, name
+    w(f"pub const {const}: i32 = {ITEM_IDX[name]};")
+
+# Banner ids: one per `*_banner_duplicate.json` data file (`{color}_banner`).
+banner_names = sorted(
+    p.stem.removesuffix("_duplicate")
+    for p in (DATA / "recipe").glob("*_banner_duplicate.json")
+)
+assert len(banner_names) == 16 and all(n in ITEM_SET for n in banner_names), banner_names
+w("")
+w("/// Banner item ids (`{color}_banner`, one per")
+w("/// `*_banner_duplicate.json` data file) — `BannerItem` color identity.")
+w("pub static SPECIAL_BANNER_IDS: &[i32] = &[")
+w("    " + ", ".join(str(ITEM_IDX[n]) for n in banner_names) + ",")
+w("];")
+
 a.out.write_text("\n".join(o) + "\n")
 print(json.dumps({"crafting": n_craft, "smelting": n_smelt, "fuels": n_fuel, "skipped": skipped}))

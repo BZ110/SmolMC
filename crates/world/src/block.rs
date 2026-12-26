@@ -319,7 +319,24 @@ impl Material {
         Some(if ty == 1 { cw } else { ccw })
     }
     pub fn is_furnace(self) -> bool {
-        matches!(self.0, 6884 | 6886 | 6888 | 6890)
+        // Furnace (6883..=6890: facing x lit), smoker (24111..=24118) and
+        // blast_furnace (24119..=24126) — the block_catalog ranges (first
+        // ..= first + 7, lit = unlit - 1 for all three families).
+        (6883..=6890).contains(&self.0) || (24111..=24126).contains(&self.0)
+    }
+    /// `CampfireBlock` / `SoulCampfireBlock` (`Blocks.java:1426-1429`).
+    pub fn is_campfire(self) -> bool {
+        self.info().name == "minecraft:campfire" || self.info().name == "minecraft:soul_campfire"
+    }
+    /// The furnace bench of a furnace-type state: 0 furnace, 1
+    /// blast_furnace, 2 smoker (`AbstractFurnaceBlockEntity` subclasses).
+    pub fn furnace_type(self) -> Option<u8> {
+        match self.info().name {
+            "minecraft:furnace" => Some(0),
+            "minecraft:blast_furnace" => Some(1),
+            "minecraft:smoker" => Some(2),
+            _ => None,
+        }
     }
     pub fn furnace_facing(dir: u8) -> Self {
         [Self(6886), Self(6888), Self(6884), Self(6890)][(dir & 3) as usize]
