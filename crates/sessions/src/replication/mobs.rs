@@ -81,6 +81,18 @@ pub(super) fn baby_meta(id: i32, baby: bool) -> Vec<u8> {
     o.finish()
 }
 
+/// `Zombie` DATA_DROWNED_CONVERSION_ID: data index 18, BOOLEAN (id 8;
+/// `Zombie.java:84,144`).
+pub(super) fn drowned_converting_meta(id: i32, converting: bool) -> Vec<u8> {
+    let mut o = smolmc_protocol_777::login::Encoder::new(0x65);
+    o.varint(id);
+    o.byte(18);
+    o.varint(8);
+    o.boolean(converting);
+    o.byte(255);
+    o.finish()
+}
+
 /// `AgeableMob` AGE_LOCKED flag: data index 17, BOOLEAN (id 8;
 /// `AgeableMob.java:31`).
 pub(super) fn age_locked_meta(id: i32, locked: bool) -> Vec<u8> {
@@ -813,13 +825,20 @@ impl MobKind {
     /// `LivingEntity.isSensitiveToWater` — true for `Blaze`
     /// (`Blaze.java:106-108`), `Strider` (`Strider.java:405-407`),
     /// `Enderman` (`Enderman.java:234-236`) and `SnowGolem`
-    /// (`SnowGolem.java:91-93`). This port's `MobKind` registers Blaze and
-    /// Strider (Enderman/SnowGolem are not mob kinds here), so the predicate
-    /// covers exactly those two. A sensitive mob that `isInWaterOrRain`
-    /// (`Entity.java:1727-1729`) takes `drown` 1.0 every entity tick via
-    /// `hurtServer` (`LivingEntity.aiStep :3357-3361`), AI-state-independent.
-    pub const fn is_sensitive_to_water(self) -> bool {
-        matches!(self, Self::Blaze | Self::Strider)
+    /// (`SnowGolem.java:91-93`) take `drown` 1.0 every entity tick via
+    /// `hurtServer` (`LivingEntity.aiStep :3357-3361`), AI-state-
+    /// independent; the registry kinds carry the spec ids.
+    pub fn is_sensitive_to_water(self) -> bool {
+        match self {
+            Self::Blaze | Self::Strider => true,
+            Self::Spec(s) => s.id == "enderman" || s.id == "snow_golem",
+            _ => false,
+        }
+    }
+
+    /// `Enderman.java` registry kinds carry the id.
+    pub fn is_enderman(self) -> bool {
+        matches!(self, Self::Spec(s) if s.id == "enderman")
     }
 
     /// `Attributes.ARMOR` (`Zombie.createAttributes`: 2).
@@ -1241,6 +1260,13 @@ pub(super) struct Mob {
     ignited: bool,
     /// `Creeper.DATA_IS_POWERED` (entity data 17): doubles the blast radius.
     powered: bool,
+    /// `Zombie.drowningTracker` (`ConversionTracker.java:44-68`): eye-in-
+    /// water ticks count to 600, then DATA_DROWNED_CONVERSION_ID (index
+    /// 18) flips true and `conversion_time` counts down 300; at < 0 the
+    /// zombie is replaced by a drowned. Out of water both reset.
+    in_water_ticks: i32,
+    drowned_converting: bool,
+    conversion_time: i32,
     /// `Creeper.droppedSkulls`: set once a charged blast has dropped the
     /// victim's `charged_creeper` head — at most one head per creeper
     /// (`Creeper.killedEntity` sets it in the loot consumer).
@@ -1745,6 +1771,9 @@ impl InstanceDir {
             swelling: false,
             ignited: false,
             powered: false,
+            in_water_ticks: 0,
+            drowned_converting: false,
+            conversion_time: 0,
             dropped_skulls: false,
             max_swell: 30,
             blast_radius: 3.0,
@@ -3060,6 +3089,42 @@ impl InstanceDir {
         true
     }
 
+    /// `Enderman.hurtServer` (:384-386) -> `repeatedlyTryToTeleport`
+    /// (:310-319) -> `teleport()` (:252-262): a projectile hit on a
+    /// non-passenger enderman teleports it to a random xz +/-32 (y
+    /// unchanged here) and deals NO damage. LIMIT: `randomTeleport`'s
+    /// safe-position search and the `ENDERMAN_DOES_NOT_TELEPORT_TO`
+    /// block tag are unmodelled.
+    pub(super) fn enderman_dodge_teleport(&mut self, id: i32) {
+        let Some(mut mob) = self.mobs.entities.remove(&id) else {
+            return;
+        };
+        let dx = (mob.random_fraction() - 0.5) * 64.0;
+        let dz = (mob.random_fraction() - 0.5) * 64.0;
+        let pos = [
+            mob.position[0] + dx,
+            mob.position[1],
+            mob.position[2] + dz,
+        ];
+        mob.position = pos;
+        mob.velocity = [0.0; 3];
+        mob.motion_sync.tracker = presence::MoveTracker::new(
+            EntitySnapshot {
+                position: pos,
+                rotation: [0.0; 2],
+                on_ground: false,
+                crouching: false,
+                sprinting: false,
+            },
+            0.0,
+        );
+        let mut viewers = std::mem::take(&mut mob.viewers);
+        let spawn = mob.spawn_packets(id);
+        self.sync_mob_viewers(id, pos, &mut viewers, &spawn, &[]);
+        mob.viewers = viewers;
+        self.mobs.entities.insert(id, mob);
+    }
+
     /// `AnimalMakeLove` steering + `Animal.spawnChildFromBreeding`:
     /// steers a paired adult toward its partner; when closer than 3.0
     /// (`AnimalMakeLove.tick` `closerThan(partner, 3.0)`) and the
@@ -3560,6 +3625,55 @@ impl InstanceDir {
             // (`Mob.isSunBurnTick`).
             let in_rain =
                 raining && super::environment::entity_in_rain(&ctx.terrain, mob.position, height);
+            // `Zombie.tick` (:215-221) -> `ConversionTracker.tick`
+            // (:44-68): while the eye is in water the affliction time
+            // counts up to 600, then DATA_DROWNED_CONVERSION_ID (index
+            // 18) flips true and the conversion time counts down 300;
+            // at < 0 `convertTo(DROWNED)` discards the zombie and spawns
+            // the drowned. Out of water both counters reset (-1/false).
+            // LIMIT: the LevelEvent CONVERSION_IN_WATER, the NBT
+            // carry-over and the `isNoAi` save-state path are unmodelled.
+            if mob.kind == MobKind::Zombie && mob.death_at.is_none() && !mob.no_ai {
+                if in_water {
+                    if mob.drowned_converting {
+                        mob.conversion_time -= 1;
+                        if mob.conversion_time < 0 {
+                            let pos = mob.position;
+                            let viewers = mob.viewers.clone();
+                            self.mobs.entities.insert(id, mob);
+                            self.sim_despawn(id, viewers);
+                            self.sim_spawn_mob(MobKind::Drowned, pos, None, None, now);
+                            continue;
+                        }
+                    } else {
+                        mob.in_water_ticks += 1;
+                        if mob.in_water_ticks >= 600 {
+                            mob.drowned_converting = true;
+                            mob.conversion_time = 300;
+                            let viewers = mob.viewers.clone();
+                            self.mobs.entities.insert(id, mob);
+                            self.broadcast_mob(
+                                &viewers,
+                                vec![drowned_converting_meta(id, true)],
+                            );
+                            continue;
+                        }
+                    }
+                } else if mob.drowned_converting || mob.in_water_ticks != 0 {
+                    mob.in_water_ticks = -1;
+                    let was_converting = mob.drowned_converting;
+                    mob.drowned_converting = false;
+                    let viewers = mob.viewers.clone();
+                    self.mobs.entities.insert(id, mob);
+                    if was_converting {
+                        self.broadcast_mob(
+                            &viewers,
+                            vec![drowned_converting_meta(id, false)],
+                        );
+                    }
+                    continue;
+                }
+            }
             // `Axolotl.handleAirSupply` / `Dolphin.tick`: out of water the
             // air supply / moistness drains one per tick; at the threshold
             // (`air <= -20` resets to 0, `moistness <= 0`) the mob takes
@@ -3876,7 +3990,15 @@ impl InstanceDir {
             // angry at that entity and targets it.
             let bee_angry =
                 mob.kind == MobKind::Bee && mob.anger_target.is_some_and(|(_, until)| now < until);
+            // `SpiderTargetGoal.canUse` (`Spider.java:213-225`):
+            // `getLightLevelDependentMagicValue() >= 0.5F` disables
+            // targeting — a spider under open sky at day stays neutral.
+            // LIMIT: the true magic value is raw brightness at the block
+            // position /15; daytime+sky exposure is the port's proxy.
+            let spider_dark = mob.kind != MobKind::Spider
+                || !(daytime && exposed_to_sky(&ctx.terrain, mob.position));
             if able_to_move
+                && spider_dark
                 && (mob.kind.is_hostile()
                     || wolf_angry
                     || wolf_universal
@@ -3960,7 +4082,11 @@ impl InstanceDir {
                         | MobKind::Vindicator
                         | MobKind::IronGolem
                         | MobKind::WitherSkeleton
-                        | MobKind::Wolf => {
+                        | MobKind::Wolf
+                        // `MeleeAttackGoal` with `ATTACK_DAMAGE` 2.0
+                        // (`Spider.createAttributes`: 868) — the spider
+                        // melee is the zombie pattern.
+                        | MobKind::Spider => {
                             let since = *mob.chasing_since.get_or_insert(now);
                             if dist > 1.2 || !can_see {
                                 navigation_goal = Some((tp, 0.13));

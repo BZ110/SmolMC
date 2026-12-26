@@ -3766,6 +3766,19 @@ impl InstanceDir {
                         );
                     }
                 } else if self.mobs.entities.contains_key(&target) {
+                    // `Enderman.hurtServer` (:384-386): the `arrow`
+                    // damage type carries IS_PROJECTILE — a projectile
+                    // hit on a non-passenger enderman runs
+                    // `repeatedlyTryToTeleport` and `return false`:
+                    // no damage, no hit sound, the arrow flies on
+                    // (`onHitEntity`'s hurt-false branch discards
+                    // nothing). LIMIT: the teleport's safe-position
+                    // search and the ENDERMAN_DOES_NOT_TELEPORT_TO tag.
+                    if self.mobs.entities[&target].kind.is_enderman() {
+                        self.enderman_dodge_teleport(target);
+                        self.sim.arrows.insert(id, arrow);
+                        continue;
+                    }
                     let h = (arrow.velocity[0].powi(2) + arrow.velocity[2].powi(2))
                         .sqrt()
                         .max(0.01);
