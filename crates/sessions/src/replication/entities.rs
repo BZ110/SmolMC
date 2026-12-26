@@ -4684,6 +4684,28 @@ impl InstanceDir {
                 }
             }
         }
+        // `ServerLevel.explode` hurts every entity in the box — item
+        // entities included (`ItemEntity.hurtServer` subtracts the int
+        // health 5 and discards at <= 0). LIMIT: no knockback (items are
+        // not `LivingEntity`), exposure 1.0 as above.
+        let item_ids: Vec<i32> = self.drops.entities.keys().copied().collect();
+        for item_id in item_ids {
+            let Some(it) = self.drops.entities.get(&item_id) else {
+                continue;
+            };
+            let ip = it.position;
+            let dx = ip[0] - center[0];
+            let dy = ip[1] - center[1];
+            let dz = ip[2] - center[2];
+            let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+            let two_r = f64::from(radius) * 2.0;
+            if dist > two_r {
+                continue;
+            }
+            let pow = 1.0 - dist / two_r;
+            let dmg = (((pow * pow + pow) / 2.0) * 7.0 * two_r + 1.0) as f32;
+            self.item_hurt(item_id, dmg, "minecraft:explosion");
+        }
         true
     }
 

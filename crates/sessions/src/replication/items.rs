@@ -189,7 +189,7 @@ pub(super) fn complete_inventory(
 }
 pub(super) struct DropItem {
     pub(super) stack: Item,
-    position: [f64; 3],
+    pub(super) position: [f64; 3],
     velocity: [f64; 3],
     pickup: Instant,
     expires: Instant,
@@ -211,6 +211,12 @@ pub(super) struct DropItem {
     /// `ItemEntity.tick`; drives the `tickCount % (moved ? 2 : 40)` merge
     /// cadence.
     pub(super) tick_count: u32,
+    /// `ItemEntity.health`: int 5 (`hurtServer` 303-321 subtracts the
+    /// damage; destroyed at `<= 0`).
+    health: i32,
+    /// `Entity.remainingFireTicks`: `igniteForSeconds(8)` = 160; the
+    /// `baseTick` `onFire` check runs before the decrement.
+    fire_ticks: u32,
     pub(super) viewers: HashSet<i32>,
     _reservation: Reservation,
 }
@@ -444,6 +450,8 @@ impl InstanceDir {
                 uuid: None,
                 no_gravity: false,
                 tick_count: 0,
+                health: 5,
+                fire_ticks: 0,
                 viewers: HashSet::new(),
                 _reservation: reservation,
             },
@@ -500,6 +508,8 @@ impl InstanceDir {
                 uuid,
                 no_gravity,
                 tick_count: 0,
+                health: 5,
+                fire_ticks: 0,
                 viewers: HashSet::new(),
                 _reservation: reservation,
             },
@@ -937,6 +947,51 @@ impl InstanceDir {
                     self.item_publish(id, true);
                 }
             }
+            // `Entity.baseTick`: a burning item takes `onFire` 1 when
+            // `remainingFireTicks % 20 == 0` (checked before the decrement;
+            // fire-block ignition refreshes to 160 every tick, so an item
+            // in fire burns from its second tick). Then
+            // `BaseFireBlock.entityInside` 127-133: ignite (160 ticks) +
+            // `hurt(inFire)` (fire 1, soul fire 2); `CactusBlock.entityInside`
+            // 127-129: `hurt(cactus, 1)` every tick (not fire: netherite is
+            // not resistant).
+            if let Some(item) = self.drops.entities.get(&id) {
+                let burning = item.fire_ticks;
+                let pos = item.position;
+                if burning > 0 && burning % 20 == 0 {
+                    self.item_hurt(id, 1.0, "minecraft:on_fire");
+                }
+                if let Some(item) = self.drops.entities.get_mut(&id) {
+                    item.fire_ticks = burning.saturating_sub(1);
+                }
+                if let Some(terrain) = geometry.as_ref() {
+                    let c = [
+                        pos[0].floor() as i32,
+                        pos[1].floor() as i32,
+                        pos[2].floor() as i32,
+                    ];
+                    let mat = terrain.block(c);
+                    let fire = Material::parse("minecraft:fire", None);
+                    let soul_fire = Material::parse("minecraft:soul_fire", None);
+                    let cactus = Material::parse("minecraft:cactus", None);
+                    if fire.is_some_and(|f| mat == f) {
+                        self.item_hurt(id, 1.0, "minecraft:in_fire");
+                        if let Some(item) = self.drops.entities.get_mut(&id) {
+                            item.fire_ticks = 160;
+                        }
+                    } else if soul_fire.is_some_and(|f| mat == f) {
+                        self.item_hurt(id, 2.0, "minecraft:in_fire");
+                        if let Some(item) = self.drops.entities.get_mut(&id) {
+                            item.fire_ticks = 160;
+                        }
+                    } else if cactus.is_some_and(|f| mat == f) {
+                        self.item_hurt(id, 1.0, "minecraft:cactus");
+                    }
+                }
+            }
+            if !self.drops.entities.contains_key(&id) {
+                continue;
+            }
             // `ItemEntity.tick` 172-177: the merge check runs on
             // `tickCount % (moved ? 2 : 40) == 0` while the stack is
             // mergable — after the move, before the age handling.
@@ -1149,6 +1204,26 @@ impl InstanceDir {
             break;
         }
     }
+    /// `ItemEntity.hurtServer` 303-321: `health -= damage` (int health,
+    /// default 5); destroyed at `health <= 0`. Refused when the stack's
+    /// `damage_resistant` component — or the item definition's
+    /// `fireResistant` default — rejects the damage type (`canBeHurtBy`).
+    pub(super) fn item_hurt(&mut self, id: i32, amount: f32, dtype: &str) {
+        let Some(item) = self.drops.entities.get(&id) else {
+            return;
+        };
+        let stack = item.stack;
+        let health = item.health;
+        if !crate::damage::can_be_hurt_by(stack, crate::damage::id(dtype).unwrap_or(0)) {
+            return;
+        }
+        let hurt = (health as f32 - amount) as i32;
+        let item = self.drops.entities.get_mut(&id).unwrap();
+        item.health = hurt;
+        if hurt <= 0 {
+            self.item_remove(id);
+        }
+    }
 }
 fn fluid_current(terrain: &TerrainSnapshot, position: [f64; 3]) -> [f64; 3] {
     let cell = position.map(|n| n.floor() as i32);
@@ -1217,6 +1292,7 @@ fn item_is_mergable(item: &DropItem) -> bool {
         && item.age < 6000
         && item.stack.count() < item.stack.max_count()
 }
+/// `ItemEntity.hurtServer` 303-321 lives in the `InstanceDir` impl below.
 fn step(item: &mut DropItem, terrain: Option<&TerrainSnapshot>) {
     let [water, lava] = terrain.map_or([0.0; 2], |terrain| {
         gameplay::fluid_depths(terrain, item.position, 0.125, 0.25)
@@ -1263,7 +1339,16 @@ fn step(item: &mut DropItem, terrain: Option<&TerrainSnapshot>) {
         }
     }
     let friction = if r.grounded {
-        0.98_f32 as f64 * 0.6_f32 as f64
+        // `Entity.move` ground friction: `(double)(0.98F * friction)`
+        // with the block's friction — the default 0.6, ice and packed
+        // ice 0.98, blue ice 0.989.
+        let p = [
+            item.position[0].floor() as i32,
+            (item.position[1] - 1e-3).floor() as i32,
+            item.position[2].floor() as i32,
+        ];
+        let mat = terrain.map_or(Material::Air, |t| t.block(p));
+        0.98_f64 * block_friction(mat)
     } else {
         0.98_f32 as f64
     };
@@ -1276,8 +1361,33 @@ fn step(item: &mut DropItem, terrain: Option<&TerrainSnapshot>) {
         let current = fluid_current(terrain, item.position);
         item.velocity = std::array::from_fn(|i| item.velocity[i] + current[i]);
     }
-    if r.grounded && item.velocity[0].abs() + item.velocity[2].abs() < 0.003 {
-        item.velocity = [0.; 3];
+    // Resting rule: a grounded horizontal axis at `v² <= 1e-7` stops
+    // (the trajectory contract; sliding further would overshoot the
+    // resting position beyond 1/4096).
+    if r.grounded {
+        if item.velocity[0] * item.velocity[0] <= 1e-7 {
+            item.velocity[0] = 0.;
+        }
+        if item.velocity[2] * item.velocity[2] <= 1e-7 {
+            item.velocity[2] = 0.;
+        }
+    }
+}
+
+/// Vanilla block friction for grounded horizontal movement (the slide
+/// contract pins `f = (double)(0.98F * friction)`: default 0.6, ice
+/// and packed ice 0.98, blue ice 0.989). LIMIT: slime/honey not in
+/// scope.
+fn block_friction(mat: Material) -> f64 {
+    let ice = Material::parse("minecraft:ice", None);
+    let packed = Material::parse("minecraft:packed_ice", None);
+    let blue = Material::parse("minecraft:blue_ice", None);
+    if ice.is_some_and(|m| mat == m) || packed.is_some_and(|m| mat == m) {
+        0.98
+    } else if blue.is_some_and(|m| mat == m) {
+        0.989
+    } else {
+        0.6
     }
 }
 
