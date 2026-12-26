@@ -612,6 +612,7 @@ impl MobKind {
             | Self::ElderGuardian
             | Self::WitherBoss
             | Self::Skeleton
+            | Self::Stray
             | Self::Creeper
             | Self::Blaze
             | Self::WitherSkeleton
@@ -623,11 +624,14 @@ impl MobKind {
         }
     }
 
-    pub const fn burns_in_daylight(self) -> bool {
-        matches!(
-            self,
-            Self::Zombie | Self::Husk | Self::Vindicator | Self::Skeleton | Self::Stray
-        )
+    pub fn burns_in_daylight(self) -> bool {
+        match self {
+            // `Husk` is an undead that does NOT burn in daylight
+            // (`Husk.java`); `Phantom` burns (registry spec arm).
+            Self::Zombie | Self::Vindicator | Self::Skeleton | Self::Stray => true,
+            Self::Spec(s) => s.id == "phantom",
+            _ => false,
+        }
     }
 
     /// `AbstractCubeMob` subclasses: `Slime` plus the `MagmaCube` registry
@@ -637,6 +641,31 @@ impl MobKind {
             Self::Slime => true,
             Self::Spec(s) => s.id == "magma_cube",
             _ => false,
+        }
+    }
+
+    /// `SkeletonRangedAttackGoal` carriers: the `Skeleton` registry kind
+    /// plus the `Bogged`/`Stray` spec archers (`Bogged.java`/`Stray.java`
+    /// extend `Skeleton`, which carries the bow goal).
+    pub fn is_bow_archer(self) -> bool {
+        matches!(self, Self::Skeleton) || self.status_arrow().is_some()
+    }
+
+    /// `Bogged.getArrow` (:114-121) poison 100t / `Stray.getArrow`
+    /// (:58-66) slowness 600t — the status arrows these archers carry
+    /// (registry specs; amp 0 at default duration).
+    pub fn status_arrow(self) -> Option<(crate::effects::EffectKind, u8, i32)> {
+        if self == MobKind::Stray {
+            // `Stray.getArrow` (:58-66): registry-variant stray.
+            return Some((crate::effects::EffectKind::Slowness, 0, 600));
+        }
+        let id = match self {
+            Self::Spec(s) => s.id,
+            _ => return None,
+        };
+        match id {
+            "bogged" => Some((crate::effects::EffectKind::Poison, 0, 100)),
+            _ => None,
         }
     }
 
@@ -1664,7 +1693,7 @@ impl InstanceDir {
             air: None,
             moistness: None,
             sonic_boom_at: None,
-            bow: (kind == MobKind::Skeleton).then(BowGoal::default),
+            bow: kind.is_bow_archer().then(BowGoal::default),
             swell_ticks: 0,
             swelling: false,
             powered: false,
@@ -3942,7 +3971,12 @@ impl InstanceDir {
                                 }
                             }
                         }
-                        MobKind::Skeleton => {
+                        // `SkeletonRangedAttackGoal` (`Skeleton.java`):
+                        // the registry `Skeleton` plus the `Bogged`/`Stray`
+                        // spec archers (both extend `Skeleton`).
+                        MobKind::Skeleton | MobKind::Stray | MobKind::Spec(_)
+                            if mob.kind.is_bow_archer() =>
+                        {
                             aggressive = true;
                             let mut bow = mob.bow.take().expect("skeleton bow goal");
                             bow.visible_ticks = if can_see {
@@ -4219,6 +4253,7 @@ impl InstanceDir {
             let shoot_pitch =
                 shoot_arrow.map(|_| (1.0 / (mob.random_fraction() * 0.4 + 0.8)) as f32);
             let mob_position = mob.position;
+            let mob_kind = mob.kind;
             self.mobs.entities.insert(id, mob);
 
             // `mob_attack` scales `when_caused_by_living_non_player`.
@@ -4360,7 +4395,13 @@ impl InstanceDir {
                         throw_trident,
                         0,
                         0,
-                        super::entities::ArrowPayload::None,
+                        // `Bogged`/`Stray` status arrows at full
+                        // duration; every other archer fires plain.
+                        mob_kind
+                            .status_arrow()
+                            .map_or(super::entities::ArrowPayload::None, |(k, a, d)| {
+                                super::entities::ArrowPayload::MobEffect(k, a, d)
+                            }),
                         now,
                     )
                     .is_some()

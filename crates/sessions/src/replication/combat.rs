@@ -3348,6 +3348,11 @@ impl InstanceDir {
                 // the burn flag flushes through the hazard tick.
                 self.ignite_player(target, 100);
             }
+            super::entities::ArrowPayload::MobEffect(kind, amp, dur) => {
+                // `AbstractArrow.doPostHurtEffects`: the carried
+                // `MobEffectInstance` lands at full duration.
+                self.apply_potion_effect(target, kind, amp, dur, now);
+            }
         }
     }
 

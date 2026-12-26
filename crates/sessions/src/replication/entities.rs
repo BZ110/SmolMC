@@ -305,6 +305,11 @@ pub(super) enum ArrowPayload {
     /// Flame bow: the arrow burns at launch (`Ignite(100.0F)` on
     /// `PROJECTILE_SPAWNED`) and ignites the victim for 5 s on a hit.
     Flame,
+    /// `Bogged.getArrow` (:114-121) / `Stray.getArrow` (:58-66): the
+    /// arrow carries a raw `MobEffectInstance` applied at FULL duration
+    /// on a damaging hit (`AbstractArrow.doPostHurtEffects` — no potion
+    /// scaling).
+    MobEffect(crate::effects::EffectKind, u8, i32),
 }
 
 /// `SpectralArrowItem.createArrow` spawns the dedicated
