@@ -6928,6 +6928,74 @@ impl InstanceDir {
                 };
                 let mut edits = vec![(target, replacement)];
                 edits.extend(extra_edits);
+                // `CarvedPumpkinBlock.onPlace` (:51-55) -> `trySpawnGolem`
+                // (:61-83): a carved pumpkin placed atop the snow or iron
+                // pattern clears the WHOLE pattern and spawns the golem at
+                // the pumpkin position (`spawnGolemInWorld` :112-118).
+                // `BlockPattern.find` (:77-87) tries every horizontal
+                // rotation, so both arm axes are checked. LIMIT: the
+                // dispenser `canSpawnGolem` path and the copper-golem
+                // pattern (26.3 `copperGolemBase`) stay unmodelled.
+                let mut golem_spawn: Option<(super::mobs::MobKind, [f64; 3])> = None;
+                if replacement.block().name == "minecraft:carved_pumpkin" {
+                    let is = |p: [i32; 3], n: &str| {
+                        geometry.base.bounds.contains(p)
+                            && geometry.block(p).block().name == n
+                    };
+                    let d1 = [target[0], target[1] - 1, target[2]];
+                    let d2 = [target[0], target[1] - 2, target[2]];
+                    let snow = is(d1, "minecraft:snow_block")
+                        && is(d2, "minecraft:snow_block");
+                    let mut iron = false;
+                    for arm in [[1, 0, 0], [0, 0, 1]] {
+                        let side = [1 - arm[0], 0, 1 - arm[2]];
+                        if is(d1, "minecraft:iron_block")
+                            && is([d1[0] + arm[0], d1[1], d1[2] + arm[2]], "minecraft:iron_block")
+                            && is([d1[0] - arm[0], d1[1], d1[2] - arm[2]], "minecraft:iron_block")
+                            && is(d2, "minecraft:iron_block")
+                            && is([target[0] + side[0], target[1], target[2] + side[2]], "minecraft:air")
+                            && is([target[0] - side[0], target[1], target[2] - side[2]], "minecraft:air")
+                            && is([d2[0] + side[0], d2[1], d2[2] + side[2]], "minecraft:air")
+                            && is([d2[0] - side[0], d2[1], d2[2] - side[2]], "minecraft:air")
+                        {
+                            iron = true;
+                            break;
+                        }
+                    }
+                    if snow || iron {
+                        let kind = super::mobs::MobKind::from_name(if snow {
+                            "snow_golem"
+                        } else {
+                            "iron_golem"
+                        })
+                        .expect("golem registry kind");
+                        golem_spawn = Some((
+                            kind,
+                            [
+                                target[0] as f64 + 0.5,
+                                target[1] as f64 + 0.05,
+                                target[2] as f64 + 0.5,
+                            ],
+                        ));
+                        // `clearPatternBlocks` (:129-139): every pattern
+                        // position becomes air — the pumpkin edit itself
+                        // included (dedup keeps the FIRST edit per pos).
+                        edits.retain(|e| e.0 != target);
+                        edits.push((target, Material::Air));
+                        for p in [
+                            d1,
+                            d2,
+                            [d1[0] + 1, d1[1], d1[2]],
+                            [d1[0] - 1, d1[1], d1[2]],
+                            [d1[0], d1[1], d1[2] + 1],
+                            [d1[0], d1[1], d1[2] - 1],
+                        ] {
+                            if !edits.iter().any(|e| e.0 == p) {
+                                edits.push((p, Material::Air));
+                            }
+                        }
+                    }
+                }
                 let chest = if material.is_chest()
                     || old.is_chest() && game.chests.as_ref().is_some_and(|c| c.contains(target))
                 {
@@ -7333,6 +7401,13 @@ impl InstanceDir {
                     .submit_terrain(owner.handle, edits, true, Some(expected), reply)
                 {
                     Ok(()) => {
+                        // `spawnGolemInWorld` (:112-118): the golem spawns
+                        // once the pattern edit committed (LIMIT: the
+                        // AddEntity can precede the clearing BlockUpdates
+                        // on the wire — vanilla order is clear-then-spawn).
+                        if let Some((kind, pos)) = golem_spawn {
+                            self.sim_spawn_mob(kind, pos, None, None, Instant::now());
+                        }
                         game.pending_block = pending;
                         game.pending_commit = true;
                         return None;

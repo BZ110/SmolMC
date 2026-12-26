@@ -2448,7 +2448,18 @@ impl InstanceDir {
                                 0.32,
                                 t.velocity[2] / horiz * 0.4,
                             ];
-                            self.mob_hurt(target, 0.01, kb, now);
+                            // `Snowball.onHitEntity` (:58-64):
+                            // `int damage = entity instanceof Blaze ? 3
+                            // : 0` — a blaze takes exact 3.0; every other
+                            // mob keeps the modelled 0.01 hurt window.
+                            let dmg = if self.mobs.entities[&target].kind
+                                == crate::replication::mobs::MobKind::Blaze
+                            {
+                                3.0
+                            } else {
+                                0.01
+                            };
+                            self.mob_hurt(target, dmg, kb, now);
                         }
                         let pkt = pvp::entity_event(id, 3);
                         for viewer in &t.viewers {
