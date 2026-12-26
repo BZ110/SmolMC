@@ -4467,8 +4467,11 @@ impl InstanceDir {
             }
 
             // `Entity.setNoGravity` sets `noPhysics`: the physics tick
-            // (gravity + motion integration) does not run.
-            if !mob.no_gravity {
+            // (gravity + motion integration) does not run. `NoAI` skips
+            // `aiStep` entirely, so `travelInAir`/`travelInWater` never
+            // run either — a NoAI mob holds its motion and never moves
+            // (`edge_phys_motion`: "NoAI mobs never move").
+            if !mob.no_gravity && !mob.no_ai {
                 step_mob_motion(
                     &mut mob,
                     &ctx.terrain,
