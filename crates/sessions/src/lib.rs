@@ -15,6 +15,7 @@ mod advancements;
 pub mod commands;
 pub mod control;
 mod crafting;
+pub(crate) mod crafting_db;
 pub mod damage;
 pub mod death;
 mod death_effects;

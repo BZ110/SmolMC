@@ -1,5 +1,6 @@
 //! Authoritative crafting inputs for both vanilla menu sizes. The result is a
 //! projection and never owns an item.
+use crate::crafting_db::{self, Recipe};
 use crate::inventory::{Inventory, SlotAccess, apply_drag, insert_slots, pickup_all, pickup_stack};
 use smolmc_protocol_777::{
     pvp::{self, Item},
@@ -907,8 +908,172 @@ impl Grid {
     }
 }
 
+/// Vanilla recipe matching over the generated database
+/// (`crafting_db::CRAFTING`, derived from `data/minecraft/recipe/*.json`):
+/// `CraftingInput.ofPositioned` trims to the non-empty bounding box, then
+/// `ShapedRecipePattern.matches` (with xFlip), `ShapelessRecipe.matches`
+/// (ingredient count + bipartite assignment) or `TransmuteRecipe.matches`
+/// decides. The first match in registry order wins, mirroring
+/// `RecipeManager.getRecipeFor` iteration.
+fn matched(grid: &[Item; 9], size: Grid) -> Option<&'static Recipe> {
+    let w = size.width();
+    let cells = size.cells();
+    let (mut min_x, mut min_y) = (w, w);
+    let (mut max_x, mut max_y) = (0, 0);
+    for (i, &cell) in cells.iter().enumerate() {
+        if grid[cell].id() != 0 {
+            let (x, y) = (i % w, i / w);
+            min_x = min_x.min(x);
+            max_x = max_x.max(x);
+            min_y = min_y.min(y);
+            max_y = max_y.max(y);
+        }
+    }
+    if min_x > max_x {
+        return None;
+    }
+    let tw = max_x - min_x + 1;
+    let th = max_y - min_y + 1;
+    let at = |x: usize, y: usize| -> i32 { grid[cells[(min_y + y) * w + min_x + x]].id() };
+    let mut items: Vec<i32> = Vec::new();
+    for y in 0..th {
+        for x in 0..tw {
+            let id = at(x, y);
+            if id != 0 {
+                items.push(id);
+            }
+        }
+    }
+    crafting_db::CRAFTING
+        .iter()
+        .find(|r| matches_recipe(r, &items, &at, tw, th))
+}
+
+fn matches_recipe(
+    r: &Recipe,
+    items: &[i32],
+    at: &dyn Fn(usize, usize) -> i32,
+    tw: usize,
+    th: usize,
+) -> bool {
+    if r.shaped {
+        let filled = r.cells.iter().filter(|c| !c.is_empty()).count();
+        if items.len() != filled || tw != r.w as usize || th != r.h as usize {
+            return false;
+        }
+        let w = r.w as usize;
+        return [true, false].into_iter().any(|flip| {
+            (0..th).all(|y| {
+                (0..tw).all(|x| {
+                    let exp = &r.cells[(if flip { w - x - 1 } else { x }) + y * w];
+                    let act = at(x, y);
+                    exp.is_empty() == (act == 0) && (exp.is_empty() || exp.contains(&act))
+                })
+            })
+        });
+    }
+    if r.transmute {
+        // TransmuteRecipe.matches: one input item, `material_count` materials.
+        let (lo, hi) = r.mc;
+        if items.len() < lo as usize + 1 || items.len() > hi as usize + 1 {
+            return false;
+        }
+        let mut found: Option<i32> = None;
+        let mut mcount = 0usize;
+        for &id in items {
+            if r.ings[0].contains(&id) {
+                if found.is_some() {
+                    return false;
+                }
+                found = Some(id);
+            } else if r.ings[1].contains(&id) {
+                mcount += 1;
+            } else {
+                return false;
+            }
+        }
+        let Some(found) = found else { return false; };
+        if mcount < lo as usize || mcount > hi as usize {
+            return false;
+        }
+        let cnt = r.count + if r.add_mc { mcount as i32 } else { 0 };
+        // A same-item, count-1 transmute is a no-op and never matches.
+        !(cnt == 1 && r.result == found)
+    } else {
+        items.len() == r.ings.len() && bipartite(items, r.ings)
+    }
+}
+
+/// `ShapelessRecipe.matches` assignment: every item takes a distinct
+/// ingredient that contains it (augmenting-path matching).
+fn bipartite(items: &[i32], ings: &[&[i32]]) -> bool {
+    let mut mat: Vec<Option<usize>> = vec![None; ings.len()];
+    (0..items.len()).all(|i| {
+        let mut seen = vec![false; ings.len()];
+        augment(i, items, ings, &mut mat, &mut seen)
+    })
+}
+
+fn augment(
+    i: usize,
+    items: &[i32],
+    ings: &[&[i32]],
+    mat: &mut [Option<usize>],
+    seen: &mut [bool],
+) -> bool {
+    for j in 0..ings.len() {
+        if ings[j].contains(&items[i]) && !seen[j] {
+            seen[j] = true;
+            if mat[j].is_none() || augment(mat[j].unwrap(), items, ings, mat, seen) {
+                mat[j] = Some(i);
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Builds the recipe result stack: `ResultSlot`'s item with the result
+/// count, plus the `minecraft:suspicious_stew_effects` component patch when
+/// the recipe carries one (`SuspiciousStewEffects.Entry.STREAM_CODEC`:
+/// VarInt count, then VarInt effect id + VarInt duration pairs).
+fn recipe_output(r: &'static Recipe) -> Item {
+    if r.stew.is_empty() {
+        return Item::new(r.result, r.count as u8, 0).expect("recipe result in registry");
+    }
+    let mut v = Vec::with_capacity(1 + 2 * r.stew.len());
+    push_varint(&mut v, r.stew.len() as u32);
+    for (e, d) in r.stew {
+        push_varint(&mut v, *e as u32);
+        push_varint(&mut v, *d as u32);
+    }
+    let patch = {
+        use smolmc_protocol_777::components;
+        let mut b = components::Builder::new();
+        let _ = b.set(components::ty::SUSPICIOUS_STEW_EFFECTS, v);
+        components::intern(b.build())
+    };
+    match patch {
+        Some(h) => Item::with_components(r.result, r.count as u8, 0, h)
+            .expect("recipe result in registry"),
+        None => Item::new(r.result, r.count as u8, 0).expect("recipe result in registry"),
+    }
+}
+
+fn push_varint(out: &mut Vec<u8>, mut v: u32) {
+    loop {
+        let b = (v & 0x7f) as u8;
+        v >>= 7;
+        if v == 0 {
+            out.push(b);
+            break;
+        }
+        out.push(b | 0x80);
+    }
+}
+
 fn result(grid: &[Item; 9], size: Grid) -> Item {
-    size.recipe(grid).map_or(Item::Empty, Display::result)
+    matched(grid, size).map_or(Item::Empty, recipe_output)
 }
 
 /// The window-0 view the client sees: result + 2×2 grid overlay on
@@ -1108,9 +1273,20 @@ fn take_output(player: &mut Inventory, size: Grid, shift: bool) -> bool {
             }
             player.cursor = output.with_count(cursor.count() + output.count());
         }
+        // ResultSlot.onTake: shrink every non-empty grid cell by one, then
+        // each cell that emptied takes its original item's craftRemainder
+        // (`Item.Properties.craftRemainder`, generated in crafting_db).
         let grid = player.crafting.as_mut().expect("recipe has inputs");
+        let orig: Vec<i32> = size.cells().iter().map(|&c| grid[c].id()).collect();
         for &cell in size.cells() {
             grid[cell].take(1);
+        }
+        for (&cell, &oid) in size.cells().iter().zip(&orig) {
+            if grid[cell].count() == 0 {
+                if let Some(&(_, rem)) = crafting_db::REMAINDERS.iter().find(|(i, _)| *i == oid) {
+                    grid[cell] = Item::new(rem, 1, 0).expect("craftRemainder in registry");
+                }
+            }
         }
         changed = true;
     }
@@ -1274,19 +1450,21 @@ mod tests {
             position: [8, 64, 8],
             id: 1,
         };
-        menu.click(&mut inventory, 0, 0, 0, 0);
-        menu.click(&mut inventory, 0, 0, 0, 1);
+        // Fresh menu: `revision` starts at 1 (the ContainerSynchronizer
+        // stateId role), so a current client sends state 1.
+        menu.click(&mut inventory, 1, 0, 0, 0);
+        menu.click(&mut inventory, 1, 0, 0, 1);
         assert_eq!(inventory.crafting_grid()[0].count(), 3);
         assert_eq!(inventory.slots[9].count(), 62);
         assert_eq!(inventory.cursor.count(), 62);
         inventory.slots[9] = item("minecraft:oak_planks", 60);
-        menu.click(&mut inventory, 0, 0, 0, 1);
+        menu.click(&mut inventory, 1, 0, 0, 1);
         assert_eq!(inventory.slots[9].count(), 64);
         assert_eq!(inventory.crafting_grid()[0].count(), 2);
         inventory.cursor = Item::Empty;
         menu.click(&mut inventory, 0, 0, 0, 0);
         assert_eq!(inventory.cursor, Item::Empty);
-        menu.click(&mut inventory, 1, 0, 0, 0);
+        menu.click(&mut inventory, 2, 0, 0, 0);
         assert_eq!(inventory.cursor, item("minecraft:oak_planks", 4));
         inventory.return_crafting();
         assert_eq!(inventory.crafting_grid()[0].count(), 1);
@@ -1361,3 +1539,4 @@ fn shears_and_flower_dyes_craft_in_the_personal_grid() {
         assert_eq!(result(&grid, Grid::Personal), in_hand(dye));
     }
 }
+
