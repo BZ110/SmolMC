@@ -192,6 +192,7 @@ pub fn fire(
                             pos,
                             equipment: None,
                             body: None,
+                            head: None,
                             stand: Default::default(),
                             hang: Default::default(),
                             veh: Default::default(),

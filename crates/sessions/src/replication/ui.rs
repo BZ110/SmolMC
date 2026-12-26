@@ -517,6 +517,7 @@ impl InstanceDir {
                 pos,
                 equipment,
                 body,
+                head,
                 stand,
                 hang,
                 veh,
@@ -563,6 +564,9 @@ impl InstanceDir {
                     if let Some(fire) = fire {
                         mob.fire_ticks = fire.max(0);
                     }
+                    // `Equipment.head`: the sun-protection helmet
+                    // `Mob.burnUndead` wears.
+                    mob.head = head;
                 }
                 // `AgeableMob.readAdditionalSaveData` (`AgeableMob.java:176-183`):
                 // `Age` flips the baby flag (index 16) for a negative age

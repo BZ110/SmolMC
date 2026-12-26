@@ -1264,6 +1264,43 @@ pub(crate) fn body_from_nbt(nbt: Option<&Value>) -> Option<Item> {
     Item::named(id, count.max(1) as u8)
 }
 
+/// `Equipment.head` of a summon tag: the head-slot stack a sun-burning
+/// undead wears (`Mob.burnUndead` → `sunProtectionSlot` = HEAD), with its
+/// `minecraft:damage` component applied. `None` when the tag carries no
+/// head stack. LIMIT: only the damage component is decoded.
+pub(crate) fn head_from_nbt(nbt: Option<&Value>) -> Option<Item> {
+    let Some(Value::Nbt(tag)) = nbt else {
+        return None;
+    };
+    let head = tag.get("equipment")?.get("head")?;
+    let id = head.get("id")?.as_str()?;
+    let count = match head.get("count") {
+        Some(super::snbt::Tag::Byte(b)) => *b,
+        Some(super::snbt::Tag::Short(s)) => *s as i8,
+        Some(super::snbt::Tag::Int(i)) => *i as i8,
+        _ => 1,
+    };
+    let damage = match head
+        .get("components")
+        .and_then(|c| c.get("minecraft:damage"))
+    {
+        Some(super::snbt::Tag::Int(i)) => *i as u16,
+        Some(super::snbt::Tag::Byte(b)) => *b as u16,
+        Some(super::snbt::Tag::Short(s)) => *s as u16,
+        _ => 0,
+    };
+    let id = smolmc_protocol_777::items::item_id(id)?;
+    Item::new(id, count.max(1) as u8, damage)
+}
+
+/// `Equipment.head` from a raw SNBT string (service/control API — the
+/// same NBT `/summon` applies).
+pub(crate) fn head_from_snbt(nbt: Option<&str>) -> Option<Item> {
+    let mut r = super::reader::Reader::new(nbt?);
+    let tag = super::snbt::parse_compound(&mut r).ok()?;
+    head_from_nbt(Some(&Value::Nbt(tag)))
+}
+
 /// `ArmorStand.load` top-level flags: `Invisible`, `Marker`, `Invulnerable`
 /// (any numeric tag type, non-zero = true).
 fn snbt_nonzero(t: &super::snbt::Tag) -> bool {
@@ -1709,6 +1746,7 @@ pub fn summon(ctx: &mut Ctx<'_>) -> R {
             pos,
             equipment: equipment_from_nbt(ctx.arg("nbt")),
             body: body_from_nbt(ctx.arg("nbt")),
+            head: head_from_nbt(ctx.arg("nbt")),
             stand: stand_flags(ctx.arg("nbt")),
             hang: hang_flags(ctx.arg("nbt")),
             veh: veh_flags(ctx.arg("nbt")),

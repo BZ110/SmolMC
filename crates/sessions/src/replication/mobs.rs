@@ -81,6 +81,18 @@ pub(super) fn baby_meta(id: i32, baby: bool) -> Vec<u8> {
     o.finish()
 }
 
+/// A generic INT entity-data sync (serializer id 1): `DATA_AIR_SUPPLY`
+/// (index 1), `DATA_TICKS_FROZEN_ID` (index 7) and friends.
+pub(super) fn int_meta(id: i32, index: u8, value: i32) -> Vec<u8> {
+    let mut o = smolmc_protocol_777::login::Encoder::new(0x65);
+    o.varint(id);
+    o.byte(index);
+    o.varint(1);
+    o.varint(value);
+    o.byte(255);
+    o.finish()
+}
+
 /// `Zombie` DATA_DROWNED_CONVERSION_ID: data index 18, BOOLEAN (id 8;
 /// `Zombie.java:84,144`).
 pub(super) fn drowned_converting_meta(id: i32, converting: bool) -> Vec<u8> {
@@ -1085,6 +1097,11 @@ pub(super) struct Mob {
     /// wolf armor, horse/nautilus armor, or a sulfur cube's swallowed
     /// block. `None` when the tag carries no body slot.
     pub body: Option<Item>,
+    /// `EquipmentSlot.HEAD` stack from `/summon` NBT (`Equipment.head`):
+    /// the sun-protection helmet `Mob.burnUndead` wears (`sunProtectionSlot`
+    /// = HEAD for zombies and skeletons). `None` when the tag carries no
+    /// head slot.
+    pub head: Option<Item>,
     /// `LivingEntity` freezing: ticks accumulated while in powder snow
     /// (capped at `getTicksRequiredToFreeze` = 140) and the mob's own
     /// tick counter for the `tickCount % 40` freeze-damage cadence.
@@ -1680,6 +1697,7 @@ impl InstanceDir {
             on_ground: false,
             equipment,
             body,
+            head: None,
             ticks_frozen: 0,
             hazard_tick: 0,
             owner: None,
@@ -1770,7 +1788,7 @@ impl InstanceDir {
             owner_hurt_seen: 0,
             last_hurt_by_player_at: None,
             stung_time: None,
-            air: None,
+            air: Some(300),
             moistness: None,
             sonic_boom_at: None,
             bow: kind.is_bow_archer().then(BowGoal::default),
@@ -3759,6 +3777,33 @@ impl InstanceDir {
                 && !in_rain
                 && mob.random_fraction() < 0.04
                 && exposed_to_sky(&ctx.terrain, mob.position);
+            // `Mob.burnUndead` (:540-554): on a sun-burn tick the head
+            // slot (`sunProtectionSlot` = HEAD) decides — a non-empty
+            // damageable helmet takes `hurtAndBreak(random.nextInt(2))`
+            // and the mob does NOT ignite; an empty slot ignites
+            // (`igniteForSeconds(8)`); a non-damageable helmet does
+            // neither.
+            let mut sun = sun;
+            if sun && mob.head.is_some_and(|h| h.count() > 0) {
+                sun = false;
+                let mut helmet = mob.head.unwrap();
+                if helmet.max_damage() > 0 {
+                    let amount = (mob.random_fraction() * 2.0) as u16;
+                    if amount > 0 {
+                        let broken = helmet.wear(amount);
+                        let next = if broken { None } else { Some(helmet) };
+                        let viewers = mob.viewers.clone();
+                        self.mobs.entities.insert(id, mob);
+                        let item = next.unwrap_or(Item::Empty);
+                        self.broadcast_mob(
+                            &viewers,
+                            vec![pvp::equipment_slot(id, 5, item)],
+                        );
+                        mob = self.mobs.entities.remove(&id).unwrap();
+                        mob.head = next;
+                    }
+                }
+            }
             let burning_before = mob.fire_ticks > 0;
             let fire_damage = mob.tick_fire(now, sun, in_water || in_rain, in_lava);
             let burning = mob.fire_ticks > 0;
@@ -3817,10 +3862,19 @@ impl InstanceDir {
                 mob.position[2].floor() as i32,
             ];
             let in_snow = ctx.terrain.block(feet).block().name == "minecraft:powder_snow";
+            let frozen_before = mob.ticks_frozen;
             if in_snow && mob.kind.can_freeze() {
                 mob.ticks_frozen = (mob.ticks_frozen + 1).min(140);
             } else {
                 mob.ticks_frozen = mob.ticks_frozen.saturating_sub(2);
+            }
+            // `DATA_TICKS_FROZEN_ID` (index 7, INT) syncs every change.
+            let frozen_now = mob.ticks_frozen;
+            if frozen_before != frozen_now {
+                let viewers = mob.viewers.clone();
+                self.mobs.entities.insert(id, mob);
+                self.broadcast_mob(&viewers, vec![int_meta(id, 7, i32::from(frozen_now))]);
+                mob = self.mobs.entities.remove(&id).unwrap();
             }
             if in_snow
                 && mob.kind.can_freeze()
@@ -3839,6 +3893,89 @@ impl InstanceDir {
                     (mob.velocity, event)
                 });
                 mob = self.mobs.entities.remove(&id).unwrap();
+            }
+
+            // `LivingEntity.baseTick` (:429-448): suffocation + air
+            // supply. The eye in a suffocating block (`isInWall`, false
+            // under `noPhysics`) deals `inWall` 1.0 — the 500 ms hurt
+            // window spaces it to 10 ticks. While the eye is in water the
+            // air supply (entity data 1) drains 1/tick; at <= -20 it
+            // resets to 0 with EntityEvent 67 and `drown` 2.0. LIMIT:
+            // bubble columns and `canBreatheUnderwater` unmodelled.
+            let eye_cell = [
+                mob.position[0].floor() as i32,
+                (mob.position[1] + mob.kind.dims().1).floor() as i32,
+                mob.position[2].floor() as i32,
+            ];
+            let suffocating = !mob.no_gravity && ctx.terrain.block(eye_cell).suffocating();
+            if ctx.terrain.block(eye_cell).is_water() && mob.air.is_some() {
+                let (air_val, drowning) = {
+                    let air = mob.air.as_mut().expect("air checked");
+                    *air -= 1;
+                    let drowning = *air <= -20;
+                    if drowning {
+                        *air = 0;
+                    }
+                    (*air, drowning)
+                };
+                let viewers = mob.viewers.clone();
+                self.mobs.entities.insert(id, mob);
+                let mut packets = vec![int_meta(id, 1, air_val)];
+                if drowning {
+                    packets.push(pvp::entity_event(id, 67));
+                }
+                self.broadcast_mob(&viewers, packets);
+                if drowning {
+                    let dtype = crate::damage::id("minecraft:drown").unwrap_or(0);
+                    self.hurt_mob(id, 2.0, false, false, now, Some((dtype, 0, 0)), |_, _| {
+                        ([0.0; 3], Vec::new())
+                    });
+                }
+                mob = self.mobs.entities.remove(&id).unwrap();
+            } else if suffocating {
+                let itype = crate::damage::id("minecraft:in_wall").unwrap_or(0);
+                self.mobs.entities.insert(id, mob);
+                self.hurt_mob(id, 1.0, false, false, now, Some((itype, 0, 0)), |_, _| {
+                    ([0.0; 3], Vec::new())
+                });
+                mob = self.mobs.entities.remove(&id).unwrap();
+            }
+
+            // `LivingEntity.pushEntities` (:3428-3455): cramming. With
+            // `max_entity_cramming > 0` and more pushable neighbours than
+            // `max − 1`, each mob rolls `nextInt(4) == 0`; when the
+            // non-passenger pushable count still exceeds `max − 1` the mob
+            // takes `cramming` 6.0 (`hurtServer` on `this`). LIMIT: the
+            // AABB sweep is approximated by a distance window; the port
+            // models no mob-on-mob passengers, so every pushable counts.
+            let max_cramming = self.rules.get(crate::gamerules::Rule::MaxEntityCramming);
+            if max_cramming > 0 {
+                let p = mob.position;
+                let others: Vec<i32> = self
+                    .mobs
+                    .entities
+                    .keys()
+                    .copied()
+                    .filter(|other| *other != id)
+                    .collect();
+                let pushable = others
+                    .iter()
+                    .filter(|&&other| {
+                        self.mobs.entities.get(&other).is_some_and(|o| {
+                            (o.position[0] - p[0]).abs() < 0.9
+                                && (o.position[2] - p[2]).abs() < 0.9
+                                && (o.position[1] - p[1]).abs() < 1.4
+                        })
+                    })
+                    .count();
+                if pushable > (max_cramming - 1) as usize && mob.random_fraction() < 0.25 {
+                    let ctype = crate::damage::id("minecraft:cramming").unwrap_or(0);
+                    self.mobs.entities.insert(id, mob);
+                    self.hurt_mob(id, 6.0, false, false, now, Some((ctype, 0, 0)), |_, _| {
+                        ([0.0; 3], Vec::new())
+                    });
+                    mob = self.mobs.entities.remove(&id).unwrap();
+                }
             }
 
             // `LivingEntity.aiStep` water sensitivity (`Blaze.java:106`,

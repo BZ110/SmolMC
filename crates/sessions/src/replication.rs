@@ -238,6 +238,9 @@ pub enum WorldOp {
         /// `EquipmentSlot.BODY` stack from the summon NBT (`Equipment.body`):
         /// wolf armor, horse/nautilus armor, or a sulfur cube's block.
         body: Option<smolmc_protocol_777::pvp::Item>,
+        /// `EquipmentSlot.HEAD` stack from the summon NBT (`Equipment.head`):
+        /// the sun-protection helmet `Mob.burnUndead` wears.
+        head: Option<smolmc_protocol_777::pvp::Item>,
         /// `ArmorStand` NBT flags (`Invisible`, `Marker`, `Invulnerable`);
         /// ignored by every other kind.
         stand: StandFlags,
