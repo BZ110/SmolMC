@@ -43,11 +43,12 @@ pub mod tree;
 use args::{Coords, Value};
 pub use combat::finish_attribute;
 pub use combat::finish_damage;
-pub use data::finish_data_query;
+pub use data::{finish_data_item, finish_data_query};
 use dispatch::{Level, parse_error_messages};
 pub(crate) use handlers::stack_display;
 pub use handlers::{
-    ClockOp, finish_clock, finish_dismount, finish_ride, finish_summon, finish_teleport_mob,
+    ClockOp, finish_clock, finish_dismount, finish_kill, finish_ride, finish_summon,
+    finish_teleport_mob,
     finish_world_info,
 };
 use ops::{Operators, Target};
@@ -122,6 +123,13 @@ pub enum Deferred {
         rx: tokio::sync::oneshot::Receiver<bool>,
         name: Component,
     },
+    /// `/kill @e[...]`: the mob kills counted by the world replies, summed
+    /// with the already-killed player count for the `KillCommand` message.
+    Kill {
+        rxs: Vec<tokio::sync::oneshot::Receiver<usize>>,
+        players: usize,
+        name: Option<Component>,
+    },
     /// `/ride <target> mount <vehicle>`: whether the forced mount landed.
     Ride {
         rx: tokio::sync::oneshot::Receiver<bool>,
@@ -158,6 +166,13 @@ pub enum Deferred {
     DataQuery {
         rx: tokio::sync::oneshot::Receiver<Vec<crate::replication::SimEntityInfo>>,
         sim_kind: String,
+        path: Option<data::Path>,
+        scale: Option<f64>,
+    },
+    /// `/data get entity <uuid>` of a world-simulated item entity: the
+    /// drop snapshot the world replied with.
+    DataQueryItem {
+        rx: tokio::sync::oneshot::Receiver<Option<crate::replication::DropSnapshot>>,
         path: Option<data::Path>,
         scale: Option<f64>,
     },

@@ -673,22 +673,32 @@ pub fn kill(ctx: &mut Ctx<'_>) -> R {
             count += targets.len();
         }
         // …then mobs for `@e[type=<mob>]` filters
-        // (`EntitySelectorOptions`). `WorldOp::KillMobs` is
-        // fire-and-forget, so the success message falls back to the
-        // player count when only mobs matched.
-        let mut mobs = false;
+        // (`EntitySelectorOptions`). `KillCommand` messages on the total:
+        // one entity -> `success.single` with its display name, otherwise
+        // `success.multiple[size]`. The mob count only exists once the
+        // world replies, so the message is deferred.
+        let mut rxs = Vec::new();
         if let Some(sel) = ctx.selector("targets") {
             for f in &sel.filters {
                 if let Filter::Type(path, false) = f
                     && path.as_str() != "player"
                     && let Some(kind) = crate::replication::mobs::MobKind::from_name(path)
                 {
-                    mobs = true;
-                    world_op(ctx, WorldOp::KillMobs { kind, reply: None })?;
+                    let (tx, rx) = tokio::sync::oneshot::channel();
+                    world_op(ctx, WorldOp::KillMobs { kind, reply: Some(tx) })?;
+                    rxs.push(rx);
                 }
             }
         }
-        if count == 0 && !mobs {
+        if !rxs.is_empty() {
+            ctx.deferred.push(Deferred::Kill {
+                rxs,
+                players: count,
+                name: name.take(),
+            });
+            return Ok(count.max(1) as i32);
+        }
+        if count == 0 {
             return Err(CommandError::new("argument.entity.notfound.entity"));
         }
     } else {
@@ -1271,6 +1281,63 @@ fn creeper_flags(nbt: Option<&Value>) -> crate::replication::CreeperFlags {
     creeper_flags_from_tag(tag)
 }
 
+/// The `Item:{id,count}` compound of an `/summon item` tag
+/// (`ItemEntity` `stack` / `BlockAttachedEntity` frame content):
+/// `None` when the tag is absent or the id does not resolve.
+fn item_stack(nbt: Option<&Value>) -> Option<smolmc_protocol_777::pvp::Item> {
+    let Some(Value::Nbt(tag)) = nbt else {
+        return None;
+    };
+    let super::snbt::Tag::Compound(fields) = tag.get("Item")? else {
+        return None;
+    };
+    let id = fields.iter().find_map(|(k, v)| {
+        (k == "id").then(|| match v {
+            super::snbt::Tag::String(s) => s.clone(),
+            _ => String::new(),
+        })
+    })?;
+    let count = fields.iter().find_map(|(k, v)| {
+        (k == "count").then_some(match v {
+            super::snbt::Tag::Byte(b) => *b as i32,
+            super::snbt::Tag::Short(s) => i32::from(*s),
+            super::snbt::Tag::Int(i) => *i,
+            _ => 1,
+        })
+    });
+    let id = smolmc_protocol_777::items::item_id(&id)?;
+    let item = smolmc_protocol_777::pvp::Item::new(id, count.unwrap_or(1).clamp(1, 255) as u8, 0)?;
+    // `ItemStack` data components of the summon tag (`custom_name` keeps
+    // the stack out of merges with plain ones — `isSameItemSameComponents`).
+    if let Some(super::snbt::Tag::Compound(comps)) = tag.get("Item").and_then(|t| {
+        if let super::snbt::Tag::Compound(fs) = t {
+            fs.iter().find_map(|(k, v)| (k == "components").then_some(v))
+        } else {
+            None
+        }
+    }) {
+        if let Some(name) = comps.iter().find_map(|(k, v)| {
+            (k == "minecraft:custom_name").then(|| match v {
+                super::snbt::Tag::String(_) => v.encode(),
+                _ => vec![],
+            })
+        }) {
+            let mut patch = smolmc_protocol_777::components::Builder::from_patch(item.patch());
+            patch
+                .set(smolmc_protocol_777::components::ty::CUSTOM_NAME, name)
+                .ok()?;
+            let handle = smolmc_protocol_777::components::intern(patch.build())?;
+            return smolmc_protocol_777::pvp::Item::with_components(
+                item.id(),
+                item.count(),
+                item.damage(),
+                handle,
+            );
+        }
+    }
+    Some(item)
+}
+
 /// `BlockAttachedEntity` `/summon` flags: `Fixed`, `Invulnerable` (numeric,
 /// non-zero = true) and the frame's `Item:{id,count}` compound.
 fn hang_flags(nbt: Option<&Value>) -> crate::replication::HangFlags {
@@ -1418,6 +1485,21 @@ fn summoned(path: &str, nbt: Option<&Value>) -> Option<crate::replication::Summo
         "experience_orb" => Summoned::ExperienceOrb {
             value: nbt_int("Value", nbt).unwrap_or(0),
         },
+        "item" => {
+            // `ItemEntity` type constructor (`ItemEntity.java:61-68`): zero
+            // motion without `Motion`; `Item:{id,count}` compound, `Age` and
+            // `PickupDelay` shorts (default 0), `Owner`/`UUID` int arrays.
+            let stack = item_stack(nbt)?;
+            Summoned::Item {
+                stack,
+                motion,
+                no_gravity: no_gravity(nbt),
+                age: nbt_int("Age", nbt).unwrap_or(0),
+                pickup_delay: nbt_int("PickupDelay", nbt).unwrap_or(0),
+                owner: owner_uuid(nbt),
+                uuid: fixed_uuid(nbt),
+            }
+        }
         _ => return None,
     })
 }
@@ -1452,6 +1534,25 @@ pub fn finish_summon(ctx: &mut Ctx<'_>, created: bool, name: Component) {
     } else {
         ctx.failure(Component::key("commands.summon.failed"));
     }
+}
+
+/// `KillCommand` reply: the total entity count decides the message —
+/// one -> `success.single` with its display name, otherwise
+/// `success.multiple[size]`. LIMIT: a mob-only kill carries no display
+/// name here, so `single` is sent without the argument.
+pub fn finish_kill(ctx: &mut Ctx<'_>, total: usize, name: Option<Component>) {
+    let msg = if total == 1 {
+        match name {
+            Some(n) => tr("commands.kill.success.single", vec![n.into()]),
+            None => Component::key("commands.kill.success.single"),
+        }
+    } else {
+        tr(
+            "commands.kill.success.multiple",
+            vec![(total.max(1) as i32).into()],
+        )
+    };
+    ctx.success(msg, true);
 }
 
 /// `/ride <target> mount <vehicle>` / `/ride <target> dismount`

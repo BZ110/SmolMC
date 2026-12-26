@@ -1380,41 +1380,59 @@ pub fn data(ctx: &mut Ctx<'_>) -> Result<i32, CommandError> {
     // neither a hub player nor a mob, so `access`'s `ctx.entity` fails.
     // Vanilla `EntityArgument.entity` resolves any entity, so the query
     // goes to the world task and finishes deferred (`finish_data_query`).
-    // A write (`merge`/`modify`/`remove`) is refused: SmolMC does not
-    // model entity NBT writes for sim entities.
-    if kind == "entity"
-        && ctx.entity("target").is_err()
-        && let Ok(sim) = super::combat::selector_sim(ctx, "target")
-    {
-        if sub != "get" {
-            return Err(CommandError::new("command.failed"));
+    // A bare UUID naming a world-simulated item entity resolves through
+    // the drop query (`finish_data_item`). A write (`merge`/`modify`/
+    // `remove`) is refused: SmolMC does not model entity NBT writes for
+    // sim entities.
+    if kind == "entity" && ctx.entity("target").is_err() {
+        let sim = super::combat::selector_sim(ctx, "target").ok();
+        let uuid = target_uuid(ctx, "target");
+        if sim.is_some() || uuid.is_some() {
+            if sub != "get" {
+                return Err(CommandError::new("command.failed"));
+            }
+            let path = if ctx.arg("path").is_some() {
+                Some(path_arg(ctx, "path")?)
+            } else {
+                None
+            };
+            let scale = match ctx.arg("scale") {
+                Some(Value::Double(v)) => Some(*v),
+                _ => None,
+            };
+            if let Some(uuid) = uuid {
+                let (tx, rx) = tokio::sync::oneshot::channel();
+                ctx.svc
+                    .replication
+                    .get()
+                    .ok_or_else(|| CommandError::new("command.failed"))?
+                    .control_world(
+                        ctx.src.world.id,
+                        crate::replication::WorldOp::QueryDrop { uuid, reply: tx },
+                    )
+                    .map_err(|_| CommandError::new("command.failed"))?;
+                ctx.deferred
+                    .push(super::Deferred::DataQueryItem { rx, path, scale });
+                return Ok(1);
+            }
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            ctx.svc
+                .replication
+                .get()
+                .ok_or_else(|| CommandError::new("command.failed"))?
+                .control_world(
+                    ctx.src.world.id,
+                    crate::replication::WorldOp::QuerySim { reply: tx },
+                )
+                .map_err(|_| CommandError::new("command.failed"))?;
+            ctx.deferred.push(super::Deferred::DataQuery {
+                rx,
+                sim_kind: sim.unwrap(),
+                path,
+                scale,
+            });
+            return Ok(1);
         }
-        let path = if ctx.arg("path").is_some() {
-            Some(path_arg(ctx, "path")?)
-        } else {
-            None
-        };
-        let scale = match ctx.arg("scale") {
-            Some(Value::Double(v)) => Some(*v),
-            _ => None,
-        };
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        ctx.svc
-            .replication
-            .get()
-            .ok_or_else(|| CommandError::new("command.failed"))?
-            .control_world(
-                ctx.src.world.id,
-                crate::replication::WorldOp::QuerySim { reply: tx },
-            )
-            .map_err(|_| CommandError::new("command.failed"))?;
-        ctx.deferred.push(super::Deferred::DataQuery {
-            rx,
-            sim_kind: sim,
-            path,
-            scale,
-        });
-        return Ok(1);
     }
     let target = access(ctx, kind, "target")?;
     match sub {
@@ -1544,6 +1562,116 @@ pub fn finish_data_query(
     // `Entity.getName` → `getTypeName` (`entity.minecraft.<kind>`) for a
     // sim entity without a custom name.
     let name = Component::translatable(format!("entity.minecraft.{kind}"), Vec::new());
+    let selected = match &path {
+        Some(path) => match path.get(&tag) {
+            Ok(tags) if tags.len() > 1 => {
+                ctx.failure(Component::key("commands.data.get.multiple"));
+                return;
+            }
+            Ok(tags) => tags.into_iter().next().unwrap_or(Tag::Compound(Vec::new())),
+            Err(e) => {
+                ctx.failure(*e.message);
+                return;
+            }
+        },
+        None => tag,
+    };
+    if let Some(scale) = scale {
+        let Some(v) = as_f64(&selected) else {
+            ctx.failure(
+                *CommandError::with_args(
+                    "commands.data.get.invalid",
+                    vec![Arg::Str(
+                        path.as_ref()
+                            .map(|p| p.raw.clone())
+                            .unwrap_or_default()
+                            .into(),
+                    )],
+                )
+                .message,
+            );
+            return;
+        };
+        let result = floor(v * scale);
+        ctx.success(
+            tr(
+                "commands.data.entity.get",
+                vec![
+                    Arg::Str(
+                        path.as_ref()
+                            .map(|p| p.raw.clone())
+                            .unwrap_or_default()
+                            .into(),
+                    ),
+                    name.into(),
+                    Arg::Str(format!("{scale:.2}").into()),
+                    result.into(),
+                ],
+            ),
+            false,
+        );
+        return;
+    }
+    ctx.success(
+        tr(
+            "commands.data.entity.query",
+            vec![name.into(), pretty(&selected).into()],
+        ),
+        false,
+    );
+}
+
+/// The bare UUID a `/data get entity <uuid>` target names
+/// (`EntityArgument` accepts a UUID string); `None` for selectors and
+/// player names.
+fn target_uuid(ctx: &Ctx<'_>, arg: &str) -> Option<[u8; 16]> {
+    match ctx.arg(arg)? {
+        Value::Uuid(u) => Some(*u),
+        Value::Profile(Err(raw)) => super::selector::parse_uuid(raw),
+        Value::Selector(sel) => sel.uuid,
+        _ => None,
+    }
+}
+
+/// `/data get entity <uuid>` of a world-simulated item entity: the drop
+/// snapshot the world replied with, formatted like the sim-entity query.
+pub fn finish_data_item(
+    ctx: &mut Ctx<'_>,
+    snapshot: Option<crate::replication::DropSnapshot>,
+    path: Option<Path>,
+    scale: Option<f64>,
+) {
+    let Some(s) = snapshot else {
+        ctx.failure(Component::key("argument.entity.notfound.entity"));
+        return;
+    };
+    // `ItemEntity.addAdditionalSaveData`: `Age`/`PickupDelay` shorts, the
+    // `Item:{id,count}` compound and `NoGravity` byte.
+    let tag = Tag::Compound(vec![
+        (
+            "Age".to_owned(),
+            Tag::Short(s.age.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16),
+        ),
+        (
+            "PickupDelay".to_owned(),
+            Tag::Short(
+                s.pickup_delay.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16,
+            ),
+        ),
+        (
+            "Item".to_owned(),
+            Tag::Compound(vec![
+                ("id".to_owned(), Tag::String(format!("minecraft:{}", s.item_id))),
+                ("count".to_owned(), Tag::Byte(s.count as i8)),
+            ]),
+        ),
+        (
+            "NoGravity".to_owned(),
+            Tag::Byte(i32::from(s.no_gravity) as i8),
+        ),
+    ]);
+    // `Entity.getName` -> `getTypeName` (`entity.minecraft.item`).
+    let name = Component::translatable("entity.minecraft.item", Vec::new());
     let selected = match &path {
         Some(path) => match path.get(&tag) {
             Ok(tags) if tags.len() > 1 => {

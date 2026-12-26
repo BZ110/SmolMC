@@ -312,6 +312,13 @@ pub enum WorldOp {
     QuerySim {
         reply: oneshot::Sender<Vec<SimEntityInfo>>,
     },
+    /// `/data get entity <uuid>` of a world-simulated item entity: the
+    /// drop's modeled NBT (`Age`, `PickupDelay`, `Item`, `NoGravity`).
+    /// `None` when no live item carries that fixed UUID.
+    QueryDrop {
+        uuid: [u8; 16],
+        reply: oneshot::Sender<Option<DropSnapshot>>,
+    },
     /// `/summon` of a world-simulated entity (`replication::entities`).
     Summon {
         what: Summoned,
@@ -539,6 +546,20 @@ pub enum Summoned {
     ExperienceOrb {
         value: i32,
     },
+    /// `item`: the `ItemEntity` type constructor (`ItemEntity.java:61-68`)
+    /// leaves motion zero without a `Motion` tag. NBT: `Item:{id,count}`,
+    /// `NoGravity`, `Age` (short, default 0; `-32768` is the
+    /// `INFINITE_LIFETIME` sentinel), `PickupDelay` (short, default 0;
+    /// `32767` never counts down), `Owner` and `UUID` int arrays.
+    Item {
+        stack: smolmc_protocol_777::pvp::Item,
+        motion: [f64; 3],
+        no_gravity: bool,
+        age: i32,
+        pickup_delay: i32,
+        owner: Option<[u8; 16]>,
+        uuid: Option<[u8; 16]>,
+    },
 }
 
 /// A world-simulated entity as [`WorldOp::QuerySim`] reports it: the
@@ -549,6 +570,16 @@ pub struct SimEntityInfo {
     pub kind: &'static str,
     pub position: [f64; 3],
     pub attack: Option<([u8; 16], i64)>,
+}
+
+/// A world-simulated item entity's modeled NBT for `/data get entity
+/// <uuid>`: `Age`/`PickupDelay` shorts, the `Item` stack and `NoGravity`.
+pub struct DropSnapshot {
+    pub age: i32,
+    pub pickup_delay: i32,
+    pub item_id: String,
+    pub count: u8,
+    pub no_gravity: bool,
 }
 
 /// A world's clock as `/time` sees it.

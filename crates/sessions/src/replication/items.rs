@@ -188,11 +188,29 @@ pub(super) fn complete_inventory(
     true
 }
 pub(super) struct DropItem {
-    stack: Item,
+    pub(super) stack: Item,
     position: [f64; 3],
     velocity: [f64; 3],
     pickup: Instant,
     expires: Instant,
+    /// `ItemEntity.age`: `++age` unless `-32768` (`INFINITE_LIFETIME`);
+    /// `age >= 6000` discards in the same tick.
+    pub(super) age: i32,
+    /// `ItemEntity.pickupDelay`: decremented once per item tick unless
+    /// `32767` (`INFINITE_PICKUP_DELAY`); pickup needs `0`.
+    pub(super) pickup_delay: i32,
+    /// `ItemEntity.target` (NBT `Owner`): only this player UUID may pick
+    /// the item up; `Thrower` is never consulted (`playerTouch` 356-374).
+    owner: Option<[u8; 16]>,
+    /// `Entity.UUID` from the `/summon item` tag: the fixed UUID `/data`
+    /// queries resolve.
+    pub(super) uuid: Option<[u8; 16]>,
+    /// `Entity.noGravity`: skip the `-0.04` gravity term in `step`.
+    pub(super) no_gravity: bool,
+    /// `Entity.tickCount`: incremented by `Entity.commonTick` before every
+    /// `ItemEntity.tick`; drives the `tickCount % (moved ? 2 : 40)` merge
+    /// cadence.
+    pub(super) tick_count: u32,
     pub(super) viewers: HashSet<i32>,
     _reservation: Reservation,
 }
@@ -420,6 +438,12 @@ impl InstanceDir {
                 velocity,
                 pickup: now + delay,
                 expires: now + Duration::from_secs(300),
+                age: 0,
+                pickup_delay: 0,
+                owner: None,
+                uuid: None,
+                no_gravity: false,
+                tick_count: 0,
                 viewers: HashSet::new(),
                 _reservation: reservation,
             },
@@ -430,6 +454,63 @@ impl InstanceDir {
             .or_default()
             .insert(id);
         self.item_publish(id, true);
+    }
+
+    /// `/summon item` (`ItemEntity` type constructor `ItemEntity.java:61-68`):
+    /// the entity is created with the NBT `Item` stack, zero motion without
+    /// a `Motion` tag, and the `Age`/`PickupDelay`/`Owner`/`UUID`/`NoGravity`
+    /// tags. Returns false when the stack is empty or the item budget is
+    /// exhausted (`commands.summon.failed`).
+    pub(super) fn sim_summon_item(
+        &mut self,
+        pos: [f64; 3],
+        stack: Item,
+        motion: [f64; 3],
+        no_gravity: bool,
+        age: i32,
+        pickup_delay: i32,
+        owner: Option<[u8; 16]>,
+        uuid: Option<[u8; 16]>,
+    ) -> bool {
+        if stack == Item::Empty {
+            return false;
+        }
+        let config = self
+            .members
+            .values()
+            .find_map(|m| m.game.as_ref())
+            .map(|g| g.lock().unwrap().item_config)
+            .unwrap_or_default();
+        let Some(reservation) = self.reserve_item(config) else {
+            return false;
+        };
+        let id = reservation.id;
+        let now = Instant::now();
+        self.drops.entities.insert(
+            id,
+            DropItem {
+                stack,
+                position: pos,
+                velocity: motion,
+                pickup: now,
+                expires: now + Duration::from_secs(300),
+                age,
+                pickup_delay,
+                owner,
+                uuid,
+                no_gravity,
+                tick_count: 0,
+                viewers: HashSet::new(),
+                _reservation: reservation,
+            },
+        );
+        self.drops
+            .cells
+            .entry(cell(pos))
+            .or_default()
+            .insert(id);
+        self.item_publish(id, true);
+        true
     }
 
     /// `CampfireBlock.getTicker` world pass (`CampfireBlock.java:268-282`):
@@ -815,12 +896,26 @@ impl InstanceDir {
                 g.terrain.clone()
             });
         let mut changed = HashSet::new();
-        let ids: Vec<_> = self.drops.entities.keys().copied().collect();
+        let mut ids: Vec<_> = self.drops.entities.keys().copied().collect();
+        // `entityTickList` processes in insertion order; the item ids come
+        // from a monotone counter, so sorting reproduces the spawn order
+        // (HashMap order would let a later-summoned item tick first).
+        ids.sort_unstable();
         for id in ids {
             let Some(item) = self.drops.entities.get_mut(&id) else {
                 continue;
             };
-            if now >= item.expires || item.position[1] < -128. {
+            // `Entity.commonTick` increments `tickCount` before
+            // `ItemEntity.tick`, so a resting item first checks the merge
+            // cadence on its 40th tick.
+            item.tick_count += 1;
+            // `ItemEntity.tick` 124-126: `pickupDelay > 0 && pickupDelay !=
+            // 32767` decrements once per item tick, before the player's
+            // touch in the same tick.
+            if item.pickup_delay > 0 && item.pickup_delay != 32767 {
+                item.pickup_delay -= 1;
+            }
+            if (item.age != -32768 && now >= item.expires) || item.position[1] < -128. {
                 self.item_remove(id);
                 continue;
             }
@@ -828,11 +923,13 @@ impl InstanceDir {
                 continue;
             }
             let old = item.position;
+            let moved;
             {
                 let was_moving = item.velocity != [0.; 3];
                 step(item, geometry.as_ref());
                 let new = item.position;
-                if cell(old) != cell(new) {
+                moved = cell(old) != cell(new);
+                if moved {
                     remove_index(&mut self.drops.cells, cell(old), id);
                     self.drops.cells.entry(cell(new)).or_default().insert(id);
                 }
@@ -840,8 +937,23 @@ impl InstanceDir {
                     self.item_publish(id, true);
                 }
             }
-            self.item_merge_inner(id, &mut changed);
+            // `ItemEntity.tick` 172-177: the merge check runs on
+            // `tickCount % (moved ? 2 : 40) == 0` while the stack is
+            // mergable — after the move, before the age handling.
+            self.item_merge_inner(id, &mut changed, moved);
             if self.drops.entities.contains_key(&id) {
+                // `ItemEntity.tick` 179-181: `age != -32768` -> `++age`;
+                // `age >= 6000` discards in the same tick (checked after
+                // the increment). The `-32768` sentinel neither ages nor
+                // despawns.
+                let item = self.drops.entities.get_mut(&id).unwrap();
+                if item.age != -32768 {
+                    item.age += 1;
+                    if item.age >= 6000 {
+                        self.item_remove(id);
+                        continue;
+                    }
+                }
                 self.item_pickup(id, now);
             }
         }
@@ -854,19 +966,31 @@ impl InstanceDir {
     #[cfg(test)]
     fn item_merge(&mut self, id: i32) {
         let mut changed = HashSet::new();
-        self.item_merge_inner(id, &mut changed);
+        self.item_merge_inner(id, &mut changed, false);
         for id in changed {
             self.item_publish(id, false);
         }
     }
-    fn item_merge_inner(&mut self, id: i32, changed: &mut HashSet<i32>) {
+    /// `ItemEntity` merge: the `tick` 172-177 cadence gates
+    /// `mergeWithNeighbours` 218-237 (strict `inflate(0.5, 0, 0.5)` box),
+    /// `tryToMerge` 245-257 (Owner equality, same item + components, sum
+    /// fits) and `merge` 277-285 (survivor takes `max(pickupDelay)` and
+    /// `min(age)`; the smaller stack moves into the larger, equal counts
+    /// move `this` into `other`).
+    fn item_merge_inner(&mut self, id: i32, changed: &mut HashSet<i32>, moved: bool) {
         let Some(item) = self.drops.entities.get(&id) else {
             return;
         };
-        if item.stack.count() == item.stack.max_count() {
+        // `tick` 172-177: `rate = moved ? 2 : 40`; the check runs on
+        // `tickCount % rate == 0` while the ticking stack is mergable.
+        let rate = if moved { 2 } else { 40 };
+        if item.tick_count % rate != 0 || !item_is_mergable(item) {
             return;
         }
         let position = item.position;
+        let owner = item.owner;
+        let stack = item.stack;
+        let retained = item._reservation.retained.is_some();
         let candidates: Vec<_> = nearby(position)
             .filter_map(|c| self.drops.cells.get(&c))
             .flatten()
@@ -875,37 +999,64 @@ impl InstanceDir {
             .take(128)
             .collect();
         for other in candidates {
-            let a = &self.drops.entities[&id];
             let Some(b) = self.drops.entities.get(&other) else {
                 continue;
             };
-            if !a.stack.compatible(b.stack)
-                || a._reservation.retained.is_some() != b._reservation.retained.is_some()
-                || a.stack.count() as u16 + b.stack.count() as u16 > a.stack.max_count() as u16
-                || (a.position[0] - b.position[0]).abs() > 0.75
-                || (a.position[2] - b.position[2]).abs() > 0.75
-                || (a.position[1] - b.position[1]).abs() > 0.25
+            // The search box is strict (`AABB.intersects`): |dx|, |dz| <
+            // 0.75, |dy| < 0.25; the candidate must be mergable too.
+            if !item_is_mergable(b)
+                || (position[0] - b.position[0]).abs() >= 0.75
+                || (position[2] - b.position[2]).abs() >= 0.75
+                || (position[1] - b.position[1]).abs() >= 0.25
             {
                 continue;
             }
-            let count = a.stack.count() + b.stack.count();
-            let pickup = a.pickup.max(b.pickup);
-            let expires = a.expires.max(b.expires);
-            let a = self.drops.entities.get_mut(&id).unwrap();
-            a.stack = a.stack.with_count(count);
-            a.pickup = pickup;
-            a.expires = expires;
-            self.item_remove(other);
-            changed.insert(id);
+            // `tryToMerge` 245-257: Owner equality, `isSameItemSameComponents`,
+            // the sum fitting the max stack; container-retained drops never
+            // mix with world drops.
+            if b.owner != owner
+                || !stack.compatible(b.stack)
+                || retained != b._reservation.retained.is_some()
+                || u16::from(stack.count()) + u16::from(b.stack.count()) > u16::from(stack.max_count())
+            {
+                continue;
+            }
+            // `merge` 277-285: the smaller stack moves into the larger
+            // (equal counts: `this` moves into `other`). Copy the
+            // candidate's values first: the mutable survivor borrow below
+            // conflicts with the immutable candidate borrow.
+            let (b_count, b_pickup, b_expires, b_delay, b_age) =
+                (b.stack.count(), b.pickup, b.expires, b.pickup_delay, b.age);
+            let survivor = if stack.count() > b_count {
+                id
+            } else {
+                other
+            };
+            let absorbed = if survivor == id { other } else { id };
+            let s = self.drops.entities.get_mut(&survivor).unwrap();
+            s.stack = s.stack.with_count(stack.count() + b_count);
+            s.pickup = s.pickup.max(b_pickup);
+            s.expires = s.expires.max(b_expires);
+            s.pickup_delay = s.pickup_delay.max(b_delay);
+            s.age = s.age.min(b_age);
+            self.item_remove(absorbed);
+            changed.insert(survivor);
+            break;
         }
     }
     fn item_pickup(&mut self, id: i32, now: Instant) {
         let Some(item) = self.drops.entities.get(&id) else {
             return;
         };
+        // `ItemEntity.playerTouch` 356-374: pickup needs `pickupDelay == 0`
+        // (`tick` 124-126 counts it down; 32767 never does).
+        if item.pickup_delay > 0 {
+            return;
+        }
         if now < item.pickup {
             return;
         }
+        let owner = item.owner;
         let position = item.position;
         let candidates: Vec<_> = nearby(position)
             .filter_map(|c| self.occupants.get(&c))
@@ -932,6 +1083,17 @@ impl InstanceDir {
                 || game.pending_block
                 || game.item_config.policy == gameplay::InventoryPolicy::ArenaKit
             {
+                continue;
+            }
+            // `Player.aiStep` 459-484: only while `getHealth() > 0 &&
+            // !isSpectator()`; creative has no other game-mode gate.
+            if game.mode == 3 {
+                continue;
+            }
+            // `playerTouch` 356-374: `Owner` (target) is exclusive — a
+            // differing player UUID is refused even when the owner is far
+            // away; `Thrower` is never consulted.
+            if owner.is_some_and(|o| o != self.members[&player].profile.uuid) {
                 continue;
             }
             let equipment = game.inventory.equipment(player);
@@ -965,6 +1127,13 @@ impl InstanceDir {
             if got == 0 {
                 continue;
             }
+            // `Inventory.add` 247-283 returns false when the stack only
+            // partly fits: the entity's stack shrank in place (above), but
+            // `playerTouch` skips `take` — no TakeItemEntity, no DATA_ITEM
+            // re-send, the entity stays.
+            if !empty {
+                continue;
+            }
             let recipients = self.drops.entities[&id].viewers.clone();
             for v in recipients {
                 self.item_packets
@@ -976,12 +1145,8 @@ impl InstanceDir {
             if equip_changed {
                 self.item_equipment.insert(player);
             }
-            if empty {
-                self.item_remove(id);
-                break;
-            } else {
-                self.item_publish(id, false);
-            }
+            self.item_remove(id);
+            break;
         }
     }
 }
@@ -1043,6 +1208,15 @@ fn fluid_current(terrain: &TerrainSnapshot, position: [f64; 3]) -> [f64; 3] {
     flow.map(|n| n * scale / length)
 }
 
+/// `ItemEntity.isMergable` 239-243: alive, not the never-pickup sentinel,
+/// not the unlimited-lifetime sentinel, not past the lifetime, and the
+/// stack has room.
+fn item_is_mergable(item: &DropItem) -> bool {
+    item.pickup_delay != 32767
+        && item.age != -32768
+        && item.age < 6000
+        && item.stack.count() < item.stack.max_count()
+}
 fn step(item: &mut DropItem, terrain: Option<&TerrainSnapshot>) {
     let [water, lava] = terrain.map_or([0.0; 2], |terrain| {
         gameplay::fluid_depths(terrain, item.position, 0.125, 0.25)
@@ -1060,7 +1234,7 @@ fn step(item: &mut DropItem, terrain: Option<&TerrainSnapshot>) {
         if item.velocity[1] < 0.06 {
             item.velocity[1] += 0.0005;
         }
-    } else {
+    } else if !item.no_gravity {
         item.velocity[1] -= 0.04;
     }
     let b = Aabb {

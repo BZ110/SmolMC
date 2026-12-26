@@ -1946,6 +1946,17 @@ impl Service {
                         }
                     }
                 }
+                commands::Deferred::Kill { rxs, players, name } => {
+                    let mut mobs = 0usize;
+                    for rx in rxs {
+                        if let Ok(Ok(killed)) =
+                            tokio::time::timeout(Duration::from_secs(2), rx).await
+                        {
+                            mobs += killed;
+                        }
+                    }
+                    commands::finish_kill(&mut ctx, players + mobs, name)
+                }
                 commands::Deferred::Ride {
                     rx,
                     target,
@@ -2000,6 +2011,16 @@ impl Service {
                     }
                     _ => ctx.failure(smolmc_protocol_777::text::Component::key("command.failed")),
                 },
+                commands::Deferred::DataQueryItem { rx, path, scale } => {
+                    match tokio::time::timeout(Duration::from_secs(2), rx).await {
+                        Ok(Ok(snapshot)) => {
+                            commands::finish_data_item(&mut ctx, snapshot, path, scale)
+                        }
+                        _ => {
+                            ctx.failure(smolmc_protocol_777::text::Component::key("command.failed"))
+                        }
+                    }
+                }
             }
         }
     }

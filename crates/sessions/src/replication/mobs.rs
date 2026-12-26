@@ -2617,6 +2617,18 @@ impl InstanceDir {
                     drops.push(wool);
                 }
             }
+            // `Entity.drop` toss draws (`ItemEntity.java:70-75`): one
+            // `(U[-0.1,0.1), U[-0.1,0.1))` pair per stack, drawn here so
+            // the `mob` borrow ends before the `self` item-spawn calls.
+            let toss: Vec<(f64, f64)> = drops
+                .iter()
+                .map(|_| {
+                    (
+                        (f64::from(mob.next_random()) / u32::MAX as f64 - 0.5) * 0.2,
+                        (f64::from(mob.next_random()) / u32::MAX as f64 - 0.5) * 0.2,
+                    )
+                })
+                .collect();
             // `LivingEntity.dropExperience` (`LivingEntity.java:1663-1668`):
             // a player kill credit within the 100-tick
             // `lastHurtByPlayerMemoryTime` window + `mob_drops` +
@@ -2706,15 +2718,14 @@ impl InstanceDir {
                         res,
                     );
                 }
-                for stack in drops {
+                for (stack, (rx, rz)) in drops.into_iter().zip(toss) {
                     if let Some(res) = self.reserve_item(ctx.item_config) {
-                        self.item_spawn(
-                            stack,
-                            [pos[0], pos[1] + 0.5, pos[2]],
-                            [0.0, 0.2, 0.0],
-                            Duration::from_millis(250),
-                            res,
-                        );
+                        // `LivingEntity.dropFromLootTable` 1695-1698 passes
+                        // offset 0 and `Entity.drop` uses the `ItemEntity`
+                        // 5-arg constructor (`ItemEntity.java:70-75`):
+                        // motion `(U[-0.1,0.1), 0.2, U[-0.1,0.1))` and
+                        // `setDefaultPickUpDelay()` = 10 ticks.
+                        self.item_spawn(stack, pos, [rx, 0.2, rz], Duration::from_millis(500), res);
                     }
                 }
             }

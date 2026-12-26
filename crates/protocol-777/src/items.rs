@@ -110,7 +110,9 @@ pub fn item_id(name: &str) -> Option<i32> {
         slot = (slot + 1) & ITEM_NAME_MASK;
     }
 }
-fn item_name(id: usize) -> &'static str {
+/// The registry name of an item id (`Item.builtInRegistryHolder` name);
+/// `""` for unknown ids.
+pub fn item_name(id: usize) -> &'static str {
     match (ITEM_NAME_END.get(id), ITEM_NAME_END.get(id + 1)) {
         (Some(&a), Some(&b)) => ITEM_NAME_POOL.get(a as usize..b as usize).unwrap_or(""),
         _ => "",

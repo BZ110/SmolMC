@@ -456,6 +456,24 @@ impl InstanceDir {
                     super::Summoned::ExperienceOrb { value } => {
                         self.sim_spawn_experience_orb(pos, value)
                     }
+                    super::Summoned::Item {
+                        stack,
+                        motion,
+                        no_gravity,
+                        age,
+                        pickup_delay,
+                        owner,
+                        uuid,
+                    } => self.sim_summon_item(
+                        pos,
+                        stack,
+                        motion,
+                        no_gravity,
+                        age,
+                        pickup_delay,
+                        owner,
+                        uuid,
+                    ),
                 };
                 let _ = reply.send(ok);
             }
@@ -748,6 +766,25 @@ impl InstanceDir {
                     })
                     .collect();
                 let _ = reply.send(infos);
+            }
+            WorldOp::QueryDrop { uuid, reply } => {
+                // `ItemEntity.addAdditionalSaveData` fields for `/data get`.
+                let snapshot = self
+                    .drops
+                    .entities
+                    .values()
+                    .find(|item| item.uuid == Some(uuid))
+                    .map(|item| super::DropSnapshot {
+                        age: item.age,
+                        pickup_delay: item.pickup_delay,
+                        item_id: smolmc_protocol_777::items::item_name(
+                            item.stack.id() as usize,
+                        )
+                        .to_owned(),
+                        count: item.stack.count().max(0) as u8,
+                        no_gravity: item.no_gravity,
+                    });
+                let _ = reply.send(snapshot);
             }
         }
     }
