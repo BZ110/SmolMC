@@ -37,6 +37,10 @@ pub struct Outcome {
     pub reservation: Option<Reservation>,
     pub(super) chest: Option<Box<ChestChange>>,
     pub(super) furnace: Option<Box<FurnaceChange>>,
+    /// `Block.popExperience` amount rolled for this break (already gated:
+    /// `block_drops`, correct tool, no Silk Touch); spawns as split orbs
+    /// at the block centre.
+    pub(super) xp: Option<i32>,
     /// Campfire registry change from this block interaction:
     /// (position, placing=true registers a lit campfire, false removes).
     pub(super) campfire: Option<([i32; 3], bool)>,
@@ -372,6 +376,34 @@ pub(crate) fn loot(material: Material, item: Item) -> Item {
 }
 pub(crate) fn explosion_loot(material: Material) -> Item {
     lookup_loot(material, None)
+}
+
+/// `Blocks.java` `DropExperienceBlock` ranges (name -> inclusive XP range);
+/// `SculkBlock` extends it with `ConstantInt(1)`. Blocks not listed award
+/// no experience. LIMIT: only the `Blocks.java` wrappers are modelled.
+pub(crate) fn block_xp(name: &str) -> Option<(i32, i32)> {
+    Some(match name.strip_prefix("minecraft:").unwrap_or(name) {
+        "coal_ore" | "deepslate_coal_ore" => (0, 2),
+        "nether_gold_ore" => (0, 1),
+        "lapis_ore" | "deepslate_lapis_ore" => (2, 5),
+        "diamond_ore" | "deepslate_diamond_ore" => (3, 7),
+        "emerald_ore" | "deepslate_emerald_ore" => (3, 7),
+        "nether_quartz_ore" => (2, 5),
+        "sculk" => (1, 1),
+        _ => return None,
+    })
+}
+
+/// One `UniformInt`/`ConstantInt` roll (vanilla draws `level.random`; the
+/// exact draw is not observable per seed here, the range is the contract).
+pub(crate) fn roll_xp(lo: i32, hi: i32) -> i32 {
+    use std::sync::atomic::Ordering::Relaxed;
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, Relaxed);
+    let x = n
+        .wrapping_mul(6364136223846793005)
+        .wrapping_add(1442695040888963407);
+    lo + ((x >> 33) as i32).rem_euclid(hi - lo + 1)
 }
 impl InstanceDir {
     pub(super) fn reserve_item(&self, config: gameplay::ItemConfig) -> Option<Reservation> {
@@ -797,16 +829,25 @@ impl InstanceDir {
             spawn_spread(self, outcome.pos, change.drops);
             // `AbstractFurnaceBlockEntity.preRemoveSideEffects`
             // (:452-460): the stored recipesUsed experience pops as
-            // experience orbs at the block centre.
+            // experience orbs at the block centre, split into
+            // `getExperienceValue` buckets (`awardWithDirection`).
             if change.xp > 0 {
-                self.sim_spawn_experience_orb(
-                    outcome.pos.map(|v| f64::from(v) + 0.5),
-                    change.xp,
-                    1,
-                    0,
-                    false,
-                    None,
-                );
+                let centre = outcome.pos.map(|v| f64::from(v) + 0.5);
+                for value in crate::furnace::xp_split(change.xp) {
+                    self.sim_spawn_experience_orb(centre, value, 1, 0, false, None);
+                }
+            }
+        }
+        if ok
+            && let Some(xp) = outcome.xp
+            && xp > 0
+        {
+            // `DropExperienceBlock.spawnAfterBreak` -> `Block.popExperience`
+            // (:433-438): the rolled amount spawns as split-bucket orbs at
+            // the block centre.
+            let centre = outcome.pos.map(|v| f64::from(v) + 0.5);
+            for value in crate::furnace::xp_split(xp) {
+                self.sim_spawn_experience_orb(centre, value, 1, 0, false, None);
             }
         }
         if ok {

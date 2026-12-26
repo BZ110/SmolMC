@@ -68,6 +68,19 @@ fn angle_u8(deg: f32) -> u8 {
 /// base, modifier count, modifier key/amount/operation (the harness
 /// decoder in `vanilla_likeness/harness/packets.rs` and
 /// `pvp::attributes_with_speed` agree).
+/// `AgeableMob` baby flag: data index 16, `EntityDataSerializers.BOOLEAN`
+/// (id 8; `AgeableMob.java` declares baby after Entity 0-7, LivingEntity
+/// 8-14 and Mob 15).
+fn baby_meta(id: i32) -> Vec<u8> {
+    let mut o = smolmc_protocol_777::login::Encoder::new(0x65);
+    o.varint(id);
+    o.byte(16);
+    o.varint(8);
+    o.boolean(true);
+    o.byte(255);
+    o.finish()
+}
+
 fn bane_attributes(id: i32, base: f64, slowness: bool) -> Vec<u8> {
     let mut o = smolmc_protocol_777::login::Encoder::new(0x86);
     o.varint(id);
@@ -1018,6 +1031,20 @@ pub(super) struct Mob {
     /// `Animal.loveTime` (NBT `InLove`): ticks of breeding love left after
     /// `setInLove(600)`; decremented once per entity tick by `sim_tick_mobs`.
     pub in_love: u32,
+    /// `AgeableMob` baby flag (wire index 16, BOOLEAN): babies never breed,
+    /// drop no XP and grow up (growth unmodelled — LIMIT: summoned animals
+    /// are always adults, `AgeableMob.finalizeSpawn`).
+    pub baby: bool,
+    /// `AgeableMob.age` breeding cooldown: `finalizeSpawnChildFromBreeding`
+    /// does `setAge(6000)` on both parents and `customServerAiStep` zeroes
+    /// `inLove` while `age != 0` (`Animal.java:69-76`).
+    pub breed_cd: u32,
+    /// `AnimalMakeLove` BREED_TARGET memory: the paired partner's entity id
+    /// (paired by the pre-pass, validated and consumed by `sim_breed_step`).
+    pub breed_partner: Option<i32>,
+    /// Ticks left until the pair may spawn: `60 + random(50)` from
+    /// `AnimalMakeLove.start` (:39).
+    pub breed_wait: u32,
     coat: Option<husbandry::SheepCoat>,
     hurt_until: Instant,
     last_damage: f32,
@@ -1360,6 +1387,18 @@ impl Mob {
         (0..3).map(|i| (eye[i] - closest[i]).powi(2)).sum::<f64>() <= reach.powi(2)
             && terrain.is_none_or(|terrain| visible_line(terrain, eye, center))
     }
+
+    /// `Player.isWithinEntityInteractionRange` (`Player.java:1983-1988`):
+    /// the interact gate is eye-position-to-AABB distance only — vanilla
+    /// runs no block line-of-sight raycast here (contrast [`Self::can_be_hit`],
+    /// which adds `visible_line` for the attack path).
+    pub(super) fn can_be_reached(&self, source: EntitySnapshot, reach: f64) -> bool {
+        let mut eye = source.position;
+        eye[1] += if source.crouching { 1.27 } else { 1.62 };
+        let bounds = self.aabb();
+        let closest: [f64; 3] = std::array::from_fn(|i| eye[i].clamp(bounds.min[i], bounds.max[i]));
+        (0..3).map(|i| (eye[i] - closest[i]).powi(2)).sum::<f64>() <= reach * reach
+    }
 }
 
 #[derive(Default)]
@@ -1492,6 +1531,10 @@ impl InstanceDir {
             veh_invulnerable: false,
             veh_no_gravity: false,
             in_love: 0,
+            baby: false,
+            breed_cd: 0,
+            breed_partner: None,
+            breed_wait: 0,
             coat: (kind == MobKind::Sheep).then(husbandry::SheepCoat::default),
             hurt_until: now,
             last_damage: 0.0,
@@ -2558,6 +2601,9 @@ impl InstanceDir {
         let health_before = mob.health;
         mob.health = (mob.health - actual_damage).max(0.0);
         let health_changed = mob.health != health_before;
+        // `Animal.actuallyHurt` (`Animal.java:94-97`): taking damage
+        // cancels breeding love (`resetLove`).
+        mob.in_love = 0;
         // `LivingEntity.actuallyHurt`'s `gameEvent(GameEvent.ENTITY_DAMAGE)`:
         // a mob has no absorption pool, so the applied damage is the final
         // one (a fully absorbed wolf-armor hit is 0 and emits none); a
@@ -2863,6 +2909,84 @@ impl InstanceDir {
         true
     }
 
+    /// `AnimalMakeLove` steering + `Animal.spawnChildFromBreeding`:
+    /// steers a paired adult toward its partner; when closer than 3.0
+    /// (`AnimalMakeLove.tick` `closerThan(partner, 3.0)`) and the
+    /// `60 + random(50)`-tick pair timer elapsed, spawns the baby at THIS
+    /// parent's feet (`spawnChildFromBreeding` `snapTo(this.getX(), ...)`)
+    /// and finalizes (`finalizeSpawnChildFromBreeding`: both parents
+    /// `setAge(6000)` + `resetLove`, entity event 18 on this parent, and
+    /// — under `mob_drops` — one `ExperienceOrb` of `random.nextInt(7) + 1`
+    /// at this parent's position). LIMIT: vanilla stops the behavior once
+    /// past its deadline; this keeps the pair and waits for range.
+    fn sim_breed_step(
+        &mut self,
+        id: i32,
+        mob: &mut Mob,
+        pos_by_id: &HashMap<i32, [f64; 3]>,
+        now: Instant,
+    ) -> Option<[f64; 2]> {
+        let partner = mob.breed_partner?;
+        if mob.in_love == 0 || mob.baby || mob.breed_cd > 0 {
+            mob.breed_partner = None;
+            return None;
+        }
+        let Some(ppos) = pos_by_id.get(&partner).copied() else {
+            mob.breed_partner = None;
+            return None;
+        };
+        let ok = self.mobs.entities.get(&partner).is_some_and(|p| {
+            p.in_love > 0
+                && !p.baby
+                && p.breed_cd == 0
+                && p.panic_until.is_none_or(|u| now >= u)
+        });
+        if !ok {
+            mob.breed_partner = None;
+            return None;
+        }
+        let d = [ppos[0] - mob.position[0], ppos[2] - mob.position[2]];
+        let dist = (d[0] * d[0] + d[1] * d[1]).sqrt();
+        if dist >= 8.0 {
+            // `BreedGoal.PARTNER_TARGETING` range 8.0 (`BreedGoal.java:14`).
+            mob.breed_partner = None;
+            return None;
+        }
+        if mob.breed_wait > 0 {
+            mob.breed_wait -= 1;
+        }
+        if dist < 3.0 && mob.breed_wait == 0 {
+            let Some(baby_id) = self.sim_spawn_mob(mob.kind, mob.position, None, None, now)
+            else {
+                return None;
+            };
+            if let Some(baby) = self.mobs.entities.get_mut(&baby_id) {
+                baby.baby = true;
+                let viewers = baby.viewers.clone();
+                self.broadcast_mob(&viewers, vec![baby_meta(baby_id)]);
+            }
+            if let Some(p) = self.mobs.entities.get_mut(&partner) {
+                p.breed_cd = 6000;
+                p.in_love = 0;
+                p.breed_partner = None;
+                p.breed_wait = 0;
+            }
+            mob.breed_cd = 6000;
+            mob.in_love = 0;
+            mob.breed_partner = None;
+            mob.breed_wait = 0;
+            let viewers = mob.viewers.clone();
+            self.broadcast_mob(&viewers, vec![pvp::entity_event(id, 18)]);
+            if self.rules.bool(crate::gamerules::Rule::MobDrops) {
+                let value = i32::from(mob.next_u8() % 7) + 1;
+                self.sim_spawn_experience_orb(mob.position, value, 1, 0, false, None);
+            }
+            return None;
+        }
+        let len = dist.max(1.0e-6);
+        Some([d[0] / len, d[1] / len])
+    }
+
     pub(super) fn sim_tick_mobs(&mut self, ctx: &WorldCtx, now: Instant) {
         if self.members.is_empty() || self.mobs.entities.is_empty() {
             return;
@@ -2890,12 +3014,74 @@ impl InstanceDir {
             .collect();
 
         let peaceful = self.rules.difficulty() == 0;
+        // `AnimalMakeLove.findValidBreedPartner` (:56-73) /
+        // `BreedGoal.findPartner`: adults in love of the same species,
+        // neither panicking, within the 8-block partner range pair up.
+        // LIMIT: the brain path picks the nearest visible partner; this
+        // pairs greedily in id order.
+        let pos_by_id: HashMap<i32, [f64; 3]> = self
+            .mobs
+            .entities
+            .iter()
+            .map(|(&id, m)| (id, m.position))
+            .collect();
+        let mut paired: HashSet<i32> = HashSet::new();
+        let love: Vec<(i32, MobKind, [f64; 3])> = self
+            .mobs
+            .entities
+            .iter()
+            .filter_map(|(&id, m)| {
+                (m.in_love > 0
+                    && !m.baby
+                    && m.breed_cd == 0
+                    && !m.no_ai
+                    && m.breed_partner.is_none()
+                    && m.panic_until.is_none_or(|u| now >= u))
+                    .then_some((id, m.kind, m.position))
+            })
+            .collect();
+        for (i, &(id_a, kind_a, pa)) in love.iter().enumerate() {
+            if paired.contains(&id_a) {
+                continue;
+            }
+            for &(id_b, kind_b, pb) in &love[i + 1..] {
+                if paired.contains(&id_b) || kind_a != kind_b {
+                    continue;
+                }
+                let dx = pb[0] - pa[0];
+                let dz = pb[2] - pa[2];
+                if dx * dx + dz * dz >= 64.0 {
+                    continue;
+                }
+                paired.insert(id_a);
+                paired.insert(id_b);
+                let wait = 60 + ((self.mobs.entities[&id_a].rng >> 8) % 50) as u32;
+                if let Some(a) = self.mobs.entities.get_mut(&id_a) {
+                    a.breed_partner = Some(id_b);
+                    a.breed_wait = wait;
+                }
+                if let Some(b) = self.mobs.entities.get_mut(&id_b) {
+                    b.breed_partner = Some(id_a);
+                    b.breed_wait = wait;
+                }
+                break;
+            }
+        }
         for id in ids {
             let Some(mut mob) = self.mobs.entities.remove(&id) else {
                 continue;
             };
             // `Animal.tick` (`Animal.java` love countdown): `loveTime`
             // decrements once per entity tick while above zero.
+            if mob.breed_cd > 0 {
+                mob.breed_cd -= 1;
+            }
+            if (mob.baby || mob.breed_cd > 0) && mob.in_love > 0 {
+                // `Animal.customServerAiStep`: `getAge() != 0` forces
+                // `inLove = 0` (babies and the 6000-tick post-breed
+                // cooldown both carry a non-zero age).
+                mob.in_love = 0;
+            }
             if mob.in_love > 0 {
                 mob.in_love -= 1;
             }
@@ -3676,13 +3862,21 @@ impl InstanceDir {
                     desired_xz = mob.wander_dir;
                 }
             } else if able_to_move {
-                step_wander(&mut mob, now);
-                let speed = if mob.panic_until.is_some_and(|u| now < u) {
-                    2.2
-                } else {
-                    1.0
-                };
-                desired_xz = [mob.wander_dir[0] * speed, mob.wander_dir[1] * speed];
+                // `AnimalMakeLove.tick` / `BreedGoal.tick`: a love pair
+                // walks to each other (`speedModifier` 1.0) instead of
+                // wandering; the spawn/finalize happens inside.
+                match self.sim_breed_step(id, &mut mob, &pos_by_id, now) {
+                    Some(dir) => desired_xz = dir,
+                    None => {
+                        step_wander(&mut mob, now);
+                        let speed = if mob.panic_until.is_some_and(|u| now < u) {
+                            2.2
+                        } else {
+                            1.0
+                        };
+                        desired_xz = [mob.wander_dir[0] * speed, mob.wander_dir[1] * speed];
+                    }
+                }
             }
 
             if mob.aggressive != aggressive {

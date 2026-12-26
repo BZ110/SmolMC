@@ -68,6 +68,154 @@ fn used_xp(used: &[(u16, u32)]) -> i32 {
     xp
 }
 
+/// Recipe registry names (`data/minecraft/recipe/*.json` file names, derived
+/// from the vanilla 26.3 data) -> `crafting_db::SMELTING` indices. Tag
+/// ingredients (`charcoal`, `glass`, `leaf_litter`) map to the first
+/// equivalent catalog entry; every member awards the same XP, which is all
+/// `used_xp` reads.
+pub static SMELT_RECIPE_NAMES: &[(&str, u16)] = &[
+    ("baked_potato", 0),
+    ("baked_potato_from_campfire_cooking", 1),
+    ("baked_potato_from_smoking", 2),
+    ("black_glazed_terracotta", 3),
+    ("blue_glazed_terracotta", 4),
+    ("brick", 5),
+    ("brown_glazed_terracotta", 6),
+    ("charcoal", 7),
+    ("coal_from_blasting_coal_ore", 47),
+    ("coal_from_blasting_deepslate_coal_ore", 48),
+    ("coal_from_smelting_coal_ore", 49),
+    ("coal_from_smelting_deepslate_coal_ore", 50),
+    ("cooked_beef", 51),
+    ("cooked_beef_from_campfire_cooking", 52),
+    ("cooked_beef_from_smoking", 53),
+    ("cooked_chicken", 54),
+    ("cooked_chicken_from_campfire_cooking", 55),
+    ("cooked_chicken_from_smoking", 56),
+    ("cooked_cod", 57),
+    ("cooked_cod_from_campfire_cooking", 58),
+    ("cooked_cod_from_smoking", 59),
+    ("cooked_mutton", 60),
+    ("cooked_mutton_from_campfire_cooking", 61),
+    ("cooked_mutton_from_smoking", 62),
+    ("cooked_porkchop", 63),
+    ("cooked_porkchop_from_campfire_cooking", 64),
+    ("cooked_porkchop_from_smoking", 65),
+    ("cooked_rabbit", 66),
+    ("cooked_rabbit_from_campfire_cooking", 67),
+    ("cooked_rabbit_from_smoking", 68),
+    ("cooked_salmon", 69),
+    ("cooked_salmon_from_campfire_cooking", 70),
+    ("cooked_salmon_from_smoking", 71),
+    ("copper_ingot_from_blasting_copper_ore", 72),
+    ("copper_ingot_from_blasting_deepslate_copper_ore", 73),
+    ("copper_ingot_from_blasting_raw_copper", 74),
+    ("copper_ingot_from_smelting_copper_ore", 75),
+    ("copper_ingot_from_smelting_deepslate_copper_ore", 76),
+    ("copper_ingot_from_smelting_raw_copper", 77),
+    ("copper_nugget_from_blasting", 78),
+    ("copper_nugget_from_smelting", 90),
+    ("cracked_deepslate_bricks", 102),
+    ("cracked_deepslate_tiles", 103),
+    ("cracked_nether_bricks", 104),
+    ("cracked_polished_blackstone_bricks", 105),
+    ("cracked_stone_bricks", 106),
+    ("cyan_glazed_terracotta", 107),
+    ("deepslate", 108),
+    ("diamond_from_blasting_deepslate_diamond_ore", 109),
+    ("diamond_from_blasting_diamond_ore", 110),
+    ("diamond_from_smelting_deepslate_diamond_ore", 111),
+    ("diamond_from_smelting_diamond_ore", 112),
+    ("dried_kelp_from_campfire_cooking", 113),
+    ("dried_kelp_from_smelting", 114),
+    ("dried_kelp_from_smoking", 115),
+    ("emerald_from_blasting_deepslate_emerald_ore", 116),
+    ("emerald_from_blasting_emerald_ore", 117),
+    ("emerald_from_smelting_deepslate_emerald_ore", 118),
+    ("emerald_from_smelting_emerald_ore", 119),
+    ("glass", 120),
+    ("gold_ingot_from_blasting_deepslate_gold_ore", 122),
+    ("gold_ingot_from_blasting_gold_ore", 123),
+    ("gold_ingot_from_blasting_nether_gold_ore", 124),
+    ("gold_ingot_from_blasting_raw_gold", 125),
+    ("gold_ingot_from_smelting_deepslate_gold_ore", 126),
+    ("gold_ingot_from_smelting_gold_ore", 127),
+    ("gold_ingot_from_smelting_nether_gold_ore", 128),
+    ("gold_ingot_from_smelting_raw_gold", 129),
+    ("gold_nugget_from_blasting", 130),
+    ("gold_nugget_from_smelting", 142),
+    ("gray_glazed_terracotta", 154),
+    ("green_dye", 155),
+    ("green_glazed_terracotta", 156),
+    ("iron_ingot_from_blasting_deepslate_iron_ore", 157),
+    ("iron_ingot_from_blasting_iron_ore", 158),
+    ("iron_ingot_from_blasting_raw_iron", 159),
+    ("iron_ingot_from_smelting_deepslate_iron_ore", 160),
+    ("iron_ingot_from_smelting_iron_ore", 161),
+    ("iron_ingot_from_smelting_raw_iron", 162),
+    ("iron_nugget_from_blasting", 163),
+    ("iron_nugget_from_smelting", 179),
+    ("lapis_lazuli_from_blasting_deepslate_lapis_ore", 195),
+    ("lapis_lazuli_from_blasting_lapis_ore", 196),
+    ("lapis_lazuli_from_smelting_deepslate_lapis_ore", 197),
+    ("lapis_lazuli_from_smelting_lapis_ore", 198),
+    ("leaf_litter", 199),
+    ("light_blue_glazed_terracotta", 213),
+    ("light_gray_glazed_terracotta", 214),
+    ("lime_dye_from_smelting", 215),
+    ("lime_glazed_terracotta", 216),
+    ("magenta_glazed_terracotta", 217),
+    ("nether_brick", 218),
+    ("netherite_scrap", 219),
+    ("netherite_scrap_from_blasting", 220),
+    ("orange_glazed_terracotta", 221),
+    ("pink_glazed_terracotta", 222),
+    ("popped_chorus_fruit", 223),
+    ("purple_glazed_terracotta", 224),
+    ("quartz", 225),
+    ("quartz_from_blasting", 226),
+    ("red_glazed_terracotta", 227),
+    ("redstone_from_blasting_deepslate_redstone_ore", 228),
+    ("redstone_from_blasting_redstone_ore", 229),
+    ("redstone_from_smelting_deepslate_redstone_ore", 230),
+    ("redstone_from_smelting_redstone_ore", 231),
+    ("resin_brick", 232),
+    ("smooth_basalt", 233),
+    ("smooth_quartz", 234),
+    ("smooth_red_sandstone", 235),
+    ("smooth_sandstone", 236),
+    ("smooth_stone", 237),
+    ("sponge", 238),
+    ("stone", 239),
+    ("terracotta", 240),
+    ("white_glazed_terracotta", 241),
+    ("yellow_glazed_terracotta", 242),
+];
+/// `RecipesUsed` NBT key -> `SMELTING` index. An unresolvable name is
+/// dropped (vanilla's recipe holder codec cannot resolve it either).
+pub fn smelt_index(name: &str) -> Option<u16> {
+    let name = name.strip_prefix("minecraft:").unwrap_or(name);
+    SMELT_RECIPE_NAMES
+        .iter()
+        .find(|(n, _)| *n == name)
+        .map(|&(_, i)| i)
+}
+
+/// `ExperienceOrb.getExperienceValue` (ExperienceOrb.java:357-359): the
+/// largest of 2477, 1237, 617, 307, 149, 73, 37, 17, 7, 3, else 1.
+/// `awardWithDirection` (210-220) spawns one orb per bucket until the
+/// amount is spent.
+pub fn xp_split(mut amount: i32) -> Vec<i32> {
+    const BUCKETS: [i32; 11] = [2477, 1237, 617, 307, 149, 73, 37, 17, 7, 3, 1];
+    let mut out = Vec::new();
+    while amount > 0 {
+        let v = *BUCKETS.iter().find(|v| **v <= amount).unwrap_or(&1);
+        out.push(v);
+        amount -= v;
+    }
+    out
+}
+
 fn total_cook(cook: i32, bench: u8, fast: bool) -> u16 {
     let speed = if fast && bench != 0 {
         crafting_db::SPEED_FAST
@@ -415,6 +563,45 @@ impl Furnaces {
         self.state.lock().unwrap().entries.contains_key(&pos)
     }
 
+    /// Command-path block-entity placement (`/setblock`, `/fill`):
+    /// `Level.setBlockState` replaces the furnace BE with the stored
+    /// `recipesUsed`. No `MAX_FURNACES` cap: the command is the world
+    /// builder's authority and vanilla places BEs without a limit.
+    pub fn place_with_used(&self, at: [i32; 3], used: [(u16, u32); 8], bench: u8) {
+        let now = Instant::now();
+        let mut state = self.state.lock().unwrap();
+        state.placing.remove(&at);
+        state.entries.insert(
+            at,
+            Entry::new(
+                Snapshot {
+                    bench,
+                    used,
+                    ..Snapshot::default()
+                },
+                now,
+            ),
+        );
+        drop(state);
+        self.notify_changed();
+        self.wake_lighting();
+    }
+
+    /// `preRemoveSideEffects` via `/setblock ... air destroy` (flags 3):
+    /// pop the stored `recipesUsed` experience and remove the BE.
+    pub fn break_used_xp(&self, at: [i32; 3]) -> i32 {
+        let mut state = self.state.lock().unwrap();
+        let Some(entry) = state.entries.remove(&at) else {
+            return 0;
+        };
+        state.published_lit.remove(&at);
+        let xp = used_xp(&entry.items.used);
+        drop(state);
+        self.notify_changed();
+        self.wake_lighting();
+        xp
+    }
+
     pub fn has_pending_edit(&self) -> bool {
         let state = self.state.lock().unwrap();
         !state.placing.is_empty() || state.entries.values().any(|entry| entry.editing)
@@ -546,10 +733,16 @@ impl Furnaces {
         let state = self.state.lock().unwrap();
         edits.iter().all(|&(at, material)| {
             if material.is_furnace() {
-                return client && state.placing.contains(&at);
+                // A client placement must own the reservation; a command
+                // placement replaces the BE (`Level.setBlockState`) unless
+                // an in-flight player edit owns the position.
+                return state.placing.contains(&at) == client;
             }
             if let Some(entry) = state.entries.get(&at) {
-                return client && material.air() && entry.editing;
+                // `preRemoveSideEffects`: a client destroy must own the
+                // edit; a command destroy (`/setblock ... destroy`) pops
+                // the stored XP unless a player edit is in flight.
+                return material.air() && (entry.editing == client);
             }
             !state.placing.contains(&at)
         })

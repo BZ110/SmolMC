@@ -11,7 +11,6 @@ use smolmc_world::{
 };
 use std::{
     collections::{HashMap, HashSet, VecDeque},
-    sync::atomic::AtomicI32,
     time::Duration,
 };
 

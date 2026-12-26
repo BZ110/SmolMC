@@ -212,7 +212,9 @@ impl InstanceDir {
             return false;
         };
         let reach = if game.mode == 1 { 5.0 } else { 3.0 };
-        if !mob.viewers.contains(&player) || !mob.can_be_hit(pose, game.terrain.as_ref(), reach) {
+        // `handleInteract` (`ServerGamePacketListenerImpl.java:2137`):
+        // `isWithinEntityInteractionRange` — distance only, no block LOS.
+        if !mob.viewers.contains(&player) || !mob.can_be_reached(pose, reach) {
             return false;
         }
         let slot = if hand == 0 {
@@ -233,7 +235,9 @@ impl InstanceDir {
             food.iter()
                 .any(|name| smolmc_protocol_777::items::item_id(name) == Some(held.id()))
         }) {
-            if mob.in_love > 0 {
+            // `Animal.mobInteract`: `age == 0 && canFallInLove()` — a baby
+            // or a post-breed-cooldown adult (`setAge(6000)`) feeds nothing.
+            if mob.in_love > 0 || mob.baby || mob.breed_cd > 0 {
                 return false;
             }
             let mob = self.mobs.entities.get_mut(&target).unwrap();

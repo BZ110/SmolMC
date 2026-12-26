@@ -361,6 +361,9 @@ pub enum WorldOp {
         // Shared block-entity `Items` payload across /setblock, /fill, /clone.
         #[allow(clippy::type_complexity)]
         items: Vec<([i32; 3], Vec<(u8, pvp::Item)>)>,
+        /// Furnace BE placements with their `RecipesUsed` data and bench
+        /// (`/setblock` only).
+        furnaces: Vec<([i32; 3], [(u16, u32); 8], u8)>,
     },
     /// The world's environment (`crate::env`) changed outside its task:
     /// recompute when it next needs a tick.

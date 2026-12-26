@@ -758,8 +758,9 @@ impl InstanceDir {
                 destroyed,
                 updated,
                 items,
+                furnaces,
             } => {
-                self.command_blocks(&destroyed, &updated, &items);
+                self.command_blocks(&destroyed, &updated, &items, &furnaces);
             }
             WorldOp::CommandDamageMob {
                 target,

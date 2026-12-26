@@ -279,6 +279,40 @@ fn container_items(nbt: Option<&str>) -> Vec<(u8, pvp::Item)> {
         .collect()
 }
 
+/// `RecipesUsed` compound of the block NBT: resolved recipe names as
+/// `SMELTING` indices with their use counts (vanilla's map is unbounded;
+/// the BE stores 8 distinct recipes, repeats merge). Unresolvable names
+/// are dropped — vanilla's recipe holder codec cannot resolve them either.
+fn recipes_used(nbt: Option<&str>) -> [(u16, u32); 8] {
+    let mut out = [(0u16, 0u32); 8];
+    let Some(nbt) = nbt else {
+        return out;
+    };
+    let mut reader = super::reader::Reader::new(nbt);
+    let Ok(compound) = super::snbt::parse_compound(&mut reader) else {
+        return out;
+    };
+    let Some(super::snbt::Tag::Compound(entries)) = compound.get("RecipesUsed") else {
+        return out;
+    };
+    for (name, value) in entries {
+        let Some(count) = tag_i64(value).and_then(|v| u32::try_from(v).ok()) else {
+            continue;
+        };
+        let Some(idx) = crate::furnace::smelt_index(name) else {
+            continue;
+        };
+        let slot = out
+            .iter()
+            .position(|(i, _)| *i == idx)
+            .or_else(|| out.iter().position(|&(_, n)| n == 0));
+        if let Some(slot) = slot {
+            out[slot] = (idx, out[slot].1.saturating_add(count));
+        }
+    }
+    out
+}
+
 /// `BlockStateParser` + `BlockInput.getState`: the default state of the
 /// block with the given properties applied.
 pub(super) fn parse_state(raw: &str) -> R<Material> {
@@ -403,6 +437,9 @@ pub struct Job {
     // Shared block-entity `Items` payload across /setblock, /fill, /clone.
     #[allow(clippy::type_complexity)]
     items: Vec<([i32; 3], Vec<(u8, pvp::Item)>)>,
+    /// Furnace BE placements with their `RecipesUsed` data and bench
+    /// (`/setblock` only): (pos, used, bench).
+    furnaces: Vec<([i32; 3], [(u16, u32); 8], u8)>,
     message: Component,
 }
 
@@ -454,6 +491,7 @@ impl Job {
                     destroyed: self.destroyed,
                     updated: self.updated,
                     items: self.items,
+                    furnaces: self.furnaces,
                 },
             );
         }
@@ -535,6 +573,15 @@ pub fn setblock(ctx: &mut Ctx<'_>) -> R<i32> {
     } else {
         vec![(pos, container_items(nbt.as_deref()))]
     };
+    // `RecipesUsed` of a furnace BE placement: `Level.setBlockState`
+    // replaces the block entity with the stored recipe uses.
+    let furnaces = if edits.is_empty() {
+        Vec::new()
+    } else if let Some(bench) = end.furnace_type() {
+        vec![(pos, recipes_used(nbt.as_deref()), bench)]
+    } else {
+        Vec::new()
+    };
     submit(
         ctx,
         &level,
@@ -545,6 +592,7 @@ pub fn setblock(ctx: &mut Ctx<'_>) -> R<i32> {
             destroyed,
             updated,
             items,
+            furnaces,
             message,
         },
     )?;
@@ -640,6 +688,7 @@ pub fn fill(ctx: &mut Ctx<'_>) -> R<i32> {
             destroyed,
             updated,
             items: Vec::new(),
+            furnaces: Vec::new(),
             message,
         },
     )?;
@@ -787,6 +836,7 @@ pub fn clone(ctx: &mut Ctx<'_>) -> R<i32> {
             destroyed: Vec::new(),
             updated,
             items: Vec::new(),
+            furnaces: Vec::new(),
             message,
         },
     )?;

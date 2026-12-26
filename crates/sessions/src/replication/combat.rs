@@ -7213,6 +7213,28 @@ impl InstanceDir {
                     } else {
                         pvp::Item::Empty
                     };
+                    // `DropExperienceBlock` experience: the drop gates
+                    // (`block_drops`, break committed) plus
+                    // `hasCorrectToolForDrops` and Silk Touch
+                    // (`silk_touch.json` sets `block_experience` 0).
+                    let main = game.inventory.main();
+                    let xp = if material.air()
+                        && ignite_tnt.is_none()
+                        && chest.is_none()
+                        && furnace.is_none()
+                        && self.rules.bool(crate::gamerules::Rule::BlockDrops)
+                        && gameplay::correct_tool(geometry.block(target), main)
+                        && main.enchantment_level(
+                            smolmc_protocol_777::components::enchantment_id("silk_touch")
+                                .unwrap_or(0),
+                        ) == 0
+                        && let Some((lo, hi)) =
+                            super::items::block_xp(geometry.block(target).info().name)
+                    {
+                        Some(super::items::roll_xp(lo, hi))
+                    } else {
+                        None
+                    };
                     let reservation = if loot != pvp::Item::Empty {
                         match self.reserve_item(game.item_config) {
                             Some(r) => Some(r),
@@ -7255,6 +7277,7 @@ impl InstanceDir {
                         reservation,
                         chest,
                         furnace,
+                        xp,
                         campfire,
                         extra_drops,
                         block_sound,
@@ -8917,14 +8940,6 @@ impl InstanceDir {
                 }
                 let old_main = g.inventory.main();
                 let mut packets = Vec::new();
-                let furnace_center = match &g.menu {
-                    Some(gameplay::OpenMenu::Furnace(menu)) => Some([
-                        menu.position()[0] as f64 + 0.5,
-                        menu.position()[1] as f64 + 0.5,
-                        menu.position()[2] as f64 + 0.5,
-                    ]),
-                    _ => None,
-                };
                 let mut furnace_xp = 0;
                 let mut award = None;
                 if g.menu_in_reach(source.state.crouching) {
@@ -8968,10 +8983,22 @@ impl InstanceDir {
                 packets.extend([g.inventory_packet(), g.inventory.attributes(id)]);
                 let equipment = g.inventory.equipment(id);
                 drop(game);
-                // `FurnaceResultSlot` -> `awardUsedRecipesAndPopExperience`:
-                // the popped experience spawns as orbs at the furnace centre.
-                if let (Some(pos), true) = (furnace_center, furnace_xp > 0) {
-                    self.sim_spawn_experience_orb(pos, furnace_xp, 1, 0, false, None);
+                // `FurnaceResultSlot` -> `awardUsedRecipesAndPopExperience`
+                // (`AbstractFurnaceBlockEntity.java:397-410`): the popped
+                // experience spawns as split-bucket orbs at the PLAYER's
+                // position (`getRecipesToAwardAndPopExperience(level,
+                // player.position())`).
+                if furnace_xp > 0 {
+                    for value in crate::furnace::xp_split(furnace_xp) {
+                        self.sim_spawn_experience_orb(
+                            source.state.position,
+                            value,
+                            1,
+                            0,
+                            false,
+                            None,
+                        );
+                    }
                 }
                 self.critical(id, gameplay::Delivery::packets(None, packets));
                 self.broadcast_critical(id, vec![equipment], false);

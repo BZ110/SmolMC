@@ -187,6 +187,8 @@ impl InstanceDir {
         updated: &[([i32; 3], Material)],
         // `items` payload type is shared with `WorldOp::CommandBlocks`.
         items: &[([i32; 3], Vec<(u8, pvp::Item)>)],
+        // Furnace BE placements with `RecipesUsed` and bench.
+        placed: &[([i32; 3], [(u16, u32); 8], u8)],
     ) {
         let at = Instant::now();
         for &(pos, material) in destroyed {
@@ -245,6 +247,29 @@ impl InstanceDir {
         }
         if !updated.is_empty() {
             self.fluids.notify_neighbors_from(updated, &ctx.terrain, at);
+        }
+        // Furnace block entities: a command placement replaces the BE with
+        // the stored `RecipesUsed` (`Level.setBlockState`); a destroyed one
+        // runs `preRemoveSideEffects` — the popped experience spawns as
+        // split buckets (`ExperienceOrb.awardWithDirection`) at the block
+        // centre.
+        if let Some(furnaces) = ctx.furnaces.clone() {
+            for &(pos, material) in destroyed {
+                if !material.is_furnace() {
+                    continue;
+                }
+                let xp = furnaces.break_used_xp(pos);
+                if xp > 0 {
+                    let centre =
+                        [pos[0] as f64 + 0.5, pos[1] as f64 + 0.5, pos[2] as f64 + 0.5];
+                    for value in crate::furnace::xp_split(xp) {
+                        self.sim_spawn_experience_orb(centre, value, 1, 0, false, None);
+                    }
+                }
+            }
+            for (pos, used, bench) in placed {
+                furnaces.place_with_used(*pos, *used, *bench);
+            }
         }
         let changed: Vec<[i32; 3]> = destroyed.iter().map(|e| e.0).collect();
         self.portal_update(updated, &changed);
