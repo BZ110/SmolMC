@@ -378,9 +378,9 @@ pub struct State {
     pub pose_flags: u8,
     pub on_fire_flag: bool,
     /// `Player.takeXpDelay` (`ExperienceOrb.playerTouch` sets 2,
-    /// `Player.tick` decrements every tick): the first instant at which the
-    /// player may collect another experience orb. `None` = ready (delay 0).
-    pub xp_pickup_ready_at: Option<Instant>,
+    /// `Player.tick` decrements every tick before `aiStep`): integer
+    /// virtual ticks until the player may collect another experience orb.
+    pub xp_take_delay: i32,
     /// `LivingEntity.isFallFlying` (shared flag 7, `Entity.FLAG_FALL_FLYING`):
     /// set by `Player.startFallFlying` on a successful
     /// `tryToStartFallFlying`, cleared by `stopFallFlying`, by
@@ -759,7 +759,7 @@ impl State {
             in_lava: false,
             pose_flags: 0,
             on_fire_flag: false,
-            xp_pickup_ready_at: None,
+            xp_take_delay: 0,
             fall_flying: false,
             fire_flag_pending: None,
             ticks_frozen: 0,

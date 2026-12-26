@@ -2968,7 +2968,7 @@ impl InstanceDir {
         ];
         let mut pkts: Vec<Vec<u8>> = Vec::new();
         for stack in drops {
-            let Some(id) = super::entities::alloc_sim_id() else {
+            let Some(id) = self.sim.alloc_sim_id() else {
                 continue;
             };
             pkts.push(pvp::spawn_entity(
@@ -2983,7 +2983,7 @@ impl InstanceDir {
             pkts.push(pvp::entity_data_stack(id, 8, stack));
         }
         for value in orbs {
-            let Some(id) = super::entities::alloc_sim_id() else {
+            let Some(id) = self.sim.alloc_sim_id() else {
                 continue;
             };
             pkts.push(pvp::spawn_entity(
@@ -8971,7 +8971,7 @@ impl InstanceDir {
                 // `FurnaceResultSlot` -> `awardUsedRecipesAndPopExperience`:
                 // the popped experience spawns as orbs at the furnace centre.
                 if let (Some(pos), true) = (furnace_center, furnace_xp > 0) {
-                    self.sim_spawn_experience_orb(pos, furnace_xp);
+                    self.sim_spawn_experience_orb(pos, furnace_xp, 1, 0, false, None);
                 }
                 self.critical(id, gameplay::Delivery::packets(None, packets));
                 self.broadcast_critical(id, vec![equipment], false);

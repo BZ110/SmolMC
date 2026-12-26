@@ -48,7 +48,7 @@ use dispatch::{Level, parse_error_messages};
 pub(crate) use handlers::stack_display;
 pub use handlers::{
     ClockOp, finish_clock, finish_dismount, finish_kill, finish_ride, finish_summon,
-    finish_teleport_mob,
+    finish_teleport_mob, finish_teleport_orbs,
     finish_world_info,
 };
 use ops::{Operators, Target};
@@ -169,12 +169,18 @@ pub enum Deferred {
         path: Option<data::Path>,
         scale: Option<f64>,
     },
-    /// `/data get entity <uuid>` of a world-simulated item entity: the
-    /// drop snapshot the world replied with.
+    /// `/data get entity <uuid>` of a world-simulated entity: the item or
+    /// orb snapshot the world replied with.
     DataQueryItem {
-        rx: tokio::sync::oneshot::Receiver<Option<crate::replication::DropSnapshot>>,
+        rx: tokio::sync::oneshot::Receiver<Option<crate::replication::EntitySnap>>,
         path: Option<data::Path>,
         scale: Option<f64>,
+    },
+    /// `/tp @e[type=experience_orb] <pos>` reply: the moved orb count and
+    /// the formatted destination coordinates for the success message.
+    TeleportOrbs {
+        rx: tokio::sync::oneshot::Receiver<usize>,
+        coords: Vec<Arg>,
     },
 }
 

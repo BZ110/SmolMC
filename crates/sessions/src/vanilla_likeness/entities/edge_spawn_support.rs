@@ -815,15 +815,34 @@ pub(super) fn block_entity_data(ev: &[Event], pos: [i32; 3]) -> Vec<(u64, Nbt)> 
 }
 
 /// `ItemEntity.DATA_ITEM` (index 8) of item entities added in `ev`:
-/// (id, pos, stack).
+/// (id, pos, stack), one entry per entity alive at the end of the window.
+/// A position-correction teleport re-syncs the view (`RemoveEntities` +
+/// `AddEntity`, same id and uuid): that re-added entity is the same drop,
+/// counted once with its latest stack, never twice.
 pub(super) fn dropped_items(ev: &[Event]) -> Vec<(i32, [f64; 3], Stack)> {
-    adds_of(ev, "item")
-        .into_iter()
-        .filter_map(|(_, id, pos)| match pairing_value(ev, id, 8) {
-            Some(MetaValue::Stack(s)) => Some((id, pos, s)),
-            _ => None,
-        })
-        .collect()
+    let want = vanilla::entity_type("item");
+    let mut order: Vec<i32> = Vec::new();
+    let mut live: std::collections::HashMap<i32, (i32, [f64; 3], Stack)> =
+        std::collections::HashMap::new();
+    for e in ev {
+        match &e.pkt {
+            Cb::AddEntity { id, kind, pos, .. } if *kind == want => {
+                if let Some(MetaValue::Stack(s)) = pairing_value(ev, *id, 8) {
+                    if !order.contains(id) {
+                        order.push(*id);
+                    }
+                    live.insert(*id, (*id, *pos, s));
+                }
+            }
+            Cb::RemoveEntities { ids } => {
+                for id in ids {
+                    live.remove(id);
+                }
+            }
+            _ => {}
+        }
+    }
+    order.iter().filter_map(|id| live.get(id).cloned()).collect()
 }
 
 /// `java.util.UUID.toString`.

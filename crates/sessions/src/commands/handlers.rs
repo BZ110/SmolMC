@@ -1480,10 +1480,15 @@ fn summoned(path: &str, nbt: Option<&Value>) -> Option<crate::replication::Summo
         "end_crystal" => Summoned::EndCrystal {
             invulnerable: nbt_flag(nbt, "Invulnerable", false),
         },
-        // `ExperienceOrb.readAdditionalSaveData`: `Value` (short, default 0).
-        // LIMIT: `Count` (default 1), `Health` (5) and `Age` (0) are not read.
+        // `ExperienceOrb.readAdditionalSaveData`: `Value` (short, default
+        // 0), `Count` (positive int, default 1), `Age` (short, default 0),
+        // `NoGravity`, `UUID`.
         "experience_orb" => Summoned::ExperienceOrb {
             value: nbt_int("Value", nbt).unwrap_or(0),
+            count: nbt_int("Count", nbt).filter(|&c| c > 0).unwrap_or(1),
+            age: nbt_int("Age", nbt).unwrap_or(0),
+            no_gravity: no_gravity(nbt),
+            uuid: fixed_uuid(nbt),
         },
         "item" => {
             // `ItemEntity` type constructor (`ItemEntity.java:61-68`): zero
@@ -1726,6 +1731,9 @@ pub fn teleport(ctx: &mut Ctx<'_>) -> R {
             // `type=`): SmolMC resolves players only, so the mob path runs
             // when no player matched a non-player `type=` filter.
             Err(notfound) => {
+                if orb_type_filter(ctx, "targets") {
+                    return teleport_orbs(ctx, notfound);
+                }
                 return match mob_type_filter(ctx, "targets") {
                     Some((kind, path)) => teleport_mob(ctx, kind, &path),
                     None => Err(notfound),
@@ -1806,6 +1814,41 @@ fn mob_type_filter(
     None
 }
 
+/// A `@e[type=experience_orb]` filter: the selector directory resolves
+/// players only, so `/tp` routes the orb kind to the world's orb list.
+fn orb_type_filter(ctx: &Ctx<'_>, name: &str) -> bool {
+    let Some(sel) = ctx.selector(name) else {
+        return false;
+    };
+    sel.filters.iter().any(|f| {
+        matches!(f, Filter::Type(path, false) if path.as_str() == "experience_orb"
+            || path.as_str() == "minecraft:experience_orb")
+    })
+}
+
+/// `/tp @e[type=experience_orb] <pos>`: moves every world-simulated orb
+/// (LIMIT: no per-type filtering beyond the orb kind, no mixed target
+/// lists). Success: `commands.teleport.success.location.multiple`.
+fn teleport_orbs(ctx: &mut Ctx<'_>, notfound: CommandError) -> R {
+    let Some(pos) = ctx.position("location") else {
+        return Err(notfound);
+    };
+    if pos[0].abs() >= 3.0e7 || pos[2].abs() >= 3.0e7 || pos[1].abs() >= 2.0e7 {
+        return Err(CommandError::new("commands.teleport.invalidPosition"));
+    }
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    world_op(
+        ctx,
+        WorldOp::TeleportOrbs {
+            pos,
+            reply: Some(tx),
+        },
+    )?;
+    let coords: Vec<Arg> = pos.iter().map(|v| Arg::Str(fmt_f(*v).into())).collect();
+    ctx.deferred.push(Deferred::TeleportOrbs { rx, coords });
+    Ok(1)
+}
+
 /// `/tp @e[type=<mob>,limit=1] <player>` (`TeleportCommand.teleportToEntity`
 /// on mobs): `EntityArgument.entity` resolves the destination, then
 /// `WorldOp::TeleportMob` moves the nearest mob of the kind from the source
@@ -1850,6 +1893,25 @@ pub fn finish_teleport_mob(ctx: &mut Ctx<'_>, moved: bool, target: Component, de
             Vec::new(),
         ));
     }
+}
+
+/// `/tp @e[type=experience_orb] <pos>` resolution: the moved orb count
+/// drives `commands.teleport.success.location.multiple`; zero orbs report
+/// the target error `EntityArgument.getEntities` would have thrown.
+pub fn finish_teleport_orbs(ctx: &mut Ctx<'_>, moved: usize, coords: Vec<Arg>) {
+    if moved == 0 {
+        ctx.failure(Component::translatable(
+            "argument.entity.notfound.entity",
+            Vec::new(),
+        ));
+        return;
+    }
+    let mut args: Vec<Arg> = vec![(moved as i32).into()];
+    args.extend(coords);
+    ctx.success(
+        tr("commands.teleport.success.location.multiple", args),
+        true,
+    );
 }
 
 // ---------------------------------------------------------------------------

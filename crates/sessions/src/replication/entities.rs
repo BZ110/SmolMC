@@ -15,7 +15,6 @@ use std::{
     time::Duration,
 };
 
-static NEXT_SIM: AtomicI32 = AtomicI32::new(1_500_000_000);
 const MAX_ARROWS: usize = 64;
 const MAX_FALLING: usize = 64;
 const MAX_TNT: usize = 32;
@@ -32,10 +31,15 @@ const MAX_ORBS: usize = 64;
 const MAX_GRAVITY_QUEUE: usize = 256;
 const MAX_DISPENSE_QUEUE: usize = 64;
 
-pub(super) fn alloc_sim_id() -> Option<i32> {
-    NEXT_SIM
-        .try_update(Relaxed, Relaxed, |n| n.checked_add(1))
-        .ok()
+/// Per-world sim entity IDs (`ServerLevel.nextEntityId`): each world's
+/// counter starts at 1_500_000_000 and advances by one per simulated
+/// entity, so a world's summons see contiguous ids.
+impl SimEntities {
+    pub(super) fn alloc_sim_id(&self) -> Option<i32> {
+        self.next_sim_id
+            .fetch_update(Relaxed, Relaxed, |n| n.checked_add(1))
+            .ok()
+    }
 }
 
 /// `AABB.clip` entry point of the segment `from -> to` through the box
@@ -90,8 +94,10 @@ fn dir_angles(v: [f64; 3]) -> (u8, u8) {
     (angle_u8(pitch), angle_u8(yaw))
 }
 
-#[derive(Default)]
 pub(super) struct SimEntities {
+    /// Per-world entity id counter (`ServerLevel.nextEntityId`), seeded
+    /// in `Default` (AtomicI32's derive-default of 0 is not a valid id).
+    pub next_sim_id: std::sync::atomic::AtomicI32,
     pub arrows: HashMap<i32, Arrow>,
     pub rockets: HashMap<i32, Rocket>,
     pub falling: HashMap<i32, FallingBlock>,
@@ -118,6 +124,30 @@ pub(super) struct SimEntities {
     /// (`arrow_counts`) decays `20 * (30 - count)` player ticks after the
     /// first lodged arrow, one decrement per tick.
     pub arrow_decay: HashMap<i32, i32>,
+}
+
+impl Default for SimEntities {
+    fn default() -> Self {
+        Self {
+            next_sim_id: std::sync::atomic::AtomicI32::new(1_500_000_000),
+            arrows: HashMap::new(),
+            rockets: HashMap::new(),
+            falling: HashMap::new(),
+            tnts: HashMap::new(),
+            throwables: HashMap::new(),
+            clouds: HashMap::new(),
+            specials: HashMap::new(),
+            bobbers: HashMap::new(),
+            lightning: HashMap::new(),
+            hurting: HashMap::new(),
+            fangs: HashMap::new(),
+            orbs: HashMap::new(),
+            pending_gravity: VecDeque::new(),
+            pending_dispense: VecDeque::new(),
+            detaching: HashSet::new(),
+            arrow_decay: HashMap::new(),
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -477,8 +507,18 @@ pub(super) struct ExperienceOrbSim {
     pub velocity: [f64; 3],
     /// `DATA_VALUE` — the orb's experience value (entity data index 8).
     pub value: i32,
+    /// `Count` (`readAdditionalSaveData` positive int, default 1): the
+    /// orb is taken `count` times, one per `playerTouch`, discarded at 0.
+    pub count: i32,
     /// `age` — `tick` increments once per tick; `>= 6000` discards.
     pub age: i32,
+    /// `Entity.noGravity` (`NoGravity` NBT): skips the 0.03 gravity term.
+    pub no_gravity: bool,
+    /// Fixed UUID for `/data get entity <uuid>` (summon `UUID` tag).
+    pub uuid: Option<[u8; 16]>,
+    /// `Entity.tickCount`: incremented by `Entity.commonTick` before every
+    /// `tick`; `scanForMerges` runs on `tickCount % 20 == 1`.
+    pub tick_count: u32,
     /// `followingPlayer` member id cache (`followNearbyPlayer` keeps it
     /// while within 8 blocks).
     pub follower: Option<i32>,
@@ -645,7 +685,7 @@ impl InstanceDir {
         })
     }
 
-    fn sim_sync_viewers(
+    pub(super) fn sim_sync_viewers(
         &self,
         id: i32,
         pos: [f64; 3],
@@ -770,7 +810,7 @@ impl InstanceDir {
                 .find(|(_, m)| m.uuid == Some(u))
                 .map(|(id, _)| *id)
         });
-        let id = alloc_sim_id()?;
+        let id = self.sim.alloc_sim_id()?;
         let (pitch, yaw) = dir_angles(velocity);
         let spawn = vec![pvp::spawn_entity(
             id,
@@ -817,7 +857,7 @@ impl InstanceDir {
                 .find(|(_, m)| m.uuid == Some(u))
                 .map(|(id, _)| *id)
         });
-        let id = alloc_sim_id()?;
+        let id = self.sim.alloc_sim_id()?;
         let spawn = vec![pvp::spawn_entity(
             id,
             pvp::ENTITY_EVOKER_FANGS,
@@ -864,7 +904,7 @@ impl InstanceDir {
         if self.sim.arrows.len() >= MAX_ARROWS {
             return None;
         }
-        let id = alloc_sim_id()?;
+        let id = self.sim.alloc_sim_id()?;
         // `AbstractArrow` constructor copies `firedFromWeapon`; Power is
         // applied on hit (`EnchantmentHelper.modifyDamage(firedFromWeapon,
         // ...)`, `power.json` add linear(1.0, 0.5)) and the Infinity /
@@ -1016,7 +1056,7 @@ impl InstanceDir {
         if self.sim.rockets.len() >= MAX_ARROWS {
             return None;
         }
-        let id = alloc_sim_id()?;
+        let id = self.sim.alloc_sim_id()?;
         let (pitch, yaw) = dir_angles(velocity);
         let spawn = vec![pvp::spawn_entity(
             id,
@@ -1173,7 +1213,7 @@ impl InstanceDir {
         if self.sim.tnts.len() >= MAX_TNT {
             return false;
         }
-        let Some(id) = alloc_sim_id() else {
+        let Some(id) = self.sim.alloc_sim_id() else {
             return false;
         };
         let spawn = vec![
@@ -1233,11 +1273,19 @@ impl InstanceDir {
     /// vanilla constructor adds a small random toss and unsticks
     /// overlapping orbs; this orb starts at rest — attraction and the
     /// pickup window dominate the bounded scenarios.
-    pub(super) fn sim_spawn_experience_orb(&mut self, pos: [f64; 3], value: i32) -> bool {
+    pub(super) fn sim_spawn_experience_orb(
+        &mut self,
+        pos: [f64; 3],
+        value: i32,
+        count: i32,
+        age: i32,
+        no_gravity: bool,
+        uuid: Option<[u8; 16]>,
+    ) -> bool {
         if self.sim.orbs.len() >= MAX_ORBS {
             return false;
         }
-        let Some(id) = alloc_sim_id() else {
+        let Some(id) = self.sim.alloc_sim_id() else {
             return false;
         };
         // `EntityTypes.EXPERIENCE_ORB` (id 50): `DATA_VALUE` is entity
@@ -1255,7 +1303,11 @@ impl InstanceDir {
                 position: pos,
                 velocity: [0.; 3],
                 value,
-                age: 0,
+                count,
+                age,
+                no_gravity,
+                uuid,
+                tick_count: 0,
                 follower: None,
                 viewers,
             },
@@ -1270,11 +1322,16 @@ impl InstanceDir {
     /// = one count-1 orb); fluid drag, underwater movement and the lava
     /// kick are not modelled either.
     pub(super) fn sim_tick_experience_orbs(&mut self, ctx: &WorldCtx, now: Instant) {
-        let ids: Vec<i32> = self.sim.orbs.keys().copied().collect();
+        let mut ids: Vec<i32> = self.sim.orbs.keys().copied().collect();
+        // Entity list order (spawn order): the older orb scans for merges
+        // first, so the survivor is always the lower id.
+        ids.sort_unstable();
         for id in ids {
             let Some(mut orb) = self.sim.orbs.get(&id).cloned() else {
                 continue;
             };
+            // `Entity.commonTick` increments `tickCount` before `tick`.
+            orb.tick_count += 1;
             // `ExperienceOrb.tick` (lines 153-156): `age` increments once
             // per tick; `age >= 6000` (LIFETIME) discards the orb.
             orb.age += 1;
@@ -1319,11 +1376,13 @@ impl InstanceDir {
                 }
             }
             // `tick` (lines 112-148): gravity 0.03 while not colliding
-            // (`Entity.applyGravity` + `getDefaultGravity` 0.03), move with
-            // ground resolution, then the 0.98 air drag. LIMIT: the
-            // ground-friction multiplier and the fall-speed bounce are not
-            // modelled.
-            orb.velocity[1] -= 0.03;
+            // (`Entity.applyGravity` + `getDefaultGravity` 0.03, skipped
+            // with `NoGravity`), move with ground resolution, then the
+            // 0.98 air drag. LIMIT: the ground-friction multiplier and
+            // the fall-speed bounce are not modelled.
+            if !orb.no_gravity {
+                orb.velocity[1] -= 0.03;
+            }
             let b = Aabb {
                 min: [
                     orb.position[0] - 0.25,
@@ -1355,15 +1414,20 @@ impl InstanceDir {
             for v in &mut orb.velocity {
                 *v *= 0.98;
             }
-            // `Player.aiStep` (lines 458-484) collection: the first
-            // eligible player whose box inflated by (1.0, 0.5, 1.0)
-            // intersects the orb box collects it (`playerTouch`). LIMIT:
-            // the standing player box only (the crouching 1.5 height is
-            // not modelled); the collection consumes the count-1 orb.
-            if self.orb_pickup(id, orb.position, orb.value, now) {
-                self.sim.orbs.remove(&id);
-                self.sim_despawn(id, orb.viewers);
-                continue;
+            // Persist the tick's state BEFORE the merge scan (the scan
+            // mutates the survivor's count/age in place: vanilla
+            // increments `age` in `tick`, then `scanForMerges` takes the
+            // minimum with the merged orb's age).
+            if let Some(stored) = self.sim.orbs.get_mut(&id) {
+                stored.position = orb.position;
+                stored.velocity = orb.velocity;
+                stored.follower = orb.follower;
+                stored.tick_count = orb.tick_count;
+                stored.age = orb.age;
+            }
+            // `scanForMerges` (192-204) on `tickCount % 20 == 1`.
+            if orb.tick_count % 20 == 1 {
+                self.orb_scan_merges(id);
             }
             if moved {
                 let snapshot = EntitySnapshot {
@@ -1379,8 +1443,10 @@ impl InstanceDir {
                 ];
                 self.sim_sync_viewers(id, orb.position, &mut orb.viewers, &[], &pkts);
             }
-            self.sim.orbs.insert(id, orb);
         }
+        // `Player.tick` (229-231) decrements `takeXpDelay` before `aiStep`;
+        // the per-player collection pass runs after the orb ticks.
+        self.orb_collect(now);
     }
 
     /// `followNearbyPlayer`'s rescan gate: the cached follower must stay a
@@ -1443,87 +1509,144 @@ impl InstanceDir {
         best.map(|(_, pid)| pid)
     }
 
-    /// `Player.aiStep` (lines 458-484) + `ExperienceOrb.playerTouch`
-    /// (lines 300-318): the collector's box inflated by (1.0, 0.5, 1.0)
-    /// intersects the orb box (0.5 × 0.5) and `takeXpDelay` is 0. The orb
-    /// value first repairs Mending equipment (`orb_repair_items`), the
-    /// leftover goes to `giveExperiencePoints`; `takeXpDelay = 2` virtual
-    /// ticks (100 ms) blocks the next collection. LIMIT: one orb per
-    /// count (no `merge`), so the first collection consumes the orb.
-    fn orb_pickup(&mut self, id: i32, pos: [f64; 3], value: i32, now: Instant) -> bool {
-        let mut collector: Option<i32> = None;
-        for (&pid, member) in &self.members {
-            let pose = member.pending.lock().unwrap().latest;
+    /// `scanForMerges` (192-204) + `merge` (248-252): on `tickCount % 20
+    /// == 1` every orb whose box meets `inflate(0.5)` with another orb of
+    /// the same value and `(other.id - id) % 40 == 0` (Java remainder —
+    /// negative differences qualify) merges into the scanner: `count +=
+    /// other.count`, `age = min(age)`, the other is discarded. LIMIT: the
+    /// box test uses the sim's 0.5-wide orb AABB inflated by 0.5 (strict
+    /// intersects: |d| < 1.0 per axis).
+    fn orb_scan_merges(&mut self, id: i32) {
+        let mut others: Vec<i32> = self
+            .sim
+            .orbs
+            .keys()
+            .copied()
+            .filter(|&o| o != id)
+            .collect();
+        others.sort_unstable();
+        for other in others {
+            let Some(a) = self.sim.orbs.get(&id) else {
+                return;
+            };
+            let Some(b) = self.sim.orbs.get(&other) else {
+                continue;
+            };
+            if (other - id).rem_euclid(40) != 0 || a.value != b.value {
+                continue;
+            }
+            if (a.position[0] - b.position[0]).abs() >= 1.0
+                || (a.position[1] - b.position[1]).abs() >= 1.0
+                || (a.position[2] - b.position[2]).abs() >= 1.0
+            {
+                continue;
+            }
+            let (b_count, b_age, b_viewers) = (b.count, b.age, b.viewers.clone());
+            let a = self.sim.orbs.get_mut(&id).unwrap();
+            a.count += b_count;
+            a.age = a.age.min(b_age);
+            self.sim.orbs.remove(&other);
+            self.sim_despawn(other, b_viewers);
+        }
+    }
+
+    /// `Player.aiStep` (458-484) + `ExperienceOrb.playerTouch` (300-318):
+    /// every tracked player with `takeXpDelay == 0` touches ONE orb — the
+    /// first eligible in id order (vanilla draws one at random per aiStep;
+    /// the parity rows pin the count, not the draw) whose box the player's
+    /// box inflated by (1.0, 0.5, 1.0) intersects: `take` (TakeItemEntity
+    /// amount 1 to the orb's viewers), Mending repair, `giveExperiencePoints`
+    /// for the leftover, `--count` (discard at 0), `takeXpDelay = 2`.
+    /// `Player.tick` (229-231) decrements the delay BEFORE `aiStep`, so a
+    /// collection at tick k lands again at k+2. LIMIT: standing player box
+    /// only (the crouching 1.5 height is not modelled).
+    fn orb_collect(&mut self, now: Instant) {
+        let mut pids: Vec<i32> = self.members.keys().copied().collect();
+        pids.sort_unstable();
+        for pid in pids {
+            let Some(shared) = self.members.get(&pid).and_then(|m| m.game.clone()) else {
+                continue;
+            };
+            let pose = self.members[&pid].pending.lock().unwrap().latest;
             if !pose.ready {
                 continue;
             }
+            {
+                let mut g = shared.lock().unwrap();
+                if g.dead || g.mode == 3 || g.health <= 0.0 {
+                    continue;
+                }
+                // `Player.tick`: decrement before `aiStep` (fall through —
+                // a delay that reaches 0 collects on THIS tick).
+                if g.xp_take_delay > 0 {
+                    g.xp_take_delay -= 1;
+                }
+                if g.xp_take_delay != 0 {
+                    continue;
+                }
+            }
             let p = pose.state.position;
-            if (pos[0] - p[0]).abs() > 1.55 || (pos[2] - p[2]).abs() > 1.55 {
-                continue;
-            }
-            if pos[1] > p[1] + 2.3 || pos[1] + 0.5 < p[1] - 0.5 {
-                continue;
-            }
-            let Some(shared) = member.game.as_ref() else {
+            let target = self
+                .sim
+                .orbs
+                .iter()
+                .find(|(_, o)| {
+                    let pos = o.position;
+                    (pos[0] - p[0]).abs() <= 1.55
+                        && (pos[2] - p[2]).abs() <= 1.55
+                        && !(pos[1] > p[1] + 2.3 || pos[1] + 0.5 < p[1] - 0.5)
+                })
+                .map(|(oid, _)| *oid);
+            let Some(oid) = target else {
                 continue;
             };
-            if !shared.try_lock().ok().is_some_and(|g| {
-                !g.dead
-                    && g.mode != 3
-                    && g.health > 0.0
-                    && g.xp_pickup_ready_at.is_none_or(|t| now >= t)
-            }) {
-                continue;
+            let (value, viewers) = {
+                let Some(o) = self.sim.orbs.get(&oid) else {
+                    continue;
+                };
+                (o.value, o.viewers.clone())
+            };
+            // `LivingEntity.take` → `ClientboundTakeItemEntityPacket` to the
+            // tracking players (the harness does not decode 0x7f; it is sent
+            // like the item-pickup path does).
+            for v in viewers {
+                self.critical(
+                    v,
+                    gameplay::Delivery::packets(None, vec![wire::take(oid, pid, 1)]),
+                );
             }
-            collector = Some(pid);
-            break;
-        }
-        let Some(pid) = collector else {
-            return false;
-        };
-        let Some(shared) = self.members.get(&pid).and_then(|m| m.game.clone()) else {
-            return false;
-        };
-        {
-            let mut g = shared.lock().unwrap();
-            g.xp_pickup_ready_at = Some(now + Duration::from_millis(100));
-        }
-        // `LivingEntity.take` → `ClientboundTakeItemEntityPacket` to the
-        // tracking players (the harness does not decode 0x7f; it is sent
-        // like the item-pickup path does).
-        let viewers = self
-            .sim
-            .orbs
-            .get(&id)
-            .map(|o| o.viewers.clone())
-            .unwrap_or_default();
-        for v in viewers {
-            self.critical(
-                v,
-                gameplay::Delivery::packets(None, vec![wire::take(id, pid, 1)]),
-            );
-        }
-        // `playerTouch` (lines 305-309): repair first, then grant the
-        // leftover points.
-        let remaining = self.orb_repair_items(pid, value);
-        let mut xp_pkt = None;
-        {
-            let mut g = shared.lock().unwrap();
-            if remaining > 0 {
-                let tick = g.player.tick(now);
-                // LIMIT: the `giveExperienceLevels` level-up sound is not
-                // played from the orb path (the /xp command path owns it).
-                let _sound = g.player.xp.give_points(remaining, tick);
-                xp_pkt = g.player.xp.take_packet();
+            // `playerTouch` (lines 305-309): repair first, then grant the
+            // leftover points.
+            let remaining = self.orb_repair_items(pid, value);
+            let mut xp_pkt = None;
+            {
+                let mut g = shared.lock().unwrap();
+                g.xp_take_delay = 2;
+                if remaining > 0 {
+                    let tick = g.player.tick(now);
+                    // LIMIT: the `giveExperienceLevels` level-up sound is
+                    // not played from the orb path (the /xp command path
+                    // owns it).
+                    let _sound = g.player.xp.give_points(remaining, tick);
+                    xp_pkt = g.player.xp.take_packet();
+                }
+            }
+            if let Some(p) = xp_pkt {
+                self.critical(pid, gameplay::Delivery::packets(None, vec![p]));
+            }
+            // The repaired stack must reach the client (the repair changed
+            // the slot; `ServerPlayer` resends the inventory on the change).
+            self.inventory_sync(pid);
+            // `playerTouch` (line 313): `--count`, discard at 0.
+            if let Some(o) = self.sim.orbs.get_mut(&oid) {
+                o.count -= 1;
+                if o.count <= 0 {
+                    let viewers = o.viewers.clone();
+                    self.sim.orbs.remove(&oid);
+                    self.sim_despawn(oid, viewers);
+                }
             }
         }
-        if let Some(p) = xp_pkt {
-            self.critical(pid, gameplay::Delivery::packets(None, vec![p]));
-        }
-        // The repaired stack must reach the client (the repair changed the
-        // slot; `ServerPlayer` resends the inventory on the change).
-        self.inventory_sync(pid);
-        true
     }
 
     /// `ExperienceOrb.repairPlayerItems` (lines 320-341): pick a random
@@ -1641,7 +1764,7 @@ impl InstanceDir {
         if self.sim.lightning.len() >= MAX_LIGHTNING {
             return false;
         }
-        let Some(id) = alloc_sim_id() else {
+        let Some(id) = self.sim.alloc_sim_id() else {
             return false;
         };
         let spawn = vec![pvp::spawn_entity(
@@ -1834,7 +1957,7 @@ impl InstanceDir {
         if self.sim.throwables.len() >= MAX_THROWABLES {
             return false;
         }
-        let Some(id) = alloc_sim_id() else {
+        let Some(id) = self.sim.alloc_sim_id() else {
             return false;
         };
         let (pitch, yaw) = dir_angles(velocity);
@@ -1873,7 +1996,7 @@ impl InstanceDir {
         if self.sim.clouds.len() >= MAX_CLOUDS {
             return false;
         }
-        let Some(id) = alloc_sim_id() else {
+        let Some(id) = self.sim.alloc_sim_id() else {
             return false;
         };
         let mut viewers = HashSet::new();
@@ -1919,7 +2042,7 @@ impl InstanceDir {
         if self.sim.specials.len() >= MAX_SPECIALS {
             return false;
         }
-        let Some(id) = alloc_sim_id() else {
+        let Some(id) = self.sim.alloc_sim_id() else {
             return false;
         };
         let mut viewers = HashSet::new();
@@ -1970,7 +2093,7 @@ impl InstanceDir {
         if self.sim.specials.len() >= MAX_SPECIALS {
             return false;
         }
-        let Some(id) = alloc_sim_id() else {
+        let Some(id) = self.sim.alloc_sim_id() else {
             return false;
         };
         let target = target_uuid.and_then(|u| {
@@ -2157,7 +2280,7 @@ impl InstanceDir {
         if self.sim.bobbers.len() >= MAX_BOBBERS {
             return false;
         }
-        let Some(id) = alloc_sim_id() else {
+        let Some(id) = self.sim.alloc_sim_id() else {
             return false;
         };
         let (pitch, yaw) = dir_angles(velocity);
@@ -2996,7 +3119,7 @@ impl InstanceDir {
             match ctx.blocks.worlds.try_system_edit(ctx.blocks.handle, edits) {
                 Ok(()) => {
                     self.sim.detaching.insert(pos);
-                    let Some(id) = alloc_sim_id() else {
+                    let Some(id) = self.sim.alloc_sim_id() else {
                         break;
                     };
                     let position = [pos[0] as f64 + 0.5, pos[1] as f64, pos[2] as f64 + 0.5];
@@ -3350,7 +3473,7 @@ impl InstanceDir {
                     let lift = [pos[0], pos[1] + f64::from(0.1f32), pos[2]];
                     let stack = arrow.pickup_item;
                     let mut pkts = Vec::new();
-                    if let Some(nid) = alloc_sim_id() {
+                    if let Some(nid) = self.sim.alloc_sim_id() {
                         pkts.push(pvp::spawn_entity(
                             nid,
                             pvp::ENTITY_ITEM,

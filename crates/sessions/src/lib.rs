@@ -2021,6 +2021,14 @@ impl Service {
                         }
                     }
                 }
+                commands::Deferred::TeleportOrbs { rx, coords } => {
+                    match tokio::time::timeout(Duration::from_secs(2), rx).await {
+                        Ok(Ok(moved)) => commands::finish_teleport_orbs(&mut ctx, moved, coords),
+                        _ => {
+                            ctx.failure(smolmc_protocol_777::text::Component::key("command.failed"))
+                        }
+                    }
+                }
             }
         }
     }

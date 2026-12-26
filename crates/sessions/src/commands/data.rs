@@ -1637,7 +1637,7 @@ fn target_uuid(ctx: &Ctx<'_>, arg: &str) -> Option<[u8; 16]> {
 /// snapshot the world replied with, formatted like the sim-entity query.
 pub fn finish_data_item(
     ctx: &mut Ctx<'_>,
-    snapshot: Option<crate::replication::DropSnapshot>,
+    snapshot: Option<crate::replication::EntitySnap>,
     path: Option<Path>,
     scale: Option<f64>,
 ) {
@@ -1645,33 +1645,58 @@ pub fn finish_data_item(
         ctx.failure(Component::key("argument.entity.notfound.entity"));
         return;
     };
-    // `ItemEntity.addAdditionalSaveData`: `Age`/`PickupDelay` shorts, the
-    // `Item:{id,count}` compound and `NoGravity` byte.
-    let tag = Tag::Compound(vec![
-        (
-            "Age".to_owned(),
-            Tag::Short(s.age.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16),
-        ),
-        (
-            "PickupDelay".to_owned(),
-            Tag::Short(
-                s.pickup_delay.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16,
-            ),
-        ),
-        (
-            "Item".to_owned(),
+    // `ItemEntity`/`ExperienceOrb.addAdditionalSaveData`: item drops carry
+    // `Age`/`PickupDelay` shorts, the `Item:{id,count}` compound and
+    // `NoGravity` byte; orbs carry `Value` (short), `Count` (int) and
+    // `Age` (short, only when positive — vanilla omits it at 0).
+    let (tag, name) = match s {
+        crate::replication::EntitySnap::Item(s) => (
             Tag::Compound(vec![
-                ("id".to_owned(), Tag::String(format!("minecraft:{}", s.item_id))),
-                ("count".to_owned(), Tag::Byte(s.count as i8)),
+                (
+                    "Age".to_owned(),
+                    Tag::Short(s.age.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16),
+                ),
+                (
+                    "PickupDelay".to_owned(),
+                    Tag::Short(
+                        s.pickup_delay.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16,
+                    ),
+                ),
+                (
+                    "Item".to_owned(),
+                    Tag::Compound(vec![
+                        ("id".to_owned(), Tag::String(format!("minecraft:{}", s.item_id))),
+                        ("count".to_owned(), Tag::Byte(s.count as i8)),
+                    ]),
+                ),
+                (
+                    "NoGravity".to_owned(),
+                    Tag::Byte(i32::from(s.no_gravity) as i8),
+                ),
             ]),
+            // `Entity.getName` -> `getTypeName` (`entity.minecraft.item`).
+            Component::translatable("entity.minecraft.item", Vec::new()),
         ),
-        (
-            "NoGravity".to_owned(),
-            Tag::Byte(i32::from(s.no_gravity) as i8),
-        ),
-    ]);
-    // `Entity.getName` -> `getTypeName` (`entity.minecraft.item`).
-    let name = Component::translatable("entity.minecraft.item", Vec::new());
+        crate::replication::EntitySnap::Orb(s) => {
+            let mut fields = vec![
+                (
+                    "Value".to_owned(),
+                    Tag::Short(s.value.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16),
+                ),
+                ("Count".to_owned(), Tag::Int(s.count)),
+            ];
+            if s.age > 0 {
+                fields.push((
+                    "Age".to_owned(),
+                    Tag::Short(s.age.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16),
+                ));
+            }
+            (
+                Tag::Compound(fields),
+                Component::translatable("entity.minecraft.experience_orb", Vec::new()),
+            )
+        }
+    };
     let selected = match &path {
         Some(path) => match path.get(&tag) {
             Ok(tags) if tags.len() > 1 => {

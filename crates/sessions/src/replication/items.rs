@@ -802,6 +802,10 @@ impl InstanceDir {
                 self.sim_spawn_experience_orb(
                     outcome.pos.map(|v| f64::from(v) + 0.5),
                     change.xp,
+                    1,
+                    0,
+                    false,
+                    None,
                 );
             }
         }

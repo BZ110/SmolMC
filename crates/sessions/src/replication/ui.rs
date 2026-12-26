@@ -1,6 +1,6 @@
 //! Per-world scoreboard sidebar, bossbar, title, and actionbar UI state.
 use super::*;
-use smolmc_protocol_777::ui as wire;
+use smolmc_protocol_777::{presence::{self, EntitySnapshot}, ui as wire};
 use std::collections::HashMap;
 
 const SB_OBJECTIVE: &str = "smolmc_sb";
@@ -453,9 +453,20 @@ impl InstanceDir {
                         true,
                         None,
                     ),
-                    super::Summoned::ExperienceOrb { value } => {
-                        self.sim_spawn_experience_orb(pos, value)
-                    }
+                    super::Summoned::ExperienceOrb {
+                        value,
+                        count,
+                        age,
+                        no_gravity,
+                        uuid,
+                    } => self.sim_spawn_experience_orb(
+                        pos,
+                        value,
+                        count,
+                        age,
+                        no_gravity,
+                        uuid,
+                    ),
                     super::Summoned::Item {
                         stack,
                         motion,
@@ -685,6 +696,34 @@ impl InstanceDir {
                     let _ = tx.send(moved);
                 }
             }
+            WorldOp::TeleportOrbs { pos, reply } => {
+                let mut moved = 0;
+                let ids: Vec<i32> = self.sim.orbs.keys().copied().collect();
+                let mut syncs: Vec<(i32, std::collections::HashSet<i32>)> = Vec::new();
+                for id in ids {
+                    let Some(orb) = self.sim.orbs.get_mut(&id) else {
+                        continue;
+                    };
+                    orb.position = pos;
+                    orb.velocity = [0.; 3];
+                    moved += 1;
+                    syncs.push((id, orb.viewers.clone()));
+                }
+                for (id, mut viewers) in syncs {
+                    let snapshot = EntitySnapshot {
+                        position: pos,
+                        rotation: [0.; 2],
+                        on_ground: true,
+                        crouching: false,
+                        sprinting: false,
+                    };
+                    let pkts = vec![presence::position(id, snapshot)];
+                    self.sim_sync_viewers(id, pos, &mut viewers, &[], &pkts);
+                }
+                if let Some(tx) = reply {
+                    let _ = tx.send(moved);
+                }
+            }
             // `ServerClockManager.tick` stops while `advance_time` is
             // false; `onGameRuleChanged` broadcasts a full clock sync.
             WorldOp::AdvanceTime { enabled } => {
@@ -768,23 +807,39 @@ impl InstanceDir {
                 let _ = reply.send(infos);
             }
             WorldOp::QueryDrop { uuid, reply } => {
-                // `ItemEntity.addAdditionalSaveData` fields for `/data get`.
-                let snapshot = self
+                // `ItemEntity`/`ExperienceOrb.addAdditionalSaveData` fields
+                // for `/data get`.
+                let snap = self
                     .drops
                     .entities
                     .values()
                     .find(|item| item.uuid == Some(uuid))
-                    .map(|item| super::DropSnapshot {
-                        age: item.age,
-                        pickup_delay: item.pickup_delay,
-                        item_id: smolmc_protocol_777::items::item_name(
-                            item.stack.id() as usize,
-                        )
-                        .to_owned(),
-                        count: item.stack.count().max(0) as u8,
-                        no_gravity: item.no_gravity,
+                    .map(|item| {
+                        super::EntitySnap::Item(super::DropSnapshot {
+                            age: item.age,
+                            pickup_delay: item.pickup_delay,
+                            item_id: smolmc_protocol_777::items::item_name(
+                                item.stack.id() as usize,
+                            )
+                            .to_owned(),
+                            count: item.stack.count().max(0) as u8,
+                            no_gravity: item.no_gravity,
+                        })
+                    })
+                    .or_else(|| {
+                        self.sim
+                            .orbs
+                            .values()
+                            .find(|orb| orb.uuid == Some(uuid))
+                            .map(|orb| {
+                                super::EntitySnap::Orb(super::OrbSnapshot {
+                                    value: orb.value,
+                                    count: orb.count,
+                                    age: orb.age,
+                                })
+                            })
                     });
-                let _ = reply.send(snapshot);
+                let _ = reply.send(snap);
             }
         }
     }

@@ -301,6 +301,14 @@ pub enum WorldOp {
         dest: i32,
         reply: Option<oneshot::Sender<bool>>,
     },
+    /// `/tp @e[type=experience_orb] <pos>`: moves every world-simulated
+    /// orb to `pos` (the selector directory does not resolve non-player
+    /// entities yet, so the orb kind is the whole filter); the reply is
+    /// the moved count.
+    TeleportOrbs {
+        pos: [f64; 3],
+        reply: Option<oneshot::Sender<usize>>,
+    },
     WorldInfo {
         reply: oneshot::Sender<(usize, usize, i64)>,
     },
@@ -312,12 +320,13 @@ pub enum WorldOp {
     QuerySim {
         reply: oneshot::Sender<Vec<SimEntityInfo>>,
     },
-    /// `/data get entity <uuid>` of a world-simulated item entity: the
-    /// drop's modeled NBT (`Age`, `PickupDelay`, `Item`, `NoGravity`).
-    /// `None` when no live item carries that fixed UUID.
+    /// `/data get entity <uuid>` of a world-simulated item or experience
+    /// orb entity: the modeled NBT (`Item` drops: `Age`, `PickupDelay`,
+    /// `Item`, `NoGravity`; orbs: `Value`, `Count`, `Age`). `None` when no
+    /// live entity carries that fixed UUID.
     QueryDrop {
         uuid: [u8; 16],
-        reply: oneshot::Sender<Option<DropSnapshot>>,
+        reply: oneshot::Sender<Option<EntitySnap>>,
     },
     /// `/summon` of a world-simulated entity (`replication::entities`).
     Summon {
@@ -541,10 +550,15 @@ pub enum Summoned {
     EndCrystal {
         invulnerable: bool,
     },
-    /// `experience_orb`: `Value` NBT (short, default 0) —
-    /// `ExperienceOrb.readAdditionalSaveData` `getShortOr("Value", 0)`.
+    /// `experience_orb`: `ExperienceOrb.readAdditionalSaveData` — `Value`
+    /// (short, default 0), `Count` (positive int, default 1), `Age`
+    /// (short, default 0), `NoGravity`, `UUID`.
     ExperienceOrb {
         value: i32,
+        count: i32,
+        age: i32,
+        no_gravity: bool,
+        uuid: Option<[u8; 16]>,
     },
     /// `item`: the `ItemEntity` type constructor (`ItemEntity.java:61-68`)
     /// leaves motion zero without a `Motion` tag. NBT: `Item:{id,count}`,
@@ -580,6 +594,21 @@ pub struct DropSnapshot {
     pub item_id: String,
     pub count: u8,
     pub no_gravity: bool,
+}
+
+/// A world-simulated experience orb's modeled NBT for `/data get entity
+/// <uuid>`: `Value` (short), `Count` (int), `Age` (short).
+pub struct OrbSnapshot {
+    pub value: i32,
+    pub count: i32,
+    pub age: i32,
+}
+
+/// The `/data get entity <uuid>` target: an item drop or an experience
+/// orb (bare-UUID routing in `commands/data.rs`).
+pub enum EntitySnap {
+    Item(DropSnapshot),
+    Orb(OrbSnapshot),
 }
 
 /// A world's clock as `/time` sees it.
