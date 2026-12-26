@@ -241,6 +241,9 @@ pub enum WorldOp {
         /// `EquipmentSlot.HEAD` stack from the summon NBT (`Equipment.head`):
         /// the sun-protection helmet `Mob.burnUndead` wears.
         head: Option<smolmc_protocol_777::pvp::Item>,
+        /// `Sheep` `Color` summon NBT (byte dye ordinal): the starting wool
+        /// colour the wololo spell converts.
+        color: Option<i32>,
         /// `ArmorStand` NBT flags (`Invisible`, `Marker`, `Invulnerable`);
         /// ignored by every other kind.
         stand: StandFlags,

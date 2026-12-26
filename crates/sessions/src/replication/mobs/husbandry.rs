@@ -53,9 +53,9 @@ fn breeding_food(kind: &MobKind) -> Option<&'static [&'static str]> {
 }
 
 #[derive(Default)]
-pub(super) struct SheepCoat {
-    color: u8,
-    shorn: bool,
+pub(crate) struct SheepCoat {
+    pub(crate) color: u8,
+    pub(crate) shorn: bool,
     grazing: Option<Grazing>,
 }
 

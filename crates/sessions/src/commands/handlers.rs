@@ -1301,6 +1301,19 @@ pub(crate) fn head_from_snbt(nbt: Option<&str>) -> Option<Item> {
     head_from_nbt(Some(&Value::Nbt(tag)))
 }
 
+/// `Sheep` `Color` summon NBT from a raw SNBT string (byte/short/int dye
+/// ordinal).
+pub(crate) fn color_from_snbt(nbt: Option<&str>) -> Option<i32> {
+    let mut r = super::reader::Reader::new(nbt?);
+    let tag = super::snbt::parse_compound(&mut r).ok()?;
+    match tag.get("Color") {
+        Some(super::snbt::Tag::Byte(b)) => Some(i32::from(*b)),
+        Some(super::snbt::Tag::Short(s)) => Some(i32::from(*s)),
+        Some(super::snbt::Tag::Int(i)) => Some(*i),
+        _ => None,
+    }
+}
+
 /// `ArmorStand.load` top-level flags: `Invisible`, `Marker`, `Invulnerable`
 /// (any numeric tag type, non-zero = true).
 fn snbt_nonzero(t: &super::snbt::Tag) -> bool {
@@ -1747,6 +1760,7 @@ pub fn summon(ctx: &mut Ctx<'_>) -> R {
             equipment: equipment_from_nbt(ctx.arg("nbt")),
             body: body_from_nbt(ctx.arg("nbt")),
             head: head_from_nbt(ctx.arg("nbt")),
+            color: nbt_int("Color", ctx.arg("nbt")),
             stand: stand_flags(ctx.arg("nbt")),
             hang: hang_flags(ctx.arg("nbt")),
             veh: veh_flags(ctx.arg("nbt")),

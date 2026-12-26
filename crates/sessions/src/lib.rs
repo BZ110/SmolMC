@@ -2186,6 +2186,7 @@ impl Service {
             Default::default(),
             None,
             None,
+            None,
         )
         .await
     }
@@ -2248,6 +2249,7 @@ impl Service {
             creeper,
             fire,
             commands::handlers::head_from_snbt(nbt),
+            commands::handlers::color_from_snbt(nbt),
         )
         .await
     }
@@ -2270,6 +2272,7 @@ impl Service {
         creeper: replication::CreeperFlags,
         fire: Option<i32>,
         head: Option<smolmc_protocol_777::pvp::Item>,
+        color: Option<i32>,
     ) -> Result<i32, control::ControlError> {
         let Some(mob_kind) = replication::mobs::MobKind::from_name(kind) else {
             return Err(control::ControlError::InvalidRequest);
@@ -2289,6 +2292,7 @@ impl Service {
                     equipment,
                     body,
                     head,
+                    color,
                     stand,
                     hang,
                     veh,

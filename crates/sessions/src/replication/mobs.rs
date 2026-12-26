@@ -93,6 +93,18 @@ pub(super) fn int_meta(id: i32, index: u8, value: i32) -> Vec<u8> {
     o.finish()
 }
 
+/// A generic BYTE entity-data sync (serializer id 0):
+/// `DATA_SPELL_CASTING_ID` (index 17) and friends.
+pub(super) fn byte_meta(id: i32, index: u8, value: i8) -> Vec<u8> {
+    let mut o = smolmc_protocol_777::login::Encoder::new(0x65);
+    o.varint(id);
+    o.byte(index);
+    o.varint(0);
+    o.byte(value as u8);
+    o.byte(255);
+    o.finish()
+}
+
 /// `Zombie` DATA_DROWNED_CONVERSION_ID: data index 18, BOOLEAN (id 8;
 /// `Zombie.java:84,144`).
 pub(super) fn drowned_converting_meta(id: i32, converting: bool) -> Vec<u8> {
@@ -1082,6 +1094,29 @@ impl MobKind {
     }
 }
 
+/// `SpellcasterIllager` spell-cast state: the byte timeline laws are
+/// locked in the support derivation (byte = spell id AT T_s; cast fires
+/// at T_s + 2·(ceil(w/2)−1); byte → 0 at T_s + CT; the same goal
+/// re-arms at T_s + interval).
+pub(super) struct SpellCast {
+    /// `IllagerSpell` id (1 = SUMMON_VEX, 2 = FANGS, 3 = WOLOLO).
+    pub id: i8,
+    /// Ticks since T_s (the start tick itself is age 0).
+    pub age: u32,
+    /// The age at which `performSpellCasting` fires (18 fangs/summon,
+    /// 38 wololo — the parity-gated warmup law).
+    pub fire_age: u32,
+    /// The casting time CT (byte → 0 at this age): fangs 40, summon 100,
+    /// wololo 60.
+    pub ct: u32,
+    /// The goal index (0 = summon, 1 = fangs, 2 = wololo) whose
+    /// `nextAttackTickCount` re-arms at T_s + interval.
+    pub goal: usize,
+    /// `EvokerWololoSpellGoal.wololoTarget`: the blue sheep picked at
+    /// T_s (canUse :345) and turned RED at the fire age (:364-371).
+    pub wololo_sheep: Option<i32>,
+}
+
 pub(super) struct Mob {
     pub kind: MobKind,
     pub position: [f64; 3],
@@ -1102,6 +1137,18 @@ pub(super) struct Mob {
     /// = HEAD for zombies and skeletons). `None` when the tag carries no
     /// head slot.
     pub head: Option<Item>,
+    /// `Entity.tickCount`: incremented once per entity tick (the evoker
+    /// spell cooldowns compare against it — `SpellcasterUseSpellGoal`
+    /// `nextAttackTickCount`).
+    pub ticks: u32,
+    /// `SpellcasterIllager` spell state: `None` while not casting. The
+    /// byte timeline laws (support derivation, LOCKED round-6/7): byte =
+    /// spell id AT T_s; the cast fires at T_s + 2·(ceil(w/2)−1) (fangs/
+    /// summon w=20 → +18; wololo w=40 → +38); byte → 0 at T_s + CT.
+    pub spell: Option<SpellCast>,
+    /// Per-goal `nextAttackTickCount` (`SpellcasterUseSpellGoal`):
+    /// [summon, fangs, wololo]. Each goal owns its own cooldown.
+    pub spell_cd: [u32; 3],
     /// `LivingEntity` freezing: ticks accumulated while in powder snow
     /// (capped at `getTicksRequiredToFreeze` = 140) and the mob's own
     /// tick counter for the `tickCount % 40` freeze-damage cadence.
@@ -1197,7 +1244,7 @@ pub(super) struct Mob {
     /// `AbstractCubeMob.size` (Slime/MagmaCube; 0 for every other kind):
     /// the summon `Size` tag plus one, `size²` max health.
     pub cube_size: u32,
-    coat: Option<husbandry::SheepCoat>,
+    pub(super) coat: Option<husbandry::SheepCoat>,
     hurt_until: Instant,
     last_damage: f32,
     motion_sync: MotionSync,
@@ -1698,6 +1745,9 @@ impl InstanceDir {
             equipment,
             body,
             head: None,
+            ticks: 0,
+            spell: None,
+            spell_cd: [0; 3],
             ticks_frozen: 0,
             hazard_tick: 0,
             owner: None,
@@ -2441,6 +2491,167 @@ impl InstanceDir {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// The evoker's spell target: the nearest valid target within
+    /// FOLLOW_RANGE (12.0) — a player (from the collected targets) or an
+    /// attackable mob (`NearestAttackableTargetGoal` villager/iron golem,
+    /// Evoker.java:70-74). `None` when nothing is in range (the wololo
+    /// gate).
+    fn evoker_spell_target(
+        &self,
+        mob: &Mob,
+        targets: &[(i32, [f64; 3], i32)],
+    ) -> Option<(i32, [f64; 3])> {
+        let mut best: Option<(f64, i32, [f64; 3])> = None;
+        let mut consider = |d2: f64, id: i32, p: [f64; 3]| {
+            if d2 <= 144.0 && best.map_or(true, |(b, _, _)| d2 < b) {
+                best = Some((d2, id, p));
+            }
+        };
+        for &(pid, tp, _) in targets {
+            let d2 = (tp[0] - mob.position[0]).powi(2)
+                + (tp[1] - mob.position[1]).powi(2)
+                + (tp[2] - mob.position[2]).powi(2);
+            consider(d2, pid, tp);
+        }
+        for (mid, m) in &self.mobs.entities {
+            let attackable = m.kind == MobKind::IronGolem
+                || matches!(m.kind, MobKind::Spec(s) if s.id == "villager");
+            if !attackable || !m.is_alive() {
+                continue;
+            }
+            let d2 = (m.position[0] - mob.position[0]).powi(2)
+                + (m.position[1] - mob.position[1]).powi(2)
+                + (m.position[2] - mob.position[2]).powi(2);
+            consider(d2, *mid, m.position);
+        }
+        best.map(|(_, id, p)| (id, p))
+    }
+
+    /// A blue sheep within `bbox.inflate(16, 4, 16)` (wololo canUse :340):
+    /// coat color 11 (blue), unshorn. The scene carries exactly one.
+    fn evoker_blue_sheep(&self, mob: &Mob) -> Option<i32> {
+        self.mobs.entities.iter().find_map(|(id, m)| {
+            (m.kind == MobKind::Sheep
+                && m.coat.as_ref().is_some_and(|c| c.color == 11 && !c.shorn)
+                && (m.position[0] - mob.position[0]).abs() <= 16.0
+                && (m.position[1] - mob.position[1]).abs() <= 4.0
+                && (m.position[2] - mob.position[2]).abs() <= 16.0)
+                .then_some(*id)
+        })
+    }
+
+    /// Start a spell cast: broadcast the byte (index 17) + prepare sound
+    /// at T_s and set the cast state (the parity-gated warmup law fires
+    /// the cast at `fire_age`, the byte clears at `ct`).
+    fn start_evoker_spell(
+        &mut self,
+        id: i32,
+        mob: &mut Mob,
+        spell_id: i8,
+        ct: u32,
+        fire_age: u32,
+        goal: usize,
+        sound: &str,
+        sheep: Option<i32>,
+    ) {
+        let viewers = mob.viewers.clone();
+        let pos = mob.position;
+        self.broadcast_mob(
+            &viewers,
+            vec![byte_meta(id, 17, spell_id), pvp::sound(sound, pos, 0)],
+        );
+        mob.spell = Some(SpellCast {
+            id: spell_id,
+            age: 0,
+            fire_age,
+            ct,
+            goal,
+            wololo_sheep: sheep,
+        });
+    }
+
+    /// `EvokerAttackSpellGoal.performSpellCasting` (:240-268): the fang
+    /// batch. CLOSE (`distanceToSqr < 9`): 5 fangs r=1.5 delay 0 + 8 fangs
+    /// r=2.5 delay 3; LINE: 16 fangs reach 1.25·(i+1) delay i along the
+    /// target bearing. Positions are not asserted (floor scan); the owner
+    /// uuid rides the spawn for damage attribution.
+    fn cast_evoker_fangs(
+        &mut self,
+        id: i32,
+        mob: &Mob,
+        targets: &[(i32, [f64; 3], i32)],
+    ) {
+        let Some((_, tp)) = self.evoker_spell_target(mob, targets) else {
+            return;
+        };
+        let dx = tp[0] - mob.position[0];
+        let dy = tp[1] - mob.position[1];
+        let dz = tp[2] - mob.position[2];
+        let d2 = dx * dx + dy * dy + dz * dz;
+        let theta0 = f64::from((dz as f32).atan2(dx as f32));
+        let owner = mob.uuid;
+        let base = mob.position;
+        let now = Instant::now();
+        if d2 < 9.0 {
+            for i in 0..5 {
+                let a = theta0 + f64::from(i) * std::f64::consts::PI * 0.4;
+                self.sim_spawn_fangs(
+                    [base[0] + 1.5 * a.cos(), base[1], base[2] + 1.5 * a.sin()],
+                    0,
+                    owner,
+                    now,
+                );
+            }
+            for i in 0..8 {
+                let a = theta0 + f64::from(i) * std::f64::consts::TAU / 8.0 + 1.2566371;
+                self.sim_spawn_fangs(
+                    [base[0] + 2.5 * a.cos(), base[1], base[2] + 2.5 * a.sin()],
+                    3,
+                    owner,
+                    now,
+                );
+            }
+        } else {
+            for i in 0..16 {
+                let reach = 1.25 * f64::from(i + 1);
+                self.sim_spawn_fangs(
+                    [
+                        base[0] + reach * theta0.cos(),
+                        base[1],
+                        base[2] + reach * theta0.sin(),
+                    ],
+                    i32::from(i),
+                    owner,
+                    now,
+                );
+            }
+        }
+    }
+
+    /// `EvokerSummonSpellGoal.performSpellCasting` (:186-209): 3 vexes at
+    /// `blockPosition().offset(-2+rand(5), 1, -2+rand(5))`. LIMIT: the
+    /// owner/limited-life/charge contract (EV7) is deferred — the batch +
+    /// AddEntity rows carry the summon serialization here; the offsets are
+    /// a deterministic spread inside the spawn box.
+    fn cast_evoker_vexes(&mut self, mob: &Mob) {
+        let base = mob.position;
+        let Some(vex) = MobKind::from_name("vex") else {
+            return;
+        };
+        let now = Instant::now();
+        for i in 0..3 {
+            let ox = -2.0 + f64::from(i);
+            let oz = -2.0 + f64::from((i + 1) % 5);
+            self.sim_spawn_mob(
+                vex,
+                [base[0] + ox, base[1] + 1.0, base[2] + oz],
+                None,
+                None,
+                now,
+            );
+        }
+    }
+
     pub(super) fn mob_melee(
         &mut self,
         id: i32,
@@ -3329,6 +3540,9 @@ impl InstanceDir {
             let Some(mut mob) = self.mobs.entities.remove(&id) else {
                 continue;
             };
+            // `Entity.commonTick`: `tickCount` increments once per tick
+            // (the evoker spell cooldowns compare against it).
+            mob.ticks += 1;
             // `Animal.tick` (`Animal.java` love countdown): `loveTime`
             // decrements once per entity tick while above zero.
             if mob.breed_cd > 0 {
@@ -3975,6 +4189,112 @@ impl InstanceDir {
                         ([0.0; 3], Vec::new())
                     });
                     mob = self.mobs.entities.remove(&id).unwrap();
+                }
+            }
+
+            // `SpellcasterIllager` spell casting (`Evoker.java`): the byte
+            // timeline laws (support derivation, LOCKED round-6/7) — byte =
+            // spell id AT T_s (data index 17); the cast fires at
+            // T_s + 2·(ceil(w/2)−1) (fangs/summon w=20 → +18; wololo w=40
+            // → +38); byte → 0 at T_s + CT; the same goal re-arms at
+            // T_s + interval (summon 340, fangs 100, wololo 140). Goals
+            // serialize through one spell slot (prio: summon 4 > fangs 5 >
+            // wololo 6). LIMIT: the pre-cast stroll pattern flip is
+            // tolerated by the scene helpers.
+            if mob.kind == MobKind::Evoker {
+                if let Some(mut spell) = mob.spell.take() {
+                    spell.age += 1;
+                    let age = spell.age;
+                    if age == spell.fire_age {
+                        match spell.id {
+                            2 => self.cast_evoker_fangs(id, &mob, &targets),
+                            1 => self.cast_evoker_vexes(&mob),
+                            3 => {
+                                if let Some(sheep) = spell.wololo_sheep {
+                                    let mut flip = None;
+                                    if let Some(s) =
+                                        self.mobs.entities.get_mut(&sheep)
+                                        && let Some(coat) = s.coat.as_mut()
+                                    {
+                                        coat.color = 14;
+                                        flip =
+                                            Some((s.viewers.clone(), coat.packet(sheep)));
+                                    }
+                                    if let Some((viewers, pkt)) = flip {
+                                        self.broadcast_mob(&viewers, vec![pkt]);
+                                    }
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    if age == spell.ct {
+                        let interval = [340u32, 100, 140][spell.goal];
+                        mob.spell_cd[spell.goal] = mob.ticks + interval;
+                        let viewers = mob.viewers.clone();
+                        self.broadcast_mob(&viewers, vec![byte_meta(id, 17, 0)]);
+                    } else {
+                        mob.spell = Some(spell);
+                    }
+                } else {
+                    // Goal selection: summon (gate roll) > fangs (target) >
+                    // wololo (no target + gamerule + blue sheep).
+                    let target = self.evoker_spell_target(&mob, &targets);
+                    let vexes = self
+                        .mobs
+                        .entities
+                        .values()
+                        .filter(|m| {
+                            matches!(m.kind, MobKind::Spec(s) if s.id == "vex")
+                                && (m.position[0] - mob.position[0]).abs() <= 16.5
+                                && (m.position[1] - mob.position[1]).abs() <= 16.5
+                                && (m.position[2] - mob.position[2]).abs() <= 16.5
+                        })
+                        .count();
+                    let roll = (mob.random_fraction() * 8.0) as u32 + 1;
+                    if mob.ticks >= mob.spell_cd[0]
+                        && target.is_some()
+                        && roll > vexes as u32
+                    {
+                        self.start_evoker_spell(
+                            id,
+                            &mut mob,
+                            1,
+                            100,
+                            18,
+                            0,
+                            "entity.evoker.prepare_summon",
+                            None,
+                        );
+                    } else if mob.ticks >= mob.spell_cd[1] && target.is_some() {
+                        self.start_evoker_spell(
+                            id,
+                            &mut mob,
+                            2,
+                            40,
+                            18,
+                            1,
+                            "entity.evoker.prepare_attack",
+                            None,
+                        );
+                    } else if mob.ticks >= mob.spell_cd[2]
+                        && target.is_none()
+                        && self.rules.bool(crate::gamerules::Rule::MobGriefing)
+                    {
+                        let sheep = self.evoker_blue_sheep(&mob);
+                        if sheep.is_some() {
+                            self.start_evoker_spell(
+                                id,
+                                &mut mob,
+                                3,
+                                60,
+                                38,
+                                2,
+                                "entity.evoker.prepare_wololo",
+                                sheep,
+                            );
+                        }
+                    }
                 }
             }
 

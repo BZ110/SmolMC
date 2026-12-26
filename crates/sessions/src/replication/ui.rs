@@ -518,6 +518,7 @@ impl InstanceDir {
                 equipment,
                 body,
                 head,
+                color,
                 stand,
                 hang,
                 veh,
@@ -567,6 +568,10 @@ impl InstanceDir {
                     // `Equipment.head`: the sun-protection helmet
                     // `Mob.burnUndead` wears.
                     mob.head = head;
+                    // `Sheep` `Color` summon NBT: the starting wool colour.
+                    if let (Some(color), Some(coat)) = (color, mob.coat.as_mut()) {
+                        coat.color = (color & 15) as u8;
+                    }
                 }
                 // `AgeableMob.readAdditionalSaveData` (`AgeableMob.java:176-183`):
                 // `Age` flips the baby flag (index 16) for a negative age
