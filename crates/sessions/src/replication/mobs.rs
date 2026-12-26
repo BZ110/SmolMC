@@ -3088,6 +3088,23 @@ impl InstanceDir {
             .collect();
 
         let peaceful = self.rules.difficulty() == 0;
+        // `Mob.checkDespawn` (`Mob.java:761` `getNearestPlayer`): every
+        // ready, non-invisible player counts for the despawn distance —
+        // creative included (the despawn rows run in creative). LIMIT:
+        // the spectator exclusion is unmodelled.
+        let all_players: Vec<[f64; 3]> = self
+            .members
+            .iter()
+            .filter_map(|(_, member)| {
+                let pose = member.pending.lock().unwrap().latest;
+                if !pose.ready {
+                    return None;
+                }
+                let game = member.game.as_ref()?.lock().unwrap();
+                (!game.dead && !game.effects.is_invisible())
+                    .then_some(pose.state.position)
+            })
+            .collect();
         // `AnimalMakeLove.findValidBreedPartner` (:56-73) /
         // `BreedGoal.findPartner`: adults in love of the same species,
         // neither panicking, within the 8-block partner range pair up.
@@ -3257,6 +3274,27 @@ impl InstanceDir {
                         }
                     }
                 }
+                self.mob_despawn(id, mob.viewers);
+                continue;
+            }
+            // `Mob.checkDespawn` (`Mob.java:754-768`): a non-persistent
+            // hostile beyond the MONSTER instant-despawn distance (128,
+            // `MobCategory`) is discarded at once — the nearest player
+            // being further than 128² away. LIMIT: the 600-tick random
+            // despawn, name-tag/leash/tamed persistence and the
+            // `removeWhenFarAway` Animal-family override are unmodelled;
+            // only hostiles carry the MONSTER category here.
+            if mob.kind.is_hostile()
+                && !all_players.is_empty()
+                && all_players.iter().all(|p| {
+                    mob.position
+                        .iter()
+                        .zip(*p)
+                        .map(|(a, b)| (a - b).powi(2))
+                        .sum::<f64>()
+                        > 16384.0
+                })
+            {
                 self.mob_despawn(id, mob.viewers);
                 continue;
             }
