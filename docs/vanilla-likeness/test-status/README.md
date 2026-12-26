@@ -14,14 +14,14 @@ Percentages use the number of executed tests in the row. Ignored cases, includin
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Blocks | 3,844 | 1,891 (49.2%) | 1,891 (49.2%) | 62 (1.6%) | 45 |
 | Combat | 2,670 | 2,670 (100.0%) | 0 (0.0%) | 0 (0.0%) | 960 |
-| Crafting | 2,620 | 119 (4.5%) | 2,500 (95.4%) | 1 (0.0%) | 0 |
-| Entities | 1,143 | 236 (20.6%) | 875 (76.6%) | 32 (2.8%) | 870 |
-| Items | 1,387 | 1,099 (79.2%) | 288 (20.8%) | 0 (0.0%) | 49 |
-| Protocol | 258 | 205 (79.5%) | 53 (20.5%) | 0 (0.0%) | 145 |
-| Survival | 399 | 397 (99.5%) | 2 (0.5%) | 0 (0.0%) | 0 |
-| World | 1,056 | 709 (67.1%) | 329 (31.2%) | 18 (1.7%) | 594 |
+| Crafting | 2,620 | 2,620 (100.0%) | 0 (0.0%) | 0 (0.0%) | 0 |
+| Entities | 1,143 | 235 (20.6%) | 876 (76.6%) | 32 (2.8%) | 870 |
+| Items | 1,387 | 1,118 (80.6%) | 269 (19.4%) | 0 (0.0%) | 49 |
+| Protocol | 258 | 206 (79.8%) | 52 (20.2%) | 0 (0.0%) | 145 |
+| Survival | 399 | 398 (99.7%) | 1 (0.3%) | 0 (0.0%) | 0 |
+| World | 1,056 | 713 (67.5%) | 325 (30.8%) | 18 (1.7%) | 594 |
 | Harness & core | 46 | 46 (100.0%) | 0 (0.0%) | 0 (0.0%) | 6 |
-| **Total** | **13,423** | **7,372 (54.9%)** | **5,938 (44.2%)** | **113 (0.8%)** | **2,669** |
+| **Total** | **13,423** | **9,897 (73.7%)** | **3,414 (25.4%)** | **112 (0.8%)** | **2,669** |
 
 ## Run history
 
@@ -49,6 +49,7 @@ Bars are numbered in run order. Dates use America/Toronto.
 | 16 | 2026-12-22 | CI restoration s103-s105 (fmt/clippy/test gates green); pre-protocol-campaign stats | 13,419 | 7,171 (53.4%) | 6,131 (45.7%) | 117 (0.9%) | 2,669 | [TSV](runs/ci-restoration-2026-12-22.tsv) |
 | 17 | 2026-12-24 | survival-campaign-close | 13,423 | 7,358 (54.8%) | 5,952 (44.3%) | 113 (0.8%) | 2,669 | [TSV](runs/survival-campaign-close-2026-12-24.tsv) |
 | 18 | 2026-12-24 | survival-fixes | 13,423 | 7,372 (54.9%) | 5,938 (44.2%) | 113 (0.8%) | 2,669 | [TSV](runs/survival-fixes-2026-12-24.tsv) |
+| 19 | 2026-12-26 | Crafting W1-W4 + special/furnace/menus/book-wire (0d3711c) | 13,423 | 9,897 (73.7%) | 3,414 (25.4%) | 112 (0.8%) | 2,669 | [TSV](runs/crafting-close-2026-12-26.tsv) |
 
 TSVs use test IDs without the shared `vanilla_likeness::` prefix. Older runs with aggregate evidence have no named results here. Source log names and checksums are in [history.json](history.json). See the [suite handoff](../HANDOFF.md) for the original validation records.
 

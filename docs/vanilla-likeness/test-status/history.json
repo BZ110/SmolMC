@@ -411,5 +411,29 @@
       }
     },
     "results": "runs/survival-fixes-2026-12-24.tsv"
+  },
+  {
+    "id": "crafting-close-2026-12-26",
+    "date": "2026-12-26",
+    "label": "Crafting W1-W4 + special/furnace/menus/book-wire (0d3711c)",
+    "passed": 9897,
+    "failed": 3414,
+    "missing": 112,
+    "ignored": 2669,
+    "evidence": {
+      "log": {
+        "path": "target/vl-status/run.log",
+        "sha256": "9830ee1649295f3e1805d859a23b416133061364dcc144d9c7f0b14f5bf59370"
+      },
+      "failure_index": {
+        "path": "target/vl-status/failures.tsv",
+        "sha256": "ec6f22206e2104fb90aa2ea797510fa935d048647b3b48691faca084337e9863"
+      },
+      "registrations": {
+        "path": "target/vl-status/tests.txt",
+        "sha256": "e278bcd6874ea4d48b0209653ae53297722cb956228b5a7dd748fc5514de4872"
+      }
+    },
+    "results": "runs/crafting-close-2026-12-26.tsv"
   }
 ]
