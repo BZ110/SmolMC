@@ -5947,6 +5947,7 @@ impl InstanceDir {
             let mut hand_swing = None;
             let mut toggle_action = false;
             let mut ignite_tnt: Option<([i32; 3], Option<i32>)> = None;
+            let mut ignite_consume: Option<usize> = None;
             let mut anchor_boom: Option<([f64; 3], i32)> = None;
             let mut wear_slot: Option<(usize, u16)> = None;
             let mut held_slot_used = 36 + game.inventory.selected as usize;
@@ -6241,9 +6242,15 @@ impl InstanceDir {
                         return Some(packets);
                     }
                 }
-                if game.mode == 0
-                    && clicked_mat == Material::Tnt
-                    && held.id() == pvp::Item::FlintAndSteel.id()
+                // `TntBlock.useItemOn` (:110-132): flint and steel or a
+                // fire charge primes the TNT for ANY player (no game-mode
+                // gate); the TNT block becomes air, the tool takes
+                // `hurtAndBreak(1)` (flint and steel) / `consume(1)`
+                // (fire charge).
+                if clicked_mat == Material::Tnt
+                    && (held.id() == pvp::Item::FlintAndSteel.id()
+                        || Some(held.id())
+                            == smolmc_protocol_777::items::item_id("minecraft:fire_charge"))
                 {
                     if !(fresh && distance < 30.25 && geometry.base.bounds.contains(clicked)) {
                         return Some(vec![
@@ -6255,7 +6262,11 @@ impl InstanceDir {
                     desired = Some(Material::Air);
                     toggle_action = true;
                     ignite_tnt = Some((clicked, Some(id)));
-                    wear_slot = Some((held_slot, 1));
+                    if held.id() == pvp::Item::FlintAndSteel.id() {
+                        wear_slot = Some((held_slot, 1));
+                    } else {
+                        ignite_consume = Some(held_slot);
+                    }
                     block_sound = Some(("minecraft:entity.tnt.primed", clicked));
                 } else if game.mode == 0 && clicked_mat.is_oak_door() {
                     if !(fresh && distance < 30.25 && geometry.base.bounds.contains(clicked)) {
@@ -7345,7 +7356,7 @@ impl InstanceDir {
                         pos: target,
                         loot,
                         cost,
-                        consume,
+                        consume: ignite_consume.or(consume),
                         wear_slot,
                         reservation,
                         chest,

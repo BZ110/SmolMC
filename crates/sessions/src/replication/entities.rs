@@ -632,7 +632,13 @@ impl SimEntities {
     pub(super) fn queue_gravity(&mut self, pos: [i32; 3]) {
         // `FallingBlock.onPlace`/`updateShape` schedule the block tick 2
         // ticks later (`getDelayAfterPlace`); a virtual tick is 50 ms.
-        let due = Instant::now() + Duration::from_millis(100);
+        self.queue_gravity_delay(pos, 2);
+    }
+
+    /// `FallingBlock.getDelayAfterPlace` is 2 for the falling-block family
+    /// but 5 for `DragonEggBlock` (DragonEggBlock.java:66-68).
+    pub(super) fn queue_gravity_delay(&mut self, pos: [i32; 3], delay_ticks: i32) {
+        let due = Instant::now() + Duration::from_millis(50 * delay_ticks.max(0) as u64);
         if self.pending_gravity.len() < MAX_GRAVITY_QUEUE
             && !self.pending_gravity.iter().any(|&(_, p)| p == pos)
         {
@@ -1220,10 +1226,27 @@ impl InstanceDir {
         let Some(id) = self.sim.alloc_sim_id() else {
             return false;
         };
-        let spawn = vec![
-            pvp::spawn_entity(id, pvp::ENTITY_TNT, position, velocity, 0, 0, 0),
-            pvp::tnt_fuse(id, fuse),
-        ];
+        // `PrimedTnt` DATA_FUSE: `setFuse` from a non-default `fuse` NBT
+        // dirties the accessor, so the pairing sync AND the first
+        // `sendChanges` both carry it (the same value twice). The default
+        // 80 equals the data default — `set` does not dirty it and it is
+        // never sent before the first tick's decrement.
+        let fuse_pkts = if fuse != 80 {
+            vec![pvp::tnt_fuse(id, fuse), pvp::tnt_fuse(id, fuse)]
+        } else {
+            Vec::new()
+        };
+        let spawn: Vec<Vec<u8>> = std::iter::once(pvp::spawn_entity(
+            id,
+            pvp::ENTITY_TNT,
+            position,
+            velocity,
+            0,
+            0,
+            0,
+        ))
+        .chain(fuse_pkts)
+        .collect();
         let mut viewers = HashSet::new();
         self.sim_sync_viewers(id, position, &mut viewers, &spawn, &[]);
         self.sim.tnts.insert(
@@ -1243,10 +1266,14 @@ impl InstanceDir {
         let Some(ctx) = self.world_ctx() else {
             return;
         };
-        // Tick active entities BEFORE detaching new blocks so newly spawned
-        // falling blocks wait at least one tick before colliding.
-        self.sim_tick_falling(&ctx, now);
+        // `ServerLevel.tick`: the blockTicks phase runs before the entity
+        // tick, and a FallingBlockEntity joins the entity tick list
+        // immediately — it ticks for the first time in the SAME server
+        // tick as its AddEntity (its k-th tick is k − 1 ticks after the
+        // AddEntity, per `edge_phys_blocks`). Gravity detach therefore
+        // runs BEFORE the falling-entity tick.
         self.sim_process_gravity(&ctx, now);
+        self.sim_tick_falling(&ctx, now);
         self.sim_tick_arrows(&ctx, now);
         // `LivingEntity.tick` runs in the player tick, i.e. after the
         // projectile's own tick moved and hit: a hit this tick gets its
@@ -3191,7 +3218,14 @@ impl InstanceDir {
             }
         }
         for pos in next_tick {
-            self.sim.queue_gravity(pos);
+            // Requeued with the block's own `getDelayAfterPlace`
+            // (`DragonEggBlock`: 5 ticks).
+            let ticks = if ctx.terrain.block(pos).info().name == "minecraft:dragon_egg" {
+                5
+            } else {
+                2
+            };
+            self.sim.queue_gravity_delay(pos, ticks);
         }
     }
 
@@ -3217,7 +3251,10 @@ impl InstanceDir {
                 continue;
             };
             fb.ticks = fb.ticks.saturating_add(1);
-            fb.velocity[1] = (fb.velocity[1] - 0.04) * 0.98;
+            // `applyGravity` runs before `move`; the 0.98 scale lands
+            // after the move (`v -= 0.04; y += v; v *= 0.98` — the
+            // `drag_fall` model order).
+            fb.velocity[1] -= 0.04;
             let next_y = fb.position[1] + fb.velocity[1];
             if next_y < f64::from(ctx.terrain.base.bounds.min[1]) || fb.ticks > 600 {
                 self.sim_despawn(id, fb.viewers);
@@ -3322,6 +3359,7 @@ impl InstanceDir {
                 continue;
             }
             fb.position[1] = next_y;
+            fb.velocity[1] *= 0.98;
             let snap = EntitySnapshot {
                 position: fb.position,
                 rotation: [0.; 2],
@@ -3354,8 +3392,7 @@ impl InstanceDir {
     /// box intersects the falling entity's box
     /// (`EntitySelector.NO_CREATIVE_OR_SPECTATOR.and(LIVING_ENTITY_STILL_ALIVE)`,
     /// EntitySelector.java:13-34; box `sized(0.98, 0.98)` centred on the
-    /// position, EntityTypes.java:223). LIMIT: players only are selected (mob
-    /// selection is not ported in this slice); the anvil degrade roll
+    /// position, EntityTypes.java:223); the anvil degrade roll
     /// (`nextFloat() < 0.05 + int * 0.05`, :317) is not ported (unasserted
     /// RNG branch); a 0-damage hurt is unobservable and skipped.
     fn falling_block_land_damage(&mut self, fb: &FallingBlock, now: Instant) {
@@ -3415,6 +3452,38 @@ impl InstanceDir {
             // is the same source position `DamageSource.getSourcePosition`
             // would read from the entity.
             self.apply_command_damage(target, damage, cause.clone(), Some(fb.position), false, now);
+        }
+        // `EntitySelector.LIVING_ENTITY_STILL_ALIVE` side of the selector:
+        // every living mob whose box intersects the anvil's. No knockback
+        // (`causeFallDamage` calls plain `hurtServer`); the `falling_anvil`
+        // type rides the attribution tuple's DamageEvent.
+        let mob_hits: Vec<i32> = self
+            .mobs
+            .entities
+            .iter()
+            .filter(|(_, m)| m.is_alive())
+            .filter(|(_, m)| {
+                let (hw, hh) = m.kind.dims();
+                let p = m.position;
+                p[0] + hw / 2.0 > min[0]
+                    && p[0] - hw / 2.0 < max[0]
+                    && p[1] + hh > min[1]
+                    && p[1] < max[1]
+                    && p[2] + hw / 2.0 > min[2]
+                    && p[2] - hw / 2.0 < max[2]
+            })
+            .map(|(&id, _)| id)
+            .collect();
+        for target in mob_hits {
+            self.hurt_mob(
+                target,
+                damage,
+                false,
+                false,
+                now,
+                Some((type_id, 0, 0)),
+                |_, _| ([0.0; 3], Vec::new()),
+            );
         }
     }
 
@@ -4545,7 +4614,7 @@ impl InstanceDir {
         // getIndirectSourceEntity`).
         let attribution = owner.map(|o| (o, tnt_id));
         self.sim_explode_center(
-            [pos[0], pos[1] + 0.06125, pos[2]],
+            [pos[0], pos[1] + f64::from(0.98_f32) * 0.0625, pos[2]],
             4.0,
             true,
             ctx,

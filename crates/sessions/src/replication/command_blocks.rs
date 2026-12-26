@@ -241,9 +241,16 @@ impl InstanceDir {
                 );
             }
         }
-        for &(pos, _) in updated {
-            self.sim.queue_gravity(pos);
-            self.sim.queue_gravity([pos[0], pos[1] + 1, pos[2]]);
+        for &(pos, mat) in updated {
+            // `FallingBlock.onPlace` schedules with `getDelayAfterPlace`:
+            // 2 ticks, except `DragonEggBlock` (5).
+            let ticks = if mat.info().name == "minecraft:dragon_egg" {
+                5
+            } else {
+                2
+            };
+            self.sim.queue_gravity_delay(pos, ticks);
+            self.sim.queue_gravity_delay([pos[0], pos[1] + 1, pos[2]], ticks);
         }
         if !updated.is_empty() {
             self.fluids.notify_neighbors_from(updated, &ctx.terrain, at);

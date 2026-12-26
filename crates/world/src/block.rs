@@ -616,6 +616,9 @@ impl Material {
         Self(bases[(dir & 3) as usize] + if top { 0 } else { 10 })
     }
     pub fn is_gravity_block(self) -> bool {
+        // `data/minecraft/tags/block/falling.json`: the sand family, the
+        // three anvil states, `dragon_egg` (state 11212) and the sixteen
+        // concrete powders (18403-18418).
         matches!(
             self,
             Self::Sand
@@ -624,7 +627,8 @@ impl Material {
                 | Self::Anvil
                 | Self::ChippedAnvil
                 | Self::DamagedAnvil
-        )
+        ) || self.0 == 11212
+            || (18403..=18418).contains(&self.0)
     }
     /// `BlockTags.ANVIL` (`data/minecraft/tags/block/anvil.json`: anvil,
     /// chipped_anvil, damaged_anvil).
