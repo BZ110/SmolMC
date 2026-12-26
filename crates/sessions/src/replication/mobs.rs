@@ -105,6 +105,32 @@ pub(super) fn cube_size_meta(id: i32, size: u32) -> Vec<u8> {
     o.finish()
 }
 
+/// `TamableAnimal.DATA_FLAGS_ID`: data index 18, BYTE (id 0). Bit `0x04`
+/// tame (`TamableAnimal.java:124-136`), bit `0x01` sitting (:150-163).
+pub(super) fn tamable_flags_meta(id: i32, tamed: bool, sitting: bool) -> Vec<u8> {
+    let flags = 0x04 * u8::from(tamed) | 0x01 * u8::from(sitting);
+    let mut o = smolmc_protocol_777::login::Encoder::new(0x65);
+    o.varint(id);
+    o.byte(18);
+    o.varint(0);
+    o.byte(flags);
+    o.byte(255);
+    o.finish()
+}
+
+/// `TamableAnimal` owner sync: data index 19, OPTIONAL_LIVING_ENTITY_REFERENCE
+/// (serializer 13: presence bool + 16 raw UUID bytes).
+pub(super) fn owner_uuid_meta(id: i32, uuid: [u8; 16]) -> Vec<u8> {
+    let mut o = smolmc_protocol_777::login::Encoder::new(0x65);
+    o.varint(id);
+    o.byte(19);
+    o.varint(13);
+    o.boolean(true);
+    o.raw(&uuid);
+    o.byte(255);
+    o.finish()
+}
+
 /// `ParticleTypes` registry ids (generated PARTICLE_TYPES index; the
 /// `/particle` name table in `commands/registries.rs` pins the order —
 /// cross-checked by `PARTICLE_CRIT = 13` / `PARTICLE_SMOKE = 72`).
@@ -1178,6 +1204,18 @@ pub(super) struct Mob {
     /// `OwnerHurtByTargetGoal.timestamp`: the owner `lastHurtByMob`
     /// timestamp this wolf already retaliated for (`ts != this.timestamp`).
     owner_hurt_seen: u64,
+    /// `TamableAnimal` DATA_FLAGS_ID (index 18): bit `0x04` tamed, bit
+    /// `0x01` sitting (`TamableAnimal.java:124-136,150-163`).
+    pub tamed: bool,
+    pub sitting: bool,
+    /// `TamableAnimal` owner UUID for the index-19 OPTIONAL_LIVING_ENTITY_REFERENCE
+    /// sync (`setOwner`).
+    pub owner_uuid: [u8; 16],
+    /// `OwnerHurtTargetGoal` timestamp memory (`ts != this.timestamp`).
+    owner_hurt_target_seen: u64,
+    /// `NameTagItem.interactLivingEntity` -> `Mob.setPersistenceRequired`:
+    /// a name-tagged mob survives the 128-block instant despawn.
+    pub named: bool,
     /// `LivingEntity.lastHurtByPlayerMemoryTime` mirror (100-tick memory,
     /// `resolvePlayerResponsibleForDamage`): `dropExperience` requires
     /// `> 0` at death for a player kill credit.
@@ -1608,6 +1646,11 @@ impl InstanceDir {
             ticks_frozen: 0,
             hazard_tick: 0,
             owner: None,
+            tamed: false,
+            sitting: false,
+            owner_uuid: [0; 16],
+            owner_hurt_target_seen: 0,
+            named: false,
             ride_cooldown: 0,
             no_ai: false,
             no_gravity: false,
@@ -3314,6 +3357,7 @@ impl InstanceDir {
             // `removeWhenFarAway` Animal-family override are unmodelled;
             // only hostiles carry the MONSTER category here.
             if mob.kind.is_hostile()
+                && !mob.named
                 && !all_players.is_empty()
                 && all_players.iter().all(|p| {
                     mob.position
@@ -3741,6 +3785,44 @@ impl InstanceDir {
                 }
             }
 
+            // `OwnerHurtTargetGoal` (`OwnerHurtTargetGoal.java:20-38`): a
+            // tame, NOT-sitting wolf targets `owner.getLastHurtMob()` once
+            // per owner hit (`ts != this.timestamp`, the goal's memory).
+            // LIMIT: `canAttack` team/owner alliances and the
+            // `wantsToAttack` override unmodelled.
+            if mob.kind == MobKind::Wolf
+                && mob.tamed
+                && !mob.sitting
+                && let Some(owner_id) = mob.owner
+            {
+                let owner_hit = self
+                    .members
+                    .get(&owner_id)
+                    .and_then(|m| m.game.clone())
+                    .and_then(|g| {
+                        let og = g.lock().unwrap();
+                        let tick = og.tick(now);
+                        let (victim, vt) = og.last_hurt_mob?;
+                        (victim != id
+                            && tick.saturating_sub(vt) <= 100
+                            && vt != mob.owner_hurt_target_seen
+                            && self
+                                .mobs
+                                .entities
+                                .get(&victim)
+                                .is_some_and(|m| m.is_alive()))
+                            .then_some((victim, vt))
+                    });
+                if let Some((victim, vt)) = owner_hit {
+                    self.mobs.entities.insert(id, mob);
+                    if let Some(m) = self.mobs.entities.get_mut(&id) {
+                        m.anger_target = Some((victim, now + Duration::from_secs(60)));
+                        m.owner_hurt_target_seen = vt;
+                    }
+                    mob = self.mobs.entities.remove(&id).unwrap();
+                }
+            }
+
             // AI goal decision
             let mut desired_xz = [0.0, 0.0];
             let mut melee_hit: Option<(i32, f32, i32)> = None;
@@ -3773,8 +3855,9 @@ impl InstanceDir {
             // is neutral until provoked, then engages the anger target
             // while the anger lasts. It is not `is_hostile`, so gate it
             // on the anger target.
-            let wolf_angry =
-                mob.kind == MobKind::Wolf && mob.anger_target.is_some_and(|(_, until)| now < until);
+            let wolf_angry = mob.kind == MobKind::Wolf
+                && !mob.sitting
+                && mob.anger_target.is_some_and(|(_, until)| now < until);
             // `NeutralMob.isAngryAtAllPlayers`: `universal_anger` on +
             // a player attacker left no persistent target
             // (`ResetUniversalAngerTargetGoal.start`) — the wolf's

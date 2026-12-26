@@ -9518,6 +9518,14 @@ impl InstanceDir {
                         extra,
                         fire > 0,
                     ) {
+                        // `LivingEntity.doHitUnlocked` (:2897): the attacker
+                        // records its living target as `lastHurtMob` —
+                        // polled once per owner hit by
+                        // `OwnerHurtTargetGoal`.
+                        {
+                            let mut g = shared.lock().unwrap();
+                            g.last_hurt_mob = Some((target, g.tick(now)));
+                        }
                         // `Guardian.hurtServer`: a stationary guardian
                         // reflects 2.0 thorns damage at the direct living
                         // attacker unless the damage type avoids

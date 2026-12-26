@@ -229,6 +229,28 @@ impl InstanceDir {
         if mob.kind == MobKind::Cow && !mob.baby && held.id() == Item::Bucket.id() {
             return self.milk_cow(player, target, slot, pose, game);
         }
+        // `Wolf.mobInteract` (`Wolf.java:441-493`): the taming/sitting
+        // interaction below. LIMIT: tamed-wolf bone feeding, collar dyes
+        // and body-armor equipping stay unmodelled.
+        if mob.kind == MobKind::Wolf {
+            return self.wolf_interact(player, target, slot, game);
+        }
+        // `NameTagItem.interactLivingEntity` (:14-31): a named tag on a
+        // living mob sets the custom name, `Mob.setPersistenceRequired`
+        // and consumes one. LIMIT: the index-3 OPTIONAL_COMPONENT name
+        // sync stays unmodelled — persistence is server-side.
+        if Some(held.id())
+            == smolmc_protocol_777::items::item_id("minecraft:name_tag")
+            && held.custom_name().is_some()
+        {
+            let mob = self.mobs.entities.get_mut(&target).unwrap();
+            mob.named = true;
+            if game.mode != 1 {
+                game.inventory.slots[slot].take(1);
+                game.inventory.changed();
+            }
+            return true;
+        }
         // `AgeableMob.mobInteract` (:66-99): a golden dandelion on an
         // unlocked baby toggles AGE_LOCKED, resets the age to the baby
         // start (`setAge(getBabyStartAge())` :85), opens the 40-tick
@@ -478,6 +500,82 @@ impl InstanceDir {
                 );
             }
         }
+    }
+
+    /// `Wolf.mobInteract` (`Wolf.java:441-493`) + `tryToTame` (:495-506):
+    /// an untamed wolf eats a bone — `random.nextInt(3) == 0` tames
+    /// (`tame` -> `setTame(true, true)` flag `0x04|0x01` sitting on tame,
+    /// owner UUID index 19, `applyTamingSideEffects` :420-427 health 40,
+    /// event 7 hearts) else event 6 smoke. A tamed wolf toggles its
+    /// sitting pose for its owner (:468-475 via `super.mobInteract`).
+    fn wolf_interact(
+        &mut self,
+        player: i32,
+        target: i32,
+        slot: usize,
+        game: &mut State,
+    ) -> bool {
+        let held = game.inventory.slots[slot];
+        let tamed = self.mobs.entities[&target].tamed;
+        if !tamed {
+            // :487-491: bone on an untamed, non-angry wolf.
+            if held.id() != Item::Bone.id() {
+                return false;
+            }
+            if game.mode != 1 {
+                game.inventory.slots[slot].take(1);
+                game.inventory.changed();
+            }
+            let success = {
+                let m = self.mobs.entities.get_mut(&target).unwrap();
+                m.next_u8() % 3 == 0
+            };
+            if success {
+                let owner_uuid = self.members[&player].profile.uuid;
+                let sync = {
+                    let m = self.mobs.entities.get_mut(&target).unwrap();
+                    m.tamed = true;
+                    m.sitting = true;
+                    m.owner = Some(player);
+                    m.owner_uuid = owner_uuid;
+                    m.health = 40.0;
+                    (m.health, m.viewers.clone())
+                };
+                let viewers = sync.1;
+                self.broadcast_mob(
+                    &viewers,
+                    vec![
+                        super::tamable_flags_meta(target, true, true),
+                        super::owner_uuid_meta(target, owner_uuid),
+                        pvp::metadata(target, sync.0),
+                        // `tryToTame` success: broadcastEntityEvent(7) —
+                        // `handleEntityEvent` (:110-118) hearts.
+                        pvp::entity_event(target, 7),
+                    ],
+                );
+            } else {
+                // `tryToTame` failure: broadcastEntityEvent(6) — smoke.
+                let viewers = self.mobs.entities[&target].viewers.clone();
+                self.broadcast_mob(&viewers, vec![pvp::entity_event(target, 6)]);
+            }
+            return true;
+        }
+        // :468-475: `super.mobInteract` consumes no action for the owner
+        // -> `setOrderedToSit(!isOrderedToSit())`.
+        if self.mobs.entities[&target].owner != Some(player) {
+            return false;
+        }
+        let sitting = {
+            let m = self.mobs.entities.get_mut(&target).unwrap();
+            m.sitting = !m.sitting;
+            m.sitting
+        };
+        let viewers = self.mobs.entities[&target].viewers.clone();
+        self.broadcast_mob(
+            &viewers,
+            vec![super::tamable_flags_meta(target, true, sitting)],
+        );
+        true
     }
 }
 

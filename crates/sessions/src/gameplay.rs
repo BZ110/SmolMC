@@ -434,6 +434,10 @@ pub struct State {
     /// damage-cooldown clock position of the hit.
     pub last_hurt_by_player: Option<(i32, u64)>,
     pub last_hurt_by_mob: Option<(i32, u64)>,
+    /// `lastHurtMob` (`LivingEntity.java:668-676`, set by
+    /// `doHitUnlocked` :2897): the living entity this player last hit —
+    /// polled once per hit by `OwnerHurtTargetGoal`.
+    pub last_hurt_mob: Option<(i32, u64)>,
     /// Damage-cooldown clock position of the last accepted hit.
     pub last_hit_pos: u64,
     /// `lastClimbablePos`, as the fall location of its block.
@@ -779,6 +783,7 @@ impl State {
             combat_change: crate::death::Change::default(),
             last_hurt_by_player: None,
             last_hurt_by_mob: None,
+            last_hurt_mob: None,
             last_hit_pos: 0,
             last_climbable: None,
             in_water: false,
