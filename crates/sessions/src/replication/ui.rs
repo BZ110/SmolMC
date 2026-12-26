@@ -529,6 +529,8 @@ impl InstanceDir {
                 anger,
                 air,
                 moistness,
+                age,
+                age_locked,
                 reply,
             } => {
                 let spawned = self
@@ -554,6 +556,29 @@ impl InstanceDir {
                     // `Entity.setNoGravity` (the generic `NoGravity:1b`
                     // summon NBT).
                     mob.no_gravity = no_gravity;
+                }
+                // `AgeableMob.readAdditionalSaveData` (`AgeableMob.java:176-183`):
+                // `Age` flips the baby flag (index 16) for a negative age
+                // (the growth countdown mirrors it), `AgeLocked` sets index
+                // 17; a positive age is the post-breeding cooldown. LIMIT:
+                // the `canBeABaby`/`CANNOT_BE_AGE_LOCKED` gates unmodelled.
+                if let Some(age) = age
+                    && let Some(mob) = self.mobs.entities.get_mut(&spawned)
+                {
+                    mob.baby = age < 0;
+                    mob.growth = (-age).max(0);
+                    mob.breed_cd = age.max(0) as u32;
+                    let viewers = mob.viewers.clone();
+                    if mob.baby {
+                        self.broadcast_mob(&viewers, vec![super::mobs::baby_meta(spawned, true)]);
+                    }
+                }
+                if age_locked
+                    && let Some(mob) = self.mobs.entities.get_mut(&spawned)
+                {
+                    mob.age_locked = true;
+                    let viewers = mob.viewers.clone();
+                    self.broadcast_mob(&viewers, vec![super::mobs::age_locked_meta(spawned, true)]);
                 }
                 // `TamableAnimal` owner: resolve the summon NBT UUID to
                 // the owner's entity id via the member roster. `NoAI`,

@@ -1706,6 +1706,8 @@ pub fn summon(ctx: &mut Ctx<'_>) -> R {
             anger: anger_nbt(ctx.arg("nbt")),
             air: nbt_int("Air", ctx.arg("nbt")),
             moistness: nbt_int("Moistness", ctx.arg("nbt")),
+            age: nbt_int("Age", ctx.arg("nbt")),
+            age_locked: nbt_flag(ctx.arg("nbt"), "AgeLocked", false),
             reply: None,
         },
     )?;

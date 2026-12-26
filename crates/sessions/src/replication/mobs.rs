@@ -71,15 +71,34 @@ fn angle_u8(deg: f32) -> u8 {
 /// `AgeableMob` baby flag: data index 16, `EntityDataSerializers.BOOLEAN`
 /// (id 8; `AgeableMob.java` declares baby after Entity 0-7, LivingEntity
 /// 8-14 and Mob 15).
-fn baby_meta(id: i32) -> Vec<u8> {
+pub(super) fn baby_meta(id: i32, baby: bool) -> Vec<u8> {
     let mut o = smolmc_protocol_777::login::Encoder::new(0x65);
     o.varint(id);
     o.byte(16);
     o.varint(8);
-    o.boolean(true);
+    o.boolean(baby);
     o.byte(255);
     o.finish()
 }
+
+/// `AgeableMob` AGE_LOCKED flag: data index 17, BOOLEAN (id 8;
+/// `AgeableMob.java:31`).
+pub(super) fn age_locked_meta(id: i32, locked: bool) -> Vec<u8> {
+    let mut o = smolmc_protocol_777::login::Encoder::new(0x65);
+    o.varint(id);
+    o.byte(17);
+    o.varint(8);
+    o.boolean(locked);
+    o.byte(255);
+    o.finish()
+}
+
+/// `ParticleTypes` registry ids (generated PARTICLE_TYPES index; the
+/// `/particle` name table in `commands/registries.rs` pins the order —
+/// cross-checked by `PARTICLE_CRIT = 13` / `PARTICLE_SMOKE = 72`).
+const PARTICLE_HAPPY_VILLAGER: i32 = 53;
+const PARTICLE_PAUSE_MOB_GROWTH: i32 = 60;
+const PARTICLE_RESET_MOB_GROWTH: i32 = 61;
 
 fn bane_attributes(id: i32, base: f64, slowness: bool) -> Vec<u8> {
     let mut o = smolmc_protocol_777::login::Encoder::new(0x86);
@@ -1045,6 +1064,23 @@ pub(super) struct Mob {
     /// Ticks left until the pair may spawn: `60 + random(50)` from
     /// `AnimalMakeLove.start` (:39).
     pub breed_wait: u32,
+    /// `AgeableMob.age` baby growth countdown (remaining ticks to adult;
+    /// vanilla counts `age` up toward 0, mirrored as remaining).
+    pub growth: i32,
+    /// Set for a mob summoned this tick: the growth increment does not run
+    /// on the summon tick (`ServerLevel.tickChildren` ticks freshly added
+    /// entities from the next pass — the `±1` convention of the growth
+    /// rows).
+    pub born: bool,
+    /// `AgeableMob` AGE_LOCKED (wire index 17): halts growth entirely
+    /// (`canAgeUp` :225-227); the golden dandelion toggles it.
+    pub age_locked: bool,
+    /// `ageLockParticleTimer` (:86): the 40-tick PAUSE/RESET burst window
+    /// opened by a dandelion (`makeAgeLockedParticle` :229-243).
+    pub lock_timer: u32,
+    /// `forcedAgeTimer` (:129): the 40-tick HAPPY_VILLAGER burst window
+    /// opened by a forced feed (only when already 0).
+    pub forced_timer: u32,
     coat: Option<husbandry::SheepCoat>,
     hurt_until: Instant,
     last_damage: f32,
@@ -1535,6 +1571,11 @@ impl InstanceDir {
             breed_cd: 0,
             breed_partner: None,
             breed_wait: 0,
+            growth: 0,
+            born: true,
+            age_locked: false,
+            lock_timer: 0,
+            forced_timer: 0,
             coat: (kind == MobKind::Sheep).then(husbandry::SheepCoat::default),
             hurt_until: now,
             last_damage: 0.0,
@@ -2963,7 +3004,7 @@ impl InstanceDir {
             if let Some(baby) = self.mobs.entities.get_mut(&baby_id) {
                 baby.baby = true;
                 let viewers = baby.viewers.clone();
-                self.broadcast_mob(&viewers, vec![baby_meta(baby_id)]);
+                self.broadcast_mob(&viewers, vec![baby_meta(baby_id, true)]);
             }
             if let Some(p) = self.mobs.entities.get_mut(&partner) {
                 p.breed_cd = 6000;
@@ -3084,6 +3125,64 @@ impl InstanceDir {
             }
             if mob.in_love > 0 {
                 mob.in_love -= 1;
+            }
+            // `AgeableMob.customServerAiStep` (:201-219): the forced-feed
+            // burst (HAPPY_VILLAGER while `forcedAgeTimer % 4 == 0`, timer
+            // 40 emits at 40,36,...,4 = 10), the growth increment under
+            // `canAgeUp` and the `makeAgeLockedParticle` dandelion window
+            // (PAUSE/RESET at `% 2 == 0`, timer 40 emits 20). LIMIT: the
+            // random spawn offsets are not observable in the count rows.
+            if mob.forced_timer > 0 {
+                if mob.forced_timer % 4 == 0 {
+                    let viewers = mob.viewers.clone();
+                    self.broadcast_mob(
+                        &viewers,
+                        vec![pvp::particles(
+                            PARTICLE_HAPPY_VILLAGER,
+                            mob.position,
+                            [0.0; 3],
+                            0.0,
+                            1,
+                        )],
+                    );
+                }
+                mob.forced_timer -= 1;
+            }
+            let first_tick = mob.born;
+            mob.born = false;
+            if !first_tick && mob.baby && !mob.age_locked && mob.growth > 0 {
+                mob.growth -= 1;
+                if mob.growth == 0 {
+                    mob.baby = false;
+                    // `setAge` sign crossing flips DATA_BABY (:150-153).
+                    let viewers = mob.viewers.clone();
+                    self.broadcast_mob(&viewers, vec![baby_meta(id, false)]);
+                }
+            }
+            if mob.lock_timer > 0 {
+                if mob.lock_timer % 2 == 0 {
+                    let kind = if mob.age_locked {
+                        PARTICLE_PAUSE_MOB_GROWTH
+                    } else {
+                        PARTICLE_RESET_MOB_GROWTH
+                    };
+                    let viewers = mob.viewers.clone();
+                    self.broadcast_mob(
+                        &viewers,
+                        vec![pvp::particles(
+                            kind,
+                            [
+                                mob.position[0],
+                                mob.position[1] + 1.3,
+                                mob.position[2],
+                            ],
+                            [0.0; 3],
+                            0.0,
+                            1,
+                        )],
+                    );
+                }
+                mob.lock_timer -= 1;
             }
             // `Mob.checkDespawn`: Peaceful discards mobs not allowed in it.
             if mob.death_at.is_some_and(|at| now >= at) || (peaceful && mob.kind.is_hostile()) {

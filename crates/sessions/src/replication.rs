@@ -272,6 +272,14 @@ pub enum WorldOp {
         air: Option<i32>,
         /// `Dolphin` `Moistness` summon NBT — the starting moistness level.
         moistness: Option<i32>,
+        /// `AgeableMob` `Age` summon NBT: `setAge` (`AgeableMob.java:145-154`
+        /// via `readAdditionalSaveData` :176-183) — a negative age flips the
+        /// baby flag (data index 16), a positive age is a post-breeding
+        /// cooldown (`finalizeSpawnChildFromBreeding` `setAge(6000)`).
+        age: Option<i32>,
+        /// `AgeableMob` `AgeLocked` summon NBT (`readAdditionalSaveData`
+        /// :181): the growth lock flag (data index 17).
+        age_locked: bool,
         reply: Option<oneshot::Sender<i32>>,
     },
     /// `/kill @e[type=<mob>]`: `Entity.kill` on every mob of `kind`.

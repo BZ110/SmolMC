@@ -204,6 +204,8 @@ pub fn fire(
                             anger: None,
                             air: None,
                             moistness: None,
+                            age: None,
+                            age_locked: false,
                             reply: None,
                         },
                     )?;

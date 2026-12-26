@@ -223,8 +223,53 @@ impl InstanceDir {
             45
         };
         let held = game.inventory.slots[slot];
-        if mob.kind == MobKind::Cow && held.id() == Item::Bucket.id() {
+        // `AbstractCow.mobInteract` (`AbstractCow.java:96`): the bucket
+        // fills only for an adult (`!isBaby()`); a baby falls through to
+        // `super.mobInteract` (bucket is not food, nothing consumed).
+        if mob.kind == MobKind::Cow && !mob.baby && held.id() == Item::Bucket.id() {
             return self.milk_cow(player, target, slot, pose, game);
+        }
+        // `AgeableMob.mobInteract` (:66-99): a golden dandelion on an
+        // unlocked baby toggles AGE_LOCKED, resets the age to the baby
+        // start (`setAge(getBabyStartAge())` :85), opens the 40-tick
+        // particle window, consumes one and plays USE/UNUSE at the mob's
+        // block centre (PLAYERS, 1.0/1.0). LIMIT: `CANNOT_BE_AGE_LOCKED`
+        // tag gate and `setPersistenceRequired` unmodelled.
+        if Some(held.id())
+            == smolmc_protocol_777::items::item_id("minecraft:golden_dandelion")
+            && mob.baby
+            && mob.lock_timer == 0
+        {
+            let locked = {
+                let mob = self.mobs.entities.get_mut(&target).unwrap();
+                mob.age_locked = !mob.age_locked;
+                mob.growth = 24000;
+                mob.lock_timer = 40;
+                mob.age_locked
+            };
+            if game.mode != 1 {
+                game.inventory.slots[slot].take(1);
+                game.inventory.changed();
+            }
+            let mut seed = [0u8; 8];
+            let _ = openssl::rand::rand_bytes(&mut seed);
+            let block_centre = self.mobs.entities[&target].position.map(|v| v.floor() + 0.5);
+            let name = if locked {
+                "minecraft:item.golden_dandelion.use"
+            } else {
+                "minecraft:item.golden_dandelion.unuse"
+            };
+            let viewers = self.mobs.entities[&target].viewers.clone();
+            self.broadcast_mob(
+                &viewers,
+                vec![
+                    // `setAgeLockedData` flips the synced AGE_LOCKED flag
+                    // (`AgeableMob.java:84,156-158`) before the sound.
+                    super::age_locked_meta(target, locked),
+                    pvp::positioned_sound(name, block_centre, i64::from_be_bytes(seed), 7, 1.0, 1.0),
+                ],
+            );
+            return true;
         }
         // `Animal.mobInteract` (`Animal.java`): an adult animal accepts its
         // `tags/item/<species>_food.json` food — consume one from the actual
@@ -235,9 +280,40 @@ impl InstanceDir {
             food.iter()
                 .any(|name| smolmc_protocol_777::items::item_id(name) == Some(held.id()))
         }) {
-            // `Animal.mobInteract`: `age == 0 && canFallInLove()` — a baby
-            // or a post-breed-cooldown adult (`setAge(6000)`) feeds nothing.
-            if mob.in_love > 0 || mob.baby || mob.breed_cd > 0 {
+            if mob.baby && !mob.age_locked {
+                // `Animal.mobInteract` (:152-158) -> `canAgeUp`: a forced
+                // feed adds `(int)((float)(remaining/20) * 0.1)` seconds
+                // (`ageUp` :116-127, cow `getSpeedUpSecondsWhenFeeding`
+                // :277-279) and opens the 40-tick HAPPY_VILLAGER window
+                // only when the timer is closed (:129-132). LIMIT: the
+                // eating sound is unasserted by the rows.
+                let flip = {
+                    let mob = self.mobs.entities.get_mut(&target).unwrap();
+                    let secs = ((mob.growth / 20) as f32 * 0.1) as i32;
+                    mob.growth = (mob.growth - secs * 20).max(0);
+                    let flip = mob.growth == 0;
+                    if flip {
+                        mob.baby = false;
+                    }
+                    if mob.forced_timer == 0 {
+                        mob.forced_timer = 40;
+                    }
+                    flip
+                };
+                if flip {
+                    let viewers = self.mobs.entities[&target].viewers.clone();
+                    self.broadcast_mob(&viewers, vec![super::baby_meta(target, false)]);
+                }
+                if game.mode != 1 {
+                    game.inventory.slots[slot].take(1);
+                    game.inventory.changed();
+                }
+                return true;
+            }
+            // `Animal.mobInteract`: `age == 0 && canFallInLove()` — a
+            // locked baby or a post-breed-cooldown adult (`setAge(6000)`)
+            // feeds nothing.
+            if mob.in_love > 0 || mob.breed_cd > 0 {
                 return false;
             }
             let mob = self.mobs.entities.get_mut(&target).unwrap();
