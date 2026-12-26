@@ -2560,6 +2560,10 @@ impl InstanceDir {
             &viewers,
             vec![byte_meta(id, 17, spell_id), pvp::sound(sound, pos, 0)],
         );
+        // The re-cast gate arms at START: `nextAttackTickCount = T_s +
+        // interval` (Evoker.java:235-237 / :181-183 / :384-386).
+        let interval = [340u32, 100, 140][goal];
+        mob.spell_cd[goal] = mob.ticks + interval;
         mob.spell = Some(SpellCast {
             id: spell_id,
             age: 0,
@@ -4202,6 +4206,7 @@ impl InstanceDir {
             // wololo 6). LIMIT: the pre-cast stroll pattern flip is
             // tolerated by the scene helpers.
             if mob.kind == MobKind::Evoker {
+                let mut ended = false;
                 if let Some(mut spell) = mob.spell.take() {
                     spell.age += 1;
                     let age = spell.age;
@@ -4229,16 +4234,20 @@ impl InstanceDir {
                         }
                     }
                     if age == spell.ct {
-                        let interval = [340u32, 100, 140][spell.goal];
-                        mob.spell_cd[spell.goal] = mob.ticks + interval;
-                        let viewers = mob.viewers.clone();
-                        self.broadcast_mob(&viewers, vec![byte_meta(id, 17, 0)]);
+                        // The cooldown was armed at START (T_s + interval,
+                        // Evoker.java:235-237); the spell is cleared here and
+                        // the NONE byte is emitted below ONLY if no new cast
+                        // starts this tick (vanilla batches the cleanup + the
+                        // next USE-goal start into one sync).
+                        ended = true;
                     } else {
                         mob.spell = Some(spell);
                     }
-                } else {
-                    // Goal selection: summon (gate roll) > fangs (target) >
-                    // wololo (no target + gamerule + blue sheep).
+                }
+                // Goal selection runs whenever the evoker is not casting —
+                // INCLUDING the tick a spell ended, so a re-arm starts in the
+                // same tick (no observable byte-0 between back-to-back casts).
+                if mob.spell.is_none() {
                     let target = self.evoker_spell_target(&mob, &targets);
                     let vexes = self
                         .mobs
@@ -4252,6 +4261,7 @@ impl InstanceDir {
                         })
                         .count();
                     let roll = (mob.random_fraction() * 8.0) as u32 + 1;
+                    let mut started = false;
                     if mob.ticks >= mob.spell_cd[0]
                         && target.is_some()
                         && roll > vexes as u32
@@ -4266,6 +4276,7 @@ impl InstanceDir {
                             "entity.evoker.prepare_summon",
                             None,
                         );
+                        started = true;
                     } else if mob.ticks >= mob.spell_cd[1] && target.is_some() {
                         self.start_evoker_spell(
                             id,
@@ -4277,6 +4288,7 @@ impl InstanceDir {
                             "entity.evoker.prepare_attack",
                             None,
                         );
+                        started = true;
                     } else if mob.ticks >= mob.spell_cd[2]
                         && target.is_none()
                         && self.rules.bool(crate::gamerules::Rule::MobGriefing)
@@ -4293,7 +4305,12 @@ impl InstanceDir {
                                 "entity.evoker.prepare_wololo",
                                 sheep,
                             );
+                            started = true;
                         }
+                    }
+                    if ended && !started {
+                        let viewers = mob.viewers.clone();
+                        self.broadcast_mob(&viewers, vec![byte_meta(id, 17, 0)]);
                     }
                 }
             }

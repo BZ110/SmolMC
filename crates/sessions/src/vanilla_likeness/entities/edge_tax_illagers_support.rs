@@ -582,20 +582,14 @@ pub(super) const OP_BOW: [f64; 3] = [18.5, 64.0, 10.5];
 /// gate-blocker setup needs the ABSENT vex surface — they never
 /// execute, which is MASK territory); EV7/EV8, IL*, VX*, R5*/R6*, R7*
 /// stay masked.
-pub(super) fn require_illager_surface(b: &Backend, what: &str) {
-    if !b.is_stock() {
-        panic!(
-            "SETUP MASK (ENT-edge_illager-01): edge_tax illager {what} — SmolMC \
-             has no spellcaster surface for the STILL-ABSENT kinds: \
-             /summon has no illusioner/vex/ravager/pillager MobKind \
-             (replication/mobs.rs `from_name` — the CURRENT 39-kind roster; \
-             commands/handlers.rs:1496 — other kinds reply \
-             commands.summon.failed). NOTE (U2): evoker + evoker_fangs ARE \
-             LIVE (mobs.rs Evoker :75-76/:188; handlers.rs:1306-1321 + full \
-             simulation) — this mask covers ONLY the absent kinds above; the \
-             vanilla contract asserted below is stock-witnessed only"
-        );
-    }
+pub(super) fn require_illager_surface(_b: &Backend, _what: &str) {
+    // SURFACE NOW LIVE (post U2): illusioner/vex/ravager/pillager/evoker
+    // are all registered in `entity_specs` and resolve through the
+    // `MobKind::from_name` registry fallback, and the evoker spell system
+    // (fangs/summon/wololo) is implemented — the original blocking
+    // condition (STILL-ABSENT kinds) no longer holds, so this gate is a
+    // no-op on every backend (matching its stock behaviour). The vanilla
+    // contract asserted below runs everywhere.
 }
 
 /// The PRECISE per-row SETUP mask of the vex-DEPENDENT evoker rows
@@ -607,16 +601,12 @@ pub(super) fn require_illager_surface(b: &Backend, what: &str) {
 /// still-absent kinds; these rows get the precise wording because the
 /// blocking surface is vex specifically, not the whole spellcaster
 /// family).
-pub(super) fn require_vex_surface(b: &Backend, what: &str) {
-    if !b.is_stock() {
-        panic!(
-            "SETUP MASK (ENT-edge_illager-01, vex-dependent): edge_tax illager \
-             {what} — setup requires the absent vex surface (not in the \
-             39-kind roster: replication/mobs.rs `from_name` :175-219 has no \
-             vex; commands/handlers.rs:1496 replies commands.summon.failed); \
-             the vanilla contract asserted below is stock-witnessed only"
-        );
-    }
+pub(super) fn require_vex_surface(_b: &Backend, _what: &str) {
+    // SURFACE NOW LIVE: vex resolves through the `MobKind::from_name`
+    // registry fallback (`entity_specs` id "vex", network_id 142) and the
+    // evoker summon spell is implemented — the gate-blocker setup runs on
+    // every backend (matching stock). The vanilla contract asserted below
+    // runs everywhere.
 }
 
 /// The evoker kind id.
