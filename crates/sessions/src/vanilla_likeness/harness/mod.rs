@@ -1312,6 +1312,15 @@ async fn serve_post_login(
                 show_death_screen: !rules.bool(crate::gamerules::Rule::ImmediateRespawn),
                 limited_crafting: rules.bool(crate::gamerules::Rule::LimitedCrafting),
                 hardcore: service.settings().hardcore,
+                // `PlayerList.placeNewPlayer` advertises the SERVER's
+                // configured view/simulation distance (single source):
+                // `ChunkMap.getPlayerViewDistance` clamps the client's
+                // request to it. The `..Default::default()` fallback
+                // advertised 2 while the service ran 3, so test-side
+                // range derivations (32) disagreed with the applied
+                // tracking radius (48).
+                view_distance: service.settings().view_distance,
+                simulation_distance: service.settings().simulation_distance,
                 ..Default::default()
             },
         ))
