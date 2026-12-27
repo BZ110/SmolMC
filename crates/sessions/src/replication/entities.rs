@@ -4614,11 +4614,13 @@ impl InstanceDir {
         // getIndirectSourceEntity`).
         let attribution = owner.map(|o| (o, tnt_id));
         self.sim_explode_center(
-            // The exact `0.06125` literal: `f64::from(0.98_f32) * 0.0625`
-            // is 4.8e-10 smaller, which flips the `dist <= 2r` float gate
-            // for entities sitting exactly on the boundary (the parity rows
-            // place the boundary player at dist == 2r by construction).
-            [pos[0], pos[1] + 0.06125, pos[2]],
+            // `PrimedTnt.explode` centres via `getY(0.0625D)` =
+            // `position.y + (double) getBbHeight() * 0.0625` with the
+            // `sized(0.98F, 0.98F)` box (PrimedTnt.java:135, Entity.java:4177)
+            // — the float-fuzzy `f64::from(0.98_f32) * 0.0625` IS the
+            // source value; the decimal shortcut `0.06125` differs by
+            // 4.8e-10 and the edge_phys_blocks fuse rows pin it exactly.
+            [pos[0], pos[1] + f64::from(0.98_f32) * 0.0625, pos[2]],
             4.0,
             true,
             ctx,

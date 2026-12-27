@@ -743,12 +743,13 @@ async fn tnt_explosion_scales_with_proximity_and_obsidian_wall_occludes_damage()
     // `[0.7059545122566011, 64.06125, 0.5]` (spawn `[0.5, 64, 0.5]` + 80 ticks
     // of drift; centre y = feet + 0.98*0.0625, `PrimedTnt` bounding box). A
     // player at [x, 64, 0.5] is exactly `dist == 8.0 == 2r` when the horizontal
-    // leg squares to `64.0 - 0.06125^2`:
-    // `x = centre_x + sqrt(64.0 - 0.06125^2) ~= 8.7057200`. There `pow == 0`
+    // leg squares to `64.0 - (0.98*0.0625)^2`:
+    // `x = centre_x + sqrt(64.0 - (0.98*0.0625)^2) ~= 8.7057200`. There `pow == 0`
     // and only the +1.0 floor term lands (health 19.0). The 3x3 obsidian wall
     // at x = 2 is occlusion narrative only: exposure is production-fixed at
     // 1.0 (`entities.rs:4425` LIMITS) and obsidian is blast-immune.
-    let occluded_x = 0.7059545122566011 + (64.0 - 0.06125f64 * 0.06125).sqrt();
+    let occluded_x = 0.7059545122566011
+        + (64.0 - (f64::from(0.98_f32) * 0.0625) * (f64::from(0.98_f32) * 0.0625)).sqrt();
     let f_wall = fight_with(
         Spec::survival(),
         at(
