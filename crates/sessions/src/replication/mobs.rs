@@ -528,9 +528,10 @@ impl MobKind {
             Self::Zombie
             | Self::Husk
             | Self::Drowned
-            | Self::Vindicator
             | Self::Skeleton
             | Self::Creeper => 20.0,
+            // `Vindicator.createAttributes`: MAX_HEALTH 24.
+            Self::Vindicator => 24.0,
             // `Guardian.createAttributes`: MAX_HEALTH 30.
             Self::Guardian => 30.0,
             // `Evoker.createAttributes`: MAX_HEALTH 24.
