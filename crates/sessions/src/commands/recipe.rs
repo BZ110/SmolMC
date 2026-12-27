@@ -35,7 +35,11 @@ fn player_op(ctx: &Ctx<'_>, t: &Target, op: PlayerOp) -> Result<(), CommandError
 /// id the key names (the display's output).
 fn displays(key: &str) -> Option<Vec<u16>> {
     if key == "*" {
-        return Some((0..crate::crafting::RECIPES.len()).map(|i| i as u16).collect());
+        return Some(
+            (0..crate::crafting::RECIPES.len())
+                .map(|i| i as u16)
+                .collect(),
+        );
     }
     let name = key.strip_prefix("minecraft:").unwrap_or(key);
     let item = smolmc_protocol_777::items::item_id(&format!("minecraft:{name}"))?;
@@ -69,8 +73,8 @@ pub fn recipe(ctx: &mut Ctx<'_>) -> R {
             ctx,
             t,
             PlayerOp::RecipeBook {
-                give: give.then_some(ids.clone()).unwrap_or_default(),
-                take: take.then_some(ids.clone()).unwrap_or_default(),
+                give: if give { ids.clone() } else { Vec::new() },
+                take: if take { ids.clone() } else { Vec::new() },
             },
         )?;
     }

@@ -68,9 +68,7 @@ fn angle_u8(deg: f32) -> u8 {
 /// base, modifier count, modifier key/amount/operation (the harness
 /// decoder in `vanilla_likeness/harness/packets.rs` and
 /// `pvp::attributes_with_speed` agree).
-/// `AgeableMob` baby flag: data index 16, `EntityDataSerializers.BOOLEAN`
-/// (id 8; `AgeableMob.java` declares baby after Entity 0-7, LivingEntity
-/// 8-14 and Mob 15).
+/// `AgeableMob` baby flag: data index 16, `EntityDataSerializers.BOOLEAN` (id 8; `AgeableMob.java` declares baby after the Entity, LivingEntity and Mob fields).
 pub(super) fn baby_meta(id: i32, baby: bool) -> Vec<u8> {
     let mut o = smolmc_protocol_777::login::Encoder::new(0x65);
     o.varint(id);
@@ -144,7 +142,7 @@ pub(super) fn cube_size_meta(id: i32, size: u32) -> Vec<u8> {
 /// `TamableAnimal.DATA_FLAGS_ID`: data index 18, BYTE (id 0). Bit `0x04`
 /// tame (`TamableAnimal.java:124-136`), bit `0x01` sitting (:150-163).
 pub(super) fn tamable_flags_meta(id: i32, tamed: bool, sitting: bool) -> Vec<u8> {
-    let flags = 0x04 * u8::from(tamed) | 0x01 * u8::from(sitting);
+    let flags = (0x04 * u8::from(tamed)) | u8::from(sitting);
     let mut o = smolmc_protocol_777::login::Encoder::new(0x65);
     o.varint(id);
     o.byte(18);
@@ -525,11 +523,7 @@ impl MobKind {
             Self::Wolf => 8.0,
             // `Spider.createAttributes`: MAX_HEALTH 16.
             Self::Spider => 16.0,
-            Self::Zombie
-            | Self::Husk
-            | Self::Drowned
-            | Self::Skeleton
-            | Self::Creeper => 20.0,
+            Self::Zombie | Self::Husk | Self::Drowned | Self::Skeleton | Self::Creeper => 20.0,
             // `Vindicator.createAttributes`: MAX_HEALTH 24.
             Self::Vindicator => 24.0,
             // `Guardian.createAttributes`: MAX_HEALTH 30.
@@ -1112,6 +1106,7 @@ pub(super) struct SpellCast {
     pub ct: u32,
     /// The goal index (0 = summon, 1 = fangs, 2 = wololo) whose
     /// `nextAttackTickCount` re-arms at T_s + interval.
+    #[allow(dead_code)]
     pub goal: usize,
     /// `EvokerWololoSpellGoal.wololoTarget`: the blue sheep picked at
     /// T_s (canUse :345) and turned RED at the fire age (:364-371).
@@ -2504,7 +2499,7 @@ impl InstanceDir {
     ) -> Option<(i32, [f64; 3])> {
         let mut best: Option<(f64, i32, [f64; 3])> = None;
         let mut consider = |d2: f64, id: i32, p: [f64; 3]| {
-            if d2 <= 144.0 && best.map_or(true, |(b, _, _)| d2 < b) {
+            if d2 <= 144.0 && best.is_none_or(|(b, _, _)| d2 < b) {
                 best = Some((d2, id, p));
             }
         };
@@ -2544,6 +2539,7 @@ impl InstanceDir {
     /// Start a spell cast: broadcast the byte (index 17) + prepare sound
     /// at T_s and set the cast state (the parity-gated warmup law fires
     /// the cast at `fire_age`, the byte clears at `ct`).
+    #[allow(clippy::too_many_arguments)]
     fn start_evoker_spell(
         &mut self,
         id: i32,
@@ -2580,12 +2576,7 @@ impl InstanceDir {
     /// r=2.5 delay 3; LINE: 16 fangs reach 1.25·(i+1) delay i along the
     /// target bearing. Positions are not asserted (floor scan); the owner
     /// uuid rides the spawn for damage attribution.
-    fn cast_evoker_fangs(
-        &mut self,
-        id: i32,
-        mob: &Mob,
-        targets: &[(i32, [f64; 3], i32)],
-    ) {
+    fn cast_evoker_fangs(&mut self, _id: i32, mob: &Mob, targets: &[(i32, [f64; 3], i32)]) {
         let Some((_, tp)) = self.evoker_spell_target(mob, targets) else {
             return;
         };
@@ -2625,7 +2616,7 @@ impl InstanceDir {
                         base[1],
                         base[2] + reach * theta0.sin(),
                     ],
-                    i32::from(i),
+                    i,
                     owner,
                     now,
                 );
@@ -2657,6 +2648,7 @@ impl InstanceDir {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn mob_melee(
         &mut self,
         id: i32,
@@ -3342,11 +3334,7 @@ impl InstanceDir {
         };
         let dx = (mob.random_fraction() - 0.5) * 64.0;
         let dz = (mob.random_fraction() - 0.5) * 64.0;
-        let pos = [
-            mob.position[0] + dx,
-            mob.position[1],
-            mob.position[2] + dz,
-        ];
+        let pos = [mob.position[0] + dx, mob.position[1], mob.position[2] + dz];
         mob.position = pos;
         mob.velocity = [0.0; 3];
         mob.motion_sync.tracker = presence::MoveTracker::new(
@@ -3393,10 +3381,7 @@ impl InstanceDir {
             return None;
         };
         let ok = self.mobs.entities.get(&partner).is_some_and(|p| {
-            p.in_love > 0
-                && !p.baby
-                && p.breed_cd == 0
-                && p.panic_until.is_none_or(|u| now >= u)
+            p.in_love > 0 && !p.baby && p.breed_cd == 0 && p.panic_until.is_none_or(|u| now >= u)
         });
         if !ok {
             mob.breed_partner = None;
@@ -3413,10 +3398,7 @@ impl InstanceDir {
             mob.breed_wait -= 1;
         }
         if dist < 3.0 && mob.breed_wait == 0 {
-            let Some(baby_id) = self.sim_spawn_mob(mob.kind, mob.position, None, None, now)
-            else {
-                return None;
-            };
+            let baby_id = self.sim_spawn_mob(mob.kind, mob.position, None, None, now)?;
             if let Some(baby) = self.mobs.entities.get_mut(&baby_id) {
                 baby.baby = true;
                 let viewers = baby.viewers.clone();
@@ -3477,15 +3459,14 @@ impl InstanceDir {
         // the spectator exclusion is unmodelled.
         let all_players: Vec<[f64; 3]> = self
             .members
-            .iter()
-            .filter_map(|(_, member)| {
+            .values()
+            .filter_map(|member| {
                 let pose = member.pending.lock().unwrap().latest;
                 if !pose.ready {
                     return None;
                 }
                 let game = member.game.as_ref()?.lock().unwrap();
-                (!game.dead && !game.effects.is_invisible())
-                    .then_some(pose.state.position)
+                (!game.dead && !game.effects.is_invisible()).then_some(pose.state.position)
             })
             .collect();
         // `AnimalMakeLove.findValidBreedPartner` (:56-73) /
@@ -3511,7 +3492,7 @@ impl InstanceDir {
                     && !m.no_ai
                     && m.breed_partner.is_none()
                     && m.panic_until.is_none_or(|u| now >= u))
-                    .then_some((id, m.kind, m.position))
+                .then_some((id, m.kind, m.position))
             })
             .collect();
         for (i, &(id_a, kind_a, pa)) in love.iter().enumerate() {
@@ -3607,11 +3588,7 @@ impl InstanceDir {
                         &viewers,
                         vec![pvp::particles(
                             kind,
-                            [
-                                mob.position[0],
-                                mob.position[1] + 1.3,
-                                mob.position[2],
-                            ],
+                            [mob.position[0], mob.position[1] + 1.3, mob.position[2]],
                             [0.0; 3],
                             0.0,
                             1,
@@ -3650,10 +3627,7 @@ impl InstanceDir {
                                 if let Some((health, cviewers)) = sync {
                                     self.broadcast_mob(
                                         &cviewers,
-                                        vec![
-                                            pvp::metadata(cid, health),
-                                            cube_size_meta(cid, half),
-                                        ],
+                                        vec![pvp::metadata(cid, health), cube_size_meta(cid, half)],
                                     );
                                 }
                             }
@@ -3896,10 +3870,7 @@ impl InstanceDir {
                             mob.conversion_time = 300;
                             let viewers = mob.viewers.clone();
                             self.mobs.entities.insert(id, mob);
-                            self.broadcast_mob(
-                                &viewers,
-                                vec![drowned_converting_meta(id, true)],
-                            );
+                            self.broadcast_mob(&viewers, vec![drowned_converting_meta(id, true)]);
                             continue;
                         }
                     }
@@ -3910,10 +3881,7 @@ impl InstanceDir {
                     let viewers = mob.viewers.clone();
                     self.mobs.entities.insert(id, mob);
                     if was_converting {
-                        self.broadcast_mob(
-                            &viewers,
-                            vec![drowned_converting_meta(id, false)],
-                        );
+                        self.broadcast_mob(&viewers, vec![drowned_converting_meta(id, false)]);
                     }
                     continue;
                 }
@@ -4014,10 +3982,7 @@ impl InstanceDir {
                         let viewers = mob.viewers.clone();
                         self.mobs.entities.insert(id, mob);
                         let item = next.unwrap_or(Item::Empty);
-                        self.broadcast_mob(
-                            &viewers,
-                            vec![pvp::equipment_slot(id, 5, item)],
-                        );
+                        self.broadcast_mob(&viewers, vec![pvp::equipment_slot(id, 5, item)]);
                         mob = self.mobs.entities.remove(&id).unwrap();
                         mob.head = next;
                     }
@@ -4218,13 +4183,11 @@ impl InstanceDir {
                             3 => {
                                 if let Some(sheep) = spell.wololo_sheep {
                                     let mut flip = None;
-                                    if let Some(s) =
-                                        self.mobs.entities.get_mut(&sheep)
+                                    if let Some(s) = self.mobs.entities.get_mut(&sheep)
                                         && let Some(coat) = s.coat.as_mut()
                                     {
                                         coat.color = 14;
-                                        flip =
-                                            Some((s.viewers.clone(), coat.packet(sheep)));
+                                        flip = Some((s.viewers.clone(), coat.packet(sheep)));
                                     }
                                     if let Some((viewers, pkt)) = flip {
                                         self.broadcast_mob(&viewers, vec![pkt]);
@@ -4263,10 +4226,7 @@ impl InstanceDir {
                         .count();
                     let roll = (mob.random_fraction() * 8.0) as u32 + 1;
                     let mut started = false;
-                    if mob.ticks >= mob.spell_cd[0]
-                        && target.is_some()
-                        && roll > vexes as u32
-                    {
+                    if mob.ticks >= mob.spell_cd[0] && target.is_some() && roll > vexes as u32 {
                         self.start_evoker_spell(
                             id,
                             &mut mob,
@@ -4428,7 +4388,7 @@ impl InstanceDir {
                                 .entities
                                 .get(&victim)
                                 .is_some_and(|m| m.is_alive()))
-                            .then_some((victim, vt))
+                        .then_some((victim, vt))
                     });
                 if let Some((victim, vt)) = owner_hit {
                     self.mobs.entities.insert(id, mob);
@@ -4466,8 +4426,8 @@ impl InstanceDir {
                     .coat
                     .as_ref()
                     .is_some_and(husbandry::SheepCoat::is_grazing);
-            let mut swelling = mob.ignited
-                || (mob.swelling && !able_to_move && mob.death_at.is_none());
+            let mut swelling =
+                mob.ignited || (mob.swelling && !able_to_move && mob.death_at.is_none());
             let mut aggressive = mob.aggressive && !able_to_move && mob.death_at.is_none();
             // `OwnerHurtByTargetGoal` / `HurtByTargetGoal`: a tamed wolf
             // is neutral until provoked, then engages the anger target

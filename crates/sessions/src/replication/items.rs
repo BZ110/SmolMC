@@ -501,6 +501,7 @@ impl InstanceDir {
     /// a `Motion` tag, and the `Age`/`PickupDelay`/`Owner`/`UUID`/`NoGravity`
     /// tags. Returns false when the stack is empty or the item budget is
     /// exhausted (`commands.summon.failed`).
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn sim_summon_item(
         &mut self,
         pos: [f64; 3],
@@ -546,11 +547,7 @@ impl InstanceDir {
                 _reservation: reservation,
             },
         );
-        self.drops
-            .cells
-            .entry(cell(pos))
-            .or_default()
-            .insert(id);
+        self.drops.cells.entry(cell(pos)).or_default().insert(id);
         self.item_publish(id, true);
         true
     }
@@ -584,7 +581,13 @@ impl InstanceDir {
                 // `Containers.dropItemStack` (`Containers.java:38-55`):
                 // block-centre spawn; the random offset/triangle velocity is
                 // cosmetic and not modelled.
-                self.item_spawn(stack, center, [0.0; 3], Duration::from_millis(500), reservation);
+                self.item_spawn(
+                    stack,
+                    center,
+                    [0.0; 3],
+                    Duration::from_millis(500),
+                    reservation,
+                );
             }
         }
     }
@@ -779,9 +782,7 @@ impl InstanceDir {
         }
     }
     pub(super) fn block_committed(&mut self, recipient: Option<i32>, ok: bool, outcome: Outcome) {
-        if ok
-            && let Some((pos, placing)) = outcome.campfire
-        {
+        if ok && let Some((pos, placing)) = outcome.campfire {
             // `CampfireBlockEntity` lifecycle: placement registers a lit
             // campfire, break (`preRemoveSideEffects`) deregisters it (the
             // in-flight food drops via the normal loot path).
@@ -975,8 +976,7 @@ impl InstanceDir {
             // lane only governs the member-less case, where the age lane is
             // skipped — racing it against the age lane made items vanish one
             // harness tick early (the paused-clock mapping drifts).
-            if (item.age != -32768 && !occupied && now >= item.expires)
-                || item.position[1] < -128.
+            if (item.age != -32768 && !occupied && now >= item.expires) || item.position[1] < -128.
             {
                 self.item_remove(id);
                 continue;
@@ -1124,7 +1124,8 @@ impl InstanceDir {
             if b.owner != owner
                 || !stack.compatible(b.stack)
                 || retained != b._reservation.retained.is_some()
-                || u16::from(stack.count()) + u16::from(b.stack.count()) > u16::from(stack.max_count())
+                || u16::from(stack.count()) + u16::from(b.stack.count())
+                    > u16::from(stack.max_count())
             {
                 continue;
             }
@@ -1134,11 +1135,7 @@ impl InstanceDir {
             // conflicts with the immutable candidate borrow.
             let (b_count, b_pickup, b_expires, b_delay, b_age) =
                 (b.stack.count(), b.pickup, b.expires, b.pickup_delay, b.age);
-            let survivor = if stack.count() > b_count {
-                id
-            } else {
-                other
-            };
+            let survivor = if stack.count() > b_count { id } else { other };
             let absorbed = if survivor == id { other } else { id };
             let s = self.drops.entities.get_mut(&survivor).unwrap();
             s.stack = s.stack.with_count(stack.count() + b_count);

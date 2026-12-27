@@ -48,8 +48,7 @@ use dispatch::{Level, parse_error_messages};
 pub(crate) use handlers::stack_display;
 pub use handlers::{
     ClockOp, finish_clock, finish_dismount, finish_kill, finish_ride, finish_summon,
-    finish_teleport_mob, finish_teleport_orbs,
-    finish_world_info,
+    finish_teleport_mob, finish_teleport_orbs, finish_world_info,
 };
 use ops::{Operators, Target};
 pub use reader::CommandError;

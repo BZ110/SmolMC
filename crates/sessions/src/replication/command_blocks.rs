@@ -250,7 +250,8 @@ impl InstanceDir {
                 2
             };
             self.sim.queue_gravity_delay(pos, ticks);
-            self.sim.queue_gravity_delay([pos[0], pos[1] + 1, pos[2]], ticks);
+            self.sim
+                .queue_gravity_delay([pos[0], pos[1] + 1, pos[2]], ticks);
         }
         if !updated.is_empty() {
             self.fluids.notify_neighbors_from(updated, &ctx.terrain, at);
@@ -267,8 +268,11 @@ impl InstanceDir {
                 }
                 let xp = furnaces.break_used_xp(pos);
                 if xp > 0 {
-                    let centre =
-                        [pos[0] as f64 + 0.5, pos[1] as f64 + 0.5, pos[2] as f64 + 0.5];
+                    let centre = [
+                        pos[0] as f64 + 0.5,
+                        pos[1] as f64 + 0.5,
+                        pos[2] as f64 + 0.5,
+                    ];
                     for value in crate::furnace::xp_split(xp) {
                         self.sim_spawn_experience_orb(centre, value, 1, 0, false, None);
                     }

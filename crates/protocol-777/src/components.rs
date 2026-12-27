@@ -1095,22 +1095,25 @@ mod tests {
         // `MobEffect.java:43`).
         let mut b = Builder::new();
         // 40 > MOB_EFFECT_COUNT - 1 = 39 (160 = VarInt 0xA0 0x01).
-        assert!(b
-            .set(ty::SUSPICIOUS_STEW_EFFECTS, vec![1, 40, 0xA0, 0x01])
-            .is_err());
+        assert!(
+            b.set(ty::SUSPICIOUS_STEW_EFFECTS, vec![1, 40, 0xA0, 0x01])
+                .is_err()
+        );
         // The boundary id 39 is accepted.
-        assert!(b
-            .set(ty::SUSPICIOUS_STEW_EFFECTS, vec![1, 39, 0xA0, 0x01])
-            .is_ok());
+        assert!(
+            b.set(ty::SUSPICIOUS_STEW_EFFECTS, vec![1, 39, 0xA0, 0x01])
+                .is_ok()
+        );
     }
 
     #[test]
     fn suspicious_stew_effects_list_bound_and_truncation() {
         let mut b = Builder::new();
         // List bound: VarInt 257 > 256 (257 encodes as 0x81 0x02).
-        assert!(b
-            .set(ty::SUSPICIOUS_STEW_EFFECTS, vec![0x81, 0x02])
-            .is_err());
+        assert!(
+            b.set(ty::SUSPICIOUS_STEW_EFFECTS, vec![0x81, 0x02])
+                .is_err()
+        );
         // Truncated entry (duration missing) is rejected at validate — so
         // build()'s decode fallback to None is defensive-only for interned
         // patches (no public API can store a truncated payload).
@@ -1125,9 +1128,10 @@ mod tests {
         // `(effect id, duration)` pairs in wire order.
         let mut b = Builder::new();
         // Valid single entry (speed, 160 = VarInt 0xA0 0x01).
-        assert!(b
-            .set(ty::SUSPICIOUS_STEW_EFFECTS, vec![1, 0, 0xA0, 0x01])
-            .is_ok());
+        assert!(
+            b.set(ty::SUSPICIOUS_STEW_EFFECTS, vec![1, 0, 0xA0, 0x01])
+                .is_ok()
+        );
         let h = intern(b.build()).unwrap();
         assert_ne!(h, 0);
         assert_eq!(

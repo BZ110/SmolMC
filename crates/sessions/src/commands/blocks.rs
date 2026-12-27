@@ -437,6 +437,7 @@ pub struct Job {
     // Shared block-entity `Items` payload across /setblock, /fill, /clone.
     #[allow(clippy::type_complexity)]
     items: Vec<([i32; 3], Vec<(u8, pvp::Item)>)>,
+    #[allow(clippy::type_complexity)]
     /// Furnace BE placements with their `RecipesUsed` data and bench
     /// (`/setblock` only): (pos, used, bench).
     furnaces: Vec<([i32; 3], [(u16, u32); 8], u8)>,

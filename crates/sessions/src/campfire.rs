@@ -30,8 +30,8 @@
 //! material is not rewritten); water douse and flint-&-steel re-light are
 //! not modelled (no test covers them in this wave).
 use crate::crafting_db;
-use smolmc_world::Material;
 use smolmc_protocol_777::pvp::Item;
+use smolmc_world::Material;
 use std::{collections::BTreeMap, sync::Mutex, time::Duration};
 use tokio::time::Instant;
 
@@ -167,17 +167,18 @@ impl Campfires {
         if state.entries.len() >= MAX_CAMPIRES && !state.entries.contains_key(&at) {
             return false;
         }
-        state.entries.insert(at, Entry { fire: Fire::new(now) });
+        state.entries.insert(
+            at,
+            Entry {
+                fire: Fire::new(now),
+            },
+        );
         true
     }
 
     /// Break (`preRemoveSideEffects` drops contents): deregister.
     pub fn remove(&self, at: [i32; 3]) {
         self.state.lock().unwrap().entries.remove(&at);
-    }
-
-    pub fn contains(&self, at: [i32; 3]) -> bool {
-        self.state.lock().unwrap().entries.contains_key(&at)
     }
 
     /// `CampfireBlock.useItemOn` food placement (`:77-95`). Returns true
@@ -239,6 +240,5 @@ pub fn doused_state(current: Material) -> i32 {
         }
     }
     parts.push("lit=false".to_string());
-    Material::parse(info.name, Some(&parts.join(",")))
-        .map_or(0, |m| m.state())
+    Material::parse(info.name, Some(&parts.join(","))).map_or(0, |m| m.state())
 }

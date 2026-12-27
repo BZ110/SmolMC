@@ -19,9 +19,7 @@ const FIRST_WOOL: i32 = 250;
 /// resolve through the generated `MobKind::Spec` registry.
 fn breeding_food(kind: &MobKind) -> Option<&'static [&'static str]> {
     let names: &[&str] = match kind {
-        MobKind::Cow | MobKind::Sheep | MobKind::Goat => {
-            &["minecraft:wheat"]
-        }
+        MobKind::Cow | MobKind::Sheep | MobKind::Goat => &["minecraft:wheat"],
         MobKind::Pig => &["minecraft:carrot", "minecraft:potato", "minecraft:beetroot"],
         MobKind::Chicken => &[
             "minecraft:wheat_seeds",
@@ -41,9 +39,11 @@ fn breeding_food(kind: &MobKind) -> Option<&'static [&'static str]> {
             "minecraft:golden_apple",
             "minecraft:enchanted_golden_apple",
         ],
-        MobKind::Spec(spec) if spec.id == "rabbit" => {
-            &["minecraft:carrot", "minecraft:golden_carrot", "minecraft:dandelion"]
-        }
+        MobKind::Spec(spec) if spec.id == "rabbit" => &[
+            "minecraft:carrot",
+            "minecraft:golden_carrot",
+            "minecraft:dandelion",
+        ],
         MobKind::Spec(spec) if spec.id == "turtle" => &["minecraft:seagrass"],
         MobKind::Spec(spec) if spec.id == "frog" => &["minecraft:slime_ball"],
         MobKind::Spec(spec) if spec.id == "sniffer" => &["minecraft:torchflower_seeds"],
@@ -239,8 +239,7 @@ impl InstanceDir {
         // living mob sets the custom name, `Mob.setPersistenceRequired`
         // and consumes one. LIMIT: the index-3 OPTIONAL_COMPONENT name
         // sync stays unmodelled — persistence is server-side.
-        if Some(held.id())
-            == smolmc_protocol_777::items::item_id("minecraft:name_tag")
+        if Some(held.id()) == smolmc_protocol_777::items::item_id("minecraft:name_tag")
             && held.custom_name().is_some()
         {
             let mob = self.mobs.entities.get_mut(&target).unwrap();
@@ -258,8 +257,7 @@ impl InstanceDir {
         // unmodelled (creative keeps the tool either way).
         if mob.kind == MobKind::Creeper
             && (held.id() == Item::FlintAndSteel.id()
-                || Some(held.id())
-                    == smolmc_protocol_777::items::item_id("minecraft:fire_charge"))
+                || Some(held.id()) == smolmc_protocol_777::items::item_id("minecraft:fire_charge"))
         {
             {
                 let m = self.mobs.entities.get_mut(&target).unwrap();
@@ -279,8 +277,7 @@ impl InstanceDir {
             let _ = openssl::rand::rand_bytes(&mut seed);
             // `Creeper.mobInteract` :220: pitch `random*0.4 + 0.8`; the
             // USE sound excludes the igniting player (`playSound(player)`).
-            let pitch =
-                0.8 + ((i64::from_be_bytes(seed) >> 32) as f32 / u32::MAX as f32) * 0.4;
+            let pitch = 0.8 + ((i64::from_be_bytes(seed) >> 32) as f32 / u32::MAX as f32) * 0.4;
             let pkt = pvp::mob_sound(name, pos, i64::from_be_bytes(seed), true, pitch);
             let viewers: std::collections::HashSet<i32> = self.mobs.entities[&target]
                 .viewers
@@ -316,8 +313,7 @@ impl InstanceDir {
         // particle window, consumes one and plays USE/UNUSE at the mob's
         // block centre (PLAYERS, 1.0/1.0). LIMIT: `CANNOT_BE_AGE_LOCKED`
         // tag gate and `setPersistenceRequired` unmodelled.
-        if Some(held.id())
-            == smolmc_protocol_777::items::item_id("minecraft:golden_dandelion")
+        if Some(held.id()) == smolmc_protocol_777::items::item_id("minecraft:golden_dandelion")
             && mob.baby
             && mob.lock_timer == 0
         {
@@ -334,7 +330,9 @@ impl InstanceDir {
             }
             let mut seed = [0u8; 8];
             let _ = openssl::rand::rand_bytes(&mut seed);
-            let block_centre = self.mobs.entities[&target].position.map(|v| v.floor() + 0.5);
+            let block_centre = self.mobs.entities[&target]
+                .position
+                .map(|v| v.floor() + 0.5);
             let name = if locked {
                 "minecraft:item.golden_dandelion.use"
             } else {
@@ -347,7 +345,14 @@ impl InstanceDir {
                     // `setAgeLockedData` flips the synced AGE_LOCKED flag
                     // (`AgeableMob.java:84,156-158`) before the sound.
                     super::age_locked_meta(target, locked),
-                    pvp::positioned_sound(name, block_centre, i64::from_be_bytes(seed), 7, 1.0, 1.0),
+                    pvp::positioned_sound(
+                        name,
+                        block_centre,
+                        i64::from_be_bytes(seed),
+                        7,
+                        1.0,
+                        1.0,
+                    ),
                 ],
             );
             return true;
@@ -567,13 +572,7 @@ impl InstanceDir {
     /// owner UUID index 19, `applyTamingSideEffects` :420-427 health 40,
     /// event 7 hearts) else event 6 smoke. A tamed wolf toggles its
     /// sitting pose for its owner (:468-475 via `super.mobInteract`).
-    fn wolf_interact(
-        &mut self,
-        player: i32,
-        target: i32,
-        slot: usize,
-        game: &mut State,
-    ) -> bool {
+    fn wolf_interact(&mut self, player: i32, target: i32, slot: usize, game: &mut State) -> bool {
         let held = game.inventory.slots[slot];
         let tamed = self.mobs.entities[&target].tamed;
         if !tamed {
@@ -587,7 +586,7 @@ impl InstanceDir {
             }
             let success = {
                 let m = self.mobs.entities.get_mut(&target).unwrap();
-                m.next_u8() % 3 == 0
+                m.next_u8().is_multiple_of(3)
             };
             if success {
                 let owner_uuid = self.members[&player].profile.uuid;

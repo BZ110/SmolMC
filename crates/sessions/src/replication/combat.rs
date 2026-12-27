@@ -6950,22 +6950,32 @@ impl InstanceDir {
                 let mut golem_spawn: Option<(super::mobs::MobKind, [f64; 3])> = None;
                 if replacement.block().name == "minecraft:carved_pumpkin" {
                     let is = |p: [i32; 3], n: &str| {
-                        geometry.base.bounds.contains(p)
-                            && geometry.block(p).block().name == n
+                        geometry.base.bounds.contains(p) && geometry.block(p).block().name == n
                     };
                     let d1 = [target[0], target[1] - 1, target[2]];
                     let d2 = [target[0], target[1] - 2, target[2]];
-                    let snow = is(d1, "minecraft:snow_block")
-                        && is(d2, "minecraft:snow_block");
+                    let snow = is(d1, "minecraft:snow_block") && is(d2, "minecraft:snow_block");
                     let mut iron = false;
                     for arm in [[1, 0, 0], [0, 0, 1]] {
                         let side = [1 - arm[0], 0, 1 - arm[2]];
                         if is(d1, "minecraft:iron_block")
-                            && is([d1[0] + arm[0], d1[1], d1[2] + arm[2]], "minecraft:iron_block")
-                            && is([d1[0] - arm[0], d1[1], d1[2] - arm[2]], "minecraft:iron_block")
+                            && is(
+                                [d1[0] + arm[0], d1[1], d1[2] + arm[2]],
+                                "minecraft:iron_block",
+                            )
+                            && is(
+                                [d1[0] - arm[0], d1[1], d1[2] - arm[2]],
+                                "minecraft:iron_block",
+                            )
                             && is(d2, "minecraft:iron_block")
-                            && is([target[0] + side[0], target[1], target[2] + side[2]], "minecraft:air")
-                            && is([target[0] - side[0], target[1], target[2] - side[2]], "minecraft:air")
+                            && is(
+                                [target[0] + side[0], target[1], target[2] + side[2]],
+                                "minecraft:air",
+                            )
+                            && is(
+                                [target[0] - side[0], target[1], target[2] - side[2]],
+                                "minecraft:air",
+                            )
                             && is([d2[0] + side[0], d2[1], d2[2] + side[2]], "minecraft:air")
                             && is([d2[0] - side[0], d2[1], d2[2] - side[2]], "minecraft:air")
                         {
@@ -7662,9 +7672,7 @@ impl InstanceDir {
                             held.patch().and_then(|p| p.suspicious_stew_effects())
                         {
                             for &(effect_id, duration) in entries {
-                                if let Some(kind) =
-                                    crate::effects::EffectKind::from_id(effect_id)
-                                {
+                                if let Some(kind) = crate::effects::EffectKind::from_id(effect_id) {
                                     post_effects.push((kind, 0, duration));
                                 }
                             }
@@ -9036,19 +9044,15 @@ impl InstanceDir {
                 if g.menu_in_reach(source.state.crouching) {
                     let limited = g.rules.bool(crate::gamerules::Rule::LimitedCrafting);
                     let known: Vec<u16> = g.recipe_book.known.clone();
-                    let (xp, aw) = g
-                        .menu
-                        .as_mut()
-                        .unwrap()
-                        .click(
-                            &mut g.inventory,
-                            state,
-                            slot,
-                            button,
-                            kind,
-                            limited,
-                            &known,
-                        );
+                    let (xp, aw) = g.menu.as_mut().unwrap().click(
+                        &mut g.inventory,
+                        state,
+                        slot,
+                        button,
+                        kind,
+                        limited,
+                        &known,
+                    );
                     furnace_xp = xp;
                     award = aw;
                 } else if let Some(window) = g.close_menu() {
@@ -9170,16 +9174,20 @@ impl InstanceDir {
                     self.broadcast_critical(id, vec![equipment], false);
                 }
             }
-            pvp::Action::RecipeBookSettings { book, open, filtering } => {
+            pvp::Action::RecipeBookSettings {
+                book,
+                open,
+                filtering,
+            } => {
                 // `handleRecipeBookChangeSettings`
                 // (`ServerGamePacketListenerImpl.java:594-604`): store the
                 // open/filtering flags per `RecipeBookType` ordinal (CRAFTING
                 // 0, FURNACE 1, BLAST_FURNACE 2, SMOKER 3); out-of-range
                 // types are ignored. No reply packet.
-                if let Ok(slot) = usize::try_from(book) {
-                    if slot < game.recipe_book.settings.len() {
-                        game.recipe_book.settings[slot] = (open, filtering);
-                    }
+                if let Ok(slot) = usize::try_from(book)
+                    && slot < game.recipe_book.settings.len()
+                {
+                    game.recipe_book.settings[slot] = (open, filtering);
                 }
             }
             pvp::Action::RecipeBookSeen(recipe) => {
@@ -11616,7 +11624,7 @@ impl InstanceDir {
                 .is_ok()
                 && let Some(patch) = smolmc_protocol_777::components::intern(builder.build())
                 && let Some(updated) =
-                    pvp::Item::with_components(held.id() as i32, held.count(), held.damage(), patch)
+                    pvp::Item::with_components(held.id(), held.count(), held.damage(), patch)
             {
                 g.inventory.slots[slot] = updated;
                 if let Some(u) = g.active_use.as_mut()

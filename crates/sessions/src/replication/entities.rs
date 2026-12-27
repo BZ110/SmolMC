@@ -36,7 +36,7 @@ const MAX_DISPENSE_QUEUE: usize = 64;
 impl SimEntities {
     pub(super) fn alloc_sim_id(&self) -> Option<i32> {
         self.next_sim_id
-            .fetch_update(Relaxed, Relaxed, |n| n.checked_add(1))
+            .try_update(Relaxed, Relaxed, |n| n.checked_add(1))
             .ok()
     }
 }
@@ -1548,13 +1548,7 @@ impl InstanceDir {
     /// box test uses the sim's 0.5-wide orb AABB inflated by 0.5 (strict
     /// intersects: |d| < 1.0 per axis).
     fn orb_scan_merges(&mut self, id: i32) {
-        let mut others: Vec<i32> = self
-            .sim
-            .orbs
-            .keys()
-            .copied()
-            .filter(|&o| o != id)
-            .collect();
+        let mut others: Vec<i32> = self.sim.orbs.keys().copied().filter(|&o| o != id).collect();
         others.sort_unstable();
         for other in others {
             let Some(a) = self.sim.orbs.get(&id) else {

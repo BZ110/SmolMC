@@ -12,6 +12,8 @@ use smolmc_world::{
     WorldError, WorldHandle, WorldId, WorldManager,
 };
 mod advancements;
+mod brewing;
+mod campfire;
 pub mod commands;
 pub mod control;
 mod crafting;
@@ -23,8 +25,6 @@ pub mod effects;
 mod elytra;
 pub mod enchant;
 pub mod env;
-mod brewing;
-mod campfire;
 mod furnace;
 pub mod gamerules;
 pub mod properties;
@@ -4376,8 +4376,7 @@ impl Service {
                     due = due.min(next);
                 }
             }
-            if let Some(game) = &game
-            {
+            if let Some(game) = &game {
                 let (refresh, packets) = game.lock().unwrap().furnace_updates(now);
                 if let Some(refresh) = refresh {
                     due = due.min(refresh);
@@ -5408,11 +5407,12 @@ impl Service {
                         mode: op_session.cell.mode.load(Relaxed),
                         allow_flight: self.settings.allow_flight,
                         crouching: player.crouching,
-                        levitation: game
-                            .as_ref()
-                            .is_some_and(|g| {
-                                g.lock().unwrap().effects.has(crate::effects::EffectKind::Levitation)
-                            }),
+                        levitation: game.as_ref().is_some_and(|g| {
+                            g.lock()
+                                .unwrap()
+                                .effects
+                                .has(crate::effects::EffectKind::Levitation)
+                        }),
                         geometry: geometry.as_ref(),
                     };
                     let verdict = if player.dead {
@@ -5555,11 +5555,7 @@ impl Service {
                                 // fully-absorbed hit defers the delta to the
                                 // next re-armed chain `food_sync` (one tick,
                                 // self-healing) instead of losing it.
-                                let pkt = if starve > 0. {
-                                    None
-                                } else {
-                                    g.food_sync()
-                                };
+                                let pkt = if starve > 0. { None } else { g.food_sync() };
                                 (starve, pkt)
                             };
                             if starve > 0. {
@@ -5950,6 +5946,10 @@ mod tests {
         let (mut server, mut client) = connection_pair().await;
         let task_service = Arc::clone(&service);
         let task = tokio::spawn(async move { task_service.configure(&mut server).await });
+        // s118 brand-first start sequence (`startConfiguration:84-102`):
+        // the brand custom payload (1) goes out first, then UPDATE_ENABLED_FEATURES
+        // (13), then SELECT_KNOWN_PACKS (15) via the task queue.
+        assert_eq!(client.inbound.read_packet().await.unwrap()[0], 1);
         assert_eq!(client.inbound.read_packet().await.unwrap()[0], 13);
         assert_eq!(client.inbound.read_packet().await.unwrap()[0], 15);
         let mut answer = login::select_known_packs();
@@ -6018,17 +6018,58 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn declining_core_pack_is_explicitly_unsupported() {
+    async fn declining_core_pack_continues_with_full_contents() {
+        // `SynchronizeRegistriesTask.handleResponse:45-52`
+        // (`unz/net/minecraft/server/network/config/SynchronizeRegistriesTask.java`):
+        // a reply unequal to the requested packs negotiates the EMPTY set —
+        // `sendRegistries(connection, Set.of())` re-sends every registry with
+        // full contents (`canSkipContents` false: each `PackedRegistryEntry`
+        // carries its encoded element) and the configuration CONTINUES.
+        // Vanilla has no rejection path here (CFG-02), so a declining client
+        // must not be answered with a disconnect.
         let service = Arc::new(Service::new().unwrap());
         let (mut server, mut client) = connection_pair().await;
-        let task = tokio::spawn(async move { service.configure(&mut server).await });
-        client.inbound.read_packet().await.unwrap();
-        client.inbound.read_packet().await.unwrap();
+        let task_service = Arc::clone(&service);
+        let task = tokio::spawn(async move { task_service.configure(&mut server).await });
+        assert_eq!(client.inbound.read_packet().await.unwrap()[0], 1);
+        assert_eq!(client.inbound.read_packet().await.unwrap()[0], 13);
+        assert_eq!(client.inbound.read_packet().await.unwrap()[0], 15);
+        // Declining reply: zero packs -> mismatch -> full-contents batch.
         client.outbound.send(&[7, 0]).await.unwrap();
-        assert_eq!(
-            task.await.unwrap().unwrap_err().kind(),
-            io::ErrorKind::Unsupported
-        );
+        let mut registries = 0;
+        let mut saw_content = false;
+        loop {
+            let packet = client.inbound.read_packet().await.unwrap();
+            let mut reader = Reader::new(&packet);
+            match reader.varint().unwrap() {
+                7 => {
+                    reader.string(32767).unwrap();
+                    let count = reader.varint().unwrap();
+                    for _ in 0..count {
+                        reader.string(32767).unwrap();
+                        if reader.boolean().unwrap() {
+                            // PackedRegistryEntry with contents present:
+                            // a minimal valid TAG (empty compound root).
+                            assert_eq!(reader.byte().unwrap(), 0x0a);
+                            assert_eq!(reader.byte().unwrap(), 0x00);
+                            saw_content = true;
+                        }
+                    }
+                    reader.finish().unwrap();
+                    registries += 1;
+                }
+                14 => {}
+                3 => {
+                    reader.finish().unwrap();
+                    break;
+                }
+                id => panic!("unexpected server configuration packet {id}"),
+            }
+        }
+        assert_eq!(registries, 32);
+        assert!(saw_content);
+        client.outbound.send(&[3]).await.unwrap();
+        task.await.unwrap().unwrap();
     }
 
     #[tokio::test]
@@ -6092,7 +6133,14 @@ mod tests {
         // seven spawn/position/ServerData packets and the tick-rate state
         // (`TickingState`, `TickingStep`). The player list follows from
         // the replication task (`receive_view` skips it).
-        for _ in 0..13 {
+        // Fixed join sequence: ChangeDifficulty, permission EntityEvent,
+        // the level-0 Commands tree, abilities, SetHeldSlot
+        // (`ClientboundSetHeldSlotPacket`, `PlayerList.placeNewPlayer`),
+        // spawn/position/ServerData packets and player-list updates, then
+        // the tick-rate state (TickingState, TickingStep) closes the join.
+        // The view batches follow from the replication task (`receive_view`
+        // skips the join).
+        for _ in 0..15 {
             let packet = client.inbound.read_packet().await.unwrap();
             if packet[0] == 0x49 {
                 let mut ack = vec![0, 1];

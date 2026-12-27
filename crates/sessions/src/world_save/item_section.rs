@@ -316,7 +316,13 @@ impl Items {
                 }
                 write_furnaces(out, &self.furnaces, format);
             }
-            Format::V6 | Format::V7 | Format::V8 | Format::V9 | Format::V10 | Format::V11 | Format::V12 => {
+            Format::V6
+            | Format::V7
+            | Format::V8
+            | Format::V9
+            | Format::V10
+            | Format::V11
+            | Format::V12 => {
                 out.push(
                     u8::from(self.chest_anchor.is_some())
                         | (u8::from(crafting) << 1)
@@ -386,10 +392,7 @@ impl Items {
                 ) {
                     state.player.encode(out);
                 }
-                if matches!(
-                    format,
-                    Format::V9 | Format::V10 | Format::V11 | Format::V12
-                ) {
+                if matches!(format, Format::V9 | Format::V10 | Format::V11 | Format::V12) {
                     // `FoodData.addAdditionalSaveData` (FoodData.java:88-93):
                     // the V9 record extends V8 with the persisted food
                     // fields; V7/V8 records stop at the effects/player state.
@@ -482,7 +485,13 @@ impl Items {
                 let chests = chest.map(|c| vec![c]).unwrap_or_default();
                 (chest_anchor, chests, furnace_origin, furnaces)
             }
-            Format::V6 | Format::V7 | Format::V8 | Format::V9 | Format::V10 | Format::V11 | Format::V12 => {
+            Format::V6
+            | Format::V7
+            | Format::V8
+            | Format::V9
+            | Format::V10
+            | Format::V11
+            | Format::V12 => {
                 let [flags] = take_bytes::<1>(&mut bytes)?;
                 if flags & !7 != 0 {
                     return Err(invalid("invalid world save item flags"));
@@ -621,17 +630,15 @@ impl Items {
                 // `FoodData.readAdditionalSaveData` (FoodData.java:81-86):
                 // the V9 record carries the persisted food fields after the
                 // player-state record; V7/V8 saves load the vanilla defaults.
-                let (exhaustion, food_timer) = if matches!(
-                    format,
-                    Format::V9 | Format::V10 | Format::V11 | Format::V12
-                ) {
-                    (
-                        f32::from_be_bytes(take_bytes(&mut trailer)?),
-                        i32::from_be_bytes(take_bytes(&mut trailer)?),
-                    )
-                } else {
-                    (0.0, 0)
-                };
+                let (exhaustion, food_timer) =
+                    if matches!(format, Format::V9 | Format::V10 | Format::V11 | Format::V12) {
+                        (
+                            f32::from_be_bytes(take_bytes(&mut trailer)?),
+                            i32::from_be_bytes(take_bytes(&mut trailer)?),
+                        )
+                    } else {
+                        (0.0, 0)
+                    };
                 // `Entity.readAdditionalSaveData` (:2327-2329 `Pos`/`Rotation`,
                 // `ServerPlayer.java` `Dimension`): the V10 record extends V9
                 // with the saved live pose; earlier records fall back to the
@@ -749,11 +756,7 @@ fn read_recipe_book(bytes: &mut &[u8]) -> io::Result<crate::crafting::BookState>
     })
 }
 
-fn write_furnaces(
-    out: &mut Vec<u8>,
-    furnaces: &[([i32; 3], Snapshot)],
-    format: Format,
-) {
+fn write_furnaces(out: &mut Vec<u8>, furnaces: &[([i32; 3], Snapshot)], format: Format) {
     out.extend((furnaces.len() as u16).to_be_bytes());
     for &(pos, items) in furnaces {
         write_container(out, pos, items.slots);

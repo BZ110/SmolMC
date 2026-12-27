@@ -696,11 +696,7 @@ pub(crate) fn book_add(ids: &[u16]) -> Vec<u8> {
             let notifies = RECIPES
                 .get(id as usize)
                 .is_none_or(|r| Some(r.output) != table);
-            if notifies {
-                3
-            } else {
-                2
-            }
+            if notifies { 3 } else { 2 }
         })
         .collect();
     recipes::book_add_per_entry(&RECIPES, &iids, &flags, false)
@@ -714,13 +710,7 @@ pub(crate) fn book_initial(known: &[u16], highlighted: &[u16]) -> Vec<u8> {
     let iids: Vec<i32> = known.iter().map(|&i| i as i32).collect();
     let flags: Vec<u8> = known
         .iter()
-        .map(|&id| {
-            if highlighted.contains(&id) {
-                2
-            } else {
-                0
-            }
-        })
+        .map(|&id| if highlighted.contains(&id) { 2 } else { 0 })
         .collect();
     recipes::book_add_per_entry(&RECIPES, &iids, &flags, true)
 }
@@ -739,7 +729,7 @@ pub(crate) fn book_remove(ids: &[u16]) -> Vec<u8> {
 /// `RecipeBookSettings` (open/filtering per `RecipeBookType`).
 /// LIMIT: vanilla persists the known set through the advancements NBT;
 /// SmolMC persists it directly in the V12 world record.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub(crate) struct BookState {
     /// Display ids (indices into [`RECIPES`]), kept sorted.
     pub known: Vec<u16>,
@@ -748,16 +738,6 @@ pub(crate) struct BookState {
     /// `(open, filtering)` per `RecipeBookType` ordinal
     /// (CRAFTING 0, FURNACE 1, BLAST_FURNACE 2, SMOKER 3).
     pub settings: [(bool, bool); 4],
-}
-
-impl Default for BookState {
-    fn default() -> Self {
-        Self {
-            known: Vec::new(),
-            highlighted: Vec::new(),
-            settings: [(false, false); 4],
-        }
-    }
 }
 
 impl BookState {
@@ -807,11 +787,7 @@ pub(crate) fn unlocked_by(item: i32) -> Vec<u16> {
     RECIPES
         .iter()
         .enumerate()
-        .filter(|(_, r)| {
-            r.ingredients
-                .iter()
-                .any(|ids| ids.contains(&item))
-        })
+        .filter(|(_, r)| r.ingredients.iter().any(|ids| ids.contains(&item)))
         .map(|(i, _)| i as u16)
         .collect()
 }
@@ -913,6 +889,7 @@ impl Grid {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn click(
         self,
         player: &mut Inventory,
@@ -1195,7 +1172,9 @@ fn matches_recipe(
                 return false;
             }
         }
-        let Some(found) = found else { return false; };
+        let Some(found) = found else {
+            return false;
+        };
         if mcount < lo as usize || mcount > hi as usize {
             return false;
         }
@@ -1257,8 +1236,9 @@ fn recipe_output(r: &'static Recipe) -> Item {
         components::intern(b.build())
     };
     match patch {
-        Some(h) => Item::with_components(r.result, r.count as u8, 0, h)
-            .expect("recipe result in registry"),
+        Some(h) => {
+            Item::with_components(r.result, r.count as u8, 0, h).expect("recipe result in registry")
+        }
         None => Item::new(r.result, r.count as u8, 0).expect("recipe result in registry"),
     }
 }
@@ -1279,7 +1259,9 @@ fn push_varint(out: &mut Vec<u8>, mut v: u32) {
 /// stack is undyed). Wire: `DyedItemColor.STREAM_CODEC` = `ByteBufCodecs.INT`
 /// — a fixed 4-byte big-endian `0x00RRGGBB`.
 fn dyed_rgb(stack: Item) -> Option<i32> {
-    let wire = stack.patch()?.get(smolmc_protocol_777::components::ty::DYED_COLOR)?;
+    let wire = stack
+        .patch()?
+        .get(smolmc_protocol_777::components::ty::DYED_COLOR)?;
     Some(i32::from_be_bytes(wire.try_into().ok()?))
 }
 
@@ -1395,9 +1377,7 @@ const BANNER_PATTERNS: u16 = 74;
 
 /// Whether an item carries a `banner_patterns` patch (a patterned banner).
 fn banner_patterned(item: &Item) -> bool {
-    item.patch()
-        .and_then(|p| p.get(BANNER_PATTERNS))
-        .is_some()
+    item.patch().and_then(|p| p.get(BANNER_PATTERNS)).is_some()
 }
 
 /// `BannerDuplicateRecipe.getRemainingItems` (`BannerDuplicateRecipe.java:120-138`)
@@ -1435,9 +1415,7 @@ fn special_keep_cell(grid: &[Item; 9], size: Grid) -> Option<usize> {
 /// (raw + optional filtered), `String` author, `VarInt` generation.
 fn written_book_generation(item: &Item) -> Option<i32> {
     use smolmc_protocol_777::components;
-    let bytes = item
-        .patch()?
-        .get(components::ty::WRITTEN_BOOK_CONTENT)?;
+    let bytes = item.patch()?.get(components::ty::WRITTEN_BOOK_CONTENT)?;
     let mut r = smolmc_protocol_777::Reader::new(bytes);
     r.string(32767).ok()?;
     if r.boolean().ok()? {
@@ -1614,10 +1592,10 @@ fn special_result(grid: &[Item; 9], size: Grid) -> Option<Item> {
         // BookCloningRecipe (`BookCloningRecipe.java:59-129`): one
         // written_book source (generation 0..=1) + one writable_book ->
         // a generation-incremented written book.
-        if let Some((_ci, source)) = book_clone_source(grid, size) {
-            if let Some(out) = book_clone_result(&source) {
-                return Some(out);
-            }
+        if let Some((_ci, source)) = book_clone_source(grid, size)
+            && let Some(out) = book_clone_result(&source)
+        {
+            return Some(out);
         }
     }
 
@@ -1648,9 +1626,7 @@ fn special_result(grid: &[Item; 9], size: Grid) -> Option<Item> {
         && stars >= 1
         && items.len() == paper + gunpowder + stars
     {
-        return Some(
-            Item::new(crafting_db::SPECIAL_FIREWORK_ROCKET, 3, 0).expect("rocket result"),
-        );
+        return Some(Item::new(crafting_db::SPECIAL_FIREWORK_ROCKET, 3, 0).expect("rocket result"));
     }
     None
 }
@@ -1669,7 +1645,11 @@ pub(crate) fn personal_view(player: &Inventory, limited: bool, known: &[u16]) ->
 }
 
 pub(crate) fn personal_contents(player: &Inventory, limited: bool, known: &[u16]) -> Vec<u8> {
-    pvp::inventory(player.revision, &personal_view(player, limited, known), player.cursor)
+    pvp::inventory(
+        player.revision,
+        &personal_view(player, limited, known),
+        player.cursor,
+    )
 }
 
 struct GridAndPlayer<'a> {
@@ -1740,6 +1720,7 @@ impl Menu {
         pvp::menu_contents(self.id, player.revision, &slots, player.cursor)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn click(
         &self,
         player: &mut Inventory,
@@ -1847,7 +1828,7 @@ fn take_output(
     // `ResultSlot.onTake` -> `awardUsedRecipes` (`ResultSlot.java:68`):
     // the display the grid matches before consumption (None for special /
     // dye-only grids, which have no book entry).
-    let award = size.recipe(&player.crafting_grid()).and_then(recipe_index);
+    let award = size.recipe(player.crafting_grid()).and_then(recipe_index);
     let mut changed = false;
     // Commit only once a complete output fits. The temporary array is fixed size.
     for _ in 0..if shift { 64 } else { 1 } {
@@ -1876,7 +1857,7 @@ fn take_output(
         // (`Item.Properties.craftRemainder`, generated in crafting_db).
         // `BannerDuplicateRecipe.getRemainingItems` exception: the patterned
         // source banner is returned to its own slot, so that cell is kept.
-        let keep = special_keep_cell(&player.crafting_grid(), size);
+        let keep = special_keep_cell(player.crafting_grid(), size);
         let grid = player.crafting.as_mut().expect("recipe has inputs");
         let orig: Vec<i32> = size.cells().iter().map(|&c| grid[c].id()).collect();
         for (ci, &cell) in size.cells().iter().enumerate() {
@@ -1889,10 +1870,10 @@ fn take_output(
             if keep == Some(ci) {
                 continue;
             }
-            if grid[cell].count() == 0 {
-                if let Some(&(_, rem)) = crafting_db::REMAINDERS.iter().find(|(i, _)| *i == oid) {
-                    grid[cell] = Item::new(rem, 1, 0).expect("craftRemainder in registry");
-                }
+            if grid[cell].count() == 0
+                && let Some(&(_, rem)) = crafting_db::REMAINDERS.iter().find(|(i, _)| *i == oid)
+            {
+                grid[cell] = Item::new(rem, 1, 0).expect("craftRemainder in registry");
             }
         }
         changed = true;
@@ -2146,4 +2127,3 @@ fn shears_and_flower_dyes_craft_in_the_personal_grid() {
         assert_eq!(result(&grid, Grid::Personal), in_hand(dye));
     }
 }
-

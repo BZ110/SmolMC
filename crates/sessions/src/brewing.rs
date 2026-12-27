@@ -16,11 +16,14 @@
 //! click placement do).
 use crate::{crafting_db, inventory::Inventory};
 use smolmc_protocol_777::{
-    components,
-    encode_varint,
+    components, encode_varint,
     pvp::{self, Item},
 };
-use std::{collections::BTreeMap, sync::{Arc, Mutex}, time::Duration};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 use tokio::time::Instant;
 
 const BOTTLES: usize = 3;
@@ -44,7 +47,9 @@ fn fuel_uses(item: Item) -> u16 {
 fn is_potion_input(item: Item) -> bool {
     matches!(
         item.id(),
-        crafting_db::POTION_ITEM | crafting_db::SPLASH_POTION_ITEM | crafting_db::LINGERING_POTION_ITEM
+        crafting_db::POTION_ITEM
+            | crafting_db::SPLASH_POTION_ITEM
+            | crafting_db::LINGERING_POTION_ITEM
     )
 }
 
@@ -56,9 +61,9 @@ fn is_reagent(item: Item) -> bool {
 
 /// `BrewingRecipe` lookup: container + input potion + reagent.
 fn recipe(container: i32, kind: u8, reagent: i32) -> Option<&'static crafting_db::BrewRecipe> {
-    crafting_db::BREWING
-        .iter()
-        .find(|r| r.container == container && r.input_potion == i32::from(kind) && r.reagent == reagent)
+    crafting_db::BREWING.iter().find(|r| {
+        r.container == container && r.input_potion == i32::from(kind) && r.reagent == reagent
+    })
 }
 
 /// The `potion_contents` patch for an explicit kind (always present, as
@@ -80,8 +85,7 @@ fn bottle_stack(item: Item, kind: u8) -> Item {
     let Some(patch) = kind_patch(kind) else {
         return item;
     };
-    Item::with_components(item.id(), item.count(), item.damage(), patch)
-        .unwrap_or(item)
+    Item::with_components(item.id(), item.count(), item.damage(), patch).unwrap_or(item)
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -127,7 +131,8 @@ impl Stand {
         ingredient.id() != 0
             && is_reagent(ingredient)
             && (0..BOTTLES).any(|d| {
-                self.slots[d].id() != 0 && recipe(self.slots[d].id(), self.kinds[d], ingredient.id()).is_some()
+                self.slots[d].id() != 0
+                    && recipe(self.slots[d].id(), self.kinds[d], ingredient.id()).is_some()
             })
     }
 
@@ -138,7 +143,7 @@ impl Stand {
             return;
         }
         let mut ticks = elapsed.min(u128::from(u16::MAX)) as u16;
-        *updated = if elapsed > u128::from(u128::from(u16::MAX)) {
+        *updated = if elapsed > u128::from(u16::MAX) {
             now
         } else {
             *updated + TICK * u32::from(ticks)
@@ -408,8 +413,8 @@ impl Menu {
                         && stand.slots[d].id() != 0
                         && cursor.compatible(stand.slots[d])
                         && player.potion_kinds[45] != stand.kinds[d];
-                    let allowed =
-                        !merge_conflict && (cursor == Item::Empty || Self::can_place(stand, d, cursor));
+                    let allowed = !merge_conflict
+                        && (cursor == Item::Empty || Self::can_place(stand, d, cursor));
                     if !allowed {
                         false
                     } else {
@@ -423,9 +428,7 @@ impl Menu {
                             // The cursor carries the bottle kind (side
                             // table index 45); the stand slot gave up its
                             // own on the way out.
-                            let out = player.potion_kinds[45];
-                            player.potion_kinds[45] = stand.kinds[d];
-                            stand.kinds[d] = out;
+                            std::mem::swap(&mut player.potion_kinds[45], &mut stand.kinds[d]);
                         }
                         taken
                     }
@@ -437,10 +440,9 @@ impl Menu {
                     if d < BOTTLES && rest.id() == 0 && stack.id() != 0 {
                         // Whole-stack move: bridge the kind onto the landing
                         // slot (best effort — see module header).
-                        if let Some(s) = (9..45)
-                            .rev()
-                            .find(|&s| player.slots[s].id() != 0 && player.slots[s].compatible(stack))
-                        {
+                        if let Some(s) = (9..45).rev().find(|&s| {
+                            player.slots[s].id() != 0 && player.slots[s].compatible(stack)
+                        }) {
                             player.potion_kinds[s] = kind;
                             stand.kinds[d] = 0;
                         }
@@ -470,13 +472,18 @@ impl Menu {
                         }
                     }
                     if rest == stack {
-                        rest = player.insert_range(stack, if index - SLOTS < 36 { 36..45 } else { 9..36 });
+                        rest = player
+                            .insert_range(stack, if index - SLOTS < 36 { 36..45 } else { 9..36 });
                     }
                     player.slots[pidx] = rest;
                     stack != rest
                 }
                 (2, _) if button <= 8 || button == 40 => {
-                    let hotbar = if button == 40 { 45 } else { 36 + button as usize };
+                    let hotbar = if button == 40 {
+                        45
+                    } else {
+                        36 + button as usize
+                    };
                     let held = player.slots[hotbar];
                     match index {
                         d if d < SLOTS => {
@@ -484,7 +491,10 @@ impl Menu {
                             if allowed && stand.slots[d] != held {
                                 std::mem::swap(&mut stand.slots[d], &mut player.slots[hotbar]);
                                 if d < BOTTLES {
-                                    std::mem::swap(&mut stand.kinds[d], &mut player.potion_kinds[hotbar]);
+                                    std::mem::swap(
+                                        &mut stand.kinds[d],
+                                        &mut player.potion_kinds[hotbar],
+                                    );
                                 }
                                 true
                             } else {

@@ -100,7 +100,12 @@ pub fn book_flags(recipes: &[Display], flags: &[u8], replace: bool) -> Vec<u8> {
 /// recipe.value().showNotification(), true)` -> flags = (notify ? 1 : 0) |
 /// 2 per entry; `sendInitialRecipeBook` uses (highlight ? 2 : 0) with
 /// `replace = true`.
-pub fn book_add_per_entry(recipes: &[Display], ids: &[i32], flags: &[u8], replace: bool) -> Vec<u8> {
+pub fn book_add_per_entry(
+    recipes: &[Display],
+    ids: &[i32],
+    flags: &[u8],
+    replace: bool,
+) -> Vec<u8> {
     let mut out = Encoder::new(0x4b);
     out.varint(ids.len() as i32);
     for (n, &id) in ids.iter().enumerate() {

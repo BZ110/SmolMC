@@ -685,7 +685,13 @@ pub fn kill(ctx: &mut Ctx<'_>) -> R {
                     && let Some(kind) = crate::replication::mobs::MobKind::from_name(path)
                 {
                     let (tx, rx) = tokio::sync::oneshot::channel();
-                    world_op(ctx, WorldOp::KillMobs { kind, reply: Some(tx) })?;
+                    world_op(
+                        ctx,
+                        WorldOp::KillMobs {
+                            kind,
+                            reply: Some(tx),
+                        },
+                    )?;
                     rxs.push(rx);
                 }
             }
@@ -1376,29 +1382,28 @@ fn item_stack(nbt: Option<&Value>) -> Option<smolmc_protocol_777::pvp::Item> {
     // the stack out of merges with plain ones — `isSameItemSameComponents`).
     if let Some(super::snbt::Tag::Compound(comps)) = tag.get("Item").and_then(|t| {
         if let super::snbt::Tag::Compound(fs) = t {
-            fs.iter().find_map(|(k, v)| (k == "components").then_some(v))
+            fs.iter()
+                .find_map(|(k, v)| (k == "components").then_some(v))
         } else {
             None
         }
+    }) && let Some(name) = comps.iter().find_map(|(k, v)| {
+        (k == "minecraft:custom_name").then(|| match v {
+            super::snbt::Tag::String(_) => v.encode(),
+            _ => vec![],
+        })
     }) {
-        if let Some(name) = comps.iter().find_map(|(k, v)| {
-            (k == "minecraft:custom_name").then(|| match v {
-                super::snbt::Tag::String(_) => v.encode(),
-                _ => vec![],
-            })
-        }) {
-            let mut patch = smolmc_protocol_777::components::Builder::from_patch(item.patch());
-            patch
-                .set(smolmc_protocol_777::components::ty::CUSTOM_NAME, name)
-                .ok()?;
-            let handle = smolmc_protocol_777::components::intern(patch.build())?;
-            return smolmc_protocol_777::pvp::Item::with_components(
-                item.id(),
-                item.count(),
-                item.damage(),
-                handle,
-            );
-        }
+        let mut patch = smolmc_protocol_777::components::Builder::from_patch(item.patch());
+        patch
+            .set(smolmc_protocol_777::components::ty::CUSTOM_NAME, name)
+            .ok()?;
+        let handle = smolmc_protocol_777::components::intern(patch.build())?;
+        return smolmc_protocol_777::pvp::Item::with_components(
+            item.id(),
+            item.count(),
+            item.damage(),
+            handle,
+        );
     }
     Some(item)
 }

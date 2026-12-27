@@ -842,7 +842,10 @@ pub(super) fn dropped_items(ev: &[Event]) -> Vec<(i32, [f64; 3], Stack)> {
             _ => {}
         }
     }
-    order.iter().filter_map(|id| live.get(id).cloned()).collect()
+    order
+        .iter()
+        .filter_map(|id| live.get(id).cloned())
+        .collect()
 }
 
 /// `java.util.UUID.toString`.

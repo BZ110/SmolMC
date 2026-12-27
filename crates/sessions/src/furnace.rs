@@ -287,8 +287,9 @@ impl Snapshot {
         let result = Item::new(recipe.result, recipe.count as u8, 0)?;
         let output = self.slots[OUTPUT];
         (output == Item::Empty
-            || output.compatible(result) && output.count() + result.count() <= 64.min(result.max_count()))
-            .then_some(result)
+            || output.compatible(result)
+                && output.count() + result.count() <= 64.min(result.max_count()))
+        .then_some(result)
     }
 
     fn properties(self) -> [i16; 4] {
@@ -376,8 +377,8 @@ impl Snapshot {
             if self.cook_total == 0 {
                 self.cook_total = total_cook(recipe.cook, self.bench, self.speed_fast);
             }
-            let burn_result =
-                Item::new(recipe.result, recipe.count as u8, 0).expect("smelting result in registry");
+            let burn_result = Item::new(recipe.result, recipe.count as u8, 0)
+                .expect("smelting result in registry");
             let output = self.slots[OUTPUT];
             if !(output.id() == 0
                 || (output.compatible(burn_result)
@@ -394,7 +395,8 @@ impl Snapshot {
                     // the craftRemainder (lava bucket -> bucket).
                     self.slots[FUEL].take(1);
                     if self.slots[FUEL].id() == 0 && remainder != 0 {
-                        self.slots[FUEL] = Item::new(remainder, 1, 0).expect("remainder in registry");
+                        self.slots[FUEL] =
+                            Item::new(remainder, 1, 0).expect("remainder in registry");
                     }
                     self.burn_total = duration;
                     self.burn_left = duration;
@@ -420,9 +422,8 @@ impl Snapshot {
                     if self.slots[OUTPUT].id() == 0 {
                         self.slots[OUTPUT] = burn_result;
                     } else {
-                        self.slots[OUTPUT] = self.slots[OUTPUT].with_count(
-                            self.slots[OUTPUT].count() + burn_result.count(),
-                        );
+                        self.slots[OUTPUT] = self.slots[OUTPUT]
+                            .with_count(self.slots[OUTPUT].count() + burn_result.count());
                     }
                     let input = self.slots[INPUT];
                     self.slots[INPUT].take(1);
@@ -972,7 +973,14 @@ impl Menu {
     /// take (`FurnaceResultSlot.onTake`/`onQuickCraft` ->
     /// `awardUsedRecipesAndPopExperience`), for the caller to spawn as
     /// experience orbs at the furnace.
-    pub fn click(&mut self, player: &mut Inventory, state: i32, slot: i16, button: u8, kind: u8) -> i32 {
+    pub fn click(
+        &mut self,
+        player: &mut Inventory,
+        state: i32,
+        slot: i16,
+        button: u8,
+        kind: u8,
+    ) -> i32 {
         if state < 0 {
             return 0;
         }

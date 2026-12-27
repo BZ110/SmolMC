@@ -636,6 +636,7 @@ impl OpenMenu {
             Self::Brewing(menu) => menu.contents(inventory),
         }
     }
+    #[allow(clippy::too_many_arguments)]
     pub fn click(
         &mut self,
         inventory: &mut Inventory,
@@ -671,11 +672,7 @@ pub(crate) fn block_in_reach(block: [i32; 3], position: [f64; 3], crouching: boo
 /// `AbstractContainerMenu.stillValid` -> `Player.isWithinBlockInteractionRange
 /// (pos, 4.0)`: the squared eye-to-block-AABB distance must stay under
 /// `(4.0 + BLOCK_INTERACTION_RANGE 4.5)^2 = 72.25` (`Attributes.java:19`).
-pub(crate) fn menu_block_in_reach(
-    block: [i32; 3],
-    position: [f64; 3],
-    crouching: bool,
-) -> bool {
+pub(crate) fn menu_block_in_reach(block: [i32; 3], position: [f64; 3], crouching: bool) -> bool {
     block_block_distance_sq(block, position, crouching) < 72.25
 }
 

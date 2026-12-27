@@ -1659,13 +1659,18 @@ pub fn finish_data_item(
                 (
                     "PickupDelay".to_owned(),
                     Tag::Short(
-                        s.pickup_delay.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16,
+                        s.pickup_delay
+                            .clamp(i32::from(i16::MIN), i32::from(i16::MAX))
+                            as i16,
                     ),
                 ),
                 (
                     "Item".to_owned(),
                     Tag::Compound(vec![
-                        ("id".to_owned(), Tag::String(format!("minecraft:{}", s.item_id))),
+                        (
+                            "id".to_owned(),
+                            Tag::String(format!("minecraft:{}", s.item_id)),
+                        ),
                         ("count".to_owned(), Tag::Byte(s.count as i8)),
                     ]),
                 ),

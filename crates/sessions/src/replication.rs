@@ -30,9 +30,9 @@ use tokio::{
 mod combat;
 mod command_blocks;
 mod entities;
+pub(super) mod entity_specs;
 mod environment;
 mod explosion_trigger;
-pub(super) mod entity_specs;
 mod fluids;
 pub(crate) mod items;
 mod maps;
@@ -385,6 +385,7 @@ pub enum WorldOp {
         items: Vec<([i32; 3], Vec<(u8, pvp::Item)>)>,
         /// Furnace BE placements with their `RecipesUsed` data and bench
         /// (`/setblock` only).
+        #[allow(clippy::type_complexity)]
         furnaces: Vec<([i32; 3], [(u16, u32); 8], u8)>,
     },
     /// The world's environment (`crate::env`) changed outside its task:

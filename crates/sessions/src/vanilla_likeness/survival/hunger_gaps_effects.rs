@@ -16,8 +16,8 @@
 //! STATUS: every test is newly authored and awaiting independent validation.
 use super::model::saturation;
 use super::*;
-use crate::vanilla_likeness::harness::codec::Wr;
 use crate::vanilla_likeness::harness::Events;
+use crate::vanilla_likeness::harness::codec::Wr;
 
 /// EntityEvent 9 (finished using) ticks addressed to `me`.
 fn event9_ticks(ev: &[Event], me: i32) -> Vec<u64> {

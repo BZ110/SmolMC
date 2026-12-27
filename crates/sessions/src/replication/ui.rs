@@ -1,6 +1,9 @@
 //! Per-world scoreboard sidebar, bossbar, title, and actionbar UI state.
 use super::*;
-use smolmc_protocol_777::{presence::{self, EntitySnapshot}, ui as wire};
+use smolmc_protocol_777::{
+    presence::{self, EntitySnapshot},
+    ui as wire,
+};
 use std::collections::HashMap;
 
 const SB_OBJECTIVE: &str = "smolmc_sb";
@@ -459,14 +462,7 @@ impl InstanceDir {
                         age,
                         no_gravity,
                         uuid,
-                    } => self.sim_spawn_experience_orb(
-                        pos,
-                        value,
-                        count,
-                        age,
-                        no_gravity,
-                        uuid,
-                    ),
+                    } => self.sim_spawn_experience_orb(pos, value, count, age, no_gravity, uuid),
                     super::Summoned::Item {
                         stack,
                         motion,
@@ -589,9 +585,7 @@ impl InstanceDir {
                         self.broadcast_mob(&viewers, vec![super::mobs::baby_meta(spawned, true)]);
                     }
                 }
-                if age_locked
-                    && let Some(mob) = self.mobs.entities.get_mut(&spawned)
-                {
+                if age_locked && let Some(mob) = self.mobs.entities.get_mut(&spawned) {
                     mob.age_locked = true;
                     let viewers = mob.viewers.clone();
                     self.broadcast_mob(&viewers, vec![super::mobs::age_locked_meta(spawned, true)]);
@@ -885,11 +879,10 @@ impl InstanceDir {
                         super::EntitySnap::Item(super::DropSnapshot {
                             age: item.age,
                             pickup_delay: item.pickup_delay,
-                            item_id: smolmc_protocol_777::items::item_name(
-                                item.stack.id() as usize,
-                            )
-                            .to_owned(),
-                            count: item.stack.count().max(0) as u8,
+                            item_id:
+                                smolmc_protocol_777::items::item_name(item.stack.id() as usize)
+                                    .to_owned(),
+                            count: item.stack.count(),
                             no_gravity: item.no_gravity,
                         })
                     })

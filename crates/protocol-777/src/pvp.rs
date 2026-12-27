@@ -113,7 +113,11 @@ pub enum Action {
     /// `ServerboundRecipeBookChangeSettingsPacket`: the `RecipeBookType`
     /// varint plus the open/filtering flags (`handleRecipeBookChangeSettings`
     /// `ServerGamePacketListenerImpl.java:594-604`).
-    RecipeBookSettings { book: i32, open: bool, filtering: bool },
+    RecipeBookSettings {
+        book: i32,
+        open: bool,
+        filtering: bool,
+    },
     /// `ServerboundSeenRecipePacket`: the display id whose highlight is
     /// cleared (`handleSeenRecipePacket` `:584-592`).
     RecipeBookSeen(i32),

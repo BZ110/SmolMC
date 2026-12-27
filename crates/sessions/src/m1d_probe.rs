@@ -1723,8 +1723,31 @@ async fn pump(
             // (`TickingState`, `TickingStep`) state from `sendLevelInfo`.
             // 0x03 AwardStats: stat deltas (vl suite covers the wire
             // contract); the legacy probe tolerates them like other
-            // ambient state packets.
-            0x63 | 0x60 | 0x0c | 0x69 | 0x2c | 0x5a..=0x5e | 0x82 | 0x83 | 0x03 => {}
+            // ambient state packets. Join-sequence additions: 0x6b SetHeldSlot
+            // (`ClientboundSetHeldSlotPacket`, `PlayerList.placeNewPlayer`),
+            // 0x4d RecipeBookSettings stream (`RecipeBookSettings.STREAM_CODEC`,
+            // `ServerRecipeBook.sendInitialRecipeBook` step 7), 0x53
+            // PostEffects (`ClientboundPostEffectsPacket`,
+            // `ServerPlayer.sendPostEffects`, always sent during
+            // `placeNewPlayer`; a new player has none), 0x00 bundle
+            // delimiter (`ClientboundBundleDelimiterPacket`, zero payload;
+            // every live bundle frames `[delimiter, sub-packets, delimiter]`)
+            // and 0x14 SetSlot (`ClientboundContainerSetSlotPacket`, the
+            // join inventory state-id-1 sync).
+            0x63
+            | 0x60
+            | 0x0c
+            | 0x69
+            | 0x2c
+            | 0x5a..=0x5e
+            | 0x82
+            | 0x83
+            | 0x6b
+            | 0x4d
+            | 0x53
+            | 0x00
+            | 0x14
+            | 0x03 => {}
             other => panic!("unexpected probe packet {other:x}"),
         }
         if matches!(id, 0x01 | 0x4e) {

@@ -575,11 +575,7 @@ async fn haste_0_attribute_modifier() {
     let want = AttributeSnapshot {
         attribute: vanilla::attribute("attack_speed"),
         base: 4.0,
-        modifiers: vec![(
-            "minecraft:effect.haste".to_string(),
-            0.10000000149011612,
-            2,
-        )],
+        modifiers: vec![("minecraft:effect.haste".to_string(), 0.10000000149011612, 2)],
     };
     assert_eq!(
         snap,
