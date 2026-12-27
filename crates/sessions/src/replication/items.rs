@@ -970,7 +970,14 @@ impl InstanceDir {
             if item.pickup_delay > 0 && item.pickup_delay != 32767 {
                 item.pickup_delay -= 1;
             }
-            if (item.age != -32768 && now >= item.expires) || item.position[1] < -128. {
+            // `ItemEntity.tick` lifetime is TICK-driven (`age >= 6000`,
+            // handled below once a member exists). The wall-clock `expires`
+            // lane only governs the member-less case, where the age lane is
+            // skipped — racing it against the age lane made items vanish one
+            // harness tick early (the paused-clock mapping drifts).
+            if (item.age != -32768 && !occupied && now >= item.expires)
+                || item.position[1] < -128.
+            {
                 self.item_remove(id);
                 continue;
             }

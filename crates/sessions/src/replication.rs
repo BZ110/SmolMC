@@ -1554,6 +1554,36 @@ impl Directory {
                 crate::perf::ACTION_PROCESS.record(at.elapsed().as_micros() as u64);
                 #[cfg(not(test))]
                 let _ = at;
+                if matches!(action, pvp::Action::Drop { .. })
+                    && self
+                        .instances
+                        .get(&instance)
+                        .is_some_and(|i| i.members.get(&entity).is_some_and(|m| m.token == token))
+                {
+                    // The same ordering the ControlWorld Summon arm applies:
+                    // `Player.drop` adds the `ItemEntity` outside any level-tick
+                    // iteration, so a pass due at the drop instant must run
+                    // BEFORE the entity is added — the catch-up pass must not
+                    // age it (the first own-tick is the first pass strictly
+                    // after the drop; `ItemEntity.tick` `++age`/`age >= 6000`).
+                    let now = Instant::now();
+                    let due = self
+                        .item_due
+                        .range(..=(now, instance))
+                        .rev()
+                        .find(|(_, w)| *w == instance)
+                        .copied();
+                    let stale = self
+                        .instances
+                        .get(&instance)
+                        .is_some_and(|i| i.item_next <= now);
+                    if let Some(entry) = due {
+                        self.item_due.remove(&entry);
+                    }
+                    if due.is_some() || stale {
+                        self.run_item_pass(instance, now);
+                    }
+                }
                 if let Some(index) = self.instances.get_mut(&instance)
                     && index.members.get(&entity).is_some_and(|m| m.token == token)
                 {
