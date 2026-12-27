@@ -12,16 +12,16 @@ Percentages use the number of executed tests in the row. Ignored cases, includin
 
 | Category | Executed | Passed | Re-implementation required (red) | Possibly missing (gray) | Ignored |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Blocks | 3,844 | 1,891 (49.2%) | 1,891 (49.2%) | 62 (1.6%) | 45 |
+| Blocks | 3,844 | 1,925 (50.1%) | 1,857 (48.3%) | 62 (1.6%) | 45 |
 | Combat | 2,670 | 2,670 (100.0%) | 0 (0.0%) | 0 (0.0%) | 960 |
 | Crafting | 2,620 | 2,620 (100.0%) | 0 (0.0%) | 0 (0.0%) | 0 |
-| Entities | 1,143 | 235 (20.6%) | 876 (76.6%) | 32 (2.8%) | 870 |
-| Items | 1,387 | 1,118 (80.6%) | 269 (19.4%) | 0 (0.0%) | 49 |
-| Protocol | 258 | 206 (79.8%) | 52 (20.2%) | 0 (0.0%) | 145 |
-| Survival | 399 | 398 (99.7%) | 1 (0.3%) | 0 (0.0%) | 0 |
-| World | 1,056 | 713 (67.5%) | 325 (30.8%) | 18 (1.7%) | 594 |
+| Entities | 1,143 | 526 (46.0%) | 617 (54.0%) | 0 (0.0%) | 870 |
+| Items | 1,387 | 1,122 (80.9%) | 265 (19.1%) | 0 (0.0%) | 49 |
+| Protocol | 258 | 207 (80.2%) | 51 (19.8%) | 0 (0.0%) | 145 |
+| Survival | 399 | 397 (99.5%) | 2 (0.5%) | 0 (0.0%) | 0 |
+| World | 1,056 | 728 (68.9%) | 310 (29.4%) | 18 (1.7%) | 594 |
 | Harness & core | 46 | 46 (100.0%) | 0 (0.0%) | 0 (0.0%) | 6 |
-| **Total** | **13,423** | **9,897 (73.7%)** | **3,414 (25.4%)** | **112 (0.8%)** | **2,669** |
+| **Total** | **13,423** | **10,241 (76.3%)** | **3,102 (23.1%)** | **80 (0.6%)** | **2,669** |
 
 ## Run history
 
@@ -50,6 +50,8 @@ Bars are numbered in run order. Dates use America/Toronto.
 | 17 | 2026-12-24 | survival-campaign-close | 13,423 | 7,358 (54.8%) | 5,952 (44.3%) | 113 (0.8%) | 2,669 | [TSV](runs/survival-campaign-close-2026-12-24.tsv) |
 | 18 | 2026-12-24 | survival-fixes | 13,423 | 7,372 (54.9%) | 5,938 (44.2%) | 113 (0.8%) | 2,669 | [TSV](runs/survival-fixes-2026-12-24.tsv) |
 | 19 | 2026-12-26 | Crafting W1-W4 + special/furnace/menus/book-wire (0d3711c) | 13,423 | 9,897 (73.7%) | 3,414 (25.4%) | 112 (0.8%) | 2,669 | [TSV](runs/crafting-close-2026-12-26.tsv) |
+| 20 | 2026-12-26 | Entities campaign consolidation (faff291) | 13,423 | 10,226 (76.2%) | 3,117 (23.2%) | 80 (0.6%) | 2,669 | [TSV](runs/entities-consolidate-2026-12-26.tsv) |
+| 21 | 2026-12-27 | Entities campaign close (63e3f30): TNT boundary + same-pass drops, drop pre-pass, vindicator health, harness vd advertisement, source-faithful PrimedTnt centre | 13,423 | 10,241 (76.3%) | 3,102 (23.1%) | 80 (0.6%) | 2,669 | [TSV](runs/entities-campaign-close-2026-12-27.tsv) |
 
 TSVs use test IDs without the shared `vanilla_likeness::` prefix. Older runs with aggregate evidence have no named results here. Source log names and checksums are in [history.json](history.json). See the [suite handoff](../HANDOFF.md) for the original validation records.
 

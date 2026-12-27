@@ -435,5 +435,53 @@
       }
     },
     "results": "runs/crafting-close-2026-12-26.tsv"
+  },
+  {
+    "id": "entities-consolidate-2026-12-26",
+    "date": "2026-12-26",
+    "label": "Entities campaign consolidation (faff291)",
+    "passed": 10226,
+    "failed": 3117,
+    "missing": 80,
+    "ignored": 2669,
+    "evidence": {
+      "log": {
+        "path": "target/vl-status/run.log",
+        "sha256": "16a852e9d3641db386c50eaa218eebaad229009c75266542b2d17791cea63709"
+      },
+      "failure_index": {
+        "path": "target/vl-status/failures.tsv",
+        "sha256": "e7e5ccce27ca8f620a0385b546fb32e76d150205561218ede7c896a3957cf170"
+      },
+      "registrations": {
+        "path": "target/vl-status/tests.txt",
+        "sha256": "e278bcd6874ea4d48b0209653ae53297722cb956228b5a7dd748fc5514de4872"
+      }
+    },
+    "results": "runs/entities-consolidate-2026-12-26.tsv"
+  },
+  {
+    "id": "entities-campaign-close-2026-12-27",
+    "date": "2026-12-27",
+    "label": "Entities campaign close (63e3f30): TNT boundary + same-pass drops, drop pre-pass, vindicator health, harness vd advertisement, source-faithful PrimedTnt centre",
+    "passed": 10241,
+    "failed": 3102,
+    "missing": 80,
+    "ignored": 2669,
+    "evidence": {
+      "log": {
+        "path": "target/vl-status/close-2026-12-27/run.log",
+        "sha256": "8473d7b56794e28e62341ead73b37a6f3e58e0b1376fc84ebf239d9b0a52e560"
+      },
+      "failure_index": {
+        "path": "target/vl-status/close-2026-12-27/failures.tsv",
+        "sha256": "ae4d50c2ca4a6c8cbda21f86775f90d88a3a7c34d1a15885a8ae77eacd78eebf"
+      },
+      "registrations": {
+        "path": "target/vl-status/close-2026-12-27/tests.txt",
+        "sha256": "03a845be0688f381aa710bab2091eece1c352123bb999495feb208702da46ec9"
+      }
+    },
+    "results": "runs/entities-campaign-close-2026-12-27.tsv"
   }
 ]

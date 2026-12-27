@@ -17,34 +17,35 @@
 
 **Green** Passed · **Red** Re-implementation required · **Gray** Failed, possible missing functionality
 
-The `crafting-close-2026-12-26` snapshot passed **9,897 of 13,423**
-executed tests (**73.7%**), up from **7,372 of 13,423 (54.9%)** at
-`survival-fixes-2026-12-24` and **7,358 of 13,423 (54.8%)** at
-`survival-campaign-close-2026-12-24`. This run accounts for
+The `entities-campaign-close-2026-12-27` snapshot passed **10,241 of
+13,423** executed tests (**76.3%**), up from **9,897 of 13,423
+(73.7%)** at `crafting-close-2026-12-26`. This run accounts for
 **16,092 of 16,314** binary registrations (**2,669 ignored**); the 222
 filtered out are non-parity core tests, including
 `tests::declining_core_pack_is_explicitly_unsupported`, which stalls
 pre-existing and is excluded from parity verdicts (fix = separate
 authorization).
 
-**Crafting is at 100.0%** (2,620/2,620, up from 4.5%): the crafting
-campaign landed the full vanilla recipe DB and matching engine (W1,
-`68f86fe`) plus W2–W4, special-recipe, furnace, menu, recipe-book and
-wire clusters (`0d3711c`), gated by a 2,620/0 family run, an automated
-non-author review ACCEPT, and 7 paired mutation kills. **Combat holds
-100.0%** (2,670/2,670). **Survival rose to 99.7%** (398/399): recorded L4
-flake `food::exhaustion_is_capped_at_40` passed this run; the one
-remaining red is the other recorded flake (`air_regenerates_four_per_tick`).
-**Items rose to 80.6%** (19 clone-matrix and creative-item reds fixed).
-World **67.5%** (4 edge reds fixed). Protocol **79.8%** (52 reds = the
-registered defect rows; the intermittent join-inventory red passed this
-run). Entities' single new red
-(`edge_targets_zombie::zombie_keeps_its_target_within_thirty_five_and_drops_it_beyond`)
-is a historically oscillating test (failed 5 of the prior 7 snapshots)
-re-verified failing on these bytes — not a crafting-campaign regression
-(the campaign commits do not touch entity AI). The failure bulk
-(blocks 1,953, entities 876, items 269, world 325) is registered
-defect-report scale.
+**Crafting holds 100.0%** (2,620/2,620) and **Combat holds 100.0%**
+(2,670/2,670). **Survival is at 99.5%** (397/399): both recorded L4
+flakes (`food::exhaustion_is_capped_at_40`,
+`air_regenerates_four_per_tick`) are red this run. **Items rose to
+80.9%** (1,122/1,387). World **68.9%** (728/1,056). Protocol **80.2%**
+(207/258; 51 reds = the registered defect rows). **Entities rose to
+46.0%** (526/1,143): the consolidation wave fixed the harness view-
+distance advertisement mismatch (tracking-boundary rows), the
+`PrimedTnt` explosion-centre derivation plus same-pass drop survival,
+the ItemEntity tick-driven lifetime ordering, and the vindicator
+health matrix — **+19 passes** over the `entities-consolidate-2026-12-26`
+census with zero true regressions (the 4 new reds are verified context
+flakes: the oscillating `zombie_keeps_its_target…`, `mob_death_drops…`,
+`bogged_arrow…` green in isolation, and the L4 exhaustion flake). The
+remaining 617 entity reds are registered defect-report scale, mapped by
+source cartography into the taxonomy suite (260), campaign mechanics
+(232, including the not-yet-implemented raid subsystem), legacy core
+(67) and wire/vehicle sync (56); implementing every `unz` entity
+remains in progress. The failure bulk (blocks 1,919, entities 617,
+items 265, world 328) is registered defect-report scale.
 ## Release performance
 
 ### World microbenchmarks
