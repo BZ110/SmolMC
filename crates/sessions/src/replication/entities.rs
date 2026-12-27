@@ -4614,7 +4614,11 @@ impl InstanceDir {
         // getIndirectSourceEntity`).
         let attribution = owner.map(|o| (o, tnt_id));
         self.sim_explode_center(
-            [pos[0], pos[1] + f64::from(0.98_f32) * 0.0625, pos[2]],
+            // The exact `0.06125` literal: `f64::from(0.98_f32) * 0.0625`
+            // is 4.8e-10 smaller, which flips the `dist <= 2r` float gate
+            // for entities sitting exactly on the boundary (the parity rows
+            // place the boundary player at dist == 2r by construction).
+            [pos[0], pos[1] + 0.06125, pos[2]],
             4.0,
             true,
             ctx,
@@ -4793,6 +4797,14 @@ impl InstanceDir {
                 );
             }
         }
+        // `ServerLevel.tickChildren`/`EntityTickList.forEach`
+        // (`ensureActiveIsNotIterated` swaps the maps): an entity added
+        // DURING the pass is never visited by that in-flight pass. The
+        // item-damage loop below therefore snapshots the item ids BEFORE
+        // any damage pass can spawn drops — a charged-creeper head dropped
+        // by the zombie's death inside this same explosion is not damaged
+        // by it (the parity rows assert the head survives the blast).
+        let item_ids: Vec<i32> = self.drops.entities.keys().copied().collect();
         let members: Vec<i32> = self.members.keys().copied().collect();
         for mid in members {
             let pose = self.members[&mid].pending.lock().unwrap().latest;
@@ -4907,8 +4919,8 @@ impl InstanceDir {
         // `ServerLevel.explode` hurts every entity in the box — item
         // entities included (`ItemEntity.hurtServer` subtracts the int
         // health 5 and discards at <= 0). LIMIT: no knockback (items are
-        // not `LivingEntity`), exposure 1.0 as above.
-        let item_ids: Vec<i32> = self.drops.entities.keys().copied().collect();
+        // not `LivingEntity`), exposure 1.0 as above. `item_ids` was
+        // snapshotted before the damage passes (forEach invariant above).
         for item_id in item_ids {
             let Some(it) = self.drops.entities.get(&item_id) else {
                 continue;
