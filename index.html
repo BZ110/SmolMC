@@ -12,6 +12,10 @@
     * { box-sizing: border-box; }
     body { margin: 0; min-height: 100vh; background: #0d1117; color: #e6edf3; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
     h1 { margin: 0; padding-top: 2rem; text-align: center; font-family: 'Pixelify Sans', monospace; font-size: 3rem; font-weight: 600; }
+    .site-nav { display: flex; justify-content: center; gap: .35rem; margin: .6rem auto 0; }
+    .site-nav a { padding: .28rem .7rem; font-size: .9rem; color: #9da7b3; text-decoration: none; border-radius: 6px; border: 1px solid transparent; }
+    .site-nav a:hover { background: #161b22; color: #e6edf3; }
+    .site-nav a.active { background: rgba(47, 129, 247, 0.14); border-color: rgba(47, 129, 247, 0.35); color: #79b8ff; }
     .top { display: flex; flex-wrap: wrap; gap: 1rem 2.5rem; width: 100%; max-width: 72rem; margin: 0 auto; padding: 1.5rem 1.25rem .5rem; align-items: flex-start; }
     .col-dl { flex: 0 1 26rem; min-width: 18rem; }
     .col-tests { flex: 1 1 24rem; min-width: 18rem; }
@@ -76,6 +80,11 @@
 </head>
 <body>
   <h1>SmolMC</h1>
+  <nav class="site-nav" aria-label="Site navigation">
+    <a href="index.html" class="active" aria-current="page">Overview</a>
+    <a href="documentation.html">Documentation</a>
+    <a href="https://github.com/BZ110/SmolMC">GitHub</a>
+  </nav>
   <main class="top">
     <div class="col-dl">
       <div class="row">
@@ -169,7 +178,7 @@
       <div class="mod">
         <h2>Status &amp; method</h2>
         <p>The 26.3 catalogs cover 1,658 items and 35,723 states across 1,286 blocks. A parity grid tracks gameplay behavior against stock 26.3: 5,939 of 12,680 executed tests passing (46.8%, December 10 snapshot). Expectations come from vanilla reference inputs, get fresh non-author AI review, and are cross-checked differentially against an unmodified stock server.</p>
-        <p><a href="https://github.com/BZ110/SmolMC">Source &amp; releases</a> &middot; <a href="https://github.com/BZ110/SmolMC/blob/main/docs/PERFORMANCE.md">Performance evidence</a> &middot; <a href="https://github.com/BZ110/SmolMC/blob/main/docs/13_ROADMAP.md">Roadmap</a> &middot; <a href="https://github.com/BZ110/SmolMC/blob/main/docs/RUNNING.md">Running guide</a></p>
+        <p><a href="documentation.html">Documentation</a> &middot; <a href="https://github.com/BZ110/SmolMC">Source &amp; releases</a> &middot; <a href="https://github.com/BZ110/SmolMC/blob/main/docs/PERFORMANCE.md">Performance evidence</a> &middot; <a href="https://github.com/BZ110/SmolMC/blob/main/docs/13_ROADMAP.md">Roadmap</a> &middot; <a href="https://github.com/BZ110/SmolMC/blob/main/docs/RUNNING.md">Running guide</a></p>
       </div>
     </div>
   </section>

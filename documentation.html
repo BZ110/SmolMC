@@ -1,0 +1,2006 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SmolMC — Documentation</title>
+  <meta name="description" content="Technical documentation for SmolMC: Java SDK 0.6.0 out-of-process IPC integration, plugin architecture, world copy-on-write lifecycle, CLI reference, benchmarks, and vanilla parity validation.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400..700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0d1117;
+      --surface: #161b22;
+      --surface-hover: #1c2128;
+      --border: #21262d;
+      --border-strong: #30363d;
+      --text: #e6edf3;
+      --prose: #c9d1d9;
+      --label: #9da7b3;
+      --muted: #7d8590;
+      --link: #58a6ff;
+      --accent: #2f81f7;
+      --green: #3fb950;
+      --orange: #f0883e;
+      --amber: #d29922;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      --topbar-h: 3.5rem;
+    }
+
+    * { box-sizing: border-box; }
+
+    html {
+      scroll-behavior: smooth;
+      scroll-padding-top: calc(var(--topbar-h) + 1.5rem);
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a { color: var(--link); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+
+    /* Top navigation bar */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      height: var(--topbar-h);
+      background: rgba(13, 17, 23, 0.92);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .topbar-inner {
+      max-width: 90rem;
+      height: 100%;
+      margin: 0 auto;
+      padding: 0 1.25rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+    }
+
+    .topbar-left {
+      display: flex;
+      align-items: center;
+      gap: 1.25rem;
+      min-width: 0;
+    }
+
+    .menu-btn {
+      display: none;
+      align-items: center;
+      justify-content: center;
+      width: 2.1rem;
+      height: 2.1rem;
+      padding: 0;
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border-strong);
+      border-radius: 6px;
+      cursor: pointer;
+    }
+    .menu-btn:hover { background: var(--surface-hover); }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: .45rem;
+      font-family: 'Pixelify Sans', monospace;
+      font-size: 1.55rem;
+      font-weight: 600;
+      color: var(--text);
+      letter-spacing: 0.01em;
+      white-space: nowrap;
+    }
+    .brand:hover { text-decoration: none; color: #fff; }
+
+    .brand-tag {
+      font-family: var(--mono);
+      font-size: .7rem;
+      font-weight: 500;
+      color: var(--label);
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: 999px;
+      padding: .1rem .45rem;
+      letter-spacing: 0;
+    }
+
+    .topnav {
+      display: flex;
+      align-items: center;
+      gap: .25rem;
+    }
+
+    .topnav a {
+      padding: .32rem .65rem;
+      font-size: .9rem;
+      color: var(--label);
+      border-radius: 6px;
+      white-space: nowrap;
+      transition: background 120ms ease, color 120ms ease;
+    }
+    .topnav a:hover {
+      background: var(--surface-hover);
+      color: var(--text);
+      text-decoration: none;
+    }
+    .topnav a.active {
+      background: rgba(47, 129, 247, 0.14);
+      color: #79b8ff;
+      font-weight: 500;
+    }
+
+    .topbar-right {
+      display: flex;
+      align-items: center;
+      gap: .6rem;
+      flex: 0 1 16rem;
+      justify-content: flex-end;
+    }
+
+    .search-box {
+      position: relative;
+      width: 100%;
+      max-width: 15.5rem;
+    }
+
+    .search-box input {
+      width: 100%;
+      padding: .35rem 2rem .35rem .7rem;
+      font: inherit;
+      font-size: .85rem;
+      color: var(--text);
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: 6px;
+      outline: none;
+      transition: border-color 120ms ease, background 120ms ease;
+    }
+    .search-box input::placeholder { color: var(--muted); }
+    .search-box input:focus {
+      border-color: var(--accent);
+      background: var(--bg);
+    }
+
+    .search-kbd {
+      position: absolute;
+      right: .45rem;
+      top: 50%;
+      transform: translateY(-50%);
+      padding: .05rem .32rem;
+      font-family: var(--mono);
+      font-size: .7rem;
+      color: var(--muted);
+      border: 1px solid var(--border-strong);
+      border-radius: 4px;
+      pointer-events: none;
+      line-height: 1.2;
+    }
+    .search-box input:focus + .search-kbd,
+    .search-box input:not(:placeholder-shown) + .search-kbd {
+      opacity: 0;
+    }
+
+    /* Main three-column shell */
+    .shell {
+      max-width: 90rem;
+      margin: 0 auto;
+      display: grid;
+      grid-template-columns: 16.5rem minmax(0, 1fr) 13.5rem;
+      align-items: start;
+      gap: 0;
+    }
+
+    /* Left sidebar */
+    .sidebar {
+      position: sticky;
+      top: var(--topbar-h);
+      height: calc(100vh - var(--topbar-h));
+      overflow-y: auto;
+      padding: 1.5rem 1rem 2.5rem 1.25rem;
+      border-right: 1px solid var(--border);
+      background: var(--bg);
+    }
+
+    .sidebar-group {
+      margin-bottom: 1.35rem;
+    }
+    .sidebar-group.hidden { display: none; }
+
+    .sidebar-label {
+      margin: 0 0 .45rem .55rem;
+      font-size: .72rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+    }
+
+    .sidebar-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+    }
+    .sidebar-list li { margin: 1px 0; }
+    .sidebar-list li.hidden { display: none; }
+
+    .sidebar-link {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: .4rem;
+      padding: .34rem .55rem;
+      font-size: .875rem;
+      line-height: 1.35;
+      color: var(--label);
+      border-left: 2px solid transparent;
+      border-radius: 0 6px 6px 0;
+      transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+    }
+    .sidebar-link:hover {
+      background: var(--surface-hover);
+      color: var(--text);
+      text-decoration: none;
+    }
+    .sidebar-link.active {
+      color: var(--text);
+      background: rgba(47, 129, 247, 0.1);
+      border-left-color: var(--accent);
+      font-weight: 500;
+    }
+
+    .sidebar-pill {
+      font-family: var(--mono);
+      font-size: .65rem;
+      color: var(--green);
+      background: rgba(63, 185, 80, 0.12);
+      border: 1px solid rgba(63, 185, 80, 0.25);
+      border-radius: 999px;
+      padding: 0 .35rem;
+      flex-shrink: 0;
+    }
+
+    .sidebar-empty {
+      display: none;
+      padding: .75rem .55rem;
+      font-size: .85rem;
+      color: var(--muted);
+    }
+    .sidebar-empty.visible { display: block; }
+
+    .sidebar-backdrop {
+      display: none;
+      position: fixed;
+      inset: var(--topbar-h) 0 0 0;
+      background: rgba(0, 0, 0, 0.6);
+      z-index: 29;
+    }
+    .sidebar-backdrop.open { display: block; }
+
+    /* Center reading column */
+    .content-wrap {
+      min-width: 0;
+      padding: 2rem 2.75rem 4.5rem;
+    }
+
+    .content {
+      max-width: 48rem;
+      margin: 0 auto;
+    }
+
+    .doc-hero {
+      padding-bottom: 1.5rem;
+      margin-bottom: 2rem;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .doc-eyebrow {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: .5rem;
+      margin-bottom: .65rem;
+      font-size: .8rem;
+      color: var(--muted);
+    }
+
+    .doc-hero h1 {
+      margin: 0 0 .65rem;
+      font-size: 2.2rem;
+      line-height: 1.2;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .doc-lead {
+      margin: 0 0 1rem;
+      font-size: 1.06rem;
+      color: var(--prose);
+      line-height: 1.65;
+    }
+
+    .quick-cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(13.5rem, 1fr));
+      gap: .75rem;
+      margin-top: 1.25rem;
+    }
+
+    .qcard {
+      display: block;
+      padding: .85rem 1rem;
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: 8px;
+      color: var(--text);
+      transition: border-color 120ms ease, background 120ms ease;
+    }
+    .qcard:hover {
+      background: var(--surface-hover);
+      border-color: var(--accent);
+      text-decoration: none;
+    }
+    .qcard strong {
+      display: block;
+      font-size: .92rem;
+      margin-bottom: .2rem;
+      color: var(--text);
+    }
+    .qcard span {
+      display: block;
+      font-size: .82rem;
+      color: var(--label);
+      line-height: 1.4;
+    }
+
+    /* Sections */
+    .doc-section {
+      padding-top: .5rem;
+      margin-bottom: 3rem;
+      padding-bottom: 2.25rem;
+      border-bottom: 1px solid var(--border);
+    }
+    .doc-section:last-of-type {
+      border-bottom: none;
+      margin-bottom: 1.5rem;
+    }
+
+    .section-kicker {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: .5rem;
+      margin-bottom: .35rem;
+      font-size: .74rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+    }
+
+    .doc-section h2 {
+      position: relative;
+      margin: 0 0 .9rem;
+      font-size: 1.55rem;
+      line-height: 1.28;
+      font-weight: 650;
+      letter-spacing: -0.015em;
+      color: var(--text);
+    }
+
+    .doc-section h3 {
+      position: relative;
+      margin: 1.65rem 0 .6rem;
+      font-size: 1.12rem;
+      line-height: 1.35;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .doc-section h4 {
+      margin: 1.25rem 0 .4rem;
+      font-size: .95rem;
+      font-weight: 600;
+      color: var(--label);
+    }
+
+    .anchor {
+      margin-left: .4rem;
+      color: var(--muted);
+      font-weight: 400;
+      opacity: 0;
+      transition: opacity 120ms ease;
+    }
+    h2:hover .anchor, h3:hover .anchor, .anchor:focus { opacity: 1; text-decoration: none; }
+
+    .doc-section p, .doc-section li {
+      color: var(--prose);
+      font-size: .95rem;
+      line-height: 1.65;
+    }
+    .doc-section p { margin: .65rem 0; }
+    .doc-section ul, .doc-section ol { margin: .5rem 0 .85rem; padding-left: 1.35rem; }
+    .doc-section li { margin: .25rem 0; }
+    .doc-section strong { color: var(--text); }
+
+    /* Status badges */
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: .1rem .5rem;
+      font-family: var(--mono);
+      font-size: .7rem;
+      font-weight: 500;
+      border-radius: 999px;
+      text-transform: none;
+      letter-spacing: 0;
+      border: 1px solid transparent;
+    }
+    .badge.green {
+      color: #56d364;
+      background: rgba(63, 185, 80, 0.12);
+      border-color: rgba(63, 185, 80, 0.3);
+    }
+    .badge.amber {
+      color: #e3b341;
+      background: rgba(210, 153, 34, 0.12);
+      border-color: rgba(210, 153, 34, 0.32);
+    }
+    .badge.blue {
+      color: #79b8ff;
+      background: rgba(47, 129, 247, 0.12);
+      border-color: rgba(47, 129, 247, 0.3);
+    }
+    .badge.orange {
+      color: #ffa657;
+      background: rgba(240, 136, 62, 0.12);
+      border-color: rgba(240, 136, 62, 0.3);
+    }
+
+    /* Callouts */
+    .callout {
+      margin: 1rem 0 1.2rem;
+      padding: .85rem 1rem;
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-left: 3px solid var(--accent);
+      border-radius: 6px;
+      font-size: .92rem;
+      color: var(--prose);
+    }
+    .callout.warn { border-left-color: var(--orange); }
+    .callout.tip { border-left-color: var(--green); }
+    .callout.roadmap { border-left-color: var(--amber); }
+    .callout-title {
+      display: block;
+      margin-bottom: .25rem;
+      font-size: .82rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--text);
+    }
+    .callout.warn .callout-title { color: #ffa657; }
+    .callout.tip .callout-title { color: #56d364; }
+    .callout.roadmap .callout-title { color: #e3b341; }
+    .callout.info .callout-title { color: #79b8ff; }
+    .callout p { margin: 0; font-size: .9rem; }
+
+    /* Inline code & code blocks */
+    code {
+      font-family: var(--mono);
+      font-size: .84em;
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: 4px;
+      padding: .08rem .32rem;
+      color: var(--text);
+    }
+
+    .code-block {
+      margin: .95rem 0 1.2rem;
+      border: 1px solid var(--border-strong);
+      border-radius: 8px;
+      overflow: hidden;
+      background: var(--surface);
+    }
+
+    .code-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: .42rem .75rem;
+      background: #12171e;
+      border-bottom: 1px solid var(--border);
+      font-family: var(--mono);
+      font-size: .74rem;
+      color: var(--muted);
+    }
+
+    .copy-btn {
+      padding: .18rem .5rem;
+      font-family: var(--sans);
+      font-size: .74rem;
+      color: var(--label);
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: 5px;
+      cursor: pointer;
+      transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+    }
+    .copy-btn:hover { background: var(--surface-hover); color: var(--text); }
+    .copy-btn.copied {
+      color: #56d364;
+      border-color: rgba(63, 185, 80, 0.45);
+    }
+
+    pre {
+      margin: 0;
+      padding: .85rem 1rem;
+      overflow-x: auto;
+      font-family: var(--mono);
+      font-size: .82rem;
+      line-height: 1.55;
+      color: #e6edf3;
+    }
+    pre code {
+      background: none;
+      border: none;
+      padding: 0;
+      font-size: inherit;
+      color: inherit;
+    }
+
+    /* Tables */
+    .table-wrap {
+      margin: .95rem 0 1.2rem;
+      overflow-x: auto;
+      border: 1px solid var(--border-strong);
+      border-radius: 8px;
+      background: var(--bg);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: .86rem;
+    }
+
+    th, td {
+      text-align: left;
+      vertical-align: top;
+      padding: .52rem .75rem;
+      border-bottom: 1px solid var(--border);
+    }
+    tr:last-child td { border-bottom: none; }
+
+    th {
+      background: var(--surface);
+      color: var(--label);
+      font-weight: 600;
+      font-size: .8rem;
+      white-space: nowrap;
+    }
+
+    td { color: var(--prose); }
+    td.num, th.num {
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
+    /* Diagrams */
+    .diagram-card {
+      margin: 1rem 0 1.35rem;
+      padding: 1rem;
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: 8px;
+      overflow-x: auto;
+    }
+    .diagram-card svg {
+      display: block;
+      width: 100%;
+      height: auto;
+      min-width: 520px;
+    }
+    .diagram-caption {
+      margin-top: .6rem;
+      font-size: .8rem;
+      color: var(--muted);
+      text-align: center;
+    }
+
+    /* Metric strip */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(10.5rem, 1fr));
+      gap: .65rem;
+      margin: 1rem 0 1.2rem;
+    }
+    .kpi {
+      padding: .75rem .85rem;
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: 8px;
+    }
+    .kpi-val {
+      font-size: 1.2rem;
+      font-weight: 700;
+      color: var(--text);
+      font-variant-numeric: tabular-nums;
+      line-height: 1.25;
+    }
+    .kpi-lbl {
+      margin-top: .15rem;
+      font-size: .78rem;
+      color: var(--muted);
+    }
+
+    /* Parity bars */
+    .parity-bars {
+      margin: .9rem 0 1.1rem;
+      padding: .9rem 1rem;
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: 8px;
+    }
+    .pbar-row {
+      display: grid;
+      grid-template-columns: 7.5rem 1fr 7.2rem;
+      align-items: center;
+      gap: .65rem;
+      margin: .34rem 0;
+      font-size: .83rem;
+    }
+    .pbar-name { color: var(--prose); white-space: nowrap; }
+    .pbar-track {
+      height: .62rem;
+      background: var(--bg);
+      border-radius: 4px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+    }
+    .pbar-fill {
+      height: 100%;
+      border-radius: 3px;
+      background: var(--green);
+    }
+    .pbar-fill.mid { background: var(--amber); }
+    .pbar-fill.low { background: var(--orange); }
+    .pbar-num {
+      text-align: right;
+      color: var(--label);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      font-size: .8rem;
+    }
+
+    /* Pager & footer */
+    .pager {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: .85rem;
+      margin-top: 2.5rem;
+      padding-top: 1.5rem;
+      border-top: 1px solid var(--border);
+    }
+    .pager-card {
+      display: block;
+      padding: .85rem 1rem;
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: 8px;
+      color: var(--text);
+      transition: border-color 120ms ease, background 120ms ease;
+    }
+    .pager-card:hover {
+      background: var(--surface-hover);
+      border-color: var(--accent);
+      text-decoration: none;
+    }
+    .pager-card.next { text-align: right; }
+    .pager-dir {
+      display: block;
+      font-size: .74rem;
+      color: var(--muted);
+      margin-bottom: .15rem;
+    }
+    .pager-title {
+      font-size: .92rem;
+      font-weight: 600;
+      color: var(--link);
+    }
+
+    .doc-footer {
+      margin-top: 1.5rem;
+      padding-top: 1rem;
+      border-top: 1px solid var(--border);
+      font-size: .82rem;
+      color: var(--muted);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: .5rem 1rem;
+    }
+
+    /* Right TOC */
+    .toc {
+      position: sticky;
+      top: var(--topbar-h);
+      height: calc(100vh - var(--topbar-h));
+      overflow-y: auto;
+      padding: 1.75rem 1.25rem 2.5rem 1rem;
+      border-left: 1px solid var(--border);
+    }
+    .toc-title {
+      margin: 0 0 .6rem;
+      font-size: .72rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+    }
+    .toc-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+    }
+    .toc-list li { margin: .12rem 0; }
+    .toc-link {
+      display: block;
+      padding: .2rem 0 .2rem .65rem;
+      font-size: .8rem;
+      line-height: 1.35;
+      color: var(--muted);
+      border-left: 2px solid transparent;
+      transition: color 120ms ease, border-color 120ms ease;
+    }
+    .toc-link:hover { color: var(--text); text-decoration: none; }
+    .toc-link.sub { padding-left: 1.3rem; font-size: .76rem; }
+    .toc-link.active {
+      color: var(--link);
+      border-left-color: var(--accent);
+      font-weight: 500;
+    }
+
+    .muted { color: var(--muted); }
+    .small { font-size: .84rem; }
+
+    /* Responsive breakpoints */
+    @media (max-width: 78rem) {
+      .shell { grid-template-columns: 15.5rem minmax(0, 1fr); }
+      .toc { display: none; }
+      .content-wrap { padding: 1.75rem 2rem 4rem; }
+    }
+
+    @media (max-width: 60rem) {
+      .menu-btn { display: inline-flex; }
+      .brand-tag { display: none; }
+      .topnav a.hide-sm { display: none; }
+      .shell { grid-template-columns: minmax(0, 1fr); }
+      .sidebar {
+        position: fixed;
+        top: var(--topbar-h);
+        left: 0;
+        bottom: 0;
+        width: 17.5rem;
+        max-width: 85vw;
+        z-index: 30;
+        transform: translateX(-100%);
+        transition: transform 180ms ease;
+        box-shadow: 4px 0 24px rgba(0, 0, 0, 0.45);
+      }
+      .sidebar.open { transform: translateX(0); }
+      .content-wrap { padding: 1.5rem 1.25rem 3.5rem; }
+      .doc-hero h1 { font-size: 1.8rem; }
+      .pager { grid-template-columns: 1fr; }
+      .pager-card.next { text-align: left; }
+    }
+
+    @media (max-width: 34rem) {
+      .topbar-right { flex: 0 1 9.5rem; }
+      .pbar-row { grid-template-columns: 5.8rem 1fr 5.8rem; gap: .45rem; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="topbar-left">
+        <button class="menu-btn" id="menu-btn" type="button" aria-label="Toggle documentation navigation" aria-expanded="false" aria-controls="sidebar">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <line x1="4" y1="6" x2="20" y2="6"></line>
+            <line x1="4" y1="12" x2="20" y2="12"></line>
+            <line x1="4" y1="18" x2="20" y2="18"></line>
+          </svg>
+        </button>
+        <a class="brand" href="index.html">SmolMC <span class="brand-tag">MC 26.3 · p777</span></a>
+        <nav class="topnav" aria-label="Primary navigation">
+          <a href="index.html">Overview</a>
+          <a href="documentation.html" class="active" aria-current="page">Documentation</a>
+          <a href="https://github.com/BZ110/SmolMC" class="hide-sm">GitHub</a>
+        </nav>
+      </div>
+      <div class="topbar-right">
+        <div class="search-box">
+          <input id="doc-search" type="search" placeholder="Search docs…" aria-label="Search documentation sections">
+          <span class="search-kbd">/</span>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+
+  <div class="shell">
+    <aside class="sidebar" id="sidebar" aria-label="Documentation navigation">
+      <div class="sidebar-group" data-group="Getting Started">
+        <div class="sidebar-label">Getting Started</div>
+        <ul class="sidebar-list">
+          <li><a class="sidebar-link active" href="#overview">Overview &amp; Thesis</a></li>
+          <li><a class="sidebar-link" href="#quick-start">Quick Start &amp; CLI</a></li>
+          <li><a class="sidebar-link" href="#configuration">Configuration</a></li>
+        </ul>
+      </div>
+
+      <div class="sidebar-group" data-group="Java Integration">
+        <div class="sidebar-label">Java Integration</div>
+        <ul class="sidebar-list">
+          <li><a class="sidebar-link" href="#java-architecture">Local IPC Design <span class="sidebar-pill">Core</span></a></li>
+          <li><a class="sidebar-link" href="#java-setup">Setup &amp; Security</a></li>
+          <li><a class="sidebar-link" href="#java-sdk-api">SDK 0.6.0 Reference</a></li>
+          <li><a class="sidebar-link" href="#java-wire-budgets">Wire Protocol &amp; Latency</a></li>
+          <li><a class="sidebar-link" href="#java-example">TinyArena Example</a></li>
+        </ul>
+      </div>
+
+      <div class="sidebar-group" data-group="Plugins &amp; Ecosystem">
+        <div class="sidebar-label">Plugins &amp; Ecosystem</div>
+        <ul class="sidebar-list">
+          <li><a class="sidebar-link" href="#plugin-model">Plugin Model &amp; Modes</a></li>
+          <li><a class="sidebar-link" href="#bukkit-compatibility">Bukkit / Paper Stance</a></li>
+          <li><a class="sidebar-link" href="#sdk-roadmap">SDK Surface Roadmap</a></li>
+        </ul>
+      </div>
+
+      <div class="sidebar-group" data-group="Architecture &amp; Features">
+        <div class="sidebar-label">Architecture &amp; Features</div>
+        <ul class="sidebar-list">
+          <li><a class="sidebar-link" href="#architecture">Crate Map &amp; Invariants</a></li>
+          <li><a class="sidebar-link" href="#worlds-cow">Worlds &amp; COW Lifecycle</a></li>
+          <li><a class="sidebar-link" href="#gameplay">Gameplay &amp; Persistence</a></li>
+        </ul>
+      </div>
+
+      <div class="sidebar-group" data-group="Performance &amp; Validation">
+        <div class="sidebar-label">Performance &amp; Validation</div>
+        <ul class="sidebar-list">
+          <li><a class="sidebar-link" href="#benchmarks">Release Benchmarks</a></li>
+          <li><a class="sidebar-link" href="#scale-soak">Scale Stress &amp; Soak</a></li>
+          <li><a class="sidebar-link" href="#parity-method">Parity &amp; Method</a></li>
+        </ul>
+      </div>
+
+      <div class="sidebar-empty" id="sidebar-empty">No matching sections. Press Esc to reset.</div>
+    </aside>
+
+    <main class="content-wrap">
+      <article class="content" id="doc-content">
+        <div class="doc-hero">
+          <div class="doc-eyebrow">
+            <span class="badge green">Protocol 777 · MC 26.3</span>
+            <span class="badge blue">Java SDK 0.6.0 · Schema 1.5</span>
+            <span class="badge amber">Checkpoint m4b-validated</span>
+          </div>
+          <h1>SmolMC Documentation</h1>
+          <p class="doc-lead">Complete engineering guide for SmolMC—a standalone Rust Minecraft Java Edition 26.3 server built for dense, zero-idle arena fleets, paired with an optional out-of-process Java SDK over authenticated local IPC.</p>
+          <div class="quick-cards">
+            <a class="qcard" href="#java-architecture">
+              <strong>Java Integration</strong>
+              <span>Optional Unix IPC bridge, SDK 0.6.0 API reference, security model, and TinyArena example.</span>
+            </a>
+            <a class="qcard" href="#plugin-model">
+              <strong>Plugins &amp; Compatibility</strong>
+              <span>Four compatibility layers, why unmodified Bukkit JARs differ, and the SDK roadmap.</span>
+            </a>
+            <a class="qcard" href="#benchmarks">
+              <strong>Performance &amp; Soak</strong>
+              <span>Measured RSS, 1M+ pos/s fan-out, 20k parked worlds, and 8-hour Alpine Linux soak data.</span>
+            </a>
+          </div>
+        </div>
+
+        <!-- 1. GETTING STARTED -->
+        <section class="doc-section" id="overview">
+          <div class="section-kicker">Getting Started <span class="badge green">Implemented</span></div>
+          <h2>Overview &amp; Product Thesis <a class="anchor" href="#overview" aria-label="Link to Overview">#</a></h2>
+          <p><strong>SmolMC</strong> is an experimental standalone <strong>Rust</strong> server targeting <strong>Minecraft Java Edition 26.3 (protocol 777)</strong>. It is designed primarily for minigame networks, small arenas, lobbies, and low-cost hosts that need to run many independent worlds inside a single process without paying per-match JVM or tick-loop overhead.</p>
+          <p>Instead of launching one server process per match, one SmolMC process hosts up to 4,096 shipped worlds (and 20,000 in isolated lifecycle probes) that share immutable terrain templates while keeping their own sparse copy-on-write (COW) block and light edits. A world with no players in it is <strong>parked</strong>: it owns no simulation loop, no timer, no thread, and no background scan.</p>
+
+          <div class="kpi-grid">
+            <div class="kpi"><div class="kpi-val">10.67 MiB</div><div class="kpi-lbl">Idle RSS (1 thread)</div></div>
+            <div class="kpi"><div class="kpi-val">1,033,468/s</div><div class="kpi-lbl">Pos packets/s (256 in 1 world)</div></div>
+            <div class="kpi"><div class="kpi-val">1.92 MiB</div><div class="kpi-lbl">Added RSS for 4,096 empty worlds</div></div>
+            <div class="kpi"><div class="kpi-val">59.54 &micro;s</div><div class="kpi-lbl">Java IPC round-trip (p50)</div></div>
+          </div>
+
+          <h3>How SmolMC compares to the ecosystem</h3>
+          <p>SmolMC does not claim that traditional Java servers are slow in every workload. Paper and Folia are mature, heavily optimized servers; Pumpkin, FerrumC, Valence, and Minestom each solve overlapping parts of the problem:</p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Project</th>
+                  <th>Stack</th>
+                  <th>How SmolMC differs</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>Paper / Folia</strong></td>
+                  <td>Java (JVM)</td>
+                  <td>Full plugin ecosystem and region-threaded survival parity. SmolMC trades Bukkit JAR compatibility for minimal per-world idle cost and an optional out-of-process Java bridge.</td>
+                </tr>
+                <tr>
+                  <td><strong>Minestom</strong></td>
+                  <td>Java (JVM)</td>
+                  <td>Strong DX reference with lightweight instances. Notably, Minestom's <code>SharedInstance</code> allows writes to affect parent/siblings; SmolMC isolates instance writes by default via immutable templates + COW overlays.</td>
+                </tr>
+                <tr>
+                  <td><strong>Pumpkin</strong></td>
+                  <td>Rust</td>
+                  <td>Modular, multithreaded Rust server with rich world formats and WASM/plugin exploration—major overlapping goals, not monolithic or idle-heavy.</td>
+                </tr>
+                <tr>
+                  <td><strong>FerrumC / Valence</strong></td>
+                  <td>Rust</td>
+                  <td>Experimental server/framework precedents targeting different versions and API styles. SmolMC pins specifically to protocol 777 (26.3) with evidence-gated milestones.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="callout info">
+            <span class="callout-title">Core Design Principles</span>
+            <p>Features are off by default; minimum protocol duties stay on. Source Anvil saves are strictly read-only. Client input is never trusted. Optional Java integration never runs on Rust's networking or replication hot path.</p>
+          </div>
+        </section>
+
+        <section class="doc-section" id="quick-start">
+          <div class="section-kicker">Getting Started <span class="badge green">Implemented</span></div>
+          <h2>Quick Start &amp; CLI Reference <a class="anchor" href="#quick-start" aria-label="Link to Quick Start">#</a></h2>
+          <p>The repository pins <strong>Rust 1.99.1</strong> via <code>rust-toolchain.toml</code> and requires system OpenSSL development headers plus <code>pkg-config</code>. The Rust server never requires or launches a JVM.</p>
+
+          <ul>
+            <li><strong>Debian / Ubuntu:</strong> <code>build-essential pkg-config libssl-dev</code></li>
+            <li><strong>macOS (Homebrew):</strong> <code>pkgconf openssl@3</code></li>
+            <li><strong>Alpine Linux (musl):</strong> <code>build-base pkgconf openssl-dev</code> (build with <code>RUSTFLAGS='-C target-feature=-crt-static'</code> for system OpenSSL linking)</li>
+          </ul>
+
+          <div class="code-block">
+            <div class="code-header"><span>sh — Build, test &amp; run</span><button class="copy-btn" type="button">Copy</button></div>
+            <pre><code>cargo build --release --locked
+cargo test --workspace --locked
+cargo clippy --workspace --all-targets --locked -- -D warnings
+target/release/smolmc</code></pre>
+          </div>
+
+          <p>Add <code>127.0.0.1:25565</code> in a signed-in <strong>Minecraft Java Edition 26.3</strong> client's Multiplayer menu. SmolMC enforces online-mode Mojang session verification—there is no offline mode, proxy identity forwarding, or CLI credential input.</p>
+
+          <h3>Common launch recipes</h3>
+          <div class="code-block">
+            <div class="code-header"><span>sh — Common server profiles</span><button class="copy-btn" type="button">Copy</button></div>
+            <pre><code># Two read-only stone arenas with connection tracing
+target/release/smolmc --instances 2 --world-profile read-only --bind 127.0.0.1:25565 --trace-connections
+
+# Generated islands world with crafting, PvP, and autosave
+target/release/smolmc --generate islands --world-profile build --pvp on \
+  --inventory-policy items-keep --crafting --world-save ./arena-save --autosave-secs 120
+
+# Imported Anvil crop with explicit bounds (source save stays read-only)
+target/release/smolmc --import-world /path/to/world \
+  --import-bounds -16,-64,-80,48,320,-16 --world-profile build \
+  --pvp on --inventory-policy items-keep --bind 127.0.0.1:25568</code></pre>
+          </div>
+
+          <h3>CLI options reference</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Flag</th><th>Value / Range</th><th>Purpose</th></tr>
+              </thead>
+              <tbody>
+                <tr><td><code>--bind</code></td><td><code>IP:PORT</code></td><td>Listener address (supports <code>[::1]:25565</code> and port <code>0</code>). Overrides <code>server-ip</code>/<code>server-port</code>.</td></tr>
+                <tr><td><code>--properties</code></td><td><code>PATH</code></td><td>Path to vanilla-format <code>server.properties</code> (default: working directory).</td></tr>
+                <tr><td><code>--instances</code></td><td><code>1..4096</code></td><td>Initial arena count (default <code>1</code>); joins route round-robin.</td></tr>
+                <tr><td><code>--world-profile</code></td><td><code>editable|build|read-only</code></td><td>World mutation profile (default <code>editable</code>). Use <code>build</code> for in-game block edits.</td></tr>
+                <tr><td><code>--generate</code></td><td><code>flat|void|islands</code></td><td>Built-in procedural template preset instead of the virtual stone slab or Anvil import.</td></tr>
+                <tr><td><code>--import-world</code></td><td><code>DIR</code></td><td>Read-only Anvil source directory. Pair with <code>--import-bounds</code> and optionally <code>--import-remove-unsupported</code>.</td></tr>
+                <tr><td><code>--import-bounds</code></td><td><code>minx,miny,minz,maxx,maxy,maxz</code></td><td>Six integers defining the imported arena crop volume.</td></tr>
+                <tr><td><code>--pvp</code></td><td><code>on|off</code></td><td>Opt-in authoritative arena combat, death, and respawn.</td></tr>
+                <tr><td><code>--arena-spawn</code></td><td><code>x,y,z</code></td><td>Explicit spawn coordinates for the arena.</td></tr>
+                <tr><td><code>--inventory-policy</code></td><td><code>arena-kit|items-keep|items-clear</code></td><td>Counted inventory, drops, armor, and durability behavior.</td></tr>
+                <tr><td><code>--crafting</code></td><td>flag</td><td>Enable 2&times;2 inventory crafting, 3&times;3 crafting tables, recipe book, and craftable chests/furnaces.</td></tr>
+                <tr><td><code>--storage-chest</code></td><td><code>x,y,z</code></td><td>Optional pre-placed shared chest anchor inside the imported crop.</td></tr>
+                <tr><td><code>--furnace</code></td><td><code>x,y,z</code></td><td>Optional pre-placed V4 furnace anchor inside the imported crop.</td></tr>
+                <tr><td><code>--world-save</code></td><td><code>DIR</code></td><td>Unix checkpoint directory (outside source world). Trigger manually with <code>SIGUSR1</code> or <code>/save-all</code>.</td></tr>
+                <tr><td><code>--autosave-secs</code></td><td><code>1..86400</code></td><td>Periodic checkpoint interval (disabled when omitted or paused with <code>/save-off</code>).</td></tr>
+                <tr><td><code>--bridge-dir</code></td><td><code>NEW_PATH</code></td><td>Create an exclusive private Unix IPC directory for the optional Java SDK bridge.</td></tr>
+                <tr><td><code>--bridge-access</code></td><td><code>observe|control</code></td><td>Bridge permission grant (default <code>observe</code>; set <code>control</code> explicitly for mutations).</td></tr>
+                <tr><td><code>--ops-file</code></td><td><code>PATH</code></td><td>Vanilla <code>ops.json</code> file loaded and persisted on operator changes.</td></tr>
+                <tr><td><code>--op-permission-level</code></td><td><code>1..4</code></td><td>Overrides <code>op-permission-level</code> from <code>server.properties</code>.</td></tr>
+                <tr><td><code>--gamemode</code></td><td><code>survival|creative|adventure|spectator</code></td><td>Overrides default world <code>gamemode</code> from <code>server.properties</code>.</td></tr>
+                <tr><td><code>--console</code></td><td>flag</td><td>Enable stdin operator command console.</td></tr>
+                <tr><td><code>--join-attack-charge</code></td><td><code>0..20</code></td><td>Initial attack-strength ticks on join/respawn (<code>0</code> = vanilla, <code>20</code> = legacy full charge).</td></tr>
+                <tr><td><code>--item-patch-capacity</code></td><td><code>16..65535</code></td><td>Deduplicated item component patch table cap (default <code>4096</code>).</td></tr>
+                <tr><td><code>--max-items-per-world</code> / <code>--max-items-shared</code></td><td>integer</td><td>Override dropped item entity limits (defaults: <code>1024</code>/world, <code>8192</code> shared).</td></tr>
+                <tr><td><code>--trace-connections</code></td><td>flag</td><td>Opt-in ID/phase/packet metadata logging (never logs keys, tokens, or payloads).</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="doc-section" id="configuration">
+          <div class="section-kicker">Getting Started <span class="badge green">Implemented</span></div>
+          <h2>Configuration (<code>server.properties</code>) <a class="anchor" href="#configuration" aria-label="Link to Configuration">#</a></h2>
+          <p>SmolMC reads and writes a vanilla 26.3 Java <code>Properties</code> file (<code>server.properties</code> or <code>--properties PATH</code>), including UTF-8 with ISO-8859-1 fallback, escaping, and sorted keys. On startup it logs any parsed-but-unimplemented keys under <code>not_honoured=</code>. CLI flags override the file without mutating it.</p>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Key</th><th>Default</th><th>SmolMC behavior</th></tr>
+              </thead>
+              <tbody>
+                <tr><td><code>server-ip</code> / <code>server-port</code></td><td>loopback / <code>25565</code></td><td><strong>Honoured.</strong> Empty <code>server-ip</code> binds <code>127.0.0.1</code> (loopback-first policy), not <code>0.0.0.0</code>.</td></tr>
+                <tr><td><code>max-players</code></td><td><code>20</code></td><td><strong>Honoured.</strong> Shown in Login, status ping, and <code>/list</code>. Hard internal ceiling is 512 sessions.</td></tr>
+                <tr><td><code>gamemode</code></td><td><code>survival</code></td><td><strong>Honoured.</strong> Default mode for every world; updated by <code>/defaultgamemode</code>.</td></tr>
+                <tr><td><code>difficulty</code></td><td><code>easy</code></td><td><strong>Honoured.</strong> Applied on startup; saved back by <code>/difficulty</code>.</td></tr>
+                <tr><td><code>view-distance</code></td><td><code>10</code></td><td><strong>Honoured.</strong> Clamped 2..32 with a fixed 600-byte toroidal sent-chunk bitset per player.</td></tr>
+                <tr><td><code>simulation-distance</code></td><td><code>10</code></td><td><strong>Honoured</strong> in Login metadata. Zero-idle worlds do not simulate unloaded chunks.</td></tr>
+                <tr><td><code>spawn-protection</code></td><td><code>16</code></td><td><strong>Honoured.</strong> Exempts operators; disabled if op list is empty or radius &le; 0.</td></tr>
+                <tr><td><code>white-list</code> / <code>enforce-whitelist</code></td><td><code>false</code> / <code>false</code></td><td><strong>Honoured.</strong> SmolMC defaults <code>white-list=false</code> because <code>whitelist.json</code> is not yet persisted.</td></tr>
+                <tr><td><code>allow-flight</code></td><td><code>false</code></td><td><strong>Honoured.</strong> Disconnects floating survival/adventure players on the 81st tick when <code>false</code>.</td></tr>
+                <tr><td><code>entity-broadcast-range-percentage</code></td><td><code>100</code></td><td><strong>Honoured.</strong> Clamped 10..1000; scales player (512), mob (160), and item (96) tracking distances.</td></tr>
+                <tr><td><code>network-compression-threshold</code></td><td><code>256</code></td><td><strong>Honoured.</strong> Negative values disable compression.</td></tr>
+                <tr><td><code>max-world-size</code></td><td><code>29999984</code></td><td><strong>Honoured.</strong> Clamps world border radius (1..29999984).</td></tr>
+                <tr><td><code>online-mode</code></td><td><code>true</code></td><td><strong>Enforced true.</strong> Setting <code>false</code> logs a warning and still verifies Mojang accounts.</td></tr>
+                <tr><td><code>op-permission-level</code></td><td><code>4</code></td><td><strong>Honoured.</strong> Level granted by <code>/op</code> (clamped 0..4).</td></tr>
+                <tr><td><code>enable-status</code> / <code>motd</code></td><td><code>true</code> / <code>A Minecraft Server</code></td><td><strong>Honoured.</strong> Controls status ping replies and description text.</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="muted small">Legacy keys removed in 26.3 (such as <code>pvp</code>, <code>allow-nether</code>, and <code>spawn-monsters</code>) are preserved as not honoured; configure them per world with <code>/gamerule</code>. See <a href="https://github.com/BZ110/SmolMC/blob/main/docs/SERVER_PROPERTIES.md">docs/SERVER_PROPERTIES.md</a> for the complete key table.</p>
+        </section>
+
+        <!-- 2. JAVA INTEGRATION (FEATURED DEEP DIVE) -->
+        <section class="doc-section" id="java-architecture">
+          <div class="section-kicker">Java Integration <span class="badge green">Implemented · SDK 0.6.0 / Schema 1.5</span></div>
+          <h2>Why Out-of-Process Local IPC? <a class="anchor" href="#java-architecture" aria-label="Link to Local IPC Design">#</a></h2>
+          <p>SmolMC's Java integration lets developers control arenas, players, UI, mobs, and commands using ergonomic, typed Java 17+ APIs—<strong>without contaminating the Rust hot path or forcing a JVM on Rust-only deployments</strong>. The design is recorded in <a href="https://github.com/BZ110/SmolMC/blob/main/decisions/ADR-008-m2c-optional-java-ipc.md">ADR-008</a> and <a href="https://github.com/BZ110/SmolMC/blob/main/docs/M2C_BRIDGE_CONTRACT.md">docs/M2C_BRIDGE_CONTRACT.md</a>.</p>
+
+          <div class="diagram-card">
+            <svg viewBox="0 0 760 220" role="img" aria-label="Architecture diagram showing Minecraft 26.3 clients connecting over TCP to the SmolMC Rust core, which communicates optionally over an authenticated Unix domain socket with a separate Java SDK process">
+              <defs>
+                <marker id="arr-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#58a6ff"></path>
+                </marker>
+                <marker id="arr-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#3fb950"></path>
+                </marker>
+              </defs>
+
+              <!-- Clients -->
+              <rect x="14" y="42" width="142" height="136" rx="8" fill="#0d1117" stroke="#30363d" stroke-width="1.5"/>
+              <text x="85" y="72" text-anchor="middle" fill="#e6edf3" font-size="13" font-weight="600">MC 26.3 Clients</text>
+              <text x="85" y="92" text-anchor="middle" fill="#7d8590" font-size="11">Protocol 777</text>
+              <rect x="30" y="108" width="110" height="24" rx="4" fill="#161b22" stroke="#21262d"/>
+              <text x="85" y="124" text-anchor="middle" fill="#9da7b3" font-size="10.5">AES-CFB8 + zlib</text>
+              <rect x="30" y="138" width="110" height="24" rx="4" fill="#161b22" stroke="#21262d"/>
+              <text x="85" y="154" text-anchor="middle" fill="#9da7b3" font-size="10.5">Mojang Auth</text>
+
+              <!-- TCP arrow -->
+              <line x1="158" y1="110" x2="218" y2="110" stroke="#58a6ff" stroke-width="1.8" marker-start="url(#arr-blue)" marker-end="url(#arr-blue)"/>
+              <text x="188" y="98" text-anchor="middle" fill="#58a6ff" font-size="10" font-family="monospace">TCP</text>
+              <text x="188" y="126" text-anchor="middle" fill="#7d8590" font-size="9.5">20Hz Play</text>
+
+              <!-- Rust Core -->
+              <rect x="220" y="20" width="235" height="180" rx="8" fill="#0d1117" stroke="#2f81f7" stroke-width="1.8"/>
+              <text x="337" y="46" text-anchor="middle" fill="#e6edf3" font-size="13.5" font-weight="700">SmolMC Rust Core</text>
+              <text x="337" y="63" text-anchor="middle" fill="#7d8590" font-size="10.5">1 async thread · no unsafe · ~10.7 MiB idle</text>
+
+              <rect x="236" y="76" width="96" height="32" rx="4" fill="#161b22" stroke="#30363d"/>
+              <text x="284" y="96" text-anchor="middle" fill="#c9d1d9" font-size="10.5">network / auth</text>
+              <rect x="342" y="76" width="96" height="32" rx="4" fill="#161b22" stroke="#30363d"/>
+              <text x="390" y="96" text-anchor="middle" fill="#c9d1d9" font-size="10.5">sessions / pvp</text>
+              <rect x="236" y="116" width="96" height="32" rx="4" fill="#161b22" stroke="#30363d"/>
+              <text x="284" y="136" text-anchor="middle" fill="#c9d1d9" font-size="10.5">world COW</text>
+              <rect x="342" y="116" width="96" height="32" rx="4" fill="#161b22" stroke="#30363d"/>
+              <text x="390" y="136" text-anchor="middle" fill="#c9d1d9" font-size="10.5">chunks / light</text>
+              <rect x="236" y="156" width="202" height="30" rx="4" fill="#121e16" stroke="#3fb950" stroke-width="1"/>
+              <text x="337" y="175" text-anchor="middle" fill="#56d364" font-size="10.5" font-family="monospace">smolmc-bridge (opt-in)</text>
+
+              <!-- IPC arrow -->
+              <line x1="457" y1="110" x2="541" y2="110" stroke="#3fb950" stroke-width="1.8" stroke-dasharray="4 3" marker-start="url(#arr-green)" marker-end="url(#arr-green)"/>
+              <text x="499" y="88" text-anchor="middle" fill="#56d364" font-size="10" font-weight="600">Unix Socket</text>
+              <text x="499" y="101" text-anchor="middle" fill="#9da7b3" font-size="9.5" font-family="monospace">Schema 1.5</text>
+              <text x="499" y="126" text-anchor="middle" fill="#7d8590" font-size="9.2">0700 / 0600</text>
+              <text x="499" y="139" text-anchor="middle" fill="#7d8590" font-size="9.2">32B token</text>
+
+              <!-- Java sidecar -->
+              <rect x="543" y="32" width="202" height="156" rx="8" fill="#0d1117" stroke="#3fb950" stroke-width="1.5" stroke-dasharray="5 3"/>
+              <text x="644" y="58" text-anchor="middle" fill="#e6edf3" font-size="13" font-weight="600">Optional Java Process</text>
+              <text x="644" y="75" text-anchor="middle" fill="#7d8590" font-size="10">Java 17+ · Zero deps · Not started if off</text>
+              <rect x="560" y="90" width="168" height="28" rx="4" fill="#161b22" stroke="#30363d"/>
+              <text x="644" y="108" text-anchor="middle" fill="#79b8ff" font-size="10.5" font-family="monospace">smolmc-sdk-0.6.0.jar</text>
+              <rect x="560" y="124" width="168" height="26" rx="4" fill="#161b22" stroke="#21262d"/>
+              <text x="644" y="141" text-anchor="middle" fill="#c9d1d9" font-size="10.5">CompletableFuture proxies</text>
+              <rect x="560" y="154" width="168" height="22" rx="4" fill="#161b22" stroke="#21262d"/>
+              <text x="644" y="169" text-anchor="middle" fill="#9da7b3" font-size="10">Your game / arena logic</text>
+            </svg>
+            <div class="diagram-caption">Rust owns gameplay, sockets, world state, and security. Java interacts through typed async handles and bounded cold event snapshots.</div>
+          </div>
+
+          <h3>Zero JVM overhead &amp; crash isolation</h3>
+          <ul>
+            <li><strong>Bridge OFF:</strong> No JVM is launched, no Unix socket listener binds, no event ring allocates, and no per-player Java message queue exists. Measured bridge-off delta in the M2C report was just <strong>144 KiB</strong> of Rust RSS.</li>
+            <li><strong>Bridge ON:</strong> Rust creates one lightweight listener and a 128-entry broadcast ring—still <strong>no per-world thread or tick</strong>. Java runs in its own OS process; its JVM memory is accounted honestly and separately (measured at <strong>84.39 MiB</strong> RSS warmed idle, <strong>55.67 MiB</strong> RSS during active 128-player Play observation).</li>
+            <li><strong>Fault boundary:</strong> A killed, frozen, or exception-throwing JVM cannot hold a Rust world lock, block packet I/O, or tear down Minecraft player sessions. Disconnecting automatically releases that peer's command registrations; committed worlds remain intact.</li>
+          </ul>
+
+          <h3>Why local IPC before JNI or Panama?</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Approach</th><th>Benefits</th><th>Costs / Risks</th><th>SmolMC Choice</th></tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>Java SDK &rarr; Local IPC &rarr; Rust</strong></td>
+                  <td>Process isolation, zero JVM when off, versioned binary contract, simple crash recovery</td>
+                  <td>Serialization latency, separate sidecar RAM, requires batched APIs</td>
+                  <td><span class="badge green">Default design</span></td>
+                </tr>
+                <tr>
+                  <td><strong>Java + JNI &rarr; Rust cdylib</strong></td>
+                  <td>Lower call overhead, synchronous fa&ccedil;ade possible</td>
+                  <td>Safety/lifetime hazards, native fault crashes JVM, JVM always resident</td>
+                  <td>Study later</td>
+                </tr>
+                <tr>
+                  <td><strong>Java FFM / Panama &rarr; Rust ABI</strong></td>
+                  <td>Modern native access, less glue than JNI</td>
+                  <td>Raw ABI contracts, ownership hazards, Java version coupling</td>
+                  <td>Study later</td>
+                </tr>
+                <tr>
+                  <td><strong>Embedded JVM inside Rust</strong></td>
+                  <td>Single-process launch ergonomics</td>
+                  <td>Large idle footprint, crash coupling, complex runtime ownership</td>
+                  <td>Not first choice</td>
+                </tr>
+                <tr>
+                  <td><strong>HTTP REST API</strong></td>
+                  <td>Simple cross-language integration</td>
+                  <td>Encoding overhead &amp; latency unsuitable for frequent arena control</td>
+                  <td>Management only</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="muted small">Key trade-off: IPC is a poor fit for synchronous per-block calls inside a tight loop. SmolMC's Java API intentionally enforces <strong>batched operations</strong> (up to 4,096 blocks/call), cold snapshots, and <code>CompletableFuture</code> composition.</p>
+        </section>
+
+        <section class="doc-section" id="java-setup">
+          <div class="section-kicker">Java Integration <span class="badge green">Implemented</span></div>
+          <h2>Enabling, Security &amp; Running the SDK <a class="anchor" href="#java-setup" aria-label="Link to Java Setup">#</a></h2>
+          <p>The Java SDK targets <strong>Java 17+</strong> source and bytecode with <strong>zero third-party runtime dependencies</strong>. Running <code>scripts/java-check.sh</code> compiles the SDK with <code>-Xlint:all -Werror</code>, packages <code>target/java/smolmc-sdk-0.6.0.jar</code>, and runs the integration suite against your built Rust binary.</p>
+
+          <div class="code-block">
+            <div class="code-header"><span>sh — Compile SDK &amp; run TinyArena</span><button class="copy-btn" type="button">Copy</button></div>
+            <pre><code># 1. Compile the SDK JAR and run Java integration tests
+scripts/java-check.sh
+
+# 2a. Launch mode: Java spawns and owns one Rust child on a free loopback port
+java -cp target/java/classes TinyArena target/release/smolmc
+
+# 2b. Attach mode: start Rust separately with an exclusive new bridge directory
+target/release/smolmc --bind 127.0.0.1:25565 \
+  --bridge-dir /tmp/smolmc-ipc-new --bridge-access control</code></pre>
+          </div>
+
+          <h3>Access grants &amp; credential security</h3>
+          <ul>
+            <li><strong>Exclusive bootstrap directory:</strong> <code>--bridge-dir</code> must not already exist (its parent must). SmolMC creates it with mode <code>0700</code>, containing a mode <code>0600</code> Unix socket (<code>socket</code>) and a mode <code>0600</code> 32-byte OpenSSL-generated random secret (<code>token</code>).</li>
+            <li><strong>Constant-time authentication:</strong> The Java SDK verifies directory/token POSIX permissions (refusing group/other access and symlinks), performs the handshake within a 5-second bound (2s server-side), and zeroes the token buffer in memory immediately after sending. No credentials ever appear in CLI flags, env vars, or logs.</li>
+            <li><strong><code>observe</code> vs <code>control</code>:</strong> Default access is <code>observe</code> (read-only snapshots and lifecycle event subscriptions). Mutations, messages, transfers, UI commands, mob spawning, and command registration require explicit <code>--bridge-access control</code>. Grants apply uniformly per listener credential—do not expose a control credential to untrusted same-OS-user processes.</li>
+            <li><strong>Startup lifetime:</strong> The bridge must be enabled before Play membership; late enabling is rejected. Graceful Rust shutdown removes the socket, token, and directory. After a <code>SIGKILL</code>/crash, verify the process is stopped before removing the stale directory; SmolMC never unlinks or hijacks an existing socket.</li>
+          </ul>
+
+          <h3><code>launch()</code> vs <code>attach()</code></h3>
+          <p><code>MinecraftRustServer.attach(Path directory)</code> connects to an already-running server; calling <code>close()</code> disconnects only that peer. <code>MinecraftRustServer.launch(Path executable)</code> spawns exactly one Rust child bound to <code>127.0.0.1:0</code> with a temporary private IPC directory and returns a <code>LaunchedServer</code> exposing <code>.server()</code>, <code>.process()</code>, and <code>.directory()</code> (where <code>server.log</code> remains for diagnostics). Closing a <code>LaunchedServer</code> sends <code>SIGTERM</code> and waits up to 5 seconds before forced termination.</p>
+
+          <div class="callout warn">
+            <span class="callout-title">Threading Rule for CompletableFuture Callbacks</span>
+            <p>All SDK operations return <code>CompletableFuture</code>. Chained actions may execute on the SDK's 2 completion workers or the calling thread. <strong>Never block waiting for another SDK future inside an SDK completion or event callback</strong>—always compose with <code>thenCompose</code>, and offload blocking application I/O to your own executor.</p>
+          </div>
+        </section>
+
+        <section class="doc-section" id="java-sdk-api">
+          <div class="section-kicker">Java Integration <span class="badge green">SDK 0.6.0 · Schema 1.5</span></div>
+          <h2>Java SDK API Reference <a class="anchor" href="#java-sdk-api" aria-label="Link to SDK API Reference">#</a></h2>
+          <p>Source: <a href="https://github.com/BZ110/SmolMC/blob/main/java/sdk/src/main/java/dev/smolmc/MinecraftRustServer.java"><code>java/sdk/src/main/java/dev/smolmc/MinecraftRustServer.java</code></a>. Every handle is a typed, immutable Java <code>record</code> stamped with the server incarnation UUID so stale cross-restart handles fail before leaving the SDK.</p>
+
+          <h3>Core handles &amp; snapshot records</h3>
+          <ul>
+            <li><code>WorldHandle(UUID serverId, long id, long generation)</code> — Resetting a world increments <code>generation</code>; callers must replace the old handle.</li>
+            <li><code>PlayerHandle(UUID serverId, int entityId, UUID uuid)</code> — Session-scoped identity using a monotonic, non-recycled entity ID. Reconnecting produces a new handle even for the same account.</li>
+            <li><code>Player(PlayerHandle handle, String name, WorldHandle world)</code> — Cold identity snapshot.</li>
+            <li><code>WorldResources(WorldState state, boolean editable, long players, long edits, long modifiedChunks, long overlayChargedBytes, long ownedTasks, long ownedTimers)</code> — Live resource accounting for a world (<code>state</code> is <code>Ready</code>, <code>Active</code>, or <code>Parked</code>).</li>
+            <li><code>CombatState(float health, boolean dead, int selectedSlot, int mainHandItemId, int offHandItemId)</code> — Authoritative combat snapshot (PvP-enabled sessions only).</li>
+            <li><code>InventoryState(int revision, int selectedSlot, List&lt;ItemStack&gt; slots, ItemStack cursor, float armor, float toughness)</code> — 46-slot immutable inventory snapshot (including armor slots 5..8), cursor stack, and armor values.</li>
+            <li><code>BlockState(int protocolId, String name, String properties, boolean fullCube)</code> — Block-state metadata lookup.</li>
+          </ul>
+
+          <h3><code>templates()</code> &amp; <code>worlds()</code></h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Method</th><th>Op</th><th>Schema</th><th>Notes</th></tr>
+              </thead>
+              <tbody>
+                <tr><td><code>templates().configured()</code></td><td class="num">20</td><td>1.2+</td><td>Returns the operator-configured immutable template (<code>stone_flat</code> or <code>imported</code>).</td></tr>
+                <tr><td><code>templates().load(name)</code></td><td class="num">—</td><td>1.0+</td><td>Verifies the configured template matches <code>name</code>; never loads arbitrary paths from Java.</td></tr>
+                <tr><td><code>worlds().defaultWorld()</code></td><td class="num">1</td><td>1.0+</td><td>Returns the initial world handle.</td></tr>
+                <tr><td><code>worlds().list()</code></td><td class="num">18</td><td>1.0+</td><td>Lists up to 4,096 live world handles.</td></tr>
+                <tr><td><code>worlds().create(template, Profile)</code></td><td class="num">2</td><td>1.0+</td><td>Profiles: <code>READ_ONLY</code>, <code>EDITABLE</code>, <code>BUILD</code> (1.2+). Adds to round-robin join routes.</td></tr>
+                <tr><td><code>worlds().cloneWorld(w)</code></td><td class="num">3</td><td>1.0+</td><td>Shares immutable base chunks and current snapshot via COW; future edits stay isolated.</td></tr>
+                <tr><td><code>worlds().reset(w)</code></td><td class="num">4</td><td>1.0+</td><td>Rejects occupied worlds (<code>OCCUPIED</code>). Returns fresh handle with incremented generation.</td></tr>
+                <tr><td><code>worlds().destroy(w)</code> / <code>park(w)</code></td><td class="num">5 / 6</td><td>1.0+</td><td>Destroy rejects occupied worlds; park drops terrain watches with zero idle cost.</td></tr>
+                <tr><td><code>worlds().resources(w)</code></td><td class="num">7</td><td>1.0+</td><td>Returns <code>WorldResources</code> including edit count, overlay charges, tasks, and timers.</td></tr>
+                <tr><td><code>worlds().editBatch(w, edits)</code></td><td class="num">8</td><td>1.0+</td><td>Transactional &le;4,096 buried Air/Stone edits (<code>-64 &le; y &lt; 63</code>, x/z &plusmn;100,000). Last-write-wins.</td></tr>
+                <tr><td><code>worlds().readBlocks(w, positions)</code></td><td class="num">9</td><td>1.0+</td><td>Batch read &le;4,096 positions (<code>-64..319</code>) as <code>Material.AIR</code> / <code>STONE</code>.</td></tr>
+                <tr><td><code>worlds().state(protocolId)</code></td><td class="num">21</td><td>1.2+</td><td>Looks up supported protocol-777 block-state metadata.</td></tr>
+                <tr><td><code>worlds().readStates(w, positions)</code></td><td class="num">22</td><td>1.2+</td><td>Reads &le;4,096 full numeric block-state IDs on imported templates.</td></tr>
+                <tr><td><code>worlds().editStates(w, stateEdits)</code></td><td class="num">23</td><td>1.2+</td><td>Atomic block + lighting commit (&le;4,096 edits) on imported templates. May return <code>BACKPRESSURE</code>.</td></tr>
+                <tr><td><code>worlds().setScoreboard(w, title, lines)</code></td><td class="num">28</td><td>1.5</td><td>Updates or clears (empty title) a world sidebar scoreboard (max 15 lines).</td></tr>
+                <tr><td><code>worlds().setBossBar(w, key, title, progress, color, overlay, remove)</code></td><td class="num">29</td><td>1.5</td><td>Creates, updates, or removes a world boss bar.</td></tr>
+                <tr><td><code>worlds().setWorldTime(w, ticks, paused)</code></td><td class="num">30</td><td>1.5</td><td>Sets world day time and daylight cycle pause state.</td></tr>
+                <tr><td><code>worlds().spawnMob(w, kind, x, y, z)</code></td><td class="num">31</td><td>1.5</td><td>Spawns a bounded server-simulated mob and returns its entity ID.</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h3><code>players()</code> &amp; <code>commands()</code></h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Method</th><th>Op</th><th>Schema</th><th>Notes</th></tr>
+              </thead>
+              <tbody>
+                <tr><td><code>players().list()</code></td><td class="num">10</td><td>1.0+</td><td>Cold snapshot list of up to 512 connected players.</td></tr>
+                <tr><td><code>players().teleportToSpawn(p, w)</code></td><td class="num">11</td><td>1.0+</td><td>Accepted/coalesced transfer to destination spawn. Membership commit emits <code>PLAYER_WORLD_CHANGED</code>.</td></tr>
+                <tr><td><code>players().message(p, text)</code></td><td class="num">12</td><td>1.0+</td><td>Queued system message (&le;1,024 UTF-8 bytes, prefixed <code>[System]</code>). Receipt is not a render barrier.</td></tr>
+                <tr><td><code>players().combat(p)</code></td><td class="num">19</td><td>1.1+</td><td>Observe or control. Returns authoritative <code>CombatState</code> snapshot.</td></tr>
+                <tr><td><code>players().inventory(p)</code></td><td class="num">24</td><td>1.3+</td><td>Observe or control. Returns read-only <code>InventoryState</code> (46 slots + cursor + armor).</td></tr>
+                <tr><td><code>players().sendTitle(p, title, subtitle, fadeIn, stay, fadeOut)</code></td><td class="num">26</td><td>1.5</td><td>Displays title and subtitle on the player's screen.</td></tr>
+                <tr><td><code>players().sendActionBar(p, text)</code></td><td class="num">27</td><td>1.5</td><td>Displays text above the player's hotbar (&le;256 UTF-8 bytes).</td></tr>
+                <tr><td><code>players().giveEffect(p, effect, amplifier, durationTicks)</code></td><td class="num">32</td><td>1.5</td><td>Applies a bounded status effect (e.g. speed, regeneration) to a player.</td></tr>
+                <tr><td><code>players().setGameMode(p, mode)</code></td><td class="num">33</td><td>1.5</td><td>Sets game mode (<code>0</code> survival, <code>1</code> creative, <code>2</code> adventure).</td></tr>
+                <tr><td><code>commands().register(name)</code></td><td class="num">15</td><td>1.0+</td><td>Registers literal <code>[a-z0-9_]{1,32}</code> with greedy args. Shares 64 global slots; owner-cleaned on disconnect.</td></tr>
+                <tr><td><code>commands().registerInArena(name, world, uuid)</code></td><td class="num">25</td><td>1.4+</td><td>Scopes literal visibility and invocation to one authenticated UUID inside one world generation.</td></tr>
+                <tr><td><code>commands().unregister(name)</code></td><td class="num">16</td><td>1.0+</td><td>Releases an owned literal registration.</td></tr>
+                <tr><td><code>commands().invoke(command)</code></td><td class="num">17</td><td>1.0+</td><td>Operator-origin invocation (&le;256 bytes); emits <code>COMMAND</code> with <code>player == null</code>.</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="muted small">Bridge commands are spliced into a player's command tree only when registered, keeping the vanilla join tree byte-identical otherwise. A bridge command matching a vanilla root literal never overrides vanilla parsing.</p>
+
+          <h3>Event subscription &amp; error contract</h3>
+          <p>Each SDK connection supports one active subscription via <code>subscribe(Set&lt;EventKind&gt;, Consumer&lt;Event&gt;)</code> returning an <code>AutoCloseable</code> <code>Subscription</code> with async <code>unsubscribe()</code>. Events are <strong>read-only, non-cancellable cold snapshots</strong>—there is deliberately no per-movement, per-chunk, or per-packet event stream. Sequence numbers are global and may skip masked events or other peers' commands. Ring overflow closes the lagging peer explicitly rather than silently dropping events.</p>
+          <p><strong>13 <code>EventKind</code> values:</strong> <code>WORLD_CREATED</code>, <code>WORLD_CLONED</code>, <code>WORLD_RESET</code>, <code>WORLD_DESTROYED</code>, <code>BLOCKS_EDITED</code>, <code>WORLD_PARKED</code>, <code>PLAYER_JOINED</code>, <code>PLAYER_LEFT</code>, <code>PLAYER_WORLD_CHANGED</code>, <code>COMMAND</code>, <code>PLAYER_DAMAGED</code>, <code>PLAYER_DIED</code>, <code>PLAYER_RESPAWNED</code>. Combat events attach a non-null <code>CombatChange(CombatState state, int sourceEntityId, float damage)</code>.</p>
+          <p><strong>13 <code>BridgeException.Code</code> values:</strong> <code>INVALID_REQUEST</code>, <code>VERSION_MISMATCH</code>, <code>PERMISSION_DENIED</code>, <code>STALE_HANDLE</code>, <code>NOT_FOUND</code>, <code>OCCUPIED</code>, <code>BUDGET_EXCEEDED</code>, <code>UNSUPPORTED_FEATURE</code>, <code>BACKPRESSURE</code>, <code>CONFLICT</code>, <code>WORLD_NOT_READY</code>, <code>TIMEOUT</code>, <code>DISCONNECTED</code>. Invalid payloads are rejected before mutation; no mutations are retried automatically.</p>
+        </section>
+
+        <section class="doc-section" id="java-wire-budgets">
+          <div class="section-kicker">Java Integration <span class="badge green">Measured</span></div>
+          <h2>Wire Protocol, Backpressure &amp; Latency <a class="anchor" href="#java-wire-budgets" aria-label="Link to Wire Protocol and Latency">#</a></h2>
+          <p>The IPC wire protocol uses explicit big-endian binary framing—never Rust/Java native memory layouts or raw pointers. Each frame begins with <code>u32 bodyBytes</code> (validated to <code>10..131,072</code> bytes before allocation). Strings are <code>u16 byteCount + strict UTF-8</code>. Handshake negotiates <code>major=1, minor=0..5</code> (mapping to SDK versions <code>0.1.0</code> through <code>0.6.0</code>), with older peers retaining their exact original subsets. Request correlations are strictly increasing per connection.</p>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Frame kind</th><th>Envelope layout</th></tr>
+              </thead>
+              <tbody>
+                <tr><td><strong>Request</strong> (<code>u8=1</code>)</td><td><code>u8=1, u64 correlation, u8 opcode, [UUID16 incarnation], body</code> (handshake op 0 omits incarnation)</td></tr>
+                <tr><td><strong>Response</strong> (<code>u8=2</code>)</td><td><code>u8=2, u64 correlation, u8 opcode, u16 status, payload</code> (status 0 = ok; non-zero = diagnostic string)</td></tr>
+                <tr><td><strong>Event</strong> (<code>u8=3</code>)</td><td><code>u8=3, u64 sequence, u8 kind, world(u64,u64), u8 playerPresent, [player], string text&le;256, [CombatChange]</code></td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h3>Bounded resource limits</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Resource</th><th>Limit / Behavior</th></tr>
+              </thead>
+              <tbody>
+                <tr><td>Concurrent bridge peers</td><td>4 max; excess connections closed immediately</td></tr>
+                <tr><td>Frame size</td><td>128 KiB max (131,072 bytes); checked before allocation</td></tr>
+                <tr><td>Rust admission rate</td><td>Shared 2,048 requests / 1s window; 16,384 edit inputs / 1s window; excess gets <code>BACKPRESSURE</code></td></tr>
+                <tr><td>Block batch size</td><td>4,096 positions or edits per request</td></tr>
+                <tr><td>Broadcast event ring</td><td>128 entries; overflow disconnects lagging receiver (explicit resync signal)</td></tr>
+                <tr><td>Command registrations</td><td>64 global literals; owner-cleaned on disconnect</td></tr>
+                <tr><td>Player message queue</td><td>8 queued / enabled Play member, &le;1,024 UTF-8 bytes each</td></tr>
+                <tr><td>I/O deadlines</td><td>Handshake 2s, partial frame 2s, write 2s; Java request deadline 5s</td></tr>
+                <tr><td>Java SDK queues / threads</td><td>64 in-flight slots, 64 outbound frames, 128 event tasks, 2 I/O + 1 deadline + 2 completion + 1 callback threads</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h3>Measured IPC latency &amp; overhead</h3>
+          <p class="muted small">Measured on Apple M5 Pro, macOS arm64, OpenJDK 25.0.5 (compiled <code>--release 17</code>), Rust 1.99.1, M2C validation suite (<a href="https://github.com/BZ110/SmolMC/blob/main/docs/M2C_ENGINEERING_REPORT.md">docs/M2C_ENGINEERING_REPORT.md</a>).</p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Metric</th><th class="num">p50</th><th class="num">p95</th><th class="num">p99</th></tr>
+              </thead>
+              <tbody>
+                <tr><td>Java submit &rarr; completed resource future (200 reads)</td><td class="num">59.54 &micro;s</td><td class="num">95.38 &micro;s</td><td class="num">179.88 &micro;s</td></tr>
+                <tr><td>Java mutation submit &rarr; event callback (100 park cycles)</td><td class="num">47.83 &micro;s</td><td class="num">105.08 &micro;s</td><td class="num">288.04 &micro;s</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <ul>
+            <li><strong>Active Play comparison (128 players, 1 world, 20 Hz move):</strong> Optimized Rust-only baseline used <code>32.00%</code> CPU / <code>26,736 KiB</code> RSS (<code>308,141</code> pos/s); with bridge + Java observer attached, Rust used <code>32.91%</code> CPU / <code>26,864 KiB</code> RSS (<code>306,951</code> pos/s)—a delta of +0.91 pp CPU and +128 KiB Rust RSS, with identical p95 latency buckets. JVM RSS was reported separately at <code>55.67 MiB</code> (28 threads).</li>
+            <li><strong>Event flood isolation:</strong> A test streaming 2,000 park events in ~2.7s while two encrypted 20 Hz Play clients moved delivered every event with zero dropped movement progress.</li>
+          </ul>
+        </section>
+
+        <section class="doc-section" id="java-example">
+          <div class="section-kicker">Java Integration <span class="badge green">Runnable Example</span></div>
+          <h2>Complete Minigame Example: <code>TinyArena.java</code> <a class="anchor" href="#java-example" aria-label="Link to TinyArena Example">#</a></h2>
+          <p><a href="https://github.com/BZ110/SmolMC/blob/main/java/examples/TinyArena.java"><code>java/examples/TinyArena.java</code></a> implements a full number-guessing minigame (<code>/arena guess N</code>, <code>/arena a</code>, <code>/arena b</code>, operator <code>/arena reset</code>) with a buried 1,000-block marker and automatic reset when an arena empties—with <strong>zero changes to Rust</strong>.</p>
+
+          <div class="code-block">
+            <div class="code-header"><span>java — TinyArena.java (core flow)</span><button class="copy-btn" type="button">Copy</button></div>
+            <pre><code>import static dev.smolmc.MinecraftRustServer.*;
+import dev.smolmc.MinecraftRustServer;
+import java.nio.file.Path;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.*;
+
+try (var launched = MinecraftRustServer.launch(Path.of(args[0]))) {
+  var s = launched.server();
+  var template = s.templates().load("stone_flat").get(5, TimeUnit.SECONDS);
+
+  // Create arena A and clone isolated lobby B (shares immutable base terrain)
+  var a = new AtomicReference&lt;&gt;(
+      s.worlds().create(template, Profile.EDITABLE).get(5, TimeUnit.SECONDS));
+  var b = s.worlds().cloneWorld(a.get()).get(5, TimeUnit.SECONDS);
+  var answer = new AtomicInteger(ThreadLocalRandom.current().nextInt(1, 11));
+
+  // Transactional 1,000-block batch edit in arena A
+  List&lt;BlockEdit&gt; marker = new ArrayList&lt;&gt;();
+  for (int i = 0; i &lt; 1000; i++)
+    marker.add(new BlockEdit(new BlockPos(i % 32, 0, i / 32), Material.AIR));
+  s.worlds().editBatch(a.get(), marker).get(5, TimeUnit.SECONDS);
+
+  try (var events = s.subscribe(
+      EnumSet.of(
+          EventKind.PLAYER_JOINED,
+          EventKind.PLAYER_WORLD_CHANGED,
+          EventKind.PLAYER_LEFT,
+          EventKind.COMMAND),
+      event -&gt; {
+        CompletableFuture&lt;?&gt; action = CompletableFuture.completedFuture(null);
+
+        if (event.kind() == EventKind.PLAYER_JOINED) {
+          var player = event.player().handle();
+          action = s.players().teleportToSpawn(player, a.get())
+              .thenCompose(v -&gt; s.players().message(
+                  player, "[Arena] Guess 1..10 with /arena guess N; a correct guess wins."));
+        }
+
+        // Reset arena A automatically once the last player leaves or wins
+        if (event.kind() == EventKind.PLAYER_WORLD_CHANGED
+            || event.kind() == EventKind.PLAYER_LEFT) {
+          WorldHandle round = a.get();
+          action = s.worlds().resources(round).thenCompose(res -&gt; {
+            if (res.players() != 0) return CompletableFuture.completedFuture(null);
+            return s.worlds().reset(round).thenAccept(fresh -&gt; {
+              a.set(fresh); // Replace old handle with new generation!
+              answer.set(ThreadLocalRandom.current().nextInt(1, 11));
+            });
+          });
+        }
+
+        if (event.kind() == EventKind.COMMAND &amp;&amp; event.player() != null) {
+          var player = event.player().handle();
+          if (event.text().startsWith("arena guess ") &amp;&amp; event.world().equals(a.get())) {
+            int guess = Integer.parseInt(event.text().substring(12));
+            if (guess == answer.get()) {
+              action = s.players().message(player, "[Arena] You won! Moving to the B lobby.")
+                  .thenCompose(v -&gt; s.players().teleportToSpawn(player, b));
+            } else {
+              action = s.players().message(player, "[Arena] Try another number from 1..10.");
+            }
+          }
+        }
+
+        action.exceptionally(err -&gt; {
+          System.err.println("Arena operation rejected: " + err.getMessage());
+          return null;
+        });
+      }).get(5, TimeUnit.SECONDS)) {
+    s.commands().register("arena").get(5, TimeUnit.SECONDS);
+    System.out.println("TinyArena ready. Logs: " + launched.directory());
+    System.in.read();
+    s.commands().unregister("arena").get(5, TimeUnit.SECONDS);
+    events.unsubscribe().get(5, TimeUnit.SECONDS);
+  }
+}</code></pre>
+          </div>
+          <p class="small">Also see <a href="https://github.com/BZ110/SmolMC/blob/main/java/examples/PvpAcceptance.java"><code>PvpAcceptance.java</code></a> (subscribing to <code>PLAYER_DAMAGED</code>, <code>PLAYER_DIED</code>, <code>PLAYER_RESPAWNED</code>, and querying <code>players().combat()</code>) and <a href="https://github.com/BZ110/SmolMC/blob/main/java/examples/TerrainAcceptance.java"><code>TerrainAcceptance.java</code></a> (imported-map <code>BUILD</code> vs <code>READ_ONLY</code> isolation and live resets).</p>
+        </section>
+
+        <!-- 3. PLUGINS & ECOSYSTEM -->
+        <section class="doc-section" id="plugin-model">
+          <div class="section-kicker">Plugins &amp; Ecosystem <span class="badge amber">Partially Roadmap</span></div>
+          <h2>Plugin Philosophy &amp; Extension Modes <a class="anchor" href="#plugin-model" aria-label="Link to Plugin Model">#</a></h2>
+          <div class="callout roadmap">
+            <span class="callout-title">Implemented Today vs Designed Future</span>
+            <p><strong>Today:</strong> Standalone Java applications connect via <code>smolmc-sdk-0.6.0.jar</code> over the authenticated local IPC bridge. <strong>Not shipped yet:</strong> a JAR plugin loader, <code>plugin.json</code> host runtime, or Bukkit/Paper compatibility layer.</p>
+          </div>
+
+          <p>The planned plugin architecture (<a href="https://github.com/BZ110/SmolMC/blob/main/docs/10_PLUGIN_ECOSYSTEM.md">docs/10_PLUGIN_ECOSYSTEM.md</a>) separates extension mechanisms by isolation, memory cost, and performance trade-off rather than forcing one runtime on everyone:</p>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Extension Mode</th><th>Strengths</th><th>Trade-offs</th><th>Status</th></tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>External Java App (SDK)</strong></td>
+                  <td>Full JVM tooling, process isolation, zero cost when disabled</td>
+                  <td>IPC latency; batched/async API style</td>
+                  <td><span class="badge green">Implemented 0.6.0</span></td>
+                </tr>
+                <tr>
+                  <td><strong>Java Plugin-Host Sidecar</strong></td>
+                  <td>Loads JAR plugins with manifest-declared capabilities, dependency order, and explicit <code>loaded &rarr; enabled &rarr; disabled / faulted</code> lifecycle</td>
+                  <td>Shared sidecar JVM RAM; unload must revoke tasks/listeners/tokens</td>
+                  <td><span class="badge amber">Design Target</span></td>
+                </tr>
+                <tr>
+                  <td><strong>WASM Modules</strong></td>
+                  <td>Strong sandbox model with fuel, time, and memory limits for untrusted/user scripts</td>
+                  <td>Host API marshaling effort and execution overhead</td>
+                  <td><span class="badge amber">Future Exploration</span></td>
+                </tr>
+                <tr>
+                  <td><strong>Native Rust Extensions</strong></td>
+                  <td>Highest throughput, zero IPC overhead</td>
+                  <td>Weak isolation if in-process; ABI stability strategy required</td>
+                  <td><span class="badge amber">Future Exploration</span></td>
+                </tr>
+                <tr>
+                  <td><strong>Network Control / Bots</strong></td>
+                  <td>Dashboards, matchmakers, orchestration</td>
+                  <td>Not suited for per-tick world edits</td>
+                  <td>Management only</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p>Any future Java SDK plugin is packaged as a new JAR targeting SmolMC's SDK (compatible with Kotlin, Scala, or Groovy compiled to JVM bytecode), declaring plugin ID, version, SDK API range, entry class, dependencies, capability permissions, and shutdown policy in a manifest.</p>
+        </section>
+
+        <section class="doc-section" id="bukkit-compatibility">
+          <div class="section-kicker">Plugins &amp; Ecosystem <span class="badge orange">Compatibility Policy</span></div>
+          <h2>Bukkit / Paper Compatibility Stance <a class="anchor" href="#bukkit-compatibility" aria-label="Link to Bukkit Compatibility">#</a></h2>
+          <p>SmolMC explicitly separates <strong>four compatibility layers</strong> and never collapses them into a misleading "runs Bukkit plugins" claim:</p>
+          <ol>
+            <li><strong>Developer ergonomics:</strong> Familiar concepts (worlds, players, commands, events, schedulers), clean Javadoc, and runnable examples. <em>Targeted early.</em></li>
+            <li><strong>Source API compatibility:</strong> Optional wrapper subset adapting selected Bukkit interfaces to async SmolMC calls. <em>Possible later after core maturity.</em></li>
+            <li><strong>Binary / class compatibility:</strong> Unmodified compiled JARs expecting <code>org.bukkit.*</code>, <code>JavaPlugin</code>, exact field/method signatures, and classloader behavior. <em>Not implemented.</em></li>
+            <li><strong>Behavioral / NMS / Paper internals:</strong> Plugins relying on CraftBukkit, reflection, packet injection, unsafe memory, or single-main-thread assumptions. <em>No general guarantee—conflicts with zero-idle and isolated-world goals.</em></li>
+          </ol>
+
+          <p>As Paper's own Folia documentation demonstrates, naive legacy plugin assumptions break even within the JVM when worlds no longer share a single main thread. Exposing synchronous per-block <code>getBlockAt()</code> or per-packet <code>PlayerMoveEvent</code> across a cross-process IPC boundary would be catastrophically slow. SmolMC instead offers <strong>bulk snapshots, transactional batch edits, and coarse-grained cold events</strong>.</p>
+
+          <h3>Plugin category feasibility matrix</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Plugin Category</th><th>Support Outlook</th><th>Risk</th></tr>
+              </thead>
+              <tbody>
+                <tr><td>Commands, chat &amp; staff utilities</td><td>New SDK: strong</td><td><span class="badge green">Low&ndash;moderate</span></td></tr>
+                <tr><td>Minigames &amp; arena orchestration</td><td>New SDK: strong (already demonstrated by <code>TinyArena</code>)</td><td><span class="badge amber">Moderate</span></td></tr>
+                <tr><td>WorldEdit-style mass edits</td><td>New batch API: plausible (<code>editStates</code> / <code>editBatch</code>)</td><td><span class="badge amber">Moderate</span></td></tr>
+                <tr><td>Economy &amp; permissions bridge</td><td>External adapter service</td><td><span class="badge amber">Moderate</span></td></tr>
+                <tr><td>Protocol packet listeners</td><td>Selected safe hooks only (high risk to trust boundary)</td><td><span class="badge orange">High</span></td></tr>
+                <tr><td>Full Paper event semantics</td><td>Gradual, selective subset</td><td><span class="badge orange">High</span></td></tr>
+                <tr><td>NMS / reflection-dependent plugins</td><td>Generally not supported</td><td><span class="badge orange">Very high</span></td></tr>
+                <tr><td>Complex survival / anticheat suites</td><td>Major dedicated engineering required</td><td><span class="badge orange">Very high</span></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="doc-section" id="sdk-roadmap">
+          <div class="section-kicker">Plugins &amp; Ecosystem <span class="badge amber">Implemented vs Planned</span></div>
+          <h2>SDK Surface Roadmap <a class="anchor" href="#sdk-roadmap" aria-label="Link to SDK Surface Roadmap">#</a></h2>
+          <p>Tracked from <a href="https://github.com/BZ110/SmolMC/blob/main/docs/25_JAVA_SDK_SURFACE_ROADMAP.md">docs/25_JAVA_SDK_SURFACE_ROADMAP.md</a> alongside what shipped through schema <code>1.5</code> / SDK <code>0.6.0</code>:</p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>API Family</th><th>Status</th><th>Scope / Notes</th></tr>
+              </thead>
+              <tbody>
+                <tr><td>Server lifecycle</td><td><span class="badge green">Implemented</span></td><td><code>launch()</code>, <code>attach()</code>, version negotiation, disconnect future</td></tr>
+                <tr><td>Worlds &amp; templates</td><td><span class="badge green">Implemented</span></td><td><code>configured</code>, <code>create</code>, <code>cloneWorld</code>, <code>reset</code>, <code>park</code>, <code>destroy</code>, <code>resources</code>, <code>setWorldTime</code></td></tr>
+                <tr><td>Batch block read/write</td><td><span class="badge green">Implemented</span></td><td><code>editBatch</code>/<code>readBlocks</code> (Air/Stone) and <code>editStates</code>/<code>readStates</code> (atomic block+light)</td></tr>
+                <tr><td>Players &amp; UI</td><td><span class="badge green">Implemented</span></td><td><code>list</code>, <code>teleportToSpawn</code>, <code>message</code>, <code>sendTitle</code>, <code>sendActionBar</code>, <code>setGameMode</code>, <code>giveEffect</code></td></tr>
+                <tr><td>Combat, inventory &amp; mobs</td><td><span class="badge green">Implemented</span></td><td><code>combat()</code>, <code>inventory()</code> (46 slots + cursor + armor), combat events, <code>spawnMob()</code></td></tr>
+                <tr><td>Scoreboards &amp; bossbars</td><td><span class="badge green">Implemented</span></td><td>World sidebar scoreboard (15 lines) and boss bar create/update/remove</td></tr>
+                <tr><td>Commands</td><td><span class="badge green">Implemented</span></td><td>Global literals, schema 1.4 arena-scoped literals, operator invoke</td></tr>
+                <tr><td>Plugin host &amp; manifests</td><td><span class="badge amber">Planned</span></td><td>JAR loading, lifecycle states, declared capabilities, revocation on unload</td></tr>
+                <tr><td>Scoped permissions</td><td><span class="badge amber">Planned</span></td><td>Subject/world/command nodes, inheritance, audit trail (no implicit superuser)</td></tr>
+                <tr><td>Schedulers &amp; metadata</td><td><span class="badge amber">Planned</span></td><td>Delayed/repeating/owner-bound tasks; plugin-keyed persistent world/player KV</td></tr>
+                <tr><td>Chunk snapshots &amp; regions</td><td><span class="badge amber">Planned</span></td><td>Immutable chunk snapshots, spatial subscriptions, undo logs</td></tr>
+                <tr><td>Rich components / custom payloads</td><td><span class="badge amber">Planned</span></td><td>Adventure-style text components, namespaced plugin channels</td></tr>
+                <tr><td>Virtual test simulator</td><td><span class="badge amber">Planned</span></td><td>Ephemeral virtual test worlds, simulated joins, virtual clock control</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- 4. ARCHITECTURE & FEATURES -->
+        <section class="doc-section" id="architecture">
+          <div class="section-kicker">Architecture &amp; Features <span class="badge green">Implemented</span></div>
+          <h2>Crate Map &amp; Core Invariants <a class="anchor" href="#architecture" aria-label="Link to Architecture">#</a></h2>
+          <p>SmolMC runs as a single Rust process on Tokio's <code>current_thread</code> async runtime (with at most 4 blocking threads, retired after 2 seconds idle). It uses <strong>no unsafe Rust</strong>, no global hot-path locks, and no thread-per-world design.</p>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Crate</th><th>Responsibility</th></tr>
+              </thead>
+              <tbody>
+                <tr><td><code>protocol-777</code></td><td>Pure bounded field codecs, packet serialization, text components, and protocol state machine. No speculative fields.</td></tr>
+                <tr><td><code>network</code></td><td>TCP admission/recovery, persistent read/write halves, framing, zlib compression, AES-CFB8 encryption, and byte budgets.</td></tr>
+                <tr><td><code>auth</code></td><td>Provider-backed challenge cryptography (RSA) and Mojang HTTPS session verification (fixed origin, no redirects).</td></tr>
+                <tr><td><code>world</code></td><td>Materials/geometry, explicit template/instance identities, sparse COW overlays, bounds, and lifecycle accounting.</td></tr>
+                <tr><td><code>chunks</code></td><td>Shared stone/imported chunk packets, palettes, heightmaps, lighting updates, and cached encoding.</td></tr>
+                <tr><td><code>sessions</code></td><td>Protocol phases, identity/world leases, replication, PvP, inventory, crafting, commands, mobs, and world save checkpoints.</td></tr>
+                <tr><td><code>bridge</code></td><td>Optional versioned, authenticated Unix domain socket IPC server, bounded request dispatch, and event broadcast ring.</td></tr>
+                <tr><td><code>server</code></td><td>Thin composition root: CLI parsing, <code>server.properties</code>, runtime limits, signal handling, and graceful shutdown.</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h3>Architectural invariants</h3>
+          <ul>
+            <li><strong>Identity separation:</strong> <code>WorldId &ne; TemplateId &ne; StorageId</code>; <code>connectionId &ne; playerUuid &ne; entityId</code>.</li>
+            <li><strong>Immutability:</strong> Shared base templates are never mutated by instance edits or resets.</li>
+            <li><strong>Bounded budgets (shipped defaults):</strong> 512 session cap, 16 MiB shared frame reservations, 256/s global (32/s/IP) connection admission, 128 KiB/s inbound per connection (8 MiB/s shared), 256 inbound Play packets/s/session, 8 concurrent auth verifications (2 RSA jobs), 4,096 live worlds, 64 MiB shared retained overlay charges.</li>
+            <li><strong>Clean teardown:</strong> <code>Ctrl-C</code> / <code>SIGTERM</code> closes and joins connection tasks, waits for bounded RSA work, checks resource leases, removes IPC files, and prints counters.</li>
+          </ul>
+        </section>
+
+        <section class="doc-section" id="worlds-cow">
+          <div class="section-kicker">Architecture &amp; Features <span class="badge green">Implemented</span></div>
+          <h2>World Templates, COW Isolation &amp; Zero-Idle Lifecycle <a class="anchor" href="#worlds-cow" aria-label="Link to Worlds and COW">#</a></h2>
+          <p>SmolMC keeps three concepts strictly distinct: a <strong>Template</strong> (immutable, shareable terrain base), an <strong>Instance</strong> (an independent live world with its own players, edits, rules, and generation), and <strong>Storage</strong> (an explicit checkpoint directory, never implied by creating an instance).</p>
+
+          <div class="diagram-card">
+            <svg viewBox="0 0 760 175" role="img" aria-label="World template and sparse copy-on-write instance lifecycle diagram">
+              <defs>
+                <marker id="arr-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#9da7b3"></path>
+                </marker>
+              </defs>
+
+              <!-- Immutable Template -->
+              <rect x="16" y="42" width="180" height="90" rx="8" fill="#161b22" stroke="#2f81f7" stroke-width="1.8"/>
+              <text x="106" y="69" text-anchor="middle" fill="#79b8ff" font-size="12.5" font-weight="700">Immutable Template</text>
+              <text x="106" y="88" text-anchor="middle" fill="#c9d1d9" font-size="10.5">stone_flat / preset / Anvil</text>
+              <text x="106" y="106" text-anchor="middle" fill="#7d8590" font-size="10">Shared read-only base chunks</text>
+              <text x="106" y="121" text-anchor="middle" fill="#7d8590" font-size="9.5">Source save never mutated</text>
+
+              <!-- Fan arrows -->
+              <path d="M 196 68 L 266 44" stroke="#9da7b3" stroke-width="1.4" fill="none" marker-end="url(#arr-w)"/>
+              <path d="M 196 87 L 266 87" stroke="#9da7b3" stroke-width="1.4" fill="none" marker-end="url(#arr-w)"/>
+              <path d="M 196 106 L 266 130" stroke="#9da7b3" stroke-width="1.4" fill="none" marker-end="url(#arr-w)"/>
+
+              <!-- Instances -->
+              <rect x="268" y="20" width="212" height="40" rx="6" fill="#0d1117" stroke="#3fb950" stroke-width="1.4"/>
+              <text x="282" y="38" fill="#e6edf3" font-size="11" font-weight="600">Instance #1 · gen 3</text>
+              <text x="282" y="52" fill="#56d364" font-size="9.5">Active · sparse COW overlay</text>
+
+              <rect x="268" y="67" width="212" height="40" rx="6" fill="#0d1117" stroke="#30363d" stroke-width="1.4"/>
+              <text x="282" y="85" fill="#e6edf3" font-size="11" font-weight="600">Instance #2 · gen 1</text>
+              <text x="282" y="99" fill="#9da7b3" font-size="9.5">Parked · 0 tasks · 0 timers</text>
+
+              <rect x="268" y="114" width="212" height="40" rx="6" fill="#0d1117" stroke="#30363d" stroke-width="1.4"/>
+              <text x="282" y="132" fill="#e6edf3" font-size="11" font-weight="600">Instance #N · gen 1</text>
+              <text x="282" y="146" fill="#9da7b3" font-size="9.5">Parked · 0 terrain watches</text>
+
+              <!-- Reset / Lifecycle box -->
+              <path d="M 480 40 L 538 56" stroke="#9da7b3" stroke-width="1.4" fill="none" marker-end="url(#arr-w)"/>
+              <path d="M 480 87 L 538 87" stroke="#9da7b3" stroke-width="1.4" fill="none" marker-end="url(#arr-w)"/>
+              <rect x="540" y="28" width="204" height="118" rx="8" fill="#161b22" stroke="#30363d" stroke-width="1.4"/>
+              <text x="642" y="52" text-anchor="middle" fill="#e6edf3" font-size="12" font-weight="600">Lifecycle Operations</text>
+              <text x="556" y="74" fill="#c9d1d9" font-size="10.5">&bull; Clone &rarr; shares base snapshot</text>
+              <text x="556" y="92" fill="#c9d1d9" font-size="10.5">&bull; Reset &rarr; drops overlay, gen+1</text>
+              <text x="556" y="110" fill="#c9d1d9" font-size="10.5">&bull; Park &rarr; drops watch channels</text>
+              <text x="556" y="128" fill="#c9d1d9" font-size="10.5">&bull; Destroy &rarr; rejects if occupied</text>
+            </svg>
+            <div class="diagram-caption">Each world pays memory only for its block/light diffs (up to 65,536 overrides &amp; 1 MiB logical charge per world, 64 MiB shared).</div>
+          </div>
+
+          <p>World creation and reset take microseconds because resetting discards the sparse overlay and increments the generation counter rather than re-copying region files from disk. Occupied worlds cannot be reset or destroyed—ownership is explicit and never silently evicts players.</p>
+        </section>
+
+        <section class="doc-section" id="gameplay">
+          <div class="section-kicker">Architecture &amp; Features <span class="badge green">Implemented</span></div>
+          <h2>Gameplay, Commands &amp; Persistence <a class="anchor" href="#gameplay" aria-label="Link to Gameplay">#</a></h2>
+          <ul>
+            <li><strong>26.3 Registries:</strong> Exact numeric ID tables covering <strong>1,658 items</strong> and <strong>35,723 block states across 1,286 blocks</strong>, with constant-time lookups.</li>
+            <li><strong>Combat &amp; Survival:</strong> Opt-in authoritative arena PvP (health, knockback, cooldowns, death, respawn), exact 26.3 fall damage (3 blocks = 0 dmg, 4 blocks = 1 dmg), hunger, eating, natural regeneration, shield blocking, bow &amp; arrow, armor and durability, gravity blocks, primed TNT, fluids/buckets/fire/drowning/lava, farming/saplings/bonemeal/oak trees, 16 status effects &amp; potions, golden apples, utility projectiles (<code>EnderPearl</code>, <code>Snowball</code>, <code>Egg</code>, <code>FireCharge</code>, <code>FishingBobber</code>), and 6 bounded zero-idle mobs (<code>Cow</code>, <code>Pig</code>, <code>Sheep</code>, <code>Zombie</code>, <code>Skeleton</code>, <code>Creeper</code>).</li>
+            <li><strong>Crafting &amp; Containers:</strong> Counted inventories, dropped items, 2&times;2 inventory crafting, 3&times;3 crafting tables with stock recipe book, full vanilla recipe DB, up to 64 independent directional chests (including double chests) and 64 directional furnaces per world (burning block light level 13), floor/wall torches (light level 14), oak doors, and diamond/netherite mining tiers.</li>
+            <li><strong>Command Core:</strong> Vanilla 26.3 Brigadier-equivalent dispatcher driven by exact captured trees (<code>crates/sessions/data/commands/level0..4.bin</code>), permission-filtered per operator level, supporting selectors, <code>/gamerule</code>, <code>/difficulty</code>, <code>/defaultgamemode</code>, <code>/scoreboard</code>, <code>/execute</code>, <code>/setblock</code>, <code>/fill</code>, <code>/clone</code>, <code>/time</code> (including <code>minecraft:timeline</code> tags), <code>/damage</code>, <code>/enchant</code>, <code>/summon</code>, <code>/give</code>, <code>/item</code>, <code>/op</code>, <code>/deop</code>, and <code>--console</code>. See <a href="https://github.com/BZ110/SmolMC/blob/main/docs/COMMAND_CORE.md">docs/COMMAND_CORE.md</a>.</li>
+            <li><strong>Checkpoints (<code>SMOLWS07</code>):</strong> Opt-in Unix <code>--world-save</code> persists block overlays, chests, furnaces, crafting grids, player inventories, game rules, difficulty lock, survival stats, world clock, and bed respawn state (with broken-bed notice). Triggered via <code>SIGUSR1</code>, <code>/save-all</code>, or <code>--autosave-secs N</code>. Backward-compatible with V1&ndash;V7 checkpoints.</li>
+          </ul>
+        </section>
+
+        <!-- 5. PERFORMANCE & VALIDATION -->
+        <section class="doc-section" id="benchmarks">
+          <div class="section-kicker">Performance &amp; Validation <span class="badge green">Measured</span></div>
+          <h2>Release Benchmarks &amp; Microbenchmarks <a class="anchor" href="#benchmarks" aria-label="Link to Release Benchmarks">#</a></h2>
+          <p class="muted small">Host: Apple M5 Pro, 64 GiB RAM, macOS 27.0.1 arm64, release profile, Rust 1.99.1 (December 7&ndash;8, 2026). Medians across repeated trials; full raw snapshots in <a href="https://github.com/BZ110/SmolMC/blob/main/docs/PERFORMANCE.md">docs/PERFORMANCE.md</a>.</p>
+
+          <h3>Standalone server &amp; parked worlds</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Metric</th><th class="num">Median</th><th class="num">Range / Detail</th></tr>
+              </thead>
+              <tbody>
+                <tr><td>Idle process RSS (single thread)</td><td class="num">10.67 MiB</td><td class="num">10.61&ndash;10.69 MiB</td></tr>
+                <tr><td>Release binary size on disk</td><td class="num">6.08 MiB</td><td class="num">1 thread idle</td></tr>
+                <tr><td>TCP connect, status, ping &amp; EOF</td><td class="num">0.554 ms</td><td class="num">0.486&ndash;0.587 ms</td></tr>
+                <tr><td>SIGTERM to exit (4 open incomplete conns)</td><td class="num">2.40 ms</td><td class="num">1.94&ndash;2.76 ms</td></tr>
+                <tr><td>4,096 parked empty worlds (lifecycle probe)</td><td class="num">11.91 MiB</td><td class="num">+1.92 MiB over zero; 0 tasks/timers</td></tr>
+                <tr><td>World create (final wave)</td><td class="num">5.83 &micro;s p50</td><td class="num">9.29 &micro;s p99</td></tr>
+                <tr><td>World reset (1 of 4,096 empty worlds)</td><td class="num">8.88 &micro;s p50</td><td class="num">14.54 &micro;s p99</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h3>Encrypted Play fan-out (20 Hz movement + yaw, 1 Hz pose, chat)</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Clients</th><th>Worlds</th><th class="num">Visibility edges</th><th class="num">Position pkts/s</th><th class="num">Server RSS</th><th class="num">CPU (1 core)</th></tr>
+              </thead>
+              <tbody>
+                <tr><td>128</td><td>1</td><td class="num">16,256</td><td class="num">304,526</td><td class="num">27.94 MiB</td><td class="num">29.75%</td></tr>
+                <tr><td>256</td><td>1</td><td class="num">65,280</td><td class="num"><strong>1,033,468</strong></td><td class="num">55.63 MiB</td><td class="num">87.89%</td></tr>
+                <tr><td>256</td><td>16</td><td class="num">3,840</td><td class="num">75,077</td><td class="num"><strong>32.11 MiB</strong></td><td class="num"><strong>21.09%</strong></td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="small">All nine trials completed with zero early disconnects, protocol errors, or slow-viewer events. Distributing 256 clients across 16 isolated worlds cut visibility edges by 17&times;, CPU by 76%, and sampled RSS by 42% compared to one shared world.</p>
+
+          <h3>World microbenchmarks (Dec 8, 2026)</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Operation</th><th class="num">Before</th><th class="num">After</th></tr>
+              </thead>
+              <tbody>
+                <tr><td>Recompute skylight after a two-block edit</td><td class="num">18.41 ms</td><td class="num"><strong>3.03 ms</strong></td></tr>
+                <tr><td>Shift and reconcile a chunk view</td><td class="num">426.66 ns</td><td class="num"><strong>53.29 ns</strong></td></tr>
+                <tr><td>Fill a fresh 25-chunk view</td><td class="num">1,378.90 ns</td><td class="num"><strong>83.66 ns</strong></td></tr>
+                <tr><td>Check a settled chunk view</td><td class="num">27.09 ns</td><td class="num"><strong>1.33 ns</strong></td></tr>
+                <tr><td>Memory per chunk view</td><td class="num">308 B</td><td class="num"><strong>220 B</strong></td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="muted small">Skylight output matched byte for byte across 24 terrain fixtures.</p>
+        </section>
+
+        <section class="doc-section" id="scale-soak">
+          <div class="section-kicker">Performance &amp; Validation <span class="badge green">Measured</span></div>
+          <h2>Scale Stress Tests &amp; 8-Hour Linux Soak <a class="anchor" href="#scale-soak" aria-label="Link to Scale Stress Tests">#</a></h2>
+          <p>The shipped binary caps Play at <strong>512 players</strong> and <strong>4,096 worlds</strong>. Rows above those limits used benchmark-only builds with raised caps and synthetic post-authentication encrypted loopback clients.</p>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Scenario</th><th class="num">Clients</th><th class="num">Worlds</th><th class="num">Server RSS</th><th class="num">Position pkts/s</th></tr>
+              </thead>
+              <tbody>
+                <tr><td>Shipped player caps, all moving</td><td class="num">512</td><td class="num">2</td><td class="num">97.4 MiB</td><td class="num"><strong>1,316,841</strong></td></tr>
+                <tr><td>Raised cap, stationary dense hold (2.09M edges)</td><td class="num">2,048</td><td class="num">2</td><td class="num">694.5 MiB</td><td class="num">0</td></tr>
+                <tr><td>Raised cap, 1,260 moving (15s hold, 0 errors)</td><td class="num">20,000</td><td class="num">4,096</td><td class="num">1.32 GiB</td><td class="num">93,520</td></tr>
+                <tr><td>Raised cap, 5,004 moving (99,689 inbound/s)</td><td class="num">20,000</td><td class="num">4,096</td><td class="num">1.33 GiB</td><td class="num">17,884</td></tr>
+                <tr><td>Clean 2 Hz all-client gameplay (55.07s, 0 errors)</td><td class="num"><strong>24,576</strong></td><td class="num">4,096</td><td class="num">699.9 MiB</td><td class="num">16,497</td></tr>
+                <tr><td>All-client gameplay (teardown timeouts: 5,554)</td><td class="num">40,960</td><td class="num">4,096</td><td class="num">1.09 GiB</td><td class="num">4,446</td></tr>
+                <tr><td>Peak join connections (gameplay incomplete)</td><td class="num"><strong>65,536</strong></td><td class="num">4,096</td><td class="num">1.81 GiB</td><td class="num">&mdash;</td></tr>
+                <tr><td>Lifecycle probe: 20,000 parked empty worlds</td><td class="num">0</td><td class="num"><strong>20,000</strong></td><td class="num"><strong>17.8 MiB</strong></td><td class="num">&mdash;</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="callout tip">
+            <span class="callout-title">8-Hour Alpine arm64 Linux Soak (PASS)</span>
+            <p>The fixed M4B baseline completed <strong>832 clean rounds</strong> over <strong>28,830.87 seconds</strong> (~8 hours) with zero protocol errors, zero nonzero counter rounds, and zero slow viewers. Mean CPU: <strong>2.94%</strong> of one core. Peak RSS: <strong>16.88 MiB</strong>.</p>
+          </div>
+          <p class="muted small">Caveat: Loopback synthetic probes isolate server protocol/replication overhead and do not measure public WAN latency, Mojang login bursts, or client GPU rendering.</p>
+        </section>
+
+        <section class="doc-section" id="parity-method">
+          <div class="section-kicker">Performance &amp; Validation <span class="badge blue">Continuous Parity</span></div>
+          <h2>Vanilla Parity Suite &amp; Validation Method <a class="anchor" href="#parity-method" aria-label="Link to Parity and Method">#</a></h2>
+          <p id="parity-summary">Latest committed full parity snapshot (<strong>December 26, 2026</strong>, <code>entities-consolidate-2026-12-26</code>): <strong>10,226 of 13,423 executed tests passing (76.2%)</strong>, with 3,117 red (re-implementation required), 80 gray (possibly missing functionality), and 2,669 ignored.</p>
+
+          <div class="parity-bars" aria-label="Parity pass rates by category">
+            <div class="pbar-row"><span class="pbar-name">Crafting</span><div class="pbar-track"><div class="pbar-fill" style="width:100%"></div></div><span class="pbar-num">100.0% (2,620)</span></div>
+            <div class="pbar-row"><span class="pbar-name">Harness &amp; core</span><div class="pbar-track"><div class="pbar-fill" style="width:100%"></div></div><span class="pbar-num">100.0% (46)</span></div>
+            <div class="pbar-row"><span class="pbar-name">Combat</span><div class="pbar-track"><div class="pbar-fill" style="width:99.9%"></div></div><span class="pbar-num">99.9% (2,667)</span></div>
+            <div class="pbar-row"><span class="pbar-name">Survival</span><div class="pbar-track"><div class="pbar-fill" style="width:99.7%"></div></div><span class="pbar-num">99.7% (398)</span></div>
+            <div class="pbar-row"><span class="pbar-name">Items</span><div class="pbar-track"><div class="pbar-fill" style="width:80.8%"></div></div><span class="pbar-num">80.8% (1,121)</span></div>
+            <div class="pbar-row"><span class="pbar-name">Protocol</span><div class="pbar-track"><div class="pbar-fill" style="width:80.2%"></div></div><span class="pbar-num">80.2% (207)</span></div>
+            <div class="pbar-row"><span class="pbar-name">World</span><div class="pbar-track"><div class="pbar-fill mid" style="width:67.6%"></div></div><span class="pbar-num">67.6% (714)</span></div>
+            <div class="pbar-row"><span class="pbar-name">Blocks</span><div class="pbar-track"><div class="pbar-fill low" style="width:50.1%"></div></div><span class="pbar-num">50.1% (1,925)</span></div>
+            <div class="pbar-row"><span class="pbar-name">Entities</span><div class="pbar-track"><div class="pbar-fill low" style="width:46.2%"></div></div><span class="pbar-num">46.2% (528)</span></div>
+          </div>
+
+          <h3>Evidence-driven validation workflow</h3>
+          <ul>
+            <li><strong>Reference-derived expectations:</strong> Parity tests derive expected behavior from local 26.3 reference inputs and data catalogs—never from SmolMC's own output.</li>
+            <li><strong>Automated non-author review:</strong> New test slices undergo review in fresh non-author AI sessions. This is <strong>automated review</strong>, explicitly distinguished from independent human review.</li>
+            <li><strong>Differential stock checks:</strong> Nontrivial wire and gameplay contracts are cross-checked against an unmodified stock 26.3 server alongside Java reference checks (<code>Protocol777ReferenceCheck</code>, <code>Items777ReferenceCheck</code>, <code>TerrainMechanicsReferenceCheck</code>).</li>
+            <li><strong>Mutation testing:</strong> Passing assertions are audited with isolated mutation kills to verify tests actually catch behavioral regressions.</li>
+          </ul>
+          <p class="small"><a href="https://github.com/BZ110/SmolMC/blob/main/docs/vanilla-likeness/test-status/README.md">Full run history &amp; category TSVs</a> &middot; <a href="https://github.com/BZ110/SmolMC/blob/main/docs/vanilla-likeness/VALIDATION.md">Public validation ledger</a> &middot; <a href="https://github.com/BZ110/SmolMC/blob/main/docs/DATA_PROVENANCE.md">Data provenance guide</a></p>
+        </section>
+
+        <nav class="pager" aria-label="Page navigation">
+          <a class="pager-card" href="index.html">
+            <span class="pager-dir">&larr; Previous</span>
+            <span class="pager-title">Overview, Downloads &amp; Calculator</span>
+          </a>
+          <a class="pager-card next" href="https://github.com/BZ110/SmolMC/blob/main/docs/M2C_BRIDGE_CONTRACT.md">
+            <span class="pager-dir">Deep Dive Spec &rarr;</span>
+            <span class="pager-title">Full M2C Bridge Wire Contract</span>
+          </a>
+        </nav>
+
+        <footer class="doc-footer">
+          <span>SmolMC &middot; Minecraft Java Edition 26.3 (protocol 777)</span>
+          <span>
+            <a href="index.html">Overview</a> &middot;
+            <a href="https://github.com/BZ110/SmolMC">GitHub</a> &middot;
+            <a href="https://github.com/BZ110/SmolMC/blob/main/docs/RUNNING.md">Running Guide</a> &middot;
+            <a href="https://github.com/BZ110/SmolMC/blob/main/docs/PERFORMANCE.md">Performance Report</a> &middot;
+            <a href="https://github.com/BZ110/SmolMC/blob/main/SECURITY.md">Security</a>
+          </span>
+        </footer>
+      </article>
+    </main>
+
+    <aside class="toc" aria-label="On this page">
+      <div class="toc-title">On this page</div>
+      <ul class="toc-list" id="toc-list"></ul>
+    </aside>
+  </div>
+
+  <script>
+    // Mobile sidebar drawer
+    const sidebar = document.getElementById("sidebar");
+    const backdrop = document.getElementById("sidebar-backdrop");
+    const menuBtn = document.getElementById("menu-btn");
+
+    function setSidebarOpen(open) {
+      sidebar.classList.toggle("open", open);
+      backdrop.classList.toggle("open", open);
+      menuBtn.setAttribute("aria-expanded", String(open));
+    }
+
+    menuBtn.addEventListener("click", () => setSidebarOpen(!sidebar.classList.contains("open")));
+    backdrop.addEventListener("click", () => setSidebarOpen(false));
+    sidebar.addEventListener("click", (e) => {
+      if (e.target.closest("a.sidebar-link")) setSidebarOpen(false);
+    });
+
+    // Auto-build right "On this page" TOC from section h2/h3 headings
+    const content = document.getElementById("doc-content");
+    const tocList = document.getElementById("toc-list");
+    const sections = Array.from(content.querySelectorAll("section.doc-section"));
+    const tocLinks = new Map();
+
+    sections.forEach((sec) => {
+      const h2 = sec.querySelector("h2");
+      if (!h2 || !sec.id) return;
+      const text = h2.childNodes[0].textContent.trim();
+      const li = document.createElement("li");
+      const a = document.createElement("a");
+      a.className = "toc-link";
+      a.href = "#" + sec.id;
+      a.textContent = text;
+      li.append(a);
+      tocList.append(li);
+      tocLinks.set(sec.id, a);
+    });
+
+    // Scrollspy syncing left sidebar and right TOC
+    const sideLinks = new Map();
+    sidebar.querySelectorAll("a.sidebar-link").forEach((a) => {
+      const id = a.getAttribute("href").slice(1);
+      sideLinks.set(id, a);
+    });
+
+    function setActive(id) {
+      sideLinks.forEach((el, k) => el.classList.toggle("active", k === id));
+      tocLinks.forEach((el, k) => el.classList.toggle("active", k === id));
+    }
+
+    if ("IntersectionObserver" in window && sections.length) {
+      const visible = new Map();
+      const io = new IntersectionObserver((entries) => {
+        entries.forEach((entry) => {
+          visible.set(entry.target.id, entry.isIntersecting);
+        });
+        const current = sections.find((s) => visible.get(s.id));
+        if (current) setActive(current.id);
+      }, { rootMargin: "-15% 0px -70% 0px", threshold: 0 });
+      sections.forEach((s) => io.observe(s));
+    }
+
+    // Client-side search filtering sidebar navigation
+    const searchInput = document.getElementById("doc-search");
+    const groups = Array.from(sidebar.querySelectorAll(".sidebar-group"));
+    const emptyMsg = document.getElementById("sidebar-empty");
+
+    const sectionText = new Map();
+    sections.forEach((sec) => {
+      sectionText.set(sec.id, sec.textContent.toLowerCase());
+    });
+
+    function filterNav() {
+      const q = searchInput.value.trim().toLowerCase();
+      let totalVisible = 0;
+      groups.forEach((group) => {
+        const items = Array.from(group.querySelectorAll("li"));
+        let groupCount = 0;
+        items.forEach((li) => {
+          const link = li.querySelector("a.sidebar-link");
+          const id = link.getAttribute("href").slice(1);
+          const match = !q ||
+            link.textContent.toLowerCase().includes(q) ||
+            (sectionText.get(id) || "").includes(q);
+          li.classList.toggle("hidden", !match);
+          if (match) groupCount++;
+        });
+        group.classList.toggle("hidden", groupCount === 0);
+        totalVisible += groupCount;
+      });
+      emptyMsg.classList.toggle("visible", totalVisible === 0);
+    }
+
+    searchInput.addEventListener("input", filterNav);
+    searchInput.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        searchInput.value = "";
+        filterNav();
+        searchInput.blur();
+      } else if (e.key === "Enter") {
+        const first = sidebar.querySelector(".sidebar-list li:not(.hidden) a.sidebar-link");
+        if (first) {
+          location.hash = first.getAttribute("href");
+          setSidebarOpen(false);
+        }
+      }
+    });
+
+    document.addEventListener("keydown", (e) => {
+      const tag = document.activeElement ? document.activeElement.tagName : "";
+      if (e.key === "/" && tag !== "INPUT" && tag !== "TEXTAREA") {
+        e.preventDefault();
+        searchInput.focus();
+      } else if (e.key === "Escape" && sidebar.classList.contains("open")) {
+        setSidebarOpen(false);
+      }
+    });
+
+    // Copy buttons for code blocks
+    document.querySelectorAll(".code-block").forEach((block) => {
+      const btn = block.querySelector(".copy-btn");
+      const code = block.querySelector("pre code");
+      if (!btn || !code) return;
+      btn.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(code.textContent);
+          btn.textContent = "Copied";
+          btn.classList.add("copied");
+          setTimeout(() => {
+            btn.textContent = "Copy";
+            btn.classList.remove("copied");
+          }, 1500);
+        } catch {
+          btn.textContent = "Press Ctrl+C";
+          setTimeout(() => { btn.textContent = "Copy"; }, 1500);
+        }
+      });
+    });
+
+    // Live parity headline refresh from GitHub API (falls back to committed snapshot)
+    (async function refreshParityHeadline() {
+      const el = document.getElementById("parity-summary");
+      if (!el) return;
+      try {
+        const res = await fetch(
+          "https://api.github.com/repos/BZ110/SmolMC/contents/docs/vanilla-likeness/test-status/history.json",
+          { headers: { Accept: "application/vnd.github+json" } }
+        );
+        if (!res.ok) return;
+        const meta = await res.json();
+        const bytes = Uint8Array.from(atob(meta.content.replace(/\s/g, "")), (c) => c.charCodeAt(0));
+        const runs = JSON.parse(new TextDecoder().decode(bytes));
+        if (!Array.isArray(runs) || !runs.length) return;
+        const last = runs[runs.length - 1];
+        const exec = (last.passed || 0) + (last.failed || 0) + (last.missing || 0);
+        if (!exec) return;
+        const pct = ((last.passed / exec) * 100).toFixed(1);
+        const dt = new Date(last.date + "T00:00:00").toLocaleDateString("en-US", {
+          month: "long", day: "numeric", year: "numeric"
+        });
+        el.textContent = "";
+        el.append("Latest full parity snapshot (");
+        const strongDate = document.createElement("strong");
+        strongDate.textContent = dt;
+        el.append(strongDate, ", ");
+        const codeId = document.createElement("code");
+        codeId.textContent = last.id || "";
+        el.append(codeId, "): ");
+        const strongPass = document.createElement("strong");
+        strongPass.textContent =
+          (last.passed || 0).toLocaleString() + " of " + exec.toLocaleString() +
+          " executed tests passing (" + pct + "%)";
+        el.append(
+          strongPass,
+          ", with " + (last.failed || 0).toLocaleString() + " red (re-implementation required), " +
+          (last.missing || 0).toLocaleString() + " gray (possibly missing functionality), and " +
+          (last.ignored || 0).toLocaleString() + " ignored."
+        );
+      } catch {
+        // Offline or rate-limited: keep static snapshot text.
+      }
+    })();
+  </script>
+</body>
+</html>
