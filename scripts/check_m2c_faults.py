@@ -23,9 +23,19 @@ def hello(directory,token=None,version=1,minor=0):
     s.sendall(frame(struct.pack('>BQBHH',1,1,0,version,minor)+credential))
     r=receive(s);status=struct.unpack('>H',r[10:12])[0]
     return s,r,status
+def hello16(directory,caps):
+    # Schema 1.6 identity handshake; returns the granted u16 from the response.
+    s=socket.socket(socket.AF_UNIX);s.settimeout(4);s.connect(str(directory/'socket'))
+    body=struct.pack('>BQBHH',1,1,0,1,6)+(directory/'token').read_bytes()+struct.pack('>H',5)+b'probe'+struct.pack('>H',3)+b'1.0'+struct.pack('>H',caps)
+    s.sendall(frame(body));r=receive(s);assert struct.unpack('>H',r[10:12])[0]==0
+    p=r[12:];return s,r,0,struct.unpack('>H',p[28:30])[0]
 class Client:
-    def __init__(self,directory,minor=0):
-        self.s,r,status=hello(directory,minor=minor);assert status==0;self.server=r[12:28];self.sequence=1
+    def __init__(self,directory,minor=0,caps=None):
+        if caps is None:
+            self.s,r,status=hello(directory,minor=minor);self.granted=None
+        else:
+            self.s,r,status,self.granted=hello16(directory,caps)
+        assert status==0;self.server=r[12:28];self.sequence=1
     def request(self,op,payload=b''):
         self.sequence+=1;self.s.sendall(frame(struct.pack('>BQB',1,self.sequence,op)+self.server+payload));r=receive(self.s);assert r[0]==2 and r[9]==op;return struct.unpack('>H',r[10:12])[0],r[12:]
     def close(self):self.s.close()
@@ -49,9 +59,29 @@ def main():
         try:
             s,_,status=hello(d,b'\0'*32);assert status==3;s.close();checks.append('wrong credential rejected')
             s,_,status=hello(d,version=99);assert status==2;s.close();checks.append('schema mismatch rejected')
+            s,_,status=hello(d,version=1,minor=7);assert status==2;s.close();checks.append('schema 1.7 rejected')
+            # 1.6 identity handshake: exact trailing layout; only known capability bits granted.
+            # EXT-7: the known mask is TERRAIN|COMMAND, so 0xFFFF grants exactly both known bits.
+            s=socket.socket(socket.AF_UNIX);s.settimeout(4);s.connect(str(d/'socket'))
+            body=struct.pack('>BQBHH',1,1,0,1,6)+(d/'token').read_bytes()+struct.pack('>H',5)+b'probe'+struct.pack('>H',3)+b'1.0'+struct.pack('>H',0xFFFF)
+            s.sendall(frame(body));r=receive(s);assert struct.unpack('>H',r[10:12])[0]==0
+            p=r[12:];assert p[16:18]==struct.pack('>H',1) and p[18:20]==struct.pack('>H',6)
+            vl=struct.unpack('>H',p[20:22])[0];assert vl==5 and p[22:27]==b'0.8.0'
+            assert p[27]==1;assert struct.unpack('>H',p[28:30])[0]==3;assert len(p)==30
+            s.close();checks.append('schema 1.6 identity handshake grants known caps only')
             c=Client(d);status,world=c.request(1);assert status==0
             status,_=c.request(2,struct.pack('>QB',1,1)+b'bad');assert status==1
             status,data=c.request(18);assert status==0 and struct.unpack('>H',data[:2])[0]==512;checks.append('trailing mutation rejected atomically; bounded large listing')
+            # EXT-7 capability gate: ≤5 peers are exempt (legacy command ops
+            # succeed and op 35 still hits its 1.6 floor); a 1.6 identity peer
+            # without CAP_COMMAND_PROVIDE is denied status 3 on the command
+            # surface; a granted peer passes; op 35 exposes the bridge-local
+            # counter exactly (one denial so far on this bridge).
+            c5=Client(d,minor=5);assert c5.request(15,text('legacy'))[0]==0;assert c5.request(35)[0]==8;c5.close()
+            cu=Client(d,caps=1);assert cu.granted==1;assert cu.request(15,text('denied'))[0]==3;cu.close()
+            cg=Client(d,caps=3);assert cg.granted==3;assert cg.request(15,text('allowed'))[0]==0;assert cg.request(16,text('allowed'))[0]==0
+            st,data=cg.request(35);assert st==0 and struct.unpack('>Q',data[:8])[0]==1;cg.close()
+            checks.append('identity cap gate: legacy exempt, terrain-only denied, counter exact')
             # Declared frame exceeds cap: reject before allocation; core status survives.
             bad=socket.socket(socket.AF_UNIX);bad.connect(str(d/'socket'));bad.sendall(struct.pack('>I',131073));assert bad.recv(1)==b'';bad.close();ping(address);checks.append('oversized framing isolated')
             bad=socket.socket(socket.AF_UNIX);bad.settimeout(4);bad.connect(str(d/'socket'));bad.sendall(b'\0');assert bad.recv(1)==b'';bad.close();ping(address);checks.append('stalled partial handshake expires')

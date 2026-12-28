@@ -390,8 +390,19 @@ impl Worlds {
         {
             return Err(WorldError::Busy);
         }
+        // EXT-1 (ADR-012): client/command funnel of the terrain authority
+        // boundary. Providers are consulted after every guard and the
+        // optimistic-concurrency precondition, before overlay preparation;
+        // a rewrite re-enters normal validation below, so lighting, budget
+        // and ack invariants stay intact. The borrowed instance reference
+        // must end here: clone what the job needs first.
         let original = i.overlay.clone();
         let limits = i.profile.limits;
+        let edits = match c.extensions.admit(handle, client, &edits) {
+            crate::extensions::Admission::Proceed => edits,
+            crate::extensions::Admission::Rewrite(replacement) => replacement,
+            crate::extensions::Admission::Denied => return Err(WorldError::ExtensionDenied),
+        };
         let prepared = c.manager.prepare_blocks(handle, &edits)?;
         let budget = c.manager.overlay_budget();
         let lit_emitters = c

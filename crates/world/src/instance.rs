@@ -195,6 +195,9 @@ pub enum WorldError {
     UnsupportedFeature,
     InvalidBudget,
     Busy,
+    /// An authoritative extension provider (ADR-012, EXT-1) denied this
+    /// terrain submission at the admission boundary.
+    ExtensionDenied,
 }
 
 /// Owns templates and instances together with their lifecycle state machine.

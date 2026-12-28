@@ -141,14 +141,18 @@ Request: `u8=1, u64 correlation, u8 opcode, body`. First request is opcode 0:
 `u16 major=1, u16 minor=0, credential32`. No incarnation prefix for handshake.
 All later request bodies start with server-incarnation UUID16. Correlations are
 positive, strictly increasing per connection; duplicates/out-of-order close the
-peer. Negotiation accepts minor 0 or 1 and echoes it with API 0.1.0 or 0.2.0
-respectively. The new SDK requires 1.1 / 0.2.0; old peers retain 1.0 / 0.1.0.
+peer. Negotiation accepts minor 0 through 6 and echoes it with the per-minor
+pinned API string: 0.1.0 / 0.2.0 / 0.3.0 / 0.4.0 / 0.5.0 / 0.6.0 / 0.7.0 /
+0.8.0 — minors 0–5 keep their exact historical strings (old SDKs pin the exact
+string). The current SDK requires 1.6 / 0.8.0; old peers retain their original
+layouts.
 Minor-0 peers cannot call new operations or subscribe to new events. Breaking
 changes still require major negotiation.
 
 Response: `u8=2, u64 correlation, u8 opcode, u16 status, payload`.
 Handshake success payload: `UUID16 incarnation, u16 major, u16 minor,
-string API version, u8 controlGranted`. Error payload: bounded diagnostic string.
+string API version, u8 controlGranted`; minor 6 additionally appends
+`u16 granted_caps` (known bits only). Error payload: bounded diagnostic string.
 Errors describe accepted control outcomes, never include secrets or raw requests.
 
 | Opcode | Request after incarnation | Success payload |
@@ -289,3 +293,73 @@ operator-selected template; `load(name)` verifies its name. No dynamic map loadi
 from Java. Old Air/Stone operations stay available on their representable subset;
 legacy reads fail explicitly on other states instead of mapping them to Air.
 See [M4A contract](M4A_TERRAIN_CONTRACT.md) and [M4A report](M4A_ENGINEERING_REPORT.md).
+
+## EXT-2 additive extension: schema 1.6 / SDK 0.7.0
+
+Schema 1.0–1.5 peers keep their exact historical handshake bytes and version
+strings (a minor-5 peer still negotiates SDK 0.6.0). A minor-6 peer appends the
+extension identity declaration after the 32-byte credential: `string ext_name`
+(≤64 bytes; empty is legal), `string ext_version` (≤32 bytes), `u16
+requested_caps`. The server binds this as a bridge-local declaration to the
+existing owner id; it is a declaration, not a registration — no sessions-side
+state, no unregister hook, and nothing requires a provider to exist. The
+handshake success response for minor 6 appends
+`u16 granted_caps = requested_caps & CAP_TERRAIN_INTERCEPT` after
+`controlGranted`; unknown capability bits are never granted (fail closed).
+
+Extension audit exposure is pull-only: no new event kinds, and the subscribe
+mask whitelist (0x3ffe) and Java `EventKind` enum are unchanged. Operation
+**34** requires 1.6 (minor < 6 → status 8), is non-mutating, and is available
+with observe or control. Success payload: `u64 providers`, six `u64` counters
+in `ExtensionCounters` declaration order (consulted, allowed, denied,
+rewritten, capability_skipped, invalid_rewrite), `u16 audit_count`, then per
+entry: `u64 sequence, u64 extension, u64 world_id, u64 generation, u8 client,
+u8 outcome` (0 Allowed, 1 Denied, 2 Rewritten, 3 CapabilitySkipped, 4
+InvalidRewrite — the sessions `AuditOutcome` declaration order), `u64
+rewritten_entries` only for outcome 2, and `string detail` (bounded ≤128
+chars). Terrain-funnel denials map `WorldError::ExtensionDenied` to status
+**3** (PermissionDenied). SDK 0.7.0: `extensionDiagnostics()` returns an
+`ExtensionDiagnostics` record (counters + audit entries); `grantedCapabilities()`
+exposes the handshake grant; attach/launch accept an optional identity
+declaration (default empty).
+
+Recorded drift (not fixed here, out of scope): the legacy opcode table above
+stops at opcode 19. Ops 20–23 are documented in the M4A section, op 24 in the
+M4B section, op 25 in the scoped-arena section; schema 1.5 ops 26–33 predate
+this file's per-op tables and remain documented only in code/SDK javadoc.
+
+## EXT-7 additive extension: schema 1.6 / SDK 0.8.0 — capability enforcement
+
+The bridge now enforces the declared extension identity at op dispatch. The
+known-bit mask widens additively to `CAP_TERRAIN_INTERCEPT | CAP_COMMAND_PROVIDE`
+(bits 0 and 1); the handshake grant stays `u16 granted_caps = requested_caps &
+KNOWN` — unknown bits are never granted (fail closed), the grant can never
+exceed the request, and peers requesting only previously known bits see
+byte-identical handshake responses. Minors 0–5 keep their exact historical
+handshake bytes. The current SDK negotiates 1.6 / 0.8.0.
+
+Capability table (schema 1.6 identity peers only):
+
+| Capability bit | Gate | Ops |
+|---|---|---|
+| `CAP_COMMAND_PROVIDE` (1) | legacy command surface | 15 register, 16 unregister, 17 invoke, 25 registerInArena |
+| `CAP_TERRAIN_INTERCEPT` (0) | none this slice — engine-level build authority, not an extension capability (open Q) | — |
+
+Enforcement point: a single funnel AFTER the schema, op-version and access
+gates, BEFORE the shared rate budget and the handler. An ungranted identity
+peer calling a gated op receives status **3** with the bounded message
+`extension capability not granted`; the op never reaches the handler (a denied
+register does not register). No new wire diagnostics fields: the bridge-local
+bounded `cap_denied` counter (saturating u64) is pull-only via operation
+**35** (`u64` count; requires 1.6 like op 34; non-mutating; available with
+observe or control).
+
+Identity-gated enforcement: ONLY minor-6 peers (which always carry the
+identity declaration) are gated. Minors ≤5 are exempt — compatibility and
+byte stability; the token still authenticates them (residual risk recorded in
+the threat model; downgrade-to-≤5 is an authenticated-trust decision).
+
+SDK 0.8.0: `attach`/`launch` defaults request `CAP_COMMAND_PROVIDE` (the bit
+the command surface uses); explicit declarations keep full control.
+`grantedCapabilities()` exposes the handshake grant; `capDeniedCount()` reads
+the bridge counter via op 35.

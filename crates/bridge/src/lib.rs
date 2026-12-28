@@ -5,6 +5,9 @@ use codec::*;
 use smolmc_sessions::{
     Service,
     control::{ControlError, ControlEvent},
+    extensions::{
+        AuditOutcome, CAP_COMMAND_PROVIDE, CAP_TERRAIN_INTERCEPT, MAX_NAME_LEN, MAX_VERSION_LEN,
+    },
 };
 use smolmc_world::{Material, WorldError, WorldHandle, WorldProfile};
 use std::{
@@ -27,7 +30,23 @@ use zeroize::Zeroizing;
 const IO_TIMEOUT: Duration = Duration::from_secs(2);
 const PEERS: usize = 4;
 static NEXT_PEER: AtomicU64 = AtomicU64::new(1);
-pub const API_VERSION: &str = "0.6.0";
+pub const API_VERSION: &str = "0.8.0";
+/// EXT-7 (schema 1.6 known-bit mask): the capability bits this bridge knows
+/// how to grant. Additive-only rule: new bits widen this mask and are never
+/// granted before the wire contract documents them. Fail-closed: granted is
+/// always `requested & KNOWN_CAPS`, so unknown bits are never granted.
+const KNOWN_CAPS: u16 = (CAP_TERRAIN_INTERCEPT | CAP_COMMAND_PROVIDE) as u16;
+/// Schema 1.6: an extension identity a peer declares after the token. This is
+/// a declaration bound to the connection, not a registration: no sessions-side
+/// state, no Drop unregister, and it dies with the peer. Empty name/version is
+/// legal; nothing requires a provider to exist.
+#[derive(Clone, Debug)]
+struct PeerIdentity {
+    owner: u64,
+    name: String,
+    version: String,
+    requested_caps: u16,
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Access {
     Observe,
@@ -66,6 +85,9 @@ struct State {
     token: Zeroizing<[u8; 32]>,
     access: Access,
     rate: Mutex<Rate>,
+    /// EXT-7: bridge-local bounded cap-denial counter (saturating; no wire
+    /// diagnostics field change). Observable via op 35.
+    cap_denied: AtomicU64,
 }
 /// Explicit bridge owner. Shutdown joins/aborts bounded peers and removes its files.
 /// Dropping also signals shutdown; call shutdown() to observe complete cleanup.
@@ -105,6 +127,7 @@ impl Bridge {
                 requests: 0,
                 edits: 0,
             }),
+            cap_denied: AtomicU64::new(0),
         });
         let (stop, mut done) = watch::channel(false);
         let task = tokio::spawn(async move {
@@ -239,6 +262,7 @@ fn status(error: ControlError) -> u16 {
             WorldError::Occupied => 6,
             WorldError::FeatureDisabled | WorldError::UnsupportedFeature => 8,
             WorldError::InstanceNotReady => 11,
+            WorldError::ExtensionDenied => 3,
             WorldError::InvalidPosition | WorldError::InvalidBudget | WorldError::BatchTooLarge => {
                 1
             }
@@ -251,6 +275,18 @@ fn failure(id: u64, op: u8, code: u16, message: &str) -> Vec<u8> {
     let mut p = Vec::new();
     string(&mut p, message);
     response(id, op, code, &p)
+}
+/// Schema 1.6 wire contract: the `AuditOutcome` variant declaration order in
+/// `crates/sessions/src/extensions.rs` is pinned here — Allowed=0, Denied=1,
+/// Rewritten=2, CapabilitySkipped=3, InvalidRewrite=4.
+fn outcome_code(outcome: AuditOutcome) -> u8 {
+    match outcome {
+        AuditOutcome::Allowed => 0,
+        AuditOutcome::Denied => 1,
+        AuditOutcome::Rewritten { .. } => 2,
+        AuditOutcome::CapabilitySkipped => 3,
+        AuditOutcome::InvalidRewrite => 4,
+    }
 }
 async fn peer(socket: UnixStream, state: Arc<State>, owner: u64) -> io::Result<()> {
     let (mut input, mut output) = socket.into_split();
@@ -271,18 +307,40 @@ async fn peer(socket: UnixStream, state: Arc<State>, owner: u64) -> io::Result<(
     let major = r.u16()?;
     let minor = r.u16()?;
     let token = r.take(32)?;
+    // Schema 1.6 peers append the extension identity declaration after the
+    // token; older peers keep their exact strict layout (parsed only for
+    // minor 6 so an old peer's trailing bytes stay invalid).
+    let identity = if minor == 6 {
+        let name = r.string(MAX_NAME_LEN)?.to_owned();
+        let version = r.string(MAX_VERSION_LEN)?.to_owned();
+        let requested_caps = r.u16()?;
+        Some(PeerIdentity {
+            owner,
+            name,
+            version,
+            requested_caps,
+        })
+    } else {
+        None
+    };
     r.end()?;
     if !openssl::memcmp::eq(token, &*state.token) {
         write(&mut output, &failure(id, 0, 3, "authentication failed")).await?;
         return Err(invalid());
     }
-    if major != 1 || minor > 5 {
+    if major != 1 || minor > 6 {
         write(
             &mut output,
-            &failure(id, 0, 2, "requires bridge schema 1.0 through 1.5"),
+            &failure(id, 0, 2, "requires bridge schema 1.0 through 1.6"),
         )
         .await?;
         return Err(invalid());
+    }
+    if let Some(identity) = &identity {
+        eprintln!(
+            "bridge peer owner={} extension name={} version={} requested_caps={}",
+            identity.owner, identity.name, identity.version, identity.requested_caps
+        );
     }
     hello.fill(0);
     let mut p = Vec::new();
@@ -297,10 +355,26 @@ async fn peer(socket: UnixStream, state: Arc<State>, owner: u64) -> io::Result<(
             2 => "0.3.0",
             3 => "0.4.0",
             4 => "0.5.0",
+            // Old SDKs pin the exact string; minor 5 must keep answering 0.6.0.
+            5 => "0.6.0",
             _ => API_VERSION,
         },
     );
     p.push(u8::from(state.access == Access::Control));
+    // EXT-7 D1: per-peer gate state. Only schema 1.6 peers carry an identity;
+    // they are the only gated peers (D5). ≤5 peers stay exempt and keep their
+    // byte-stable handshake (no granted field at all).
+    let mut gated = false;
+    let mut granted_caps = 0u16;
+    if minor == 6 {
+        // Fail closed: only known capability bits are ever granted, and the
+        // grant can never exceed the request (D2, additive KNOWN_CAPS mask).
+        granted_caps = identity
+            .as_ref()
+            .map_or(0, |i| i.requested_caps & KNOWN_CAPS);
+        gated = identity.is_some();
+        u16(&mut p, granted_caps);
+    }
     write(&mut output, &response(id, 0, 0, &p)).await?;
     let _registration = Registration {
         service: Arc::clone(&state.service),
@@ -347,6 +421,14 @@ async fn peer(socket: UnixStream, state: Arc<State>, owner: u64) -> io::Result<(
                 continue;
             }
         };
+        if minor < 6 && op >= 34 {
+            write(
+                &mut output,
+                &failure(id, op, 8, "requires bridge schema 1.6"),
+            )
+            .await?;
+            continue;
+        }
         if minor < 5 && op >= 26 {
             write(
                 &mut output,
@@ -399,6 +481,33 @@ async fn peer(socket: UnixStream, state: Arc<State>, owner: u64) -> io::Result<(
             write(&mut output, &failure(id, op, 3, "control grant required")).await?;
             continue;
         }
+        // EXT-7 D3/D4: single capability funnel, AFTER the schema, op-version
+        // and access gates and BEFORE the rate budget and the handler. Only
+        // legacy command ops (15/16/17/25) require CAP_COMMAND_PROVIDE;
+        // terrain-edit and world-lifecycle ops stay engine authority (D3 open
+        // Qs). Only identity peers (schema 1.6) are gated (D5). Ungranted →
+        // status 3 + bridge-local bounded counter + failure-path log; no new
+        // wire diagnostics fields.
+        let required_caps = match &request {
+            Request::Register(_)
+            | Request::Unregister(_)
+            | Request::Invoke(_)
+            | Request::RegisterArena(..) => CAP_COMMAND_PROVIDE as u16,
+            _ => 0,
+        };
+        if gated && required_caps != 0 && granted_caps & required_caps == 0 {
+            state.cap_denied.fetch_add(1, Relaxed);
+            eprintln!(
+                "bridge cap-denied owner={} op={} granted={:#06x}",
+                owner, op, granted_caps
+            );
+            write(
+                &mut output,
+                &failure(id, op, 3, "extension capability not granted"),
+            )
+            .await?;
+            continue;
+        }
         if !state.rate.lock().unwrap().take(request.edits()) {
             write(
                 &mut output,
@@ -413,6 +522,11 @@ async fn peer(socket: UnixStream, state: Arc<State>, owner: u64) -> io::Result<(
                 mask = value;
                 events = Some(state.service.control_events().map_err(|_| invalid())?);
                 Ok(Vec::new())
+            }
+            Request::CapDenied => {
+                let mut out = Vec::new();
+                u64(&mut out, state.cap_denied.load(Relaxed));
+                Ok(out)
             }
             Request::TerrainEdit(world, edits) => state
                 .service
@@ -547,6 +661,10 @@ enum Request {
     Inventory(i32, [u8; 16]),
     TerrainRead(WorldHandle, Vec<[i32; 3]>),
     TerrainEdit(WorldHandle, Vec<([i32; 3], Material)>),
+    ExtensionDiagnostics,
+    /// EXT-7: read the bridge-local cap-denial counter (op 35; pull-only,
+    /// non-mutating, available with observe or control like op 34).
+    CapDenied,
     Template,
     State(i32),
     SendTitle {
@@ -747,6 +865,8 @@ impl Request {
                 uuid: r.take(16)?.try_into().unwrap(),
                 mode: r.u8()?,
             },
+            34 => Self::ExtensionDiagnostics,
+            35 => Self::CapDenied,
             _ => return Err(invalid()),
         };
         r.end()?;
@@ -767,6 +887,8 @@ impl Request {
                 | Self::Template
                 | Self::State(..)
                 | Self::TerrainRead(..)
+                | Self::ExtensionDiagnostics
+                | Self::CapDenied
         )
     }
     fn edits(&self) -> usize {
@@ -805,6 +927,30 @@ impl Request {
                 }
             }
             Self::TerrainEdit(..) => return Err(ControlError::InvalidRequest),
+            Self::ExtensionDiagnostics => {
+                let d = s.extension_diagnostics();
+                u64(&mut out, d.providers as u64);
+                // ExtensionCounters declaration order (sessions EXT-1).
+                u64(&mut out, d.counters.consulted);
+                u64(&mut out, d.counters.allowed);
+                u64(&mut out, d.counters.denied);
+                u64(&mut out, d.counters.rewritten);
+                u64(&mut out, d.counters.capability_skipped);
+                u64(&mut out, d.counters.invalid_rewrite);
+                u16(&mut out, d.audit.len() as u16);
+                for entry in &d.audit {
+                    u64(&mut out, entry.sequence);
+                    u64(&mut out, entry.extension.0);
+                    u64(&mut out, entry.world.id.0);
+                    u64(&mut out, entry.world.generation);
+                    out.push(u8::from(entry.client));
+                    out.push(outcome_code(entry.outcome));
+                    if let AuditOutcome::Rewritten { entries } = entry.outcome {
+                        u64(&mut out, entries as u64);
+                    }
+                    string(&mut out, &entry.detail);
+                }
+            }
             Self::Combat(entity, uuid) => combat(&mut out, s.combat_snapshot(entity, uuid)?),
             Self::Inventory(entity, uuid) => {
                 let inv = s.inventory_snapshot(entity, uuid)?;
@@ -889,7 +1035,8 @@ impl Request {
             | Self::SetGameMode { .. }
             | Self::SpawnMob { .. }
             | Self::Subscribe(_)
-            | Self::Unsubscribe => unreachable!(),
+            | Self::Unsubscribe
+            | Self::CapDenied => unreachable!(),
         };
         Ok(out)
     }
@@ -1119,6 +1266,797 @@ mod tests {
         let reply = f.next(&mut r).await.unwrap();
         assert_eq!(&reply[10..12], &[0, 1]);
         assert_eq!(service.list_worlds().len(), 1);
+        bridge.shutdown().await.unwrap();
+        service.shutdown().await.unwrap();
+    }
+    use smolmc_sessions::extensions::{
+        ExtensionManifest, TerrainContext, TerrainDecision, TerrainProvider,
+    };
+    fn diag_manifest(name: &str) -> ExtensionManifest {
+        ExtensionManifest {
+            name: name.to_string(),
+            version: "0.1.0".to_string(),
+            capabilities: CAP_TERRAIN_INTERCEPT,
+        }
+    }
+    struct DiagnosticsProbe {
+        manifest: ExtensionManifest,
+        deny: bool,
+        rewrite: Option<Vec<([i32; 3], Material)>>,
+    }
+    impl TerrainProvider for DiagnosticsProbe {
+        fn manifest(&self) -> &ExtensionManifest {
+            &self.manifest
+        }
+        fn on_terrain_submit(&self, _ctx: &TerrainContext<'_>) -> TerrainDecision<'_> {
+            if self.deny {
+                return TerrainDecision::Deny {
+                    reason: "probe denial",
+                };
+            }
+            match &self.rewrite {
+                Some(edits) => TerrainDecision::Rewrite {
+                    edits: edits.clone(),
+                },
+                None => TerrainDecision::Allow,
+            }
+        }
+    }
+    /// Exact expected handshake response bytes. The SDK string is a literal
+    /// per minor (never mirrored from the server's match) so old-peer byte
+    /// stability is asserted independently of the implementation.
+    fn expected_handshake(
+        server_id: &[u8; 16],
+        minor: u16,
+        sdk: &str,
+        control: bool,
+        granted: Option<u16>,
+    ) -> Vec<u8> {
+        let mut out = vec![2];
+        u64(&mut out, 1);
+        out.push(0);
+        u16(&mut out, 0);
+        out.extend(server_id);
+        u16(&mut out, 1);
+        u16(&mut out, minor);
+        string(&mut out, sdk);
+        out.push(u8::from(control));
+        if let Some(granted) = granted {
+            u16(&mut out, granted);
+        }
+        out
+    }
+    async fn handshake_raw(path: &Path, minor: u16) -> Vec<u8> {
+        let socket = UnixStream::connect(path.join("socket")).await.unwrap();
+        let (mut r, mut w) = socket.into_split();
+        let mut hello = vec![1];
+        u64(&mut hello, 1);
+        hello.push(0);
+        u16(&mut hello, 1);
+        u16(&mut hello, minor);
+        hello.extend(std::fs::read(path.join("token")).unwrap());
+        write(&mut w, &hello).await.unwrap();
+        let mut f = Frames::default();
+        f.next(&mut r).await.unwrap()
+    }
+    async fn handshake_raw_identity(path: &Path, name: &str, version: &str, caps: u16) -> Vec<u8> {
+        let socket = UnixStream::connect(path.join("socket")).await.unwrap();
+        let (mut r, mut w) = socket.into_split();
+        let mut hello = vec![1];
+        u64(&mut hello, 1);
+        hello.push(0);
+        u16(&mut hello, 1);
+        u16(&mut hello, 6);
+        hello.extend(std::fs::read(path.join("token")).unwrap());
+        string(&mut hello, name);
+        string(&mut hello, version);
+        u16(&mut hello, caps);
+        write(&mut w, &hello).await.unwrap();
+        let mut f = Frames::default();
+        f.next(&mut r).await.unwrap()
+    }
+    async fn connect_identity(
+        path: &Path,
+        name: &str,
+        version: &str,
+        caps: u16,
+    ) -> (
+        tokio::net::unix::OwnedReadHalf,
+        tokio::net::unix::OwnedWriteHalf,
+        Frames,
+    ) {
+        let socket = UnixStream::connect(path.join("socket")).await.unwrap();
+        let (r, mut w) = socket.into_split();
+        let mut hello = vec![1];
+        u64(&mut hello, 1);
+        hello.push(0);
+        u16(&mut hello, 1);
+        u16(&mut hello, 6);
+        hello.extend(std::fs::read(path.join("token")).unwrap());
+        string(&mut hello, name);
+        string(&mut hello, version);
+        u16(&mut hello, caps);
+        write(&mut w, &hello).await.unwrap();
+        (r, w, Frames::default())
+    }
+    async fn identity_handshake_fails(path: &Path, name: Option<&str>, version: &str, caps: u16) {
+        let socket = UnixStream::connect(path.join("socket")).await.unwrap();
+        let (mut r, mut w) = socket.into_split();
+        let mut hello = vec![1];
+        u64(&mut hello, 1);
+        hello.push(0);
+        u16(&mut hello, 1);
+        u16(&mut hello, 6);
+        hello.extend(std::fs::read(path.join("token")).unwrap());
+        if let Some(name) = name {
+            string(&mut hello, name);
+            string(&mut hello, version);
+            u16(&mut hello, caps);
+        }
+        write(&mut w, &hello).await.unwrap();
+        let mut f = Frames::default();
+        assert!(
+            tokio::time::timeout(Duration::from_secs(2), f.next(&mut r))
+                .await
+                .unwrap()
+                .is_err()
+        );
+    }
+    #[tokio::test]
+    async fn old_peer_handshake_bytes_are_stable_for_minors_0_to_5() {
+        let service = Arc::new(Service::new().unwrap());
+        let path = directory("old-peers");
+        let bridge = Bridge::start(Arc::clone(&service), &path, Access::Control).unwrap();
+        for (minor, sdk) in [
+            (0u16, "0.1.0"),
+            (1, "0.2.0"),
+            (2, "0.3.0"),
+            (3, "0.4.0"),
+            (4, "0.5.0"),
+            (5, "0.6.0"),
+        ] {
+            let body = handshake_raw(&path, minor).await;
+            assert_eq!(
+                body,
+                expected_handshake(&service.server_id(), minor, sdk, true, None),
+                "minor {minor} handshake must stay byte-identical"
+            );
+        }
+        bridge.shutdown().await.unwrap();
+        service.shutdown().await.unwrap();
+    }
+    #[tokio::test]
+    async fn schema_1_6_identity_handshake_grants_known_caps_only() {
+        let service = Arc::new(Service::new().unwrap());
+        let path = directory("identity-1-6");
+        let bridge = Bridge::start(Arc::clone(&service), &path, Access::Control).unwrap();
+        // Known bit granted; unknown bits are never granted (fail closed).
+        // EXT-7: the known mask is TERRAIN|COMMAND, so requesting all bits
+        // grants exactly both known bits and nothing else.
+        let body = handshake_raw_identity(&path, "probe", "1.0.0", 0xFFFF).await;
+        assert_eq!(
+            body,
+            expected_handshake(&service.server_id(), 6, "0.8.0", true, Some(0x0003))
+        );
+        // EXT-7 additive bit: COMMAND alone is now known and granted.
+        let body = handshake_raw_identity(&path, "probe", "1.0.0", 0x0002).await;
+        assert_eq!(
+            body,
+            expected_handshake(&service.server_id(), 6, "0.8.0", true, Some(0x0002))
+        );
+        // Unknown-only requests are still never granted.
+        let body = handshake_raw_identity(&path, "probe", "1.0.0", 0xFFFC).await;
+        assert_eq!(
+            body,
+            expected_handshake(&service.server_id(), 6, "0.8.0", true, Some(0x0000))
+        );
+        // Empty identity is legal; maximum-length name and version are accepted.
+        let body = handshake_raw_identity(&path, "", "", 0).await;
+        assert_eq!(
+            body,
+            expected_handshake(&service.server_id(), 6, "0.8.0", true, Some(0x0000))
+        );
+        let body = handshake_raw_identity(
+            &path,
+            &"n".repeat(MAX_NAME_LEN),
+            &"v".repeat(MAX_VERSION_LEN),
+            CAP_TERRAIN_INTERCEPT as u16,
+        )
+        .await;
+        assert_eq!(
+            body,
+            expected_handshake(&service.server_id(), 6, "0.8.0", true, Some(0x0001))
+        );
+        // Minor 7 is rejected with status 2.
+        let body = handshake_raw(&path, 7).await;
+        assert_eq!(&body[10..12], &[0, 2]);
+        // A 1.6 peer without the trailing identity block is malformed: close.
+        identity_handshake_fails(&path, None, "", 0).await;
+        // An over-bounded name is malformed: close.
+        identity_handshake_fails(&path, Some(&"n".repeat(MAX_NAME_LEN + 1)), "1", 0).await;
+        // An over-bounded version is malformed: close.
+        identity_handshake_fails(&path, Some("n"), &"v".repeat(MAX_VERSION_LEN + 1), 0).await;
+        bridge.shutdown().await.unwrap();
+        service.shutdown().await.unwrap();
+    }
+    /// EXT-7 witnesses W1–W6: the single capability funnel over legacy command
+    /// ops (15/16/17/25) for schema 1.6 identity peers.
+    /// EXPECT: granted peers keep the command surface; ungranted identity
+    /// peers get status 3 + the exact cap message + the bounded bridge
+    /// counter; ≤5 peers stay exempt with byte-stable handshakes; the funnel
+    /// sits after the parse/access gates and before the handler (a denied op
+    /// never registers); granted never exceeds requested & KNOWN.
+    /// DETECTS: a removed gate (status 3 missing), a leaked gate (≤5 denied),
+    /// a mis-mapped status, an un-incremented counter, reordered gates.
+    #[tokio::test]
+    async fn capability_gate_masks_legacy_command_ops_for_identity_peers() {
+        // Bounded-wait discipline: every bridge response read in this test
+        // fails fast (5s) instead of blocking forever on a desync.
+        macro_rules! recv {
+            ($f:expr, $r:expr) => {
+                tokio::time::timeout(Duration::from_secs(5), $f.next($r))
+                    .await
+                    .expect("bounded bridge response wait exceeded")
+                    .unwrap()
+            };
+        }
+        let service = Arc::new(Service::new().unwrap());
+        let path = directory("cap-gate");
+        let bridge = Bridge::start(Arc::clone(&service), &path, Access::Control).unwrap();
+        let mut next_id = 2u64;
+        let mut next = || {
+            next_id += 1;
+            next_id - 1
+        };
+        let cmd = |id: u64, op: u8, name: &str| {
+            let mut body = vec![1];
+            u64(&mut body, id);
+            body.push(op);
+            body.extend(service.server_id());
+            string(&mut body, name);
+            body
+        };
+        let cap_message = |message: &str| {
+            let mut want = Vec::new();
+            string(&mut want, message);
+            want
+        };
+
+        // W3: ≤5 peers are exempt — command ops succeed, handshake bytes stay
+        // byte-stable (asserted by the pinned old-peer test), and op 35 still
+        // hits its 1.6 floor (status 8) for old peers. connect_version
+        // already consumed and asserted the handshake response.
+        let (mut r5, mut w5, mut f5) = connect_version(&path, 5, "0.6.0").await;
+        write(&mut w5, &cmd(next(), 15, "legacy")).await.unwrap();
+        assert_eq!(&recv!(f5, &mut r5)[10..12], &[0, 0]);
+        write(&mut w5, &cmd(next(), 17, "legacy")).await.unwrap();
+        assert_eq!(&recv!(f5, &mut r5)[10..12], &[0, 0]);
+        write(&mut w5, &cmd(next(), 16, "legacy")).await.unwrap();
+        assert_eq!(&recv!(f5, &mut r5)[10..12], &[0, 0]);
+        let mut op35 = vec![1];
+        u64(&mut op35, 100);
+        op35.push(35);
+        op35.extend(service.server_id());
+        write(&mut w5, &op35).await.unwrap();
+        assert_eq!(&recv!(f5, &mut r5)[10..12], &[0, 8]);
+        drop((r5, w5));
+
+        // W1: a 1.6 peer that requested CAP_COMMAND_PROVIDE keeps the surface.
+        let (mut r, mut w, mut f) =
+            connect_identity(&path, "granted", "1.0.0", CAP_COMMAND_PROVIDE as u16).await;
+        let hello_body = recv!(f, &mut r);
+        assert_eq!(
+            hello_body,
+            expected_handshake(&service.server_id(), 6, "0.8.0", true, Some(0x0002))
+        );
+        write(&mut w, &cmd(next(), 15, "capok")).await.unwrap();
+        assert_eq!(&recv!(f, &mut r)[10..12], &[0, 0]);
+        // Positive trigger: the registration actually happened.
+        assert!(service.invoke_command("capok").is_ok());
+        write(&mut w, &cmd(next(), 17, "capok")).await.unwrap();
+        assert_eq!(&recv!(f, &mut r)[10..12], &[0, 0]);
+        write(&mut w, &cmd(next(), 16, "capok")).await.unwrap();
+        assert_eq!(&recv!(f, &mut r)[10..12], &[0, 0]);
+
+        // W2: an identity peer without CAP_COMMAND_PROVIDE is denied on every
+        // legacy command op with status 3 + the exact bounded message, and the
+        // funnel precedes the handler: nothing was registered.
+        let (mut rg, mut wg, mut fg) =
+            connect_identity(&path, "terrain-only", "1.0.0", CAP_TERRAIN_INTERCEPT as u16).await;
+        let hello_body = recv!(fg, &mut rg);
+        assert_eq!(
+            hello_body,
+            expected_handshake(&service.server_id(), 6, "0.8.0", true, Some(0x0001))
+        );
+        let world_handle = service.default_world().unwrap();
+        for (op, body) in [
+            (15u8, cmd(next(), 15, "nocap")),
+            (16, cmd(next(), 16, "nocap")),
+            (17, cmd(next(), 17, "nocap")),
+        ] {
+            write(&mut wg, &body).await.unwrap();
+            let reply = recv!(fg, &mut rg);
+            assert_eq!(&reply[10..12], &[0, 3], "op {op} must be capability-denied");
+            assert_eq!(
+                &reply[12..],
+                &cap_message("extension capability not granted")[..],
+                "op {op} must carry the exact cap-denial message"
+            );
+        }
+        let mut arena = vec![1];
+        u64(&mut arena, next());
+        arena.push(25);
+        arena.extend(service.server_id());
+        string(&mut arena, "nocap");
+        world(&mut arena, world_handle);
+        arena.extend([7u8; 16]);
+        write(&mut wg, &arena).await.unwrap();
+        let reply = recv!(fg, &mut rg);
+        assert_eq!(&reply[10..12], &[0, 3], "op 25 must be capability-denied");
+        assert_eq!(
+            &reply[12..],
+            &cap_message("extension capability not granted")[..]
+        );
+        // Positive trigger: the gate ran BEFORE the handler — the denied
+        // literal never reached the command registry.
+        assert_eq!(
+            service.invoke_command("nocap"),
+            Err(ControlError::InvalidRequest)
+        );
+
+        // W5 ordering: the request-shape (parse) gate precedes the cap funnel,
+        // so a malformed command frame from an ungranted peer is status 1.
+        let mut malformed = vec![1];
+        u64(&mut malformed, next());
+        malformed.push(15);
+        malformed.extend(service.server_id());
+        malformed.extend([0, 5]); // declared 5-byte name, only 3 sent
+        malformed.extend(*b"abc");
+        write(&mut wg, &malformed).await.unwrap();
+        assert_eq!(&recv!(fg, &mut rg)[10..12], &[0, 1]);
+
+        // W6 matrix: granted is exactly requested & KNOWN for every bit class,
+        // and ungranted rows are denied while granted rows succeed.
+        let mut denials = 4u64; // the three ops + arena above
+        for (requested, granted, expect_denied, tag) in [
+            (0x0000u16, 0x0000u16, true, "m_none"),
+            (0x0001, 0x0001, true, "m_terrain"),
+            (0x0002, 0x0002, false, "m_command"),
+            (0x0003, 0x0003, false, "m_both"),
+            (0xfffc, 0x0000, true, "m_unknown"),
+            (0xffff, 0x0003, false, "m_max"),
+        ] {
+            let (mut rm, mut wm, mut fm) =
+                connect_identity(&path, "matrix", "1.0.0", requested).await;
+            let hello_body = recv!(fm, &mut rm);
+            assert_eq!(
+                hello_body,
+                expected_handshake(&service.server_id(), 6, "0.8.0", true, Some(granted)),
+                "requested {requested:#06x} must grant exactly {granted:#06x}"
+            );
+            write(&mut wm, &cmd(next(), 15, tag)).await.unwrap();
+            let reply = recv!(fm, &mut rm);
+            if expect_denied {
+                assert_eq!(&reply[10..12], &[0, 3], "requested {requested:#06x}");
+                denials += 1;
+            } else {
+                assert_eq!(&reply[10..12], &[0, 0], "requested {requested:#06x}");
+                write(&mut wm, &cmd(next(), 16, tag)).await.unwrap();
+                assert_eq!(&recv!(fm, &mut rm)[10..12], &[0, 0]);
+            }
+            drop((rm, wm));
+        }
+
+        // W2 counter leg: op 35 exposes the bridge-local bounded count
+        // (u64) exactly; denied ops are the only source. Fresh frame:
+        // correlations are strictly increasing per connection.
+        let mut counter = vec![1];
+        u64(&mut counter, next());
+        counter.push(35);
+        counter.extend(service.server_id());
+        write(&mut w, &counter).await.unwrap();
+        let body = recv!(f, &mut r);
+        assert_eq!(&body[10..12], &[0, 0]);
+        let mut p = Reader(&body[12..]);
+        assert_eq!(p.u64().unwrap(), denials);
+        p.end().unwrap();
+
+        // W5 ordering: the access gate precedes the cap funnel — an observe
+        // peer WITHOUT CAP_COMMAND_PROVIDE gets "control grant required"
+        // (the access gate fires first; a cap-first funnel would answer with
+        // the cap message and bump the counter), so the cap counter stays 0.
+        let observe_path = directory("cap-observe");
+        let observe = Bridge::start(Arc::clone(&service), &observe_path, Access::Observe).unwrap();
+        let (mut ro, mut wo, mut fo) = connect_identity(
+            &observe_path,
+            "observer",
+            "1.0.0",
+            CAP_TERRAIN_INTERCEPT as u16,
+        )
+        .await;
+        let hello_body = recv!(fo, &mut ro);
+        assert_eq!(
+            hello_body,
+            expected_handshake(&service.server_id(), 6, "0.8.0", false, Some(0x0001))
+        );
+        let mut register = vec![1];
+        u64(&mut register, 2);
+        register.push(15);
+        register.extend(service.server_id());
+        string(&mut register, "observed");
+        write(&mut wo, &register).await.unwrap();
+        let reply = recv!(fo, &mut ro);
+        assert_eq!(&reply[10..12], &[0, 3]);
+        assert_eq!(
+            &reply[12..],
+            &cap_message("control grant required")[..],
+            "the access gate must fire before the cap funnel"
+        );
+        let mut counter = vec![1];
+        u64(&mut counter, 3);
+        counter.push(35);
+        counter.extend(service.server_id());
+        write(&mut wo, &counter).await.unwrap();
+        let body = recv!(fo, &mut ro);
+        assert_eq!(&body[10..12], &[0, 0]);
+        let mut p = Reader(&body[12..]);
+        assert_eq!(
+            p.u64().unwrap(),
+            0,
+            "access-gated denials are not cap denials"
+        );
+        p.end().unwrap();
+
+        drop((r, w));
+        drop((rg, wg));
+        drop((ro, wo));
+        bridge.shutdown().await.unwrap();
+        observe.shutdown().await.unwrap();
+        service.shutdown().await.unwrap();
+    }
+    #[tokio::test]
+    async fn op_34_extension_diagnostics_gate_control_observe_and_denial_remap() {
+        let service = Arc::new(Service::new().unwrap());
+        let control_path = directory("diag-control");
+        let observe_path = directory("diag-observe");
+        let control = Bridge::start(Arc::clone(&service), &control_path, Access::Control).unwrap();
+        let observe = Bridge::start(Arc::clone(&service), &observe_path, Access::Observe).unwrap();
+        let world_handle = service.default_world().unwrap();
+        let rewriter = Arc::new(DiagnosticsProbe {
+            manifest: diag_manifest("rewriter"),
+            deny: false,
+            rewrite: Some(vec![([9, 62, 8], Material::Stone)]),
+        });
+        let denier = Arc::new(DiagnosticsProbe {
+            manifest: diag_manifest("denier"),
+            deny: true,
+            rewrite: None,
+        });
+        let rewriter_id = service
+            .register_terrain_provider(
+                diag_manifest("rewriter"),
+                Arc::clone(&rewriter) as Arc<dyn TerrainProvider>,
+            )
+            .unwrap();
+        let denier_id = service
+            .register_terrain_provider(
+                diag_manifest("denier"),
+                Arc::clone(&denier) as Arc<dyn TerrainProvider>,
+            )
+            .unwrap();
+
+        // Schema gate: op 34 before 1.6 is UnsupportedFeature (status 8).
+        let (mut r5, mut w5, mut f5) = connect_version(&control_path, 5, "0.6.0").await;
+        let mut op34 = vec![1];
+        u64(&mut op34, 2);
+        op34.push(34);
+        op34.extend(service.server_id());
+        write(&mut w5, &op34).await.unwrap();
+        assert_eq!(&f5.next(&mut r5).await.unwrap()[10..12], &[0, 8]);
+        drop((r5, w5));
+
+        // Control peer: a provider-denied edit maps ExtensionDenied to 3.
+        let (mut r, mut w, mut f) = connect_identity(&control_path, "probe", "1.0.0", 1).await;
+        let hello_body = f.next(&mut r).await.unwrap();
+        assert_eq!(
+            hello_body,
+            expected_handshake(&service.server_id(), 6, "0.8.0", true, Some(0x0001))
+        );
+        let read_entry = |p: &mut Reader<'_>, seq: u64, ext: u64, outcome: u8, detail: &str| {
+            assert_eq!(p.u64().unwrap(), seq);
+            assert_eq!(p.u64().unwrap(), ext);
+            assert_eq!(p.u64().unwrap(), world_handle.id.0);
+            assert_eq!(p.u64().unwrap(), world_handle.generation);
+            assert_eq!(p.u8().unwrap(), 0);
+            assert_eq!(p.u8().unwrap(), outcome);
+            if outcome == 2 {
+                assert_eq!(p.u64().unwrap(), 1);
+            }
+            assert_eq!(p.string(128).unwrap(), detail);
+        };
+        let mut edit = vec![1];
+        u64(&mut edit, 2);
+        edit.push(8);
+        edit.extend(service.server_id());
+        world(&mut edit, world_handle);
+        u16(&mut edit, 1);
+        edit.extend(0i32.to_be_bytes());
+        edit.extend(62i32.to_be_bytes());
+        edit.extend(0i32.to_be_bytes());
+        edit.push(1);
+        write(&mut w, &edit).await.unwrap();
+        assert_eq!(&f.next(&mut r).await.unwrap()[10..12], &[0, 3]);
+
+        // Op 34 on the control peer: counters + audit entries round-trip.
+        let mut query = vec![1];
+        u64(&mut query, 3);
+        query.push(34);
+        query.extend(service.server_id());
+        write(&mut w, &query).await.unwrap();
+        let body = f.next(&mut r).await.unwrap();
+        assert_eq!(&body[10..12], &[0, 0]);
+        let mut p = Reader(&body[12..]);
+        assert_eq!(p.u64().unwrap(), 2);
+        assert_eq!(p.u64().unwrap(), 2);
+        assert_eq!(p.u64().unwrap(), 0);
+        assert_eq!(p.u64().unwrap(), 1);
+        assert_eq!(p.u64().unwrap(), 1);
+        assert_eq!(p.u64().unwrap(), 0);
+        assert_eq!(p.u64().unwrap(), 0);
+        assert_eq!(p.u16().unwrap(), 2);
+        // Entry 0: the rewriter ran before the denier (registration order).
+        read_entry(&mut p, 1, rewriter_id.0, 2, "");
+        // Entry 1: the denier cancelled the batch with its bounded reason.
+        read_entry(&mut p, 2, denier_id.0, 1, "probe denial");
+        p.end().unwrap();
+        drop((r, w));
+
+        // Observe peers may call op 34 (non-mutating); handshake byte-exact.
+        let (mut ro, mut wo, mut fo) =
+            connect_identity(&observe_path, "observer", "0.1.0", 0).await;
+        let hello_body = fo.next(&mut ro).await.unwrap();
+        assert_eq!(
+            hello_body,
+            expected_handshake(&service.server_id(), 6, "0.8.0", false, Some(0x0000))
+        );
+        let mut query = vec![1];
+        u64(&mut query, 2);
+        query.push(34);
+        query.extend(service.server_id());
+        write(&mut wo, &query).await.unwrap();
+        let body = fo.next(&mut ro).await.unwrap();
+        assert_eq!(&body[10..12], &[0, 0]);
+        let mut p = Reader(&body[12..]);
+        assert_eq!(p.u64().unwrap(), 2);
+        assert_eq!(p.u64().unwrap(), 2);
+        assert_eq!(p.u64().unwrap(), 0);
+        assert_eq!(p.u64().unwrap(), 1);
+        assert_eq!(p.u64().unwrap(), 1);
+        assert_eq!(p.u64().unwrap(), 0);
+        assert_eq!(p.u64().unwrap(), 0);
+        assert_eq!(p.u16().unwrap(), 2);
+        read_entry(&mut p, 1, rewriter_id.0, 2, "");
+        read_entry(&mut p, 2, denier_id.0, 1, "probe denial");
+        p.end().unwrap();
+        drop((ro, wo));
+
+        control.shutdown().await.unwrap();
+        observe.shutdown().await.unwrap();
+        service.shutdown().await.unwrap();
+    }
+    #[tokio::test]
+    async fn op_34_audit_ring_is_bounded_over_the_wire() {
+        let service = Arc::new(Service::new().unwrap());
+        let path = directory("diag-bounded");
+        let bridge = Bridge::start(Arc::clone(&service), &path, Access::Control).unwrap();
+        let world_handle = service.default_world().unwrap();
+        let allow = Arc::new(DiagnosticsProbe {
+            manifest: diag_manifest("allow"),
+            deny: false,
+            rewrite: None,
+        });
+        service
+            .register_terrain_provider(
+                diag_manifest("allow"),
+                Arc::clone(&allow) as Arc<dyn TerrainProvider>,
+            )
+            .unwrap();
+
+        // 130 admitted edits overflow the 128-entry ring; the wire exposes
+        // exactly the bounded newest window with fresh sequence numbers.
+        let (mut r, mut w, mut f) = connect_identity(&path, "probe", "1.0.0", 1).await;
+        let hello_body = f.next(&mut r).await.unwrap();
+        assert_eq!(
+            hello_body,
+            expected_handshake(&service.server_id(), 6, "0.8.0", true, Some(0x0001))
+        );
+        for id in 2..=131u64 {
+            let mut edit = vec![1];
+            u64(&mut edit, id);
+            edit.push(8);
+            edit.extend(service.server_id());
+            world(&mut edit, world_handle);
+            u16(&mut edit, 1);
+            edit.extend(0i32.to_be_bytes());
+            edit.extend(62i32.to_be_bytes());
+            edit.extend(0i32.to_be_bytes());
+            edit.push(1);
+            write(&mut w, &edit).await.unwrap();
+            assert_eq!(&f.next(&mut r).await.unwrap()[10..12], &[0, 0]);
+        }
+        let mut query = vec![1];
+        u64(&mut query, 132);
+        query.push(34);
+        query.extend(service.server_id());
+        write(&mut w, &query).await.unwrap();
+        let body = f.next(&mut r).await.unwrap();
+        assert_eq!(&body[10..12], &[0, 0]);
+        let mut p = Reader(&body[12..]);
+        assert_eq!(p.u64().unwrap(), 1);
+        assert_eq!(p.u64().unwrap(), 130);
+        assert_eq!(p.u64().unwrap(), 130);
+        assert_eq!(p.u64().unwrap(), 0);
+        assert_eq!(p.u64().unwrap(), 0);
+        assert_eq!(p.u64().unwrap(), 0);
+        assert_eq!(p.u64().unwrap(), 0);
+        assert_eq!(p.u16().unwrap(), 128);
+        // Oldest entries were dropped; the bounded newest window is exposed
+        // oldest-first with fresh monotonic sequence numbers.
+        for expected in 3..=130u64 {
+            assert_eq!(p.u64().unwrap(), expected);
+            assert_eq!(p.u64().unwrap(), 1);
+            assert_eq!(p.u64().unwrap(), world_handle.id.0);
+            assert_eq!(p.u64().unwrap(), world_handle.generation);
+            assert_eq!(p.u8().unwrap(), 0);
+            assert_eq!(p.u8().unwrap(), 0);
+            assert_eq!(p.string(128).unwrap(), "");
+        }
+        p.end().unwrap();
+        drop((r, w));
+        bridge.shutdown().await.unwrap();
+        service.shutdown().await.unwrap();
+    }
+    #[tokio::test]
+    async fn op_34_counter_slots_are_discriminating_and_all_outcomes_round_trip() {
+        // F-1 closure: the denied/rewritten counter slots must DIFFER over
+        // the wire (a slot swap is undetectable while they are equal), and
+        // audit outcome codes 3 (CapabilitySkipped) and 4 (InvalidRewrite)
+        // must round-trip alongside 1 (Denied) and 2 (Rewritten).
+        let service = Arc::new(Service::new().unwrap());
+        let path = directory("diag-f1");
+        let bridge = Bridge::start(Arc::clone(&service), &path, Access::Control).unwrap();
+        let world_handle = service.default_world().unwrap();
+        let rewriter = Arc::new(DiagnosticsProbe {
+            manifest: diag_manifest("rewriter"),
+            deny: false,
+            rewrite: Some(vec![([9, 62, 8], Material::Stone)]),
+        });
+        let invalid = Arc::new(DiagnosticsProbe {
+            manifest: diag_manifest("invalid"),
+            deny: false,
+            rewrite: Some(Vec::new()),
+        });
+        let ungranted_manifest = {
+            let mut m = diag_manifest("ungranted");
+            m.capabilities = 0;
+            m
+        };
+        let ungranted = Arc::new(DiagnosticsProbe {
+            manifest: ungranted_manifest.clone(),
+            deny: false,
+            rewrite: None,
+        });
+        let denier = Arc::new(DiagnosticsProbe {
+            manifest: diag_manifest("denier"),
+            deny: true,
+            rewrite: None,
+        });
+        // Registration order fixes consultation order: rewriter, invalid,
+        // ungranted, denier.
+        let rewriter_id = service
+            .register_terrain_provider(
+                diag_manifest("rewriter"),
+                Arc::clone(&rewriter) as Arc<dyn TerrainProvider>,
+            )
+            .unwrap();
+        let invalid_id = service
+            .register_terrain_provider(
+                diag_manifest("invalid"),
+                Arc::clone(&invalid) as Arc<dyn TerrainProvider>,
+            )
+            .unwrap();
+        let ungranted_id = service
+            .register_terrain_provider(
+                ungranted_manifest,
+                Arc::clone(&ungranted) as Arc<dyn TerrainProvider>,
+            )
+            .unwrap();
+        let denier_id = service
+            .register_terrain_provider(
+                diag_manifest("denier"),
+                Arc::clone(&denier) as Arc<dyn TerrainProvider>,
+            )
+            .unwrap();
+
+        let (mut r, mut w, mut f) = connect_identity(&path, "probe", "1.0.0", 1).await;
+        let hello_body = f.next(&mut r).await.unwrap();
+        assert_eq!(
+            hello_body,
+            expected_handshake(&service.server_id(), 6, "0.8.0", true, Some(0x0001))
+        );
+        // Edit 1: all four outcomes fire; the denier cancels the batch.
+        let mut edit = vec![1];
+        u64(&mut edit, 2);
+        edit.push(8);
+        edit.extend(service.server_id());
+        world(&mut edit, world_handle);
+        u16(&mut edit, 1);
+        edit.extend(0i32.to_be_bytes());
+        edit.extend(62i32.to_be_bytes());
+        edit.extend(0i32.to_be_bytes());
+        edit.push(1);
+        write(&mut w, &edit).await.unwrap();
+        assert_eq!(&f.next(&mut r).await.unwrap()[10..12], &[0, 3]);
+        // Revoke the denier so edit 2 reaches the registry without the
+        // cancel: denied stays 1 while rewritten/capability/invalid each
+        // grow to 2 — the slots are now discriminating.
+        service.unregister_terrain_provider(denier_id).unwrap();
+        let mut edit = vec![1];
+        u64(&mut edit, 3);
+        edit.push(8);
+        edit.extend(service.server_id());
+        world(&mut edit, world_handle);
+        u16(&mut edit, 1);
+        edit.extend(0i32.to_be_bytes());
+        edit.extend(62i32.to_be_bytes());
+        edit.extend(0i32.to_be_bytes());
+        edit.push(1);
+        write(&mut w, &edit).await.unwrap();
+        assert_eq!(&f.next(&mut r).await.unwrap()[10..12], &[0, 0]);
+
+        let mut query = vec![1];
+        u64(&mut query, 4);
+        query.push(34);
+        query.extend(service.server_id());
+        write(&mut w, &query).await.unwrap();
+        let body = f.next(&mut r).await.unwrap();
+        assert_eq!(&body[10..12], &[0, 0]);
+        let mut p = Reader(&body[12..]);
+        // providers (denier revoked), then counters in ExtensionCounters
+        // declaration order: consulted, allowed, denied, rewritten,
+        // capability_skipped, invalid_rewrite.
+        assert_eq!(p.u64().unwrap(), 3);
+        assert_eq!(p.u64().unwrap(), 7);
+        assert_eq!(p.u64().unwrap(), 0);
+        assert_eq!(p.u64().unwrap(), 1); // denied slot — swap mutant fails here
+        assert_eq!(p.u64().unwrap(), 2); // rewritten slot — swap mutant fails here
+        assert_eq!(p.u64().unwrap(), 2);
+        assert_eq!(p.u64().unwrap(), 2);
+        assert_eq!(p.u16().unwrap(), 7);
+        let invalid_detail = "rewrite batch empty or exceeds MAX_PROVIDER_EDITS";
+        let read_entry = |p: &mut Reader<'_>, seq: u64, ext: u64, outcome: u8, detail: &str| {
+            assert_eq!(p.u64().unwrap(), seq);
+            assert_eq!(p.u64().unwrap(), ext);
+            assert_eq!(p.u64().unwrap(), world_handle.id.0);
+            assert_eq!(p.u64().unwrap(), world_handle.generation);
+            assert_eq!(p.u8().unwrap(), 0);
+            assert_eq!(p.u8().unwrap(), outcome);
+            if outcome == 2 {
+                assert_eq!(p.u64().unwrap(), 1);
+            }
+            assert_eq!(p.string(128).unwrap(), detail);
+        };
+        // Consultation order: rewriter (2), invalid (4), ungranted (3),
+        // denier (1) for edit 1; the same three for edit 2 (denier revoked).
+        read_entry(&mut p, 1, rewriter_id.0, 2, "");
+        read_entry(&mut p, 2, invalid_id.0, 4, invalid_detail);
+        read_entry(&mut p, 3, ungranted_id.0, 3, "");
+        read_entry(&mut p, 4, denier_id.0, 1, "probe denial");
+        read_entry(&mut p, 5, rewriter_id.0, 2, "");
+        read_entry(&mut p, 6, invalid_id.0, 4, invalid_detail);
+        read_entry(&mut p, 7, ungranted_id.0, 3, "");
+        p.end().unwrap();
+        drop((r, w));
         bridge.shutdown().await.unwrap();
         service.shutdown().await.unwrap();
     }

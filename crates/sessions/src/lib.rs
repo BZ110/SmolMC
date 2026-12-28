@@ -25,6 +25,8 @@ pub mod effects;
 mod elytra;
 pub mod enchant;
 pub mod env;
+/// EXT-1 (ADR-012): authoritative extension framework, first native seam.
+pub mod extensions;
 mod furnace;
 pub mod gamerules;
 pub mod properties;
@@ -1666,6 +1668,25 @@ impl Service {
     pub fn world_resources(&self, world: WorldHandle) -> Result<WorldResources, WorldError> {
         self.worlds.resources(world)
     }
+    /// EXT-1 (ADR-012): register a trusted native terrain provider.
+    pub fn register_terrain_provider(
+        &self,
+        manifest: extensions::ExtensionManifest,
+        provider: Arc<dyn extensions::TerrainProvider>,
+    ) -> Result<extensions::ExtensionId, extensions::ExtensionError> {
+        self.worlds.register_terrain_provider(manifest, provider)
+    }
+    /// EXT-1: revoke a terrain provider.
+    pub fn unregister_terrain_provider(
+        &self,
+        id: extensions::ExtensionId,
+    ) -> Result<(), extensions::ExtensionError> {
+        self.worlds.unregister_terrain_provider(id)
+    }
+    /// EXT-1: sessions-local extension observation snapshot.
+    pub fn extension_diagnostics(&self) -> extensions::ExtensionDiagnostics {
+        self.worlds.extension_diagnostics()
+    }
     pub fn world_overlay_memory(&self) -> smolmc_world::OverlayMemory {
         self.worlds.memory()
     }
@@ -1722,6 +1743,46 @@ impl Service {
     }
     pub fn invoke_command(&self, command: &str) -> Result<(), control::ControlError> {
         self.worlds.invoke_command(None, command)
+    }
+    /// EXT-3 (ADR-012): register a trusted native command provider under a
+    /// name. Same gates as [`Service::register_command`], plus manifest
+    /// validation; first-wins collisions stay and are audited.
+    pub fn register_command_provider(
+        &self,
+        owner: u64,
+        name: &str,
+        manifest: extensions::ExtensionManifest,
+        provider: Arc<dyn extensions::CommandProvider>,
+    ) -> Result<(), control::ControlError> {
+        self.worlds
+            .register_command_provider(owner, name, manifest, provider)
+    }
+    /// EXT-3: sessions-local command-provider observation snapshot
+    /// (counters + bounded audit ring).
+    pub fn command_diagnostics(&self) -> extensions::CommandDiagnostics {
+        self.worlds.command_diagnostics()
+    }
+    /// EXT-5 (ADR-012): register a trusted tick observer on the replication
+    /// directory (additive population facade; no wire op). Spawns the
+    /// directory task if needed. The observer is consulted at the single
+    /// settled-state site of `run_item_pass` with an immutable
+    /// [`extensions::TickContext`]; excess fails closed with
+    /// `extensions::ExtensionError::ObserverBudget`.
+    pub async fn register_tick_observer(
+        &self,
+        manifest: extensions::ExtensionManifest,
+        observer: Arc<dyn extensions::TickObserver>,
+    ) -> Result<(), extensions::ExtensionError> {
+        self.hub().await.register_tick_observer(&manifest, observer)
+    }
+    /// EXT-5: sessions-local tick-observer observation snapshot (bounded
+    /// counters). Disabled identity (all-zero) until the directory task
+    /// exists; registering an observer spawns it.
+    pub fn tick_observer_diagnostics(&self) -> extensions::TickObserverDiagnostics {
+        match self.replication.get() {
+            Some(hub) => hub.tick_observer_diagnostics(),
+            None => extensions::TickObserverDiagnostics::default(),
+        }
     }
     /// Loads (and from then on maintains) a vanilla-format `ops.json`.
     /// Without it the operator list lives in memory only.

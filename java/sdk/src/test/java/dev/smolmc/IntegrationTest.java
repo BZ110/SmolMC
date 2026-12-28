@@ -34,11 +34,15 @@ public final class IntegrationTest {
   public static void main(String[] args) throws Exception {
     WorldHandle old;
     Path parent;
-    try (var launched = MinecraftRustServer.launch(Path.of(args[0]))) {
+    try (var launched =
+        MinecraftRustServer.launch(
+            Path.of(args[0]), "integration", "0.1.0", 1 | MinecraftRustServer.CAP_COMMAND_PROVIDE)) {
       var s = launched.server();
       parent = launched.directory();
       check(launched.process().isAlive(), "launch");
       check(s.hasControlGrant(), "grant");
+      // Schema 1.6: both known capability bits were requested; both are granted.
+      check(s.grantedCapabilities() == 3, "granted capabilities");
       var t = get(s.templates().load("stone_flat"));
       error(Code.UNSUPPORTED_FEATURE, s.templates().load("anvil"));
       var received = new ArrayBlockingQueue<Event>(128);
@@ -99,6 +103,19 @@ public final class IntegrationTest {
       check(received.isEmpty(), "unsubscribe");
       get(s.commands().unregister("arena"));
       error(Code.INVALID_REQUEST, s.commands().invoke("arena"));
+      // EXT-7: an identity peer without CAP_COMMAND_PROVIDE is cap-denied on
+      // the legacy command surface (status 3), and the bridge-local bounded
+      // counter rises by exactly one per denial.
+      try (var ungranted =
+          MinecraftRustServer.attach(parent.resolve("ipc"), "ungranted", "1.0.0", 1)) {
+        check(ungranted.grantedCapabilities() == 1, "terrain-only grant");
+        long before = get(ungranted.capDeniedCount());
+        error(Code.PERMISSION_DENIED, ungranted.commands().register("nocap"));
+        check(get(ungranted.capDeniedCount()) == before + 1, "cap-denied counter +1");
+        error(Code.PERMISSION_DENIED, ungranted.commands().invoke("arena"));
+        check(get(ungranted.capDeniedCount()) == before + 2, "cap-denied counter +2");
+        check(get(s.capDeniedCount()) == before + 2, "counter is bridge-local and exact");
+      }
       CompletableFuture<?>[] calls = new CompletableFuture<?>[32];
       for (int i = 0; i < calls.length; i++) calls[i] = s.worlds().resources(b);
       get(CompletableFuture.allOf(calls));
@@ -130,7 +147,14 @@ public final class IntegrationTest {
             "resume test child");
       }
       get(CompletableFuture.allOf(stalled.toArray(CompletableFuture<?>[]::new)));
-      check(MinecraftRustServer.API_VERSION.equals("0.6.0"), "api version");
+      check(MinecraftRustServer.API_VERSION.equals("0.8.0"), "api version");
+      // Op 34 smoke: no native providers are registered by the server binary,
+      // so the pull-only diagnostics snapshot is empty.
+      var diag = get(s.extensionDiagnostics());
+      check(diag.providers() == 0 && diag.audit().isEmpty(), "extension diagnostics smoke");
+      check(
+          diag.counters().consulted() == 0 && diag.counters().denied() == 0,
+          "extension counters smoke");
       get(s.worlds().setWorldTime(fresh, 13000L, false));
       get(s.worlds().setScoreboard(fresh, "Arena", List.of(Map.entry("Kills", 5))));
       get(s.worlds().setBossBar(fresh, "boss1", "Boss", 0.75f, 2, 0, false));
@@ -170,7 +194,9 @@ public final class IntegrationTest {
             .noneMatch(t -> t.isAlive() && t.getName().startsWith("smolmc-")),
         "owned SDK workers retired");
     System.out.println(
-        "PASS Java integration: launch/attach, isolation/1000 edits/COW, lifecycle/stale IDs,"
-            + " errors, events/commands, concurrent requests, reconnect, shutdown/restart");
+        "PASS Java integration: launch/attach, schema 1.6 identity/grant, cap gate,"
+            + " op-34 diagnostics,"
+            + " isolation/1000 edits/COW, lifecycle/stale IDs, errors, events/commands,"
+            + " concurrent requests, reconnect, shutdown/restart");
   }
 }

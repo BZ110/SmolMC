@@ -6,6 +6,10 @@
 //! coalesce state/rosters; only chat has a bounded message queue. No simulation/world
 //! worker. Keys never recycle while outstanding, and a disabled instance's indices are
 //! dropped wholesale rather than reused by another world.
+use crate::extensions::{
+    ExtensionError, ExtensionManifest, TickContext, TickObserver, TickObserverDiagnostics,
+    TickObserverRegistry,
+};
 use crate::{Metrics, PLAYER_CAPACITY, gameplay, invalid};
 use smolmc_protocol_777::pvp;
 use smolmc_protocol_777::{
@@ -793,6 +797,10 @@ pub struct Hub {
     sender: mpsc::Sender<Command>,
     serial: AtomicU64,
     task: Mutex<Option<JoinHandle<()>>>, // shutdown only, never a hot-path lock
+    /// EXT-5 D3: the standalone tick-observer holder, Arc-cloned to the
+    /// directory task at spawn. NOT catalog-held: the directory task never
+    /// takes the catalog lock; this Arc is its only path to the registry.
+    observers: Arc<TickObserverRegistry>,
 }
 pub struct Lease {
     entity: i32,
@@ -947,12 +955,17 @@ impl Hub {
     #[cfg(test)]
     pub fn start(metrics: Arc<Metrics>) -> Self {
         let (sender, receiver) = mpsc::channel(COMMAND_CAPACITY);
+        // EXT-5 D3: the observer holder is standalone; the directory task
+        // gets an Arc clone here (at spawn), never via the catalog.
+        let observers = Arc::new(TickObserverRegistry::default());
         let mut directory = Directory::new(Arc::clone(&metrics));
         directory.sender = Some(sender.clone());
+        directory.observers = Some(Arc::clone(&observers));
         Self {
             sender,
             serial: AtomicU64::new(1),
             task: Mutex::new(Some(tokio::spawn(directory.run(receiver)))),
+            observers,
         }
     }
     pub fn start_with_clock(
@@ -964,17 +977,37 @@ impl Hub {
         protection: Arc<crate::properties::SpawnProtection>,
     ) -> Self {
         let (sender, receiver) = mpsc::channel(COMMAND_CAPACITY);
+        // EXT-5 D3: same standalone holder + Arc clone at spawn as
+        // `Hub::start`; the production path wires the identical plumbing.
+        let observers = Arc::new(TickObserverRegistry::default());
         let mut directory = Directory::new(Arc::clone(&metrics));
         directory.sender = Some(sender.clone());
         directory.latency_epoch = epoch;
         directory.default_clock = Some((clock_world, world_clock));
         directory.env = Some(env);
         directory.protection = Some(protection);
+        directory.observers = Some(Arc::clone(&observers));
         Self {
             sender,
             serial: AtomicU64::new(1),
             task: Mutex::new(Some(tokio::spawn(directory.run(receiver)))),
+            observers,
         }
+    }
+    /// EXT-5 D3: register a trusted tick observer (additive population
+    /// facade). The holder is standalone and shared with the directory
+    /// task, so the observer sees every executed pass from the next
+    /// notify on. Excess fails closed with `ObserverBudget`.
+    pub fn register_tick_observer(
+        &self,
+        manifest: &ExtensionManifest,
+        observer: Arc<dyn TickObserver>,
+    ) -> Result<(), ExtensionError> {
+        self.observers.register(manifest, observer)
+    }
+    /// EXT-5 D7: bounded observation counters (no wire op).
+    pub fn tick_observer_diagnostics(&self) -> TickObserverDiagnostics {
+        self.observers.diagnostics()
     }
     #[cfg(test)]
     pub async fn join(
@@ -1181,6 +1214,12 @@ struct Directory {
     env: Option<Arc<crate::env::Registry>>,
     protection: Option<Arc<crate::properties::SpawnProtection>>,
     metrics: Arc<Metrics>,
+    /// EXT-5 D3: Arc clone of the standalone observer holder (set at
+    /// spawn). The catalog lock is never taken inside this task; the
+    /// holder's own lock is held only for cheap reads, never across a
+    /// callback. `None` only for a directory that never received the
+    /// clone (not a production path).
+    observers: Option<Arc<TickObserverRegistry>>,
 }
 impl Directory {
     fn new(metrics: Arc<Metrics>) -> Self {
@@ -1199,6 +1238,7 @@ impl Directory {
             env: None,
             protection: None,
             metrics,
+            observers: None,
         }
     }
     async fn run(mut self, mut receiver: mpsc::Receiver<Command>) {
@@ -1350,6 +1390,23 @@ impl Directory {
             }
             index.flush_critical_batch();
             index.flush_items(world);
+            // EXT-5 D1/D2: the single settled-state observation site —
+            // after the pass's egress flush (`flush_items`) and before
+            // `prune_empty` removes the instance identity. Observers get
+            // an immutable pre-built snapshot; the standalone holder's
+            // lock is never held across a callback and the catalog lock
+            // is never taken here (D3). The empty registry is the
+            // disabled identity: one len check, zero allocation (D6).
+            if let Some(observers) = &self.observers {
+                observers.notify(&TickContext {
+                    world,
+                    instance_present: true,
+                    members: index.members.len(),
+                    drops_pending: index.drops.entities.len(),
+                    sim_empty: index.sim.is_empty(),
+                    egress_dispatched: true,
+                });
+            }
         }
         self.prune_empty(world);
         self.schedule_items(world);
@@ -3096,5 +3153,519 @@ mod tests {
             d.instances.is_empty(),
             "a truly empty instance must still be pruned (zero-idle cleanup regressed)"
         );
+    }
+}
+
+/// EXT-5 (ADR-012): directory-side witnesses for the tick-stage observation
+/// hook. W1/W4/W6 drive the real `Hub` task (deadline-branch passes,
+/// disabled identity, zero-resource accounting); W2/W3/W7 drive a directly
+/// constructed `Directory` (deterministic catch-up and boundary cases via
+/// the existing `Command::Action`/`Command::ControlWorld` scaffolding — no
+/// production code restructured). Registry-level cap/manifest/disabled
+/// witnesses live in `extensions::tick_tests`.
+#[cfg(test)]
+mod ext5_tests {
+    use super::*;
+    use crate::extensions::TickObserver;
+    use std::sync::Mutex as StdMutex;
+
+    struct TickProbe {
+        manifest: ExtensionManifest,
+        contexts: StdMutex<Vec<TickContext>>,
+    }
+    impl TickProbe {
+        fn new(name: &str) -> Arc<Self> {
+            Arc::new(Self {
+                manifest: ExtensionManifest {
+                    name: name.to_string(),
+                    version: "0.1.0".to_string(),
+                    capabilities: 0,
+                },
+                contexts: StdMutex::new(Vec::new()),
+            })
+        }
+        fn contexts(&self) -> Vec<TickContext> {
+            self.contexts.lock().unwrap().clone()
+        }
+    }
+    impl TickObserver for TickProbe {
+        fn manifest(&self) -> &ExtensionManifest {
+            &self.manifest
+        }
+        fn on_tick(&self, ctx: &TickContext) {
+            self.contexts.lock().unwrap().push(*ctx);
+        }
+    }
+
+    fn profile(id: u8) -> Arc<Profile> {
+        Arc::new(Profile {
+            uuid: [id; 16],
+            name: format!("Probe{id}"),
+            properties: Vec::new(),
+        })
+    }
+    fn replica(x: f64) -> Replica {
+        let mut view = ChunkView::default();
+        view.set_center(ChunkPos::from_position(x, 8.).unwrap());
+        while let Some(p) = view.next_missing() {
+            assert!(view.insert(p));
+        }
+        Replica {
+            state: EntitySnapshot {
+                position: [x, 8., 8.],
+                rotation: [0f32; 2],
+                on_ground: true,
+                crouching: false,
+                sprinting: false,
+            },
+            view,
+            ready: true,
+            version: 0,
+            at: Instant::now(),
+        }
+    }
+    fn manifest(name: &str) -> ExtensionManifest {
+        ExtensionManifest {
+            name: name.to_string(),
+            version: "1".to_string(),
+            capabilities: 0,
+        }
+    }
+    fn tnt() -> WorldOp {
+        WorldOp::Summon {
+            what: Summoned::Tnt {
+                fuse: 80,
+                motion: [0.; 3],
+            },
+            pos: [8., 8., 8.],
+            reply: oneshot::channel().0,
+        }
+    }
+    fn join_command(d: &mut Directory, entity: i32, instance: WorldId, token: u64) {
+        d.command(Command::Join {
+            entity,
+            instance,
+            token,
+            profile: profile(entity as u8),
+            pending: pending(replica(8.)),
+            reply: oneshot::channel().0,
+            game: None,
+            social: None,
+        });
+    }
+    /// Bounded wait for the first observer fire (the directory task only
+    /// advances at await points; the poll yields).
+    async fn wait_fires(probe: &TickProbe, at_least: usize) {
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            while probe.contexts().len() < at_least {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+
+    /// W1 — VANILLA (analogue): `ServerLevel.tickChildren` runs every due
+    /// world pass; an observer at the settled pass-end sees the state the
+    /// packets were flushed from.
+    /// EXPECT: the deadline-branch pass fires the observer exactly once per
+    /// pass; the snapshot carries the world id, instance presence, member
+    /// count and the settled egress-dispatched flag.
+    /// DETECTS: a hook that never runs, fires twice per pass, or observes
+    /// pre-flush state (egress_dispatched false).
+    /// LIMITS: real-time hub task; one member, one summoned TNT for work.
+    #[tokio::test]
+    async fn ext5_w1_observer_fires_exactly_once_per_deadline_pass() {
+        let metrics = Arc::new(Metrics::default());
+        let hub = Hub::start(Arc::clone(&metrics));
+        let probe = TickProbe::new("w1");
+        hub.register_tick_observer(&manifest("w1"), Arc::clone(&probe) as Arc<dyn TickObserver>)
+            .unwrap();
+        let (lease, inbox) = hub
+            .join(1, WorldId(1), profile(1), replica(8.))
+            .await
+            .unwrap();
+        // A member alone only schedules the 1 s env sync; the summoned TNT
+        // gives the deadline branch a ~50 ms pass cadence.
+        hub.control_world(WorldId(1), tnt()).unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(55)).await;
+        wait_fires(&probe, 1).await;
+        assert_eq!(
+            probe.contexts().len(),
+            1,
+            "exactly one observer fire per deadline-branch pass"
+        );
+        let ctx = probe.contexts()[0];
+        assert_eq!(
+            ctx.world,
+            WorldId(1),
+            "the snapshot names the passing world"
+        );
+        assert!(ctx.instance_present);
+        assert!(
+            ctx.egress_dispatched,
+            "the settled site sits after flush_items"
+        );
+        assert_eq!(ctx.members, 1);
+        assert_eq!(ctx.drops_pending, 0);
+        assert!(
+            !ctx.sim_empty,
+            "the summoned TNT is live at the settled site"
+        );
+        // The next pass (one window later) fires exactly once more.
+        wait_fires(&probe, 2).await;
+        assert_eq!(probe.contexts().len(), 2);
+        drop(lease);
+        drop(inbox);
+        hub.shutdown().await.unwrap();
+    }
+
+    /// W2 — D2 pinned: the Drop/ControlWorld catch-up passes execute and
+    /// the observer sees them. Driven through the existing
+    /// `Command::Action`/`Command::ControlWorld` scaffolding with the stale
+    /// clause forced (the zero-idle quiet-world residue the ControlWorld
+    /// arm documents).
+    /// EXPECT: a fresh world without an instance fires nothing; a forced
+    /// stale `item_next` makes each catch-up command fire exactly once.
+    /// DETECTS: a deadline-branch-only hook (catch-up silent), a hook that
+    /// double-fires, or a catch-up pass that stops running.
+    /// LIMITS: the due-pass-before-insert entity-aging invariant itself is
+    /// pinned by the vanilla-likeness catch-up tests; the production code
+    /// path is untouched here.
+    #[test]
+    fn ext5_w2_catchup_passes_fire_observer() {
+        let metrics = Arc::new(Metrics::default());
+        let mut d = Directory::new(Arc::clone(&metrics));
+        let registry = Arc::new(TickObserverRegistry::default());
+        let probe = TickProbe::new("w2");
+        registry
+            .register(&manifest("w2"), Arc::clone(&probe) as Arc<dyn TickObserver>)
+            .unwrap();
+        d.observers = Some(Arc::clone(&registry));
+
+        // Negative boundary: no instance yet → no due entry, no stale →
+        // no catch-up pass, no fire.
+        d.command(Command::ControlWorld {
+            instance: WorldId(1),
+            op: tnt(),
+        });
+        assert!(
+            probe.contexts().is_empty(),
+            "a catch-up pass cannot fire without an instance to catch up"
+        );
+
+        // ControlWorld catch-up: force the stale clause, then summon.
+        d.instances.get_mut(&WorldId(1)).unwrap().item_next =
+            Instant::now() - std::time::Duration::from_millis(500);
+        d.command(Command::ControlWorld {
+            instance: WorldId(1),
+            op: tnt(),
+        });
+        assert_eq!(
+            probe.contexts().len(),
+            1,
+            "the ControlWorld catch-up pass fires the observer"
+        );
+        let ctx = probe.contexts()[0];
+        assert_eq!(ctx.world, WorldId(1));
+        assert!(ctx.instance_present && ctx.egress_dispatched);
+        assert_eq!(ctx.members, 0, "no member joined this instance");
+        assert!(!ctx.sim_empty, "the first summoned TNT is already live");
+
+        // Drop catch-up: a member joins, the stale clause is forced again,
+        // and the Drop action's catch-up pass fires.
+        join_command(&mut d, 2, WorldId(1), 2);
+        d.instances.get_mut(&WorldId(1)).unwrap().item_next =
+            Instant::now() - std::time::Duration::from_millis(500);
+        d.command(Command::Action {
+            entity: 2,
+            instance: WorldId(1),
+            token: 2,
+            action: pvp::Action::Drop { all: false },
+            source: ActionSource {
+                state: replica(8.).state,
+                ready: true,
+            },
+            damage_type: 0,
+            movement: [0.; 3],
+            at: Instant::now(),
+        });
+        assert_eq!(
+            probe.contexts().len(),
+            2,
+            "the Drop catch-up pass fires the observer"
+        );
+        assert_eq!(probe.contexts()[1].members, 1);
+        let diagnostics = registry.diagnostics();
+        assert_eq!(diagnostics.passes_observed, 2);
+        assert_eq!(diagnostics.consults, vec![2]);
+    }
+
+    /// W3 — the quiet guard is inherited: a member-less instance left
+    /// without drops/vibration work is pruned with no due entry, so no
+    /// pass can run and the observer never fires; and a pass executed for
+    /// a world WITHOUT an instance (degenerate direct call) fires nothing —
+    /// the observation site sits inside the instance-presence block.
+    /// EXPECT: zero fires across the idle iterations; the positive trigger
+    /// (instance present → exactly one fire) proves the wiring.
+    /// DETECTS: a hook outside the instance-presence block (fires on the
+    /// degenerate absent-instance pass), or quiet worlds leaking fires.
+    #[test]
+    fn ext5_w3_quiet_worlds_and_absent_instances_never_fire() {
+        let metrics = Arc::new(Metrics::default());
+        let mut d = Directory::new(Arc::clone(&metrics));
+        let registry = Arc::new(TickObserverRegistry::default());
+        let probe = TickProbe::new("w3");
+        registry
+            .register(&manifest("w3"), Arc::clone(&probe) as Arc<dyn TickObserver>)
+            .unwrap();
+        d.observers = Some(Arc::clone(&registry));
+
+        // Leg 1: join + leave → the instance is pruned and no due entry
+        // survives; repeated idle scheduling cannot produce a pass.
+        join_command(&mut d, 1, WorldId(2), 1);
+        d.command(Command::Leave(WorldId(2), 1, 1));
+        assert!(!d.instances.contains_key(&WorldId(2)));
+        assert!(d.item_due.is_empty());
+        for _ in 0..32 {
+            d.schedule_items(WorldId(2));
+        }
+        assert!(
+            d.item_due.is_empty(),
+            "a quiet empty world must never gain a due entry"
+        );
+        assert!(probe.contexts().is_empty());
+        assert_eq!(registry.diagnostics().passes_observed, 0);
+
+        // Leg 2 (exact boundary, both directions): a pass executed for a
+        // world without an instance fires nothing; the same call with the
+        // instance present fires exactly once.
+        let mut d2 = Directory::new(Arc::clone(&metrics));
+        let registry2 = Arc::new(TickObserverRegistry::default());
+        let probe2 = TickProbe::new("w3b");
+        registry2
+            .register(
+                &manifest("w3b"),
+                Arc::clone(&probe2) as Arc<dyn TickObserver>,
+            )
+            .unwrap();
+        d2.observers = Some(Arc::clone(&registry2));
+        d2.run_item_pass(WorldId(9), Instant::now());
+        assert!(
+            probe2.contexts().is_empty(),
+            "an absent instance must not be observed"
+        );
+        join_command(&mut d2, 1, WorldId(9), 1);
+        d2.run_item_pass(WorldId(9), Instant::now());
+        assert_eq!(
+            probe2.contexts().len(),
+            1,
+            "the same pass with the instance present fires exactly once"
+        );
+    }
+
+    /// W4 — D6: with zero observers the passes still run and the counters
+    /// stay zero (disabled identity). The late registration is the
+    /// positive trigger: the instance keeps ticking, so the very next pass
+    /// fires — proving the disabled phase observed live passes.
+    /// EXPECT: pre-registration diagnostics are all-zero; post-registration
+    /// the first pass counts exactly once.
+    /// DETECTS: a disabled path that allocates/counters, or a hook that
+    /// stops firing after registration.
+    #[tokio::test]
+    async fn ext5_w4_disabled_identity_with_late_registration_trigger() {
+        let metrics = Arc::new(Metrics::default());
+        let hub = Hub::start(Arc::clone(&metrics));
+        let (lease, inbox) = hub
+            .join(1, WorldId(1), profile(1), replica(8.))
+            .await
+            .unwrap();
+        hub.control_world(WorldId(1), tnt()).unwrap();
+        // The first pass window elapses with zero observers registered.
+        tokio::time::sleep(std::time::Duration::from_millis(55)).await;
+        let diagnostics = hub.tick_observer_diagnostics();
+        assert_eq!(diagnostics.observers, 0);
+        assert_eq!(
+            diagnostics.passes_observed, 0,
+            "the disabled identity moves no counters"
+        );
+        assert!(diagnostics.consults.is_empty());
+        // Late registration: the next pass fires and counts.
+        let probe = TickProbe::new("w4");
+        hub.register_tick_observer(&manifest("w4"), Arc::clone(&probe) as Arc<dyn TickObserver>)
+            .unwrap();
+        wait_fires(&probe, 1).await;
+        assert_eq!(hub.tick_observer_diagnostics().passes_observed, 1);
+        assert_eq!(probe.contexts().len(), 1);
+        drop(lease);
+        drop(inbox);
+        hub.shutdown().await.unwrap();
+    }
+
+    /// W6 — D8: with an observer registered AND firing, the world-resource
+    /// accounting stays zero (no new tasks or timers), and the directory
+    /// task keeps serving every world (the observer fires after the
+    /// second world joins).
+    /// EXPECT: `world_resources` reports owned_tasks + owned_timers == 0
+    /// with the observer registered through the facade.
+    /// DETECTS: an observer implementation that spawns a task/timer.
+    /// LIMITS: leg A witnesses firing at the Hub level; leg B witnesses
+    /// the facade registration + zero-resource accounting (the facade's
+    /// hub is separate from leg A's test hub).
+    #[tokio::test]
+    async fn ext5_w6_zero_resource_accounting_with_observer_registered_and_firing() {
+        // Leg A: an observer registered and firing on a real hub.
+        let metrics = Arc::new(Metrics::default());
+        let hub = Hub::start(Arc::clone(&metrics));
+        let probe = TickProbe::new("w6");
+        hub.register_tick_observer(&manifest("w6"), Arc::clone(&probe) as Arc<dyn TickObserver>)
+            .unwrap();
+        let (lease, inbox) = hub
+            .join(1, WorldId(1), profile(1), replica(8.))
+            .await
+            .unwrap();
+        hub.control_world(WorldId(1), tnt()).unwrap();
+        wait_fires(&probe, 1).await;
+        assert!(hub.tick_observer_diagnostics().passes_observed >= 1);
+        drop(lease);
+        drop(inbox);
+        hub.shutdown().await.unwrap();
+
+        // Leg B: facade registration + zero-resource accounting.
+        let service = crate::Service::new().unwrap();
+        let handle = service.create_world().unwrap();
+        let facade_probe = TickProbe::new("w6f");
+        service
+            .register_tick_observer(
+                manifest("w6f"),
+                facade_probe.clone() as Arc<dyn TickObserver>,
+            )
+            .await
+            .unwrap();
+        let resources = service.world_resources(handle).unwrap();
+        assert_eq!(
+            resources.owned_tasks + resources.owned_timers,
+            0,
+            "an observer owns no tasks or timers"
+        );
+        let diagnostics = service.tick_observer_diagnostics();
+        assert_eq!(diagnostics.observers, 1);
+        assert_eq!(diagnostics.passes_observed, 0);
+    }
+
+    /// W7 — D4: the snapshot is immutable and per-pass: two consecutive
+    /// passes observe the state change between them (sim entities appear,
+    /// then a member joins), each fire carrying its own snapshot, and the
+    /// callback (which stores only copies) cannot mutate the instance.
+    /// EXPECT: three fires, contexts (sim_empty true→false, members
+    /// 1→1→2), no extra fires.
+    /// DETECTS: a shared/mutable context, a context built from the wrong
+    /// pass state, or extra fires per pass.
+    /// LIMITS: the drop-count delta is substituted by the sim/member
+    /// deltas (the frozen spec's example; drop construction needs
+    /// gameplay inventory state).
+    #[test]
+    fn ext5_w7_snapshot_isolation_across_consecutive_passes() {
+        let metrics = Arc::new(Metrics::default());
+        let mut d = Directory::new(Arc::clone(&metrics));
+        let registry = Arc::new(TickObserverRegistry::default());
+        let probe = TickProbe::new("w7");
+        registry
+            .register(&manifest("w7"), Arc::clone(&probe) as Arc<dyn TickObserver>)
+            .unwrap();
+        d.observers = Some(Arc::clone(&registry));
+
+        join_command(&mut d, 1, WorldId(3), 1);
+        d.run_item_pass(WorldId(3), Instant::now());
+        let first = probe.contexts();
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].world, WorldId(3));
+        assert!(first[0].instance_present && first[0].egress_dispatched);
+        assert_eq!(first[0].members, 1);
+        assert_eq!(first[0].drops_pending, 0);
+        assert!(first[0].sim_empty);
+
+        // A summoned TNT is a sim entity; the summon lands outside the
+        // catch-up window (item_next is in the future), so the next pass
+        // observes it.
+        d.command(Command::ControlWorld {
+            instance: WorldId(3),
+            op: tnt(),
+        });
+        assert_eq!(probe.contexts().len(), 1, "the summon triggered no pass");
+        d.run_item_pass(WorldId(3), Instant::now());
+        let second = probe.contexts();
+        assert_eq!(second.len(), 2);
+        assert_eq!(second[1].members, 1);
+        assert!(!second[1].sim_empty, "the TNT appears between passes");
+        // The recorded snapshots are independent copies: the first did not
+        // mutate.
+        assert!(first[0].sim_empty);
+
+        // A second member joins: the third pass observes members 2.
+        join_command(&mut d, 2, WorldId(3), 2);
+        d.run_item_pass(WorldId(3), Instant::now());
+        let third = probe.contexts();
+        assert_eq!(third.len(), 3, "exactly one fire per executed pass");
+        assert_eq!(third[2].members, 2);
+        assert!(!third[2].sim_empty);
+        assert_eq!(registry.diagnostics().consults, vec![3]);
+    }
+
+    /// W8 — the PRODUCTION spawn path (`Hub::start_with_clock`, the only
+    /// non-`#[cfg(test)]` spawn used by `Service::hub`) carries the
+    /// observer plumbing: an observer registered through the hub fires on
+    /// a due pass, exactly like the test-spawn path (W1).
+    /// EXPECT: exactly one fire per due pass window; passes_observed and
+    /// consults move; settled flags correct.
+    /// DETECTS: a `start_with_clock` that forgets the observers Arc clone
+    /// (the N6 mutation) — the production path would silently never
+    /// observe while every test-spawn witness stayed green.
+    /// LIMITS: mirrors W1's real-time timing discipline; one member, one
+    /// summoned TNT for the ~50 ms pass cadence.
+    #[tokio::test]
+    async fn ext5_w8_production_spawn_path_fires() {
+        let metrics = Arc::new(Metrics::default());
+        let hub = Hub::start_with_clock(
+            Arc::clone(&metrics),
+            WorldId(1),
+            Arc::new(std::sync::Mutex::new((6000i64, false, false))),
+            Instant::now(),
+            Arc::new(crate::env::Registry::default()),
+            Arc::new(crate::properties::SpawnProtection::new(Arc::new(
+                crate::commands::ops::Operators::default(),
+            ))),
+        );
+        let probe = TickProbe::new("w8");
+        hub.register_tick_observer(&manifest("w8"), Arc::clone(&probe) as Arc<dyn TickObserver>)
+            .unwrap();
+        let (lease, inbox) = hub
+            .join(1, WorldId(1), profile(1), replica(8.))
+            .await
+            .unwrap();
+        // Same work as W1: the summoned TNT gives the deadline branch a
+        // ~50 ms pass cadence.
+        hub.control_world(WorldId(1), tnt()).unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(55)).await;
+        wait_fires(&probe, 1).await;
+        assert_eq!(
+            probe.contexts().len(),
+            1,
+            "the production spawn path fires the observer on the due pass"
+        );
+        let ctx = probe.contexts()[0];
+        assert_eq!(ctx.world, WorldId(1));
+        assert!(ctx.instance_present && ctx.egress_dispatched);
+        assert_eq!(ctx.members, 1);
+        assert!(
+            !ctx.sim_empty,
+            "the summoned TNT is live at the settled site"
+        );
+        let diagnostics = hub.tick_observer_diagnostics();
+        assert_eq!(diagnostics.passes_observed, 1);
+        assert_eq!(diagnostics.consults, vec![1]);
+        drop(lease);
+        drop(inbox);
+        hub.shutdown().await.unwrap();
     }
 }
