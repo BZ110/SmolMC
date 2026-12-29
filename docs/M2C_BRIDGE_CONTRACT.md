@@ -141,18 +141,19 @@ Request: `u8=1, u64 correlation, u8 opcode, body`. First request is opcode 0:
 `u16 major=1, u16 minor=0, credential32`. No incarnation prefix for handshake.
 All later request bodies start with server-incarnation UUID16. Correlations are
 positive, strictly increasing per connection; duplicates/out-of-order close the
-peer. Negotiation accepts minor 0 through 6 and echoes it with the per-minor
+peer. Negotiation accepts minor 0 through 7 and echoes it with the per-minor
 pinned API string: 0.1.0 / 0.2.0 / 0.3.0 / 0.4.0 / 0.5.0 / 0.6.0 / 0.7.0 /
-0.8.0 — minors 0–5 keep their exact historical strings (old SDKs pin the exact
-string). The current SDK requires 1.6 / 0.8.0; old peers retain their original
-layouts.
+0.8.0 / 0.9.0 — minors 0–5 keep their exact historical strings (old SDKs pin
+the exact string). The current SDK requires 1.7 / 0.9.0; old peers retain
+their original layouts.
 Minor-0 peers cannot call new operations or subscribe to new events. Breaking
 changes still require major negotiation.
 
 Response: `u8=2, u64 correlation, u8 opcode, u16 status, payload`.
 Handshake success payload: `UUID16 incarnation, u16 major, u16 minor,
 string API version, u8 controlGranted`; minor 6 additionally appends
-`u16 granted_caps` (known bits only). Error payload: bounded diagnostic string.
+`u16 granted_caps` (known bits only); minor 7 appends `u32 granted_caps`
+(widened mask, see the EXT-6h section). Error payload: bounded diagnostic string.
 Errors describe accepted control outcomes, never include secrets or raw requests.
 
 | Opcode | Request after incarnation | Success payload |
@@ -363,3 +364,40 @@ SDK 0.8.0: `attach`/`launch` defaults request `CAP_COMMAND_PROVIDE` (the bit
 the command surface uses); explicit declarations keep full control.
 `grantedCapabilities()` exposes the handshake grant; `capDeniedCount()` reads
 the bridge counter via op 35.
+
+## EXT-6h additive extension: schema 1.7 / SDK 0.9.0 — T2 wire exposure
+
+Schema minor 7 widens the capability fields from `u16` to `u32` so the
+authoritative extension framework's fork bits (2..18) fit on the wire. The
+minor-7 hello/response layout is the minor-6 shape with the capability field
+widened: the identity declaration's `requested_caps` and the handshake
+response's `granted_caps` are both `u32` (big endian). Minors 0–6 keep their
+exact historical bytes; minor 7 answers API string **"0.9.0"** (schema 1.N ↔
+SDK 0.(N+2)); minor 6 is pinned to the literal "0.8.0". Minor 8+ is rejected
+(status 2). No new opcodes; the op table is byte-identical to 1.6.
+
+Operator grant policy (fail closed at every branch):
+
+`granted = (requested & KNOWN_CAPS_7 & !FORK_CAPS) | (requested & fork_allow & FORK_CAPS)`
+
+- Base bits 0/1 (terrain/command): granted when requested — unchanged EXT-7
+  behavior, never operator-gated.
+- Fork bits 2..18: granted only when explicitly present in the operator
+  allowlist (u32). The mechanism is a startup-only control-plane option
+  (`--bridge-allow-fork-caps HEX`, mirrored by
+  `Bridge::start_with_fork_allow`); **default allowlist = 0 → every fork bit
+  denied unless explicitly allowed**.
+- Unknown bits (≥ 19) are never granted on either identity minor.
+
+Fork capability table (minor-7 identity peers; fork bits operator-gated,
+base bits not):
+
+| Capability bit | Fork site |
+|---|---|
+| `CAP_FORK_F1` (2) .. `CAP_FORK_F16` (17) | authoritative replacement seams F1–F16 (damage chain, XP orb, thorns, drowning, fall, hunger, fire/lava mob, durability, mining, catalog) |
+| `CAP_FORK_F10B` (18) | player-side hazard fire/lava damage (EXT-6g2 split) |
+
+Sessions-side fork sites are T1 in-process and unchanged by this slice;
+async T2 replacement stays deferred (synchronous trust model). The Java SDK
+0.9.0 mirrors the constants, negotiates 1.7 with the `u32` handshake, and
+rejects bit 31 client-side; the server proves bits ≥ 19 fail closed.

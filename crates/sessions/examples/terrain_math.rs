@@ -107,7 +107,7 @@ fn main() {
                 // defaults (`mining_progress` doc).
                 let effects = smolmc_sessions::effects::ActiveEffects::default();
                 let progress =
-                    smolmc_sessions::gameplay::mining_progress(m, item, grounded, &effects);
+                    smolmc_sessions::gameplay::mining_progress(m, item, grounded, &effects, None);
                 mining.push(serde_json::json!({"block":m.state(),"item":item.id(),"grounded":grounded,"progress":if progress.is_finite(){progress as f64}else{-1.}}));
             }
         }

@@ -4,6 +4,11 @@ mod bucket;
 #[cfg(test)]
 mod fluid_tests;
 use super::*;
+use crate::extensions::{
+    AirInput, DamageEventInput, DamageInput, DrowningUpdate, EMPTY_AIR, EMPTY_CATALOG,
+    EMPTY_DAMAGE, EMPTY_DURABILITY, EMPTY_FALL, EMPTY_FIRE, EMPTY_HAZARD, EMPTY_HUNGER,
+    EMPTY_MINING, ForkContext, ForkId, ForkPayload, KnockbackInput, ThornsInput, ThornsProc,
+};
 use smolmc_world::Material;
 #[derive(Clone, Copy)]
 struct DamageContext {
@@ -1130,12 +1135,150 @@ impl InstanceDir {
         };
         let victim_pose = self.members[&victim].pending.lock().unwrap().latest.state;
         let attacker_pose = self.members[&attacker].pending.lock().unwrap().latest.state;
+        // EXT-6b F14 — the single fork consult for this pass: after the
+        // existing guards (victim membership + dtype/slots extraction +
+        // pose reads above), before the per-slot computation the provider
+        // replaces. Empty registry = disabled identity: one len check,
+        // zero allocation, no counter movement (the EXT-5 D6 pattern);
+        // the snapshot Vec is built ONLY on the non-empty path (P8). The
+        // provider callback runs with the registry lock released; Decline
+        // / validation failure fall back to the vanilla computation below
+        // (P6), and procs for slots outside the visited batch are ignored
+        // deterministically at the site (the F13 unknown-id boundary).
+        let fork_procs: Option<Vec<ThornsProc>> = if self.metrics.forks.is_empty() {
+            None
+        } else {
+            let snapshot: Vec<ThornsInput> = slots
+                .iter()
+                .map(|&(slot, _)| {
+                    let game = shared.lock().unwrap();
+                    ThornsInput {
+                        slot,
+                        level: game.inventory.slots[slot].enchantment_level(Self::ENCH_THORNS),
+                    }
+                })
+                .collect();
+            self.metrics
+                .forks
+                .consult(&ForkContext {
+                    fork: ForkId::F14,
+                    orbs: &[],
+                    thorns: &snapshot,
+                    air: &EMPTY_AIR,
+                    // EXT-6c: mechanical context growth only — the F14
+                    // inputs and computation are untouched (the ext6b
+                    // witnesses pin the thorns behaviour).
+                    fall: &EMPTY_FALL,
+                    // EXT-6d: mechanical context growth only — the F14
+                    // inputs and computation are untouched (the ext6b
+                    // witnesses pin the thorns behaviour).
+                    fire: &EMPTY_FIRE,
+                    // EXT-6e: mechanical context growth only — the F14
+                    // inputs and computation are untouched (the ext6b
+                    // witnesses pin the thorns behaviour).
+                    damage: &EMPTY_DAMAGE,
+                    // EXT-6f: mechanical context growth only — the F14
+                    // inputs and computation are untouched (the ext6b
+                    // witnesses pin the thorns behaviour).
+                    durability: &EMPTY_DURABILITY,
+                    mining: &EMPTY_MINING,
+                    // EXT-6g: mechanical context growth only — the F14 site's inputs and
+                    // computation are untouched (the ext6g/ext6 witnesses pin them).
+                    hunger: &EMPTY_HUNGER,
+                    catalog: &EMPTY_CATALOG,
+                    // EXT-6g2: mechanical context growth only — the
+                    // untouched sites' inputs and computation stay pinned by
+                    // their own witnesses (the ext6a..ext6g evidence).
+                    hazard: &EMPTY_HAZARD,
+                })
+                .and_then(|payload| match payload {
+                    ForkPayload::ThornsProcs { procs } => Some(procs),
+                    // EXT-6b: the payload enum grew additively; a foreign
+                    // variant on an F14 consult deterministically runs the
+                    // vanilla computation (the site-side P5 boundary, the
+                    // F13 unknown-id discipline).
+                    ForkPayload::OrbUpdates { .. }
+                    | ForkPayload::Drowning(_)
+                    // EXT-6c: the payload enum grew additively; a foreign
+                    // variant on an F14 consult deterministically runs the
+                    // vanilla computation (the site-side P5 boundary).
+                    | ForkPayload::FallDamage(_)
+                    // EXT-6d: the payload enum grew additively; a foreign
+                    // variant on an F14 consult deterministically runs the
+                    // vanilla computation (the site-side P5 boundary).
+                    | ForkPayload::FireDamage(_)
+                    // EXT-6e: the payload enum grew additively; a foreign
+                    // variant on an F14 consult deterministically runs the
+                    // vanilla computation (the site-side P5 boundary).
+                    | ForkPayload::MeleeDamage(_)
+                    | ForkPayload::ArmorAbsorb(_)
+                    | ForkPayload::ProtectionAbsorb(_)
+                    | ForkPayload::Resistance(_)
+                    | ForkPayload::Absorption(_)
+                    | ForkPayload::DamageEvent(_)
+                    // EXT-6f: the payload enum grew additively; a foreign
+                    // variant on an F14 consult deterministically runs the
+                    // vanilla computation (the site-side P5 boundary).
+                    | ForkPayload::Knockback(_)
+                    | ForkPayload::Durability(_)
+                    | ForkPayload::MiningSpeed(_)
+                    | ForkPayload::Hunger(_)
+                    | ForkPayload::DamageType(_) => None,
+                    | ForkPayload::HazardFireDamage(_) => None,
+                })
+        };
         for (slot, break_code) in slots {
             let level = {
                 let game = shared.lock().unwrap();
                 game.inventory.slots[slot].enchantment_level(Self::ENCH_THORNS)
             };
             if level == 0 {
+                continue;
+            }
+            // EXT-6b F14: a validated replacement proc owns this slot's
+            // roll + damage + wear for the pass — the vanilla random-
+            // chance / `Mth.randomBetween` / `hurtAndBreak` block below
+            // is SKIPPED for it. A visited slot WITHOUT a proc entry does
+            // not proc (the payload replaces the whole per-slot
+            // computation, P4). The engine-owned mechanisms stay: the
+            // `damage_target` hurt path, the break event broadcast and
+            // the inventory sync (the F13 despawn-path precedent).
+            if let Some(procs) = &fork_procs {
+                let Some(proc) = procs.iter().find(|p| p.slot == slot) else {
+                    continue;
+                };
+                self.damage_target(
+                    victim,
+                    attacker,
+                    proc.damage,
+                    DamageContext {
+                        source: victim_pose,
+                        target: attacker_pose,
+                        damage_type: thorns_dtype,
+                        kind: gameplay::AttackKind::Weak,
+                        secondary: false,
+                        knockback: 0.,
+                    },
+                );
+                // `ChangeItemDamage.apply`: the payload's wear on the
+                // proccing stack (`item.wear` takes `u16`; 0 is a no-op).
+                let broke = {
+                    let mut game = shared.lock().unwrap();
+                    let item = &mut game.inventory.slots[slot];
+                    let broke = item.wear(proc.wear);
+                    game.inventory.changed();
+                    broke
+                };
+                if broke {
+                    // Every other `take_broken` consumer broadcasts the break
+                    // entity event to the victim's trackers.
+                    self.broadcast_critical(
+                        victim,
+                        vec![pvp::entity_event(victim, break_code)],
+                        true,
+                    );
+                }
+                self.inventory_sync(victim);
                 continue;
             }
             // `LootItemRandomChanceCondition.test`:
@@ -2118,10 +2261,66 @@ impl InstanceDir {
             {
                 return false;
             }
+            // EXT-6e F5 — the single fork consult for the chain-entry
+            // damage amount (menu §A F5 row; the frozen design-notes seam
+            // `combat.rs` apply_damage). After the existing invulnerability
+            // guards, before the replaced computation. Vanilla scales in
+            // `Player.hurtServer` BEFORE `applyItemBlocking`
+            // (`unz/net/minecraft/world/entity/player/Player.java:689-699`),
+            // so the replacement precedes the shield block too. SmolMC
+            // applies `GameRules.scale_damage` at each `scalesWithDifficulty`
+            // caller (`DamageSource.scalesWithDifficulty`,
+            // `unz/net/minecraft/world/damagesource/DamageSource.java:100-
+            // 116`); the scaling itself stays engine-owned — the fork
+            // replaces the post-scaling amount entering the chain. Empty
+            // registry = disabled identity: one len check, zero allocation,
+            // no counter movement (the EXT-5 D6 pattern); the snapshot is
+            // built ONLY on the non-empty path (P8). The provider callback
+            // runs with the registry lock released (the ForkProvider
+            // contract: immutable snapshot only). Decline / validation
+            // failure / a foreign payload fall back to the vanilla amount
+            // (P6). Engine-owned: the invulnerability gates above, the
+            // zero-amount rejection, the caller-side scaling.
+            let mut damage = damage;
+            if !self.metrics.forks.is_empty() {
+                let input = DamageEventInput {
+                    damage,
+                    damage_type,
+                    causing: source.causing,
+                };
+                if let Some(ForkPayload::DamageEvent(update)) =
+                    self.metrics.forks.consult(&ForkContext {
+                        fork: ForkId::F5,
+                        orbs: &[],
+                        thorns: &[],
+                        air: &EMPTY_AIR,
+                        fall: &EMPTY_FALL,
+                        fire: &EMPTY_FIRE,
+                        damage: &DamageInput {
+                            event: input,
+                            ..EMPTY_DAMAGE
+                        },
+                        // EXT-6f: mechanical context growth only — the F5
+                        // inputs and computation are untouched (the ext6e
+                        // witnesses pin the chain behaviour).
+                        durability: &EMPTY_DURABILITY,
+                        mining: &EMPTY_MINING,
+                        // EXT-6g: mechanical context growth only — the F5 site's inputs and
+                        // computation are untouched (the ext6g/ext6 witnesses pin them).
+                        hunger: &EMPTY_HUNGER,
+                        catalog: &EMPTY_CATALOG,
+                        // EXT-6g2: mechanical context growth only — the
+                        // untouched sites' inputs and computation stay pinned by
+                        // their own witnesses (the ext6a..ext6g evidence).
+                        hazard: &EMPTY_HAZARD,
+                    })
+                {
+                    damage = update.damage;
+                }
+            }
             // `LivingEntity.hurtServer` calls `applyItemBlocking` before the
             // damage window. Only the mob-melee path uses this helper; its
             // `mob_attack` type is not in `#bypasses_shield`.
-            let mut damage = damage;
             if damage_type == game.damage_types.mob_attack
                 && let Some(outcome) = self.try_block_shield(
                     &mut game,
@@ -2170,6 +2369,102 @@ impl InstanceDir {
             let velocity =
                 (fresh && !game.dead && totem_pkts.is_empty() && mob_source_pos.is_some()).then(
                     || {
+                        // EXT-6e F15 — the single fork consult for the
+                        // victim's post-hit motion (menu §A F15 row; the
+                        // frozen design-notes seam `combat.rs` apply_damage).
+                        // After the engine-owned knockback gate (the `.then`
+                        // condition — the fork is consulted only when vanilla
+                        // would knock back), before the replaced computation
+                        // (default knockback + extra + golem/Sonic pushes +
+                        // the travel step). Empty registry = disabled
+                        // identity: one len check, zero allocation, no counter
+                        // movement (the EXT-5 D6 pattern); the snapshot is
+                        // built ONLY on the non-empty path (P8). The provider
+                        // callback runs with the registry lock released (the
+                        // ForkProvider contract: immutable snapshot only).
+                        // Decline / validation failure / a foreign payload
+                        // fall back to the vanilla composition (P6).
+                        // Engine-owned: the gate itself, the `game.velocity`
+                        // assignment and the motion sync/packet emission.
+                        let fork_knockback: Option<[f64; 3]> = if self.metrics.forks.is_empty() {
+                            None
+                        } else {
+                            let input = KnockbackInput {
+                                velocity: game.velocity,
+                                source_pos: mob_source_pos.map(|s| [s[0], s[2]]),
+                                on_ground: target_pose.on_ground,
+                                extra: mob_extra_knockback,
+                                golem_push,
+                                sonic_push,
+                            };
+                            self.metrics
+                                .forks
+                                .consult(&ForkContext {
+                                    fork: ForkId::F15,
+                                    orbs: &[],
+                                    thorns: &[],
+                                    air: &EMPTY_AIR,
+                                    fall: &EMPTY_FALL,
+                                    fire: &EMPTY_FIRE,
+                                    damage: &DamageInput {
+                                        knockback: input,
+                                        ..EMPTY_DAMAGE
+                                    },
+                                    // EXT-6f: mechanical context growth
+                                    // only — the F15 inputs and computation
+                                    // are untouched (the ext6e witnesses pin
+                                    // the knockback behaviour).
+                                    durability: &EMPTY_DURABILITY,
+                                    mining: &EMPTY_MINING,
+                                    // EXT-6g: mechanical context growth only — the F15 site's inputs and
+                                    // computation are untouched (the ext6g/ext6 witnesses pin them).
+                                    hunger: &EMPTY_HUNGER,
+                                    catalog: &EMPTY_CATALOG,
+                                    // EXT-6g2: mechanical context growth only — the
+                                    // untouched sites' inputs and computation stay pinned by
+                                    // their own witnesses (the ext6a..ext6g evidence).
+                                    hazard: &EMPTY_HAZARD,
+                                })
+                                .and_then(|payload| match payload {
+                                    ForkPayload::Knockback(update) => Some(update.velocity),
+                                    // The payload enum grew additively; a
+                                    // foreign variant on an F15 consult
+                                    // deterministically runs the vanilla
+                                    // computation (the site-side P5
+                                    // boundary, the F13 unknown-id
+                                    // discipline).
+                                    ForkPayload::OrbUpdates { .. }
+                                    | ForkPayload::ThornsProcs { .. }
+                                    | ForkPayload::Drowning(_)
+                                    | ForkPayload::FallDamage(_)
+                                    | ForkPayload::FireDamage(_)
+                                    | ForkPayload::MeleeDamage(_)
+                                    | ForkPayload::ArmorAbsorb(_)
+                                    | ForkPayload::ProtectionAbsorb(_)
+                                    | ForkPayload::Resistance(_)
+                                    | ForkPayload::Absorption(_)
+                                    // EXT-6f: the payload enum grew
+                                    // additively; a foreign variant on an
+                                    // F15 consult deterministically runs the
+                                    // vanilla computation (the site-side P5
+                                    // boundary).
+                                    | ForkPayload::DamageEvent(_)
+                                    | ForkPayload::Durability(_)
+                                    | ForkPayload::MiningSpeed(_)
+                                    | ForkPayload::Hunger(_)
+                                    | ForkPayload::DamageType(_) => None,
+                                    | ForkPayload::HazardFireDamage(_) => None,
+                                })
+                        };
+                        if let Some(v) = fork_knockback {
+                            // The validated replacement owns this hit's
+                            // motion: the vanilla composition below is
+                            // SKIPPED for it (the provider owns the replaced
+                            // computation, P4 — including the grounded travel
+                            // step).
+                            game.velocity = v;
+                            return v;
+                        }
                         let away = mob_source_pos.map_or([0., 0.], |s| {
                             [
                                 target_pose.position[0] - s[0],
@@ -4342,7 +4637,131 @@ impl InstanceDir {
 
                 // Drowning / air supply
                 let air_before = game.air_supply;
-                if in_water_eye && !game.effects.has_water_breathing() {
+                // EXT-6b F9 — the single fork consult for this member's air
+                // computation: after the existing guards (the survival/dead/
+                // item_active gate above), before the air-supply computation
+                // the provider replaces. Empty registry = disabled identity:
+                // one len check, zero allocation, no counter movement (the
+                // EXT-5 D6 pattern); the snapshot is built ONLY on the
+                // non-empty path (P8). The provider callback runs with the
+                // registry lock released (the game lock is held here — the
+                // callback sees the immutable snapshot only and must not
+                // re-enter the directory, the ForkProvider contract).
+                // Decline / validation failure fall back to the vanilla
+                // computation below (P6).
+                let fork_air: Option<DrowningUpdate> = if self.metrics.forks.is_empty() {
+                    None
+                } else {
+                    let input = AirInput {
+                        air: game.air_supply,
+                        in_water_eye,
+                        water_breathing: game.effects.has_water_breathing(),
+                        oxygen_bonus: crate::enchant::oxygen_bonus(&game.inventory.slots[5]),
+                    };
+                    self.metrics
+                        .forks
+                        .consult(&ForkContext {
+                            fork: ForkId::F9,
+                            orbs: &[],
+                            thorns: &[],
+                            air: &input,
+                            // EXT-6c: mechanical context growth only —
+                            // the F9 inputs and computation are untouched
+                            // (the ext6b witnesses pin the air behaviour).
+                            fall: &EMPTY_FALL,
+                            // EXT-6d: mechanical context growth only —
+                            // the F9 inputs and computation are untouched
+                            // (the ext6b witnesses pin the air behaviour).
+                            fire: &EMPTY_FIRE,
+                            // EXT-6e: mechanical context growth only —
+                            // the F9 inputs and computation are untouched
+                            // (the ext6b witnesses pin the air behaviour).
+                            damage: &EMPTY_DAMAGE,
+                            // EXT-6f: mechanical context growth only —
+                            // the F9 inputs and computation are untouched
+                            // (the ext6b witnesses pin the air behaviour).
+                            durability: &EMPTY_DURABILITY,
+                            mining: &EMPTY_MINING,
+                            // EXT-6g: mechanical context growth only — the F9 site's inputs and
+                            // computation are untouched (the ext6g/ext6 witnesses pin them).
+                            hunger: &EMPTY_HUNGER,
+                            catalog: &EMPTY_CATALOG,
+                            // EXT-6g2: mechanical context growth only — the
+                            // untouched sites' inputs and computation stay pinned by
+                            // their own witnesses (the ext6a..ext6g evidence).
+                            hazard: &EMPTY_HAZARD,
+                        })
+                        .and_then(|payload| match payload {
+                            ForkPayload::Drowning(update) => Some(update),
+                            // EXT-6b: the payload enum grew additively; a
+                            // foreign variant on an F9 consult deterministically
+                            // runs the vanilla computation (the site-side P5
+                            // boundary).
+                            ForkPayload::OrbUpdates { .. }
+                            | ForkPayload::ThornsProcs { .. }
+                            // EXT-6c: the payload enum grew additively; a
+                            // foreign variant on an F9 consult
+                            // deterministically runs the vanilla
+                            // computation (the site-side P5 boundary).
+                            | ForkPayload::FallDamage(_)
+                            // EXT-6d: the payload enum grew additively; a
+                            // foreign variant on an F9 consult
+                            // deterministically runs the vanilla
+                            // computation (the site-side P5 boundary).
+                            | ForkPayload::FireDamage(_)
+                            // EXT-6e: the payload enum grew additively; a
+                            // foreign variant on an F9 consult
+                            // deterministically runs the vanilla
+                            // computation (the site-side P5 boundary).
+                            | ForkPayload::MeleeDamage(_)
+                            | ForkPayload::ArmorAbsorb(_)
+                            | ForkPayload::ProtectionAbsorb(_)
+                            | ForkPayload::Resistance(_)
+                            | ForkPayload::Absorption(_)
+                            | ForkPayload::DamageEvent(_)
+                            // EXT-6f: the payload enum grew additively; a
+                            // foreign variant on an F9 consult
+                            // deterministically runs the vanilla
+                            // computation (the site-side P5 boundary).
+                            | ForkPayload::Knockback(_)
+                            | ForkPayload::Durability(_)
+                            // EXT-6g: the payload enum grew additively; a
+                            // foreign variant on an F9 consult
+                            // deterministically runs the vanilla
+                            // computation (the site-side P5 boundary).
+                            | ForkPayload::MiningSpeed(_)
+                            | ForkPayload::Hunger(_)
+                            | ForkPayload::DamageType(_)
+                            // EXT-6g2: the payload enum grew additively;
+                            // a foreign variant on an F9 consult
+                            // deterministically runs the vanilla
+                            // computation (the site-side P5 boundary).
+                            | ForkPayload::HazardFireDamage(_) => {
+                                None
+                            }
+                        })
+                };
+                if let Some(update) = fork_air {
+                    // The validated replacement owns this tick's air
+                    // computation: the vanilla decrement/regen + drown
+                    // trigger below is SKIPPED for it. Engine-owned
+                    // mechanisms stay: the dirty-data air sync below and
+                    // the damage application after the lock scope (the
+                    // damage type stays the engine catalog's drown — the
+                    // F16 surface; event 67 + the damage tuple go through
+                    // the same `own_pkts`/`damages` paths as vanilla).
+                    game.air_supply = update.air;
+                    if update.drown {
+                        own_pkts.push(pvp::entity_event(id, 67));
+                        damages.push((
+                            update.damage,
+                            game.damage_types.drown,
+                            false,
+                            // The hurt sound follows the damage type.
+                            None,
+                        ));
+                    }
+                } else if in_water_eye && !game.effects.has_water_breathing() {
                     // `LivingEntity.decreaseAirSupply` (`LivingEntity.java:596-607`):
                     // the oxygen bonus (Respiration's `oxygen_bonus` on the
                     // helmet) skips the decrement while
@@ -4381,27 +4800,153 @@ impl InstanceDir {
                 }
 
                 let fire_res = game.effects.has_fire_resistance();
+                // EXT-6g2 F10b — the single fork consult for this
+                // member's PLAYER hazard fire/lava/burn damage (the menu
+                // F10 row's player-side half, the frozen F10b split
+                // decision of 2026-12-28): after the existing guards (the
+                // survival/dead/item_active gate above and the
+                // fire-resistance gate — vanilla `LivingEntity.hurtServer`
+                // `IS_FIRE && FIRE_RESISTANCE` → no damage,
+                // `unz/net/minecraft/world/entity/LivingEntity.java:1259`),
+                // before the damage computation the provider replaces
+                // (lava 4.0 `Entity.lavaHurt`, in_fire 1.0
+                // `BaseFireBlock.entityInside`, `% 20` burn 1.0
+                // `Entity.baseTick`). Empty registry = disabled identity:
+                // one len check, zero allocation, no counter movement (the
+                // EXT-5 D6 pattern); the snapshot is built ONLY on the
+                // non-empty path (P8). The provider callback runs with the
+                // registry lock released (the game lock is held here — the
+                // callback sees the immutable snapshot only and must not
+                // re-enter the directory, the ForkProvider contract).
+                // Decline / validation failure / a foreign payload fall
+                // back to the vanilla computation below (P6). Engine-owned
+                // mechanisms stay (the payload-scope decision is documented
+                // on `HazardFireDamageUpdate`): the fire_ticks bookkeeping
+                // (the in_fire ignite `max(160)`, the per-tick decrement,
+                // the exit re-ignite sweep), the rain extinguish, the
+                // damage-type catalog ids and the hurt path. The mob
+                // `tick_fire` site keeps F10 — this consult is the ONLY
+                // F10b site (the frozen single-consult-per-fork rule).
+                let fork_hazard: Option<crate::extensions::HazardFireDamageUpdate> =
+                    if fire_res || self.metrics.forks.is_empty() {
+                        None
+                    } else {
+                        let input = crate::extensions::HazardInput {
+                            lava,
+                            in_fire,
+                            water,
+                            fire_ticks: game.fire_ticks,
+                            burn_hit: game.fire_ticks > 0 && game.fire_ticks % 20 == 0,
+                            fire_res,
+                        };
+                        self.metrics
+                            .forks
+                            .consult(&ForkContext {
+                                fork: ForkId::F10B,
+                                orbs: &[],
+                                thorns: &[],
+                                air: &EMPTY_AIR,
+                                fall: &EMPTY_FALL,
+                                fire: &EMPTY_FIRE,
+                                hazard: &input,
+                                damage: &EMPTY_DAMAGE,
+                                durability: &EMPTY_DURABILITY,
+                                mining: &EMPTY_MINING,
+                                hunger: &EMPTY_HUNGER,
+                                catalog: &EMPTY_CATALOG,
+                            })
+                            .and_then(|payload| match payload {
+                                ForkPayload::HazardFireDamage(update) => Some(update),
+                                // The payload enum grew additively; a foreign
+                                // variant on an F10b consult deterministically
+                                // runs the vanilla computation (the site-side
+                                // P5 boundary, the F13 unknown-id discipline).
+                                ForkPayload::OrbUpdates { .. }
+                                | ForkPayload::ThornsProcs { .. }
+                                | ForkPayload::Drowning(_)
+                                | ForkPayload::FallDamage(_)
+                                | ForkPayload::FireDamage(_)
+                                | ForkPayload::MeleeDamage(_)
+                                | ForkPayload::ArmorAbsorb(_)
+                                | ForkPayload::ProtectionAbsorb(_)
+                                | ForkPayload::Resistance(_)
+                                | ForkPayload::Absorption(_)
+                                | ForkPayload::DamageEvent(_)
+                                | ForkPayload::Knockback(_)
+                                | ForkPayload::Durability(_)
+                                | ForkPayload::MiningSpeed(_)
+                                | ForkPayload::Hunger(_)
+                                | ForkPayload::DamageType(_) => None,
+                            })
+                    };
                 if lava {
                     if !fire_res {
-                        damages.push((
-                            4.0,
-                            game.damage_types.lava,
-                            true,
-                            Some("minecraft:entity.generic.burn"),
-                        ));
+                        match fork_hazard {
+                            Some(update) => {
+                                // The validated replacement owns this
+                                // tick's lava leg: `None` = no lava damage
+                                // (the leg is skipped, never zero-pushed —
+                                // the F10 `accepts_damage > 0.0`
+                                // discipline). The damage type, armor flag
+                                // and sound stay engine-owned (the F9
+                                // damage-type precedent).
+                                if let Some(d) = update.lava {
+                                    damages.push((
+                                        d,
+                                        game.damage_types.lava,
+                                        true,
+                                        Some("minecraft:entity.generic.burn"),
+                                    ));
+                                }
+                            }
+                            None => {
+                                // `Entity.lavaHurt` (`Entity.java:666-682`):
+                                // `hurtServer(lava, 4.0F)` + the generic-burn
+                                // sound, armor applies.
+                                damages.push((
+                                    4.0,
+                                    game.damage_types.lava,
+                                    true,
+                                    Some("minecraft:entity.generic.burn"),
+                                ));
+                            }
+                        }
                     }
                 } else if in_fire && !water {
+                    // Engine-owned ignite (max semantics —
+                    // `Entity.igniteForTicks`): runs regardless of the
+                    // payload (the fire_ticks bookkeeping stays engine-
+                    // owned per the payload-scope decision).
                     game.fire_ticks = game.fire_ticks.max(160);
                     if !fire_res {
-                        damages.push((1.0, game.damage_types.in_fire, true, None));
+                        match fork_hazard {
+                            Some(update) => {
+                                if let Some(d) = update.in_fire {
+                                    damages.push((d, game.damage_types.in_fire, true, None));
+                                }
+                            }
+                            None => {
+                                damages.push((1.0, game.damage_types.in_fire, true, None));
+                            }
+                        }
                     }
                 } else if game.fire_ticks > 0 {
                     // `Entity.baseTick`: the `% 20` damage check sees the
                     // CURRENT remaining (ignition tick included), then the
                     // decrement runs.
                     if !fire_res && game.fire_ticks % 20 == 0 {
-                        damages.push((1.0, game.damage_types.on_fire, false, None));
+                        match fork_hazard {
+                            Some(update) => {
+                                if let Some(d) = update.burn {
+                                    damages.push((d, game.damage_types.on_fire, false, None));
+                                }
+                            }
+                            None => {
+                                damages.push((1.0, game.damage_types.on_fire, false, None));
+                            }
+                        }
                     }
+                    // Engine-owned decrement (unchanged by the payload).
                     game.fire_ticks -= 1;
                 }
                 // Exit-tick re-ignition sweep: `LivingEntity.aiStep` ->
@@ -6481,6 +7026,11 @@ impl InstanceDir {
                                     item,
                                     source.state.on_ground,
                                     &game.effects,
+                                    // EXT-6f F12: the shared registry
+                                    // handle (the mechanical plumbing —
+                                    // the free function has no `State`
+                                    // receiver; `None` = disabled identity).
+                                    game.forks.as_deref(),
                                 ) * (tick.saturating_sub(mining.start) + 1) as f32;
                                 if progress >= if action == 0 { 1. } else { 0.7 } {
                                     desired = Some(Material::Air);
@@ -6506,6 +7056,10 @@ impl InstanceDir {
                                             item,
                                             source.state.on_ground,
                                             &game.effects,
+                                            // EXT-6f F12: the shared
+                                            // registry handle (the
+                                            // mechanical plumbing).
+                                            game.forks.as_deref(),
                                         );
                                         if per_tick.is_finite() && per_tick > 0. {
                                             let ticks = (1. / per_tick).ceil() as u64;
@@ -8065,6 +8619,9 @@ impl InstanceDir {
             mining.item,
             game.motion_state().2,
             &game.effects,
+            // EXT-6f F12: the shared registry handle (the mechanical
+            // plumbing).
+            game.forks.as_deref(),
         ) * (elapsed + 1) as f32;
         let stage = (progress * 10.).clamp(0., 9.) as i32;
         mining.feedback_count = mining.feedback_count.wrapping_add(1);
@@ -9300,6 +9857,9 @@ impl InstanceDir {
                         mining.item,
                         source.state.on_ground,
                         &game.effects,
+                        // EXT-6f F12: the shared registry handle (the
+                        // mechanical plumbing).
+                        game.forks.as_deref(),
                     ) * (game.tick(now).saturating_sub(mining.start) + 1) as f32;
                     let stage = (progress * 10.).clamp(0., 9.) as i32;
                     if stage != mining.last_stage {
@@ -12265,4 +12825,2726 @@ fn segment_hits(from: [f64; 3], to: [f64; 3], lo: [f64; 3], hi: [f64; 3]) -> boo
         }
     }
     true
+}
+
+/// EXT-6b site witnesses (F14 thorns + F9 drowning): the fork consults
+/// inside `post_attack_thorns` and `sim_tick_hazards` — replacement
+/// application, inactive byte-identity, Decline fallback, capability skip,
+/// payload-validation fallback and first-wins promotion — driven
+/// synchronously through the real passes (no async waits; the F9 fixture
+/// reuses the `fluid_tests.rs` terrain-edit precedent).
+///
+/// VANILLA (analogue): F14 — `EnchantmentHelper.doPostAttackEffectsWithItemSourceOnBreak`
+/// (`unz/net/minecraft/world/item/enchantment/EnchantmentHelper.java:264`)
+/// runs the victim's equipment `post_attack` effects (Thorns, `enchanted:
+/// victim`) before the attacker's weapon effects, visiting every
+/// `EquipmentSlot.VALUES` stack (`EquipmentSlot.java:13`; `thorns.json`
+/// `slots: ["any"]`): each stack rolls `random_chance` linear(0.15, 0.15)
+/// × level and a proc runs `all_of[damage_entity(thorns, 1.0..5.0),
+/// change_item_damage(2)]` — `Mth.randomBetween` (`Mth.java:706-708`) +
+/// `hurtAndBreak(2)` (`ChangeItemDamage.java:36-41`) — the guardian
+/// reflection analogue being `Guardian.hurtServer` (`Guardian.java:305-320`,
+/// `DamageSources.thorns` `DamageSources.java:248`). F9 — the
+/// `LivingEntity.baseTick` eye-in-water branch (`LivingEntity.java:438-456`):
+/// air −1/tick with the Respiration roll (`:596-607`), `air <= -20`
+/// (`:506-508`) → setAirSupply(0) + entity event 67 + `hurtServer(drown,
+/// 2.0)` (`DamageSources.java:120`), else regen `min(air + 4, 300)`
+/// (`Entity.java:3078-3080`). The fork seams REPLACE those computations
+/// only behind [`crate::extensions::CAP_FORK_F14`] /
+/// [`crate::extensions::CAP_FORK_F9`]; the inactive paths are pinned by
+/// the parity tests, which stay green with no registration
+/// (`combat/enchantments_totem.rs:721`, `combat/edge_defense_enchant.rs:414`,
+/// `survival/air.rs:74-177`).
+#[cfg(test)]
+mod ext6b_site_tests {
+    use super::*;
+    use crate::extensions::{
+        CAP_FORK_F9, CAP_FORK_F14, DrowningUpdate, ExtensionManifest, ForkAuditOutcome,
+        ForkDecision, ForkId, ForkPayload, ForkProvider, ThornsInput, ThornsProc,
+    };
+    use smolmc_protocol_777::{components, encode_varint, items::item_id, pvp::Item};
+    use smolmc_world::{BuiltinPreset, WorldProfile, collision::TerrainSnapshot, generate_world};
+    use std::sync::Mutex as StdMutex;
+
+    /// Configurable EXT-6b probe: records every consult's per-fork input
+    /// snapshot and returns the configured decision (Replace with the
+    /// fork-typed payload / Decline / a foreign-variant payload for the
+    /// site-boundary witness).
+    struct ForkProbe {
+        manifest: ExtensionManifest,
+        calls: AtomicU64,
+        thorns_batches: StdMutex<Vec<Vec<ThornsInput>>>,
+        air_batches: StdMutex<Vec<(i32, bool, bool, f32)>>,
+        procs: StdMutex<Vec<ThornsProc>>,
+        drowning: StdMutex<Option<DrowningUpdate>>,
+        decline: AtomicU64,
+        wrong_variant: AtomicU64,
+    }
+    impl ForkProbe {
+        fn new(name: &str, capabilities: u32) -> Arc<Self> {
+            Arc::new(Self {
+                manifest: ExtensionManifest {
+                    name: name.to_string(),
+                    version: "0.1.0".to_string(),
+                    capabilities,
+                },
+                calls: AtomicU64::new(0),
+                thorns_batches: StdMutex::new(Vec::new()),
+                air_batches: StdMutex::new(Vec::new()),
+                procs: StdMutex::new(Vec::new()),
+                drowning: StdMutex::new(None),
+                decline: AtomicU64::new(0),
+                wrong_variant: AtomicU64::new(0),
+            })
+        }
+        fn set_procs(&self, procs: Vec<ThornsProc>) {
+            *self.procs.lock().unwrap() = procs;
+        }
+        fn set_drowning(&self, update: DrowningUpdate) {
+            *self.drowning.lock().unwrap() = Some(update);
+        }
+        fn set_decline(&self) {
+            self.decline.store(1, Relaxed);
+        }
+        fn set_wrong_variant(&self) {
+            self.wrong_variant.store(1, Relaxed);
+        }
+        fn calls(&self) -> u64 {
+            self.calls.load(Relaxed)
+        }
+    }
+    impl ForkProvider for ForkProbe {
+        fn manifest(&self) -> &ExtensionManifest {
+            &self.manifest
+        }
+        fn fork(&self, ctx: &crate::extensions::ForkContext<'_>) -> ForkDecision<'_> {
+            self.calls.fetch_add(1, Relaxed);
+            if self.decline.load(Relaxed) != 0 {
+                return ForkDecision::Decline {
+                    reason: "ext6b probe decline",
+                };
+            }
+            let wrong = self.wrong_variant.load(Relaxed) != 0;
+            match ctx.fork {
+                ForkId::F14 => {
+                    self.thorns_batches
+                        .lock()
+                        .unwrap()
+                        .push(ctx.thorns.to_vec());
+                    if wrong {
+                        return ForkDecision::Replace(ForkPayload::Drowning(DrowningUpdate {
+                            air: 0,
+                            drown: false,
+                            damage: 0.0,
+                        }));
+                    }
+                    ForkDecision::Replace(ForkPayload::ThornsProcs {
+                        procs: self.procs.lock().unwrap().clone(),
+                    })
+                }
+                ForkId::F9 => {
+                    let a = ctx.air;
+                    self.air_batches.lock().unwrap().push((
+                        a.air,
+                        a.in_water_eye,
+                        a.water_breathing,
+                        a.oxygen_bonus,
+                    ));
+                    if wrong {
+                        return ForkDecision::Replace(ForkPayload::ThornsProcs {
+                            procs: Vec::new(),
+                        });
+                    }
+                    ForkDecision::Replace(ForkPayload::Drowning(
+                        self.drowning.lock().unwrap().unwrap_or(DrowningUpdate {
+                            air: a.air,
+                            drown: false,
+                            damage: 0.0,
+                        }),
+                    ))
+                }
+                _ => ForkDecision::Decline {
+                    reason: "ext6b probe: foreign fork",
+                },
+            }
+        }
+    }
+
+    /// A Thorns `<level>` diamond chestplate (registry index via
+    /// `components::enchantment_id`; `thorns.json` max_level 3).
+    fn thorns_chest(level: u8) -> Item {
+        let chest = item_id("minecraft:diamond_chestplate").unwrap();
+        let thorns = components::enchantment_id("minecraft:thorns").unwrap();
+        let mut value = Vec::new();
+        encode_varint(1, &mut value);
+        encode_varint(i32::from(thorns), &mut value);
+        encode_varint(i32::from(level), &mut value);
+        let mut b = components::Builder::new();
+        b.set(components::ty::ENCHANTMENTS, value).unwrap();
+        let handle = components::intern(b.build()).unwrap();
+        Item::with_components(chest, 1, 0, handle).unwrap()
+    }
+
+    /// The synchronous F14 pass fixture: one flat world, one victim member
+    /// with live gameplay state plus a POOL of 40 attacker members, and the
+    /// `Arc<Metrics>` whose fork registry the site consults. Mirrors the
+    /// `ext6a_site_tests` construction precedent.
+    ///
+    /// The attacker pool exists because `hurt_phase` applies the 10-tick
+    /// damage-cooldown window (`gameplay.rs:1586`: a hit within 10 ticks of
+    /// the last applies `damage - last_damage` instead of the raw amount).
+    /// The witness passes run back-to-back inside one wall-clock tick
+    /// (`tick(now)` is 50 ms of real time), so a single attacker would make
+    /// every pass after the first an iframe DIFFERENCE. Rotating to a fresh
+    /// attacker per pass makes every hit first-hit-fresh — exactly the
+    /// parity suite's situation, where real ticks advance between punches
+    /// and the cooldown expires. Raw thorns damage is then `rand*4+1`
+    /// ∈ [1, 5) per proc (`Mth.java:706-708`).
+    struct ThornsSite {
+        index: InstanceDir,
+        metrics: Arc<Metrics>,
+        victim: i32,
+        victim_game: gameplay::Shared,
+        attacker_game: gameplay::Shared,
+        /// Every joined attacker (ids 2..=41) with its game state.
+        attackers: Vec<(i32, gameplay::Shared)>,
+        /// Kept alive for the fixture's lifetime (the inboxes own the
+        /// membership-side halves); never read.
+        _inboxes: Vec<crate::replication::Inbox>,
+        next: usize,
+    }
+    impl ThornsSite {
+        fn new() -> Self {
+            let (base, _) = generate_world(BuiltinPreset::Flat, 0).unwrap();
+            let now = Instant::now();
+            let spawn = [8.5, 64.0, 8.5];
+            let service = crate::Service::with_terrain_instances(
+                1,
+                WorldProfile::builder(),
+                base.clone(),
+                spawn,
+            )
+            .unwrap();
+            let handle = service.default_world().unwrap();
+            let membership = service.worlds.attach(1, handle).unwrap();
+            let overlay = membership.terrain.borrow().clone();
+            let blocks = || {
+                Some(gameplay::BlockOwner {
+                    terrain: membership.terrain.clone(),
+                    worlds: service.worlds.clone(),
+                    handle,
+                })
+            };
+            let mut vstate = gameplay::State::new(now, spawn);
+            vstate.terrain = Some(TerrainSnapshot {
+                base: base.clone(),
+                overlay: overlay.clone(),
+            });
+            vstate.blocks = blocks();
+            vstate.mark_client_loaded(now);
+            let victim_game: gameplay::Shared = Arc::new(SlotMutex::new(vstate));
+            let metrics = Arc::new(Metrics::default());
+            let mut index = InstanceDir::new(Arc::clone(&metrics));
+            let ingress = |pos: [f64; 3]| {
+                pending(Replica {
+                    state: EntitySnapshot {
+                        position: pos,
+                        rotation: [0.; 2],
+                        on_ground: true,
+                        crouching: false,
+                        sprinting: false,
+                    },
+                    view: ChunkView::default(),
+                    ready: true,
+                    version: 0,
+                    at: now,
+                })
+            };
+            let profile = |name: &str, uuid: [u8; 16]| {
+                Arc::new(Profile {
+                    uuid,
+                    name: name.into(),
+                    properties: Vec::new(),
+                })
+            };
+            let inbox_v = index
+                .join_with_game(
+                    1,
+                    1,
+                    profile("Victim", [1; 16]),
+                    ingress([8.5, 64., 8.5]),
+                    Some(Arc::clone(&victim_game)),
+                )
+                .unwrap();
+            // The attacker pool: 40 fresh members (ids 2..=41), each hit at
+            // most once by the rotating `post_attack` so every hit is
+            // first-hit-fresh (no iframe difference — see the struct docs).
+            let mut attackers = Vec::with_capacity(40);
+            let mut inboxes = vec![inbox_v];
+            for i in 0..40usize {
+                let id = 2 + i as i32;
+                let mut astate = gameplay::State::new(now, [10.5 + 2.0 * i as f64, 64.0, 8.5]);
+                astate.terrain = Some(TerrainSnapshot {
+                    base: base.clone(),
+                    overlay: overlay.clone(),
+                });
+                astate.blocks = blocks();
+                astate.mark_client_loaded(now);
+                let game: gameplay::Shared = Arc::new(SlotMutex::new(astate));
+                inboxes.push(
+                    index
+                        .join_with_game(
+                            id,
+                            i as u64,
+                            profile(&format!("Attacker{i}"), [3 + i as u8; 16]),
+                            ingress([10.5 + 2.0 * i as f64, 64., 8.5]),
+                            Some(Arc::clone(&game)),
+                        )
+                        .unwrap(),
+                );
+                attackers.push((id, game));
+            }
+            let attacker_game = Arc::clone(&attackers[0].1);
+            Self {
+                index,
+                metrics,
+                victim: 1,
+                victim_game,
+                attacker_game,
+                attackers,
+                _inboxes: inboxes,
+                next: 0,
+            }
+        }
+        /// The chest stack's accumulated damage (wear observables).
+        fn thorns(&self) -> u64 {
+            u64::from(self.victim_game.lock().unwrap().inventory.slots[6].damage())
+        }
+        fn health(&self) -> f32 {
+            self.attacker_game.lock().unwrap().health
+        }
+        fn health_of(&self, id: i32) -> f32 {
+            self.attackers
+                .iter()
+                .find(|(a, _)| *a == id)
+                .map(|(_, g)| g.lock().unwrap().health)
+                .expect("attacker id in the pool")
+        }
+        /// One pass against the next rotated attacker; returns its id and
+        /// its pre-pass health (every hit is first-hit-fresh — no iframe
+        /// difference, see the struct docs).
+        fn post_attack(&mut self) -> (i32, f32) {
+            let (id, game) = &self.attackers[self.next % self.attackers.len()];
+            self.next += 1;
+            let before = game.lock().unwrap().health;
+            self.index.post_attack_thorns(self.victim, *id);
+            (*id, before)
+        }
+        fn diagnostics(&self) -> crate::extensions::ForkDiagnostics {
+            self.metrics.forks.diagnostics()
+        }
+    }
+
+    /// W1 (F14) — thorns replacement applied with counter/audit exactness.
+    /// The provider's proc lands exactly: attacker health −3.0 (the exact
+    /// 3.0 proves the replacement ran — the vanilla path would deal a
+    /// `Mth.randomBetween(1, 5)` value, and no chance roll happened), chest
+    /// wear exactly 2 (the payload's `change_item_damage` replacement). The
+    /// consult snapshot is the pre-pass equipment batch in
+    /// `EquipmentSlot.VALUES` order with the chest's level 3.
+    /// DETECTS: replacement silently skipped, RNG damage leaking into the
+    /// replaced path, wrong counter attribution, wrong slot order.
+    #[test]
+    fn ext6b_w1_thorns_replacement_applied_with_counter_and_audit_exactness() {
+        let mut site = ThornsSite::new();
+        site.victim_game.lock().unwrap().inventory.slots[6] = thorns_chest(3);
+        let probe = ForkProbe::new("w1", CAP_FORK_F14);
+        probe.set_procs(vec![ThornsProc {
+            slot: 6,
+            damage: 3.0,
+            wear: 2,
+        }]);
+        site.metrics
+            .forks
+            .register(
+                ExtensionManifest {
+                    name: "w1".into(),
+                    version: "1".into(),
+                    capabilities: CAP_FORK_F14,
+                },
+                Arc::clone(&probe) as Arc<dyn ForkProvider>,
+            )
+            .unwrap();
+        assert_eq!(site.health(), 20.0);
+        site.post_attack();
+        assert_eq!(
+            site.health(),
+            17.0,
+            "the payload damage landed exactly (no RNG roll ran)"
+        );
+        assert_eq!(site.thorns(), 2, "the payload wear landed on the chest");
+        // Counter/audit exactness: ONE consult per pass, one Replaced entry
+        // carrying the payload size.
+        let diagnostics = site.diagnostics();
+        assert_eq!(diagnostics.counters.consulted, 1);
+        assert_eq!(diagnostics.counters.replaced, 1);
+        assert_eq!(diagnostics.counters.declined, 0);
+        assert_eq!(diagnostics.audit.len(), 1);
+        assert_eq!(diagnostics.audit[0].sequence, 1);
+        assert_eq!(diagnostics.audit[0].provider, 1);
+        assert_eq!(diagnostics.audit[0].fork, 14);
+        assert_eq!(
+            diagnostics.audit[0].outcome,
+            ForkAuditOutcome::Replaced { entries: 1 }
+        );
+        assert_eq!(probe.calls(), 1);
+        // The snapshot: six slots in `EquipmentSlot.VALUES` order (main
+        // hand 36+selected, off hand 45, feet 8, legs 7, chest 6, head 5),
+        // levels 0 except the chest's 3.
+        let batches = probe.thorns_batches.lock().unwrap().clone();
+        assert_eq!(batches.len(), 1);
+        assert_eq!(
+            batches[0].iter().map(|t| t.slot).collect::<Vec<_>>(),
+            vec![36, 45, 8, 7, 6, 5],
+            "the snapshot is the visited batch in EquipmentSlot.VALUES order"
+        );
+        assert_eq!(
+            batches[0].iter().map(|t| t.level).collect::<Vec<_>>(),
+            vec![0, 0, 0, 0, 3, 0]
+        );
+    }
+
+    /// W2 (F14) — inactive byte-identity: with NO registration the pass is
+    /// the vanilla computation. The vanilla path is RNG-gated (per-stack
+    /// `random_chance` 0.45 at level III), so the exact assertions are the
+    /// vanilla invariants the parity suite pins: every proc deals damage in
+    /// `[1.0, 5.0)` (`Mth.randomBetween(1, 5)`), the chest wears exactly 2
+    /// per proc (`change_item_damage`), and at least one proc fires over 40
+    /// passes (all-miss probability 0.55^40 ≈ 1.8e-10 — the parity
+    /// PRECONDITION discipline). The registry stays at the disabled identity
+    /// (all-zero counters).
+    /// DETECTS: fork code running while inactive, wrong wear, out-of-range
+    /// damage.
+    #[test]
+    fn ext6b_w2_inactive_registry_runs_the_vanilla_computation() {
+        let mut site = ThornsSite::new();
+        site.victim_game.lock().unwrap().inventory.slots[6] = thorns_chest(3);
+        let mut procs = 0usize;
+        for _ in 0..40 {
+            let (id, before) = site.post_attack();
+            let delta = before - site.health_of(id);
+            if delta > 0.0 {
+                procs += 1;
+                assert!(
+                    (1.0..5.0).contains(&delta),
+                    "vanilla proc damage in [1.0, 5.0): got {delta}"
+                );
+            }
+        }
+        assert!(
+            procs > 0,
+            "PRECONDITION: Thorns III procs at least once in 40 passes"
+        );
+        assert_eq!(
+            site.thorns(),
+            2 * procs as u64,
+            "exactly 2 wear per proc (change_item_damage)"
+        );
+        let diagnostics = site.diagnostics();
+        assert_eq!(diagnostics.providers, 0);
+        assert_eq!(diagnostics.counters, Default::default());
+        assert!(diagnostics.audit.is_empty());
+        assert!(diagnostics.lifecycle.is_empty());
+    }
+
+    /// W3 (F14) — Decline fallback: a registered provider that Declines runs
+    /// the vanilla computation (exact vanilla invariants + positive trigger
+    /// that procs fired), while the counters/audit record the decline.
+    /// DETECTS: a Decline that secretly replaces, missing audit.
+    #[test]
+    fn ext6b_w3_decline_falls_back_to_the_vanilla_computation() {
+        let mut site = ThornsSite::new();
+        site.victim_game.lock().unwrap().inventory.slots[6] = thorns_chest(3);
+        let probe = ForkProbe::new("w3", CAP_FORK_F14);
+        probe.set_procs(vec![ThornsProc {
+            slot: 6,
+            damage: 99.0,
+            wear: 9,
+        }]);
+        probe.set_decline();
+        site.metrics
+            .forks
+            .register(
+                ExtensionManifest {
+                    name: "w3".into(),
+                    version: "1".into(),
+                    capabilities: CAP_FORK_F14,
+                },
+                Arc::clone(&probe) as Arc<dyn ForkProvider>,
+            )
+            .unwrap();
+        let mut procs = 0usize;
+        for _ in 0..20 {
+            let (id, before) = site.post_attack();
+            let delta = before - site.health_of(id);
+            if delta > 0.0 {
+                procs += 1;
+                assert!(
+                    (1.0..5.0).contains(&delta),
+                    "the declined pass ran vanilla [1.0, 5.0): got {delta}"
+                );
+            }
+        }
+        assert!(
+            procs > 0,
+            "PRECONDITION: vanilla procs fired through the decline phase"
+        );
+        assert_eq!(site.thorns(), 2 * procs as u64, "vanilla wear 2 per proc");
+        let diagnostics = site.diagnostics();
+        assert_eq!(diagnostics.counters.consulted, 20);
+        assert_eq!(diagnostics.counters.declined, 20);
+        assert_eq!(diagnostics.counters.replaced, 0);
+        assert_eq!(diagnostics.audit.len(), 20);
+        assert!(diagnostics.audit.iter().all(|e| {
+            e.outcome == ForkAuditOutcome::Declined
+                && e.detail == "ext6b probe decline"
+                && e.fork == 14
+        }));
+    }
+
+    /// W6 (F14) — payload validation fails closed: a NaN damage in the
+    /// payload is declined at the boundary and the vanilla computation runs
+    /// (positive trigger: vanilla procs fire). DETECTS: validation dropped
+    /// (NAN damage reaching the hurt path), fallback inverted.
+    #[test]
+    fn ext6b_w6_invalid_payload_falls_back_to_vanilla() {
+        let mut site = ThornsSite::new();
+        site.victim_game.lock().unwrap().inventory.slots[6] = thorns_chest(3);
+        let probe = ForkProbe::new("w6", CAP_FORK_F14);
+        probe.set_procs(vec![ThornsProc {
+            slot: 6,
+            damage: f32::NAN,
+            wear: 2,
+        }]);
+        site.metrics
+            .forks
+            .register(
+                ExtensionManifest {
+                    name: "w6".into(),
+                    version: "1".into(),
+                    capabilities: CAP_FORK_F14,
+                },
+                Arc::clone(&probe) as Arc<dyn ForkProvider>,
+            )
+            .unwrap();
+        site.post_attack();
+        // The declined payload never touched the hurt path: health is either
+        // 20.0 (no proc this pass) or a vanilla [1, 5) value — never NaN.
+        let health = site.health();
+        assert!(
+            health == 20.0 || (1.0..5.0).contains(&(20.0 - health)),
+            "vanilla continued: health {health}"
+        );
+        let diagnostics = site.diagnostics();
+        assert_eq!(diagnostics.counters.declined, 1);
+        assert_eq!(diagnostics.counters.replaced, 0);
+        assert_eq!(diagnostics.counters.consulted, 1);
+        assert_eq!(diagnostics.audit[0].outcome, ForkAuditOutcome::Declined);
+        assert_eq!(
+            diagnostics.audit[0].detail,
+            "payload oversized or non-finite"
+        );
+    }
+
+    /// W5 (F14) — first-wins + unregister promotion: the first F14
+    /// registrant serves; the shadowed second never runs and is not
+    /// re-audited per consult; after unregistering the first, the second
+    /// becomes effective on the next pass (deterministic promotion).
+    /// DETECTS: first-wins inversion, shadowed claimant serving, promotion
+    /// not deterministic.
+    #[test]
+    fn ext6b_w5_first_wins_and_unregister_promotion() {
+        let mut site = ThornsSite::new();
+        site.victim_game.lock().unwrap().inventory.slots[6] = thorns_chest(3);
+        let first = ForkProbe::new("first", CAP_FORK_F14);
+        let second = ForkProbe::new("second", CAP_FORK_F14);
+        first.set_procs(vec![ThornsProc {
+            slot: 6,
+            damage: 3.0,
+            wear: 2,
+        }]);
+        second.set_procs(vec![ThornsProc {
+            slot: 6,
+            damage: 4.0,
+            wear: 2,
+        }]);
+        let id1 = site
+            .metrics
+            .forks
+            .register(
+                ExtensionManifest {
+                    name: "first".into(),
+                    version: "1".into(),
+                    capabilities: CAP_FORK_F14,
+                },
+                Arc::clone(&first) as Arc<dyn ForkProvider>,
+            )
+            .unwrap();
+        let id2 = site
+            .metrics
+            .forks
+            .register(
+                ExtensionManifest {
+                    name: "second".into(),
+                    version: "1".into(),
+                    capabilities: CAP_FORK_F14,
+                },
+                Arc::clone(&second) as Arc<dyn ForkProvider>,
+            )
+            .unwrap();
+        let (id_a, _) = site.post_attack();
+        assert_eq!(
+            site.health_of(id_a),
+            17.0,
+            "the first registrant's damage landed"
+        );
+        assert_eq!(first.calls(), 1);
+        assert_eq!(second.calls(), 0, "the shadowed claimant never runs");
+        assert_eq!(site.diagnostics().counters.conflicts, 1);
+        let audit = site.diagnostics().audit;
+        assert_eq!(audit.len(), 2);
+        assert_eq!(audit[0].outcome, ForkAuditOutcome::Conflict);
+        assert_eq!(audit[0].fork, 14);
+        assert_eq!(audit[1].outcome, ForkAuditOutcome::Replaced { entries: 1 });
+        // Promotion: unregister the first; the second serves next pass.
+        site.metrics.forks.unregister(id1).unwrap();
+        let (id_b, _) = site.post_attack();
+        assert_eq!(
+            site.health_of(id_b),
+            16.0,
+            "the promoted claimant's damage landed"
+        );
+        assert_eq!(second.calls(), 1, "the promoted claimant now serves");
+        assert_eq!(site.thorns(), 4, "two procs × 2 wear");
+        // Revoking the second returns the site to the vanilla computation.
+        site.metrics.forks.unregister(id2).unwrap();
+        let (id_c, before) = site.post_attack();
+        let delta = before - site.health_of(id_c);
+        assert!(
+            delta == 0.0 || (1.0..5.0).contains(&delta),
+            "vanilla ran after full revocation: {delta}"
+        );
+        let diagnostics = site.diagnostics();
+        assert_eq!(diagnostics.providers, 0);
+        assert_eq!(diagnostics.counters.replaced, 2);
+        assert_eq!(
+            diagnostics.counters.consulted, 2,
+            "the empty-registry pass after full revocation consults nothing"
+        );
+        assert_eq!(
+            diagnostics.lifecycle,
+            vec![
+                crate::extensions::LifecycleEvent {
+                    seq: 1,
+                    action: crate::extensions::LifecycleAction::Registered,
+                    id: id1.0,
+                    name: "first".into(),
+                },
+                crate::extensions::LifecycleEvent {
+                    seq: 2,
+                    action: crate::extensions::LifecycleAction::Registered,
+                    id: id2.0,
+                    name: "second".into(),
+                },
+                crate::extensions::LifecycleEvent {
+                    seq: 3,
+                    action: crate::extensions::LifecycleAction::Revoked,
+                    id: id1.0,
+                    name: "first".into(),
+                },
+                crate::extensions::LifecycleEvent {
+                    seq: 4,
+                    action: crate::extensions::LifecycleAction::Revoked,
+                    id: id2.0,
+                    name: "second".into(),
+                },
+            ]
+        );
+    }
+
+    /// W7 (F14) — capability skip + disabled identity at the site: a
+    /// capability-less registration never consults (the skip is audited,
+    /// vanilla runs); a granted registration then replaces (positive
+    /// trigger). DETECTS: cap bit ignored, skip not audited.
+    #[test]
+    fn ext6b_w7_capability_skip_at_the_site_leaves_vanilla_untouched() {
+        let mut site = ThornsSite::new();
+        // Phase 1: NO thorns on the victim — the vanilla loop can never proc
+        // (the level-0 guard), so any damage would prove a replacement ran.
+        let skip = ForkProbe::new("w7-skip", 0);
+        skip.set_procs(vec![ThornsProc {
+            slot: 6,
+            damage: 99.0,
+            wear: 9,
+        }]);
+        site.metrics
+            .forks
+            .register(
+                ExtensionManifest {
+                    name: "w7-skip".into(),
+                    version: "1".into(),
+                    capabilities: 0,
+                },
+                Arc::clone(&skip) as Arc<dyn ForkProvider>,
+            )
+            .unwrap();
+        site.post_attack();
+        assert_eq!(skip.calls(), 0, "the ungranted provider never runs");
+        assert_eq!(site.health(), 20.0, "no replacement damage landed");
+        let diagnostics = site.diagnostics();
+        assert_eq!(diagnostics.counters.capability_skipped, 1);
+        assert_eq!(diagnostics.counters.consulted, 0);
+        assert_eq!(diagnostics.audit.len(), 1);
+        assert_eq!(
+            diagnostics.audit[0].outcome,
+            ForkAuditOutcome::CapabilitySkipped
+        );
+        // Phase 2: grant + thorns → the replacement lands exactly.
+        site.victim_game.lock().unwrap().inventory.slots[6] = thorns_chest(3);
+        let live = ForkProbe::new("w7-live", CAP_FORK_F14);
+        live.set_procs(vec![ThornsProc {
+            slot: 6,
+            damage: 3.0,
+            wear: 2,
+        }]);
+        site.metrics
+            .forks
+            .register(
+                ExtensionManifest {
+                    name: "w7-live".into(),
+                    version: "1".into(),
+                    capabilities: CAP_FORK_F14,
+                },
+                Arc::clone(&live) as Arc<dyn ForkProvider>,
+            )
+            .unwrap();
+        let (id_live, _) = site.post_attack();
+        assert_eq!(
+            site.health_of(id_live),
+            17.0,
+            "the granted provider replaced"
+        );
+        assert_eq!(live.calls(), 1);
+        assert_eq!(
+            skip.calls(),
+            0,
+            "the skip stays silent once a grantee exists"
+        );
+    }
+
+    /// W8 (F14) — the site-side P5 boundary: a foreign payload variant on
+    /// an F14 consult (the registry validated and returned it; the site
+    /// ignores variants outside its fork) deterministically runs the
+    /// vanilla computation. DETECTS: foreign-variant crash/mishandling.
+    #[test]
+    fn ext6b_w8_foreign_payload_variant_runs_vanilla() {
+        let mut site = ThornsSite::new();
+        site.victim_game.lock().unwrap().inventory.slots[6] = thorns_chest(3);
+        let probe = ForkProbe::new("w8", CAP_FORK_F14);
+        probe.set_wrong_variant();
+        site.metrics
+            .forks
+            .register(
+                ExtensionManifest {
+                    name: "w8".into(),
+                    version: "1".into(),
+                    capabilities: CAP_FORK_F14,
+                },
+                Arc::clone(&probe) as Arc<dyn ForkProvider>,
+            )
+            .unwrap();
+        let mut procs = 0usize;
+        for _ in 0..20 {
+            let (id, before) = site.post_attack();
+            let delta = before - site.health_of(id);
+            if delta > 0.0 {
+                procs += 1;
+                assert!((1.0..5.0).contains(&delta), "vanilla range: {delta}");
+            }
+        }
+        assert!(procs > 0, "PRECONDITION: vanilla procs fired");
+        assert_eq!(site.thorns(), 2 * procs as u64);
+        let diagnostics = site.diagnostics();
+        assert_eq!(diagnostics.counters.consulted, 20);
+        assert_eq!(
+            diagnostics.counters.replaced, 20,
+            "the registry validated + returned"
+        );
+    }
+
+    /// The synchronous F9 pass fixture: one flat world, one survival member
+    /// whose eye block is water (the `fluid_tests.rs` terrain-edit
+    /// precedent), and the `Arc<Metrics>` whose fork registry the site
+    /// consults.
+    struct AirSite {
+        index: InstanceDir,
+        metrics: Arc<Metrics>,
+        game: gameplay::Shared,
+        _inbox: crate::replication::Inbox,
+    }
+    impl AirSite {
+        async fn new() -> Self {
+            let (base, _) = generate_world(BuiltinPreset::Flat, 0).unwrap();
+            let now = Instant::now();
+            let spawn = [8.5, 64.0, 8.5];
+            let service = crate::Service::with_terrain_instances(
+                1,
+                WorldProfile::builder(),
+                base.clone(),
+                spawn,
+            )
+            .unwrap();
+            let handle = service.default_world().unwrap();
+            // The eye block of a player standing at [9.5, 64, 8.5] is
+            // [9, 65, 8] (eyes 65.62): one water source wets the eyes.
+            service
+                .worlds
+                .edit_terrain(handle, vec![([9, 65, 8], Material::water(0))])
+                .await
+                .unwrap();
+            let membership = service.worlds.attach(1, handle).unwrap();
+            let mut state = gameplay::State::new(now, spawn);
+            state.survival = true;
+            state.terrain = Some(TerrainSnapshot {
+                base,
+                overlay: membership.terrain.borrow().clone(),
+            });
+            state.blocks = Some(gameplay::BlockOwner {
+                terrain: membership.terrain.clone(),
+                worlds: service.worlds.clone(),
+                handle,
+            });
+            let game: gameplay::Shared = Arc::new(SlotMutex::new(state));
+            let metrics = Arc::new(Metrics::default());
+            let mut index = InstanceDir::new(Arc::clone(&metrics));
+            let ingress = pending(Replica {
+                state: EntitySnapshot {
+                    position: [9.5, 64., 8.5],
+                    rotation: [0.; 2],
+                    on_ground: true,
+                    crouching: false,
+                    sprinting: false,
+                },
+                view: ChunkView::default(),
+                ready: true,
+                version: 0,
+                at: now,
+            });
+            let inbox = index
+                .join_with_game(
+                    1,
+                    1,
+                    Arc::new(Profile {
+                        uuid: [1; 16],
+                        name: "AirSite".into(),
+                        properties: Vec::new(),
+                    }),
+                    ingress,
+                    Some(Arc::clone(&game)),
+                )
+                .unwrap();
+            Self {
+                index,
+                metrics,
+                game,
+                _inbox: inbox,
+            }
+        }
+        fn tick(&mut self) {
+            self.index.sim_tick_hazards(Instant::now());
+        }
+        fn air(&self) -> i32 {
+            self.game.lock().unwrap().air_supply
+        }
+        fn health(&self) -> f32 {
+            self.game.lock().unwrap().health
+        }
+        fn diagnostics(&self) -> crate::extensions::ForkDiagnostics {
+            self.metrics.forks.diagnostics()
+        }
+    }
+
+    /// W1 (F9) — drowning replacement applied with counter/audit exactness.
+    /// The provider's update lands exactly: air 250 (the vanilla −1/tick
+    /// never ran), drown damage 2.0 applied through the engine path (health
+    /// 18.0), the dirty-data sync recorded 250, and the consult snapshot
+    /// carried the pre-tick air state.
+    /// DETECTS: replacement silently skipped, vanilla decrement leaking
+    /// into the replaced path, wrong counter attribution.
+    #[tokio::test]
+    async fn ext6b_w1_drowning_replacement_applied_with_counter_and_audit_exactness() {
+        let mut site = AirSite::new().await;
+        let probe = ForkProbe::new("w1f9", CAP_FORK_F9);
+        probe.set_drowning(DrowningUpdate {
+            air: 250,
+            drown: true,
+            damage: 2.0,
+        });
+        site.metrics
+            .forks
+            .register(
+                ExtensionManifest {
+                    name: "w1f9".into(),
+                    version: "1".into(),
+                    capabilities: CAP_FORK_F9,
+                },
+                Arc::clone(&probe) as Arc<dyn ForkProvider>,
+            )
+            .unwrap();
+        site.tick();
+        assert_eq!(
+            site.air(),
+            250,
+            "the payload air landed (no vanilla decrement)"
+        );
+        assert_eq!(site.health(), 18.0, "the payload drown damage applied");
+        assert_eq!(
+            site.game.lock().unwrap().last_synced_air,
+            250,
+            "the engine-owned dirty-data sync ran on the replaced value"
+        );
+        let diagnostics = site.diagnostics();
+        assert_eq!(diagnostics.counters.consulted, 1);
+        assert_eq!(diagnostics.counters.replaced, 1);
+        assert_eq!(diagnostics.counters.declined, 0);
+        // EXT-6e: the payload's drown damage lands via `apply_damage`,
+        // whose new F5 site consult audits a capability skip for the
+        // F9-only registrant. EXT-6g2: the SAME hazard pass also
+        // consults the new F10b site — the F9-only registrant is
+        // capability-skipped there too (sequence 2), shifting the F5
+        // skip to sequence 3. The F9 air assertions below are untouched;
+        // the F10b entry is asserted exactly (additive registry state).
+        assert_eq!(diagnostics.audit.len(), 3);
+        assert_eq!(diagnostics.audit[1].fork, 17);
+        assert_eq!(
+            diagnostics.audit[1].outcome,
+            crate::extensions::ForkAuditOutcome::CapabilitySkipped
+        );
+        assert_eq!(diagnostics.audit[2].fork, 5);
+        assert_eq!(
+            diagnostics.audit[2].outcome,
+            crate::extensions::ForkAuditOutcome::CapabilitySkipped
+        );
+        assert_eq!(diagnostics.audit[0].sequence, 1);
+        assert_eq!(diagnostics.audit[0].provider, 1);
+        assert_eq!(diagnostics.audit[0].fork, 9);
+        assert_eq!(
+            diagnostics.audit[0].outcome,
+            ForkAuditOutcome::Replaced { entries: 1 }
+        );
+        assert_eq!(probe.calls(), 1);
+        let batches = site.probe_batches(&probe);
+        assert_eq!(
+            batches,
+            vec![(300, true, false, 0.0)],
+            "the snapshot is the pre-tick air state"
+        );
+    }
+
+    /// W2 (F9) — inactive byte-identity: with NO registration the pass is
+    /// the vanilla computation (exact −1/tick, no drown, zero counters).
+    /// The parity oracle for this path is `survival/air.rs`
+    /// (`air_decreases_one_per_tick_underwater`,
+    /// `first_drowning_damage_after_320_ticks`), which stays green.
+    /// DETECTS: fork code running while inactive, wrong decrement rate.
+    #[tokio::test]
+    async fn ext6b_w2_inactive_air_registry_runs_the_vanilla_computation() {
+        let mut site = AirSite::new().await;
+        for _ in 0..25 {
+            site.tick();
+        }
+        assert_eq!(site.air(), 275, "vanilla −1/tick for 25 ticks");
+        assert_eq!(site.health(), 20.0, "no drown damage below −20");
+        assert_eq!(site.game.lock().unwrap().last_synced_air, 275);
+        let diagnostics = site.diagnostics();
+        assert_eq!(diagnostics.providers, 0);
+        assert_eq!(diagnostics.counters, Default::default());
+        assert!(diagnostics.audit.is_empty());
+        assert!(diagnostics.lifecycle.is_empty());
+    }
+
+    /// W3 (F9) — Decline fallback + byte-identity: a registered provider
+    /// that Declines runs the vanilla computation; the air trajectory is
+    /// EXACTLY the unregistered baseline (same bits) while the
+    /// counters/audit record the decline.
+    /// DETECTS: a Decline that secretly replaces, missing audit.
+    #[tokio::test]
+    async fn ext6b_w3_decline_falls_back_to_a_byte_identical_vanilla_run() {
+        let mut site = AirSite::new().await;
+        // Baseline: unregistered run (the W2 trajectory, 25 ticks).
+        for _ in 0..25 {
+            site.tick();
+        }
+        assert_eq!(site.air(), 275);
+        // Registered Decline run: reset the air and replay the same 25
+        // ticks; the trajectory must reproduce the baseline exactly.
+        let probe = ForkProbe::new("w3f9", CAP_FORK_F9);
+        probe.set_drowning(DrowningUpdate {
+            air: 0,
+            drown: true,
+            damage: 99.0,
+        });
+        probe.set_decline();
+        site.metrics
+            .forks
+            .register(
+                ExtensionManifest {
+                    name: "w3f9".into(),
+                    version: "1".into(),
+                    capabilities: CAP_FORK_F9,
+                },
+                Arc::clone(&probe) as Arc<dyn ForkProvider>,
+            )
+            .unwrap();
+        site.game.lock().unwrap().air_supply = 300;
+        for _ in 0..25 {
+            site.tick();
+        }
+        assert_eq!(site.air(), 275, "the declined run reproduced the baseline");
+        assert_eq!(site.health(), 20.0, "the Decline payload never drowned");
+        let diagnostics = site.diagnostics();
+        assert_eq!(diagnostics.counters.consulted, 25);
+        assert_eq!(diagnostics.counters.declined, 25);
+        assert_eq!(diagnostics.counters.replaced, 0);
+        // EXT-6g2: the SAME hazard pass consults the new F10b site —
+        // the F9-only registrant is capability-skipped there per tick
+        // (fork 17), interleaved after each F9 decline. The F9 air
+        // assertions are untouched; the additive registry state is
+        // asserted exactly (pairwise [F9 Declined, F10b skipped]).
+        assert_eq!(diagnostics.counters.capability_skipped, 25);
+        assert_eq!(diagnostics.audit.len(), 50);
+        for (i, e) in diagnostics.audit.iter().enumerate() {
+            if i % 2 == 0 {
+                assert_eq!(e.outcome, ForkAuditOutcome::Declined);
+                assert!(e.detail == "ext6b probe decline");
+                assert_eq!(e.fork, 9);
+            } else {
+                assert_eq!(e.outcome, ForkAuditOutcome::CapabilitySkipped);
+                assert_eq!(e.fork, 17);
+            }
+        }
+    }
+
+    /// W6 (F9) — payload validation fails closed: an out-of-domain air (301,
+    /// above `Entity.getMaxAirSupply`) is declined at the boundary and the
+    /// vanilla computation continues (exact bits vs the reset baseline).
+    /// DETECTS: validation dropped, domain bound wrong.
+    #[tokio::test]
+    async fn ext6b_w6_invalid_air_payload_falls_back_to_vanilla() {
+        let mut site = AirSite::new().await;
+        for _ in 0..10 {
+            site.tick();
+        }
+        assert_eq!(site.air(), 290);
+        let probe = ForkProbe::new("w6f9", CAP_FORK_F9);
+        probe.set_drowning(DrowningUpdate {
+            air: 301,
+            drown: false,
+            damage: 0.0,
+        });
+        site.metrics
+            .forks
+            .register(
+                ExtensionManifest {
+                    name: "w6f9".into(),
+                    version: "1".into(),
+                    capabilities: CAP_FORK_F9,
+                },
+                Arc::clone(&probe) as Arc<dyn ForkProvider>,
+            )
+            .unwrap();
+        site.tick();
+        assert_eq!(site.air(), 289, "vanilla −1 continued after the decline");
+        let diagnostics = site.diagnostics();
+        assert_eq!(diagnostics.counters.declined, 1);
+        assert_eq!(diagnostics.counters.replaced, 0);
+        assert_eq!(diagnostics.counters.consulted, 1);
+        assert_eq!(diagnostics.audit[0].outcome, ForkAuditOutcome::Declined);
+        assert_eq!(
+            diagnostics.audit[0].detail,
+            "payload oversized or non-finite"
+        );
+    }
+
+    /// W5 (F9) — first-wins + unregister promotion at the drowning site.
+    /// DETECTS: first-wins inversion, promotion not deterministic.
+    #[tokio::test]
+    async fn ext6b_w5_first_wins_and_unregister_promotion_air() {
+        let mut site = AirSite::new().await;
+        let first = ForkProbe::new("first9", CAP_FORK_F9);
+        let second = ForkProbe::new("second9", CAP_FORK_F9);
+        first.set_drowning(DrowningUpdate {
+            air: 250,
+            drown: false,
+            damage: 0.0,
+        });
+        second.set_drowning(DrowningUpdate {
+            air: 240,
+            drown: false,
+            damage: 0.0,
+        });
+        let id1 = site
+            .metrics
+            .forks
+            .register(
+                ExtensionManifest {
+                    name: "first9".into(),
+                    version: "1".into(),
+                    capabilities: CAP_FORK_F9,
+                },
+                Arc::clone(&first) as Arc<dyn ForkProvider>,
+            )
+            .unwrap();
+        let id2 = site
+            .metrics
+            .forks
+            .register(
+                ExtensionManifest {
+                    name: "second9".into(),
+                    version: "1".into(),
+                    capabilities: CAP_FORK_F9,
+                },
+                Arc::clone(&second) as Arc<dyn ForkProvider>,
+            )
+            .unwrap();
+        site.tick();
+        assert_eq!(site.air(), 250, "the first registrant's air landed");
+        assert_eq!(first.calls(), 1);
+        assert_eq!(second.calls(), 0, "the shadowed claimant never runs");
+        assert_eq!(site.diagnostics().counters.conflicts, 1);
+        // Promotion: unregister the first; the second serves next pass.
+        site.metrics.forks.unregister(id1).unwrap();
+        site.tick();
+        assert_eq!(site.air(), 240, "the promoted claimant's air landed");
+        assert_eq!(second.calls(), 1);
+        // Revoking the second returns the site to the vanilla computation.
+        site.metrics.forks.unregister(id2).unwrap();
+        site.tick();
+        assert_eq!(site.air(), 239, "vanilla −1 ran after full revocation");
+        let diagnostics = site.diagnostics();
+        assert_eq!(diagnostics.providers, 0);
+        assert_eq!(diagnostics.counters.replaced, 2);
+        assert_eq!(diagnostics.counters.consulted, 2);
+    }
+
+    /// W7 (F9) — capability skip at the site: a capability-less registration
+    /// never consults (audited skip, vanilla −1 runs); a granted
+    /// registration then replaces (positive trigger).
+    /// DETECTS: cap bit ignored, skip not audited.
+    #[tokio::test]
+    async fn ext6b_w7_capability_skip_air_site_leaves_vanilla_untouched() {
+        let mut site = AirSite::new().await;
+        let probe = ForkProbe::new("w7f9", 0);
+        probe.set_drowning(DrowningUpdate {
+            air: 1,
+            drown: true,
+            damage: 99.0,
+        });
+        site.metrics
+            .forks
+            .register(
+                ExtensionManifest {
+                    name: "w7f9".into(),
+                    version: "1".into(),
+                    capabilities: 0,
+                },
+                Arc::clone(&probe) as Arc<dyn ForkProvider>,
+            )
+            .unwrap();
+        site.tick();
+        assert_eq!(probe.calls(), 0, "the ungranted provider never runs");
+        assert_eq!(site.air(), 299, "vanilla −1 ran");
+        assert_eq!(site.health(), 20.0, "no replacement damage landed");
+        let diagnostics = site.diagnostics();
+        // EXT-6g2: the zero-capability registrant is skipped at BOTH
+        // fork sites the pass consults (the F9 air site AND the new
+        // F10b hazard site) — the additive registry state asserted
+        // exactly.
+        assert_eq!(diagnostics.counters.capability_skipped, 2);
+        assert_eq!(diagnostics.counters.consulted, 0);
+        assert_eq!(diagnostics.audit.len(), 2);
+        assert_eq!(diagnostics.audit[0].fork, 9);
+        assert_eq!(diagnostics.audit[1].fork, 17);
+        for e in &diagnostics.audit {
+            assert_eq!(e.outcome, ForkAuditOutcome::CapabilitySkipped);
+        }
+        // Positive trigger: the granted provider replaces on the next pass.
+        let live = ForkProbe::new("w7f9-live", CAP_FORK_F9);
+        live.set_drowning(DrowningUpdate {
+            air: 250,
+            drown: false,
+            damage: 0.0,
+        });
+        site.metrics
+            .forks
+            .register(
+                ExtensionManifest {
+                    name: "w7f9-live".into(),
+                    version: "1".into(),
+                    capabilities: CAP_FORK_F9,
+                },
+                Arc::clone(&live) as Arc<dyn ForkProvider>,
+            )
+            .unwrap();
+        site.tick();
+        assert_eq!(site.air(), 250, "the granted provider replaced");
+        assert_eq!(live.calls(), 1);
+        assert_eq!(
+            probe.calls(),
+            0,
+            "the skip stays silent once a grantee exists"
+        );
+    }
+
+    /// W8 (F9) — the site-side P5 boundary: a foreign payload variant on an
+    /// F9 consult deterministically runs the vanilla computation.
+    /// DETECTS: foreign-variant crash/mishandling.
+    #[tokio::test]
+    async fn ext6b_w8_foreign_air_payload_variant_runs_vanilla() {
+        let mut site = AirSite::new().await;
+        let probe = ForkProbe::new("w8f9", CAP_FORK_F9);
+        probe.set_wrong_variant();
+        site.metrics
+            .forks
+            .register(
+                ExtensionManifest {
+                    name: "w8f9".into(),
+                    version: "1".into(),
+                    capabilities: CAP_FORK_F9,
+                },
+                Arc::clone(&probe) as Arc<dyn ForkProvider>,
+            )
+            .unwrap();
+        for _ in 0..10 {
+            site.tick();
+        }
+        assert_eq!(
+            site.air(),
+            290,
+            "vanilla −1/tick ran through foreign payloads"
+        );
+        let diagnostics = site.diagnostics();
+        assert_eq!(diagnostics.counters.consulted, 10);
+        assert_eq!(
+            diagnostics.counters.replaced, 10,
+            "the registry validated + returned"
+        );
+    }
+
+    impl AirSite {
+        fn probe_batches(&self, probe: &ForkProbe) -> Vec<(i32, bool, bool, f32)> {
+            probe.air_batches.lock().unwrap().clone()
+        }
+    }
+}
+
+/// EXT-6e site witnesses — F5 (the chain-entry damage event in
+/// `apply_damage`) and F15 (the post-hit knockback motion in the velocity
+/// closure). Frozen design notes: one consult per fork, after the existing
+/// guards, before the replaced computation; Decline/validation ⇒ vanilla
+/// (P6); immutable snapshots (P7); empty-registry len check + zero
+/// allocation (P8); positive trigger in every negative scenario.
+#[cfg(test)]
+mod ext6e_site_tests {
+    use super::*;
+    use crate::effects::EffectKind;
+    use crate::extensions::{
+        CAP_FORK_F1, CAP_FORK_F5, CAP_FORK_F15, DamageEventInput, DamageEventUpdate,
+        ExtensionManifest, ForkAuditOutcome, ForkDecision, ForkId, ForkPayload, ForkProvider,
+        KnockbackInput, KnockbackUpdate,
+    };
+    use smolmc_world::{BuiltinPreset, WorldProfile, collision::TerrainSnapshot, generate_world};
+    use std::sync::Mutex as StdMutex;
+
+    /// Configurable EXT-6e chain probe: records the F5/F15 input snapshots
+    /// and returns the configured decision per sub-fork.
+    struct ChainProbe {
+        manifest: ExtensionManifest,
+        calls: AtomicU64,
+        event_replace: StdMutex<Option<ForkPayload>>,
+        knockback_replace: StdMutex<Option<ForkPayload>>,
+        last_event: StdMutex<Option<DamageEventInput>>,
+        last_knockback: StdMutex<Option<KnockbackInput>>,
+    }
+    impl ChainProbe {
+        fn new(name: &str, capabilities: u32) -> Arc<Self> {
+            Arc::new(Self {
+                manifest: ExtensionManifest {
+                    name: name.to_string(),
+                    version: "0.1.0".to_string(),
+                    capabilities,
+                },
+                calls: AtomicU64::new(0),
+                event_replace: StdMutex::new(None),
+                knockback_replace: StdMutex::new(None),
+                last_event: StdMutex::new(None),
+                last_knockback: StdMutex::new(None),
+            })
+        }
+        fn set_event(&self, replace: Option<ForkPayload>) {
+            *self.event_replace.lock().unwrap() = replace;
+        }
+        fn set_knockback(&self, replace: Option<ForkPayload>) {
+            *self.knockback_replace.lock().unwrap() = replace;
+        }
+        fn calls(&self) -> u64 {
+            self.calls.load(Relaxed)
+        }
+        fn last_event(&self) -> Option<DamageEventInput> {
+            *self.last_event.lock().unwrap()
+        }
+        fn last_knockback(&self) -> Option<KnockbackInput> {
+            *self.last_knockback.lock().unwrap()
+        }
+    }
+    impl ForkProvider for ChainProbe {
+        fn manifest(&self) -> &ExtensionManifest {
+            &self.manifest
+        }
+        fn fork(&self, ctx: &ForkContext<'_>) -> ForkDecision<'_> {
+            self.calls.fetch_add(1, Relaxed);
+            // The F15 snapshot is the only one carrying a located source
+            // position — the stage discriminator (the gameplay.rs
+            // ChainProbe precedent).
+            let knockback_stage = ctx.damage.knockback.source_pos.is_some();
+            match ctx.fork {
+                ForkId::F5 => {
+                    *self.last_event.lock().unwrap() = Some(ctx.damage.event);
+                }
+                ForkId::F15 => {
+                    *self.last_knockback.lock().unwrap() = Some(ctx.damage.knockback);
+                }
+                _ => {}
+            }
+            let payload = if knockback_stage {
+                self.knockback_replace.lock().unwrap().clone()
+            } else {
+                self.event_replace.lock().unwrap().clone()
+            };
+            match payload {
+                Some(payload) => ForkDecision::Replace(payload),
+                None => ForkDecision::Decline {
+                    reason: "ext6e site probe decline",
+                },
+            }
+        }
+    }
+
+    /// The EXT-6e chain site fixture: one flat world, one victim member
+    /// with live gameplay state and ONE zombie mob attacker 2 blocks away
+    /// (the located attacker the F15 gate + snapshot require). Mirrors the
+    /// `ext6b_site_tests` ThornsSite construction.
+    struct ChainSite {
+        index: InstanceDir,
+        metrics: Arc<Metrics>,
+        victim: i32,
+        victim_game: gameplay::Shared,
+        mob: i32,
+        _inboxes: Vec<crate::replication::Inbox>,
+    }
+    impl ChainSite {
+        fn new() -> Self {
+            let (base, _) = generate_world(BuiltinPreset::Flat, 0).unwrap();
+            let now = Instant::now();
+            let spawn = [8.5, 64.0, 8.5];
+            let service = crate::Service::with_terrain_instances(
+                1,
+                WorldProfile::builder(),
+                base.clone(),
+                spawn,
+            )
+            .unwrap();
+            let handle = service.default_world().unwrap();
+            let membership = service.worlds.attach(1, handle).unwrap();
+            let overlay = membership.terrain.borrow().clone();
+            let mut vstate = gameplay::State::new(now, spawn);
+            vstate.terrain = Some(TerrainSnapshot {
+                base: base.clone(),
+                overlay: overlay.clone(),
+            });
+            vstate.blocks = Some(gameplay::BlockOwner {
+                terrain: membership.terrain.clone(),
+                worlds: service.worlds.clone(),
+                handle,
+            });
+            vstate.mark_client_loaded(now);
+            let victim_game: gameplay::Shared = Arc::new(SlotMutex::new(vstate));
+            let metrics = Arc::new(Metrics::default());
+            let mut index = InstanceDir::new(Arc::clone(&metrics));
+            let ingress = |pos: [f64; 3]| {
+                pending(Replica {
+                    state: EntitySnapshot {
+                        position: pos,
+                        rotation: [0.; 2],
+                        on_ground: true,
+                        crouching: false,
+                        sprinting: false,
+                    },
+                    view: ChunkView::default(),
+                    ready: true,
+                    version: 0,
+                    at: now,
+                })
+            };
+            let profile = |name: &str, uuid: [u8; 16]| {
+                Arc::new(Profile {
+                    uuid,
+                    name: name.into(),
+                    properties: Vec::new(),
+                })
+            };
+            let inbox = index
+                .join_with_game(
+                    1,
+                    1,
+                    profile("Victim", [1; 16]),
+                    ingress(spawn),
+                    Some(Arc::clone(&victim_game)),
+                )
+                .unwrap();
+            let mob = index
+                .sim_spawn_mob(
+                    crate::replication::mobs::MobKind::Zombie,
+                    [10.5, 64.0, 8.5],
+                    None,
+                    None,
+                    now,
+                )
+                .unwrap();
+            Self {
+                index,
+                metrics,
+                victim: 1,
+                victim_game,
+                mob,
+                _inboxes: vec![inbox],
+            }
+        }
+        /// One mob-melee hit on the victim (the `mob_attack` type, the
+        /// located zombie attacker).
+        fn hit(&mut self, damage: f32, now: Instant) -> bool {
+            self.index.apply_damage(
+                self.victim,
+                damage,
+                gameplay::HitSource {
+                    damage_type: crate::damage::id("minecraft:mob_attack").unwrap(),
+                    causing: self.mob,
+                    direct: self.mob,
+                    by_player: false,
+                    living: true,
+                },
+                false,
+                false,
+                now,
+            )
+        }
+        fn health(&self) -> f32 {
+            self.victim_game.lock().unwrap().health
+        }
+        fn velocity(&self) -> [f64; 3] {
+            self.victim_game.lock().unwrap().velocity
+        }
+        fn diagnostics(&self) -> crate::extensions::ForkDiagnostics {
+            self.metrics.forks.diagnostics()
+        }
+    }
+
+    fn register(registry: &crate::extensions::ForkRegistry, probe: &Arc<ChainProbe>) {
+        registry
+            .register(
+                ExtensionManifest {
+                    name: probe.manifest.name.clone(),
+                    version: probe.manifest.version.clone(),
+                    capabilities: probe.manifest.capabilities,
+                },
+                Arc::clone(probe) as Arc<dyn ForkProvider>,
+            )
+            .unwrap();
+    }
+
+    /// W1 (F5) — replacement applied with counter/audit exactness and an
+    /// exact snapshot. VANILLA: the 5.0 mob hit lands raw (use_armor false
+    /// → the armor stage is bypassed; no resistance/EPF/absorption); the
+    /// probe's 3.0 is the positive trigger (health 17.0 ≠ 15.0). Engine-
+    /// owned: the invulnerability guards, the caller-side scaling.
+    /// DETECTS: replacement silently skipped, wrong snapshot, guard drift.
+    #[test]
+    fn ext6e_w1_f5_replacement_applied_with_counter_and_audit_exactness() {
+        let mut site = ChainSite::new();
+        let probe = ChainProbe::new("w1", CAP_FORK_F5);
+        probe.set_event(Some(ForkPayload::DamageEvent(DamageEventUpdate {
+            damage: 3.0,
+        })));
+        register(&site.metrics.forks, &probe);
+        let now = Instant::now();
+        assert!(site.hit(5.0, now));
+        assert_eq!(site.health(), 17.0, "the payload damage landed exactly");
+        assert_eq!(probe.calls(), 1);
+        let d = site.diagnostics();
+        assert_eq!(d.counters.consulted, 1);
+        assert_eq!(d.counters.replaced, 1);
+        // The fixture wires the registry into the combat.rs sites only
+        // (the ext6b ThornsSite precedent): the F15 consult finds no
+        // grantee → one skip. The gameplay-state F2/F3/F4 stages run
+        // their own consults when `State.forks` is wired (the
+        // gameplay.rs `ext6e_tests` witnesses cover that topology).
+        assert_eq!(d.counters.capability_skipped, 1);
+        let replaced: Vec<_> = d
+            .audit
+            .iter()
+            .filter(|e| e.outcome == ForkAuditOutcome::Replaced { entries: 1 })
+            .collect();
+        assert_eq!(replaced.len(), 1);
+        assert_eq!(replaced[0].fork, 5);
+        // Snapshot exactness: the post-scaling amount entering the chain,
+        // the type and the causing entity.
+        assert_eq!(
+            probe.last_event().unwrap(),
+            DamageEventInput {
+                damage: 5.0,
+                damage_type: crate::damage::id("minecraft:mob_attack").unwrap(),
+                causing: site.mob,
+            }
+        );
+        assert!(probe.last_knockback().is_none());
+    }
+
+    /// W2 (F5) — inactive byte-identity: unwired AND wired-but-empty runs
+    /// land the vanilla 5.0 with zero counter movement. Positive trigger:
+    /// the F5 grant replaces. DETECTS: fork code running while inactive,
+    /// empty-path counter movement.
+    #[test]
+    fn ext6e_w2_f5_inactive_byte_identity() {
+        let now = Instant::now();
+        let mut unwired = ChainSite::new();
+        assert!(unwired.hit(5.0, now));
+        assert_eq!(unwired.health(), 15.0, "unwired vanilla");
+        let mut empty = ChainSite::new();
+        assert!(empty.hit(5.0, now));
+        assert_eq!(empty.health(), 15.0, "empty-registry vanilla");
+        let d = empty.diagnostics();
+        assert_eq!(d.providers, 0);
+        assert_eq!(d.counters, crate::extensions::ForkCounters::default());
+        assert!(d.audit.is_empty());
+        // Positive trigger.
+        let probe = ChainProbe::new("w2", CAP_FORK_F5);
+        probe.set_event(Some(ForkPayload::DamageEvent(DamageEventUpdate {
+            damage: 3.0,
+        })));
+        let mut site = ChainSite::new();
+        register(&site.metrics.forks, &probe);
+        assert!(site.hit(5.0, now));
+        assert_eq!(site.health(), 17.0);
+    }
+
+    /// W3 (F5) — Decline falls back to the vanilla amount (P6) with its
+    /// bounded audit reason. Positive trigger: the same probe now replaces.
+    /// DETECTS: a Decline that secretly replaces, missing audit reason.
+    #[test]
+    fn ext6e_w3_f5_decline_falls_back_to_vanilla() {
+        let mut site = ChainSite::new();
+        let probe = ChainProbe::new("w3", CAP_FORK_F5);
+        register(&site.metrics.forks, &probe);
+        let now = Instant::now();
+        assert!(site.hit(5.0, now));
+        assert_eq!(site.health(), 15.0, "Decline must run vanilla");
+        let d = site.diagnostics();
+        assert_eq!(d.counters.declined, 1);
+        assert_eq!(d.counters.replaced, 0);
+        let declined: Vec<_> = d
+            .audit
+            .iter()
+            .filter(|e| e.outcome == ForkAuditOutcome::Declined)
+            .collect();
+        assert_eq!(declined.len(), 1);
+        assert_eq!(declined[0].fork, 5);
+        assert_eq!(declined[0].detail, "ext6e site probe decline");
+        // Positive trigger.
+        probe.set_event(Some(ForkPayload::DamageEvent(DamageEventUpdate {
+            damage: 3.0,
+        })));
+        let mut site2 = ChainSite::new();
+        register(&site2.metrics.forks, &probe);
+        assert!(site2.hit(5.0, Instant::now()));
+        assert_eq!(site2.health(), 17.0);
+    }
+
+    /// W4 (F5) — capability gate: a registrant WITHOUT CAP_FORK_F5 is
+    /// skipped and audited first (the F5 consult runs before the hurt-
+    /// phase stages); the provider never runs and vanilla applies.
+    /// Positive trigger: the F5-grant probe replaces. DETECTS: the cap bit
+    /// ignored at the F5 site.
+    #[test]
+    fn ext6e_w4_f5_capability_skip_is_audited_and_vanilla_runs() {
+        let mut site = ChainSite::new();
+        let probe = ChainProbe::new("w4", CAP_FORK_F1);
+        probe.set_event(Some(ForkPayload::DamageEvent(DamageEventUpdate {
+            damage: 99.0,
+        })));
+        register(&site.metrics.forks, &probe);
+        let now = Instant::now();
+        assert!(site.hit(5.0, now));
+        assert_eq!(site.health(), 15.0, "vanilla must run");
+        assert_eq!(probe.calls(), 0, "provider never ran");
+        let d = site.diagnostics();
+        // The F5 + F15 site consults both skip (the gameplay-state stages
+        // are unwired in this fixture — see W1).
+        assert_eq!(d.counters.capability_skipped, 2);
+        assert_eq!(d.audit[0].outcome, ForkAuditOutcome::CapabilitySkipped);
+        assert_eq!(d.audit[0].fork, 5, "the F5 consult audits first");
+        // Positive trigger.
+        let grant = ChainProbe::new("w4-grant", CAP_FORK_F5);
+        grant.set_event(Some(ForkPayload::DamageEvent(DamageEventUpdate {
+            damage: 3.0,
+        })));
+        let mut site2 = ChainSite::new();
+        register(&site2.metrics.forks, &grant);
+        assert!(site2.hit(5.0, Instant::now()));
+        assert_eq!(site2.health(), 17.0);
+    }
+
+    /// W5 (F5) — payload validation (P7): NaN and negative damages both
+    /// fail closed (Decline + audit + vanilla), never a clamp. Positive
+    /// trigger: the valid payload replaces. DETECTS: validation dropped,
+    /// NaN leaking into the chain.
+    #[test]
+    fn ext6e_w5_f5_payload_validation_falls_back_to_vanilla() {
+        let mut site = ChainSite::new();
+        let probe = ChainProbe::new("w5", CAP_FORK_F5);
+        probe.set_event(Some(ForkPayload::DamageEvent(DamageEventUpdate {
+            damage: f32::NAN,
+        })));
+        register(&site.metrics.forks, &probe);
+        let now = Instant::now();
+        assert!(site.hit(5.0, now));
+        assert_eq!(site.health(), 15.0, "NaN must fail closed");
+        probe.set_event(Some(ForkPayload::DamageEvent(DamageEventUpdate {
+            damage: -1.0,
+        })));
+        let mut site2 = ChainSite::new();
+        register(&site2.metrics.forks, &probe);
+        assert!(site2.hit(5.0, Instant::now()));
+        assert_eq!(site2.health(), 15.0, "negative must fail closed");
+        let d = site.diagnostics();
+        assert_eq!(d.counters.declined, 1);
+        assert_eq!(d.audit[0].outcome, ForkAuditOutcome::Declined);
+        assert_eq!(d.audit[0].detail, "payload oversized or non-finite");
+        // Positive trigger.
+        probe.set_event(Some(ForkPayload::DamageEvent(DamageEventUpdate {
+            damage: 3.0,
+        })));
+        let mut site3 = ChainSite::new();
+        register(&site3.metrics.forks, &probe);
+        assert!(site3.hit(5.0, Instant::now()));
+        assert_eq!(site3.health(), 17.0);
+    }
+
+    /// W6 (F5) — the invulnerability guards precede the consult: fire
+    /// resistance rejects a `#is_fire` type BEFORE the F5 consult runs
+    /// (`Player.hurtServer` checks invulnerability before the chain entry).
+    /// Positive trigger: the mob_attack hit consults. DETECTS: the consult
+    /// running behind the guard.
+    #[test]
+    fn ext6e_w6_f5_guards_precede_the_consult() {
+        let mut site = ChainSite::new();
+        let probe = ChainProbe::new("w6", CAP_FORK_F5);
+        probe.set_event(Some(ForkPayload::DamageEvent(DamageEventUpdate {
+            damage: 1.0,
+        })));
+        register(&site.metrics.forks, &probe);
+        let now = Instant::now();
+        site.victim_game.lock().unwrap().effects.apply(
+            1,
+            EffectKind::FireResistance,
+            0,
+            -1,
+            false,
+            false,
+            false,
+            now,
+        );
+        let in_fire = gameplay::HitSource {
+            damage_type: crate::damage::id("minecraft:in_fire").unwrap(),
+            ..gameplay::HitSource::default()
+        };
+        assert!(
+            !site
+                .index
+                .apply_damage(site.victim, 5.0, in_fire, false, false, now),
+            "fire resistance rejects the hit"
+        );
+        assert_eq!(site.health(), 20.0);
+        assert_eq!(probe.calls(), 0, "F5 never consulted for the rejected hit");
+        // Positive trigger.
+        assert!(site.hit(5.0, now));
+        assert_eq!(probe.calls(), 1);
+        assert_eq!(site.health(), 19.0, "the 1.0 payload landed");
+    }
+
+    /// W7 (F15) — replacement applied with the exact velocity and an exact
+    /// snapshot. The payload owns the hit's motion ENTIRELY (the vanilla
+    /// composition incl. the travel step is skipped): `game.velocity` is
+    /// the payload verbatim. Snapshot: the pre-hit velocity (the fresh
+    /// State's `[0; 3]`), the located source position `[x, z]`, the grounded
+    /// pose, no enchantment extra, no golem/Sonic push. DETECTS: replacement
+    /// skipped, travel step applied on top, wrong snapshot.
+    #[test]
+    fn ext6e_w7_f15_replacement_applied_with_counter_and_audit_exactness() {
+        let mut site = ChainSite::new();
+        let probe = ChainProbe::new("w7", CAP_FORK_F15);
+        probe.set_knockback(Some(ForkPayload::Knockback(KnockbackUpdate {
+            velocity: [1.5, 2.5, -3.5],
+        })));
+        register(&site.metrics.forks, &probe);
+        let now = Instant::now();
+        assert!(site.hit(5.0, now));
+        assert_eq!(
+            site.velocity(),
+            [1.5, 2.5, -3.5],
+            "the payload owns the motion"
+        );
+        assert_eq!(probe.calls(), 1);
+        let d = site.diagnostics();
+        assert_eq!(d.counters.consulted, 1);
+        assert_eq!(d.counters.replaced, 1);
+        // The F5 site consult finds no grantee → one skip (the
+        // gameplay-state stages are unwired in this fixture — see W1).
+        assert_eq!(d.counters.capability_skipped, 1);
+        let replaced: Vec<_> = d
+            .audit
+            .iter()
+            .filter(|e| e.outcome == ForkAuditOutcome::Replaced { entries: 1 })
+            .collect();
+        assert_eq!(replaced.len(), 1);
+        assert_eq!(replaced[0].fork, 15);
+        assert_eq!(
+            probe.last_knockback().unwrap(),
+            KnockbackInput {
+                velocity: [0.0; 3],
+                source_pos: Some([10.5, 8.5]),
+                on_ground: true,
+                extra: None,
+                golem_push: false,
+                sonic_push: None,
+            }
+        );
+        assert!(probe.last_event().is_none());
+    }
+
+    /// W8 (F15) — inactive byte-identity: the vanilla knockback
+    /// composition (deterministic — no RNG) is byte-identical unwired and
+    /// wired-but-empty, with zero counter movement. Positive trigger: the
+    /// F15 grant replaces the motion. DETECTS: fork code running while
+    /// inactive, empty-path counter movement.
+    #[test]
+    fn ext6e_w8_f15_inactive_byte_identity() {
+        let now = Instant::now();
+        let mut unwired = ChainSite::new();
+        assert!(unwired.hit(5.0, now));
+        let v_unwired = unwired.velocity();
+        let mut empty = ChainSite::new();
+        assert!(empty.hit(5.0, now));
+        assert_eq!(empty.velocity(), v_unwired, "empty-registry byte identity");
+        let d = empty.diagnostics();
+        assert_eq!(d.providers, 0);
+        assert_eq!(d.counters, crate::extensions::ForkCounters::default());
+        assert!(d.audit.is_empty());
+        assert_ne!(v_unwired, [0.0; 3], "the vanilla knockback ran");
+        // Positive trigger.
+        let probe = ChainProbe::new("w8", CAP_FORK_F15);
+        probe.set_knockback(Some(ForkPayload::Knockback(KnockbackUpdate {
+            velocity: [1.5, 2.5, -3.5],
+        })));
+        let mut site = ChainSite::new();
+        register(&site.metrics.forks, &probe);
+        assert!(site.hit(5.0, now));
+        assert_eq!(site.velocity(), [1.5, 2.5, -3.5]);
+    }
+
+    /// W9 (F15) — Decline falls back to the vanilla composition (P6): the
+    /// velocity is byte-identical to the inactive run. Positive trigger:
+    /// the same probe now replaces. DETECTS: a Decline that secretly
+    /// replaces.
+    #[test]
+    fn ext6e_w9_f15_decline_falls_back_to_vanilla() {
+        let now = Instant::now();
+        let mut baseline = ChainSite::new();
+        assert!(baseline.hit(5.0, now));
+        let v_vanilla = baseline.velocity();
+        let mut site = ChainSite::new();
+        let probe = ChainProbe::new("w9", CAP_FORK_F15);
+        register(&site.metrics.forks, &probe);
+        assert!(site.hit(5.0, now));
+        assert_eq!(site.velocity(), v_vanilla, "Decline must run vanilla");
+        let d = site.diagnostics();
+        assert_eq!(d.counters.declined, 1);
+        assert_eq!(d.counters.replaced, 0);
+        // Positive trigger.
+        probe.set_knockback(Some(ForkPayload::Knockback(KnockbackUpdate {
+            velocity: [1.5, 2.5, -3.5],
+        })));
+        let mut site2 = ChainSite::new();
+        register(&site2.metrics.forks, &probe);
+        assert!(site2.hit(5.0, Instant::now()));
+        assert_eq!(site2.velocity(), [1.5, 2.5, -3.5]);
+    }
+
+    /// W10 (F15) — payload validation (P7): a non-finite component and an
+    /// oversized component (`> MAX_FORK_KNOCKBACK`) both fail closed
+    /// (Decline + vanilla composition). Positive trigger: the valid
+    /// payload replaces. DETECTS: validation dropped, the MAX bound lost.
+    #[test]
+    fn ext6e_w10_f15_payload_validation_falls_back_to_vanilla() {
+        let now = Instant::now();
+        let mut baseline = ChainSite::new();
+        assert!(baseline.hit(5.0, now));
+        let v_vanilla = baseline.velocity();
+        let mut site = ChainSite::new();
+        let probe = ChainProbe::new("w10", CAP_FORK_F15);
+        probe.set_knockback(Some(ForkPayload::Knockback(KnockbackUpdate {
+            velocity: [f64::NAN, 0.0, 0.0],
+        })));
+        register(&site.metrics.forks, &probe);
+        assert!(site.hit(5.0, now));
+        assert_eq!(site.velocity(), v_vanilla, "NaN must fail closed");
+        probe.set_knockback(Some(ForkPayload::Knockback(KnockbackUpdate {
+            velocity: [crate::extensions::MAX_FORK_KNOCKBACK * 2.0, 0.0, 0.0],
+        })));
+        let mut site2 = ChainSite::new();
+        register(&site2.metrics.forks, &probe);
+        assert!(site2.hit(5.0, Instant::now()));
+        assert_eq!(site2.velocity(), v_vanilla, "oversized must fail closed");
+        let d = site.diagnostics();
+        assert_eq!(d.counters.declined, 1);
+        let declined: Vec<_> = d
+            .audit
+            .iter()
+            .filter(|e| e.outcome == ForkAuditOutcome::Declined)
+            .collect();
+        assert_eq!(declined.len(), 1);
+        assert_eq!(declined[0].fork, 15);
+        assert_eq!(declined[0].detail, "payload oversized or non-finite");
+        // Positive trigger.
+        probe.set_knockback(Some(ForkPayload::Knockback(KnockbackUpdate {
+            velocity: [1.5, 2.5, -3.5],
+        })));
+        let mut site3 = ChainSite::new();
+        register(&site3.metrics.forks, &probe);
+        assert!(site3.hit(5.0, Instant::now()));
+        assert_eq!(site3.velocity(), [1.5, 2.5, -3.5]);
+    }
+
+    /// W11 (F15) — the engine-owned gate precedes the consult: an
+    /// environmental hit (no located attacker) never knocks back, so F15
+    /// is NEVER consulted. Positive trigger: the mob hit consults.
+    /// DETECTS: the consult running behind the gate.
+    #[test]
+    fn ext6e_w11_f15_gate_precedes_the_consult() {
+        let mut site = ChainSite::new();
+        let probe = ChainProbe::new("w11", CAP_FORK_F15);
+        probe.set_knockback(Some(ForkPayload::Knockback(KnockbackUpdate {
+            velocity: [1.5, 2.5, -3.5],
+        })));
+        register(&site.metrics.forks, &probe);
+        let now = Instant::now();
+        // Environmental: causing = 0 → no located attacker → no knockback.
+        site.index.apply_survival_damage(
+            site.victim,
+            5.0,
+            crate::damage::id("minecraft:mob_attack").unwrap(),
+            false,
+        );
+        assert_eq!(probe.calls(), 0, "F15 never consulted without a mob");
+        assert_eq!(site.velocity(), [0.0; 3], "no vanilla knockback either");
+        // Positive trigger — past the 10-tick iframe window (the gate
+        // requires a FRESH hit).
+        assert!(site.hit(5.0, now + std::time::Duration::from_millis(600)));
+        assert_eq!(probe.calls(), 1);
+        assert_eq!(site.velocity(), [1.5, 2.5, -3.5]);
+    }
+
+    /// W12 (F5+F15 interaction) — one mob hit consults BOTH forks once
+    /// each: the F5 replacement drives the health delta and the F15
+    /// replacement owns the motion, in the same pass. DETECTS: one fork
+    /// shadowing the other, double consult.
+    #[test]
+    fn ext6e_w12_f5_and_f15_consult_once_per_hit() {
+        let mut site = ChainSite::new();
+        let probe = ChainProbe::new("w12", CAP_FORK_F5 | CAP_FORK_F15);
+        probe.set_event(Some(ForkPayload::DamageEvent(DamageEventUpdate {
+            damage: 3.0,
+        })));
+        probe.set_knockback(Some(ForkPayload::Knockback(KnockbackUpdate {
+            velocity: [1.5, 2.5, -3.5],
+        })));
+        register(&site.metrics.forks, &probe);
+        let now = Instant::now();
+        assert!(site.hit(5.0, now));
+        assert_eq!(site.health(), 17.0, "F5 landed");
+        assert_eq!(site.velocity(), [1.5, 2.5, -3.5], "F15 landed");
+        assert_eq!(probe.calls(), 2, "one consult per fork");
+        let d = site.diagnostics();
+        assert_eq!(d.counters.consulted, 2);
+        assert_eq!(d.counters.replaced, 2);
+        assert_eq!(d.counters.capability_skipped, 0);
+        assert!(probe.last_event().is_some());
+        assert!(probe.last_knockback().is_some());
+    }
+}
+
+/// EXT-6g2 Part B site witnesses (F10b player hazard fire/lava/burn —
+/// the frozen F10b split decision of 2026-12-28): the fork consult
+/// inside `sim_tick_hazards`' player hazard block — per-leg replacement
+/// application, inactive byte-identity, Decline fallback, capability
+/// skip, payload validation, conflict/promotion, foreign-variant
+/// boundary, the fire-resistance guard ordering and zero-resource
+/// identity — driven synchronously through the real hazard pass (no
+/// async waits beyond the fixture's terrain edit; the `AirSite`
+/// terrain-edit precedent).
+///
+/// VANILLA: `Entity.baseTick` (`unz/net/minecraft/world/entity/
+/// Entity.java:582-592`) — while `remainingFireTicks > 0` and not
+/// fire-immune, `% 20 == 0 && !isInLava()` deals `hurtServer(onFire,
+/// 1.0F)` BEFORE the per-tick decrement; `LavaFluid.entityInside`
+/// (`unz/net/minecraft/world/level/material/LavaFluid.java:119-123`)
+/// applies LAVA_IGNITE (`Entity.lavaIgnite` → `igniteForSeconds(15)` =
+/// 300 ticks, max semantics `Entity.java:685-695`) then `Entity::lavaHurt`
+/// (`Entity.java:666-682`) deals `hurtServer(lava, 4.0F)`;
+/// `LivingEntity.hurtServer` (`LivingEntity.java:1259`) —
+/// `IS_FIRE && FIRE_RESISTANCE` → no damage (the engine-owned per-leg
+/// gate). The fork seam REPLACES the three damage legs only behind
+/// [`crate::extensions::CAP_FORK_F10B`]; the inactive path is pinned by
+/// the parity tests, which stay green with no registration
+/// (`survival/fire.rs` `lava_contact_deals_four`,
+/// `lava_damage_every_10_ticks`, `burning_deals_one_every_20_ticks`,
+/// `fire_block_deals_one_in_fire_damage`,
+/// `fire_resistance_blocks_lava_damage`).
+///
+/// LIMIT (documented per the single-consult rule): the ingress-side
+/// `sync_fluid_hazards` entry damage (the 4.0 `apply_damage` on the
+/// lava-entry tick, gated by `!in_lava`) is OUTSIDE the fork site — the
+/// lava witnesses preset `in_lava` so the replaced hazard block is the
+/// only damage source; the entry path keeps vanilla semantics under any
+/// registration (the EXT-6d F10 partial-coverage precedent).
+#[cfg(test)]
+mod ext6g2_site_tests {
+    use super::*;
+    use crate::effects::EffectKind;
+    use crate::extensions::{
+        CAP_FORK_F9, CAP_FORK_F10B, ExtensionManifest, FireDamageUpdate, ForkAuditOutcome,
+        ForkCounters, ForkDecision, ForkPayload, ForkProvider, HazardFireDamageUpdate, HazardInput,
+    };
+    use smolmc_world::{BuiltinPreset, WorldProfile, collision::TerrainSnapshot, generate_world};
+    use std::sync::Mutex as StdMutex;
+
+    /// Configurable F10b probe: records every consult's hazard snapshot
+    /// and returns the configured decision (Replace(HazardFireDamage) /
+    /// Decline / a foreign-variant payload for the site-boundary
+    /// witness).
+    struct HazardProbe {
+        manifest: ExtensionManifest,
+        calls: AtomicU64,
+        update: StdMutex<Option<HazardFireDamageUpdate>>,
+        decline: AtomicU64,
+        wrong_variant: AtomicU64,
+        last_hazard: StdMutex<Option<HazardInput>>,
+        forks_seen: StdMutex<Vec<u8>>,
+    }
+    impl HazardProbe {
+        fn new(name: &str, capabilities: u32) -> Arc<Self> {
+            Arc::new(Self {
+                manifest: ExtensionManifest {
+                    name: name.to_string(),
+                    version: "0.1.0".to_string(),
+                    capabilities,
+                },
+                calls: AtomicU64::new(0),
+                update: StdMutex::new(Some(HazardFireDamageUpdate {
+                    lava: None,
+                    in_fire: None,
+                    burn: None,
+                })),
+                decline: AtomicU64::new(0),
+                wrong_variant: AtomicU64::new(0),
+                last_hazard: StdMutex::new(None),
+                forks_seen: StdMutex::new(Vec::new()),
+            })
+        }
+        fn set(&self, update: HazardFireDamageUpdate) {
+            *self.update.lock().unwrap() = Some(update);
+            // The positive-trigger flip clears a previously set Decline.
+            self.decline.store(0, Relaxed);
+        }
+        fn set_decline(&self) {
+            self.decline.store(1, Relaxed);
+        }
+        fn set_wrong_variant(&self) {
+            self.wrong_variant.store(1, Relaxed);
+        }
+        fn calls(&self) -> u64 {
+            self.calls.load(Relaxed)
+        }
+        fn last_hazard(&self) -> Option<HazardInput> {
+            *self.last_hazard.lock().unwrap()
+        }
+        fn forks_seen(&self) -> Vec<u8> {
+            self.forks_seen.lock().unwrap().clone()
+        }
+    }
+    impl ForkProvider for HazardProbe {
+        fn manifest(&self) -> &ExtensionManifest {
+            &self.manifest
+        }
+        fn fork(&self, ctx: &crate::extensions::ForkContext<'_>) -> ForkDecision<'_> {
+            self.calls.fetch_add(1, Relaxed);
+            self.forks_seen.lock().unwrap().push(ctx.fork.index());
+            *self.last_hazard.lock().unwrap() = Some(*ctx.hazard);
+            if self.decline.load(Relaxed) != 0 {
+                return ForkDecision::Decline {
+                    reason: "ext6g2 hazard probe decline",
+                };
+            }
+            if self.wrong_variant.load(Relaxed) != 0 {
+                return ForkDecision::Replace(ForkPayload::FireDamage(FireDamageUpdate {
+                    damage: 99.0,
+                }));
+            }
+            ForkDecision::Replace(ForkPayload::HazardFireDamage(
+                self.update
+                    .lock()
+                    .unwrap()
+                    .unwrap_or(HazardFireDamageUpdate {
+                        lava: None,
+                        in_fire: None,
+                        burn: None,
+                    }),
+            ))
+        }
+    }
+
+    /// The synchronous F10b pass fixture: one flat world, one survival
+    /// member with live gameplay state, an optional terrain hazard block
+    /// and the `Arc<Metrics>` whose fork registry the site consults.
+    /// Mirrors the `ext6b_site_tests::AirSite` construction precedent.
+    struct HazardSite {
+        index: InstanceDir,
+        metrics: Arc<Metrics>,
+        game: gameplay::Shared,
+        _inbox: crate::replication::Inbox,
+    }
+    impl HazardSite {
+        async fn new(hazard: Option<([i32; 3], Material)>) -> Self {
+            let (base, _) = generate_world(BuiltinPreset::Flat, 0).unwrap();
+            let now = Instant::now();
+            let spawn = [8.5, 64.0, 8.5];
+            let service = crate::Service::with_terrain_instances(
+                1,
+                WorldProfile::builder(),
+                base.clone(),
+                spawn,
+            )
+            .unwrap();
+            let handle = service.default_world().unwrap();
+            // The feet cell of a player standing at [9.5, 64, 8.5] is
+            // [9, 64, 8]: one lava source / fire block wets the feet.
+            if let Some((cell, material)) = hazard {
+                service
+                    .worlds
+                    .edit_terrain(handle, vec![(cell, material)])
+                    .await
+                    .unwrap();
+            }
+            let membership = service.worlds.attach(1, handle).unwrap();
+            let mut state = gameplay::State::new(now, spawn);
+            state.survival = true;
+            state.terrain = Some(TerrainSnapshot {
+                base,
+                overlay: membership.terrain.borrow().clone(),
+            });
+            state.blocks = Some(gameplay::BlockOwner {
+                terrain: membership.terrain.clone(),
+                worlds: service.worlds.clone(),
+                handle,
+            });
+            let game: gameplay::Shared = Arc::new(SlotMutex::new(state));
+            let metrics = Arc::new(Metrics::default());
+            let mut index = InstanceDir::new(Arc::clone(&metrics));
+            let ingress = pending(Replica {
+                state: EntitySnapshot {
+                    position: [9.5, 64., 8.5],
+                    rotation: [0.; 2],
+                    on_ground: true,
+                    crouching: false,
+                    sprinting: false,
+                },
+                view: ChunkView::default(),
+                ready: true,
+                version: 0,
+                at: now,
+            });
+            let inbox = index
+                .join_with_game(
+                    1,
+                    1,
+                    Arc::new(Profile {
+                        uuid: [1; 16],
+                        name: "HazardSite".into(),
+                        properties: Vec::new(),
+                    }),
+                    ingress,
+                    Some(Arc::clone(&game)),
+                )
+                .unwrap();
+            Self {
+                index,
+                metrics,
+                game,
+                _inbox: inbox,
+            }
+        }
+        fn tick(&mut self) {
+            self.index.sim_tick_hazards(Instant::now());
+        }
+        /// Preset the engine-owned lava-entry state so `sync_fluid_hazards`
+        /// does NOT run its entry damage (the ingress path is outside the
+        /// fork site — see the module LIMIT): the replaced hazard block
+        /// is then the only damage source.
+        fn preset_in_lava(&self) {
+            self.game.lock().unwrap().in_lava = true;
+        }
+        fn preset_fire_ticks(&self, ticks: i32) {
+            self.game.lock().unwrap().fire_ticks = ticks;
+        }
+        fn health(&self) -> f32 {
+            self.game.lock().unwrap().health
+        }
+        fn fire_ticks(&self) -> i32 {
+            self.game.lock().unwrap().fire_ticks
+        }
+        fn diagnostics(&self) -> crate::extensions::ForkDiagnostics {
+            self.metrics.forks.diagnostics()
+        }
+        fn register(&self, probe: &Arc<HazardProbe>) -> crate::extensions::ExtensionId {
+            self.metrics
+                .forks
+                .register(
+                    ExtensionManifest {
+                        name: probe.manifest.name.clone(),
+                        version: probe.manifest.version.clone(),
+                        capabilities: probe.manifest.capabilities,
+                    },
+                    Arc::clone(probe) as Arc<dyn ForkProvider>,
+                )
+                .unwrap()
+        }
+    }
+
+    /// W1 (F10b) — the lava leg replacement applied with counter/audit
+    /// exactness and an exact snapshot. The provider's 7.5 lands exactly
+    /// (health 12.5 — the vanilla 4.0 never ran); the engine-owned
+    /// lava ignite (`fire_ticks` 300 via `sync_fluid_hazards`) still
+    /// runs; the consult snapshot carries the pre-leg contact state.
+    /// DETECTS: replacement silently skipped, vanilla 4.0 leaking into
+    /// the replaced path, wrong counter attribution, wrong snapshot.
+    #[tokio::test]
+    async fn ext6g2_f10b_w1_lava_leg_replacement_applied() {
+        let mut site = HazardSite::new(Some(([9, 64, 8], Material::lava(0)))).await;
+        site.preset_in_lava();
+        let probe = HazardProbe::new("w1", CAP_FORK_F10B);
+        probe.set(HazardFireDamageUpdate {
+            lava: Some(7.5),
+            in_fire: None,
+            burn: None,
+        });
+        site.register(&probe);
+        site.tick();
+        assert_eq!(
+            site.health(),
+            12.5,
+            "the payload lava damage landed (20 − 7.5; vanilla would be 16.0)"
+        );
+        assert_eq!(
+            site.fire_ticks(),
+            300,
+            "the engine-owned lava ignite still ran (max semantics)"
+        );
+        let diagnostics = site.diagnostics();
+        // The same pass also consults the F9 air site (the registrant
+        // lacks the F9 bit → capability skip, sequence 1 — the air
+        // consult precedes the hazard block) and `apply_damage`'s F5
+        // site (sequence 3 — the applied damage lands through the chain
+        // entry). Lava is no_knockback → no F15 consult.
+        assert_eq!(
+            diagnostics.counters,
+            ForkCounters {
+                consulted: 1,
+                replaced: 1,
+                declined: 0,
+                capability_skipped: 2,
+                conflicts: 0,
+            }
+        );
+        assert_eq!(diagnostics.audit.len(), 3);
+        assert_eq!(diagnostics.audit[0].sequence, 1);
+        assert_eq!(diagnostics.audit[0].fork, 9);
+        assert_eq!(
+            diagnostics.audit[0].outcome,
+            ForkAuditOutcome::CapabilitySkipped
+        );
+        assert_eq!(diagnostics.audit[1].sequence, 2);
+        assert_eq!(diagnostics.audit[1].provider, 1);
+        assert_eq!(diagnostics.audit[1].fork, 17);
+        assert_eq!(
+            diagnostics.audit[1].outcome,
+            ForkAuditOutcome::Replaced { entries: 1 }
+        );
+        assert_eq!(diagnostics.audit[2].fork, 5);
+        assert_eq!(
+            diagnostics.audit[2].outcome,
+            ForkAuditOutcome::CapabilitySkipped
+        );
+        assert_eq!(probe.calls(), 1);
+        // Snapshot exactness: lava contact, no fire block, no water, the
+        // PRE-leg fire ticks (the engine ignite ran BEFORE the consult),
+        // the %20 hit on 300 (true — the snapshot describes contact, the
+        // lava leg outranks the burn leg), no fire resistance.
+        assert_eq!(
+            probe.last_hazard().unwrap(),
+            HazardInput {
+                lava: true,
+                in_fire: false,
+                water: false,
+                fire_ticks: 300,
+                burn_hit: true,
+                fire_res: false,
+            }
+        );
+    }
+
+    /// W1b (F10b) — the in_fire leg replacement applied: the fire-block
+    /// leg's 1.0 is replaced by 3.0 (health 17) and the engine-owned
+    /// ignite (`fire_ticks` 0 → 160, `BaseFireBlock` ignition +
+    /// `igniteForTicks` max semantics) still runs untouched.
+    /// DETECTS: wrong leg replaced, ignite skipped by the payload.
+    #[tokio::test]
+    async fn ext6g2_f10b_w1b_in_fire_leg_replacement_applied() {
+        let mut site = HazardSite::new(Some(([9, 64, 8], Material::Fire))).await;
+        let probe = HazardProbe::new("w1b", CAP_FORK_F10B);
+        probe.set(HazardFireDamageUpdate {
+            lava: None,
+            in_fire: Some(3.0),
+            burn: None,
+        });
+        site.register(&probe);
+        site.tick();
+        assert_eq!(
+            site.health(),
+            17.0,
+            "the payload in_fire damage landed (20 − 3.0; vanilla 19.0)"
+        );
+        assert_eq!(
+            site.fire_ticks(),
+            160,
+            "the engine-owned ignite max(160) still ran"
+        );
+        let d = site.diagnostics();
+        assert_eq!(d.counters.replaced, 1);
+        assert_eq!(d.counters.capability_skipped, 2, "F9 + F5 skips");
+        assert_eq!(d.audit.len(), 3);
+        assert_eq!(d.audit[0].fork, 9);
+        assert_eq!(d.audit[1].fork, 17);
+        assert_eq!(d.audit[2].fork, 5);
+        assert_eq!(
+            probe.last_hazard().unwrap(),
+            HazardInput {
+                lava: false,
+                in_fire: true,
+                water: false,
+                fire_ticks: 0,
+                burn_hit: false,
+                fire_res: false,
+            }
+        );
+    }
+
+    /// W1c (F10b) — the burn-cadence leg replacement applied: a burning
+    /// player at `fire_ticks` 20 takes the `% 20 == 0` hit replaced by
+    /// 2.5 (health 17.5) and the engine-owned per-tick decrement still
+    /// runs (20 → 19). DETECTS: wrong leg replaced, decrement skipped
+    /// by the payload.
+    #[tokio::test]
+    async fn ext6g2_f10b_w1c_burn_leg_replacement_applied() {
+        let mut site = HazardSite::new(None).await;
+        site.preset_fire_ticks(20);
+        let probe = HazardProbe::new("w1c", CAP_FORK_F10B);
+        probe.set(HazardFireDamageUpdate {
+            lava: None,
+            in_fire: None,
+            burn: Some(2.5),
+        });
+        site.register(&probe);
+        site.tick();
+        assert_eq!(
+            site.health(),
+            17.5,
+            "the payload burn damage landed (20 − 2.5; vanilla 19.0)"
+        );
+        assert_eq!(site.fire_ticks(), 19, "the engine-owned decrement ran");
+        let d = site.diagnostics();
+        assert_eq!(d.counters.replaced, 1);
+        assert_eq!(
+            probe.last_hazard().unwrap(),
+            HazardInput {
+                lava: false,
+                in_fire: false,
+                water: false,
+                fire_ticks: 20,
+                burn_hit: true,
+                fire_res: false,
+            }
+        );
+    }
+
+    /// W1d (F10b) — all legs `None`: NO hazard damage this tick (each
+    /// `None` leg skips its vanilla damage, never zero-pushed — the F10
+    /// `accepts_damage > 0.0` discipline) while the engine bookkeeping
+    /// still runs. Positive trigger: the identical site unregistered
+    /// deals the vanilla 4.0 (W2). DETECTS: None legs zero-pushed
+    /// (a 0.0 DamageEvent), bookkeeping skipped with the damage.
+    #[tokio::test]
+    async fn ext6g2_f10b_w1d_all_none_legs_skip_every_damage() {
+        let mut site = HazardSite::new(Some(([9, 64, 8], Material::lava(0)))).await;
+        site.preset_in_lava();
+        let probe = HazardProbe::new("w1d", CAP_FORK_F10B);
+        probe.set(HazardFireDamageUpdate {
+            lava: None,
+            in_fire: None,
+            burn: None,
+        });
+        site.register(&probe);
+        site.tick();
+        assert_eq!(
+            site.health(),
+            20.0,
+            "all-None legs deal no damage (vanilla would be 16.0)"
+        );
+        assert_eq!(site.fire_ticks(), 300, "the ignite still ran");
+        let d = site.diagnostics();
+        assert_eq!(d.counters.replaced, 1, "the payload was applied");
+        assert_eq!(
+            d.counters.capability_skipped, 1,
+            "only the F9 air-site skip (no damage applied → no F5 consult)"
+        );
+        assert_eq!(d.audit.len(), 2);
+        assert_eq!(d.audit[0].fork, 9);
+        assert_eq!(d.audit[1].fork, 17);
+    }
+
+    /// W2 (F10b) — inactive byte-identity: with NO registration (and
+    /// with a wired-but-empty registry) the pass is the vanilla
+    /// computation (exact 4.0 lava → health 16.0, zero counters, empty
+    /// ring). The parity oracle for this path is `survival/fire.rs`
+    /// (`lava_contact_deals_four`, `lava_damage_every_10_ticks`), which
+    /// stays green. Positive trigger: the same wiring under a granted
+    /// replacement deals 12.5 (W1). DETECTS: fork code running while
+    /// inactive, empty-path counter movement.
+    #[tokio::test]
+    async fn ext6g2_f10b_w2_inactive_byte_identity() {
+        let mut site = HazardSite::new(Some(([9, 64, 8], Material::lava(0)))).await;
+        site.preset_in_lava();
+        site.tick();
+        assert_eq!(site.health(), 16.0, "unwired vanilla lava 4.0");
+        let d = site.diagnostics();
+        assert_eq!(d.providers, 0);
+        assert_eq!(d.counters, ForkCounters::default());
+        assert!(d.audit.is_empty());
+        assert!(d.lifecycle.is_empty());
+        // A zero-capability registration is ADMITTED but grants nothing
+        // (the consult skips it) — the hazard identity stays disabled
+        // (the registry-level capability discipline; the genuinely empty
+        // registry's one-len-check identity is pinned above).
+        let mut site2 = HazardSite::new(Some(([9, 64, 8], Material::lava(0)))).await;
+        site2.preset_in_lava();
+        site2
+            .metrics
+            .forks
+            .register(
+                ExtensionManifest {
+                    name: "inert".into(),
+                    version: "1".into(),
+                    capabilities: 0,
+                },
+                Arc::new(NullProbe::new()) as Arc<dyn ForkProvider>,
+            )
+            .unwrap();
+        site2.tick();
+        assert_eq!(
+            site2.health(),
+            16.0,
+            "zero-capability registration is inert at the site"
+        );
+    }
+
+    /// W3 (F10b) — Decline fallback: a registered provider that Declines
+    /// runs the vanilla computation (byte-identical health against the
+    /// unregistered baseline) while the counters/audit record the
+    /// decline. Positive trigger: flipping the same provider to Replace
+    /// changes the outcome. DETECTS: a Decline that secretly replaces,
+    /// missing audit.
+    #[tokio::test]
+    async fn ext6g2_f10b_w3_decline_falls_back_to_vanilla() {
+        let mut baseline = HazardSite::new(Some(([9, 64, 8], Material::lava(0)))).await;
+        baseline.preset_in_lava();
+        baseline.tick();
+        let mut site = HazardSite::new(Some(([9, 64, 8], Material::lava(0)))).await;
+        site.preset_in_lava();
+        let probe = HazardProbe::new("w3", CAP_FORK_F10B);
+        probe.set_decline();
+        site.register(&probe);
+        site.tick();
+        assert_eq!(
+            site.health(),
+            baseline.health(),
+            "the Decline trajectory is the vanilla baseline"
+        );
+        assert_eq!(site.health(), 16.0);
+        let d = site.diagnostics();
+        assert_eq!(d.counters.declined, 1);
+        assert_eq!(d.counters.replaced, 0);
+        assert_eq!(d.audit[0].fork, 9, "the F9 air-site skip comes first");
+        assert_eq!(d.audit[1].fork, 17);
+        assert_eq!(d.audit[1].outcome, ForkAuditOutcome::Declined);
+        assert_eq!(d.audit[1].detail, "ext6g2 hazard probe decline");
+        assert_eq!(d.audit[2].fork, 5, "the vanilla damage hits the F5 skip");
+        // Positive trigger: Replace flips the same wiring.
+        probe.set(HazardFireDamageUpdate {
+            lava: Some(7.5),
+            in_fire: None,
+            burn: None,
+        });
+        let mut site2 = HazardSite::new(Some(([9, 64, 8], Material::lava(0)))).await;
+        site2.preset_in_lava();
+        site2.register(&probe);
+        site2.tick();
+        assert_eq!(site2.health(), 12.5, "the same provider now replaces");
+    }
+
+    /// W4 (F10b) — capability skip: a registrant WITHOUT the F10b bit
+    /// (F9-only) never runs at this site; the skip is audited + counted
+    /// per registrant and vanilla runs. The applied vanilla damage then
+    /// hits `apply_damage`'s F5 consult, which skips too (the second
+    /// audit entry — the ext6b W1 precedent). Positive trigger: the
+    /// vanilla damage itself (health 16.0) proves the site is live.
+    /// DETECTS: consult ignoring the capability bit.
+    #[tokio::test]
+    async fn ext6g2_f10b_w4_capability_skip_at_the_site() {
+        let mut site = HazardSite::new(Some(([9, 64, 8], Material::lava(0)))).await;
+        site.preset_in_lava();
+        let probe = HazardProbe::new("w4", CAP_FORK_F9);
+        site.register(&probe);
+        site.tick();
+        assert_eq!(
+            probe.forks_seen(),
+            vec![9],
+            "the provider ran ONLY at the F9 air site — the F10b site \
+             never reached the ungranted registrant"
+        );
+        assert_eq!(site.health(), 16.0, "vanilla lava ran");
+        let d = site.diagnostics();
+        // F9 air site: the registrant IS the F9 grantee → consulted and
+        // its (foreign) HazardFireDamage payload deterministically runs
+        // the vanilla air computation. F10b site: capability skip.
+        // apply_damage: F5 skip (lava no_knockback → no F15).
+        assert_eq!(d.counters.consulted, 1);
+        assert_eq!(d.counters.replaced, 1);
+        assert_eq!(d.counters.capability_skipped, 2, "F10b-site + F5 skips");
+        assert_eq!(d.audit.len(), 3);
+        assert_eq!(d.audit[0].fork, 9);
+        assert_eq!(d.audit[1].fork, 17);
+        assert_eq!(d.audit[2].fork, 5);
+        assert_eq!(
+            d.audit[1].outcome,
+            ForkAuditOutcome::CapabilitySkipped,
+            "the F10b-site skip of the ungranted registrant"
+        );
+    }
+
+    /// W5 (F10b) — conflict first-wins + unregister promotion (P5): the
+    /// second F10B claimant is admitted but shadowed (conflict audited
+    /// once at registration); after the first unregisters, the second
+    /// becomes effective. The damage cooldown makes the promoted 9.0 hit
+    /// land as the difference from the first 7.5 (the
+    /// `damage - last_damage` discipline, `gameplay.rs:1775-1780`).
+    /// DETECTS: first-wins inversion, conflict audit loss, promotion gap.
+    #[tokio::test]
+    async fn ext6g2_f10b_w5_conflict_first_wins_and_unregister_promotion() {
+        let mut site = HazardSite::new(Some(([9, 64, 8], Material::lava(0)))).await;
+        site.preset_in_lava();
+        let a = HazardProbe::new("w5a", CAP_FORK_F10B);
+        a.set(HazardFireDamageUpdate {
+            lava: Some(7.5),
+            in_fire: None,
+            burn: None,
+        });
+        let b = HazardProbe::new("w5b", CAP_FORK_F10B);
+        b.set(HazardFireDamageUpdate {
+            lava: Some(9.0),
+            in_fire: None,
+            burn: None,
+        });
+        let id_a = site.register(&a);
+        site.register(&b);
+        // The collision is audited ONCE at registration (P5).
+        let d = site.diagnostics();
+        assert_eq!(d.counters.conflicts, 1);
+        assert_eq!(d.audit.len(), 1);
+        assert_eq!(d.audit[0].fork, 17);
+        assert_eq!(d.audit[0].outcome, ForkAuditOutcome::Conflict);
+        assert_eq!(d.audit[0].provider, 2, "the later claimant is audited");
+        site.tick();
+        assert_eq!(a.calls(), 1, "the first registrant serves");
+        assert_eq!(b.calls(), 0, "the shadowed claimant stays silent");
+        assert_eq!(site.health(), 12.5);
+        // Promotion: revoke the first → the second becomes effective.
+        site.metrics.forks.unregister(id_a).unwrap();
+        site.tick();
+        assert_eq!(b.calls(), 1, "the promoted registrant serves");
+        assert_eq!(
+            site.health(),
+            11.0,
+            "9.0 lands as the 1.5 difference from last_damage 7.5"
+        );
+        assert_eq!(site.diagnostics().counters.replaced, 2);
+    }
+
+    /// W6 (F10b) — boundary validation: a non-finite or negative leg is
+    /// a validation failure (Decline + audit, never a clamp — P7); the
+    /// vanilla computation runs. Table-driven, one fresh site per row.
+    /// DETECTS: validation dropped, NaN/negative damage healing or
+    /// poisoning the health path.
+    #[tokio::test]
+    async fn ext6g2_f10b_w6_invalid_payloads_fall_back_to_vanilla() {
+        let rows: Vec<(&str, HazardFireDamageUpdate)> = vec![
+            (
+                "NaN lava leg",
+                HazardFireDamageUpdate {
+                    lava: Some(f32::NAN),
+                    in_fire: None,
+                    burn: None,
+                },
+            ),
+            (
+                "negative burn leg",
+                HazardFireDamageUpdate {
+                    lava: None,
+                    in_fire: None,
+                    burn: Some(-1.0),
+                },
+            ),
+            (
+                "infinite in_fire leg",
+                HazardFireDamageUpdate {
+                    lava: None,
+                    in_fire: Some(f32::INFINITY),
+                    burn: None,
+                },
+            ),
+        ];
+        for (label, update) in rows {
+            let mut site = HazardSite::new(Some(([9, 64, 8], Material::lava(0)))).await;
+            site.preset_in_lava();
+            let probe = HazardProbe::new("w6", CAP_FORK_F10B);
+            probe.set(update);
+            site.register(&probe);
+            site.tick();
+            assert_eq!(
+                site.health(),
+                16.0,
+                "{label}: the invalid payload fell back to vanilla 4.0"
+            );
+            let d = site.diagnostics();
+            assert_eq!(d.counters.declined, 1, "{label}: counted as declined");
+            assert_eq!(d.counters.replaced, 0, "{label}: never replaced");
+            assert_eq!(d.audit[0].fork, 9, "{label}: F9 air-site skip first");
+            assert_eq!(d.audit[1].fork, 17);
+            assert_eq!(d.audit[1].outcome, ForkAuditOutcome::Declined);
+            assert_eq!(d.audit[1].detail, "payload oversized or non-finite");
+            assert_eq!(d.audit[2].fork, 5, "{label}: vanilla damage F5 skip");
+        }
+    }
+
+    /// W7 (F10b) — zero-resource + disabled identity: the empty registry
+    /// is the disabled identity (vanilla + all-zero counters); a granted
+    /// replacement runs and churns back to vanilla on unregister. The
+    /// facade half (owned_tasks/timers stay 0 with providers registered)
+    /// is pinned fork-agnostically in `worlds.rs::ext6a_tests` (the
+    /// registry is one for all forks — the ext6d W7 precedent).
+    /// DETECTS: counter drift under churn, provider lifecycle leaks.
+    #[tokio::test]
+    async fn ext6g2_f10b_w7_zero_resource_identity() {
+        let mut site = HazardSite::new(Some(([9, 64, 8], Material::lava(0)))).await;
+        site.preset_in_lava();
+        site.tick();
+        assert_eq!(site.health(), 16.0, "vanilla ran unregistered");
+        let d = site.diagnostics();
+        assert_eq!(d.providers, 0);
+        assert_eq!(d.counters, ForkCounters::default());
+        assert!(d.audit.is_empty());
+        let probe = HazardProbe::new("w7", CAP_FORK_F10B);
+        probe.set(HazardFireDamageUpdate {
+            lava: Some(7.5),
+            in_fire: None,
+            burn: None,
+        });
+        let id = site.register(&probe);
+        site.metrics.forks.unregister(id).unwrap();
+        site.tick();
+        assert_eq!(site.health(), 16.0, "vanilla resumed after revocation");
+        let d = site.diagnostics();
+        assert_eq!(d.providers, 0);
+        assert_eq!(d.counters, ForkCounters::default(), "no churn counters");
+        assert!(
+            d.audit.is_empty(),
+            "register/unregister leave no consult audit"
+        );
+    }
+
+    /// W8 (F10b) — foreign-variant boundary: a provider returning a
+    /// VALID foreign payload (FireDamage — the F10 mob variant) on the
+    /// F10b consult deterministically runs the vanilla computation at
+    /// this site (the site-side P5 boundary; the registry still counts
+    /// and audits the validated replacement — the ext6f W8 discipline).
+    /// DETECTS: foreign variant silently applied, site-boundary loss.
+    #[tokio::test]
+    async fn ext6g2_f10b_w8_foreign_payload_variant_runs_vanilla() {
+        let mut site = HazardSite::new(Some(([9, 64, 8], Material::lava(0)))).await;
+        site.preset_in_lava();
+        let probe = HazardProbe::new("w8", CAP_FORK_F10B);
+        probe.set_wrong_variant();
+        site.register(&probe);
+        site.tick();
+        assert_eq!(
+            site.health(),
+            16.0,
+            "the foreign FireDamage variant ran vanilla (not 99.0, not 4.0-worn)"
+        );
+        assert_eq!(probe.calls(), 1);
+        assert_eq!(
+            probe.forks_seen(),
+            vec![17],
+            "only the F10b site reached it"
+        );
+        let d = site.diagnostics();
+        assert_eq!(d.counters.replaced, 1, "the registry validated the payload");
+        assert_eq!(d.counters.capability_skipped, 2, "F9 + F5 skips");
+        assert_eq!(d.audit.len(), 3);
+        assert_eq!(d.audit[0].fork, 9);
+        assert_eq!(d.audit[1].fork, 17);
+        assert_eq!(
+            d.audit[1].outcome,
+            ForkAuditOutcome::Replaced { entries: 1 }
+        );
+        assert_eq!(d.audit[2].fork, 5);
+    }
+
+    /// A zero-capability probe (admitted, grants nothing) — the W2 inert
+    /// registration.
+    struct NullProbe {
+        manifest: ExtensionManifest,
+    }
+    impl NullProbe {
+        fn new() -> Self {
+            Self {
+                manifest: ExtensionManifest {
+                    name: "null".to_string(),
+                    version: "0.1.0".to_string(),
+                    capabilities: 0,
+                },
+            }
+        }
+    }
+    impl ForkProvider for NullProbe {
+        fn manifest(&self) -> &ExtensionManifest {
+            &self.manifest
+        }
+        fn fork(&self, _ctx: &crate::extensions::ForkContext<'_>) -> ForkDecision<'_> {
+            ForkDecision::Decline {
+                reason: "null probe",
+            }
+        }
+    }
+
+    /// W9 (F10b) — the fire-resistance guard PRECEDES the consult: a
+    /// fire-resistant player in lava is neither consulted nor damaged
+    /// (vanilla `LivingEntity.hurtServer` `IS_FIRE && FIRE_RESISTANCE`
+    /// → no damage, `LivingEntity.java:1259`; the engine-owned gate
+    /// outranks any replacement). Positive trigger: removing the effect
+    /// makes the SAME wiring consult and replace. DETECTS: consult moved
+    /// before the guard, gate skipped under a registration.
+    #[tokio::test]
+    async fn ext6g2_f10b_w9_fire_res_guard_precedes_the_consult() {
+        let mut site = HazardSite::new(Some(([9, 64, 8], Material::lava(0)))).await;
+        site.preset_in_lava();
+        site.index.apply_effect(
+            1,
+            EffectKind::FireResistance,
+            0,
+            200,
+            false,
+            false,
+            Instant::now(),
+        );
+        let probe = HazardProbe::new("w9", CAP_FORK_F10B);
+        probe.set(HazardFireDamageUpdate {
+            lava: Some(7.5),
+            in_fire: None,
+            burn: None,
+        });
+        site.register(&probe);
+        site.tick();
+        assert_eq!(probe.calls(), 0, "the guard precedes the consult");
+        assert_eq!(site.health(), 20.0, "no damage under fire resistance");
+        // The F10b consult is guarded; the F9 air site (unguarded, same
+        // pass) skips the F10b-only registrant — the ONLY counter
+        // movement under the guard.
+        let d = site.diagnostics();
+        assert_eq!(
+            d.counters,
+            ForkCounters {
+                consulted: 0,
+                replaced: 0,
+                declined: 0,
+                capability_skipped: 1,
+                conflicts: 0,
+            },
+            "the fire_res guard blocks the F10b consult"
+        );
+        assert_eq!(d.audit.len(), 1);
+        assert_eq!(d.audit[0].fork, 9);
+        // Positive trigger: the effect removed, the same wiring consults.
+        site.game
+            .lock()
+            .unwrap()
+            .effects
+            .remove(EffectKind::FireResistance);
+        site.tick();
+        assert_eq!(probe.calls(), 1, "the consult runs once the guard clears");
+        assert_eq!(site.health(), 12.5, "the replacement lands");
+        let d = site.diagnostics();
+        assert_eq!(d.counters.replaced, 1);
+        assert_eq!(
+            d.counters.capability_skipped, 3,
+            "two F9 air-site skips (both ticks) + the F5 skip"
+        );
+    }
 }

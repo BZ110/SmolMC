@@ -1567,13 +1567,16 @@ mod tests {
                 Material::Stone,
                 worn,
                 true,
-                &crate::effects::ActiveEffects::default()
+                &crate::effects::ActiveEffects::default(),
+                // EXT-6f F12: unwired = disabled identity (P3).
+                None
             ),
             gameplay::mining_progress(
                 Material::Stone,
                 Item::IronPickaxe,
                 true,
-                &crate::effects::ActiveEffects::default()
+                &crate::effects::ActiveEffects::default(),
+                None
             )
         );
     }

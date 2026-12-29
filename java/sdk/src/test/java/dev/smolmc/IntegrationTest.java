@@ -41,7 +41,9 @@ public final class IntegrationTest {
       parent = launched.directory();
       check(launched.process().isAlive(), "launch");
       check(s.hasControlGrant(), "grant");
-      // Schema 1.6: both known capability bits were requested; both are granted.
+      // Schema 1.7 (default operator policy): both known BASE capability
+      // bits were requested; both are granted (base bits are never
+      // operator-gated); fork bits would be denied by the default allowlist.
       check(s.grantedCapabilities() == 3, "granted capabilities");
       var t = get(s.templates().load("stone_flat"));
       error(Code.UNSUPPORTED_FEATURE, s.templates().load("anvil"));
@@ -116,6 +118,24 @@ public final class IntegrationTest {
         check(get(ungranted.capDeniedCount()) == before + 2, "cap-denied counter +2");
         check(get(s.capDeniedCount()) == before + 2, "counter is bridge-local and exact");
       }
+      // EXT-6h: schema 1.7 widens the capability fields to u32 and adds the
+      // operator grant policy. The launched server uses the default policy
+      // (deny), so fork-bit requests grant nothing — while base bits still
+      // grant and the fork-only peer is cap-denied on the command surface.
+      long beforeFork = get(s.capDeniedCount());
+      try (var forks =
+          MinecraftRustServer.attach(
+              parent.resolve("ipc"), "forks", "1.0.0", MinecraftRustServer.CAP_FORK_F10B)) {
+        check(forks.grantedCapabilities() == 0, "fork bits denied by default operator policy");
+        error(Code.PERMISSION_DENIED, forks.commands().register("nofork"));
+      }
+      check(get(s.capDeniedCount()) == beforeFork + 1, "fork-only denial counted exactly");
+      try (var base =
+          MinecraftRustServer.attach(
+              parent.resolve("ipc"), "base", "1.0.0", MinecraftRustServer.CAP_COMMAND_PROVIDE)) {
+        check(base.grantedCapabilities() == 2, "base capability unaffected by fork policy");
+        get(base.commands().register("baseok"));
+      }
       CompletableFuture<?>[] calls = new CompletableFuture<?>[32];
       for (int i = 0; i < calls.length; i++) calls[i] = s.worlds().resources(b);
       get(CompletableFuture.allOf(calls));
@@ -147,7 +167,7 @@ public final class IntegrationTest {
             "resume test child");
       }
       get(CompletableFuture.allOf(stalled.toArray(CompletableFuture<?>[]::new)));
-      check(MinecraftRustServer.API_VERSION.equals("0.8.0"), "api version");
+      check(MinecraftRustServer.API_VERSION.equals("0.9.0"), "api version");
       // Op 34 smoke: no native providers are registered by the server binary,
       // so the pull-only diagnostics snapshot is empty.
       var diag = get(s.extensionDiagnostics());
@@ -194,7 +214,7 @@ public final class IntegrationTest {
             .noneMatch(t -> t.isAlive() && t.getName().startsWith("smolmc-")),
         "owned SDK workers retired");
     System.out.println(
-        "PASS Java integration: launch/attach, schema 1.6 identity/grant, cap gate,"
+        "PASS Java integration: launch/attach, schema 1.7 identity/grant/fork-policy, cap gate,"
             + " op-34 diagnostics,"
             + " isolation/1000 edits/COW, lifecycle/stale IDs, errors, events/commands,"
             + " concurrent requests, reconnect, shutdown/restart");

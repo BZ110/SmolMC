@@ -71,6 +71,10 @@ impl<'a> Reader<'a> {
 pub fn u16(out: &mut Vec<u8>, v: u16) {
     out.extend(v.to_be_bytes());
 }
+/// EXT-6h: big-endian u32 writer for the schema 1.7 capability fields.
+pub fn u32(out: &mut Vec<u8>, v: u32) {
+    out.extend(v.to_be_bytes());
+}
 pub fn u64(out: &mut Vec<u8>, v: u64) {
     out.extend(v.to_be_bytes());
 }

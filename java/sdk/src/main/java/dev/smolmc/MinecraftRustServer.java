@@ -14,16 +14,37 @@ import java.util.concurrent.atomic.*;
 import java.util.function.*;
 
 /**
- * Optional local SmolMC SDK 0.8.0 (schema 1.6), Java 17+. Every operation is async. close()
+ * Optional local SmolMC SDK 0.9.0 (schema 1.7), Java 17+. Every operation is async. close()
  * disconnects this control peer; launched process ownership is separate. Dependent actions may run
  * on bounded completion workers or the attaching caller (standard CompletableFuture behavior).
  * Never block waiting for another SDK future inside such an action; compose with thenCompose
  * instead.
  */
 public final class MinecraftRustServer implements AutoCloseable {
-  public static final String API_VERSION = "0.8.0";
+  public static final String API_VERSION = "0.9.0";
+  /** Schema 1.7 known capability bits (bridge EXT-6h; u32 wire fields). */
+  public static final int CAP_TERRAIN_INTERCEPT = 1;
   /** Schema 1.6 known capability bit: the native command-provide gate (bridge EXT-7). */
   public static final int CAP_COMMAND_PROVIDE = 2;
+  /** Schema 1.7 fork capability bits 2..17 (one per fork site F1..F16). */
+  public static final int CAP_FORK_F1 = 1 << 2;
+  public static final int CAP_FORK_F2 = 1 << 3;
+  public static final int CAP_FORK_F3 = 1 << 4;
+  public static final int CAP_FORK_F4 = 1 << 5;
+  public static final int CAP_FORK_F5 = 1 << 6;
+  public static final int CAP_FORK_F6 = 1 << 7;
+  public static final int CAP_FORK_F7 = 1 << 8;
+  public static final int CAP_FORK_F8 = 1 << 9;
+  public static final int CAP_FORK_F9 = 1 << 10;
+  public static final int CAP_FORK_F10 = 1 << 11;
+  public static final int CAP_FORK_F11 = 1 << 12;
+  public static final int CAP_FORK_F12 = 1 << 13;
+  public static final int CAP_FORK_F13 = 1 << 14;
+  public static final int CAP_FORK_F14 = 1 << 15;
+  public static final int CAP_FORK_F15 = 1 << 16;
+  public static final int CAP_FORK_F16 = 1 << 17;
+  /** Schema 1.7 fork bit 18: the player-side lava/fire hazard split (EXT-6g2). */
+  public static final int CAP_FORK_F10B = 1 << 18;
   static final int MAX_FRAME = 131072, MAX_PENDING = 64;
 
   public enum Profile {
@@ -261,15 +282,16 @@ public final class MinecraftRustServer implements AutoCloseable {
   }
 
   /**
-   * Schema 1.6 attach with an explicit extension identity declaration (bounded name/version,
-   * requested capability bits). Empty identity is legal; the server grants only known capability
-   * bits.
+   * Schema 1.7 attach with an explicit extension identity declaration (bounded name/version,
+   * requested capability bits as a u32 mask). Empty identity is legal; the server grants only
+   * known capability bits (0..18), and fork bits (2..18) additionally require the server
+   * operator's explicit allowlist (startup `--bridge-allow-fork-caps`; default deny).
    */
   public static MinecraftRustServer attach(
       Path directory, String extensionName, String extensionVersion, int requestedCapabilities)
       throws IOException {
-    if (requestedCapabilities < 0 || requestedCapabilities > 0xFFFF)
-      throw new IllegalArgumentException("requested capabilities exceed u16");
+    if (requestedCapabilities < 0)
+      throw new IllegalArgumentException("requested capabilities must be a non-negative u32");
     Set<PosixFilePermission> perms = Files.getPosixFilePermissions(directory);
     if (perms.stream()
         .anyMatch(p -> p.name().startsWith("GROUP_") || p.name().startsWith("OTHERS_")))
@@ -311,13 +333,14 @@ public final class MinecraftRustServer implements AutoCloseable {
                 d.writeLong(1);
                 d.writeByte(0);
                 d.writeShort(1);
-                d.writeShort(6);
+                d.writeShort(7);
                 d.write(token);
-                // Schema 1.6 trailing identity declaration (bounded; empty
-                // is legal). Old peers never reach this layout.
+                // Schema 1.7 trailing identity declaration (bounded; empty
+                // is legal). The capability field widened to u32 in minor 7
+                // so fork bits 2..18 fit. Old peers never reach this layout.
                 putString(d, extensionName, 64);
                 putString(d, extensionVersion, 32);
-                d.writeShort(requestedCapabilities);
+                d.writeInt(requestedCapabilities);
               });
       try {
         writeFrame(socket, ByteBuffer.wrap(hello));
@@ -331,10 +354,10 @@ public final class MinecraftRustServer implements AutoCloseable {
       int status = r.u16();
       if (status != 0) throw error(status, r.string(1024));
       UUID id = r.uuid();
-      if (r.u16() != 1 || r.u16() != 6 || !r.string(32).equals(API_VERSION))
+      if (r.u16() != 1 || r.u16() != 7 || !r.string(32).equals(API_VERSION))
         throw new IOException("unsupported SDK/schema version");
       boolean control = r.u8() == 1;
-      int granted = r.u16();
+      int granted = r.u32();
       r.end();
       return new MinecraftRustServer(socket, id, control, granted);
     } catch (IOException | RuntimeException e) {
@@ -352,7 +375,7 @@ public final class MinecraftRustServer implements AutoCloseable {
     return launch(executable, "", "", CAP_COMMAND_PROVIDE);
   }
 
-  /** Launch with an explicit schema 1.6 extension identity declaration. */
+  /** Launch with an explicit schema 1.7 extension identity declaration. */
   public static LaunchedServer launch(
       Path executable, String extensionName, String extensionVersion, int requestedCapabilities)
       throws IOException {
@@ -441,7 +464,8 @@ public final class MinecraftRustServer implements AutoCloseable {
     return control;
   }
 
-  /** Schema 1.6: capability bits the server granted this peer (known bits only). */
+  /** Schema 1.7: capability bits the server granted this peer (known bits only;
+   *  fork bits require the server operator's explicit allowlist, default deny). */
   public int grantedCapabilities() {
     return grantedCapabilities;
   }
@@ -1168,6 +1192,12 @@ public final class MinecraftRustServer implements AutoCloseable {
 
     int u16() throws IOException {
       return data.readUnsignedShort();
+    }
+
+    /** Schema 1.7 capability fields: big-endian u32. The server only grants
+     *  documented bits 0..18, so the value never reaches sign-bit 31. */
+    int u32() throws IOException {
+      return data.readInt();
     }
 
     int i32() throws IOException {

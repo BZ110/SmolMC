@@ -2,6 +2,10 @@
 mod husbandry;
 use super::entities::WorldCtx;
 use super::*;
+use crate::extensions::{
+    EMPTY_AIR, EMPTY_CATALOG, EMPTY_DAMAGE, EMPTY_DURABILITY, EMPTY_FALL, EMPTY_HAZARD,
+    EMPTY_HUNGER, EMPTY_MINING, FireInput, ForkContext, ForkId, ForkPayload, ForkRegistry,
+};
 use smolmc_protocol_777::{
     items as wire,
     presence::{self, EntitySnapshot},
@@ -1414,7 +1418,14 @@ impl Mob {
         f64::from(self.next_random()) / (f64::from(u32::MAX) + 1.0)
     }
 
-    fn tick_fire(&mut self, now: Instant, sun: bool, water: bool, lava: bool) -> Option<f32> {
+    fn tick_fire(
+        &mut self,
+        now: Instant,
+        sun: bool,
+        water: bool,
+        lava: bool,
+        forks: &ForkRegistry,
+    ) -> Option<f32> {
         if self.kind.fire_immune() {
             // `Entity.isFireProof`: fire-immune mobs neither ignite nor
             // take lava/fire damage (`EntityTypes` `fireImmune()` builders;
@@ -1440,6 +1451,96 @@ impl Mob {
         } else {
             false
         };
+        // EXT-6d F10 — the single fork consult for this mob's fire/lava
+        // damage: after the existing guards (the fire-immune early return,
+        // the water extinguish, the lava/sun ignition and the %20
+        // decrement above), before the damage decision the provider
+        // replaces. Empty registry = disabled identity: one len check,
+        // zero allocation, no counter movement (the EXT-5 D6 pattern);
+        // the snapshot is built ONLY on the non-empty path (P8). The
+        // provider callback runs with the registry lock released (the Mob
+        // state is borrowed here — the callback sees the immutable
+        // snapshot only, the ForkProvider contract). Decline / validation
+        // failure / a foreign payload fall back to the vanilla computation
+        // below (P6).
+        let fork_damage: Option<f32> = if forks.is_empty() {
+            None
+        } else {
+            let input = FireInput {
+                fire_ticks: self.fire_ticks,
+                lava,
+                burn_hit: fire_hit,
+            };
+            forks
+                .consult(&ForkContext {
+                    fork: ForkId::F10,
+                    orbs: &[],
+                    thorns: &[],
+                    air: &EMPTY_AIR,
+                    // EXT-6d: the F10 site passes the empty per-fork
+                    // snapshots (the F13/F14/F9/F7 sites do the same).
+                    fall: &EMPTY_FALL,
+                    fire: &input,
+                    // EXT-6e: mechanical context growth only — the F10
+                    // inputs and computation are untouched (the ext6d
+                    // witnesses pin the fire behaviour).
+                    damage: &EMPTY_DAMAGE,
+                    // EXT-6f: mechanical context growth only — the F10
+                    // inputs and computation are untouched (the ext6d
+                    // witnesses pin the fire behaviour).
+                    durability: &EMPTY_DURABILITY,
+                    mining: &EMPTY_MINING,
+                    // EXT-6g: mechanical context growth only — the F10 site's inputs and
+                    // computation are untouched (the ext6g/ext6 witnesses pin them).
+                    hunger: &EMPTY_HUNGER,
+                    catalog: &EMPTY_CATALOG,
+                    // EXT-6g2: mechanical context growth only — the
+                    // untouched sites' inputs and computation stay pinned by
+                    // their own witnesses (the ext6a..ext6g evidence).
+                    hazard: &EMPTY_HAZARD,
+                })
+                .and_then(|payload| match payload {
+                    ForkPayload::FireDamage(update) => Some(update.damage),
+                    // The payload enum grew additively; a foreign variant
+                    // on an F10 consult deterministically runs the vanilla
+                    // computation (the site-side P5 boundary, the F13
+                    // unknown-id discipline).
+                    ForkPayload::OrbUpdates { .. }
+                    | ForkPayload::ThornsProcs { .. }
+                    | ForkPayload::Drowning(_)
+                    | ForkPayload::FallDamage(_)
+                    // EXT-6e: the payload enum grew additively; a foreign
+                    // variant on an F10 consult deterministically runs the
+                    // vanilla computation (the site-side P5 boundary).
+                    | ForkPayload::MeleeDamage(_)
+                    | ForkPayload::ArmorAbsorb(_)
+                    | ForkPayload::ProtectionAbsorb(_)
+                    | ForkPayload::Resistance(_)
+                    | ForkPayload::Absorption(_)
+                    | ForkPayload::DamageEvent(_)
+                    // EXT-6f: the payload enum grew additively; a foreign
+                    // variant on an F10 consult deterministically runs the
+                    // vanilla computation (the site-side P5 boundary).
+                    | ForkPayload::Knockback(_)
+                    | ForkPayload::Durability(_)
+                    | ForkPayload::MiningSpeed(_)
+                    | ForkPayload::Hunger(_)
+                    | ForkPayload::DamageType(_) => None,
+                    | ForkPayload::HazardFireDamage(_) => None,
+                })
+        };
+        if let Some(damage) = fork_damage {
+            // The validated replacement owns this tick's damage: the
+            // vanilla lava/burn decision below is SKIPPED for it.
+            // `damage` 0.0 means no damage this tick (the caller's
+            // `accepts_damage` `> 0.0` gate filters it exactly like the
+            // vanilla `None`). Engine-owned mechanisms stay: the
+            // fire_ticks decrement/ignition/extinguish state above, the
+            // on-fire flag sync, the hurt path and the `on_fire`/`lava`
+            // damage type at the caller (the F13 despawn-path / F9
+            // damage-type / F7 death-attribution precedents).
+            return Some(damage);
+        }
         if lava {
             Some(4.0)
         } else if fire_hit {
@@ -3989,7 +4090,8 @@ impl InstanceDir {
                 }
             }
             let burning_before = mob.fire_ticks > 0;
-            let fire_damage = mob.tick_fire(now, sun, in_water || in_rain, in_lava);
+            let fire_damage =
+                mob.tick_fire(now, sun, in_water || in_rain, in_lava, &self.metrics.forks);
             let burning = mob.fire_ticks > 0;
             // `Entity.baseTick` sets the shared flag from
             // `remainingFireTicks` BEFORE `aiStep`'s EXTINGUISH: a mob
@@ -5468,4 +5570,696 @@ fn stronger_mob_hit_during_the_cooldown_only_deals_the_difference() {
     assert_eq!(index.mobs.entities[&id].velocity, impulse);
     assert!(index.mob_hurt(id, 3.0, impulse, now + Duration::from_millis(500)));
     assert_eq!(index.mobs.entities[&id].health, 4.0);
+}
+
+/// EXT-6d site witnesses (F10 fire/lava): the fork consult inside
+/// `Mob::tick_fire` — replacement application, inactive byte-identity,
+/// Decline fallback, capability skip, payload-validation fallback,
+/// first-wins promotion, zero-resource identity, the fire-immune guard
+/// ordering and the foreign-variant boundary — driven synchronously
+/// through the real mob pass (no async waits; the lava fixture reuses
+/// the `ext6b_site_tests::AirSite` terrain-edit precedent).
+///
+/// VANILLA (analogue): `Entity.baseTick` (`unz/net/minecraft/world/entity/
+/// Entity.java:582-592`) — while `remainingFireTicks > 0` and not
+/// fire-immune, `% 20 == 0 && !isInLava()` deals `hurtServer(onFire,
+/// 1.0F)` BEFORE the per-tick decrement (`:590`); `Entity.lavaHurt`
+/// (`Entity.java:666-673`) deals `hurtServer(lava, 4.0F)` in lava;
+/// `Entity.lavaIgnite` (`:660-664`) + `igniteForSeconds(15)` (`:685-687`)
+/// set 300 fire ticks with max semantics (`igniteForTicks` `:689-695`);
+/// `Mob.burnUndead` (`Mob.java:540-554`) ignites sun-burners for 8 s
+/// (160 ticks). The 0.0-damage identity maps to the vanilla `None`
+/// through the caller's `accepts_damage` `> 0.0` gate (the
+/// `LivingEntity.hurtServer` damage-cooldown analogue,
+/// `LivingEntity.java:1292-1306`). The fork seam REPLACES the damage
+/// decision only behind [`crate::extensions::CAP_FORK_F10`]; the
+/// inactive path is pinned by the parity tests, which stay green with
+/// no registration (`entities/lifecycle_deep.rs`
+/// `cow_summoned_with_fire_nbt_burns_for_8_ticks_of_damage` — Fire:160
+/// → 8 on_fire hits of 1.0, health 10 → 2; `entities/mobs_deep.rs`
+/// `phantom_burns_in_daylight`; `entities/ent_stock_witness3.rs`
+/// `stock_cow_summoned_with_fire_nbt_burns_for_8_ticks_of_damage`).
+#[cfg(test)]
+mod ext6d_site_tests {
+    use super::*;
+    use crate::extensions::{
+        CAP_FORK_F10, CAP_FORK_F13, ExtensionManifest, FireDamageUpdate, FireInput,
+        ForkAuditOutcome, ForkDecision, ForkPayload, ForkProvider,
+    };
+    use smolmc_world::{BuiltinPreset, WorldProfile, collision::TerrainSnapshot, generate_world};
+    use std::sync::Mutex as StdMutex;
+    use std::sync::atomic::AtomicU64;
+
+    /// Configurable F10 probe: records every consult's fire snapshot and
+    /// returns the configured decision (Replace(FireDamage) / Decline /
+    /// a foreign-variant payload for the site-boundary witness).
+    struct FireProbe {
+        manifest: ExtensionManifest,
+        calls: AtomicU64,
+        damage: StdMutex<f32>,
+        decline: AtomicU64,
+        wrong_variant: AtomicU64,
+        last_fire: StdMutex<Option<FireInput>>,
+    }
+    impl FireProbe {
+        fn new(name: &str, capabilities: u32) -> Arc<Self> {
+            Arc::new(Self {
+                manifest: ExtensionManifest {
+                    name: name.to_string(),
+                    version: "0.1.0".to_string(),
+                    capabilities,
+                },
+                calls: AtomicU64::new(0),
+                damage: StdMutex::new(0.0),
+                decline: AtomicU64::new(0),
+                wrong_variant: AtomicU64::new(0),
+                last_fire: StdMutex::new(None),
+            })
+        }
+        fn set_damage(&self, damage: f32) {
+            *self.damage.lock().unwrap() = damage;
+        }
+        fn set_decline(&self) {
+            self.decline.store(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        fn set_wrong_variant(&self) {
+            self.wrong_variant
+                .store(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        fn calls(&self) -> u64 {
+            self.calls.load(std::sync::atomic::Ordering::Relaxed)
+        }
+        fn last_fire(&self) -> Option<FireInput> {
+            *self.last_fire.lock().unwrap()
+        }
+    }
+    impl ForkProvider for FireProbe {
+        fn manifest(&self) -> &ExtensionManifest {
+            &self.manifest
+        }
+        fn fork(&self, ctx: &ForkContext<'_>) -> ForkDecision<'_> {
+            self.calls
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            *self.last_fire.lock().unwrap() = Some(*ctx.fire);
+            if self.decline.load(std::sync::atomic::Ordering::Relaxed) != 0 {
+                return ForkDecision::Decline {
+                    reason: "ext6d probe decline",
+                };
+            }
+            if self
+                .wrong_variant
+                .load(std::sync::atomic::Ordering::Relaxed)
+                != 0
+            {
+                return ForkDecision::Replace(ForkPayload::OrbUpdates {
+                    updates: Vec::new(),
+                });
+            }
+            ForkDecision::Replace(ForkPayload::FireDamage(FireDamageUpdate {
+                damage: *self.damage.lock().unwrap(),
+            }))
+        }
+    }
+
+    /// The synchronous F10 pass fixture: one flat world, one joined
+    /// member and the `Arc<Metrics>` whose fork registry the site
+    /// consults. Mirrors the `ext6a_site_tests::Site` /
+    /// `ext6b_site_tests::AirSite` construction precedent. `lava_at`
+    /// places one lava source (the cow's feet cell) for the lava rows.
+    struct FireSite {
+        index: InstanceDir,
+        metrics: Arc<Metrics>,
+        _inbox: crate::replication::Inbox,
+    }
+    impl FireSite {
+        async fn new(lava_at: Option<[i32; 3]>) -> Self {
+            let (base, _) = generate_world(BuiltinPreset::Flat, 0).unwrap();
+            let now = Instant::now();
+            let spawn = [8.5, 64.0, 8.5];
+            let service = crate::Service::with_terrain_instances(
+                1,
+                WorldProfile::builder(),
+                base.clone(),
+                spawn,
+            )
+            .unwrap();
+            let handle = service.default_world().unwrap();
+            if let Some(pos) = lava_at {
+                service
+                    .worlds
+                    .edit_terrain(handle, vec![(pos, Material::lava(0))])
+                    .await
+                    .unwrap();
+            }
+            let membership = service.worlds.attach(1, handle).unwrap();
+            let mut state = gameplay::State::new(now, spawn);
+            state.terrain = Some(TerrainSnapshot {
+                base,
+                overlay: membership.terrain.borrow().clone(),
+            });
+            state.blocks = Some(gameplay::BlockOwner {
+                terrain: membership.terrain.clone(),
+                worlds: service.worlds.clone(),
+                handle,
+            });
+            let game: gameplay::Shared = Arc::new(SlotMutex::new(state));
+            let metrics = Arc::new(Metrics::default());
+            let mut index = InstanceDir::new(Arc::clone(&metrics));
+            let mut view = smolmc_world::ChunkView::default();
+            while let Some(chunk) = view.next_missing() {
+                assert!(view.insert(chunk));
+            }
+            let pose = EntitySnapshot {
+                position: [9.5, 64., 8.5],
+                rotation: [0.; 2],
+                on_ground: true,
+                crouching: false,
+                sprinting: false,
+            };
+            let ingress = pending(Replica {
+                state: pose,
+                view,
+                ready: true,
+                version: 0,
+                at: now,
+            });
+            let inbox = index
+                .join_with_game(
+                    1,
+                    1,
+                    Arc::new(Profile {
+                        uuid: [1; 16],
+                        name: "FireSite".into(),
+                        properties: Vec::new(),
+                    }),
+                    ingress,
+                    Some(game),
+                )
+                .unwrap();
+            Self {
+                index,
+                metrics,
+                _inbox: inbox,
+            }
+        }
+        fn spawn_cow(&mut self) -> i32 {
+            self.index
+                .sim_spawn_mob(MobKind::Cow, [2.5, 64.0, 0.5], None, None, Instant::now())
+                .unwrap()
+        }
+        fn spawn_blaze_no_ai(&mut self) -> i32 {
+            let id = self
+                .index
+                .sim_spawn_mob(MobKind::Blaze, [4.5, 64.0, 0.5], None, None, Instant::now())
+                .unwrap();
+            self.index.mobs.entities.get_mut(&id).unwrap().no_ai = true;
+            id
+        }
+        fn set_fire(&mut self, id: i32, ticks: i32) {
+            self.index.mobs.entities.get_mut(&id).unwrap().fire_ticks = ticks;
+        }
+        fn fire_ticks(&self, id: i32) -> i32 {
+            self.index.mobs.entities[&id].fire_ticks
+        }
+        fn health(&self, id: i32) -> f32 {
+            self.index.mobs.entities[&id].health
+        }
+        /// One mob-pass tick at an explicit `now` (the witnesses advance
+        /// it by ≥ 600 ms between damaging passes so every hit is
+        /// first-hit-fresh — the 500 ms `hurt_until` window
+        /// (`mobs.rs` `hurt_mob`) must not difference-clip them).
+        fn tick_at(&mut self, now: Instant) {
+            let ctx = self.index.world_ctx().unwrap();
+            self.index.sim_tick_mobs(&ctx, now);
+        }
+        fn diagnostics(&self) -> crate::extensions::ForkDiagnostics {
+            self.metrics.forks.diagnostics()
+        }
+        fn register(&self, probe: &Arc<FireProbe>) -> crate::extensions::ExtensionId {
+            self.metrics
+                .forks
+                .register(
+                    ExtensionManifest {
+                        name: probe.manifest.name.clone(),
+                        version: "1".into(),
+                        capabilities: probe.manifest.capabilities,
+                    },
+                    Arc::clone(probe) as Arc<dyn ForkProvider>,
+                )
+                .unwrap()
+        }
+    }
+
+    /// W1 — burn replacement applied with counter/audit exactness. The
+    /// cow enters the pass with `Fire:160` (the parity suite's summon
+    /// value); the payload's 3.5 lands exactly (vanilla would deal 1.0),
+    /// the engine-owned decrement still ran (160 → 159), and the
+    /// consult snapshot carried the post-decrement fire state.
+    /// DETECTS: replacement silently skipped, vanilla 1.0 leaking into
+    /// the replaced path, wrong counter/audit attribution.
+    #[tokio::test]
+    async fn ext6d_w1_fire_replacement_applied_with_counter_and_audit_exactness() {
+        let mut site = FireSite::new(None).await;
+        let cow = site.spawn_cow();
+        site.set_fire(cow, 160);
+        let probe = FireProbe::new("w1", CAP_FORK_F10);
+        probe.set_damage(3.5);
+        site.register(&probe);
+        let now = Instant::now();
+        site.tick_at(now);
+        assert_eq!(
+            site.health(cow),
+            6.5,
+            "the payload damage landed exactly (vanilla 1.0 would leave 9.0)"
+        );
+        assert_eq!(
+            site.fire_ticks(cow),
+            159,
+            "the engine-owned decrement ran under the replacement"
+        );
+        let diagnostics = site.diagnostics();
+        assert_eq!(diagnostics.counters.consulted, 1);
+        assert_eq!(diagnostics.counters.replaced, 1);
+        assert_eq!(diagnostics.counters.declined, 0);
+        assert_eq!(diagnostics.audit.len(), 1);
+        assert_eq!(diagnostics.audit[0].sequence, 1);
+        assert_eq!(diagnostics.audit[0].provider, 1);
+        assert_eq!(diagnostics.audit[0].fork, 10);
+        assert_eq!(
+            diagnostics.audit[0].outcome,
+            ForkAuditOutcome::Replaced { entries: 1 }
+        );
+        assert_eq!(diagnostics.audit[0].detail, "");
+        assert_eq!(probe.calls(), 1);
+        assert_eq!(
+            probe.last_fire(),
+            Some(FireInput {
+                fire_ticks: 159,
+                lava: false,
+                burn_hit: true,
+            }),
+            "the snapshot is the post-decrement fire state with the %20 hit"
+        );
+    }
+
+    /// W1b — lava replacement applied: the cow in lava ignites to 300
+    /// (engine-owned), the payload's 2.5 replaces the vanilla 4.0
+    /// `lavaHurt` decision, and the snapshot carried the lava trigger
+    /// with the suppressed burn hit (in-lava `%20` gate).
+    /// DETECTS: lava 4.0 leaking into the replaced path, wrong snapshot
+    /// trigger bits.
+    #[tokio::test]
+    async fn ext6d_w1b_lava_replacement_applied() {
+        let mut site = FireSite::new(Some([2, 64, 0])).await;
+        let cow = site.spawn_cow();
+        let probe = FireProbe::new("w1b", CAP_FORK_F10);
+        probe.set_damage(2.5);
+        site.register(&probe);
+        let now = Instant::now();
+        site.tick_at(now);
+        assert_eq!(
+            site.health(cow),
+            7.5,
+            "the payload lava damage landed exactly (vanilla 4.0 would leave 6.0)"
+        );
+        assert_eq!(
+            site.fire_ticks(cow),
+            299,
+            "the engine-owned lava ignition (300) + decrement ran"
+        );
+        let diagnostics = site.diagnostics();
+        assert_eq!(diagnostics.counters.consulted, 1);
+        assert_eq!(diagnostics.counters.replaced, 1);
+        assert_eq!(diagnostics.audit[0].fork, 10);
+        assert_eq!(
+            diagnostics.audit[0].outcome,
+            ForkAuditOutcome::Replaced { entries: 1 }
+        );
+        assert_eq!(
+            probe.last_fire(),
+            Some(FireInput {
+                fire_ticks: 299,
+                lava: true,
+                burn_hit: false,
+            }),
+            "the lava trigger replaces the burn cadence in the snapshot"
+        );
+    }
+
+    /// W2 — inactive byte-identity: with NO registration the pass is the
+    /// vanilla computation — the exact `Entity.baseTick` cadence (1.0 at
+    /// `remaining % 20 == 0`, per-tick decrement), the exact 4.0 lava
+    /// `lavaHurt`, the non-damage tick (no hurt at `% 20 != 0`), and the
+    /// registry stays at the disabled identity (all-zero counters).
+    /// The parity oracle is `entities/lifecycle_deep.rs`
+    /// `cow_summoned_with_fire_nbt_burns_for_8_ticks_of_damage` (the
+    /// 8-hit Fire:160 cadence), green unregistered.
+    /// DETECTS: fork code running while inactive, wrong cadence/amount.
+    #[tokio::test]
+    async fn ext6d_w2_inactive_registry_runs_the_vanilla_computation() {
+        let mut site = FireSite::new(None).await;
+        let cow = site.spawn_cow();
+        site.set_fire(cow, 160);
+        let mut now = Instant::now();
+        // 40 virtual ticks at the 50 ms parity cadence: hits at
+        // remaining 160 and 140 (the 20-tick cadence), 2 × 1.0.
+        for _ in 0..40 {
+            site.tick_at(now);
+            now += Duration::from_millis(50);
+        }
+        assert_eq!(
+            site.health(cow),
+            8.0,
+            "vanilla: 2 burn hits of 1.0 over 40 ticks (10 HP cow)"
+        );
+        assert_eq!(site.fire_ticks(cow), 120, "per-tick decrement 160 → 120");
+        // Negative row with positive trigger: a non-cadence tick deals
+        // nothing but the fire state provably exists (the decrement ran).
+        let other = site.spawn_cow();
+        site.set_fire(other, 159);
+        site.tick_at(now);
+        assert_eq!(site.health(other), 10.0, "no damage at % 20 != 0");
+        assert_eq!(site.fire_ticks(other), 158, "the fire path ran");
+        // Lava row: the vanilla 4.0 `lavaHurt` (a second site so the
+        // lava cell does not disturb the cadence rows).
+        let mut lava_site = FireSite::new(Some([2, 64, 0])).await;
+        let lava_cow = lava_site.spawn_cow();
+        lava_site.tick_at(Instant::now());
+        assert_eq!(
+            lava_site.health(lava_cow),
+            6.0,
+            "vanilla lava hurts 4.0 (Entity.lavaHurt)"
+        );
+        assert_eq!(lava_site.fire_ticks(lava_cow), 299);
+        let diagnostics = site.diagnostics();
+        assert_eq!(diagnostics.providers, 0);
+        assert_eq!(diagnostics.counters, Default::default());
+        assert!(diagnostics.audit.is_empty());
+        assert!(diagnostics.lifecycle.is_empty());
+    }
+
+    /// W3 — Decline fallback: a registered provider that Declines runs
+    /// the vanilla computation (exact 1.0, health 9.0 — the 99.0 payload
+    /// never lands) while the counters/audit record the decline.
+    /// DETECTS: a Decline that secretly replaces, missing audit.
+    #[tokio::test]
+    async fn ext6d_w3_decline_falls_back_to_vanilla() {
+        let mut site = FireSite::new(None).await;
+        let cow = site.spawn_cow();
+        site.set_fire(cow, 160);
+        let probe = FireProbe::new("w3", CAP_FORK_F10);
+        probe.set_damage(99.0);
+        probe.set_decline();
+        site.register(&probe);
+        site.tick_at(Instant::now());
+        assert_eq!(site.health(cow), 9.0, "the Decline payload never landed");
+        assert_eq!(probe.calls(), 1);
+        let diagnostics = site.diagnostics();
+        assert_eq!(diagnostics.counters.consulted, 1);
+        assert_eq!(diagnostics.counters.declined, 1);
+        assert_eq!(diagnostics.counters.replaced, 0);
+        assert_eq!(diagnostics.audit.len(), 1);
+        assert_eq!(diagnostics.audit[0].outcome, ForkAuditOutcome::Declined);
+        assert_eq!(diagnostics.audit[0].detail, "ext6d probe decline");
+        assert_eq!(diagnostics.audit[0].fork, 10);
+    }
+
+    /// W4 — capability skip at the site: a registrant WITHOUT
+    /// [`CAP_FORK_F10`] never runs; the skip is audited + counted and
+    /// the vanilla computation runs. Positive trigger: a granted
+    /// registrant consulted afterwards really replaces.
+    /// DETECTS: the cap bit ignored at the boundary.
+    #[tokio::test]
+    async fn ext6d_w4_capability_skip_at_the_site() {
+        let mut site = FireSite::new(None).await;
+        let cow = site.spawn_cow();
+        site.set_fire(cow, 160);
+        let skip = FireProbe::new("w4skip", CAP_FORK_F13);
+        skip.set_damage(99.0);
+        site.register(&skip);
+        site.tick_at(Instant::now());
+        assert_eq!(skip.calls(), 0, "the ungranted provider never runs");
+        assert_eq!(site.health(cow), 9.0, "vanilla ran");
+        let diagnostics = site.diagnostics();
+        assert_eq!(diagnostics.counters.capability_skipped, 1);
+        assert_eq!(diagnostics.counters.consulted, 0);
+        assert_eq!(diagnostics.audit.len(), 1);
+        assert_eq!(
+            diagnostics.audit[0].outcome,
+            ForkAuditOutcome::CapabilitySkipped
+        );
+        assert_eq!(diagnostics.audit[0].fork, 10);
+        // Positive trigger: the granted registrant replaces next pass.
+        let live = FireProbe::new("w4live", CAP_FORK_F10);
+        live.set_damage(2.0);
+        site.register(&live);
+        site.set_fire(cow, 160);
+        site.tick_at(Instant::now() + Duration::from_millis(600));
+        assert_eq!(live.calls(), 1);
+        assert_eq!(
+            site.health(cow),
+            7.0,
+            "the granted phase replaced (1.0 vanilla drop + 2.0 payload)"
+        );
+        assert_eq!(
+            skip.calls(),
+            0,
+            "the skip stays silent once a grantee exists"
+        );
+    }
+
+    /// W5 — first-wins + unregister promotion: the first F10 registrant
+    /// serves; the shadowed second never runs and is not re-audited per
+    /// consult; after unregistering the first, the second becomes
+    /// effective on the next pass; full revocation returns the site to
+    /// the vanilla computation. Negative with positive trigger: an
+    /// unknown id errors with no new lifecycle event.
+    /// DETECTS: first-wins inversion, promotion loss, lifecycle gap.
+    #[tokio::test]
+    async fn ext6d_w5_first_wins_and_unregister_promotion() {
+        let mut site = FireSite::new(None).await;
+        let cow = site.spawn_cow();
+        site.set_fire(cow, 160);
+        let first = FireProbe::new("first", CAP_FORK_F10);
+        first.set_damage(2.0);
+        let second = FireProbe::new("second", CAP_FORK_F10);
+        second.set_damage(3.0);
+        let id1 = site.register(&first);
+        let id2 = site.register(&second);
+        let t0 = Instant::now();
+        site.tick_at(t0);
+        assert_eq!(site.health(cow), 8.0, "the first registrant served (2.0)");
+        assert_eq!(first.calls(), 1);
+        assert_eq!(second.calls(), 0, "the shadowed claimant never runs");
+        assert_eq!(site.diagnostics().counters.conflicts, 1);
+        let audit = site.diagnostics().audit;
+        assert_eq!(audit.len(), 2);
+        assert_eq!(audit[0].outcome, ForkAuditOutcome::Conflict);
+        assert_eq!(audit[0].fork, 10);
+        assert_eq!(audit[1].outcome, ForkAuditOutcome::Replaced { entries: 1 });
+        // Promotion: unregister the first; the second serves next pass.
+        site.metrics.forks.unregister(id1).unwrap();
+        assert_eq!(
+            site.metrics
+                .forks
+                .unregister(crate::extensions::ExtensionId(u64::MAX)),
+            Err(crate::extensions::ExtensionError::UnknownExtension)
+        );
+        site.set_fire(cow, 160);
+        site.tick_at(t0 + Duration::from_millis(600));
+        assert_eq!(site.health(cow), 5.0, "the promoted claimant served (3.0)");
+        assert_eq!(second.calls(), 1, "the promoted claimant now serves");
+        // Full revocation: vanilla 1.0 resumes.
+        site.metrics.forks.unregister(id2).unwrap();
+        site.set_fire(cow, 160);
+        site.tick_at(t0 + Duration::from_millis(1200));
+        assert_eq!(site.health(cow), 4.0, "vanilla ran after full revocation");
+        let diagnostics = site.diagnostics();
+        assert_eq!(diagnostics.providers, 0);
+        assert_eq!(diagnostics.counters.replaced, 2);
+        assert_eq!(
+            diagnostics.counters.consulted, 2,
+            "the empty-registry pass after full revocation consults nothing"
+        );
+        assert_eq!(
+            diagnostics.lifecycle,
+            vec![
+                crate::extensions::LifecycleEvent {
+                    seq: 1,
+                    action: crate::extensions::LifecycleAction::Registered,
+                    id: id1.0,
+                    name: "first".into(),
+                },
+                crate::extensions::LifecycleEvent {
+                    seq: 2,
+                    action: crate::extensions::LifecycleAction::Registered,
+                    id: id2.0,
+                    name: "second".into(),
+                },
+                crate::extensions::LifecycleEvent {
+                    seq: 3,
+                    action: crate::extensions::LifecycleAction::Revoked,
+                    id: id1.0,
+                    name: "first".into(),
+                },
+                crate::extensions::LifecycleEvent {
+                    seq: 4,
+                    action: crate::extensions::LifecycleAction::Revoked,
+                    id: id2.0,
+                    name: "second".into(),
+                },
+            ]
+        );
+    }
+
+    /// W6 — payload validation fails closed at the site: NaN and
+    /// negative damage are declined at the boundary and the cow runs the
+    /// vanilla computation (exact 1.0); a valid payload then replaces.
+    /// DETECTS: validation arm dropped, bound inverted.
+    #[tokio::test]
+    async fn ext6d_w6_invalid_payload_falls_back_to_vanilla() {
+        let mut site = FireSite::new(None).await;
+        let cow = site.spawn_cow();
+        site.set_fire(cow, 160);
+        let probe = FireProbe::new("w6", CAP_FORK_F10);
+        site.register(&probe);
+        let t0 = Instant::now();
+        // NaN → declined at the boundary; vanilla 1.0 lands.
+        probe.set_damage(f32::NAN);
+        site.tick_at(t0);
+        assert_eq!(site.health(cow), 9.0, "NaN declined → vanilla ran");
+        // Negative → declined; vanilla 1.0 lands again (fresh pass).
+        site.set_fire(cow, 160);
+        probe.set_damage(-1.0);
+        site.tick_at(t0 + Duration::from_millis(600));
+        assert_eq!(site.health(cow), 8.0, "negative declined → vanilla ran");
+        // Valid → replaces (the positive trigger after the negatives).
+        site.set_fire(cow, 160);
+        probe.set_damage(2.5);
+        site.tick_at(t0 + Duration::from_millis(1200));
+        assert_eq!(site.health(cow), 5.5, "the valid payload replaced");
+        let diagnostics = site.diagnostics();
+        assert_eq!(diagnostics.counters.declined, 2);
+        assert_eq!(diagnostics.counters.replaced, 1);
+        assert_eq!(diagnostics.counters.consulted, 3);
+        assert!(
+            diagnostics
+                .audit
+                .iter()
+                .filter(|e| e.outcome == ForkAuditOutcome::Declined)
+                .all(|e| e.detail == "payload oversized or non-finite" && e.fork == 10)
+        );
+    }
+
+    /// W7 — zero-resource + disabled identity: the empty registry is the
+    /// disabled identity (vanilla + all-zero counters); a 0.0-damage
+    /// replacement runs no hurt (the `accepts_damage` gate) while the
+    /// registry still counts + audits it; churn back to zero providers
+    /// returns the site to vanilla. The facade half (owned_tasks/timers
+    /// stay 0 with providers registered) is pinned fork-agnostically in
+    /// `worlds.rs::ext6a_tests` (the registry is one for all forks).
+    /// DETECTS: counter movement on the empty path, 0.0 leaking hurt.
+    #[tokio::test]
+    async fn ext6d_w7_zero_resource_identity() {
+        let mut site = FireSite::new(None).await;
+        let cow = site.spawn_cow();
+        site.set_fire(cow, 160);
+        // Empty registry: vanilla + zero counters.
+        site.tick_at(Instant::now());
+        assert_eq!(site.health(cow), 9.0, "vanilla ran unregistered");
+        let diagnostics = site.diagnostics();
+        assert_eq!(diagnostics.providers, 0);
+        assert_eq!(diagnostics.counters, Default::default());
+        assert!(diagnostics.audit.is_empty());
+        // 0.0 replacement: no hurt this tick, engine state still moved.
+        let probe = FireProbe::new("w7", CAP_FORK_F10);
+        probe.set_damage(0.0);
+        let id = site.register(&probe);
+        site.set_fire(cow, 160);
+        site.tick_at(Instant::now() + Duration::from_millis(600));
+        assert_eq!(
+            site.health(cow),
+            9.0,
+            "0.0 means no damage (the accepts_damage gate)"
+        );
+        assert_eq!(site.fire_ticks(cow), 159);
+        assert_eq!(probe.calls(), 1);
+        assert_eq!(site.diagnostics().counters.replaced, 1);
+        // Churn back: unregister → vanilla resumes, providers 0.
+        site.metrics.forks.unregister(id).unwrap();
+        site.set_fire(cow, 160);
+        site.tick_at(Instant::now() + Duration::from_millis(1200));
+        assert_eq!(site.health(cow), 8.0, "vanilla resumed after revocation");
+        let diagnostics = site.diagnostics();
+        assert_eq!(diagnostics.providers, 0);
+        assert_eq!(diagnostics.counters.consulted, 1);
+    }
+
+    /// W8 — the fire-immune guard PRECEDES the consult: a blaze with
+    /// `Fire:160` is cleared by the guard without any consult or damage,
+    /// while a co-spawned cow consults (positive trigger that the site
+    /// itself is live). DETECTS: consult moved before the guard.
+    #[tokio::test]
+    async fn ext6d_w8_fire_immune_guard_precedes_the_consult() {
+        let mut site = FireSite::new(None).await;
+        let blaze = site.spawn_blaze_no_ai();
+        site.set_fire(blaze, 160);
+        let cow = site.spawn_cow();
+        site.set_fire(cow, 160);
+        let probe = FireProbe::new("w8", CAP_FORK_F10);
+        probe.set_damage(0.5);
+        site.register(&probe);
+        site.tick_at(Instant::now());
+        assert_eq!(
+            site.fire_ticks(blaze),
+            0,
+            "the guard cleared the fire-immune blaze"
+        );
+        assert_eq!(site.health(blaze), 20.0, "the blaze took no damage");
+        assert_eq!(probe.calls(), 1, "only the cow consulted");
+        assert_eq!(site.health(cow), 9.5, "the cow took the 0.5 payload");
+        assert_eq!(
+            probe.last_fire(),
+            Some(FireInput {
+                fire_ticks: 159,
+                lava: false,
+                burn_hit: true,
+            }),
+            "the snapshot is the cow's, never the blaze's"
+        );
+    }
+
+    /// W9 — a foreign payload variant on the F10 consult deterministically
+    /// runs the vanilla computation while the registry still validates +
+    /// counts the returned payload at the boundary (the ext6b_w8 /
+    /// ext6c deviation ③ semantics). DETECTS: the site match arm
+    /// misrouting the foreign variant.
+    #[tokio::test]
+    async fn ext6d_w9_foreign_payload_variant_runs_vanilla() {
+        let mut site = FireSite::new(None).await;
+        let cow = site.spawn_cow();
+        site.set_fire(cow, 160);
+        let probe = FireProbe::new("w9", CAP_FORK_F10);
+        probe.set_damage(99.0);
+        probe.set_wrong_variant();
+        site.register(&probe);
+        site.tick_at(Instant::now());
+        assert_eq!(
+            site.health(cow),
+            9.0,
+            "the foreign OrbUpdates payload ran vanilla (1.0)"
+        );
+        assert_eq!(probe.calls(), 1);
+        let diagnostics = site.diagnostics();
+        assert_eq!(diagnostics.counters.consulted, 1);
+        assert_eq!(
+            diagnostics.counters.replaced, 1,
+            "the registry counted the validated foreign payload"
+        );
+        assert_eq!(diagnostics.audit[0].fork, 10);
+        assert_eq!(
+            diagnostics.audit[0].outcome,
+            ForkAuditOutcome::Replaced { entries: 0 }
+        );
+    }
 }

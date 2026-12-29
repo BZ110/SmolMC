@@ -1,5 +1,9 @@
 //! Bounded world-local physics for arrows, gravity blocks, and primed TNT.
 use super::*;
+use crate::extensions::{
+    EMPTY_AIR, EMPTY_CATALOG, EMPTY_DAMAGE, EMPTY_DURABILITY, EMPTY_FALL, EMPTY_FIRE, EMPTY_HAZARD,
+    EMPTY_HUNGER, EMPTY_MINING, ForkContext, ForkId, ForkPayload, OrbInput, OrbUpdate,
+};
 use smolmc_protocol_777::{
     items as wire,
     presence::{self, EntitySnapshot},
@@ -1357,6 +1361,102 @@ impl InstanceDir {
         // Entity list order (spawn order): the older orb scans for merges
         // first, so the survivor is always the lower id.
         ids.sort_unstable();
+        // EXT-6a F13 — the single fork consult for this pass: after the
+        // batch guards (id collection + sort), before the per-orb
+        // computation the provider replaces. Empty registry = disabled
+        // identity: one len check, zero allocation, no counter movement
+        // (the EXT-5 D6 pattern); the snapshot Vec is built ONLY on the
+        // non-empty path (P8). The provider callback runs with the
+        // registry lock released; Decline / validation failure fall back
+        // to the vanilla computation below (P6), and unknown ids in a
+        // returned payload are ignored deterministically (P5 boundary).
+        let fork_updates: Vec<OrbUpdate> = if self.metrics.forks.is_empty() {
+            Vec::new()
+        } else {
+            let snapshot: Vec<OrbInput> = ids
+                .iter()
+                .map(|&id| {
+                    let orb = &self.sim.orbs[&id];
+                    OrbInput {
+                        id,
+                        position: orb.position,
+                        velocity: orb.velocity,
+                        lifetime: orb.age,
+                    }
+                })
+                .collect();
+            self.metrics
+                .forks
+                .consult(&ForkContext {
+                    fork: ForkId::F13,
+                    orbs: &snapshot,
+                    // EXT-6b: mechanical context growth only — the F13
+                    // pilot's inputs and computation are untouched (the
+                    // new per-fork snapshots are empty here; the ext6a
+                    // witnesses pin the orb behaviour).
+                    thorns: &[],
+                    air: &EMPTY_AIR,
+                    // EXT-6c: mechanical context growth only — the F13
+                    // inputs and computation are untouched (the ext6a
+                    // witnesses pin the orb behaviour).
+                    fall: &EMPTY_FALL,
+                    // EXT-6d: mechanical context growth only — the F13
+                    // inputs and computation are untouched (the ext6a
+                    // witnesses pin the orb behaviour).
+                    fire: &EMPTY_FIRE,
+                    // EXT-6e: mechanical context growth only — the F13
+                    // inputs and computation are untouched (the ext6a
+                    // witnesses pin the orb behaviour).
+                    damage: &EMPTY_DAMAGE,
+                    // EXT-6f: mechanical context growth only — the F13
+                    // inputs and computation are untouched (the ext6a
+                    // witnesses pin the orb behaviour).
+                    durability: &EMPTY_DURABILITY,
+                    mining: &EMPTY_MINING,
+                    // EXT-6g: mechanical context growth only — the F13 site's inputs and
+                    // computation are untouched (the ext6g/ext6 witnesses pin them).
+                    hunger: &EMPTY_HUNGER,
+                    catalog: &EMPTY_CATALOG,
+                    // EXT-6g2: mechanical context growth only — the
+                    // untouched sites' inputs and computation stay pinned by
+                    // their own witnesses (the ext6a..ext6g evidence).
+                    hazard: &EMPTY_HAZARD,
+                })
+                .map(|payload| match payload {
+                    ForkPayload::OrbUpdates { updates } => updates,
+                    // EXT-6b: the payload enum grew additively; a non-orb
+                    // payload on an F13 consult deterministically runs the
+                    // vanilla computation (no orb replacement).
+                    ForkPayload::ThornsProcs { .. } | ForkPayload::Drowning(_) => Vec::new(),
+                    // EXT-6c: the payload enum grew additively; a non-orb
+                    // payload on an F13 consult deterministically runs the
+                    // vanilla computation (no orb replacement).
+                    ForkPayload::FallDamage(_) => Vec::new(),
+                    // EXT-6d: the payload enum grew additively; a non-orb
+                    // payload on an F13 consult deterministically runs the
+                    // vanilla computation (no orb replacement).
+                    ForkPayload::FireDamage(_) => Vec::new(),
+                    // EXT-6e: the payload enum grew additively; a non-orb
+                    // payload on an F13 consult deterministically runs the
+                    // vanilla computation (no orb replacement).
+                    ForkPayload::MeleeDamage(_)
+                    | ForkPayload::ArmorAbsorb(_)
+                    | ForkPayload::ProtectionAbsorb(_)
+                    | ForkPayload::Resistance(_)
+                    | ForkPayload::Absorption(_)
+                    | ForkPayload::DamageEvent(_)
+                    // EXT-6f: the payload enum grew additively; a non-orb
+                    // payload on an F13 consult deterministically runs the
+                    // vanilla computation (no orb replacement).
+                    | ForkPayload::Knockback(_)
+                    | ForkPayload::Durability(_)
+                    | ForkPayload::MiningSpeed(_)
+                    | ForkPayload::Hunger(_)
+                    | ForkPayload::DamageType(_) => Vec::new(),
+                    | ForkPayload::HazardFireDamage(_) => Vec::new(),
+                })
+                .unwrap_or_default()
+        };
         for id in ids {
             let Some(mut orb) = self.sim.orbs.get(&id).cloned() else {
                 continue;
@@ -1364,86 +1464,112 @@ impl InstanceDir {
             // `Entity.commonTick` increments `tickCount` before `tick`.
             orb.tick_count += 1;
             // `ExperienceOrb.tick` (lines 153-156): `age` increments once
-            // per tick; `age >= 6000` (LIFETIME) discards the orb.
+            // per tick; `age >= 6000` (LIFETIME) discards the orb. The
+            // guard runs BEFORE the fork replacement: a consulted payload
+            // cannot resurrect an orb that expired this tick.
             orb.age += 1;
             if orb.age >= 6000 {
                 self.sim.orbs.remove(&id);
                 self.sim_despawn(id, orb.viewers);
                 continue;
             }
-            // `followNearbyPlayer` (lines 166-185): keep the cached
-            // follower while it stays a tracked, non-spectator, alive
-            // player within 8 blocks (`distanceToSqr > 64` rescans via
-            // `getNearestPlayer(this, 8.0)`); steer toward the player's
-            // eye line with `normalize(delta) * power² * 0.1`,
-            // `power = 1 - distance / 8`.
-            orb.follower = orb
-                .follower
-                .filter(|&f| self.orb_follower_ok(f, orb.position));
-            if orb.follower.is_none() {
-                orb.follower = self.orb_nearest_player(orb.position);
-            }
-            if let Some(f) = orb.follower {
-                let p = self.members[&f]
-                    .pending
-                    .lock()
-                    .unwrap()
-                    .latest
-                    .state
-                    .position;
-                let delta = [
-                    p[0] - orb.position[0],
-                    p[1] + 0.81 - orb.position[1],
-                    p[2] - orb.position[2],
-                ];
-                let len = delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2];
-                if len > 0.0 {
-                    let dist = len.sqrt();
-                    let power = 1.0 - dist / 8.0;
-                    let k = power * power * 0.1 / dist;
-                    for (velocity, delta) in orb.velocity.iter_mut().zip(delta) {
-                        *velocity += delta * k;
-                    }
+            // EXT-6a F13: a validated replacement owns this orb's
+            // computation for the tick — the vanilla attraction/gravity/
+            // move/drag block below is SKIPPED for it. `lifetime`
+            // replaces `age` (the vanilla LIFETIME threshold still applies
+            // to the stored value on the next tick); `collected` discards
+            // the orb through the same despawn path as the lifetime
+            // discard (pilot semantics: XP granting stays engine-owned).
+            let update = fork_updates.iter().find(|u| u.id == id);
+            let mut moved = false;
+            let replaced = if let Some(u) = update {
+                orb.position = u.position;
+                orb.velocity = u.velocity;
+                orb.age = u.lifetime;
+                if u.collected {
+                    self.sim.orbs.remove(&id);
+                    self.sim_despawn(id, orb.viewers);
+                    continue;
                 }
-            }
-            // `tick` (lines 112-148): gravity 0.03 while not colliding
-            // (`Entity.applyGravity` + `getDefaultGravity` 0.03, skipped
-            // with `NoGravity`), move with ground resolution, then the
-            // 0.98 air drag. LIMIT: the ground-friction multiplier and
-            // the fall-speed bounce are not modelled.
-            if !orb.no_gravity {
-                orb.velocity[1] -= 0.03;
-            }
-            let b = Aabb {
-                min: [
-                    orb.position[0] - 0.25,
-                    orb.position[1],
-                    orb.position[2] - 0.25,
-                ],
-                max: [
-                    orb.position[0] + 0.25,
-                    orb.position[1] + 0.5,
-                    orb.position[2] + 0.25,
-                ],
+                true
+            } else {
+                false
             };
-            let moved = match smolmc_world::collision::resolve_box(b, orb.velocity, false, |p| {
-                ctx.terrain.block(p)
-            }) {
-                Some(r) => {
-                    let mut moved = false;
-                    for axis in 0..3 {
-                        orb.position[axis] += r.delta[axis];
-                        moved |= r.delta[axis] != 0.0;
-                        if (r.delta[axis] - orb.velocity[axis]).abs() > 1e-7 {
-                            orb.velocity[axis] = 0.;
+            if !replaced {
+                // `followNearbyPlayer` (lines 166-185): keep the cached
+                // follower while it stays a tracked, non-spectator, alive
+                // player within 8 blocks (`distanceToSqr > 64` rescans via
+                // `getNearestPlayer(this, 8.0)`); steer toward the player's
+                // eye line with `normalize(delta) * power² * 0.1`,
+                // `power = 1 - distance / 8`.
+                orb.follower = orb
+                    .follower
+                    .filter(|&f| self.orb_follower_ok(f, orb.position));
+                if orb.follower.is_none() {
+                    orb.follower = self.orb_nearest_player(orb.position);
+                }
+                if let Some(f) = orb.follower {
+                    let p = self.members[&f]
+                        .pending
+                        .lock()
+                        .unwrap()
+                        .latest
+                        .state
+                        .position;
+                    let delta = [
+                        p[0] - orb.position[0],
+                        p[1] + 0.81 - orb.position[1],
+                        p[2] - orb.position[2],
+                    ];
+                    let len = delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2];
+                    if len > 0.0 {
+                        let dist = len.sqrt();
+                        let power = 1.0 - dist / 8.0;
+                        let k = power * power * 0.1 / dist;
+                        for (velocity, delta) in orb.velocity.iter_mut().zip(delta) {
+                            *velocity += delta * k;
                         }
                     }
-                    moved
                 }
-                None => false,
-            };
-            for v in &mut orb.velocity {
-                *v *= 0.98;
+                // `tick` (lines 112-148): gravity 0.03 while not colliding
+                // (`Entity.applyGravity` + `getDefaultGravity` 0.03, skipped
+                // with `NoGravity`), move with ground resolution, then the
+                // 0.98 air drag. LIMIT: the ground-friction multiplier and
+                // the fall-speed bounce are not modelled.
+                if !orb.no_gravity {
+                    orb.velocity[1] -= 0.03;
+                }
+                let b = Aabb {
+                    min: [
+                        orb.position[0] - 0.25,
+                        orb.position[1],
+                        orb.position[2] - 0.25,
+                    ],
+                    max: [
+                        orb.position[0] + 0.25,
+                        orb.position[1] + 0.5,
+                        orb.position[2] + 0.25,
+                    ],
+                };
+                moved = match smolmc_world::collision::resolve_box(b, orb.velocity, false, |p| {
+                    ctx.terrain.block(p)
+                }) {
+                    Some(r) => {
+                        let mut moved = false;
+                        for axis in 0..3 {
+                            orb.position[axis] += r.delta[axis];
+                            moved |= r.delta[axis] != 0.0;
+                            if (r.delta[axis] - orb.velocity[axis]).abs() > 1e-7 {
+                                orb.velocity[axis] = 0.;
+                            }
+                        }
+                        moved
+                    }
+                    None => false,
+                };
+                for v in &mut orb.velocity {
+                    *v *= 0.98;
+                }
             }
             // Persist the tick's state BEFORE the merge scan (the scan
             // mutates the survivor's count/age in place: vanilla
@@ -1456,11 +1582,17 @@ impl InstanceDir {
                 stored.tick_count = orb.tick_count;
                 stored.age = orb.age;
             }
-            // `scanForMerges` (192-204) on `tickCount % 20 == 1`.
+            // `scanForMerges` (192-204) on `tickCount % 20 == 1`. Engine
+            // lifecycle (commonTick/merge scheduling), not part of the
+            // replaced computation: a replaced orb's position still
+            // participates in the merge scan.
             if orb.tick_count % 20 == 1 {
                 self.orb_scan_merges(id);
             }
-            if moved {
+            // A replaced orb always changed state by fiat: emit the
+            // position + velocity packets unconditionally (the vanilla
+            // path emits only when the move changed the position).
+            if moved || replaced {
                 let snapshot = EntitySnapshot {
                     position: orb.position,
                     rotation: [0.; 2],
@@ -5155,4 +5287,581 @@ fn splash_ray_entry(from: [f64; 3], to: [f64; 3], b: ([f64; 3], [f64; 3])) -> Op
         from[1] + (to[1] - from[1]) * tmin,
         from[2] + (to[2] - from[2]) * tmin,
     ])
+}
+
+/// EXT-6a site witnesses (F13 pilot): the fork consult inside
+/// `sim_tick_experience_orbs` — replacement application, inactive
+/// byte-identity, Decline fallback and payload-validation fallback —
+/// driven synchronously through the real pass (no async waits).
+///
+/// VANILLA (analogue): `ExperienceOrb.tick` (`unz/net/minecraft/world/
+/// entity/ExperienceOrb.java:107`) — age increments per tick, LIFETIME
+/// 6000 discards (:34), gravity 0.03 (`getDefaultGravity` :102),
+/// air drag 0.98 (`getAirDrag` :162), `followNearbyPlayer` attraction
+/// within 8 blocks (:166). The fork seam REPLACES that computation
+/// only behind [`crate::extensions::CAP_FORK_F13`]; the inactive path is
+/// pinned by the parity tests (`entities/lifecycle_deep.rs`
+/// `experience_orb_discards_after_6000_ticks_when_not_approached` and
+/// the orb rows of the known-28 set), which stay green with no
+/// registration.
+#[cfg(test)]
+mod ext6a_site_tests {
+    use super::*;
+    use crate::extensions::{
+        CAP_FORK_F13, ExtensionManifest, ForkAuditOutcome, ForkDecision, ForkPayload, ForkProvider,
+        OrbInput, OrbUpdate,
+    };
+    use smolmc_world::{BuiltinPreset, WorldProfile, collision::TerrainSnapshot, generate_world};
+    use std::sync::Mutex as StdMutex;
+    use std::sync::atomic::AtomicU64;
+
+    /// Configurable F13 probe: records every consult's batch and returns
+    /// the configured decision (Replace(updates) / Decline).
+    struct ForkProbe {
+        manifest: ExtensionManifest,
+        calls: AtomicU64,
+        batches: StdMutex<Vec<Vec<OrbInput>>>,
+        updates: StdMutex<Vec<OrbUpdate>>,
+        decline: AtomicU64,
+    }
+    impl ForkProbe {
+        fn new(name: &str, capabilities: u32) -> Arc<Self> {
+            Arc::new(Self {
+                manifest: ExtensionManifest {
+                    name: name.to_string(),
+                    version: "0.1.0".to_string(),
+                    capabilities,
+                },
+                calls: AtomicU64::new(0),
+                batches: StdMutex::new(Vec::new()),
+                updates: StdMutex::new(Vec::new()),
+                decline: AtomicU64::new(0),
+            })
+        }
+        fn set_updates(&self, updates: Vec<OrbUpdate>) {
+            *self.updates.lock().unwrap() = updates;
+        }
+        fn set_decline(&self) {
+            self.decline.store(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        fn calls(&self) -> u64 {
+            self.calls.load(std::sync::atomic::Ordering::Relaxed)
+        }
+    }
+    impl ForkProvider for ForkProbe {
+        fn manifest(&self) -> &ExtensionManifest {
+            &self.manifest
+        }
+        fn fork(&self, ctx: &ForkContext<'_>) -> ForkDecision<'_> {
+            self.calls
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            self.batches.lock().unwrap().push(ctx.orbs.to_vec());
+            if self.decline.load(std::sync::atomic::Ordering::Relaxed) != 0 {
+                return ForkDecision::Decline {
+                    reason: "site probe decline",
+                };
+            }
+            ForkDecision::Replace(ForkPayload::OrbUpdates {
+                updates: self.updates.lock().unwrap().clone(),
+            })
+        }
+    }
+
+    /// The synchronous pass fixture: one flat world, one joined member
+    /// with live gameplay state (the `world_ctx` precondition), and the
+    /// `Arc<Metrics>` whose fork registry the site consults. Mirrors the
+    /// `combat/fluid_tests.rs` construction precedent.
+    struct Site {
+        index: InstanceDir,
+        metrics: Arc<Metrics>,
+        _inbox: crate::replication::Inbox,
+    }
+    impl Site {
+        fn new() -> Self {
+            let (base, _) = generate_world(BuiltinPreset::Flat, 0).unwrap();
+            let now = Instant::now();
+            let spawn = [8.5, 64.0, 8.5];
+            let service = crate::Service::with_terrain_instances(
+                1,
+                WorldProfile::builder(),
+                base.clone(),
+                spawn,
+            )
+            .unwrap();
+            let handle = service.default_world().unwrap();
+            let membership = service.worlds.attach(1, handle).unwrap();
+            let mut state = gameplay::State::new(now, spawn);
+            state.terrain = Some(TerrainSnapshot {
+                base,
+                overlay: membership.terrain.borrow().clone(),
+            });
+            state.blocks = Some(gameplay::BlockOwner {
+                terrain: membership.terrain.clone(),
+                worlds: service.worlds.clone(),
+                handle,
+            });
+            let game: gameplay::Shared = Arc::new(SlotMutex::new(state));
+            let metrics = Arc::new(Metrics::default());
+            let mut index = InstanceDir::new(Arc::clone(&metrics));
+            let mut view = smolmc_world::ChunkView::default();
+            while let Some(chunk) = view.next_missing() {
+                assert!(view.insert(chunk));
+            }
+            let pose = EntitySnapshot {
+                position: [9.5, 64., 8.5],
+                rotation: [0.; 2],
+                on_ground: true,
+                crouching: false,
+                sprinting: false,
+            };
+            let ingress = pending(Replica {
+                state: pose,
+                view,
+                ready: true,
+                version: 0,
+                at: now,
+            });
+            let inbox = index
+                .join_with_game(
+                    1,
+                    1,
+                    Arc::new(Profile {
+                        uuid: [1; 16],
+                        name: "OrbSite".into(),
+                        properties: Vec::new(),
+                    }),
+                    ingress,
+                    Some(game),
+                )
+                .unwrap();
+            Self {
+                index,
+                metrics,
+                _inbox: inbox,
+            }
+        }
+        fn spawn_orb(&mut self, pos: [f64; 3]) -> i32 {
+            let before: Vec<i32> = self.index.sim.orbs.keys().copied().collect();
+            assert!(
+                self.index
+                    .sim_spawn_experience_orb(pos, 5, 1, 0, false, None)
+            );
+            let after: Vec<i32> = self.index.sim.orbs.keys().copied().collect();
+            after.into_iter().find(|id| !before.contains(id)).unwrap()
+        }
+        fn tick(&mut self) {
+            let ctx = self.index.world_ctx().unwrap();
+            self.index.sim_tick_experience_orbs(&ctx, Instant::now());
+        }
+        fn orb(&self, id: i32) -> ExperienceOrbSim {
+            self.index.sim.orbs.get(&id).cloned().unwrap()
+        }
+        fn diagnostics(&self) -> crate::extensions::ForkDiagnostics {
+            self.metrics.forks.diagnostics()
+        }
+    }
+
+    /// W1 — orb replacement applied with counter/audit exactness. Three
+    /// orbs: the first gets a full replacement (position/velocity/lifetime
+    /// land exactly; no drag/gravity/attraction runs on it), the second
+    /// has no update (vanilla physics still runs — positive trigger that
+    /// the replacement is per-orb), the third is `collected` (discarded
+    /// through the despawn path). The consult snapshot is the pre-tick
+    /// batch in id order.
+    /// DETECTS: replacement silently skipped, drag applied to replaced
+    /// orbs, per-orb updates leaking into the vanilla path, wrong counter
+    /// attribution.
+    #[test]
+    fn ext6a_w1_orb_replacement_applied_with_counter_and_audit_exactness() {
+        let mut site = Site::new();
+        let a = site.spawn_orb([8.5, 70., 8.5]);
+        let b = site.spawn_orb([12.5, 70., 8.5]);
+        let c = site.spawn_orb([16.5, 70., 8.5]);
+        let probe = ForkProbe::new("w1", CAP_FORK_F13);
+        probe.set_updates(vec![
+            OrbUpdate {
+                id: a,
+                position: [100., 70., 100.],
+                velocity: [1., 2., 3.],
+                lifetime: 42,
+                collected: false,
+            },
+            OrbUpdate {
+                id: c,
+                position: [0.; 3],
+                velocity: [0.; 3],
+                lifetime: 0,
+                collected: true,
+            },
+        ]);
+        site.metrics
+            .forks
+            .register(
+                ExtensionManifest {
+                    name: "w1".into(),
+                    version: "1".into(),
+                    capabilities: CAP_FORK_F13,
+                },
+                Arc::clone(&probe) as Arc<dyn ForkProvider>,
+            )
+            .unwrap();
+        site.tick();
+        // Orb a: the provider's values land exactly (no 0.98 drag, no
+        // 0.03 gravity, no attraction — the replaced computation never
+        // ran); `lifetime` replaced `age` with NO engine increment.
+        let orb_a = site.orb(a);
+        assert_eq!(orb_a.position, [100., 70., 100.]);
+        assert_eq!(orb_a.velocity, [1., 2., 3.]);
+        assert_eq!(orb_a.age, 42);
+        assert_eq!(orb_a.tick_count, 1, "commonTick bookkeeping still runs");
+        // Orb b: no update → vanilla physics ran (positive trigger).
+        let orb_b = site.orb(b);
+        assert_eq!(orb_b.age, 1);
+        assert!(
+            orb_b.velocity[1] < -0.03,
+            "vanilla gravity+attraction ran on the un-replaced orb: {:?}",
+            orb_b.velocity
+        );
+        // Orb c: collected → discarded through the despawn path.
+        assert!(
+            !site.index.sim.orbs.contains_key(&c),
+            "collected=true discards the orb this tick"
+        );
+        // Counter/audit exactness: ONE consult per pass, one Replaced
+        // entry carrying the payload size; the snapshot was the pre-tick
+        // batch (ages 0) in id order.
+        let diagnostics = site.diagnostics();
+        assert_eq!(diagnostics.counters.consulted, 1);
+        assert_eq!(diagnostics.counters.replaced, 1);
+        assert_eq!(diagnostics.counters.declined, 0);
+        assert_eq!(diagnostics.audit.len(), 1);
+        assert_eq!(diagnostics.audit[0].sequence, 1);
+        assert_eq!(diagnostics.audit[0].provider, 1);
+        assert_eq!(diagnostics.audit[0].fork, 13);
+        assert_eq!(
+            diagnostics.audit[0].outcome,
+            ForkAuditOutcome::Replaced { entries: 2 }
+        );
+        assert_eq!(probe.calls(), 1);
+        let batch = probe.batches.lock().unwrap().clone();
+        assert_eq!(batch.len(), 1);
+        assert_eq!(
+            batch[0].iter().map(|o| o.id).collect::<Vec<_>>(),
+            vec![a, b, c],
+            "the snapshot is the pre-tick batch in id order"
+        );
+        assert!(batch[0].iter().all(|o| o.lifetime == 0));
+        assert_eq!(batch[0][0].position, [8.5, 70., 8.5]);
+    }
+
+    /// W2 — inactive byte-identity: with NO registration the pass is the
+    /// vanilla computation (exact integers + the exact trajectory), and
+    /// the registry stays at the disabled identity (all-zero counters).
+    /// The parity oracle for this path is the existing orb test
+    /// (`lifecycle_deep.rs:605`), which stays green in the full suite.
+    #[test]
+    fn ext6a_w2_inactive_registry_runs_the_vanilla_computation() {
+        let mut site = Site::new();
+        let orb = site.spawn_orb([8.5, 70., 8.5]);
+        for _ in 0..5 {
+            site.tick();
+        }
+        let final_state = site.orb(orb);
+        // Exact vanilla increments: age 0→5, tick_count 0→5 (no fork ran).
+        assert_eq!(final_state.age, 5);
+        assert_eq!(final_state.tick_count, 5);
+        // Positive trigger: the physics actually ran (free fall from y=70:
+        // after 5 ticks the orb is strictly lower and moving down).
+        assert!(
+            final_state.position[1] < 70.0 && final_state.velocity[1] < 0.0,
+            "vanilla gravity ran: pos={:?} vel={:?}",
+            final_state.position,
+            final_state.velocity
+        );
+        let diagnostics = site.diagnostics();
+        assert_eq!(diagnostics.providers, 0);
+        assert_eq!(diagnostics.counters, Default::default());
+        assert!(diagnostics.audit.is_empty());
+        assert!(diagnostics.lifecycle.is_empty());
+    }
+
+    /// W3 — Decline fallback + byte-identity: a registered provider that
+    /// Declines runs the vanilla computation; the trajectory is EXACTLY
+    /// the unregistered baseline (same bits, same order) while the
+    /// counters/audit record the decline.
+    #[test]
+    fn ext6a_w3_decline_falls_back_to_a_byte_identical_vanilla_run() {
+        let mut site = Site::new();
+        // Baseline: unregistered run (the W2 trajectory, 5 ticks).
+        let baseline_id = site.spawn_orb([8.5, 70., 8.5]);
+        for _ in 0..5 {
+            site.tick();
+        }
+        let baseline = site.orb(baseline_id);
+        // Registered Decline run: a fresh orb at the same spawn must
+        // reproduce the baseline bits exactly.
+        let probe = ForkProbe::new("w3", CAP_FORK_F13);
+        probe.set_decline();
+        site.metrics
+            .forks
+            .register(
+                ExtensionManifest {
+                    name: "w3".into(),
+                    version: "1".into(),
+                    capabilities: CAP_FORK_F13,
+                },
+                Arc::clone(&probe) as Arc<dyn ForkProvider>,
+            )
+            .unwrap();
+        let orb = site.spawn_orb([8.5, 70., 8.5]);
+        for _ in 0..5 {
+            site.tick();
+        }
+        let declined = site.orb(orb);
+        assert_eq!(declined.position, baseline.position);
+        assert_eq!(declined.velocity, baseline.velocity);
+        assert_eq!(declined.age, baseline.age);
+        assert_eq!(declined.tick_count, baseline.tick_count);
+        assert_eq!(probe.calls(), 5, "one consult per pass");
+        let diagnostics = site.diagnostics();
+        assert_eq!(diagnostics.counters.consulted, 5);
+        assert_eq!(diagnostics.counters.declined, 5);
+        assert_eq!(diagnostics.counters.replaced, 0);
+        assert!(
+            diagnostics
+                .audit
+                .iter()
+                .all(|e| e.outcome == ForkAuditOutcome::Declined
+                    && e.detail == "site probe decline"
+                    && e.fork == 13)
+        );
+        assert_eq!(diagnostics.audit.len(), 5);
+        // Positive trigger that the Decline payload never touched ANY orb
+        // in the batch: the pre-existing elder orb kept the vanilla
+        // trajectory (5 + 5 ticks of age, never zero-replaced). A Decline
+        // that secretly replaces (N5 mutation) lands here.
+        let elder = site.orb(baseline_id);
+        assert_eq!(
+            elder.age, 10,
+            "the elder orb aged vanilla through the decline phase"
+        );
+        assert!(elder.position != [0.; 3], "no orb was zero-replaced");
+    }
+
+    /// W6 (site half) — payload validation fails closed: a NaN velocity
+    /// in the payload is declined at the boundary and the orb runs the
+    /// vanilla computation. A co-spawned control orb (no update targets
+    /// it) pins the exact vanilla continuation in the same passes: the
+    /// declined orb's state must be bit-identical to the control's.
+    #[test]
+    fn ext6a_w6_invalid_payload_falls_back_to_vanilla() {
+        let mut site = Site::new();
+        let orb_id = site.spawn_orb([8.5, 70., 8.5]);
+        let control = site.spawn_orb([8.5, 70., 8.5]);
+        for _ in 0..3 {
+            site.tick();
+        }
+        let probe = ForkProbe::new("w6", CAP_FORK_F13);
+        probe.set_updates(vec![OrbUpdate {
+            id: orb_id,
+            position: [0.; 3],
+            velocity: [f64::NAN, 0., 0.],
+            lifetime: 0,
+            collected: false,
+        }]);
+        site.metrics
+            .forks
+            .register(
+                ExtensionManifest {
+                    name: "w6".into(),
+                    version: "1".into(),
+                    capabilities: CAP_FORK_F13,
+                },
+                Arc::clone(&probe) as Arc<dyn ForkProvider>,
+            )
+            .unwrap();
+        site.tick();
+        let orb = site.orb(orb_id);
+        let control_state = site.orb(control);
+        // The declined payload never touched the trajectory: the vanilla
+        // computation continued (exact bits vs the in-fixture control).
+        assert_eq!(orb.position, control_state.position);
+        assert_eq!(orb.velocity, control_state.velocity);
+        assert_eq!(orb.age, control_state.age);
+        assert_eq!(orb.age, 4);
+        let diagnostics = site.diagnostics();
+        assert_eq!(diagnostics.counters.declined, 1);
+        assert_eq!(diagnostics.counters.replaced, 0);
+        assert_eq!(diagnostics.counters.consulted, 1);
+        assert_eq!(diagnostics.audit[0].outcome, ForkAuditOutcome::Declined);
+        assert_eq!(
+            diagnostics.audit[0].detail,
+            "payload oversized or non-finite"
+        );
+    }
+
+    /// W5 (site half) — first-wins + unregister promotion: the first F13
+    /// registrant serves; the shadowed second never runs and is not
+    /// re-audited per consult; after unregistering the first, the second
+    /// becomes effective on the next pass (deterministic promotion).
+    #[test]
+    fn ext6a_w5_first_wins_and_unregister_promotion() {
+        let mut site = Site::new();
+        let orb = site.spawn_orb([8.5, 70., 8.5]);
+        let first = ForkProbe::new("first", CAP_FORK_F13);
+        let second = ForkProbe::new("second", CAP_FORK_F13);
+        first.set_updates(vec![OrbUpdate {
+            id: orb,
+            position: [200., 80., 200.],
+            velocity: [0.; 3],
+            lifetime: 11,
+            collected: false,
+        }]);
+        second.set_updates(vec![OrbUpdate {
+            id: orb,
+            position: [300., 90., 300.],
+            velocity: [0.; 3],
+            lifetime: 22,
+            collected: false,
+        }]);
+        let id1 = site
+            .metrics
+            .forks
+            .register(
+                ExtensionManifest {
+                    name: "first".into(),
+                    version: "1".into(),
+                    capabilities: CAP_FORK_F13,
+                },
+                Arc::clone(&first) as Arc<dyn ForkProvider>,
+            )
+            .unwrap();
+        let id2 = site
+            .metrics
+            .forks
+            .register(
+                ExtensionManifest {
+                    name: "second".into(),
+                    version: "1".into(),
+                    capabilities: CAP_FORK_F13,
+                },
+                Arc::clone(&second) as Arc<dyn ForkProvider>,
+            )
+            .unwrap();
+        site.tick();
+        let state = site.orb(orb);
+        assert_eq!(state.position, [200., 80., 200.]);
+        assert_eq!(state.age, 11);
+        assert_eq!(first.calls(), 1);
+        assert_eq!(second.calls(), 0, "the shadowed claimant never runs");
+        assert_eq!(site.diagnostics().counters.conflicts, 1);
+        // The ring holds the one Conflict (registration) + the Replaced
+        // (consult) — the conflict is never re-audited per consult.
+        let audit = site.diagnostics().audit;
+        assert_eq!(audit.len(), 2);
+        assert_eq!(audit[0].outcome, ForkAuditOutcome::Conflict);
+        assert_eq!(audit[1].outcome, ForkAuditOutcome::Replaced { entries: 1 });
+        // Promotion: unregister the first; the second serves next pass.
+        site.metrics.forks.unregister(id1).unwrap();
+        // Negative with positive trigger: unknown id errors, no new event.
+        assert_eq!(
+            site.metrics
+                .forks
+                .unregister(crate::extensions::ExtensionId(u64::MAX)),
+            Err(crate::extensions::ExtensionError::UnknownExtension)
+        );
+        site.tick();
+        let state = site.orb(orb);
+        assert_eq!(state.position, [300., 90., 300.]);
+        assert_eq!(state.age, 22);
+        assert_eq!(second.calls(), 1, "the promoted claimant now serves");
+        // Revoking the second returns the site to the vanilla computation.
+        site.metrics.forks.unregister(id2).unwrap();
+        site.tick();
+        let state = site.orb(orb);
+        assert!(
+            state.position != [300., 90., 300.],
+            "vanilla ran after full revocation"
+        );
+        assert!(state.velocity[1] < 0.0);
+        let diagnostics = site.diagnostics();
+        assert_eq!(diagnostics.providers, 0);
+        assert_eq!(diagnostics.counters.replaced, 2);
+        assert_eq!(
+            diagnostics.counters.consulted, 2,
+            "the empty-registry pass after full revocation consults nothing"
+        );
+        assert_eq!(
+            diagnostics.lifecycle,
+            vec![
+                crate::extensions::LifecycleEvent {
+                    seq: 1,
+                    action: crate::extensions::LifecycleAction::Registered,
+                    id: id1.0,
+                    name: "first".into(),
+                },
+                crate::extensions::LifecycleEvent {
+                    seq: 2,
+                    action: crate::extensions::LifecycleAction::Registered,
+                    id: id2.0,
+                    name: "second".into(),
+                },
+                crate::extensions::LifecycleEvent {
+                    seq: 3,
+                    action: crate::extensions::LifecycleAction::Revoked,
+                    id: id1.0,
+                    name: "first".into(),
+                },
+                crate::extensions::LifecycleEvent {
+                    seq: 4,
+                    action: crate::extensions::LifecycleAction::Revoked,
+                    id: id2.0,
+                    name: "second".into(),
+                },
+            ]
+        );
+    }
+
+    /// W7 (site half) — zero-resource + disabled identity: with a provider
+    /// registered and firing, the instance adds no tasks/timers (the
+    /// facade half — `world_resources` — is pinned in `worlds.rs::
+    /// ext6a_tests`), and a capability-less registration never consults
+    /// (the skip is audited once per pass, vanilla runs).
+    #[test]
+    fn ext6a_w7_capability_skip_at_the_site_leaves_vanilla_untouched() {
+        let mut site = Site::new();
+        let orb = site.spawn_orb([8.5, 70., 8.5]);
+        let probe = ForkProbe::new("w7", 0);
+        probe.set_updates(vec![OrbUpdate {
+            id: orb,
+            position: [999.; 3],
+            velocity: [9.; 3],
+            lifetime: 500,
+            collected: false,
+        }]);
+        site.metrics
+            .forks
+            .register(
+                ExtensionManifest {
+                    name: "w7".into(),
+                    version: "1".into(),
+                    capabilities: 0,
+                },
+                Arc::clone(&probe) as Arc<dyn ForkProvider>,
+            )
+            .unwrap();
+        site.tick();
+        assert_eq!(probe.calls(), 0, "the ungranted provider never runs");
+        let state = site.orb(orb);
+        assert_eq!(state.age, 1);
+        assert!(state.position[1] < 70.0, "vanilla physics ran");
+        let diagnostics = site.diagnostics();
+        assert_eq!(diagnostics.counters.capability_skipped, 1);
+        assert_eq!(diagnostics.counters.consulted, 0);
+        assert_eq!(diagnostics.audit.len(), 1);
+        assert_eq!(
+            diagnostics.audit[0].outcome,
+            ForkAuditOutcome::CapabilitySkipped
+        );
+    }
 }

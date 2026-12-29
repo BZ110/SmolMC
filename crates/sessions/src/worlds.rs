@@ -2826,3 +2826,210 @@ mod ext4_tests {
         assert_eq!(ring.last().unwrap().seq, 160);
     }
 }
+
+/// EXT-6a facade witnesses: the Service-level fork registration seam
+/// (P2 T1 in-process trusted), the EXT-4 D2 lifecycle ring, first-wins
+/// conflict auditing at the facade boundary, and the zero-resource
+/// accounting (P8 / W7) with providers registered. The consult-side
+/// promotion and the byte-identity witnesses live in
+/// `replication/entities.rs::ext6a_site_tests` and
+/// `extensions.rs::fork_tests`.
+#[cfg(test)]
+mod ext6a_tests {
+    use super::*;
+    use crate::extensions::{
+        CAP_FORK_F13, ExtensionError, ExtensionManifest, ForkAuditOutcome, ForkContext,
+        ForkDecision, ForkDiagnostics, ForkProvider, LifecycleAction, LifecycleEvent,
+    };
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    struct ForkProbe {
+        manifest: ExtensionManifest,
+        calls: AtomicU64,
+    }
+    impl ForkProbe {
+        fn new(name: &str, capabilities: u32) -> Arc<Self> {
+            Arc::new(Self {
+                manifest: ExtensionManifest {
+                    name: name.to_string(),
+                    version: "0.1.0".to_string(),
+                    capabilities,
+                },
+                calls: AtomicU64::new(0),
+            })
+        }
+    }
+    impl ForkProvider for ForkProbe {
+        fn manifest(&self) -> &ExtensionManifest {
+            &self.manifest
+        }
+        fn fork(&self, _ctx: &ForkContext<'_>) -> ForkDecision<'_> {
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            ForkDecision::Decline {
+                reason: "facade probe",
+            }
+        }
+    }
+    fn manifest(name: &str, capabilities: u32) -> ExtensionManifest {
+        ExtensionManifest {
+            name: name.to_string(),
+            version: "1".to_string(),
+            capabilities,
+        }
+    }
+    fn lifecycle(seq: u64, action: LifecycleAction, id: u64, name: &str) -> LifecycleEvent {
+        LifecycleEvent {
+            seq,
+            action,
+            id,
+            name: name.to_string(),
+        }
+    }
+    fn service() -> crate::Service {
+        crate::Service::new().unwrap()
+    }
+
+    /// W5 (facade half): two F13 registrations — the second is admitted
+    /// but shadowed (conflict audited + counted once), the lifecycle ring
+    /// carries Registered/Revoked with the minted ids, and an unknown-id
+    /// unregister errors with no new event (negative with positive
+    /// trigger: the valid unregister emits its Revoked).
+    #[test]
+    fn ext6a_w5_facade_first_wins_conflict_and_lifecycle() {
+        let service = service();
+        let first = ForkProbe::new("fA", CAP_FORK_F13);
+        let second = ForkProbe::new("fB", CAP_FORK_F13);
+        let id1 = service
+            .register_fork_provider(
+                manifest("fA", CAP_FORK_F13),
+                Arc::clone(&first) as Arc<dyn ForkProvider>,
+            )
+            .unwrap();
+        let id2 = service
+            .register_fork_provider(
+                manifest("fB", CAP_FORK_F13),
+                Arc::clone(&second) as Arc<dyn ForkProvider>,
+            )
+            .unwrap();
+        let diagnostics = service.fork_diagnostics();
+        assert_eq!(diagnostics.providers, 2);
+        assert_eq!(diagnostics.counters.conflicts, 1);
+        assert_eq!(diagnostics.audit.len(), 1);
+        assert_eq!(diagnostics.audit[0].outcome, ForkAuditOutcome::Conflict);
+        assert_eq!(diagnostics.audit[0].provider, id2.0);
+        assert_eq!(diagnostics.audit[0].fork, 13);
+        assert_eq!(diagnostics.audit[0].detail, "first registration wins");
+        assert_eq!(
+            diagnostics.lifecycle,
+            vec![
+                lifecycle(1, LifecycleAction::Registered, id1.0, "fA"),
+                lifecycle(2, LifecycleAction::Registered, id2.0, "fB"),
+            ]
+        );
+        // Negative with positive trigger: unknown id errors, no new event;
+        // the valid unregister emits exactly its Revoked.
+        assert_eq!(
+            service.unregister_fork_provider(crate::extensions::ExtensionId(u64::MAX)),
+            Err(ExtensionError::UnknownExtension)
+        );
+        assert_eq!(service.fork_diagnostics().lifecycle.len(), 2);
+        service.unregister_fork_provider(id1).unwrap();
+        let ring = service.fork_diagnostics().lifecycle;
+        assert_eq!(
+            ring.last().unwrap(),
+            &lifecycle(3, LifecycleAction::Revoked, id1.0, "fA")
+        );
+        assert_eq!(ring.len(), 3);
+        assert_eq!(service.fork_diagnostics().providers, 1);
+    }
+
+    /// W7 (facade half): the disabled identity is all-zero before any
+    /// registration, and a registered (firing-capable) provider adds no
+    /// world tasks or timers — across world churn the registry survives
+    /// (the ext4-w6 pattern) with accounting still zero.
+    #[test]
+    fn ext6a_w7_facade_zero_resource_and_disabled_identity() {
+        let service = service();
+        let empty: ForkDiagnostics = service.fork_diagnostics();
+        assert_eq!(empty.providers, 0);
+        assert_eq!(empty.counters, Default::default());
+        assert!(empty.audit.is_empty());
+        assert!(empty.lifecycle.is_empty());
+        let world = service.create_world().unwrap();
+        let before = service.world_resources(world).unwrap();
+        assert_eq!(before.owned_tasks + before.owned_timers, 0);
+        let probe = ForkProbe::new("zero", CAP_FORK_F13);
+        let id = service
+            .register_fork_provider(
+                manifest("zero", CAP_FORK_F13),
+                Arc::clone(&probe) as Arc<dyn ForkProvider>,
+            )
+            .unwrap();
+        let after = service.world_resources(world).unwrap();
+        assert_eq!(
+            after.owned_tasks + after.owned_timers,
+            0,
+            "fork providers own no tasks or timers"
+        );
+        // Churn: create/edit/destroy worlds with the provider registered —
+        // accounting stays zero and the registry survives.
+        for round in 0..8 {
+            let w = service.create_world().unwrap();
+            service
+                .edit_world(w, [round % 16, 0, round], smolmc_world::Material::Air)
+                .unwrap();
+            let r = service.world_resources(w).unwrap();
+            assert_eq!(r.owned_tasks + r.owned_timers, 0);
+            service.destroy_world(w).unwrap();
+        }
+        assert_eq!(service.fork_diagnostics().providers, 1);
+        service.unregister_fork_provider(id).unwrap();
+        assert_eq!(service.fork_diagnostics().providers, 0);
+        service.destroy_world(world).unwrap();
+    }
+
+    /// The registry holder inside `Metrics` is the one the directory task
+    /// clones (the EXT-5 D3 standalone pattern): the facade and the site
+    /// see one registry per Service — a registration through the facade
+    /// is visible to `ForkRegistry::is_empty` consumers immediately.
+    #[test]
+    fn ext6a_facade_registry_is_shared_and_budget_enforced() {
+        let service = service();
+        assert!(service.metrics.forks.is_empty());
+        let probe = ForkProbe::new("shared", CAP_FORK_F13);
+        let shared_id = service
+            .register_fork_provider(
+                manifest("shared", CAP_FORK_F13),
+                Arc::clone(&probe) as Arc<dyn ForkProvider>,
+            )
+            .unwrap();
+        assert!(!service.metrics.forks.is_empty());
+        // Budget: fill to MAX_FORK_PROVIDERS through the facade; the next
+        // registration fails closed (the registry-level boundary witness
+        // in extensions.rs::fork_tests pins id density).
+        let mut ids = vec![shared_id];
+        while service.fork_diagnostics().providers < crate::extensions::MAX_FORK_PROVIDERS {
+            let p = ForkProbe::new("fill", CAP_FORK_F13);
+            ids.push(
+                service
+                    .register_fork_provider(
+                        manifest("fill", CAP_FORK_F13),
+                        Arc::clone(&p) as Arc<dyn ForkProvider>,
+                    )
+                    .unwrap(),
+            );
+        }
+        let overflow = ForkProbe::new("overflow", CAP_FORK_F13);
+        assert_eq!(
+            service.register_fork_provider(
+                manifest("overflow", CAP_FORK_F13),
+                Arc::clone(&overflow) as Arc<dyn ForkProvider>,
+            ),
+            Err(ExtensionError::ForkBudget)
+        );
+        for id in ids {
+            service.unregister_fork_provider(id).unwrap();
+        }
+        assert_eq!(service.fork_diagnostics().providers, 0);
+    }
+}

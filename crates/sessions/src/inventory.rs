@@ -236,7 +236,7 @@ pub(crate) fn pickup_all(
     }
     changed
 }
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Inventory {
     pub slots: [Item; 46],
     pub potion_kinds: [u8; 46],
@@ -251,11 +251,37 @@ pub struct Inventory {
     /// Window-0 remote-view mirror (CUR-01): 46 slots + cursor at 46.
     /// PLACEHOLDER until the first authoritative sync marks it.
     pub(crate) remote: [RemoteView; 47],
+    /// EXT-6f F11: the fork registry handle the [`Inventory::hurt_equipment`]
+    /// durability consult sees. `None` = unwired = disabled identity (P3);
+    /// the Service wires the shared registry at join (lib.rs `play_inner`,
+    /// next to the `State.forks` wiring). The registry lock is never held
+    /// across a provider callback (the [`crate::extensions::ForkRegistry`]
+    /// contract).
+    pub(crate) forks: Option<std::sync::Arc<crate::extensions::ForkRegistry>>,
 }
 /// `LivingEntity.onEquippedItemBroken` slots.
 pub(crate) const BROKE_MAINHAND: u8 = 1;
 pub(crate) const BROKE_OFFHAND: u8 = 2;
 const BROKE_ARMOR: [u8; 4] = [4, 8, 16, 32];
+/// EXT-6f: manual `Debug` — the `forks` registry handle is not `Debug`
+/// (the registry holds `Arc<dyn ForkProvider>`); the field prints as a
+/// wired marker only, keeping the derive's shape for every other field.
+impl std::fmt::Debug for Inventory {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Inventory")
+            .field("slots", &self.slots)
+            .field("potion_kinds", &self.potion_kinds)
+            .field("cursor", &self.cursor)
+            .field("selected", &self.selected)
+            .field("revision", &self.revision)
+            .field("crafting", &self.crafting)
+            .field("drag", &self.drag)
+            .field("broken", &self.broken)
+            .field("remote", &self.remote)
+            .field("forks", &self.forks.as_ref().map(|_| "registry"))
+            .finish()
+    }
+}
 impl Default for Inventory {
     fn default() -> Self {
         let mut slots = [Item::Empty; 46];
@@ -275,6 +301,7 @@ impl Default for Inventory {
             drag: DragState::default(),
             broken: 0,
             remote: [RemoteView::Placeholder; 47],
+            forks: None,
         }
     }
 }
@@ -703,6 +730,104 @@ impl Inventory {
     /// `damage_resistant` holder set; the wear itself runs through
     /// `processDurabilityChange` (Unbreaking).
     fn hurt_equipment(&mut self, damage: f32, range: std::ops::Range<usize>, type_id: i32) {
+        // EXT-6f F11 — the single fork consult for this equipment-wear
+        // event: after the existing inputs (the damage/type/slot-count
+        // snapshot), before the replaced computation below (the
+        // `(int)max(1, damage/4)` cost + `process_durability` Unbreaking
+        // wear, `LivingEntity.doHurtEquipment`,
+        // `unz/net/minecraft/world/entity/LivingEntity.java:2006-2023`;
+        // `ItemStack.hurtAndBreak` → `processDurabilityChange`,
+        // `ItemStack.java:458-468`). Empty registry = disabled identity:
+        // one len check, zero allocation, no counter movement (the EXT-5
+        // D6 pattern); the snapshot is built ONLY on the non-empty path
+        // (P8). The provider callback runs with the registry lock released
+        // (the ForkProvider contract: immutable snapshot only). Decline /
+        // validation failure / a foreign payload fall back to the vanilla
+        // computation below (P6). Engine-owned mechanisms stay: the
+        // per-slot `damage_on_hurt` + `can_be_hurt_by` gates, the break
+        // detection, the `BROKE_ARMOR` bits and the changed notification
+        // (the F5 gate / F13 despawn-path precedents). The menu's
+        // `enchant.rs:295` citation is the subsumed Unbreaking
+        // computation, not a second consult site (the frozen
+        // single-consult-per-fork rule); `wear_main` tool wear is a
+        // separate event with no shared caller (the EXT-6d F10
+        // partial-coverage precedent — documented in the ext-slice13
+        // REPORT).
+        // EXT-6g2 F-1 parity fix (the frozen user decision of
+        // 2026-12-28): vanilla gates the WHOLE wear body on
+        // `damage > 0.0F` BEFORE the per-slot loop
+        // (`LivingEntity.doHurtEquipment`,
+        // `unz/net/minecraft/world/entity/LivingEntity.java:2006-2008`) —
+        // a 0-damage hit wears nothing. The port previously applied
+        // `(damage/4).max(1)` unconditionally (a pre-existing divergence,
+        // identical on main). The gate is engine-owned and precedes the
+        // F11 consult below (the consult-after-guards discipline), so it
+        // applies regardless of any replacement: at `damage <= 0.` (NaN
+        // included — the float compare fails exactly like vanilla's) no
+        // wear runs and no consult happens. The fork consult semantics
+        // for `damage > 0.` are UNCHANGED (the Replace payload still owns
+        // the wear when granted).
+        // `damage > 0.` is false for NaN too — the float compare fails
+        // exactly like vanilla's `damage > 0.0F` (no partial_cmp needed).
+        let vanillagate = damage > 0.;
+        if !vanillagate {
+            return;
+        }
+        let fork_wear: Option<u16> = match self.forks.as_ref() {
+            Some(forks) if !forks.is_empty() => {
+                let input = crate::extensions::DurabilityInput {
+                    damage,
+                    type_id,
+                    slots: range.len(),
+                };
+                forks
+                    .consult(&crate::extensions::ForkContext {
+                        fork: crate::extensions::ForkId::F11,
+                        orbs: &[],
+                        thorns: &[],
+                        air: &crate::extensions::EMPTY_AIR,
+                        fall: &crate::extensions::EMPTY_FALL,
+                        fire: &crate::extensions::EMPTY_FIRE,
+                        damage: &crate::extensions::EMPTY_DAMAGE,
+                        durability: &input,
+                        mining: &crate::extensions::EMPTY_MINING,
+                        // EXT-6g: mechanical context growth only — the F11 site's inputs and
+                        // computation are untouched (the ext6g/ext6 witnesses pin them).
+                        hunger: &crate::extensions::EMPTY_HUNGER,
+                        catalog: &crate::extensions::EMPTY_CATALOG,
+                        // EXT-6g2: mechanical context growth only — the
+                        // untouched sites' inputs and computation stay pinned by
+                        // their own witnesses (the ext6a..ext6g evidence).
+                        hazard: &crate::extensions::EMPTY_HAZARD,
+                    })
+                    .and_then(|payload| match payload {
+                        crate::extensions::ForkPayload::Durability(update) => {
+                            Some(update.wear as u16)
+                        }
+                        // The payload enum grew additively; a foreign
+                        // variant on an F11 consult deterministically runs
+                        // the vanilla computation (the site-side P5
+                        // boundary, the F13 unknown-id discipline).
+                        crate::extensions::ForkPayload::OrbUpdates { .. }
+                        | crate::extensions::ForkPayload::ThornsProcs { .. }
+                        | crate::extensions::ForkPayload::Drowning(_)
+                        | crate::extensions::ForkPayload::FallDamage(_)
+                        | crate::extensions::ForkPayload::FireDamage(_)
+                        | crate::extensions::ForkPayload::MeleeDamage(_)
+                        | crate::extensions::ForkPayload::ArmorAbsorb(_)
+                        | crate::extensions::ForkPayload::ProtectionAbsorb(_)
+                        | crate::extensions::ForkPayload::Resistance(_)
+                        | crate::extensions::ForkPayload::Absorption(_)
+                        | crate::extensions::ForkPayload::DamageEvent(_)
+                        | crate::extensions::ForkPayload::Knockback(_)
+                        | crate::extensions::ForkPayload::MiningSpeed(_)
+                        | crate::extensions::ForkPayload::Hunger(_)
+                        | crate::extensions::ForkPayload::DamageType(_) => None,
+                        crate::extensions::ForkPayload::HazardFireDamage(_) => None,
+                    })
+            }
+            _ => None,
+        };
         let cost = (damage / 4.).max(1.) as u16;
         let mut changed = false;
         let first = range.start - 5;
@@ -714,7 +839,11 @@ impl Inventory {
                 continue;
             }
             let old = *slot;
-            if slot.wear(crate::enchant::process_durability(*slot, cost)) {
+            let wear = match fork_wear {
+                Some(w) => w,
+                None => crate::enchant::process_durability(*slot, cost),
+            };
+            if slot.wear(wear) {
                 self.broken |= BROKE_ARMOR[first + i];
             }
             changed |= old != *slot;
@@ -1301,5 +1430,606 @@ mod tests {
         inv.cursor = coal.with_count(2);
         inv.quick_craft_personal(-999, 2, true);
         assert_eq!(inv.slots[12], Item::Empty);
+    }
+}
+
+/// EXT-6f site witnesses (F11 equipment durability): the fork consult
+/// inside `Inventory::hurt_equipment` (inventory.rs, the menu §B site —
+/// `LivingEntity.doHurtEquipment` `(int)max(1, damage/4)` +
+/// `canBeHurtBy` + Unbreaking `processDurabilityChange`,
+/// `unz/net/minecraft/world/entity/LivingEntity.java:2006-2023`;
+/// `ItemStack.hurtAndBreak` → `processDurabilityChange`,
+/// `ItemStack.java:458-468`). The INACTIVE path keeps the existing unit
+/// pins (inventory.rs `damage_bounds_tool_weapon_and_armor_breakage`:
+/// leather helmet damage 54 + `hurt_armor(1.0, player_attack)` → Empty,
+/// cost `(1/4).max(1)` = 1). The menu's `enchant.rs:295` citation is the
+/// subsumed Unbreaking computation; `wear_main` tool wear is a separate
+/// event with no shared caller (the EXT-6d F10 partial-coverage precedent
+/// — documented in the ext-slice13 REPORT). Status: Awaiting validation.
+#[cfg(test)]
+mod ext6f_tests {
+    use super::*;
+    use crate::extensions::{
+        CAP_FORK_F11, CAP_FORK_F12, DurabilityUpdate, ExtensionId, ExtensionManifest,
+        FallDamageUpdate, ForkAuditOutcome, ForkContext, ForkCounters, ForkDecision, ForkPayload,
+        ForkProvider, ForkRegistry,
+    };
+    use smolmc_protocol_777::pvp::Item;
+    use std::sync::Arc;
+    use std::sync::Mutex as StdMutex;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    /// Configurable F11 probe: records every consult's durability snapshot
+    /// and returns the configured decision — `Replace(payload)` for a
+    /// valid update (or a foreign-variant boundary check), `Decline` for
+    /// `None`.
+    struct DurabilityProbe {
+        manifest: ExtensionManifest,
+        calls: AtomicU64,
+        replaces: StdMutex<Option<ForkPayload>>,
+        last_durability: StdMutex<Option<crate::extensions::DurabilityInput>>,
+    }
+    impl DurabilityProbe {
+        fn new(name: &str, capabilities: u32, replace: Option<ForkPayload>) -> Arc<Self> {
+            Arc::new(Self {
+                manifest: ExtensionManifest {
+                    name: name.to_string(),
+                    version: "0.1.0".to_string(),
+                    capabilities,
+                },
+                calls: AtomicU64::new(0),
+                replaces: StdMutex::new(replace),
+                last_durability: StdMutex::new(None),
+            })
+        }
+        fn calls(&self) -> u64 {
+            self.calls.load(Ordering::Relaxed)
+        }
+        fn last_durability(&self) -> Option<crate::extensions::DurabilityInput> {
+            *self.last_durability.lock().unwrap()
+        }
+    }
+    impl ForkProvider for DurabilityProbe {
+        fn manifest(&self) -> &ExtensionManifest {
+            &self.manifest
+        }
+        fn fork(&self, ctx: &ForkContext<'_>) -> ForkDecision<'_> {
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            *self.last_durability.lock().unwrap() = Some(*ctx.durability);
+            match &*self.replaces.lock().unwrap() {
+                Some(payload) => ForkDecision::Replace(payload.clone()),
+                None => ForkDecision::Decline {
+                    reason: "ext6f durability probe decline",
+                },
+            }
+        }
+    }
+
+    fn register(registry: &ForkRegistry, probe: &Arc<DurabilityProbe>) -> ExtensionId {
+        registry
+            .register(
+                ExtensionManifest {
+                    name: probe.manifest.name.clone(),
+                    version: probe.manifest.version.clone(),
+                    capabilities: probe.manifest.capabilities,
+                },
+                Arc::clone(probe) as Arc<dyn ForkProvider>,
+            )
+            .unwrap()
+    }
+
+    fn player_attack() -> i32 {
+        crate::damage::id("player_attack").unwrap()
+    }
+    /// A leather helmet at damage 54 — the existing unit pin
+    /// (`damage_bounds_tool_weapon_and_armor_breakage`): vanilla
+    /// `hurt_armor(1.0, player_attack)` wears cost `(1/4).max(1)` = 1 →
+    /// 54 + 1 ≥ 55 (max) → the stack breaks to Empty.
+    fn hurt_helm(inv: &mut Inventory, slot: usize) {
+        let helm = Item::named("minecraft:leather_helmet", 1).unwrap();
+        inv.slots[slot] = Item::new(helm.id(), 1, 54).unwrap();
+    }
+    fn wired(forks: Option<Arc<ForkRegistry>>) -> Inventory {
+        Inventory {
+            forks,
+            ..Default::default()
+        }
+    }
+
+    /// W1 (F11) — replacement applied with counter/audit exactness and an
+    /// exact snapshot. The vanilla wear breaks the damage-54 helmet; the
+    /// probe replaces the wear with 0 — the positive trigger that the site
+    /// consulted AND applied (the stack survives). Engine-owned: the
+    /// per-slot gates, the break detection, the `BROKE_ARMOR` bits.
+    /// VANILLA: `LivingEntity.doHurtEquipment` (LivingEntity.java:2006-2023).
+    /// DETECTS: replacement silently skipped, vanilla computation running
+    /// under a replacement, wrong counter attribution, gate loss.
+    #[test]
+    fn ext6f_w1_f11_replacement_applied_with_counter_and_audit_exactness() {
+        let registry = Arc::new(ForkRegistry::default());
+        let probe = DurabilityProbe::new(
+            "w1",
+            CAP_FORK_F11,
+            Some(ForkPayload::Durability(DurabilityUpdate { wear: 0 })),
+        );
+        register(&registry, &probe);
+        let mut inv = wired(Some(Arc::clone(&registry)));
+        hurt_helm(&mut inv, 5);
+        inv.hurt_armor(1.0, player_attack());
+        assert_eq!(
+            inv.slots[5].damage(),
+            54,
+            "wear 0 replaces the vanilla break (positive trigger)"
+        );
+        assert_eq!(probe.calls(), 1);
+        let d = registry.diagnostics();
+        assert_eq!(
+            d.counters,
+            ForkCounters {
+                consulted: 1,
+                replaced: 1,
+                ..ForkCounters::default()
+            }
+        );
+        assert_eq!(d.audit.len(), 1);
+        assert_eq!(d.audit[0].sequence, 1);
+        assert_eq!(d.audit[0].fork, 11);
+        assert_eq!(
+            d.audit[0].outcome,
+            ForkAuditOutcome::Replaced { entries: 1 }
+        );
+        assert_eq!(d.audit[0].detail, "");
+        // Snapshot exactness: the hit damage, the damage type, the 4-slot
+        // armor range (`hurt_armor` → 5..9).
+        assert_eq!(
+            probe.last_durability().unwrap(),
+            crate::extensions::DurabilityInput {
+                damage: 1.0,
+                type_id: player_attack(),
+                slots: 4,
+            }
+        );
+    }
+
+    /// W1b (F11) — the replacement applies to EVERY gated slot and the
+    /// break path stays engine-owned: a wear above the max breaks the
+    /// stack and reports the equipment-break code (the vanilla
+    /// `onEquippedItemBroken` surface), not just the numbers.
+    #[test]
+    fn ext6f_w1b_f11_replacement_breaks_through_the_engine_path() {
+        let registry = Arc::new(ForkRegistry::default());
+        let probe = DurabilityProbe::new(
+            "w1b",
+            CAP_FORK_F11,
+            Some(ForkPayload::Durability(DurabilityUpdate { wear: 100 })),
+        );
+        register(&registry, &probe);
+        let mut inv = wired(Some(Arc::clone(&registry)));
+        hurt_helm(&mut inv, 5);
+        hurt_helm(&mut inv, 6);
+        inv.hurt_armor(1.0, player_attack());
+        assert_eq!(inv.slots[5], Item::Empty, "54 + 100 ≥ 55 breaks");
+        assert_eq!(inv.slots[6], Item::Empty, "every gated slot wears");
+        // The break codes in the `take_broken` enumeration order (the
+        // `BROKE_ARMOR` bits: head → 49, chest → 50) — the engine break
+        // path reports EVERY broken slot, not just the first.
+        let codes: Vec<u8> = inv.take_broken().collect();
+        assert_eq!(
+            codes,
+            vec![49, 50],
+            "the engine break path reports both slots"
+        );
+    }
+
+    /// W2 (F11) — inactive byte-identity pinning the EXISTING unit pin
+    /// (`damage_bounds_tool_weapon_and_armor_breakage`: the damage-54
+    /// helmet breaks on `hurt_armor(1.0, player_attack)`). Unwired (None)
+    /// AND wired-but-empty registries are both the disabled identity with
+    /// zero counter movement. Positive trigger: the same hit under an F11
+    /// grant with wear 0 survives. DETECTS: fork code running while
+    /// inactive, pin regression, empty-path counter movement.
+    #[test]
+    fn ext6f_w2_f11_inactive_byte_identity_with_existing_pins() {
+        let mut inv = wired(None);
+        hurt_helm(&mut inv, 5);
+        inv.hurt_armor(1.0, player_attack());
+        assert_eq!(inv.slots[5], Item::Empty, "unwired vanilla break");
+        let registry = Arc::new(ForkRegistry::default());
+        let mut inv2 = wired(Some(Arc::clone(&registry)));
+        hurt_helm(&mut inv2, 5);
+        inv2.hurt_armor(1.0, player_attack());
+        assert_eq!(inv2.slots[5], Item::Empty, "empty-registry vanilla break");
+        let d = registry.diagnostics();
+        assert_eq!(d.providers, 0);
+        assert_eq!(d.counters, ForkCounters::default());
+        assert!(d.audit.is_empty());
+        assert!(d.lifecycle.is_empty());
+        // Positive trigger: wear 0 keeps the helmet.
+        let probe = DurabilityProbe::new(
+            "w2",
+            CAP_FORK_F11,
+            Some(ForkPayload::Durability(DurabilityUpdate { wear: 0 })),
+        );
+        register(&registry, &probe);
+        let mut inv3 = wired(Some(Arc::clone(&registry)));
+        hurt_helm(&mut inv3, 5);
+        inv3.hurt_armor(1.0, player_attack());
+        assert_eq!(inv3.slots[5].damage(), 54);
+    }
+
+    /// W3 (F11) — Decline fallback: the vanilla computation runs (P6),
+    /// the decline is counted + audited with the bounded reason.
+    #[test]
+    fn ext6f_w3_f11_decline_falls_back_to_vanilla() {
+        let registry = Arc::new(ForkRegistry::default());
+        let probe = DurabilityProbe::new("w3", CAP_FORK_F11, None);
+        register(&registry, &probe);
+        let mut inv = wired(Some(Arc::clone(&registry)));
+        hurt_helm(&mut inv, 5);
+        inv.hurt_armor(1.0, player_attack());
+        assert_eq!(inv.slots[5], Item::Empty, "Decline runs the vanilla wear");
+        let d = registry.diagnostics();
+        assert_eq!(
+            d.counters,
+            ForkCounters {
+                consulted: 1,
+                declined: 1,
+                ..ForkCounters::default()
+            }
+        );
+        assert_eq!(d.audit[0].outcome, ForkAuditOutcome::Declined);
+        assert_eq!(d.audit[0].detail, "ext6f durability probe decline");
+    }
+
+    /// W4 (F11) — capability skip: a provider WITHOUT CAP_FORK_F11 is
+    /// skipped + audited and the vanilla path runs. Positive trigger: the
+    /// F11-granted probe replaces.
+    #[test]
+    fn ext6f_w4_f11_capability_skip_at_the_site() {
+        let registry = Arc::new(ForkRegistry::default());
+        let probe = DurabilityProbe::new(
+            "w4",
+            CAP_FORK_F12,
+            Some(ForkPayload::Durability(DurabilityUpdate { wear: 0 })),
+        );
+        register(&registry, &probe);
+        let mut inv = wired(Some(Arc::clone(&registry)));
+        hurt_helm(&mut inv, 5);
+        inv.hurt_armor(1.0, player_attack());
+        assert_eq!(inv.slots[5], Item::Empty, "no grantee → vanilla");
+        assert_eq!(probe.calls(), 0);
+        let d = registry.diagnostics();
+        assert_eq!(d.counters.consulted, 0);
+        assert_eq!(d.counters.capability_skipped, 1);
+        assert_eq!(d.audit[0].fork, 11);
+        assert_eq!(d.audit[0].outcome, ForkAuditOutcome::CapabilitySkipped);
+        // Positive trigger: an F11 grantee replaces the same hit.
+        let granted = DurabilityProbe::new(
+            "w4b",
+            CAP_FORK_F11,
+            Some(ForkPayload::Durability(DurabilityUpdate { wear: 0 })),
+        );
+        register(&registry, &granted);
+        let mut inv2 = wired(Some(Arc::clone(&registry)));
+        hurt_helm(&mut inv2, 5);
+        inv2.hurt_armor(1.0, player_attack());
+        assert_eq!(inv2.slots[5].damage(), 54);
+    }
+
+    /// W5 (F11) — first-wins conflict + unregister promotion (P5).
+    #[test]
+    fn ext6f_w5_f11_first_wins_and_unregister_promotion() {
+        let registry = Arc::new(ForkRegistry::default());
+        let first = DurabilityProbe::new(
+            "w5-first",
+            CAP_FORK_F11,
+            Some(ForkPayload::Durability(DurabilityUpdate { wear: 0 })),
+        );
+        let second = DurabilityProbe::new(
+            "w5-second",
+            CAP_FORK_F11,
+            Some(ForkPayload::Durability(DurabilityUpdate { wear: 100 })),
+        );
+        let id1 = register(&registry, &first);
+        let id2 = register(&registry, &second);
+        let d = registry.diagnostics();
+        assert_eq!(d.counters.conflicts, 1);
+        assert_eq!(d.audit.len(), 1);
+        assert_eq!(d.audit[0].outcome, ForkAuditOutcome::Conflict);
+        assert_eq!(d.audit[0].provider, id2.0);
+        let mut inv = wired(Some(Arc::clone(&registry)));
+        hurt_helm(&mut inv, 5);
+        inv.hurt_armor(1.0, player_attack());
+        assert_eq!(inv.slots[5].damage(), 54, "the first registrant serves");
+        registry.unregister(id1).unwrap();
+        let mut inv2 = wired(Some(Arc::clone(&registry)));
+        hurt_helm(&mut inv2, 5);
+        inv2.hurt_armor(1.0, player_attack());
+        assert_eq!(inv2.slots[5], Item::Empty, "the shadowed second serves");
+        let _ = id2;
+    }
+
+    /// W6 (F11) — payload validation fails closed toward vanilla (P7):
+    /// negative and oversized (> u16::MAX, the engine wear port domain —
+    /// `Item::wear`) wear each Decline + audit; the valid zero applies.
+    /// Positive trigger: each invalid case is followed by the valid
+    /// replacement applying.
+    #[test]
+    fn ext6f_w6_f11_invalid_payloads_fall_back_to_vanilla() {
+        let registry = Arc::new(ForkRegistry::default());
+        let probe = DurabilityProbe::new("w6", CAP_FORK_F11, None);
+        register(&registry, &probe);
+        for bad in [-1i32, u16::MAX as i32 + 1] {
+            *probe.replaces.lock().unwrap() =
+                Some(ForkPayload::Durability(DurabilityUpdate { wear: bad }));
+            let mut inv = wired(Some(Arc::clone(&registry)));
+            hurt_helm(&mut inv, 5);
+            inv.hurt_armor(1.0, player_attack());
+            assert_eq!(
+                inv.slots[5],
+                Item::Empty,
+                "invalid wear {bad} must fall back to vanilla"
+            );
+        }
+        let d = registry.diagnostics();
+        assert_eq!(d.counters.declined, 2);
+        assert!(
+            d.audit
+                .iter()
+                .all(|e| e.detail == "payload oversized or non-finite"),
+            "validation failures carry the boundary note"
+        );
+        // Positive trigger: the valid zero applies through the same probe.
+        *probe.replaces.lock().unwrap() =
+            Some(ForkPayload::Durability(DurabilityUpdate { wear: 0 }));
+        let mut inv = wired(Some(Arc::clone(&registry)));
+        hurt_helm(&mut inv, 5);
+        inv.hurt_armor(1.0, player_attack());
+        assert_eq!(inv.slots[5].damage(), 54);
+    }
+
+    /// W7 (F11) — zero-resource identity: the empty registry is the
+    /// len-check-only disabled identity (no snapshot allocation, no
+    /// counter movement); providers own no tasks or timers.
+    #[test]
+    fn ext6f_w7_f11_zero_resource_identity() {
+        let registry = Arc::new(ForkRegistry::default());
+        for _ in 0..3 {
+            let mut inv = wired(Some(Arc::clone(&registry)));
+            hurt_helm(&mut inv, 5);
+            inv.hurt_armor(1.0, player_attack());
+            assert_eq!(inv.slots[5], Item::Empty);
+        }
+        let d = registry.diagnostics();
+        assert_eq!(d.providers, 0);
+        assert_eq!(d.counters, ForkCounters::default());
+        assert!(d.audit.is_empty());
+        assert!(d.lifecycle.is_empty());
+    }
+
+    /// W8 (F11) — a foreign payload variant on an F11 consult
+    /// deterministically runs the vanilla computation (the site-side P5
+    /// boundary, the F13 unknown-id discipline). The registry validates
+    /// and counts the payload; the SITE ignores the foreign variant. The
+    /// helmet sits at damage 40 so the vanilla wear (cost 1 → 41) is
+    /// OBSERVABLY different from any other applied wear (the mutation
+    /// detection needs the distinction — a 54-damage helmet breaks under
+    /// both).
+    #[test]
+    fn ext6f_w8_f11_foreign_payload_variant_runs_vanilla() {
+        let registry = Arc::new(ForkRegistry::default());
+        let probe = DurabilityProbe::new(
+            "w8",
+            CAP_FORK_F11,
+            Some(ForkPayload::FallDamage(FallDamageUpdate { damage: 5.0 })),
+        );
+        register(&registry, &probe);
+        let mut inv = wired(Some(Arc::clone(&registry)));
+        let helm = Item::named("minecraft:leather_helmet", 1).unwrap();
+        inv.slots[5] = Item::new(helm.id(), 1, 40).unwrap();
+        inv.hurt_armor(1.0, player_attack());
+        assert_eq!(
+            inv.slots[5].damage(),
+            41,
+            "a foreign variant runs vanilla (cost (1/4).max(1) = 1)"
+        );
+        let d = registry.diagnostics();
+        assert_eq!(d.counters.replaced, 1, "the registry validated the payload");
+    }
+
+    /// W9 (F11) — the helmet-only range: `hurt_helmet` visits ONE slot
+    /// (the snapshot reports `slots: 1`) and the replacement applies to
+    /// it; `hurt_armor` reports the 4-slot range. Snapshot-shape
+    /// exactness for both event legs.
+    #[test]
+    fn ext6f_w9_f11_slot_range_snapshot_exactness() {
+        let registry = Arc::new(ForkRegistry::default());
+        let probe = DurabilityProbe::new(
+            "w9",
+            CAP_FORK_F11,
+            Some(ForkPayload::Durability(DurabilityUpdate { wear: 0 })),
+        );
+        register(&registry, &probe);
+        let mut inv = wired(Some(Arc::clone(&registry)));
+        hurt_helm(&mut inv, 5);
+        inv.hurt_helmet(1.0, player_attack());
+        assert_eq!(inv.slots[5].damage(), 54);
+        assert_eq!(
+            probe.last_durability().unwrap().slots,
+            1,
+            "hurt_helmet visits the 5..6 range"
+        );
+        let mut inv2 = wired(Some(Arc::clone(&registry)));
+        hurt_helm(&mut inv2, 5);
+        inv2.hurt_armor(1.0, player_attack());
+        assert_eq!(inv2.slots[5].damage(), 54);
+        assert_eq!(
+            probe.last_durability().unwrap().slots,
+            4,
+            "hurt_armor visits the 5..9 range"
+        );
+    }
+}
+
+/// EXT-6g2 Part A site witnesses (the F11 zero-damage wear fix — the
+/// frozen user decision of 2026-12-28, validator F-1): the
+/// `damage > 0.` gate that vanilla `LivingEntity.doHurtEquipment`
+/// applies to the WHOLE wear body BEFORE the per-slot loop
+/// (`unz/net/minecraft/world/entity/LivingEntity.java:2006-2008`:
+/// `if (damage > 0.0F) { int durabilityDamage = (int) Math.max(1.0F,
+/// damage / 4.0F); ... }`). The port previously applied
+/// `(damage/4).max(1)` unconditionally — a 0-damage hit wore armor 1
+/// (pre-existing divergence, identical on main). The gate is
+/// engine-owned, precedes the F11 fork consult (the consult-after-
+/// guards discipline) and applies regardless of any replacement. The
+/// INACTIVE path keeps the existing unit pin
+/// (`damage_bounds_tool_weapon_and_armor_breakage`: the damage-54
+/// helmet breaks on `hurt_armor(1.0, player_attack)` — damage > 0,
+/// unchanged) and the ext6f witnesses (all damage 1.0). Status:
+/// Awaiting validation.
+#[cfg(test)]
+mod ext6g2_tests {
+    use super::*;
+    use crate::extensions::{
+        CAP_FORK_F11, ExtensionManifest, ForkCounters, ForkDecision, ForkProvider, ForkRegistry,
+    };
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    /// Counts consults; always Declines (the gate witnesses must show
+    /// the consult NEVER ran at damage <= 0 — a Decline payload cannot
+    /// explain the no-wear outcome).
+    struct CountingDeclineProbe {
+        manifest: ExtensionManifest,
+        calls: AtomicU64,
+    }
+    impl ForkProvider for CountingDeclineProbe {
+        fn manifest(&self) -> &ExtensionManifest {
+            &self.manifest
+        }
+        fn fork(&self, _ctx: &crate::extensions::ForkContext<'_>) -> ForkDecision<'_> {
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            ForkDecision::Decline {
+                reason: "ext6g2 gate probe",
+            }
+        }
+    }
+
+    fn wired(forks: Option<Arc<ForkRegistry>>) -> Inventory {
+        Inventory {
+            forks,
+            ..Default::default()
+        }
+    }
+    fn player_attack() -> i32 {
+        crate::damage::id("player_attack").unwrap()
+    }
+    /// A leather helmet at damage 54 (the ext6f fixture: one more point
+    /// of wear breaks it — max 55).
+    fn helm54(inv: &mut Inventory, slot: usize) {
+        let helm = Item::named("minecraft:leather_helmet", 1).unwrap();
+        inv.slots[slot] = Item::new(helm.id(), 1, 54).unwrap();
+    }
+
+    /// A1 — 0-damage hit: NO wear (the gate). Vanilla: the
+    /// `damage > 0.0F` guard at `LivingEntity.java:2007` skips the
+    /// whole per-slot loop, so a fully-absorbed / zeroed hit wears
+    /// nothing. Positive trigger: the SAME inventory then takes a
+    /// 1.0 hit and breaks (cost `(1/4).max(1)` = 1 → 54 + 1 ≥ 55) —
+    /// the damage > 0 path is unchanged. DETECTS: gate missing (the
+    /// pre-fix wear-1 divergence), gate too broad (damage > 0 also
+    /// gated).
+    #[test]
+    fn ext6g2_a1_zero_damage_does_not_wear() {
+        let mut inv = wired(None);
+        helm54(&mut inv, 5);
+        inv.hurt_armor(0.0, player_attack());
+        assert_eq!(
+            inv.slots[5].damage(),
+            54,
+            "0-damage hit must not wear (vanilla LivingEntity.java:2007 gate)"
+        );
+        inv.hurt_armor(1.0, player_attack());
+        assert_eq!(
+            inv.slots[5],
+            Item::Empty,
+            "the damage > 0 path is unchanged (existing break pin)"
+        );
+    }
+
+    /// A2 — the gate PRECEDES the F11 consult: with a granted F11
+    /// registrant, a 0-damage hit neither wears nor consults (the
+    /// engine-owned gate applies regardless of replacement; the
+    /// consult-after-guards discipline). Positive trigger: a 1.0 hit
+    /// on the same wiring consults once and the granted replacement
+    /// owns the wear. DETECTS: consult moved before the gate, gate
+    /// skipped under a registration.
+    #[test]
+    fn ext6g2_a2_gate_precedes_the_consult() {
+        let registry = Arc::new(ForkRegistry::default());
+        let probe = Arc::new(CountingDeclineProbe {
+            manifest: ExtensionManifest {
+                name: "a2".to_string(),
+                version: "0.1.0".to_string(),
+                capabilities: CAP_FORK_F11,
+            },
+            calls: AtomicU64::new(0),
+        });
+        registry
+            .register(
+                ExtensionManifest {
+                    name: "a2".to_string(),
+                    version: "0.1.0".to_string(),
+                    capabilities: CAP_FORK_F11,
+                },
+                Arc::clone(&probe) as Arc<dyn ForkProvider>,
+            )
+            .unwrap();
+        let mut inv = wired(Some(Arc::clone(&registry)));
+        helm54(&mut inv, 5);
+        inv.hurt_armor(0.0, player_attack());
+        assert_eq!(inv.slots[5].damage(), 54, "the gate outranks everything");
+        assert_eq!(
+            probe.calls.load(Ordering::Relaxed),
+            0,
+            "no consult at damage 0"
+        );
+        let d = registry.diagnostics();
+        assert_eq!(d.counters, ForkCounters::default(), "zero counter movement");
+        assert!(d.audit.is_empty());
+        // Positive trigger: damage > 0 consults (and Declines → the
+        // vanilla cost runs → 54 + 1 breaks).
+        inv.hurt_armor(1.0, player_attack());
+        assert_eq!(
+            probe.calls.load(Ordering::Relaxed),
+            1,
+            "the damage > 0 hit consults"
+        );
+        assert_eq!(inv.slots[5], Item::Empty, "vanilla wear ran on Decline");
+        assert_eq!(registry.diagnostics().counters.declined, 1);
+    }
+
+    /// A3 — negative and NaN damage: no wear (the float compare
+    /// `damage > 0.0F` fails for both, exactly like vanilla —
+    /// `LivingEntity.java:2007`; `Float::isNaN` is false in the
+    /// comparison). Positive trigger: a positive fractional hit wears
+    /// the vanilla `(d/4).max(1)` = 1. DETECTS: gate written as an
+    /// equality/positive-only check that lets NaN/negative through.
+    #[test]
+    fn ext6g2_a3_negative_and_nan_do_not_wear() {
+        let mut inv = wired(None);
+        helm54(&mut inv, 5);
+        inv.hurt_armor(-1.0, player_attack());
+        assert_eq!(inv.slots[5].damage(), 54, "negative damage wears nothing");
+        helm54(&mut inv, 5);
+        inv.hurt_armor(f32::NAN, player_attack());
+        assert_eq!(inv.slots[5].damage(), 54, "NaN fails the vanilla compare");
+        helm54(&mut inv, 5);
+        inv.hurt_armor(0.5, player_attack());
+        assert_eq!(
+            inv.slots[5],
+            Item::Empty,
+            "0.5 > 0: cost (0.5/4).max(1) = 1 breaks the 54 stack"
+        );
     }
 }

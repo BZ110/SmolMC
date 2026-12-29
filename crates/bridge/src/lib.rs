@@ -6,7 +6,10 @@ use smolmc_sessions::{
     Service,
     control::{ControlError, ControlEvent},
     extensions::{
-        AuditOutcome, CAP_COMMAND_PROVIDE, CAP_TERRAIN_INTERCEPT, MAX_NAME_LEN, MAX_VERSION_LEN,
+        AuditOutcome, CAP_COMMAND_PROVIDE, CAP_FORK_F1, CAP_FORK_F2, CAP_FORK_F3, CAP_FORK_F4,
+        CAP_FORK_F5, CAP_FORK_F6, CAP_FORK_F7, CAP_FORK_F8, CAP_FORK_F9, CAP_FORK_F10,
+        CAP_FORK_F10B, CAP_FORK_F11, CAP_FORK_F12, CAP_FORK_F13, CAP_FORK_F14, CAP_FORK_F15,
+        CAP_FORK_F16, CAP_TERRAIN_INTERCEPT, MAX_NAME_LEN, MAX_VERSION_LEN,
     },
 };
 use smolmc_world::{Material, WorldError, WorldHandle, WorldProfile};
@@ -30,12 +33,37 @@ use zeroize::Zeroizing;
 const IO_TIMEOUT: Duration = Duration::from_secs(2);
 const PEERS: usize = 4;
 static NEXT_PEER: AtomicU64 = AtomicU64::new(1);
-pub const API_VERSION: &str = "0.8.0";
+pub const API_VERSION: &str = "0.9.0";
 /// EXT-7 (schema 1.6 known-bit mask): the capability bits this bridge knows
-/// how to grant. Additive-only rule: new bits widen this mask and are never
-/// granted before the wire contract documents them. Fail-closed: granted is
-/// always `requested & KNOWN_CAPS`, so unknown bits are never granted.
+/// how to grant on the minor-6 u16 wire field. Additive-only rule: new bits
+/// widen this mask and are never granted before the wire contract documents
+/// them. Fail-closed: granted is always `requested & KNOWN_CAPS`, so unknown
+/// bits are never granted.
 const KNOWN_CAPS: u16 = (CAP_TERRAIN_INTERCEPT | CAP_COMMAND_PROVIDE) as u16;
+/// EXT-6h (schema 1.7): the fork capability bits (2..18: F1..F16 then F10b)
+/// — exactly the bits that do not fit the minor-6 u16 wire field. Derived
+/// from the sessions constants so the layout stays auditable.
+const FORK_CAPS: u32 = CAP_FORK_F1
+    | CAP_FORK_F2
+    | CAP_FORK_F3
+    | CAP_FORK_F4
+    | CAP_FORK_F5
+    | CAP_FORK_F6
+    | CAP_FORK_F7
+    | CAP_FORK_F8
+    | CAP_FORK_F9
+    | CAP_FORK_F10
+    | CAP_FORK_F11
+    | CAP_FORK_F12
+    | CAP_FORK_F13
+    | CAP_FORK_F14
+    | CAP_FORK_F15
+    | CAP_FORK_F16
+    | CAP_FORK_F10B;
+/// EXT-6h: the minor-7 known-bit mask — every documented capability bit
+/// (0 terrain, 1 command, 2..17 fork F1..F16, 18 F10b). Bits above 18 are
+/// unknown and never granted (fail closed), on both minors.
+const KNOWN_CAPS_7: u32 = FORK_CAPS | CAP_TERRAIN_INTERCEPT | CAP_COMMAND_PROVIDE;
 /// Schema 1.6: an extension identity a peer declares after the token. This is
 /// a declaration bound to the connection, not a registration: no sessions-side
 /// state, no Drop unregister, and it dies with the peer. Empty name/version is
@@ -45,7 +73,10 @@ struct PeerIdentity {
     owner: u64,
     name: String,
     version: String,
-    requested_caps: u16,
+    /// EXT-6h: widened to u32 — minor 6 parses a u16 wire field (losslessly
+    /// widened here; the known mask keeps grants within bits 0/1), minor 7
+    /// parses the u32 wire field covering all documented bits 0..18.
+    requested_caps: u32,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Access {
@@ -88,6 +119,12 @@ struct State {
     /// EXT-7: bridge-local bounded cap-denial counter (saturating; no wire
     /// diagnostics field change). Observable via op 35.
     cap_denied: AtomicU64,
+    /// EXT-6h (P2 operator grant policy): the operator allowlist of fork
+    /// capability bits (only bits within [`FORK_CAPS`] have any effect).
+    /// Default 0 — every fork bit is denied unless explicitly allowed
+    /// (fail closed). Base bits 0/1 are never operator-gated (EXT-7
+    /// behavior) and bits above 18 are unknown (never granted).
+    fork_allow: u32,
 }
 /// Explicit bridge owner. Shutdown joins/aborts bounded peers and removes its files.
 /// Dropping also signals shutdown; call shutdown() to observe complete cleanup.
@@ -96,7 +133,25 @@ pub struct Bridge {
     task: Option<JoinHandle<io::Result<()>>>,
 }
 impl Bridge {
+    /// Default operator policy: no fork capability bit is allowed (fail
+    /// closed, EXT-6h P2). Use [`Bridge::start_with_fork_allow`] for an
+    /// explicit operator allowlist.
     pub fn start(service: Arc<Service>, directory: &Path, access: Access) -> io::Result<Self> {
+        Self::start_with_fork_allow(service, directory, access, 0)
+    }
+    /// EXT-6h: start the bridge with an explicit operator fork allowlist.
+    /// `fork_allow` is the u32 mask of fork capability bits (2..18) the
+    /// operator allows; bits outside [`FORK_CAPS`] have no effect (grants
+    /// intersect the known mask at negotiation). Default/`start`: 0 — every
+    /// fork bit is denied unless explicitly allowed. The allowlist is a
+    /// startup-only control-plane decision (no runtime toggle), mirroring
+    /// `--bridge-access`.
+    pub fn start_with_fork_allow(
+        service: Arc<Service>,
+        directory: &Path,
+        access: Access,
+        fork_allow: u32,
+    ) -> io::Result<Self> {
         std::fs::DirBuilder::new().mode(0o700).create(directory)?;
         let paths = Paths(directory.to_owned());
         let mut token = Zeroizing::new([0; 32]);
@@ -128,6 +183,7 @@ impl Bridge {
                 edits: 0,
             }),
             cap_denied: AtomicU64::new(0),
+            fork_allow,
         });
         let (stop, mut done) = watch::channel(false);
         let task = tokio::spawn(async move {
@@ -307,31 +363,45 @@ async fn peer(socket: UnixStream, state: Arc<State>, owner: u64) -> io::Result<(
     let major = r.u16()?;
     let minor = r.u16()?;
     let token = r.take(32)?;
-    // Schema 1.6 peers append the extension identity declaration after the
-    // token; older peers keep their exact strict layout (parsed only for
-    // minor 6 so an old peer's trailing bytes stay invalid).
-    let identity = if minor == 6 {
-        let name = r.string(MAX_NAME_LEN)?.to_owned();
-        let version = r.string(MAX_VERSION_LEN)?.to_owned();
-        let requested_caps = r.u16()?;
-        Some(PeerIdentity {
-            owner,
-            name,
-            version,
-            requested_caps,
-        })
-    } else {
-        None
+    // Schema 1.6/1.7 peers append the extension identity declaration after
+    // the token; older peers keep their exact strict layout (parsed only for
+    // the identity minors so an old peer's trailing bytes stay invalid).
+    // EXT-6h: minor 6 keeps its historical u16 requested_caps field; minor 7
+    // widens it to u32 so fork bits 2..18 (F15/F16/F10b included) fit.
+    let identity = match minor {
+        6 => {
+            let name = r.string(MAX_NAME_LEN)?.to_owned();
+            let version = r.string(MAX_VERSION_LEN)?.to_owned();
+            let requested_caps = r.u16()?;
+            Some(PeerIdentity {
+                owner,
+                name,
+                version,
+                requested_caps: requested_caps as u32,
+            })
+        }
+        7 => {
+            let name = r.string(MAX_NAME_LEN)?.to_owned();
+            let version = r.string(MAX_VERSION_LEN)?.to_owned();
+            let requested_caps = r.u32()?;
+            Some(PeerIdentity {
+                owner,
+                name,
+                version,
+                requested_caps,
+            })
+        }
+        _ => None,
     };
     r.end()?;
     if !openssl::memcmp::eq(token, &*state.token) {
         write(&mut output, &failure(id, 0, 3, "authentication failed")).await?;
         return Err(invalid());
     }
-    if major != 1 || minor > 6 {
+    if major != 1 || minor > 7 {
         write(
             &mut output,
-            &failure(id, 0, 2, "requires bridge schema 1.0 through 1.6"),
+            &failure(id, 0, 2, "requires bridge schema 1.0 through 1.7"),
         )
         .await?;
         return Err(invalid());
@@ -357,23 +427,40 @@ async fn peer(socket: UnixStream, state: Arc<State>, owner: u64) -> io::Result<(
             4 => "0.5.0",
             // Old SDKs pin the exact string; minor 5 must keep answering 0.6.0.
             5 => "0.6.0",
+            // The 0.8.0 SDK pins the exact string "0.8.0" for schema 1.6
+            // (EXT-6h keeps minors 0-6 byte-stable, so this arm is pinned).
+            6 => "0.8.0",
+            // Minor 7 answers the current SDK version (schema 1.7 / 0.9.0).
             _ => API_VERSION,
         },
     );
     p.push(u8::from(state.access == Access::Control));
-    // EXT-7 D1: per-peer gate state. Only schema 1.6 peers carry an identity;
-    // they are the only gated peers (D5). ≤5 peers stay exempt and keep their
-    // byte-stable handshake (no granted field at all).
+    // EXT-7 D1: per-peer gate state. Schema 1.6/1.7 peers carry an identity;
+    // they are the only gated peers (D5). ≤5 peers stay exempt and keep
+    // their byte-stable handshake (no granted field at all).
     let mut gated = false;
-    let mut granted_caps = 0u16;
-    if minor == 6 {
-        // Fail closed: only known capability bits are ever granted, and the
-        // grant can never exceed the request (D2, additive KNOWN_CAPS mask).
-        granted_caps = identity
-            .as_ref()
-            .map_or(0, |i| i.requested_caps & KNOWN_CAPS);
-        gated = identity.is_some();
-        u16(&mut p, granted_caps);
+    let mut granted_caps = 0u32;
+    if let Some(identity) = &identity {
+        gated = true;
+        granted_caps = match minor {
+            // Fail closed on the historical u16 mask: only bits 0/1 are
+            // known for minor 6, and the grant can never exceed the request.
+            6 => identity.requested_caps & u32::from(KNOWN_CAPS),
+            // EXT-6h P2: granted = requested & known & operator-allowed.
+            // Base bits 0/1 keep the EXT-7 behavior (granted when
+            // requested); fork bits 2..18 additionally require an explicit
+            // operator allowlist entry — the default allowlist is empty, so
+            // forks are denied unless explicitly allowed (fail closed).
+            // Bits above 18 are unknown and never granted.
+            _ => {
+                let requested = identity.requested_caps & KNOWN_CAPS_7;
+                (requested & !FORK_CAPS) | (requested & state.fork_allow & FORK_CAPS)
+            }
+        };
+        match minor {
+            6 => u16(&mut p, granted_caps as u16),
+            _ => u32(&mut p, granted_caps),
+        }
     }
     write(&mut output, &response(id, 0, 0, &p)).await?;
     let _registration = Registration {
@@ -492,13 +579,13 @@ async fn peer(socket: UnixStream, state: Arc<State>, owner: u64) -> io::Result<(
             Request::Register(_)
             | Request::Unregister(_)
             | Request::Invoke(_)
-            | Request::RegisterArena(..) => CAP_COMMAND_PROVIDE as u16,
+            | Request::RegisterArena(..) => CAP_COMMAND_PROVIDE,
             _ => 0,
         };
         if gated && required_caps != 0 && granted_caps & required_caps == 0 {
             state.cap_denied.fetch_add(1, Relaxed);
             eprintln!(
-                "bridge cap-denied owner={} op={} granted={:#06x}",
+                "bridge cap-denied owner={} op={} granted={:#010x}",
                 owner, op, granted_caps
             );
             write(
@@ -1467,8 +1554,11 @@ mod tests {
             body,
             expected_handshake(&service.server_id(), 6, "0.8.0", true, Some(0x0001))
         );
-        // Minor 7 is rejected with status 2.
-        let body = handshake_raw(&path, 7).await;
+        // EXT-6h: the schema ceiling moved to 1.7 — minor 7 is now accepted
+        // (its handshake is witnessed by
+        // minor_7_handshake_golden_bytes_and_operator_policy), so the
+        // rejection witness moves to minor 8 with status 2.
+        let body = handshake_raw(&path, 8).await;
         assert_eq!(&body[10..12], &[0, 2]);
         // A 1.6 peer without the trailing identity block is malformed: close.
         identity_handshake_fails(&path, None, "", 0).await;
@@ -2111,6 +2201,414 @@ mod tests {
         assert_eq!(&f5.next(&mut r5).await.unwrap()[10..12], &[0, 0]);
 
         drop((r5, w5));
+        bridge.shutdown().await.unwrap();
+        service.shutdown().await.unwrap();
+    }
+
+    /// EXT-6h: exact expected minor-7 handshake response bytes. The SDK
+    /// string is a literal (per the per-minor convention) and the granted
+    /// field is the widened u32, so the golden bytes are asserted
+    /// independently of the implementation's version match.
+    fn expected_handshake7(server_id: &[u8; 16], control: bool, granted: u32) -> Vec<u8> {
+        let mut out = vec![2];
+        u64(&mut out, 1);
+        out.push(0);
+        u16(&mut out, 0);
+        out.extend(server_id);
+        u16(&mut out, 1);
+        u16(&mut out, 7);
+        string(&mut out, "0.9.0");
+        out.push(u8::from(control));
+        u32(&mut out, granted);
+        out
+    }
+    async fn handshake_raw_minor7(path: &Path, name: &str, version: &str, caps: u32) -> Vec<u8> {
+        let socket = UnixStream::connect(path.join("socket")).await.unwrap();
+        let (mut r, mut w) = socket.into_split();
+        let mut hello = vec![1];
+        u64(&mut hello, 1);
+        hello.push(0);
+        u16(&mut hello, 1);
+        u16(&mut hello, 7);
+        hello.extend(std::fs::read(path.join("token")).unwrap());
+        string(&mut hello, name);
+        string(&mut hello, version);
+        u32(&mut hello, caps);
+        write(&mut w, &hello).await.unwrap();
+        let mut f = Frames::default();
+        f.next(&mut r).await.unwrap()
+    }
+    async fn connect_identity7(
+        path: &Path,
+        name: &str,
+        version: &str,
+        caps: u32,
+    ) -> (
+        tokio::net::unix::OwnedReadHalf,
+        tokio::net::unix::OwnedWriteHalf,
+        Frames,
+    ) {
+        let socket = UnixStream::connect(path.join("socket")).await.unwrap();
+        let (r, mut w) = socket.into_split();
+        let mut hello = vec![1];
+        u64(&mut hello, 1);
+        hello.push(0);
+        u16(&mut hello, 1);
+        u16(&mut hello, 7);
+        hello.extend(std::fs::read(path.join("token")).unwrap());
+        string(&mut hello, name);
+        string(&mut hello, version);
+        u32(&mut hello, caps);
+        write(&mut w, &hello).await.unwrap();
+        (r, w, Frames::default())
+    }
+    /// A malformed minor-7 identity must close the peer with no response:
+    /// kind 0 = missing identity block, 1 = over-bounded name, 2 =
+    /// over-bounded version, 3 = trailing bytes after the caps field.
+    async fn identity7_handshake_fails(
+        path: &Path,
+        kind: u8,
+        name: &str,
+        version: &str,
+        caps: u32,
+    ) {
+        let socket = UnixStream::connect(path.join("socket")).await.unwrap();
+        let (mut r, mut w) = socket.into_split();
+        let mut hello = vec![1];
+        u64(&mut hello, 1);
+        hello.push(0);
+        u16(&mut hello, 1);
+        u16(&mut hello, 7);
+        hello.extend(std::fs::read(path.join("token")).unwrap());
+        if kind != 0 {
+            string(&mut hello, name);
+            string(&mut hello, version);
+            u32(&mut hello, caps);
+            if kind == 3 {
+                hello.extend([0xAA]);
+            }
+        }
+        write(&mut w, &hello).await.unwrap();
+        let mut f = Frames::default();
+        assert!(
+            tokio::time::timeout(Duration::from_secs(2), f.next(&mut r))
+                .await
+                .unwrap()
+                .is_err(),
+            "malformed minor-7 identity (kind {kind}) must close the peer"
+        );
+    }
+    /// CONTRACT: M2C_BRIDGE_CONTRACT EXT-6h (schema 1.7): minor 7 widens the
+    /// requested/granted capability fields to u32 so the fork bits 2..18
+    /// (F1..F16, F10b) fit; the operator grant policy is
+    /// granted = requested & known & operator-allowed, with the default
+    /// allowlist empty (fork bits denied unless explicitly allowed — fail
+    /// closed). Minors 0-6 keep their exact historical bytes (pinned by
+    /// old_peer_handshake_bytes_are_stable_for_minors_0_to_5 and the
+    /// schema-1.6 tests, unchanged here).
+    /// EXPECT: golden handshake bytes per (policy, request); the u16-overflow
+    /// bits F15/F16/F10b granted only via the operator allowlist; unknown
+    /// bits (>= 19) never granted; base bits 0/1 never operator-gated; minor
+    /// 7 answers "0.9.0"; minor 8 is rejected with status 2.
+    /// DETECTS: u16 truncation of fork bits, a missing operator gate, a
+    /// granted mask exceeding the request, a wrong API-version string.
+    #[tokio::test]
+    async fn minor_7_handshake_golden_bytes_and_operator_policy() {
+        let service = Arc::new(Service::new().unwrap());
+        // Default operator policy: every fork bit is denied.
+        let path = directory("minor7-default");
+        let bridge = Bridge::start(Arc::clone(&service), &path, Access::Control).unwrap();
+        // All bits requested: only base bits 0/1 survive (forks + unknown denied).
+        let body = handshake_raw_minor7(&path, "probe", "1.0.0", u32::MAX).await;
+        assert_eq!(
+            body,
+            expected_handshake7(&service.server_id(), true, 0x0000_0003),
+            "u32::MAX request must grant exactly the base bits under the default policy"
+        );
+        // Fork-only requests — including the u16-incompatible bits F15/F16/F10b
+        // — grant nothing under the default policy.
+        for caps in [
+            CAP_FORK_F10B,
+            CAP_FORK_F15 | CAP_FORK_F16 | CAP_FORK_F10B,
+            CAP_FORK_F1,
+        ] {
+            let body = handshake_raw_minor7(&path, "probe", "1.0.0", caps).await;
+            assert_eq!(
+                body,
+                expected_handshake7(&service.server_id(), true, 0),
+                "fork bits {caps:#010x} must be denied by the default operator policy"
+            );
+        }
+        // Base + fork request: only the base bit is granted (grant <= request).
+        let body =
+            handshake_raw_minor7(&path, "probe", "1.0.0", CAP_COMMAND_PROVIDE | CAP_FORK_F13).await;
+        assert_eq!(
+            body,
+            expected_handshake7(&service.server_id(), true, 0x0000_0002)
+        );
+        // Bits above the known mask (19 and 31) are never granted.
+        let body = handshake_raw_minor7(&path, "probe", "1.0.0", (1 << 19) | (1 << 31)).await;
+        assert_eq!(
+            body,
+            expected_handshake7(&service.server_id(), true, 0),
+            "unknown bits above 18 must never be granted"
+        );
+        // Minor 8 exceeds the schema ceiling: status 2.
+        let body = handshake_raw(&path, 8).await;
+        assert_eq!(
+            &body[10..12],
+            &[0, 2],
+            "minor 8 must be rejected with status 2"
+        );
+        bridge.shutdown().await.unwrap();
+
+        // Explicit operator allowlist: only F10b (bit 18).
+        let allow_path = directory("minor7-allow");
+        let allow = Bridge::start_with_fork_allow(
+            Arc::clone(&service),
+            &allow_path,
+            Access::Control,
+            CAP_FORK_F10B,
+        )
+        .unwrap();
+        // F10b alone: granted — bit 18 on the u32 wire field (the witness for
+        // the bits that do not fit u16).
+        let body = handshake_raw_minor7(&allow_path, "probe", "1.0.0", CAP_FORK_F10B).await;
+        assert_eq!(
+            body,
+            expected_handshake7(&service.server_id(), true, 0x0004_0000)
+        );
+        // F10b + F15: F15 is not in the allowlist, so it stays denied.
+        let body =
+            handshake_raw_minor7(&allow_path, "probe", "1.0.0", CAP_FORK_F10B | CAP_FORK_F15).await;
+        assert_eq!(
+            body,
+            expected_handshake7(&service.server_id(), true, 0x0004_0000),
+            "fork bits outside the operator allowlist must stay denied"
+        );
+        // All bits: base + the allowed fork only; unknown bits still never.
+        let body = handshake_raw_minor7(&allow_path, "probe", "1.0.0", u32::MAX).await;
+        assert_eq!(
+            body,
+            expected_handshake7(&service.server_id(), true, 0x0004_0003)
+        );
+        allow.shutdown().await.unwrap();
+
+        // Observe access: the control byte stays the only grant difference.
+        let obs_path = directory("minor7-observe");
+        let obs = Bridge::start(Arc::clone(&service), &obs_path, Access::Observe).unwrap();
+        let body = handshake_raw_minor7(&obs_path, "probe", "1.0.0", CAP_COMMAND_PROVIDE).await;
+        assert_eq!(
+            body,
+            expected_handshake7(&service.server_id(), false, 0x0000_0002)
+        );
+        obs.shutdown().await.unwrap();
+        service.shutdown().await.unwrap();
+    }
+    /// CONTRACT: the minor-7 identity block is bounded exactly like minor 6
+    /// (MAX_NAME_LEN/MAX_VERSION_LEN, strict end-of-frame). EXPECT: a missing
+    /// identity, an over-bounded name/version or trailing bytes close the peer
+    /// without a response frame. DETECTS: a dropped bound, a lenient tail.
+    #[tokio::test]
+    async fn minor_7_identity_malformed_closes() {
+        let service = Arc::new(Service::new().unwrap());
+        let path = directory("minor7-malformed");
+        let bridge = Bridge::start(Arc::clone(&service), &path, Access::Control).unwrap();
+        identity7_handshake_fails(&path, 0, "", "", 0).await;
+        identity7_handshake_fails(&path, 1, &"n".repeat(MAX_NAME_LEN + 1), "1", 0).await;
+        identity7_handshake_fails(&path, 2, "n", &"v".repeat(MAX_VERSION_LEN + 1), 0).await;
+        identity7_handshake_fails(&path, 3, "n", "1", 0).await;
+        bridge.shutdown().await.unwrap();
+        service.shutdown().await.unwrap();
+    }
+    /// CONTRACT: EXT-7 D3/D5 + EXT-6h — minor-7 identity peers are gated on
+    /// the legacy command ops (15/16/17/25) exactly like minor 6, with the
+    /// wider u32 mask; op 35 exposes the bridge-local bounded counter with the
+    /// wider granted mask in the diagnostic log. The funnel sits after the
+    /// parse/access gates and before the handler (a denied op never
+    /// registers). Old minors keep their gating: covered unchanged by
+    /// capability_gate_masks_legacy_command_ops_for_identity_peers.
+    /// EXPECT: fork-only peers denied with status 3 + the exact message and
+    /// nothing registered; command-capable peers keep the surface (positive
+    /// trigger: the literal invokes); the counter is exact and per-bridge.
+    /// DETECTS: a removed/leaked gate for minor 7, an un-incremented counter,
+    /// a shared (non bridge-local) counter, a handler reached by a denied op.
+    #[tokio::test]
+    async fn minor_7_capability_gate_and_op35_wider_mask() {
+        // Bounded-wait discipline: every bridge response read fails fast (5s).
+        macro_rules! recv {
+            ($f:expr, $r:expr) => {
+                tokio::time::timeout(Duration::from_secs(5), $f.next($r))
+                    .await
+                    .expect("bounded bridge response wait exceeded")
+                    .unwrap()
+            };
+        }
+        let service = Arc::new(Service::new().unwrap());
+        let path = directory("minor7-gate");
+        let bridge = Bridge::start(Arc::clone(&service), &path, Access::Control).unwrap();
+        let world_handle = service.default_world().unwrap();
+        let mut next_id = 2u64;
+        let mut next = || {
+            next_id += 1;
+            next_id - 1
+        };
+        let cmd = |id: u64, op: u8, name: &str| {
+            let mut body = vec![1];
+            u64(&mut body, id);
+            body.push(op);
+            body.extend(service.server_id());
+            string(&mut body, name);
+            body
+        };
+        let cap_message = |message: &str| {
+            let mut want = Vec::new();
+            string(&mut want, message);
+            want
+        };
+
+        // Fork-only peer (granted 0 under the default policy): every legacy
+        // command op is denied, and the funnel precedes the handler.
+        let (mut r, mut w, mut f) =
+            connect_identity7(&path, "forkonly", "1.0.0", CAP_FORK_F10B).await;
+        let hello_body = recv!(f, &mut r);
+        assert_eq!(
+            hello_body,
+            expected_handshake7(&service.server_id(), true, 0)
+        );
+        for (op, body) in [
+            (15u8, cmd(next(), 15, "forkdenied")),
+            (16, cmd(next(), 16, "forkdenied")),
+            (17, cmd(next(), 17, "forkdenied")),
+        ] {
+            write(&mut w, &body).await.unwrap();
+            let reply = recv!(f, &mut r);
+            assert_eq!(&reply[10..12], &[0, 3], "op {op} must be capability-denied");
+            assert_eq!(
+                &reply[12..],
+                &cap_message("extension capability not granted")[..],
+                "op {op} must carry the exact cap-denial message"
+            );
+        }
+        let mut arena = vec![1];
+        u64(&mut arena, next());
+        arena.push(25);
+        arena.extend(service.server_id());
+        string(&mut arena, "forkdenied");
+        world(&mut arena, world_handle);
+        arena.extend([7u8; 16]);
+        write(&mut w, &arena).await.unwrap();
+        let reply = recv!(f, &mut r);
+        assert_eq!(&reply[10..12], &[0, 3], "op 25 must be capability-denied");
+        // Positive trigger: the denied literal never reached the registry.
+        assert_eq!(
+            service.invoke_command("forkdenied"),
+            Err(ControlError::InvalidRequest)
+        );
+        // op 35 exposes the exact bridge-local counter (four denials so far).
+        let mut counter = vec![1];
+        u64(&mut counter, next());
+        counter.push(35);
+        counter.extend(service.server_id());
+        write(&mut w, &counter).await.unwrap();
+        let body = recv!(f, &mut r);
+        assert_eq!(&body[10..12], &[0, 0]);
+        let mut p = Reader(&body[12..]);
+        assert_eq!(p.u64().unwrap(), 4);
+        p.end().unwrap();
+        drop((r, w));
+
+        // Command-capable minor-7 peer keeps the surface (positive trigger).
+        let (mut r2, mut w2, mut f2) =
+            connect_identity7(&path, "cmd", "1.0.0", CAP_COMMAND_PROVIDE).await;
+        let hello_body = recv!(f2, &mut r2);
+        assert_eq!(
+            hello_body,
+            expected_handshake7(&service.server_id(), true, 0x0000_0002)
+        );
+        write(&mut w2, &cmd(next(), 15, "m7ok")).await.unwrap();
+        assert_eq!(&recv!(f2, &mut r2)[10..12], &[0, 0]);
+        assert!(service.invoke_command("m7ok").is_ok());
+        drop((r2, w2));
+
+        // Allowlisted bridge: F10b granted (the u32 wire field) but no command
+        // bit → op 15 denied; the fresh bridge's counter starts at zero.
+        let allow_path = directory("minor7-gate-allow");
+        let allow = Bridge::start_with_fork_allow(
+            Arc::clone(&service),
+            &allow_path,
+            Access::Control,
+            CAP_FORK_F10B,
+        )
+        .unwrap();
+        let (mut r3, mut w3, mut f3) =
+            connect_identity7(&allow_path, "forkallow", "1.0.0", CAP_FORK_F10B).await;
+        let hello_body = recv!(f3, &mut r3);
+        assert_eq!(
+            hello_body,
+            expected_handshake7(&service.server_id(), true, 0x0004_0000)
+        );
+        // Correlations are strictly increasing PER connection: this fresh
+        // connection's hello took id 1, so its op-15 takes id 2 and op 35
+        // takes id 3 (the shared `next` counter belongs to earlier
+        // connections and must not leak into this one).
+        let mut id3 = 2u64;
+        write(&mut w3, &cmd(id3, 15, "allowdenied")).await.unwrap();
+        let reply = recv!(f3, &mut r3);
+        assert_eq!(&reply[10..12], &[0, 3]);
+        id3 += 1;
+        let mut counter = vec![1];
+        u64(&mut counter, id3);
+        counter.push(35);
+        counter.extend(service.server_id());
+        write(&mut w3, &counter).await.unwrap();
+        let body = recv!(f3, &mut r3);
+        assert_eq!(&body[10..12], &[0, 0]);
+        let mut p = Reader(&body[12..]);
+        assert_eq!(
+            p.u64().unwrap(),
+            1,
+            "the allowlisted bridge keeps its own bridge-local counter"
+        );
+        p.end().unwrap();
+        drop((r3, w3));
+
+        bridge.shutdown().await.unwrap();
+        allow.shutdown().await.unwrap();
+        service.shutdown().await.unwrap();
+    }
+    /// CONTRACT: the wire layout is additive-per-minor — one bridge serves a
+    /// minor-6 peer (u16 granted field, "0.8.0") and a minor-7 peer (u32
+    /// granted field, "0.9.0") with independent masks, and the minor-6 bytes
+    /// stay byte-identical to the historical layout even with a non-empty
+    /// operator fork allowlist (fork bits are unknown on minor 6).
+    /// EXPECT: both handshakes succeed on the same bridge with their exact
+    /// golden bytes. DETECTS: a layout leak between minors, an allowlist
+    /// widening the minor-6 known mask, a shared version string.
+    #[tokio::test]
+    async fn minor_7_and_minor_6_coexist_with_distinct_masks() {
+        let service = Arc::new(Service::new().unwrap());
+        let path = directory("minor7-coexist");
+        let bridge = Bridge::start_with_fork_allow(
+            Arc::clone(&service),
+            &path,
+            Access::Control,
+            CAP_FORK_F1 | CAP_FORK_F10B,
+        )
+        .unwrap();
+        // Minor 6 keeps the historical u16 field: only base bits are known.
+        let body = handshake_raw_identity(&path, "six", "1.0.0", 0xFFFF).await;
+        assert_eq!(
+            body,
+            expected_handshake(&service.server_id(), 6, "0.8.0", true, Some(0x0003)),
+            "the minor-6 handshake must stay byte-identical with any operator allowlist"
+        );
+        // Minor 7 on the same bridge: the wider field with the allowlisted forks.
+        let body = handshake_raw_minor7(&path, "seven", "1.0.0", CAP_FORK_F1 | CAP_FORK_F10B).await;
+        assert_eq!(
+            body,
+            expected_handshake7(&service.server_id(), true, 0x0004_0004)
+        );
         bridge.shutdown().await.unwrap();
         service.shutdown().await.unwrap();
     }

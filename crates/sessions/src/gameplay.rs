@@ -1,5 +1,11 @@
 //! Optional arena combat/inventory. Mutations are serialized by the directory;
 //! shared state locks are per session and never cover IO or Java callbacks.
+use crate::extensions::{
+    AbsorptionInput, AbsorptionUpdate, ArmorInput, CatalogInput, DamageInput, EMPTY_AIR,
+    EMPTY_CATALOG, EMPTY_DAMAGE, EMPTY_DURABILITY, EMPTY_FALL, EMPTY_FIRE, EMPTY_HAZARD,
+    EMPTY_HUNGER, EMPTY_MINING, FallDamageUpdate, FallInput, FallLanding, ForkContext, ForkId,
+    ForkPayload, HungerInput, MeleeInput, ProtectionInput, ResistanceInput,
+};
 use smolmc_protocol_777::{presence::EntitySnapshot, pvp::Item};
 use std::{
     sync::{Arc, Mutex},
@@ -227,34 +233,124 @@ pub(crate) struct Mining {
 /// (`Player.java:602-607`). LIMIT: the `BLOCK_BREAK_SPEED`/`SUBMERGED_MINING_SPEED`
 /// attribute terms use their vanilla defaults (1.0/0.2, `Attributes.java:18,45`) —
 /// SmolMC's `/attribute` whitelist does not reach them and the eye-in-fluid
-/// state is not plumbed here.
+/// state is not plumbed here. EXT-6f F12: `forks` carries the shared fork
+/// registry handle (the menu §B gameplay.rs site is a free function whose
+/// consumers live in the replication directory); `None` or an empty
+/// registry is the disabled identity (P3) — the vanilla computation above
+/// is untouched (P8).
 pub fn mining_progress(
     material: smolmc_world::Material,
     item: Item,
     grounded: bool,
     effects: &crate::effects::ActiveEffects,
+    forks: Option<&crate::extensions::ForkRegistry>,
 ) -> f32 {
     let info = material.info();
     if info.hardness < 0. {
         return 0.;
     }
-    let mut speed = item.tool().map_or(1., |tool| tool.speed(info.tools));
-    if speed > 1.0 {
-        speed += crate::enchant::mining_efficiency(item);
-    }
-    if let Some(amp) = effects
+    let base_speed = item.tool().map_or(1., |tool| tool.speed(info.tools));
+    let correct = correct_tool(material, item);
+    let dig_speed = effects
         .amplifier(crate::effects::EffectKind::Haste)
-        .max(effects.amplifier(crate::effects::EffectKind::ConduitPower))
-    {
+        .max(effects.amplifier(crate::effects::EffectKind::ConduitPower));
+    let fatigue = effects.amplifier(crate::effects::EffectKind::MiningFatigue);
+    let efficiency = crate::enchant::mining_efficiency(item);
+    // EXT-6f F12 — the single fork consult for this block's destroy-speed
+    // computation: after the existing guards (the unbreakable `hardness < 0`
+    // early return above — the vanilla `getDestroyProgress` 0-progress guard,
+    // engine-owned), before the replaced computation below (`Block.
+    // getDestroyProgress` = `Player.getDestroySpeed / hardness / (correct ?
+    // 30 : 100)`; `Player.getDestroySpeed`,
+    // `unz/net/minecraft/world/entity/player/Player.java:591-619`). Empty
+    // registry = disabled identity: one len check, zero allocation, no
+    // counter movement (the EXT-5 D6 pattern); the snapshot is built ONLY
+    // on the non-empty path (P8). The provider callback runs with the
+    // registry lock released (the ForkProvider contract: immutable snapshot
+    // only). Decline / validation failure / a foreign payload fall back to
+    // the vanilla computation below (P6). Engine-owned mechanisms stay:
+    // the unbreakable guard, the `>= 1.0` insta-mine / `>= 0.7` stop
+    // thresholds and the stage broadcast at the callers, and the
+    // correct-tool loot gate (the F13 despawn-path / F7
+    // death-attribution precedents). LIMIT: the `forks` handle is a
+    // parameter because this computation is a free function whose
+    // consumers live in the replication directory (the menu §B gameplay.rs
+    // site has no `State` receiver); the call sites pass
+    // `game.forks.as_ref()` (the ext-slice13 REPORT documents the
+    // mechanical plumbing).
+    let fork_progress: Option<f32> = match forks {
+        Some(forks) if !forks.is_empty() => {
+            let input = crate::extensions::MiningInput {
+                speed: base_speed,
+                hardness: info.hardness,
+                correct,
+                grounded,
+                dig_speed,
+                fatigue,
+                efficiency,
+            };
+            forks
+                .consult(&ForkContext {
+                    fork: ForkId::F12,
+                    orbs: &[],
+                    thorns: &[],
+                    air: &EMPTY_AIR,
+                    fall: &EMPTY_FALL,
+                    fire: &EMPTY_FIRE,
+                    damage: &EMPTY_DAMAGE,
+                    durability: &EMPTY_DURABILITY,
+                    mining: &input,
+                    // EXT-6g: mechanical context growth only — the F12 site's inputs and
+                    // computation are untouched (the ext6g/ext6 witnesses pin them).
+                    hunger: &EMPTY_HUNGER,
+                    catalog: &EMPTY_CATALOG,
+                    // EXT-6g2: mechanical context growth only — the
+                    // untouched sites' inputs and computation stay pinned by
+                    // their own witnesses (the ext6a..ext6g evidence).
+                    hazard: &EMPTY_HAZARD,
+                })
+                .and_then(|payload| match payload {
+                    ForkPayload::MiningSpeed(update) => Some(update.progress),
+                    // The payload enum grew additively; a foreign
+                    // variant on an F12 consult deterministically runs
+                    // the vanilla computation (the site-side P5 boundary,
+                    // the F13 unknown-id discipline).
+                    ForkPayload::OrbUpdates { .. }
+                    | ForkPayload::ThornsProcs { .. }
+                    | ForkPayload::Drowning(_)
+                    | ForkPayload::FallDamage(_)
+                    | ForkPayload::FireDamage(_)
+                    | ForkPayload::MeleeDamage(_)
+                    | ForkPayload::ArmorAbsorb(_)
+                    | ForkPayload::ProtectionAbsorb(_)
+                    | ForkPayload::Resistance(_)
+                    | ForkPayload::Absorption(_)
+                    | ForkPayload::DamageEvent(_)
+                    | ForkPayload::Knockback(_)
+                    | ForkPayload::Durability(_)
+                    | ForkPayload::Hunger(_)
+                    | ForkPayload::DamageType(_) => None,
+                    ForkPayload::HazardFireDamage(_) => None,
+                })
+        }
+        _ => None,
+    };
+    if let Some(progress) = fork_progress {
+        return progress;
+    }
+    let mut speed = base_speed;
+    if speed > 1.0 {
+        speed += efficiency;
+    }
+    if let Some(amp) = dig_speed {
         speed *= 1.0f32 + (i32::from(amp) + 1) as f32 * 0.2f32;
     }
-    if let Some(amp) = effects.amplifier(crate::effects::EffectKind::MiningFatigue) {
+    if let Some(amp) = fatigue {
         speed *= 0.3f64.powf(f64::from(i32::from(amp) + 1)) as f32;
     }
     if !grounded {
         speed /= 5.;
     }
-    let correct = correct_tool(material, item);
     speed / info.hardness / if correct { 30. } else { 100. }
 }
 
@@ -296,6 +392,14 @@ pub struct State {
     pub(crate) chests: Option<Arc<crate::storage::Chests>>,
     pub(crate) furnaces: Option<Arc<crate::furnace::Furnaces>>,
     pub(crate) brewing: Option<Arc<crate::brewing::BrewingStands>>,
+    /// EXT-6c F7: the fork registry handle the `pose_survival` fall-damage
+    /// consult sees (the one fork site hosted on `State`; the F13/F14/F9
+    /// sites reach [`crate::Metrics::forks`] directly). `None` = unwired =
+    /// disabled identity (P3); the Service wires the shared registry at
+    /// join (lib.rs `play_inner`). The registry lock is never held across
+    /// a provider callback (the [`crate::extensions::ForkRegistry`]
+    /// contract).
+    pub(crate) forks: Option<Arc<crate::extensions::ForkRegistry>>,
     pub(crate) menu: Option<OpenMenu>,
     pub(crate) crafting: bool,
     /// Per-player `ServerRecipeBook` state (known/highlight/settings).
@@ -714,6 +818,9 @@ impl State {
             chests: None,
             furnaces: None,
             brewing: None,
+            // EXT-6c F7: unwired = disabled identity; the Service wires
+            // the shared registry at join.
+            forks: None,
             menu: None,
             crafting: false,
             recipe_book: Default::default(),
@@ -1068,7 +1175,83 @@ impl State {
         let ticks = self.tick(now);
         let scale = self.attack_strength(now);
         self.last_attack = ticks + 1;
-        self.attack_attribute() * (0.2 + scale * scale * 0.8)
+        let attribute = self.attack_attribute();
+        // EXT-6e F1 — the single fork consult for this attack's melee
+        // base + strength computation (`Player.attack` →
+        // `baseDamageScaleFactor`: `attribute × (0.2 + s² × 0.8)`,
+        // `unz/net/minecraft/world/entity/player/Player.java:919-927,
+        // :1168-1172`). After the existing inputs (the strength scale and
+        // the attack bookkeeping above — engine-owned hit registration),
+        // before the replaced computation. Empty registry = disabled
+        // identity: one len check, zero allocation, no counter movement
+        // (the EXT-5 D6 pattern); the snapshot is built ONLY on the
+        // non-empty path (P8). The provider callback runs with the
+        // registry lock released (the ForkProvider contract: immutable
+        // snapshot only). Decline / validation failure / a foreign payload
+        // fall back to the vanilla computation below (P6). Engine-owned
+        // mechanisms stay: the `last_attack` advance, the enchantment/
+        // crit/sweep multipliers at the callers and the downstream hurt
+        // chain (the F13 despawn-path / F7 death-attribution precedents).
+        let fork_melee: Option<f32> = match self.forks.as_ref() {
+            Some(forks) if !forks.is_empty() => {
+                let input = MeleeInput { attribute, scale };
+                forks
+                    .consult(&ForkContext {
+                        fork: ForkId::F1,
+                        orbs: &[],
+                        thorns: &[],
+                        air: &EMPTY_AIR,
+                        fall: &EMPTY_FALL,
+                        fire: &EMPTY_FIRE,
+                        damage: &DamageInput {
+                            melee: input,
+                            ..EMPTY_DAMAGE
+                        },
+                        // EXT-6f: mechanical context growth only — the F1
+                        // inputs and computation are untouched (the ext6e
+                        // witnesses pin the melee behaviour).
+                        durability: &EMPTY_DURABILITY,
+                        mining: &EMPTY_MINING,
+                        // EXT-6g: mechanical context growth only — the F1 site's inputs and
+                        // computation are untouched (the ext6g/ext6 witnesses pin them).
+                        hunger: &EMPTY_HUNGER,
+                        catalog: &EMPTY_CATALOG,
+                        // EXT-6g2: mechanical context growth only — the
+                        // untouched sites' inputs and computation stay pinned by
+                        // their own witnesses (the ext6a..ext6g evidence).
+                        hazard: &EMPTY_HAZARD,
+                    })
+                    .and_then(|payload| match payload {
+                        ForkPayload::MeleeDamage(update) => Some(update.damage),
+                        // The payload enum grew additively; a foreign
+                        // variant on an F1 consult deterministically runs
+                        // the vanilla computation (the site-side P5
+                        // boundary, the F13 unknown-id discipline).
+                        ForkPayload::OrbUpdates { .. }
+                        | ForkPayload::ThornsProcs { .. }
+                        | ForkPayload::Drowning(_)
+                        | ForkPayload::FallDamage(_)
+                        | ForkPayload::FireDamage(_)
+                        | ForkPayload::ArmorAbsorb(_)
+                        | ForkPayload::ProtectionAbsorb(_)
+                        | ForkPayload::Resistance(_)
+                        | ForkPayload::Absorption(_)
+                        | ForkPayload::DamageEvent(_)
+                        | ForkPayload::Knockback(_)
+                        // EXT-6f: the payload enum grew additively; a
+                        // foreign variant on an F1 consult
+                        // deterministically runs the vanilla computation
+                        // (the site-side P5 boundary).
+                        | ForkPayload::Durability(_)
+                        | ForkPayload::MiningSpeed(_)
+                        | ForkPayload::Hunger(_)
+                        | ForkPayload::DamageType(_) => None,
+                        | ForkPayload::HazardFireDamage(_) => None,
+                    })
+            }
+            _ => None,
+        };
+        fork_melee.unwrap_or(attribute * (0.2 + scale * scale * 0.8))
     }
     pub fn reset_motion_at(&mut self, pos: [f64; 3]) {
         self.fall_distance = 0.;
@@ -1597,6 +1780,24 @@ impl State {
         self.last_damage = damage;
         self.last_cause = None;
         self.health_before_hit = self.health;
+        // EXT-6e F2/F3/F4 — the per-stage fork consults for the player
+        // damage chain (menu §A rows F2-F4; the frozen design-notes seam
+        // `gameplay.rs` hurt_phase). One consult per fork per hit, after
+        // the existing stage guards, before the replaced computation.
+        // Empty registry = disabled identity: one len check, zero
+        // allocation, no counter movement (the EXT-5 D6 pattern); the
+        // snapshots are built ONLY on the non-empty path (P8). The
+        // provider callbacks run with the registry lock released (the
+        // ForkProvider contract: immutable snapshot only). Decline /
+        // validation failure / a foreign payload fall back to the vanilla
+        // stage computation (P6). Engine-owned mechanisms stay: the armor
+        // wear (`hurt_armor` — the F11 durability territory), the iframes
+        // window, the bypass gating, the (8, 31)/(8, 30)/(8, 28) stats
+        // computed FROM the replaced values, the vibration/exhaustion/
+        // death paths (the F13 despawn-path / F7 death-attribution
+        // precedents). The MOB side (`mobs.rs` `hurt_mob`) stays vanilla —
+        // the frozen single-consult-per-fork rule + the F10 player-lava
+        // PARTIAL COVERAGE precedent (recorded in the EXT-6e REPORT).
         let applied = if !spec.bypass_armor && self.item_config.policy != InventoryPolicy::ArenaKit
         {
             // Vanilla wears armor before reading attributes, so a broken piece
@@ -1611,25 +1812,155 @@ impl State {
                 (equip_armor + self.attribute_base(crate::item_attrs::ATTR_ARMOR) as f32).floor();
             let toughness = equip_toughness
                 + self.attribute_base(crate::item_attrs::ATTR_ARMOR_TOUGHNESS) as f32;
-            match spec.weapon {
+            let breach = spec.weapon.map(crate::enchant::armor_effectiveness);
+            // EXT-6e F2 — `CombatRules.getDamageAfterAbsorb`
+            // (CombatRules.java:20-44): the armor/toughness absorb + the
+            // Breach ARMOR_EFFECTIVENESS clamp.
+            let fork_armor: Option<f32> = match self.forks.as_ref() {
+                Some(forks) if !forks.is_empty() => {
+                    let input = ArmorInput {
+                        damage: applied,
+                        armor,
+                        toughness,
+                        breach,
+                    };
+                    forks
+                        .consult(&ForkContext {
+                            fork: ForkId::F2,
+                            orbs: &[],
+                            thorns: &[],
+                            air: &EMPTY_AIR,
+                            fall: &EMPTY_FALL,
+                            fire: &EMPTY_FIRE,
+                            damage: &DamageInput {
+                                armor: input,
+                                ..EMPTY_DAMAGE
+                            },
+                            // EXT-6f: mechanical context growth only —
+                            // the F2 inputs and computation are untouched
+                            // (the ext6e witnesses pin the armor behaviour).
+                            durability: &EMPTY_DURABILITY,
+                            mining: &EMPTY_MINING,
+                            // EXT-6g: mechanical context growth only — the F2 site's inputs and
+                            // computation are untouched (the ext6g/ext6 witnesses pin them).
+                            hunger: &EMPTY_HUNGER,
+                            catalog: &EMPTY_CATALOG,
+                            // EXT-6g2: mechanical context growth only — the
+                            // untouched sites' inputs and computation stay pinned by
+                            // their own witnesses (the ext6a..ext6g evidence).
+                            hazard: &EMPTY_HAZARD,
+                        })
+                        .and_then(|payload| match payload {
+                            ForkPayload::ArmorAbsorb(update) => Some(update.damage),
+                            // The payload enum grew additively; a foreign
+                            // variant on an F2 consult deterministically
+                            // runs the vanilla computation (the site-side
+                            // P5 boundary, the F13 unknown-id discipline).
+                            ForkPayload::OrbUpdates { .. }
+                            | ForkPayload::ThornsProcs { .. }
+                            | ForkPayload::Drowning(_)
+                            | ForkPayload::FallDamage(_)
+                            | ForkPayload::FireDamage(_)
+                            | ForkPayload::MeleeDamage(_)
+                            | ForkPayload::ProtectionAbsorb(_)
+                            | ForkPayload::Resistance(_)
+                            | ForkPayload::Absorption(_)
+                            | ForkPayload::DamageEvent(_)
+                            | ForkPayload::Knockback(_)
+                            // EXT-6f: the payload enum grew additively; a
+                            // foreign variant on a damage-chain consult
+                            // deterministically runs the vanilla computation
+                            // (the site-side P5 boundary).
+                            | ForkPayload::Durability(_)
+                            | ForkPayload::MiningSpeed(_)
+                            | ForkPayload::Hunger(_)
+                            | ForkPayload::DamageType(_) => None,
+                            | ForkPayload::HazardFireDamage(_) => None,
+                        })
+                }
+                _ => None,
+            };
+            fork_armor.unwrap_or_else(|| match breach {
                 // `CombatRules.getDamageAfterAbsorb` (:20-44) weapon branch:
                 // the ARMOR_EFFECTIVENESS delta joins the fraction, clamped
                 // to [0, 1] (Breach).
-                Some(weapon) => crate::inventory::after_armor_breach(
-                    applied,
-                    armor,
-                    toughness,
-                    crate::enchant::armor_effectiveness(weapon),
-                ),
+                Some(breach) => {
+                    crate::inventory::after_armor_breach(applied, armor, toughness, breach)
+                }
                 None => crate::inventory::after_armor(applied, armor, toughness),
-            }
+            })
         } else {
             applied
         };
+        // EXT-6e F4 (resistance stage) — `MobEffects.RESISTANCE`
+        // (LivingEntity.java:2038-2056): `absorb = 25 − (amp + 1) × 5`,
+        // `damage = max(damage × absorb / 25, 0)`. Consulted ONLY when the
+        // vanilla stage would run (the bypass gate); the (8, 31) stat below
+        // records the replaced delta.
         let (applied, resisted) = if spec.bypass_effects || spec.bypass_resistance {
             (applied, 0.)
         } else {
-            let after = self.effects.after_resistance(applied);
+            let fork_resist: Option<f32> = match self.forks.as_ref() {
+                Some(forks) if !forks.is_empty() => {
+                    let input = ResistanceInput {
+                        damage: applied,
+                        amplifier: self
+                            .effects
+                            .amplifier(crate::effects::EffectKind::Resistance),
+                    };
+                    forks
+                        .consult(&ForkContext {
+                            fork: ForkId::F4,
+                            orbs: &[],
+                            thorns: &[],
+                            air: &EMPTY_AIR,
+                            fall: &EMPTY_FALL,
+                            fire: &EMPTY_FIRE,
+                            damage: &DamageInput {
+                                resistance: input,
+                                ..EMPTY_DAMAGE
+                            },
+                            // EXT-6f: mechanical context growth only —
+                            // the F4 inputs and computation are untouched
+                            // (the ext6e witnesses pin the chain behaviour).
+                            durability: &EMPTY_DURABILITY,
+                            mining: &EMPTY_MINING,
+                            // EXT-6g: mechanical context growth only — the F4 site's inputs and
+                            // computation are untouched (the ext6g/ext6 witnesses pin them).
+                            hunger: &EMPTY_HUNGER,
+                            catalog: &EMPTY_CATALOG,
+                            // EXT-6g2: mechanical context growth only — the
+                            // untouched sites' inputs and computation stay pinned by
+                            // their own witnesses (the ext6a..ext6g evidence).
+                            hazard: &EMPTY_HAZARD,
+                        })
+                        .and_then(|payload| match payload {
+                            ForkPayload::Resistance(update) => Some(update.damage),
+                            ForkPayload::OrbUpdates { .. }
+                            | ForkPayload::ThornsProcs { .. }
+                            | ForkPayload::Drowning(_)
+                            | ForkPayload::FallDamage(_)
+                            | ForkPayload::FireDamage(_)
+                            | ForkPayload::MeleeDamage(_)
+                            | ForkPayload::ArmorAbsorb(_)
+                            | ForkPayload::ProtectionAbsorb(_)
+                            | ForkPayload::Absorption(_)
+                            | ForkPayload::DamageEvent(_)
+                            | ForkPayload::Knockback(_)
+                            // EXT-6f: the payload enum grew additively; a
+                            // foreign variant on a damage-chain consult
+                            // deterministically runs the vanilla computation
+                            // (the site-side P5 boundary).
+                            | ForkPayload::Durability(_)
+                            | ForkPayload::MiningSpeed(_)
+                            | ForkPayload::Hunger(_)
+                            | ForkPayload::DamageType(_) => None,
+                            | ForkPayload::HazardFireDamage(_) => None,
+                        })
+                }
+                _ => None,
+            };
+            let after = fork_resist.unwrap_or_else(|| self.effects.after_resistance(applied));
             (after, applied - after)
         };
         // `LivingEntity.getDamageAfterMagicAbsorb` (:2048-2052): a player
@@ -1655,7 +1986,73 @@ impl State {
                     &self.inventory.slots[5..9],
                     source.damage_type,
                 );
-                if epf > 0. {
+                // EXT-6e F3 — `CombatRules.getDamageAfterMagicAbsorb`
+                // (CombatRules.java:46-50): the EPF stage
+                // `damage × (1 − clamp(epf, 0, 20)/25)`. Consulted after
+                // the stage guard + the EPF read, before the replaced
+                // computation.
+                let fork_epf: Option<f32> = match self.forks.as_ref() {
+                    Some(forks) if !forks.is_empty() => {
+                        let input = ProtectionInput {
+                            damage: applied,
+                            epf,
+                        };
+                        forks
+                            .consult(&ForkContext {
+                                fork: ForkId::F3,
+                                orbs: &[],
+                                thorns: &[],
+                                air: &EMPTY_AIR,
+                                fall: &EMPTY_FALL,
+                                fire: &EMPTY_FIRE,
+                                damage: &DamageInput {
+                                    protection: input,
+                                    ..EMPTY_DAMAGE
+                                },
+                                // EXT-6f: mechanical context growth only —
+                                // the F3 inputs and computation are
+                                // untouched (the ext6e witnesses pin the
+                                // chain behaviour).
+                                durability: &EMPTY_DURABILITY,
+                                mining: &EMPTY_MINING,
+                                // EXT-6g: mechanical context growth only — the F3 site's inputs and
+                                // computation are untouched (the ext6g/ext6 witnesses pin them).
+                                hunger: &EMPTY_HUNGER,
+                                catalog: &EMPTY_CATALOG,
+                                // EXT-6g2: mechanical context growth only — the
+                                // untouched sites' inputs and computation stay pinned by
+                                // their own witnesses (the ext6a..ext6g evidence).
+                                hazard: &EMPTY_HAZARD,
+                            })
+                            .and_then(|payload| match payload {
+                                ForkPayload::ProtectionAbsorb(update) => Some(update.damage),
+                                ForkPayload::OrbUpdates { .. }
+                                | ForkPayload::ThornsProcs { .. }
+                                | ForkPayload::Drowning(_)
+                                | ForkPayload::FallDamage(_)
+                                | ForkPayload::FireDamage(_)
+                                | ForkPayload::MeleeDamage(_)
+                                | ForkPayload::ArmorAbsorb(_)
+                                | ForkPayload::Resistance(_)
+                                | ForkPayload::Absorption(_)
+                                | ForkPayload::DamageEvent(_)
+                                | ForkPayload::Knockback(_)
+                            // EXT-6f: the payload enum grew additively; a
+                            // foreign variant on a damage-chain consult
+                            // deterministically runs the vanilla computation
+                            // (the site-side P5 boundary).
+                            | ForkPayload::Durability(_)
+                            | ForkPayload::MiningSpeed(_)
+                            | ForkPayload::Hunger(_)
+                            | ForkPayload::DamageType(_) => None,
+                            | ForkPayload::HazardFireDamage(_) => None,
+                            })
+                    }
+                    _ => None,
+                };
+                if let Some(replaced) = fork_epf {
+                    replaced
+                } else if epf > 0. {
                     applied * (1. - epf.clamp(0., 20.) / 25.)
                 } else {
                     applied
@@ -1663,7 +2060,76 @@ impl State {
             }
             _ => applied,
         };
-        let absorbed = applied.min(self.effects.absorption);
+        // EXT-6e F4 (absorption stage) — golden-apple absorption
+        // (LivingEntity.java:2087-2106): `dmg = max(dmg − absorption, 0)`,
+        // the pool pays the absorbed part. The stage always runs in vanilla
+        // (even with an empty pool), so the consult is unconditional; the
+        // payload's `absorbed` is clamped to the pool at the site and the
+        // (8, 30) stat records the replaced payment.
+        let (applied, absorbed) = {
+            let fork_absorb: Option<AbsorptionUpdate> = match self.forks.as_ref() {
+                Some(forks) if !forks.is_empty() => {
+                    let input = AbsorptionInput {
+                        damage: applied,
+                        absorption: self.effects.absorption,
+                    };
+                    forks
+                        .consult(&ForkContext {
+                            fork: ForkId::F4,
+                            orbs: &[],
+                            thorns: &[],
+                            air: &EMPTY_AIR,
+                            fall: &EMPTY_FALL,
+                            fire: &EMPTY_FIRE,
+                            damage: &DamageInput {
+                                absorption: input,
+                                ..EMPTY_DAMAGE
+                            },
+                            // EXT-6f: mechanical context growth only —
+                            // the F4 inputs and computation are untouched
+                            // (the ext6e witnesses pin the chain behaviour).
+                            durability: &EMPTY_DURABILITY,
+                            mining: &EMPTY_MINING,
+                            // EXT-6g: mechanical context growth only — the F4 site's inputs and
+                            // computation are untouched (the ext6g/ext6 witnesses pin them).
+                            hunger: &EMPTY_HUNGER,
+                            catalog: &EMPTY_CATALOG,
+                            // EXT-6g2: mechanical context growth only — the
+                            // untouched sites' inputs and computation stay pinned by
+                            // their own witnesses (the ext6a..ext6g evidence).
+                            hazard: &EMPTY_HAZARD,
+                        })
+                        .and_then(|payload| match payload {
+                            ForkPayload::Absorption(update) => Some(update),
+                            ForkPayload::OrbUpdates { .. }
+                            | ForkPayload::ThornsProcs { .. }
+                            | ForkPayload::Drowning(_)
+                            | ForkPayload::FallDamage(_)
+                            | ForkPayload::FireDamage(_)
+                            | ForkPayload::MeleeDamage(_)
+                            | ForkPayload::ArmorAbsorb(_)
+                            | ForkPayload::ProtectionAbsorb(_)
+                            | ForkPayload::Resistance(_)
+                            | ForkPayload::DamageEvent(_)
+                            | ForkPayload::Knockback(_)
+                            // EXT-6f: the payload enum grew additively; a
+                            // foreign variant on a damage-chain consult
+                            // deterministically runs the vanilla computation
+                            // (the site-side P5 boundary).
+                            | ForkPayload::Durability(_)
+                            | ForkPayload::MiningSpeed(_)
+                            | ForkPayload::Hunger(_)
+                            | ForkPayload::DamageType(_) => None,
+                            | ForkPayload::HazardFireDamage(_) => None,
+                        })
+                }
+                _ => None,
+            };
+            match fork_absorb {
+                Some(update) => (update.damage, update.absorbed.min(self.effects.absorption)),
+                None => (applied, applied.min(self.effects.absorption)),
+            }
+        };
         self.effects.absorption = (self.effects.absorption - absorbed).max(0.);
         if absorbed > 0. {
             self.effects.absorption_spent(now);
@@ -1694,8 +2160,86 @@ impl State {
                 self.damage_vibrations.pop_front();
             }
             self.damage_vibrations.push_back((self.known_position, now));
-            // `Player.actuallyHurt`: `causeFoodExhaustion(type.exhaustion)`.
-            let exhaustion = crate::damage::info(source.damage_type).map_or(0., |t| t.exhaustion);
+            // `Player.actuallyHurt`: `causeFoodExhaustion(type.exhaustion)`
+            // (`unz/net/minecraft/world/entity/player/Player.java:756,
+            // :1548-1551` → `FoodData.addExhaustion`,
+            // `FoodData.java:96-98`). EXT-6g F16 — the single fork consult
+            // for the generated-catalog read that feeds this chain
+            // (`damage_catalog.rs:77` `DAMAGE_TYPES[51]`, generated from
+            // `unz/data/minecraft/damage_type/*.json`): after the existing
+            // `remaining != 0` guard, before the replaced computation (the
+            // catalog `exhaustion` read + the `> 0.` gate). Empty registry
+            // = disabled identity: one len check, zero allocation, no
+            // counter movement (the EXT-5 D6 pattern); the snapshot is
+            // built ONLY on the non-empty path (P8). Decline / validation
+            // failure / a foreign payload fall back to the generated table
+            // (P6). SCOPE (the menu §E F16 deferral reconciliation, the
+            // `DamageTypeOverride` doc): ONLY this consult's `exhaustion`
+            // is replaced; every `TAG_*` consumer stays engine-owned (no
+            // silent tag rewrite). Engine-owned mechanisms stay: the
+            // `> 0.` gate, `add_exhaustion_drain`'s strict `> 4.0` chunk +
+            // 40-cap + difficulty interlock, the death/stat paths.
+            let fork_exhaustion: Option<f32> = match self.forks.as_ref() {
+                Some(forks) if !forks.is_empty() => {
+                    let input = CatalogInput {
+                        type_id: source.damage_type,
+                        exhaustion: crate::damage::info(source.damage_type)
+                            .map_or(0., |t| t.exhaustion),
+                    };
+                    forks
+                        .consult(&ForkContext {
+                            fork: ForkId::F16,
+                            orbs: &[],
+                            thorns: &[],
+                            air: &EMPTY_AIR,
+                            fall: &EMPTY_FALL,
+                            fire: &EMPTY_FIRE,
+                            // EXT-6g2: mechanical context growth only —
+                            // the F16 site's inputs and computation are
+                            // untouched (the ext6g witnesses pin them).
+                            // EXT-6g2: mechanical context growth only — the
+                            // untouched sites' inputs and computation stay pinned by
+                            // their own witnesses (the ext6a..ext6g evidence).
+                            hazard: &EMPTY_HAZARD,
+                            damage: &EMPTY_DAMAGE,
+                            durability: &EMPTY_DURABILITY,
+                            mining: &EMPTY_MINING,
+                            hunger: &EMPTY_HUNGER,
+                            catalog: &input,
+                        })
+                        .and_then(|payload| match payload {
+                            ForkPayload::DamageType(update) => Some(update.exhaustion),
+                            // The payload enum grew additively; a foreign
+                            // variant on an F16 consult deterministically
+                            // runs the generated table (the site-side P5
+                            // boundary, the F13 unknown-id discipline).
+                            ForkPayload::OrbUpdates { .. }
+                            | ForkPayload::ThornsProcs { .. }
+                            | ForkPayload::Drowning(_)
+                            | ForkPayload::FallDamage(_)
+                            | ForkPayload::FireDamage(_)
+                            | ForkPayload::MeleeDamage(_)
+                            | ForkPayload::ArmorAbsorb(_)
+                            | ForkPayload::ProtectionAbsorb(_)
+                            | ForkPayload::Resistance(_)
+                            | ForkPayload::Absorption(_)
+                            | ForkPayload::DamageEvent(_)
+                            | ForkPayload::Knockback(_)
+                            | ForkPayload::Durability(_)
+                            | ForkPayload::MiningSpeed(_)
+                            | ForkPayload::Hunger(_)
+                            // EXT-6g2: the payload enum grew additively;
+                            // a foreign variant on an F16 consult
+                            // deterministically runs the generated table
+                            // (the site-side P5 boundary).
+                            | ForkPayload::HazardFireDamage(_) => None,
+                        })
+                }
+                _ => None,
+            };
+            let exhaustion = fork_exhaustion.unwrap_or_else(|| {
+                crate::damage::info(source.damage_type).map_or(0., |t| t.exhaustion)
+            });
             if exhaustion > 0. {
                 self.add_exhaustion_drain(exhaustion, now);
             }
@@ -1843,6 +2387,76 @@ impl State {
     /// above 10 HP, NORMAL above 1, HARD unconditionally; Peaceful cannot
     /// starve (the drain branch never lowers food there).
     pub fn food_tick(&mut self, now: Instant) -> f32 {
+        // EXT-6g F8 — the single fork consult for this player's
+        // `FoodData.tick` + `ServerPlayer.tickRegeneration` computation:
+        // after the callers' survival/dead guards (lib.rs move-path and
+        // combat.rs deadline-path both gate on `survival && !dead`),
+        // before the replaced computation below (the strict `> 4.0` drain
+        // + the regen/starvation branches,
+        // `unz/net/minecraft/world/food/FoodData.java:35-79`; the Peaceful
+        // heals, `unz/net/minecraft/server/level/ServerPlayer.java:844-863`).
+        // Empty registry = disabled identity: one len check, zero
+        // allocation, no counter movement (the EXT-5 D6 pattern); the
+        // snapshot is built ONLY on the non-empty path (P8). The provider
+        // callback runs with the registry lock released (the ForkProvider
+        // contract: immutable snapshot only). Decline / validation failure
+        // / a foreign payload fall back to the vanilla computation below
+        // (P6). Engine-owned mechanisms stay (the F13 despawn-path / F9
+        // damage-type precedents): the starvation damage APPLICATION
+        // (`apply_survival_damage` with the engine `starve` damage type —
+        // the callers own it), the SetHealth cadence (`food_sync`), the
+        // exhaustion ACCUMULATION sources (sprint/swim/mine/combat —
+        // engine inputs to the snapshot) and the death path. The F5
+        // difficulty interlock (the drain's `difficulty != PEACEFUL` gate
+        // and the starvation matrix) stays engine-owned on the INACTIVE
+        // path — pinned byte-identical by the ext6g witnesses (the
+        // `FoodData.java:44-46, :68-72` anchors). LIMIT: the damage-path
+        // drain duplicate (`add_exhaustion_drain`) has no shared caller
+        // with this site — it stays vanilla (the EXT-6d F10
+        // partial-coverage precedent).
+        if let Some(forks) = self.forks.as_ref().filter(|forks| !forks.is_empty()) {
+            let input = HungerInput {
+                food: self.food,
+                saturation: self.saturation,
+                exhaustion: self.exhaustion,
+                food_timer: self.food_timer,
+                health: self.health,
+                difficulty: self.rules.difficulty(),
+                natural_regeneration: self.natural_regeneration(),
+                hurt: self.health > 0.0 && self.health < self.max_health(),
+            };
+            if let Some(ForkPayload::Hunger(update)) = forks.consult(&ForkContext {
+                fork: ForkId::F8,
+                orbs: &[],
+                thorns: &[],
+                air: &EMPTY_AIR,
+                fall: &EMPTY_FALL,
+                fire: &EMPTY_FIRE,
+                damage: &EMPTY_DAMAGE,
+                durability: &EMPTY_DURABILITY,
+                mining: &EMPTY_MINING,
+                hunger: &input,
+                catalog: &EMPTY_CATALOG,
+                // EXT-6g2: mechanical context growth only — the
+                // untouched sites' inputs and computation stay pinned by
+                // their own witnesses (the ext6a..ext6g evidence).
+                hazard: &EMPTY_HAZARD,
+            }) {
+                // The vanilla clamp domains the replaced values pass
+                // through: food `0..=20` (`FoodData.add` / the drain's
+                // `Math.max(food - 1, 0)`), saturation `0..=food`
+                // (`FoodData.add`), exhaustion `0..=40`
+                // (`FoodData.addExhaustion`), health capped at
+                // `max_health` (the existing heal sites).
+                self.health = (self.health + update.health_delta).min(self.max_health());
+                self.food = (self.food + update.food_delta).clamp(0, 20);
+                self.saturation =
+                    (self.saturation + update.saturation_delta).clamp(0.0, self.food as f32);
+                self.exhaustion = (self.exhaustion + update.exhaustion_delta).clamp(0.0, 40.0);
+                self.food_timer = update.food_timer.max(0);
+                return update.starve;
+            }
+        }
         // `ServerPlayer.tickRegeneration` (Player.aiStep): Peaceful heals
         // +1.0 and +1.0 saturation every 20 ticks, restores +1 food every 10.
         let diff = self.rules.difficulty();
@@ -2494,32 +3108,150 @@ impl State {
         // `fallDistanceReduction(0.5F)` pre-multiplies fd), and the packet's
         // own reset above clears the distance.
         if packet_on_ground && landed_fall > 0. && !in_climbable_or_water {
-            let mut effective_fall = landed_fall;
-            let mut dmg_mod = 1.0_f64;
-            if let Some(t) = &self.terrain {
-                let bx = pose.position[0].floor() as i32;
-                let bz = pose.position[2].floor() as i32;
-                let feet = t.block([bx, pose.position[1].floor() as i32, bz]);
-                // `Entity.getOnPosLegacy` (`Entity.java:1125-1127`): the
-                // landing-block probe is floor(y − 0.2), not floor(y − 0.05)
-                // (frac(y) ∈ [0.05, 0.2) would miss the block below).
-                let under = t.block([bx, (pose.position[1] - 0.2).floor() as i32, bz]);
-                if feet.is_hay_block() || under.is_hay_block() {
-                    dmg_mod = 0.2;
-                } else if feet.is_slime_block() || under.is_slime_block() {
-                    dmg_mod = 0.0;
-                } else if feet.is_bed() || under.is_bed() {
-                    effective_fall *= 0.5;
+            // EXT-6c F7 — the single fork consult for this landing: after
+            // the existing guards (the packet's onGround flag + a positive
+            // landing distance + not climbable/in water above), before the
+            // landing-block modifier + calculateFallDamage computation the
+            // provider replaces. Unwired / empty registry = disabled
+            // identity: no snapshot, no counter movement (the EXT-5 D6
+            // pattern); the snapshot is built ONLY on the non-empty path
+            // (P8). The provider callback runs with the registry lock
+            // released (the game lock is held here — the ForkProvider
+            // contract: immutable snapshot only, no re-entry). Decline /
+            // validation failure / a foreign payload fall back to the
+            // vanilla computation below (P6).
+            let fork_fall: Option<FallDamageUpdate> = match self.forks.as_ref() {
+                Some(forks) if !forks.is_empty() => {
+                    // The landing-surface classification mirrors the
+                    // vanilla probe below EXACTLY (same feet/under blocks,
+                    // same hay → slime → bed first-wins precedence) so the
+                    // snapshot tells the provider what vanilla sees; the
+                    // vanilla block itself is untouched (byte-identity,
+                    // P3).
+                    let mut landing = FallLanding::Plain;
+                    if let Some(t) = &self.terrain {
+                        let bx = pose.position[0].floor() as i32;
+                        let bz = pose.position[2].floor() as i32;
+                        let feet = t.block([bx, pose.position[1].floor() as i32, bz]);
+                        let under = t.block([bx, (pose.position[1] - 0.2).floor() as i32, bz]);
+                        if feet.is_hay_block() || under.is_hay_block() {
+                            landing = FallLanding::Hay;
+                        } else if feet.is_slime_block() || under.is_slime_block() {
+                            landing = FallLanding::Slime;
+                        } else if feet.is_bed() || under.is_bed() {
+                            landing = FallLanding::Bed;
+                        }
+                    }
+                    let input = FallInput {
+                        landed_fall,
+                        safe_fall_distance: self.effects.safe_fall_distance(),
+                        landing,
+                    };
+                    forks
+                        .consult(&ForkContext {
+                            fork: ForkId::F7,
+                            orbs: &[],
+                            thorns: &[],
+                            air: &EMPTY_AIR,
+                            fall: &input,
+                            // EXT-6d: mechanical context growth only —
+                            // the F7 inputs and computation are untouched
+                            // (the ext6c witnesses pin the fall behaviour).
+                            fire: &EMPTY_FIRE,
+                            // EXT-6e: mechanical context growth only —
+                            // the F7 inputs and computation are untouched
+                            // (the ext6c witnesses pin the fall behaviour).
+                            damage: &EMPTY_DAMAGE,
+                            // EXT-6f: mechanical context growth only —
+                            // the F7 inputs and computation are untouched
+                            // (the ext6c witnesses pin the fall behaviour).
+                            durability: &EMPTY_DURABILITY,
+                            mining: &EMPTY_MINING,
+                            // EXT-6g: mechanical context growth only — the F7 site's inputs and
+                            // computation are untouched (the ext6g/ext6 witnesses pin them).
+                            hunger: &EMPTY_HUNGER,
+                            catalog: &EMPTY_CATALOG,
+                            // EXT-6g2: mechanical context growth only — the
+                            // untouched sites' inputs and computation stay pinned by
+                            // their own witnesses (the ext6a..ext6g evidence).
+                            hazard: &EMPTY_HAZARD,
+                        })
+                        .and_then(|payload| match payload {
+                            ForkPayload::FallDamage(update) => Some(update),
+                            // The payload enum grew additively; a foreign
+                            // variant on an F7 consult deterministically
+                            // runs the vanilla computation (the site-side
+                            // P5 boundary, the F13 unknown-id discipline).
+                            ForkPayload::OrbUpdates { .. }
+                            | ForkPayload::ThornsProcs { .. }
+                            | ForkPayload::Drowning(_)
+                            // EXT-6d: the payload enum grew additively; a
+                            // foreign variant on an F7 consult
+                            // deterministically runs the vanilla
+                            // computation (the site-side P5 boundary).
+                            | ForkPayload::FireDamage(_)
+                            // EXT-6e: the payload enum grew additively; a
+                            // foreign variant on an F7 consult
+                            // deterministically runs the vanilla
+                            // computation (the site-side P5 boundary).
+                            | ForkPayload::MeleeDamage(_)
+                            | ForkPayload::ArmorAbsorb(_)
+                            | ForkPayload::ProtectionAbsorb(_)
+                            | ForkPayload::Resistance(_)
+                            | ForkPayload::Absorption(_)
+                            | ForkPayload::DamageEvent(_)
+                            | ForkPayload::Knockback(_)
+                            // EXT-6f: the payload enum grew additively; a
+                            // foreign variant on a damage-chain consult
+                            // deterministically runs the vanilla computation
+                            // (the site-side P5 boundary).
+                            | ForkPayload::Durability(_)
+                            | ForkPayload::MiningSpeed(_)
+                            | ForkPayload::Hunger(_)
+                            | ForkPayload::DamageType(_) => None,
+                            | ForkPayload::HazardFireDamage(_) => None,
+                        })
                 }
+                _ => None,
+            };
+            if let Some(update) = fork_fall {
+                // The validated replacement owns this landing's damage:
+                // the vanilla landing-block modifier + calculateFallDamage
+                // below is SKIPPED for it. Engine-owned mechanisms stay:
+                // the pending_fall death attribution after the match
+                // records the VANILLA landed_fall + fall location, and the
+                // fall damage type / SetHealth / DamageEvent emission path
+                // is unchanged (the F13 despawn-path / F9 damage-type
+                // precedents).
+                fall_damage = update.damage;
+            } else {
+                let mut effective_fall = landed_fall;
+                let mut dmg_mod = 1.0_f64;
+                if let Some(t) = &self.terrain {
+                    let bx = pose.position[0].floor() as i32;
+                    let bz = pose.position[2].floor() as i32;
+                    let feet = t.block([bx, pose.position[1].floor() as i32, bz]);
+                    // `Entity.getOnPosLegacy` (`Entity.java:1125-1127`): the
+                    // landing-block probe is floor(y − 0.2), not floor(y − 0.05)
+                    // (frac(y) ∈ [0.05, 0.2) would miss the block below).
+                    let under = t.block([bx, (pose.position[1] - 0.2).floor() as i32, bz]);
+                    if feet.is_hay_block() || under.is_hay_block() {
+                        dmg_mod = 0.2;
+                    } else if feet.is_slime_block() || under.is_slime_block() {
+                        dmg_mod = 0.0;
+                    } else if feet.is_bed() || under.is_bed() {
+                        effective_fall *= 0.5;
+                    }
+                }
+                // `LivingEntity.calculateFallDamage` (`LivingEntity.java:1962-1970`):
+                // floor(power × modifier × FALL_DAMAGE_MULTIPLIER) with power =
+                // max(0, fd + 1e-6 − SAFE_FALL_DISTANCE); the base 3.0 carries
+                // JUMP_BOOST's ADD_VALUE `1.0 × (amp + 1)`.
+                // FALL_DAMAGE_MULTIPLIER stays 1.0 (no effect modifies it here).
+                let safe = self.effects.safe_fall_distance();
+                let power = ((effective_fall + 1.0e-6) - safe).max(0.);
+                fall_damage = (power * dmg_mod).floor() as i32 as f32;
             }
-            // `LivingEntity.calculateFallDamage` (`LivingEntity.java:1962-1970`):
-            // floor(power × modifier × FALL_DAMAGE_MULTIPLIER) with power =
-            // max(0, fd + 1e-6 − SAFE_FALL_DISTANCE); the base 3.0 carries
-            // JUMP_BOOST's ADD_VALUE `1.0 × (amp + 1)`.
-            // FALL_DAMAGE_MULTIPLIER stays 1.0 (no effect modifies it here).
-            let safe = self.effects.safe_fall_distance();
-            let power = ((effective_fall + 1.0e-6) - safe).max(0.);
-            fall_damage = (power * dmg_mod).floor() as i32 as f32;
             if fall_damage > 0. {
                 self.pending_fall = Some((landed_fall as f32, self.fall_location()));
             }
@@ -3253,5 +3985,3035 @@ mod tests {
         b.position = [0., 64., 1.];
         assert_eq!(knockback([0.; 3], a, b, 0.4), [0., 0.4, 0.4]);
         assert!(knockback([0.; 3], a, a, 0.4).iter().all(|v| v.is_finite()));
+    }
+}
+
+/// EXT-6c site witnesses (F7 fall damage): the fork consult inside
+/// `pose_survival` — replacement application, inactive byte-identity (the
+/// AGENTS.md 3-block=0 / 4-block=1 pins), Decline fallback, capability
+/// skip, payload-validation fallback, conflict first-wins + unregister
+/// promotion, snapshot exactness (landing classes + safe distance),
+/// engine-owned death attribution and the no-landing ordering identity —
+/// all driven synchronously through the real move path (no async waits).
+///
+/// VANILLA (analogue): `Entity.checkFallDamage`
+/// (`unz/net/minecraft/world/entity/Entity.java:1673-1689`) gates on the
+/// PACKET's onGround flag; the landing block's `fallOn` modifies the fall
+/// (HayBlock 0.2 `unz/.../block/HayBlock.java:18-20`, SlimeBlock 0.0
+/// `SlimeBlock.java:16-19`, BED ×(1 − 0.5) `Block.java:468-472` +
+/// `Blocks.java:286-290`); `LivingEntity.calculateFallDamage`
+/// (`LivingEntity.java:1962-1974`) floors `(fd + 1e-6 − safe) × mod ×
+/// FALL_DAMAGE_MULTIPLIER` (multiplier 1.0, `Attributes.java:25`; safe
+/// base 3.0 `Attributes.java:40`, Jump Boost ADD_VALUE `MobEffects.java:23`).
+/// The fork seam REPLACES that computation only behind
+/// [`crate::extensions::CAP_FORK_F7`]; the inactive path is pinned by the
+/// parity tests (`survival/fall.rs` matrix + the `edge_phys_motion` fall
+/// rows), which stay green with no registration.
+#[cfg(test)]
+mod ext6c_tests {
+    use super::*;
+    use crate::effects::EffectKind;
+    use crate::extensions::{
+        CAP_FORK_F7, CAP_FORK_F13, DrowningUpdate, EMPTY_FALL, ExtensionId, ExtensionManifest,
+        ForkAuditOutcome, ForkCounters, ForkDecision, ForkProvider, ForkRegistry, LifecycleAction,
+        LifecycleEvent,
+    };
+    use smolmc_world::{
+        BuiltinPreset, InstanceOverlay, Material, collision::TerrainSnapshot, generate_world,
+    };
+    use std::sync::Mutex as StdMutex;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    /// Configurable F7 probe: records every consult's snapshot and returns
+    /// the configured decision — `Replace(payload)` for a valid update (or
+    /// a foreign-variant boundary check), `Decline` for `None`.
+    struct FallProbe {
+        manifest: ExtensionManifest,
+        calls: AtomicU64,
+        replaces: StdMutex<Option<ForkPayload>>,
+        last_fall: StdMutex<FallInput>,
+    }
+    impl FallProbe {
+        fn new(name: &str, capabilities: u32, replace: Option<ForkPayload>) -> Arc<Self> {
+            Arc::new(Self {
+                manifest: ExtensionManifest {
+                    name: name.to_string(),
+                    version: "0.1.0".to_string(),
+                    capabilities,
+                },
+                calls: AtomicU64::new(0),
+                replaces: StdMutex::new(replace),
+                last_fall: StdMutex::new(EMPTY_FALL),
+            })
+        }
+        fn set_replace(&self, replace: Option<ForkPayload>) {
+            *self.replaces.lock().unwrap() = replace;
+        }
+        fn damage(&self, value: f32) -> Option<ForkPayload> {
+            Some(ForkPayload::FallDamage(FallDamageUpdate { damage: value }))
+        }
+        fn calls(&self) -> u64 {
+            self.calls.load(Ordering::Relaxed)
+        }
+        fn last_fall(&self) -> FallInput {
+            *self.last_fall.lock().unwrap()
+        }
+    }
+    impl ForkProvider for FallProbe {
+        fn manifest(&self) -> &ExtensionManifest {
+            &self.manifest
+        }
+        fn fork(&self, ctx: &ForkContext<'_>) -> ForkDecision<'_> {
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            *self.last_fall.lock().unwrap() = *ctx.fall;
+            match &*self.replaces.lock().unwrap() {
+                Some(payload) => ForkDecision::Replace(payload.clone()),
+                None => ForkDecision::Decline {
+                    reason: "ext6c site probe decline",
+                },
+            }
+        }
+    }
+
+    fn register(registry: &ForkRegistry, probe: &Arc<FallProbe>) -> ExtensionId {
+        registry
+            .register(
+                ExtensionManifest {
+                    name: probe.manifest.name.clone(),
+                    version: probe.manifest.version.clone(),
+                    capabilities: probe.manifest.capabilities,
+                },
+                Arc::clone(probe) as Arc<dyn ForkProvider>,
+            )
+            .unwrap()
+    }
+
+    const SPAWN: [f64; 3] = [8.5, 64.0, 8.5];
+
+    fn fall_state(forks: Option<Arc<ForkRegistry>>) -> State {
+        let now = Instant::now();
+        let mut g = State::new(now, SPAWN);
+        g.survival = true;
+        g.forks = forks;
+        g
+    }
+
+    /// One landing packet: the player descends `height` blocks from
+    /// `y + height` to `y`, the packet reports `packet_on_ground`. Returns
+    /// the `pose_survival` fall_damage (the first tuple element).
+    fn land_with(g: &mut State, height: f64, y: f64, packet_on_ground: bool) -> f32 {
+        let now = Instant::now();
+        g.previous_y = y + height;
+        g.known_position = [SPAWN[0], y + height, SPAWN[2]];
+        g.fall_distance = 0.;
+        let pose = EntitySnapshot {
+            position: [SPAWN[0], y, SPAWN[2]],
+            rotation: [0.; 2],
+            on_ground: packet_on_ground,
+            crouching: false,
+            sprinting: false,
+        };
+        g.pose_survival(pose, now, packet_on_ground).0
+    }
+    fn land(g: &mut State, height: f64, y: f64) -> f32 {
+        land_with(g, height, y, true)
+    }
+
+    fn material_named(name: &str) -> Material {
+        Material::all()
+            .find(|m| m.block().name == name)
+            .unwrap_or_else(|| panic!("catalog has no state for {name}"))
+    }
+
+    /// State on flat terrain with `landing_block` at [8, 64, 8] — the
+    /// player lands ON it at y = 65.0 (feet probe air, under probe the
+    /// block: `Entity.getOnPosLegacy`, `Entity.java:1125-1127`).
+    fn landing_state(forks: Option<Arc<ForkRegistry>>, landing_block: &str) -> State {
+        let (base, _) = generate_world(BuiltinPreset::Flat, 0).unwrap();
+        let mut overlay = InstanceOverlay::new();
+        overlay
+            .set_block([8, 64, 8], material_named(landing_block))
+            .unwrap();
+        let mut g = fall_state(forks);
+        g.terrain = Some(TerrainSnapshot { base, overlay });
+        g
+    }
+
+    /// W1 — replacement applied with counter/audit exactness and an exact
+    /// snapshot. The 4-block fall's vanilla damage is 1 (AGENTS.md pin:
+    /// floor(4 + 1e-6 − 3)); the probe replaces it with 5.0 — the positive
+    /// trigger that the site consulted AND applied. `pending_fall` keeps
+    /// the VANILLA landed_fall (engine-owned death attribution).
+    /// DETECTS: replacement silently skipped, vanilla computation running
+    /// under a replacement, wrong counter attribution, death attribution
+    /// rewritten by the provider.
+    #[test]
+    fn ext6c_w1_replacement_applied_with_counter_and_audit_exactness() {
+        let registry = Arc::new(ForkRegistry::default());
+        let probe = FallProbe::new(
+            "w1",
+            CAP_FORK_F7,
+            Some(ForkPayload::FallDamage(FallDamageUpdate { damage: 5.0 })),
+        );
+        register(&registry, &probe);
+        let mut g = fall_state(Some(Arc::clone(&registry)));
+        assert_eq!(land(&mut g, 4.0, 64.0), 5.0, "replacement must apply");
+        assert_eq!(probe.calls(), 1);
+        let d = registry.diagnostics();
+        assert_eq!(
+            d.counters,
+            ForkCounters {
+                consulted: 1,
+                replaced: 1,
+                ..ForkCounters::default()
+            }
+        );
+        assert_eq!(d.audit.len(), 1);
+        assert_eq!(d.audit[0].fork, 7);
+        assert_eq!(
+            d.audit[0].outcome,
+            ForkAuditOutcome::Replaced { entries: 1 }
+        );
+        assert_eq!(d.audit[0].detail, "");
+        // Snapshot exactness: the pre-modifier fall, the base safe distance
+        // (Attributes.java:40), plain landing (no terrain).
+        assert_eq!(
+            probe.last_fall(),
+            FallInput {
+                landed_fall: 4.0,
+                safe_fall_distance: 3.0,
+                landing: FallLanding::Plain,
+            }
+        );
+        // Engine-owned death attribution: the vanilla landed_fall, not 5.0.
+        assert_eq!(g.pending_fall.map(|x| x.0), Some(4.0));
+    }
+
+    /// W2 — inactive byte-identity including the AGENTS.md pins: 3 blocks
+    /// = 0 damage, 4 blocks = 1 damage (parity rows: fall.rs 3→0, 4→1,
+    /// 10→7, 15→12). Unwired (None) AND wired-but-empty registries are
+    /// both the disabled identity with zero counter movement. Positive
+    /// trigger: the same landing under an F7 grant replaces — otherwise
+    /// this test would pass even if the site never consulted.
+    /// DETECTS: fork code running while inactive, pin regression,
+    /// empty-path counter movement.
+    #[test]
+    fn ext6c_w2_inactive_byte_identity_with_3_4_block_pins() {
+        let pins = [(3.0, 0.0), (4.0, 1.0), (10.0, 7.0), (15.0, 12.0)];
+        for (height, want) in pins {
+            let mut g = fall_state(None);
+            assert_eq!(
+                land(&mut g, height, 64.0),
+                want,
+                "unwired fall of {height} blocks"
+            );
+        }
+        let registry = Arc::new(ForkRegistry::default());
+        for (height, want) in pins {
+            let mut g = fall_state(Some(Arc::clone(&registry)));
+            assert_eq!(
+                land(&mut g, height, 64.0),
+                want,
+                "empty-registry fall of {height} blocks"
+            );
+        }
+        let d = registry.diagnostics();
+        assert_eq!(d.providers, 0);
+        assert_eq!(d.counters, ForkCounters::default());
+        assert!(d.audit.is_empty());
+        assert!(d.lifecycle.is_empty());
+        // Positive trigger: one F7 grant replaces the same 4-block fall.
+        let probe = FallProbe::new(
+            "w2",
+            CAP_FORK_F7,
+            Some(ForkPayload::FallDamage(FallDamageUpdate { damage: 99.0 })),
+        );
+        register(&registry, &probe);
+        let mut g = fall_state(Some(Arc::clone(&registry)));
+        assert_eq!(land(&mut g, 4.0, 64.0), 99.0);
+    }
+
+    /// W3 — Decline falls back to the vanilla computation (P6): the
+    /// 4-block fall deals the vanilla 1 damage and the decline is audited
+    /// with its bounded reason. Positive trigger: flipping the same probe
+    /// to a valid payload replaces (1.0 → 3.0).
+    /// DETECTS: Decline replacing instead of falling back, audit reason
+    /// lost.
+    #[test]
+    fn ext6c_w3_decline_falls_back_to_vanilla() {
+        let registry = Arc::new(ForkRegistry::default());
+        let probe = FallProbe::new("w3", CAP_FORK_F7, None);
+        register(&registry, &probe);
+        let mut g = fall_state(Some(Arc::clone(&registry)));
+        assert_eq!(land(&mut g, 4.0, 64.0), 1.0, "Decline must run vanilla");
+        let d = registry.diagnostics();
+        assert_eq!(d.counters.consulted, 1);
+        assert_eq!(d.counters.declined, 1);
+        assert_eq!(d.counters.replaced, 0);
+        assert_eq!(d.audit[0].outcome, ForkAuditOutcome::Declined);
+        assert_eq!(d.audit[0].fork, 7);
+        assert_eq!(d.audit[0].detail, "ext6c site probe decline");
+        // Positive trigger: the same probe now replaces.
+        probe.set_replace(probe.damage(3.0));
+        let mut g2 = fall_state(Some(Arc::clone(&registry)));
+        assert_eq!(land(&mut g2, 4.0, 64.0), 3.0);
+        assert_eq!(registry.diagnostics().counters.replaced, 1);
+    }
+
+    /// W4 — capability gate: a registrant WITHOUT CAP_FORK_F7 is skipped
+    /// and audited (the EXT-1/3 skip pattern); the provider never runs and
+    /// vanilla applies.
+    /// DETECTS: cap bit ignored at the F7 consult.
+    #[test]
+    fn ext6c_w4_capability_skip_is_audited_and_vanilla_runs() {
+        let registry = Arc::new(ForkRegistry::default());
+        // A foreign capability (F13) — the provider must not be consulted.
+        let probe = FallProbe::new(
+            "w4",
+            CAP_FORK_F13,
+            Some(ForkPayload::FallDamage(FallDamageUpdate { damage: 99.0 })),
+        );
+        register(&registry, &probe);
+        let mut g = fall_state(Some(Arc::clone(&registry)));
+        assert_eq!(land(&mut g, 4.0, 64.0), 1.0, "vanilla must run");
+        assert_eq!(probe.calls(), 0, "provider never ran");
+        let d = registry.diagnostics();
+        assert_eq!(d.counters.capability_skipped, 1);
+        assert_eq!(d.counters.consulted, 0);
+        assert_eq!(d.audit.len(), 1);
+        assert_eq!(d.audit[0].outcome, ForkAuditOutcome::CapabilitySkipped);
+        assert_eq!(d.audit[0].fork, 7);
+    }
+
+    /// W5 — deterministic conflicts (P5): the second F7 claimant is
+    /// admitted but shadowed, conflict audited + counted ONCE at
+    /// registration; first-wins at consult; after unregister the second
+    /// becomes effective (deterministic given registry state). Lifecycle
+    /// pair per registration/removal (EXT-4 D2).
+    /// DETECTS: first-wins inversion, conflict not audited, promotion
+    /// missing.
+    #[test]
+    fn ext6c_w5_conflict_first_wins_and_unregister_promotion() {
+        let registry = Arc::new(ForkRegistry::default());
+        let first = FallProbe::new(
+            "w5-first",
+            CAP_FORK_F7,
+            Some(ForkPayload::FallDamage(FallDamageUpdate { damage: 1.0 })),
+        );
+        let second = FallProbe::new(
+            "w5-second",
+            CAP_FORK_F7,
+            Some(ForkPayload::FallDamage(FallDamageUpdate { damage: 2.0 })),
+        );
+        let id1 = register(&registry, &first);
+        let id2 = register(&registry, &second);
+        let d = registry.diagnostics();
+        assert_eq!(d.providers, 2);
+        assert_eq!(d.counters.conflicts, 1);
+        assert_eq!(d.audit[0].outcome, ForkAuditOutcome::Conflict);
+        assert_eq!(d.audit[0].provider, id2.0);
+        assert_eq!(d.audit[0].fork, 7);
+        assert_eq!(d.audit[0].detail, "first registration wins");
+        // First-wins at consult: the first serves, the second never runs.
+        let mut g = fall_state(Some(Arc::clone(&registry)));
+        assert_eq!(land(&mut g, 4.0, 64.0), 1.0);
+        assert_eq!(first.calls(), 1);
+        assert_eq!(second.calls(), 0);
+        // Unregister the first → the second promotes.
+        registry.unregister(id1).unwrap();
+        let mut g2 = fall_state(Some(Arc::clone(&registry)));
+        assert_eq!(land(&mut g2, 4.0, 64.0), 2.0);
+        assert_eq!(second.calls(), 1);
+        let d = registry.diagnostics();
+        assert_eq!(
+            d.lifecycle,
+            vec![
+                LifecycleEvent {
+                    seq: 1,
+                    action: LifecycleAction::Registered,
+                    id: id1.0,
+                    name: "w5-first".to_string(),
+                },
+                LifecycleEvent {
+                    seq: 2,
+                    action: LifecycleAction::Registered,
+                    id: id2.0,
+                    name: "w5-second".to_string(),
+                },
+                LifecycleEvent {
+                    seq: 3,
+                    action: LifecycleAction::Revoked,
+                    id: id1.0,
+                    name: "w5-first".to_string(),
+                },
+            ]
+        );
+    }
+
+    /// W6 — payload-validation fallback AT THE SITE (P7): NaN and negative
+    /// damage fail closed toward vanilla (declined + audited); zero damage
+    /// is a VALID replacement (vanilla would deal 1); a foreign payload
+    /// variant on the F7 consult deterministically runs vanilla (the
+    /// site-side P5 boundary).
+    /// DETECTS: validation arm dropped, bound inverted, foreign variant
+    /// applied.
+    #[test]
+    fn ext6c_w6_payload_validation_falls_back_to_vanilla_at_site() {
+        let registry = Arc::new(ForkRegistry::default());
+        let probe = FallProbe::new(
+            "w6",
+            CAP_FORK_F7,
+            Some(ForkPayload::FallDamage(FallDamageUpdate {
+                damage: f32::NAN,
+            })),
+        );
+        register(&registry, &probe);
+        let mut g = fall_state(Some(Arc::clone(&registry)));
+        assert_eq!(land(&mut g, 4.0, 64.0), 1.0, "NaN must fall back");
+        // Negative damage → declined → vanilla.
+        probe.set_replace(probe.damage(-1.0));
+        let mut g2 = fall_state(Some(Arc::clone(&registry)));
+        assert_eq!(land(&mut g2, 4.0, 64.0), 1.0, "negative must fall back");
+        let d = registry.diagnostics();
+        assert_eq!(d.counters.declined, 2);
+        assert_eq!(d.counters.replaced, 0);
+        // Zero damage is a valid replacement (the exact lower bound).
+        probe.set_replace(probe.damage(0.0));
+        let mut g3 = fall_state(Some(Arc::clone(&registry)));
+        assert_eq!(land(&mut g3, 4.0, 64.0), 0.0, "zero must replace");
+        assert!(g3.pending_fall.is_none());
+        assert_eq!(registry.diagnostics().counters.replaced, 1);
+        // A foreign payload variant on the F7 consult → vanilla. The
+        // registry validated and counted it (the ext6b_w8 semantics: the
+        // site ignores variants outside its fork AFTER the boundary
+        // count); the landing still deals vanilla damage.
+        probe.set_replace(Some(ForkPayload::Drowning(DrowningUpdate {
+            air: 300,
+            drown: false,
+            damage: 0.0,
+        })));
+        let mut g4 = fall_state(Some(Arc::clone(&registry)));
+        assert_eq!(
+            land(&mut g4, 4.0, 64.0),
+            1.0,
+            "foreign variant must run vanilla"
+        );
+        assert_eq!(
+            registry.diagnostics().counters.replaced,
+            2,
+            "the validated foreign payload counted at the boundary (ext6b_w8)"
+        );
+    }
+
+    /// W7 — zero-resource identity (P8): unwired and empty-registry states
+    /// never move the counters; a registered provider adds no tasks/timers
+    /// (WorldResources is Service-level; the State-hosted site carries no
+    /// resource of its own) and survives churn with accounting intact.
+    /// DETECTS: empty-path overhead, counter movement while inactive.
+    #[test]
+    fn ext6c_w7_zero_resource_and_empty_path_identity() {
+        // Unwired: the consult block never runs; the pins hold.
+        let mut g = fall_state(None);
+        assert_eq!(land(&mut g, 4.0, 64.0), 1.0);
+        // Empty registry: same bytes, zero counters.
+        let registry = Arc::new(ForkRegistry::default());
+        for _ in 0..4 {
+            let mut g = fall_state(Some(Arc::clone(&registry)));
+            assert_eq!(land(&mut g, 4.0, 64.0), 1.0);
+        }
+        let d = registry.diagnostics();
+        assert_eq!(d.providers, 0);
+        assert_eq!(d.counters, ForkCounters::default());
+        assert!(d.audit.is_empty());
+        // Churn: register → consult (replaces) → unregister → vanilla
+        // again; the registry survives with the provider gone.
+        let probe = FallProbe::new(
+            "w7",
+            CAP_FORK_F7,
+            Some(ForkPayload::FallDamage(FallDamageUpdate { damage: 8.0 })),
+        );
+        let id = register(&registry, &probe);
+        let mut g = fall_state(Some(Arc::clone(&registry)));
+        assert_eq!(land(&mut g, 4.0, 64.0), 8.0);
+        registry.unregister(id).unwrap();
+        let mut g2 = fall_state(Some(Arc::clone(&registry)));
+        assert_eq!(land(&mut g2, 4.0, 64.0), 1.0, "unregistered → vanilla");
+        let d = registry.diagnostics();
+        assert_eq!(d.providers, 0);
+        assert_eq!(d.counters.replaced, 1);
+    }
+
+    /// W8 — the landing-surface classification reaches the snapshot
+    /// EXACTLY (hay → slime → bed precedence, the vanilla probe order) and
+    /// the INACTIVE path keeps the vanilla modifier math: hay 13 → 2
+    /// (floor((13 + 1e-6 − 3) × 0.2)), slime 20 → 0 (×0.0), bed 10 → 2
+    /// (floor((10 × 0.5 + 1e-6 − 3))) — the survival/fall.rs rows.
+    /// Positive trigger: the same landings under a grant replace with the
+    /// recorded class.
+    /// DETECTS: precedence inversion, snapshot class loss, modifier drift.
+    #[test]
+    fn ext6c_w8_landing_classes_in_vanilla_and_snapshot() {
+        let matrix = [
+            ("minecraft:hay_block", 13.0, 2.0, FallLanding::Hay),
+            ("minecraft:slime_block", 20.0, 0.0, FallLanding::Slime),
+            ("minecraft:white_bed", 10.0, 2.0, FallLanding::Bed),
+        ];
+        for (block, height, want, class) in matrix {
+            // Inactive: the vanilla modifier math.
+            let mut g = landing_state(None, block);
+            assert_eq!(
+                land(&mut g, height, 65.0),
+                want,
+                "inactive {block} {height}"
+            );
+            // Positive trigger: a grant replaces, the snapshot carries the
+            // exact class + distance.
+            let registry = Arc::new(ForkRegistry::default());
+            let probe = FallProbe::new(
+                "w8",
+                CAP_FORK_F7,
+                Some(ForkPayload::FallDamage(FallDamageUpdate { damage: 7.0 })),
+            );
+            register(&registry, &probe);
+            let mut g = landing_state(Some(Arc::clone(&registry)), block);
+            assert_eq!(land(&mut g, height, 65.0), 7.0, "replaced {block} {height}");
+            assert_eq!(
+                probe.last_fall(),
+                FallInput {
+                    landed_fall: height,
+                    safe_fall_distance: 3.0,
+                    landing: class,
+                },
+                "snapshot for {block}"
+            );
+        }
+    }
+
+    /// W9 — the safe-distance snapshot tracks the effect state: Jump Boost
+    /// I raises safe_fall_distance to 4.0 (MobEffects.java:23 ADD_VALUE
+    /// 1.0 × (amp + 1)); the INACTIVE path keeps the parity pins (4 → 0,
+    /// 5 → 1) and the snapshot carries 4.0.
+    /// DETECTS: snapshot missing the effect modifier, pin regression.
+    #[test]
+    fn ext6c_w9_safe_fall_distance_snapshot_with_jump_boost() {
+        let mut g = fall_state(None);
+        let now = Instant::now();
+        g.effects
+            .apply(1, EffectKind::JumpBoost, 0, 200, false, false, false, now);
+        assert_eq!(land(&mut g, 4.0, 64.0), 0.0, "4 blocks with Jump Boost I");
+        assert_eq!(land(&mut g, 5.0, 64.0), 1.0, "5 blocks with Jump Boost I");
+        let registry = Arc::new(ForkRegistry::default());
+        let probe = FallProbe::new(
+            "w9",
+            CAP_FORK_F7,
+            Some(ForkPayload::FallDamage(FallDamageUpdate { damage: 6.0 })),
+        );
+        register(&registry, &probe);
+        let mut g2 = fall_state(Some(Arc::clone(&registry)));
+        g2.effects
+            .apply(1, EffectKind::JumpBoost, 0, 200, false, false, false, now);
+        assert_eq!(land(&mut g2, 5.0, 64.0), 6.0);
+        assert_eq!(
+            probe.last_fall(),
+            FallInput {
+                landed_fall: 5.0,
+                safe_fall_distance: 4.0,
+                landing: FallLanding::Plain,
+            }
+        );
+    }
+
+    /// W10 — engine-owned death attribution: a replaced landing records
+    /// `pending_fall` with the VANILLA landed_fall + fall location (never
+    /// the provider's number); a zero-damage replacement records nothing
+    /// (the vanilla `fall_damage > 0` gate is unchanged).
+    /// DETECTS: provider rewriting death attribution, pending_fall gating
+    /// drift.
+    #[test]
+    fn ext6c_w10_pending_fall_stays_engine_owned() {
+        let registry = Arc::new(ForkRegistry::default());
+        let probe = FallProbe::new(
+            "w10",
+            CAP_FORK_F7,
+            Some(ForkPayload::FallDamage(FallDamageUpdate { damage: 5.0 })),
+        );
+        register(&registry, &probe);
+        let mut g = fall_state(Some(Arc::clone(&registry)));
+        assert_eq!(land(&mut g, 4.0, 64.0), 5.0);
+        assert_eq!(g.pending_fall.map(|x| x.0), Some(4.0));
+        probe.set_replace(probe.damage(0.0));
+        let mut g2 = fall_state(Some(Arc::clone(&registry)));
+        assert_eq!(land(&mut g2, 7.0, 64.0), 0.0);
+        assert!(g2.pending_fall.is_none());
+    }
+
+    /// W11 — ordering identity: the consult runs ONLY on a real landing
+    /// (packet onGround + positive distance + not climbable/in water).
+    /// Rising, zero-distance, off-ground and water landings never consult
+    /// (zero counters) — and a damaging landing right after still does.
+    /// DETECTS: consult hoisted above the guards, guard drift.
+    #[test]
+    fn ext6c_w11_no_landing_never_consults() {
+        let registry = Arc::new(ForkRegistry::default());
+        let probe = FallProbe::new(
+            "w11",
+            CAP_FORK_F7,
+            Some(ForkPayload::FallDamage(FallDamageUpdate { damage: 9.0 })),
+        );
+        register(&registry, &probe);
+        // Rising packet: the packet's y is ABOVE previous_y → landed_fall
+        // = 0 (pose() also resets fall_distance on a rise) → no consult.
+        let mut g = fall_state(Some(Arc::clone(&registry)));
+        {
+            let now = Instant::now();
+            g.previous_y = 64.0;
+            g.known_position = [SPAWN[0], 64.0, SPAWN[2]];
+            g.fall_distance = 0.;
+            let pose = EntitySnapshot {
+                position: [SPAWN[0], 68.0, SPAWN[2]],
+                rotation: [0.; 2],
+                on_ground: true,
+                crouching: false,
+                sprinting: false,
+            };
+            assert_eq!(g.pose_survival(pose, now, true).0, 0.0);
+        }
+        // Zero-distance packet: landed_fall = 0 → no consult.
+        let mut g2 = fall_state(Some(Arc::clone(&registry)));
+        assert_eq!(land(&mut g2, 0.0, 64.0), 0.0);
+        // Off-ground packet: the guard's onGround flag fails → no consult.
+        let mut g3 = fall_state(Some(Arc::clone(&registry)));
+        assert_eq!(land_with(&mut g3, 4.0, 64.0, false), 0.0);
+        // Water landing: in_climbable_or_water fails the guard.
+        let mut g4 = landing_state(Some(Arc::clone(&registry)), "minecraft:water");
+        assert_eq!(land(&mut g4, 4.0, 64.0), 0.0);
+        let d = registry.diagnostics();
+        assert_eq!(d.counters, ForkCounters::default());
+        assert!(d.audit.is_empty());
+        assert_eq!(probe.calls(), 0);
+        // Positive trigger: a real landing right after DOES consult.
+        let mut g5 = fall_state(Some(Arc::clone(&registry)));
+        assert_eq!(land(&mut g5, 4.0, 64.0), 9.0);
+        assert_eq!(probe.calls(), 1);
+    }
+}
+
+/// EXT-6e witnesses — the core damage chain (F1 melee + strength, F2
+/// armor absorb, F3 protection EPF, F4 resistance/absorption). F5/F15
+/// witnesses live in `replication/combat.rs` (`ext6e_site_tests`).
+/// Frozen design notes: one consult per fork, after the existing guards,
+/// before the replaced computation; Decline/validation ⇒ vanilla (P6);
+/// immutable snapshots (P7); empty-registry len check + zero allocation
+/// (P8); positive trigger in every negative scenario.
+#[cfg(test)]
+mod ext6e_tests {
+    use super::*;
+    use crate::effects::EffectKind;
+    use crate::extensions::{
+        AbsorptionInput, AbsorptionUpdate, ArmorAbsorbUpdate, ArmorInput, CAP_FORK_F1, CAP_FORK_F2,
+        CAP_FORK_F3, CAP_FORK_F4, EMPTY_DAMAGE, ExtensionId, ExtensionManifest, ForkAuditOutcome,
+        ForkCounters, ForkDecision, ForkId, ForkPayload, ForkProvider, ForkRegistry,
+        MeleeDamageUpdate, MeleeInput, ProtectionAbsorbUpdate, ProtectionInput, ResistanceInput,
+        ResistanceUpdate,
+    };
+    use smolmc_protocol_777::{components, encode_varint, items::item_id, pvp::Item};
+    use std::sync::Mutex as StdMutex;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    const SPAWN: [f64; 3] = [8.5, 64.0, 8.5];
+
+    /// Configurable EXT-6e chain probe: records every consult's damage-chain
+    /// snapshot and returns the configured decision — `Replace(payload)` for
+    /// a valid update (or a foreign-variant boundary check), `Decline` for
+    /// `None`. The two F4 stages share `ForkId::F4` (the menu row); the
+    /// site fills exactly one of `damage.resistance` / `damage.absorption`
+    /// per consult (the documented contract), so the probe tells the stages
+    /// apart by which sub-snapshot is filled.
+    struct ChainProbe {
+        manifest: ExtensionManifest,
+        calls: AtomicU64,
+        replaces: StdMutex<Option<ForkPayload>>,
+        /// The payload for the F4 ABSORPTION-stage consult (the two F4
+        /// stages share `ForkId::F4`; when unset, `replaces` serves both).
+        absorb_replaces: StdMutex<Option<ForkPayload>>,
+        last_melee: StdMutex<Option<MeleeInput>>,
+        last_armor: StdMutex<Option<ArmorInput>>,
+        last_protection: StdMutex<Option<ProtectionInput>>,
+        last_resistance: StdMutex<Option<ResistanceInput>>,
+        last_absorption: StdMutex<Option<AbsorptionInput>>,
+    }
+    impl ChainProbe {
+        fn new(name: &str, capabilities: u32, replace: Option<ForkPayload>) -> Arc<Self> {
+            Arc::new(Self {
+                manifest: ExtensionManifest {
+                    name: name.to_string(),
+                    version: "0.1.0".to_string(),
+                    capabilities,
+                },
+                calls: AtomicU64::new(0),
+                replaces: StdMutex::new(replace),
+                absorb_replaces: StdMutex::new(None),
+                last_melee: StdMutex::new(None),
+                last_armor: StdMutex::new(None),
+                last_protection: StdMutex::new(None),
+                last_resistance: StdMutex::new(None),
+                last_absorption: StdMutex::new(None),
+            })
+        }
+        fn set_replace(&self, replace: Option<ForkPayload>) {
+            *self.replaces.lock().unwrap() = replace;
+        }
+        fn set_absorb_replace(&self, replace: Option<ForkPayload>) {
+            *self.absorb_replaces.lock().unwrap() = replace;
+        }
+        fn calls(&self) -> u64 {
+            self.calls.load(Ordering::Relaxed)
+        }
+        fn last_melee(&self) -> Option<MeleeInput> {
+            *self.last_melee.lock().unwrap()
+        }
+        fn last_armor(&self) -> Option<ArmorInput> {
+            *self.last_armor.lock().unwrap()
+        }
+        fn last_protection(&self) -> Option<ProtectionInput> {
+            *self.last_protection.lock().unwrap()
+        }
+        fn last_resistance(&self) -> Option<ResistanceInput> {
+            *self.last_resistance.lock().unwrap()
+        }
+        fn last_absorption(&self) -> Option<AbsorptionInput> {
+            *self.last_absorption.lock().unwrap()
+        }
+    }
+    impl ForkProvider for ChainProbe {
+        fn manifest(&self) -> &ExtensionManifest {
+            &self.manifest
+        }
+        fn fork(&self, ctx: &ForkContext<'_>) -> ForkDecision<'_> {
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            // The two F4 stages share `ForkId::F4`; the site fills exactly
+            // one sub-snapshot per consult (the documented contract).
+            let absorption_stage =
+                ctx.fork == ForkId::F4 && ctx.damage.absorption != EMPTY_DAMAGE.absorption;
+            match ctx.fork {
+                ForkId::F1 => *self.last_melee.lock().unwrap() = Some(ctx.damage.melee),
+                ForkId::F2 => *self.last_armor.lock().unwrap() = Some(ctx.damage.armor),
+                ForkId::F3 => *self.last_protection.lock().unwrap() = Some(ctx.damage.protection),
+                ForkId::F4 => {
+                    if absorption_stage {
+                        *self.last_absorption.lock().unwrap() = Some(ctx.damage.absorption);
+                    } else {
+                        *self.last_resistance.lock().unwrap() = Some(ctx.damage.resistance);
+                    }
+                }
+                _ => {}
+            }
+            let payload = if absorption_stage {
+                self.absorb_replaces
+                    .lock()
+                    .unwrap()
+                    .clone()
+                    .or_else(|| self.replaces.lock().unwrap().clone())
+            } else {
+                self.replaces.lock().unwrap().clone()
+            };
+            match payload {
+                Some(payload) => ForkDecision::Replace(payload),
+                None => ForkDecision::Decline {
+                    reason: "ext6e chain probe decline",
+                },
+            }
+        }
+    }
+
+    fn register(registry: &ForkRegistry, probe: &Arc<ChainProbe>) -> ExtensionId {
+        registry
+            .register(
+                ExtensionManifest {
+                    name: probe.manifest.name.clone(),
+                    version: probe.manifest.version.clone(),
+                    capabilities: probe.manifest.capabilities,
+                },
+                Arc::clone(probe) as Arc<dyn ForkProvider>,
+            )
+            .unwrap()
+    }
+
+    /// State for the EXT-6e chain witnesses: fresh (iron sword in the main
+    /// hand — the existing `cooldown_quantized_ticks_and_hurt_difference_window`
+    /// pins it: attribute 6.0, full-charge scale 1.0), arena policy
+    /// ItemsKeep (the ArenaKit default skips the armor AND the EPF stage —
+    /// the F2/F3 sites gate on it), optional fork registry wired.
+    fn chain_state(forks: Option<Arc<ForkRegistry>>) -> State {
+        let now = Instant::now();
+        let mut g = State::new(now, SPAWN);
+        g.survival = true;
+        g.item_config.policy = InventoryPolicy::ItemsKeep;
+        g.forks = forks;
+        g
+    }
+
+    /// The `minecraft:player_attack` type (damage_catalog.rs:112 — no
+    /// bypasses tag), the type the melee chain carries.
+    fn player_hit() -> HitSource {
+        HitSource {
+            damage_type: crate::damage::id("minecraft:player_attack").unwrap(),
+            ..HitSource::default()
+        }
+    }
+
+    /// A diamond chestplate carrying `minecraft:protection` level 1 (the
+    /// thorns_chest component pattern): EPF 1 (enchant.rs `linear(1, 1, 1)`).
+    fn prot_chest(level: u8) -> Item {
+        let chest = item_id("minecraft:diamond_chestplate").unwrap();
+        let prot = components::enchantment_id("minecraft:protection").unwrap();
+        let mut value = Vec::new();
+        encode_varint(1, &mut value);
+        encode_varint(i32::from(prot), &mut value);
+        encode_varint(i32::from(level), &mut value);
+        let mut b = components::Builder::new();
+        b.set(components::ty::ENCHANTMENTS, value).unwrap();
+        let handle = components::intern(b.build()).unwrap();
+        Item::with_components(chest, 1, 0, handle).unwrap()
+    }
+
+    /// W1 (F1) — replacement applied with counter/audit exactness and an
+    /// exact snapshot. The fresh State's vanilla melee damage is 6.0 (the
+    /// existing pin: iron-sword attribute 6.0 × full-charge scale 1.0);
+    /// the probe replaces it with 7.0 — the positive trigger that the site
+    /// consulted AND applied. Engine-owned: the `last_attack` advance (the
+    /// hit registration). VANILLA: `Player.attack` → `baseDamageScaleFactor`
+    /// `attribute × (0.2 + s² × 0.8)` (Player.java:919-927, :1168-1172).
+    /// DETECTS: replacement silently skipped, vanilla formula running under
+    /// a replacement, wrong counter attribution, bookkeeping lost.
+    #[test]
+    fn ext6e_w1_f1_replacement_applied_with_counter_and_audit_exactness() {
+        let registry = Arc::new(ForkRegistry::default());
+        let probe = ChainProbe::new(
+            "w1",
+            CAP_FORK_F1,
+            Some(ForkPayload::MeleeDamage(MeleeDamageUpdate { damage: 7.0 })),
+        );
+        register(&registry, &probe);
+        let mut g = chain_state(Some(Arc::clone(&registry)));
+        let now = Instant::now();
+        assert_eq!(g.attack_damage(now), 7.0, "replacement must apply");
+        assert_eq!(probe.calls(), 1);
+        let d = registry.diagnostics();
+        assert_eq!(
+            d.counters,
+            ForkCounters {
+                consulted: 1,
+                replaced: 1,
+                ..ForkCounters::default()
+            }
+        );
+        assert_eq!(d.audit.len(), 1);
+        assert_eq!(d.audit[0].sequence, 1);
+        assert_eq!(d.audit[0].fork, 1);
+        assert_eq!(
+            d.audit[0].outcome,
+            ForkAuditOutcome::Replaced { entries: 1 }
+        );
+        assert_eq!(d.audit[0].detail, "");
+        // Snapshot exactness: the pre-scale attribute (6.0 — the iron sword)
+        // and the strength scale (1.0 — charge_floor 20 credits a full
+        // charge on a fresh state).
+        assert_eq!(
+            probe.last_melee().unwrap(),
+            MeleeInput {
+                attribute: 6.0,
+                scale: 1.0,
+            }
+        );
+    }
+
+    /// W2 (F1) — inactive byte-identity pinning the EXISTING combat unit
+    /// pins (gameplay.rs `cooldown_quantized_ticks_and_hurt_difference_window`:
+    /// fresh full-charge 6.0, same-tick second attack 1.20768). Unwired
+    /// (None) AND wired-but-empty registries are both the disabled identity
+    /// with zero counter movement. Positive trigger: the same attack under
+    /// an F1 grant replaces. DETECTS: fork code running while inactive,
+    /// pin regression, empty-path counter movement.
+    #[test]
+    fn ext6e_w2_f1_inactive_byte_identity_with_existing_pins() {
+        let mut g = chain_state(None);
+        let now = Instant::now();
+        assert_eq!(g.attack_damage(now), 6.0, "unwired fresh attack");
+        assert!(
+            (g.attack_damage(now) - 1.20768).abs() < 0.0001,
+            "unwired same-tick attack"
+        );
+        let registry = Arc::new(ForkRegistry::default());
+        let mut g2 = chain_state(Some(Arc::clone(&registry)));
+        assert_eq!(g2.attack_damage(now), 6.0, "empty-registry fresh attack");
+        assert!(
+            (g2.attack_damage(now) - 1.20768).abs() < 0.0001,
+            "empty-registry same-tick attack"
+        );
+        let d = registry.diagnostics();
+        assert_eq!(d.providers, 0);
+        assert_eq!(d.counters, ForkCounters::default());
+        assert!(d.audit.is_empty());
+        assert!(d.lifecycle.is_empty());
+        // Positive trigger: one F1 grant replaces the same attack.
+        let probe = ChainProbe::new(
+            "w2",
+            CAP_FORK_F1,
+            Some(ForkPayload::MeleeDamage(MeleeDamageUpdate { damage: 7.0 })),
+        );
+        register(&registry, &probe);
+        let mut g3 = chain_state(Some(Arc::clone(&registry)));
+        assert_eq!(g3.attack_damage(now), 7.0);
+    }
+
+    /// W3 (F1) — Decline falls back to the vanilla computation (P6): the
+    /// fresh attack deals the vanilla 6.0 and the decline is audited with
+    /// its bounded reason. Positive trigger: flipping the same probe to a
+    /// valid payload replaces (6.0 → 7.0). DETECTS: a Decline that secretly
+    /// replaces, missing audit reason.
+    #[test]
+    fn ext6e_w3_f1_decline_falls_back_to_vanilla() {
+        let registry = Arc::new(ForkRegistry::default());
+        let probe = ChainProbe::new("w3", CAP_FORK_F1, None);
+        register(&registry, &probe);
+        let mut g = chain_state(Some(Arc::clone(&registry)));
+        let now = Instant::now();
+        assert_eq!(g.attack_damage(now), 6.0, "Decline must run vanilla");
+        let d = registry.diagnostics();
+        assert_eq!(d.counters.consulted, 1);
+        assert_eq!(d.counters.declined, 1);
+        assert_eq!(d.counters.replaced, 0);
+        assert_eq!(d.audit[0].outcome, ForkAuditOutcome::Declined);
+        assert_eq!(d.audit[0].fork, 1);
+        assert_eq!(d.audit[0].detail, "ext6e chain probe decline");
+        // Positive trigger: the same probe now replaces.
+        probe.set_replace(Some(ForkPayload::MeleeDamage(MeleeDamageUpdate {
+            damage: 7.0,
+        })));
+        let mut g2 = chain_state(Some(Arc::clone(&registry)));
+        assert_eq!(g2.attack_damage(now), 7.0);
+        assert_eq!(registry.diagnostics().counters.replaced, 1);
+    }
+
+    /// W4 (F1) — capability gate: a registrant WITHOUT CAP_FORK_F1 is
+    /// skipped and audited (the EXT-1/3 skip pattern); the provider never
+    /// runs and vanilla applies. Positive trigger: the F1-grant probe
+    /// replaces the same attack. DETECTS: cap bit ignored at the F1 site.
+    #[test]
+    fn ext6e_w4_f1_capability_skip_is_audited_and_vanilla_runs() {
+        let registry = Arc::new(ForkRegistry::default());
+        // A foreign capability (F2) — the provider must not be consulted.
+        let probe = ChainProbe::new(
+            "w4",
+            CAP_FORK_F2,
+            Some(ForkPayload::MeleeDamage(MeleeDamageUpdate { damage: 99.0 })),
+        );
+        register(&registry, &probe);
+        let mut g = chain_state(Some(Arc::clone(&registry)));
+        let now = Instant::now();
+        assert_eq!(g.attack_damage(now), 6.0, "vanilla must run");
+        assert_eq!(probe.calls(), 0, "provider never ran");
+        let d = registry.diagnostics();
+        assert_eq!(d.counters.capability_skipped, 1);
+        assert_eq!(d.counters.consulted, 0);
+        assert_eq!(d.audit.len(), 1);
+        assert_eq!(d.audit[0].outcome, ForkAuditOutcome::CapabilitySkipped);
+        assert_eq!(d.audit[0].fork, 1);
+        // Positive trigger: the F1 grant replaces.
+        let grant = ChainProbe::new(
+            "w4-grant",
+            CAP_FORK_F1,
+            Some(ForkPayload::MeleeDamage(MeleeDamageUpdate { damage: 7.0 })),
+        );
+        register(&registry, &grant);
+        let mut g2 = chain_state(Some(Arc::clone(&registry)));
+        assert_eq!(g2.attack_damage(now), 7.0);
+    }
+
+    /// W5 (F1) — deterministic conflicts (P5): the second F1 claimant is
+    /// admitted but shadowed, the conflict is audited + counted ONCE at
+    /// registration; first-wins at consult; after unregister the second
+    /// becomes effective (deterministic given registry state). DETECTS:
+    /// first-wins inversion, conflict not audited, promotion missing.
+    #[test]
+    fn ext6e_w5_f1_conflict_first_wins_and_unregister_promotion() {
+        let registry = Arc::new(ForkRegistry::default());
+        let first = ChainProbe::new(
+            "w5-first",
+            CAP_FORK_F1,
+            Some(ForkPayload::MeleeDamage(MeleeDamageUpdate { damage: 7.0 })),
+        );
+        let second = ChainProbe::new(
+            "w5-second",
+            CAP_FORK_F1,
+            Some(ForkPayload::MeleeDamage(MeleeDamageUpdate { damage: 8.0 })),
+        );
+        let first_id = register(&registry, &first);
+        let second_id = register(&registry, &second);
+        let d = registry.diagnostics();
+        assert_eq!(d.counters.conflicts, 1, "the collision audited once");
+        assert_eq!(d.audit[0].outcome, ForkAuditOutcome::Conflict);
+        assert_eq!(d.audit[0].fork, 1);
+        let mut g = chain_state(Some(Arc::clone(&registry)));
+        let now = Instant::now();
+        assert_eq!(g.attack_damage(now), 7.0, "first-wins");
+        assert_eq!(first.calls(), 1);
+        assert_eq!(second.calls(), 0);
+        registry.unregister(first_id).unwrap();
+        let mut g2 = chain_state(Some(Arc::clone(&registry)));
+        assert_eq!(g2.attack_damage(now), 8.0, "promotion is deterministic");
+        assert_eq!(second.calls(), 1);
+        registry.unregister(second_id).unwrap();
+    }
+
+    /// W6 (F1) — payload validation (P7): a NaN and a negative damage both
+    /// fail closed (Decline + audit + vanilla), never a clamp. Positive
+    /// trigger: the valid payload replaces. DETECTS: validation dropped,
+    /// NaN leaking into the damage path.
+    #[test]
+    fn ext6e_w6_f1_payload_validation_falls_back_to_vanilla() {
+        let registry = Arc::new(ForkRegistry::default());
+        let probe = ChainProbe::new(
+            "w6",
+            CAP_FORK_F1,
+            Some(ForkPayload::MeleeDamage(MeleeDamageUpdate {
+                damage: f32::NAN,
+            })),
+        );
+        register(&registry, &probe);
+        let now = Instant::now();
+        // NaN damage: fails closed (each `attack_damage` call consumes the
+        // charge ticker, so every assertion runs on a FRESH State).
+        let mut g = chain_state(Some(Arc::clone(&registry)));
+        assert_eq!(g.attack_damage(now), 6.0, "NaN must fail closed");
+        // Negative damage: also invalid (fresh State).
+        probe.set_replace(Some(ForkPayload::MeleeDamage(MeleeDamageUpdate {
+            damage: -1.0,
+        })));
+        let mut g2 = chain_state(Some(Arc::clone(&registry)));
+        assert_eq!(g2.attack_damage(now), 6.0, "negative must fail closed");
+        let d = registry.diagnostics();
+        assert_eq!(d.counters.declined, 2);
+        assert_eq!(d.counters.replaced, 0);
+        assert_eq!(d.audit[0].outcome, ForkAuditOutcome::Declined);
+        assert_eq!(d.audit[0].fork, 1);
+        assert_eq!(d.audit[0].detail, "payload oversized or non-finite");
+        // Positive trigger: the valid payload replaces (fresh State).
+        probe.set_replace(Some(ForkPayload::MeleeDamage(MeleeDamageUpdate {
+            damage: 7.0,
+        })));
+        let mut g3 = chain_state(Some(Arc::clone(&registry)));
+        assert_eq!(g3.attack_damage(now), 7.0);
+    }
+
+    /// W7 (F1) — zero-resource + empty-path identity: unwired and
+    /// empty-registry runs hold the pins with zero counter movement; the
+    /// churn (register → consult → unregister → vanilla) leaves the
+    /// registry alive with the provider gone. DETECTS: hidden
+    /// resource/timer growth, lifecycle drift.
+    #[test]
+    fn ext6e_w7_f1_zero_resource_and_empty_path_identity() {
+        let mut g = chain_state(None);
+        let now = Instant::now();
+        assert_eq!(g.attack_damage(now), 6.0);
+        let registry = Arc::new(ForkRegistry::default());
+        for _ in 0..4 {
+            let mut g = chain_state(Some(Arc::clone(&registry)));
+            assert_eq!(g.attack_damage(now), 6.0);
+        }
+        let d = registry.diagnostics();
+        assert_eq!(d.providers, 0);
+        assert_eq!(d.counters, ForkCounters::default());
+        assert!(d.audit.is_empty());
+        let probe = ChainProbe::new(
+            "w7",
+            CAP_FORK_F1,
+            Some(ForkPayload::MeleeDamage(MeleeDamageUpdate { damage: 8.0 })),
+        );
+        let id = register(&registry, &probe);
+        let mut g2 = chain_state(Some(Arc::clone(&registry)));
+        assert_eq!(g2.attack_damage(now), 8.0);
+        registry.unregister(id).unwrap();
+        let mut g3 = chain_state(Some(Arc::clone(&registry)));
+        assert_eq!(g3.attack_damage(now), 6.0, "unregistered → vanilla");
+        assert_eq!(registry.diagnostics().providers, 0);
+    }
+
+    /// W8 (F2) — armor-absorption replacement applied with counter/audit
+    /// exactness and an exact snapshot. VANILLA: `CombatRules.
+    /// getDamageAfterAbsorb` (CombatRules.java:20-44) — with armor 20 /
+    /// toughness 8, `after_armor(10, 20, 8)` = 10 × (1 − clamp(20 − 10/4,
+    /// 4, 20)/25) = 10 × (1 − 17.5/25) = 3.0; the probe's 2.5 is the
+    /// positive trigger. Engine-owned: the armor wear, the iframes window.
+    /// DETECTS: replacement silently skipped, wrong armor/toughness
+    /// snapshot, breach branch taken without a weapon.
+    #[test]
+    fn ext6e_w8_f2_replacement_applied_with_counter_and_audit_exactness() {
+        let registry = Arc::new(ForkRegistry::default());
+        let probe = ChainProbe::new(
+            "w8",
+            CAP_FORK_F2,
+            Some(ForkPayload::ArmorAbsorb(ArmorAbsorbUpdate { damage: 2.5 })),
+        );
+        register(&registry, &probe);
+        let mut g = chain_state(Some(Arc::clone(&registry)));
+        g.attr_base.insert(crate::item_attrs::ATTR_ARMOR, 20.0);
+        g.attr_base
+            .insert(crate::item_attrs::ATTR_ARMOR_TOUGHNESS, 8.0);
+        let now = Instant::now();
+        let src = player_hit();
+        let (applied, fresh) = g.hurt(10.0, now, src).unwrap();
+        assert_eq!(applied, 2.5, "the payload must land exactly");
+        assert!(fresh);
+        assert_eq!(g.health, 17.5, "the replacement drives the health delta");
+        assert_eq!(probe.calls(), 1);
+        let d = registry.diagnostics();
+        // The F2 grant replaces; the F3/F4 stage consults AND the EXT-6g
+        // F16 catalog consult find no grantee and audit the skip (the
+        // EXT-1/3 pattern — one entry per registrant per ungranted
+        // consult).
+        assert_eq!(
+            d.counters,
+            ForkCounters {
+                consulted: 1,
+                replaced: 1,
+                capability_skipped: 4,
+                ..ForkCounters::default()
+            }
+        );
+        assert_eq!(d.audit.len(), 5);
+        assert_eq!(d.audit[0].fork, 2);
+        assert_eq!(
+            d.audit[0].outcome,
+            ForkAuditOutcome::Replaced { entries: 1 }
+        );
+        assert!(
+            d.audit[1..]
+                .iter()
+                .all(|e| e.outcome == ForkAuditOutcome::CapabilitySkipped)
+        );
+        // Snapshot exactness: the pre-armor amount and the floored armor /
+        // raw toughness the vanilla stage reads (LivingEntity.java:2025-2032).
+        assert_eq!(
+            probe.last_armor().unwrap(),
+            ArmorInput {
+                damage: 10.0,
+                armor: 20.0,
+                toughness: 8.0,
+                breach: None,
+            }
+        );
+    }
+
+    /// W9 (F3) — protection-EPF replacement applied with an exact snapshot.
+    /// VANILLA: `CombatRules.getDamageAfterMagicAbsorb` (CombatRules.java:
+    /// 46-50) — the EPF stage runs AFTER the armor stage, so the diamond
+    /// chestplate (armor 8 / toughness 2) first lands 10 × (1 − 4/25) =
+    /// 8.4, then EPF 1 would take 8.4 × (1 − 1/25) = 8.064; the probe's
+    /// 5.0 is the positive trigger. DETECTS: EPF stage skipped under a
+    /// replacement, wrong epf snapshot, bypass gating leaking into the
+    /// consult.
+    #[test]
+    fn ext6e_w9_f3_replacement_applied_with_counter_and_audit_exactness() {
+        let registry = Arc::new(ForkRegistry::default());
+        let probe = ChainProbe::new(
+            "w9",
+            CAP_FORK_F3,
+            Some(ForkPayload::ProtectionAbsorb(ProtectionAbsorbUpdate {
+                damage: 5.0,
+            })),
+        );
+        register(&registry, &probe);
+        let mut g = chain_state(Some(Arc::clone(&registry)));
+        g.inventory.slots[6] = prot_chest(1);
+        let now = Instant::now();
+        let src = player_hit();
+        let (applied, _) = g.hurt(10.0, now, src).unwrap();
+        assert_eq!(applied, 5.0, "the payload must land exactly");
+        assert_eq!(g.health, 15.0);
+        assert_eq!(probe.calls(), 1);
+        let d = registry.diagnostics();
+        assert_eq!(d.counters.consulted, 1);
+        assert_eq!(d.counters.replaced, 1);
+        // +1: the EXT-6g F16 catalog consult (no F16 grantee).
+        assert_eq!(d.counters.capability_skipped, 4);
+        // The audit carries the F2 skip FIRST (the vanilla stage order),
+        // then the F4-resistance skip, the F3 replacement and the F4-
+        // absorption skip — one entry per consult, in consult order.
+        let replaced: Vec<_> = d
+            .audit
+            .iter()
+            .filter(|e| e.outcome == ForkAuditOutcome::Replaced { entries: 1 })
+            .collect();
+        assert_eq!(replaced.len(), 1);
+        assert_eq!(replaced[0].fork, 3);
+        // Snapshot exactness: the POST-armor amount (the F2 stage ran
+        // vanilla — no F2 grantee) and the summed EPF (enchant.rs
+        // `linear(1, 1, 1)` = 1.0). The diamond chestplate's registry
+        // profile carries armor 8 / toughness 2, so
+        // `CombatRules.getDamageAfterAbsorb` (CombatRules.java:20-44):
+        // realArmor = clamp(8 − 10/(2 + 2/4), 8×0.2, 20) = clamp(4, 1.6,
+        // 20) = 4 → 10 × (1 − 4/25) = 8.4 (the f32 8.400001).
+        assert!(
+            (probe.last_protection().unwrap().damage - 8.400001).abs() < 1e-4,
+            "the F3 snapshot carries the post-armor stage input"
+        );
+        assert_eq!(probe.last_protection().unwrap().epf, 1.0);
+    }
+
+    /// W10 (F4, resistance stage) — replacement applied with the (8, 31)
+    /// stat reflecting the replaced delta. VANILLA: `MobEffects.RESISTANCE`
+    /// (LivingEntity.java:2038-2056) — Resistance II (amplifier 1) gives
+    /// absorb 15, so 10.0 lands 6.0 and (8, 31) records round(4.0 × 10) =
+    /// 40; the probe replaces the stage with 4.0 — the (8, 31) stat must
+    /// then record round((10 − 4) × 10) = 60 (engine-owned stat from the
+    /// replaced values). Positive trigger: 16.0 health ≠ 14.0 vanilla.
+    /// DETECTS: stat computed from the vanilla delta, resistance stage
+    /// double-applied.
+    #[test]
+    fn ext6e_w10_f4_resistance_replacement_applied_with_stats() {
+        let registry = Arc::new(ForkRegistry::default());
+        let probe = ChainProbe::new(
+            "w10",
+            CAP_FORK_F4,
+            Some(ForkPayload::Resistance(ResistanceUpdate { damage: 4.0 })),
+        );
+        register(&registry, &probe);
+        let mut g = chain_state(Some(Arc::clone(&registry)));
+        let now = Instant::now();
+        g.effects
+            .apply(1, EffectKind::Resistance, 1, -1, false, false, false, now);
+        let src = player_hit();
+        let (applied, _) = g.hurt(10.0, now, src).unwrap();
+        assert_eq!(applied, 4.0, "the payload must land exactly");
+        assert_eq!(g.health, 16.0);
+        assert_eq!(
+            g.stats_values.get(&(8, 31)).copied(),
+            Some(60),
+            "DAMAGE_RESISTED reflects the replaced delta"
+        );
+        assert_eq!(probe.calls(), 2, "one consult per F4 stage");
+        let d = registry.diagnostics();
+        assert_eq!(d.counters.consulted, 2);
+        // Both F4 consults carry the valid Resistance payload; the
+        // absorption-stage consult answers with a FOREIGN variant, which
+        // the registry counts as replaced while the site runs vanilla
+        // absorption (pool 0 — no visible change). The F2/F3 consults find
+        // no grantee → capability skips.
+        assert_eq!(d.counters.replaced, 2);
+        // +1: the EXT-6g F16 catalog consult (no F16 grantee).
+        assert_eq!(d.counters.capability_skipped, 3);
+        // Audit order: F2 skip, F4-res replaced, F3 skip, F4-abs replaced.
+        let replaced: Vec<_> = d
+            .audit
+            .iter()
+            .filter(|e| e.outcome == ForkAuditOutcome::Replaced { entries: 1 })
+            .collect();
+        assert_eq!(replaced.len(), 2);
+        assert!(replaced.iter().all(|e| e.fork == 4));
+        // Snapshot exactness: the pre-resistance amount + the amplifier.
+        assert_eq!(
+            probe.last_resistance().unwrap(),
+            ResistanceInput {
+                damage: 10.0,
+                amplifier: Some(1),
+            }
+        );
+        assert_eq!(
+            probe.last_absorption().unwrap(),
+            AbsorptionInput {
+                damage: 4.0,
+                absorption: 0.0,
+            }
+        );
+    }
+
+    /// W11 (F4, absorption stage) — replacement applied with the pool and
+    /// the (8, 30) stat reflecting the replaced payment. VANILLA: golden-
+    /// apple absorption (LivingEntity.java:2087-2106) — a 4.0 pool pays
+    /// min(6, 4) = 4 of a 6.0 hit (remaining 2.0, pool 0, (8, 30) = 40);
+    /// the probe replaces the stage with (damage 4.0, absorbed 3.0) — the
+    /// site clamps `absorbed` to the pool, `remaining = max(damage −
+    /// absorbed, 0)` = 1.0, the pool ends at 1.0, (8, 30) records 30 and
+    /// the health delta 1.0. Positive trigger: 19.0 health ≠ 18.0 vanilla.
+    /// DETECTS: pool double-decrement, stat from the vanilla payment.
+    #[test]
+    fn ext6e_w11_f4_absorption_replacement_applied_with_pool_and_stats() {
+        let registry = Arc::new(ForkRegistry::default());
+        let probe = ChainProbe::new(
+            "w11",
+            CAP_FORK_F4,
+            Some(ForkPayload::Absorption(AbsorptionUpdate {
+                damage: 4.0,
+                absorbed: 3.0,
+            })),
+        );
+        register(&registry, &probe);
+        let mut g = chain_state(Some(Arc::clone(&registry)));
+        g.effects.absorption = 4.0;
+        let now = Instant::now();
+        let src = player_hit();
+        let (applied, _) = g.hurt(6.0, now, src).unwrap();
+        assert_eq!(applied, 4.0, "the payload damage lands exactly");
+        assert_eq!(g.health, 19.0);
+        assert_eq!(g.effects.absorption, 1.0, "the pool pays the replaced part");
+        assert_eq!(g.stats_values.get(&(8, 30)).copied(), Some(30));
+        assert_eq!(probe.calls(), 2, "one consult per F4 stage");
+        let d = registry.diagnostics();
+        assert_eq!(d.counters.consulted, 2);
+        // The resistance-stage consult answers with the FOREIGN Absorption
+        // variant (registry: replaced; site: vanilla resistance — no
+        // effect, identity). The absorption-stage consult lands the
+        // payload. The F2/F3 consults find no grantee → capability skips.
+        assert_eq!(d.counters.replaced, 2);
+        // +1: the EXT-6g F16 catalog consult (no F16 grantee).
+        assert_eq!(d.counters.capability_skipped, 3);
+        // Audit order: F2 skip, F4-res replaced (foreign variant), F3
+        // skip, F4-abs replaced (valid payload).
+        let replaced: Vec<_> = d
+            .audit
+            .iter()
+            .filter(|e| e.outcome == ForkAuditOutcome::Replaced { entries: 1 })
+            .collect();
+        assert_eq!(replaced.len(), 2);
+        assert!(replaced.iter().all(|e| e.fork == 4));
+        // Snapshot exactness: the post-EPF amount + the pool.
+        assert_eq!(
+            probe.last_absorption().unwrap(),
+            AbsorptionInput {
+                damage: 6.0,
+                absorption: 4.0,
+            }
+        );
+        assert_eq!(
+            probe.last_resistance().unwrap(),
+            ResistanceInput {
+                damage: 6.0,
+                amplifier: None,
+            }
+        );
+    }
+
+    /// W12 (F2+F3+F4 interaction) — the stages compose in vanilla order
+    /// (armor → resistance → EPF → absorption), each fork seeing the
+    /// ACTUAL current value: with armor 20/8 and a 10.0 hit, F2 sees 10.0
+    /// → 5.0, F4-res sees 5.0 (no amplifier) → 4.0, F3 sees 4.0 (epf 0) →
+    /// 3.0, F4-abs sees 3.0 (pool 0) → (2.0, 1.0); the health delta is
+    /// 2.0. Consult counts: F2 ×1, F3 ×1, F4 ×2 (one per stage — the
+    /// frozen single-consult-per-fork rule keeps one SITE per fork; the
+    /// two F4 stages are one fork's two stages). Positive trigger: every
+    /// stage value differs from the vanilla chain output (3.0). DETECTS:
+    /// stage reordering, snapshot staleness (pre-stage value leaking),
+    /// double consult of one stage.
+    #[test]
+    fn ext6e_w12_stage_order_composes_in_vanilla_sequence() {
+        let registry = Arc::new(ForkRegistry::default());
+        let f2 = ChainProbe::new(
+            "w12-f2",
+            CAP_FORK_F2,
+            Some(ForkPayload::ArmorAbsorb(ArmorAbsorbUpdate { damage: 5.0 })),
+        );
+        let f3 = ChainProbe::new(
+            "w12-f3",
+            CAP_FORK_F3,
+            Some(ForkPayload::ProtectionAbsorb(ProtectionAbsorbUpdate {
+                damage: 3.0,
+            })),
+        );
+        let f4 = ChainProbe::new(
+            "w12-f4",
+            CAP_FORK_F4,
+            // The F4 provider keys the stage by the filled sub-snapshot
+            // (the documented two-stage contract).
+            Some(ForkPayload::Resistance(ResistanceUpdate { damage: 4.0 })),
+        );
+        register(&registry, &f2);
+        register(&registry, &f3);
+        register(&registry, &f4);
+        // The absorption stage gets its own valid payload (the F4
+        // provider keys the stage by the filled sub-snapshot — the
+        // documented two-stage contract).
+        f4.set_absorb_replace(Some(ForkPayload::Absorption(AbsorptionUpdate {
+            damage: 2.0,
+            absorbed: 1.0,
+        })));
+        let mut g = chain_state(Some(Arc::clone(&registry)));
+        g.attr_base.insert(crate::item_attrs::ATTR_ARMOR, 20.0);
+        g.attr_base
+            .insert(crate::item_attrs::ATTR_ARMOR_TOUGHNESS, 8.0);
+        let now = Instant::now();
+        let src = player_hit();
+        let (applied, _) = g.hurt(10.0, now, src).unwrap();
+        // The vanilla chain would land 3.0 (after_armor(10, 20, 8)); the
+        // composed replacement 10→5→4→3→2.0 is the positive trigger. The
+        // payload's absorbed 1.0 clamps to the empty pool (0) — the
+        // engine-owned clamp.
+        assert_eq!(applied, 2.0, "the composition must be 10→5→4→3→2");
+        assert_eq!(g.health, 18.0);
+        assert_eq!(f2.calls(), 1);
+        assert_eq!(f3.calls(), 1);
+        assert_eq!(f4.calls(), 2, "one consult per F4 stage");
+        // Each snapshot carries the ACTUAL pre-stage value.
+        assert_eq!(f2.last_armor().unwrap().damage, 10.0);
+        assert_eq!(f4.last_resistance().unwrap().damage, 5.0);
+        assert_eq!(f3.last_protection().unwrap().damage, 4.0);
+        assert_eq!(f4.last_absorption().unwrap().damage, 3.0);
+        let d = registry.diagnostics();
+        // The EXT-6g F16 catalog consult finds no F16 grantee: one skip
+        // per registrant (3), audited alongside the four replacements.
+        assert_eq!(
+            d.counters,
+            ForkCounters {
+                consulted: 4,
+                replaced: 4,
+                capability_skipped: 3,
+                ..ForkCounters::default()
+            }
+        );
+        let replaced: Vec<_> = d
+            .audit
+            .iter()
+            .filter(|e| e.outcome == ForkAuditOutcome::Replaced { entries: 1 })
+            .collect();
+        assert_eq!(replaced.len(), 4);
+        assert!(replaced.iter().all(|e| e.fork <= 4));
+        let skipped: Vec<_> = d
+            .audit
+            .iter()
+            .filter(|e| e.outcome == ForkAuditOutcome::CapabilitySkipped)
+            .collect();
+        assert_eq!(skipped.len(), 3);
+        assert!(skipped.iter().all(|e| e.fork == 16));
+    }
+
+    /// W13 — inactive byte-identity of the hurt chain, pinning the vanilla
+    /// values the combat parity suites hold: no armor 10.0 → −10.0; armor
+    /// attribute 20/8 → 3.0 (CombatRules math); Resistance II → 6.0;
+    /// absorption 4 vs 6 → remaining 2.0. Unwired AND wired-but-empty.
+    /// Positive trigger: one F2 grant replaces the armored hit. DETECTS:
+    /// fork code running while inactive, stage drift.
+    #[test]
+    fn ext6e_w13_hurt_chain_inactive_byte_identity() {
+        let now = Instant::now();
+        // No armor: the raw amount lands.
+        let mut g = chain_state(None);
+        let src = player_hit();
+        assert_eq!(g.hurt(10.0, now, src).unwrap().0, 10.0);
+        assert_eq!(g.health, 10.0);
+        // Armor attribute 20/8: after_armor(10, 20, 8) = 3.0.
+        let mut g = chain_state(None);
+        g.attr_base.insert(crate::item_attrs::ATTR_ARMOR, 20.0);
+        g.attr_base
+            .insert(crate::item_attrs::ATTR_ARMOR_TOUGHNESS, 8.0);
+        let src = player_hit();
+        assert!((g.hurt(10.0, now, src).unwrap().0 - 3.0).abs() < 1e-4);
+        // Resistance II (amplifier 1): absorb 15 → 10 × 15/25 = 6.0.
+        let mut g = chain_state(None);
+        g.effects
+            .apply(1, EffectKind::Resistance, 1, -1, false, false, false, now);
+        let src = player_hit();
+        assert!((g.hurt(10.0, now, src).unwrap().0 - 6.0).abs() < 1e-4);
+        // Absorption 4 vs 6: the pool pays min(6, 4) = 4, remaining 2.0.
+        // (`hurt` returns the absorption-stage INPUT amount, the vanilla
+        // contract — the pool payment lands on the health delta.)
+        let mut g = chain_state(None);
+        g.effects.absorption = 4.0;
+        let src = player_hit();
+        let (applied, _) = g.hurt(6.0, now, src).unwrap();
+        assert!((applied - 6.0).abs() < 1e-4);
+        assert!((g.health - 18.0).abs() < 1e-4);
+        assert_eq!(g.effects.absorption, 0.0);
+        // Wired-but-empty registry: identical bytes, zero counters.
+        let registry = Arc::new(ForkRegistry::default());
+        let mut g = chain_state(Some(Arc::clone(&registry)));
+        let src = player_hit();
+        assert_eq!(g.hurt(10.0, now, src).unwrap().0, 10.0);
+        let d = registry.diagnostics();
+        assert_eq!(d.counters, ForkCounters::default());
+        assert!(d.audit.is_empty());
+        // Positive trigger: one F2 grant replaces the armored hit.
+        let probe = ChainProbe::new(
+            "w13",
+            CAP_FORK_F2,
+            Some(ForkPayload::ArmorAbsorb(ArmorAbsorbUpdate { damage: 1.5 })),
+        );
+        register(&registry, &probe);
+        let mut g = chain_state(Some(Arc::clone(&registry)));
+        g.attr_base.insert(crate::item_attrs::ATTR_ARMOR, 20.0);
+        g.attr_base
+            .insert(crate::item_attrs::ATTR_ARMOR_TOUGHNESS, 8.0);
+        let src = player_hit();
+        assert_eq!(g.hurt(10.0, now, src).unwrap().0, 1.5);
+    }
+
+    /// W14 (F4) — absorption validation (P7) + the site clamp boundary:
+    /// a non-finite or negative component fails closed (Decline + audit +
+    /// vanilla min()); `absorbed > damage` is a LEGITIMATE provider choice
+    /// (the site clamps remaining to 0, the pool still pays). Positive
+    /// triggers: the valid payloads replace. DETECTS: the validation bound
+    /// dropped, the remaining clamp missing, the pool clamp missing.
+    #[test]
+    fn ext6e_w14_f4_absorption_validation_and_site_clamp() {
+        let registry = Arc::new(ForkRegistry::default());
+        let probe = ChainProbe::new(
+            "w14",
+            CAP_FORK_F4,
+            Some(ForkPayload::Absorption(AbsorptionUpdate {
+                damage: 2.0,
+                absorbed: f32::NAN,
+            })),
+        );
+        register(&registry, &probe);
+        let mut g = chain_state(Some(Arc::clone(&registry)));
+        g.effects.absorption = 4.0;
+        let now = Instant::now();
+        let src = player_hit();
+        // The non-finite payment fails closed at BOTH F4 stage consults →
+        // vanilla min(6, 4) = 4 absorbed, remaining 2.0. The F2/F3
+        // consults find no grantee → capability skips.
+        let (applied, _) = g.hurt(6.0, now, src).unwrap();
+        assert!((applied - 6.0).abs() < 1e-4, "vanilla must run");
+        assert!((g.health - 18.0).abs() < 1e-4, "vanilla remaining");
+        let d = registry.diagnostics();
+        assert_eq!(d.counters.declined, 2);
+        assert_eq!(d.counters.replaced, 0);
+        // +1: the EXT-6g F16 catalog consult (one registrant, no F16
+        // grantee; the single hit above).
+        assert_eq!(d.counters.capability_skipped, 3);
+        let declined: Vec<_> = d
+            .audit
+            .iter()
+            .filter(|e| e.outcome == ForkAuditOutcome::Declined)
+            .collect();
+        assert_eq!(declined.len(), 2);
+        assert!(
+            declined
+                .iter()
+                .all(|e| e.fork == 4 && e.detail == "payload oversized or non-finite")
+        );
+        // Negative damage: also invalid (fresh State — the charge ticker
+        // only matters for F1; here the iframe window does).
+        probe.set_replace(Some(ForkPayload::Absorption(AbsorptionUpdate {
+            damage: -2.0,
+            absorbed: 1.0,
+        })));
+        let mut g1b = chain_state(Some(Arc::clone(&registry)));
+        g1b.effects.absorption = 4.0;
+        let src = player_hit();
+        assert!((g1b.hurt(6.0, now, src).unwrap().0 - 6.0).abs() < 1e-4);
+        // `absorbed > damage` is a LEGITIMATE provider choice: the site
+        // clamps remaining to 0 (the pool still pays the replaced part,
+        // (8, 30) records it) — NOT a validation failure.
+        probe.set_replace(Some(ForkPayload::Absorption(AbsorptionUpdate {
+            damage: 1.0,
+            absorbed: 3.0,
+        })));
+        let mut g2 = chain_state(Some(Arc::clone(&registry)));
+        g2.effects.absorption = 4.0;
+        let src = player_hit();
+        let (applied2, _) = g2.hurt(6.0, now, src).unwrap();
+        assert_eq!(applied2, 1.0);
+        assert_eq!(g2.health, 20.0, "remaining clamps to 0");
+        assert_eq!(g2.effects.absorption, 1.0, "the pool pays 3");
+        assert_eq!(g2.stats_values.get(&(8, 30)).copied(), Some(30));
+        // Positive trigger: the valid payload replaces with a real delta.
+        probe.set_replace(Some(ForkPayload::Absorption(AbsorptionUpdate {
+            damage: 4.0,
+            absorbed: 3.0,
+        })));
+        let mut g3 = chain_state(Some(Arc::clone(&registry)));
+        g3.effects.absorption = 4.0;
+        let src = player_hit();
+        assert_eq!(g3.hurt(6.0, now, src).unwrap().0, 4.0);
+        assert_eq!(g3.health, 19.0);
+        // 2 valid payloads × 2 F4 stage consults (the resistance stage
+        // answers with the foreign Absorption variant — replaced per
+        // registry, vanilla at the site).
+        assert_eq!(registry.diagnostics().counters.replaced, 4);
+    }
+
+    /// W15 — the bypass gate precedes the consult: a `#bypasses_armor`
+    /// type (`minecraft:magic`, damage_catalog.rs:105) skips the armor
+    /// stage entirely, so F2 is NEVER consulted for it (the counter stays
+    /// at zero) and the vanilla path is untouched. Positive trigger: the
+    /// `player_attack` type consults F2 for the same hit. DETECTS: the
+    /// consult running behind the guard, bypass drift.
+    #[test]
+    fn ext6e_w15_bypass_gates_precede_the_consult() {
+        let registry = Arc::new(ForkRegistry::default());
+        let probe = ChainProbe::new(
+            "w15",
+            CAP_FORK_F2,
+            Some(ForkPayload::ArmorAbsorb(ArmorAbsorbUpdate { damage: 1.0 })),
+        );
+        register(&registry, &probe);
+        let mut g = chain_state(Some(Arc::clone(&registry)));
+        g.attr_base.insert(crate::item_attrs::ATTR_ARMOR, 20.0);
+        g.attr_base
+            .insert(crate::item_attrs::ATTR_ARMOR_TOUGHNESS, 8.0);
+        let now = Instant::now();
+        let magic = HitSource {
+            damage_type: crate::damage::id("minecraft:magic").unwrap(),
+            ..HitSource::default()
+        };
+        // use_armor = true, but the TYPE bypasses armor → the stage (and
+        // the consult) is skipped; the raw 10.0 lands.
+        let (applied, _) = g.hurt_in_phase(10.0, now, true, false, magic).unwrap();
+        assert_eq!(applied, 10.0, "bypassed hit keeps the raw amount");
+        assert_eq!(probe.calls(), 0, "F2 never consulted for the bypassed type");
+        let d = registry.diagnostics();
+        assert_eq!(d.counters.consulted, 0, "no grantee ran");
+        // The bypassed hit still passes the F3/F4 stages (magic does not
+        // bypass effects/enchantments; the absorption stage always runs) —
+        // each finds no grantee and audits the skip (+1 the EXT-6g F16
+        // catalog consult).
+        assert_eq!(d.counters.capability_skipped, 4);
+        // Positive trigger: the player_attack type consults F2 (the armor
+        // stage runs; the payload lands).
+        let src = player_hit();
+        let (applied2, _) = g.hurt(10.0, now + Duration::from_millis(600), src).unwrap();
+        assert_eq!(applied2, 1.0, "the grant replaces the armored hit");
+        assert_eq!(probe.calls(), 1);
+    }
+}
+
+/// EXT-6f site witnesses (F12 mining progress): the fork consult inside
+/// `mining_progress` (gameplay.rs, the menu §B site — `Block.
+/// getDestroyProgress` = `Player.getDestroySpeed / hardness / (correct ? 30
+/// : 100)`, `unz/net/minecraft/world/entity/player/Player.java:591-619`).
+/// INACTIVE identity is the oracle path: `TerrainMechanicsReferenceCheck`
+/// (680 mining vectors vs real `getDestroyProgress`) stays satisfied with
+/// no registration; the unit pins below mine the existing mining test
+/// values (items.rs `worn 1047 == IronPickaxe` on stone; generated.rs
+/// stone hardness 1.5 / requires_tool; `blocks/reference.rs:9` no-TOOL
+/// speed 1.0F). Status: Awaiting validation.
+#[cfg(test)]
+mod ext6f_tests {
+    use super::*;
+    use crate::effects::{ActiveEffect, ActiveEffects, EffectKind};
+    use crate::extensions::{
+        CAP_FORK_F12, CAP_FORK_F13, ExtensionId, ExtensionManifest, ForkAuditOutcome, ForkContext,
+        ForkCounters, ForkDecision, ForkPayload, ForkProvider, ForkRegistry, MeleeDamageUpdate,
+        MiningInput, MiningSpeedUpdate,
+    };
+    use smolmc_world::Material;
+    use std::sync::Mutex as StdMutex;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::Duration;
+
+    /// Configurable F12 probe: records every consult's mining snapshot and
+    /// returns the configured decision — `Replace(payload)` for a valid
+    /// update (or a foreign-variant boundary check), `Decline` for `None`.
+    struct MiningProbe {
+        manifest: ExtensionManifest,
+        calls: AtomicU64,
+        replaces: StdMutex<Option<ForkPayload>>,
+        last_mining: StdMutex<Option<MiningInput>>,
+    }
+    impl MiningProbe {
+        fn new(name: &str, capabilities: u32, replace: Option<ForkPayload>) -> Arc<Self> {
+            Arc::new(Self {
+                manifest: ExtensionManifest {
+                    name: name.to_string(),
+                    version: "0.1.0".to_string(),
+                    capabilities,
+                },
+                calls: AtomicU64::new(0),
+                replaces: StdMutex::new(replace),
+                last_mining: StdMutex::new(None),
+            })
+        }
+        fn calls(&self) -> u64 {
+            self.calls.load(Ordering::Relaxed)
+        }
+        fn last_mining(&self) -> Option<MiningInput> {
+            *self.last_mining.lock().unwrap()
+        }
+    }
+    impl ForkProvider for MiningProbe {
+        fn manifest(&self) -> &ExtensionManifest {
+            &self.manifest
+        }
+        fn fork(&self, ctx: &ForkContext<'_>) -> ForkDecision<'_> {
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            *self.last_mining.lock().unwrap() = Some(*ctx.mining);
+            match &*self.replaces.lock().unwrap() {
+                Some(payload) => ForkDecision::Replace(payload.clone()),
+                None => ForkDecision::Decline {
+                    reason: "ext6f mining probe decline",
+                },
+            }
+        }
+    }
+
+    fn register(registry: &ForkRegistry, probe: &Arc<MiningProbe>) -> ExtensionId {
+        registry
+            .register(
+                ExtensionManifest {
+                    name: probe.manifest.name.clone(),
+                    version: probe.manifest.version.clone(),
+                    capabilities: probe.manifest.capabilities,
+                },
+                Arc::clone(probe) as Arc<dyn ForkProvider>,
+            )
+            .unwrap()
+    }
+
+    fn stone() -> Material {
+        Material::parse("minecraft:stone", None).unwrap()
+    }
+    fn bedrock() -> Material {
+        Material::parse("minecraft:bedrock", None).unwrap()
+    }
+    /// The bare-hand vanilla progress on stone: no TOOL component → speed
+    /// 1.0F (`blocks/reference.rs:9`, `Item.getDestroySpeed`), hardness 1.5
+    /// (generated.rs:42 `Blocks.STONE`), `requiresCorrectToolForDrops` →
+    /// no tool → `hasCorrectToolForDrops` false → the 100 divisor
+    /// (`Block.getDestroyProgress` 30/100, gameplay.rs site doc), grounded
+    /// (no airborne penalty). `1.0 / 1.5 / 100.0` — literal vanilla-chain
+    /// arithmetic, not a call into the function under test.
+    fn bare_hand_stone() -> f32 {
+        1.0f32 / 1.5 / 100.0
+    }
+    fn haste_effects(amp: u8) -> ActiveEffects {
+        ActiveEffects {
+            entries: vec![ActiveEffect {
+                kind: EffectKind::Haste,
+                amplifier: amp,
+                expires_at: tokio::time::Instant::now() + Duration::from_secs(3600),
+                infinite: true,
+                next_tick_at: None,
+                resync_at: None,
+                show_particles: true,
+                show_icon: true,
+                ambient: false,
+                hidden: Vec::new(),
+            }],
+            ..ActiveEffects::default()
+        }
+    }
+
+    /// W1 (F12) — replacement applied with counter/audit exactness and an
+    /// exact snapshot. The bare hand on stone's vanilla progress is
+    /// `1.0/1.5/100`; the probe replaces it with 0.5 — the positive
+    /// trigger that the site consulted AND applied. Engine-owned: the
+    /// insta-mine/stop thresholds and the stage broadcast at the callers.
+    /// VANILLA: `Block.getDestroyProgress` → `Player.getDestroySpeed`
+    /// (Player.java:591-619). DETECTS: replacement silently skipped,
+    /// vanilla formula running under a replacement, wrong counter
+    /// attribution, snapshot plumbing broken.
+    #[test]
+    fn ext6f_w1_f12_replacement_applied_with_counter_and_audit_exactness() {
+        let registry = Arc::new(ForkRegistry::default());
+        let probe = MiningProbe::new(
+            "w1",
+            CAP_FORK_F12,
+            Some(ForkPayload::MiningSpeed(MiningSpeedUpdate {
+                progress: 0.5,
+            })),
+        );
+        register(&registry, &probe);
+        let progress = mining_progress(
+            stone(),
+            Item::Empty,
+            true,
+            &Default::default(),
+            Some(&registry),
+        );
+        assert_eq!(progress, 0.5, "replacement must apply");
+        assert_eq!(probe.calls(), 1);
+        let d = registry.diagnostics();
+        assert_eq!(
+            d.counters,
+            ForkCounters {
+                consulted: 1,
+                replaced: 1,
+                ..ForkCounters::default()
+            }
+        );
+        assert_eq!(d.audit.len(), 1);
+        assert_eq!(d.audit[0].sequence, 1);
+        assert_eq!(d.audit[0].fork, 12);
+        assert_eq!(
+            d.audit[0].outcome,
+            ForkAuditOutcome::Replaced { entries: 1 }
+        );
+        assert_eq!(d.audit[0].detail, "");
+        // Snapshot exactness: bare hand (speed 1.0 — no TOOL component),
+        // stone hardness 1.5 (generated.rs:42), requires_tool → no tool →
+        // correct false (the 100 divisor), grounded, no effects, no
+        // Efficiency (unenchanted stack).
+        assert_eq!(
+            probe.last_mining().unwrap(),
+            MiningInput {
+                speed: 1.0,
+                hardness: 1.5,
+                correct: false,
+                grounded: true,
+                dig_speed: None,
+                fatigue: None,
+                efficiency: 0.0,
+            }
+        );
+    }
+
+    /// W2 (F12) — inactive byte-identity pinning the EXISTING mining unit
+    /// pins: the items.rs `worn 1047 == IronPickaxe` stone equality and
+    /// the bare-hand vanilla-chain value. Unwired (None) AND
+    /// wired-but-empty registries are both the disabled identity with
+    /// zero counter movement (the 680-vector oracle stays satisfied:
+    /// `terrain_math.rs` generates the corpus with `None`). Positive
+    /// trigger: the same call under an F12 grant replaces. DETECTS: fork
+    /// code running while inactive, pin regression, empty-path counter
+    /// movement.
+    #[test]
+    fn ext6f_w2_f12_inactive_byte_identity_with_existing_pins() {
+        let effects = ActiveEffects::default();
+        // Existing items.rs pin: a worn iron pickaxe (item 1047, damage
+        // 249) behaves as the fresh one against stone.
+        let worn = Item::new(1047, 1, 249).unwrap();
+        assert_eq!(
+            mining_progress(stone(), worn, true, &effects, None),
+            mining_progress(stone(), Item::IronPickaxe, true, &effects, None),
+            "existing worn==fresh pin must hold unwired"
+        );
+        assert_eq!(
+            mining_progress(stone(), Item::Empty, true, &effects, None),
+            bare_hand_stone(),
+            "unwired bare-hand vanilla chain"
+        );
+        let registry = Arc::new(ForkRegistry::default());
+        assert_eq!(
+            mining_progress(stone(), Item::Empty, true, &effects, Some(&registry)),
+            bare_hand_stone(),
+            "empty-registry bare-hand vanilla chain"
+        );
+        let d = registry.diagnostics();
+        assert_eq!(d.providers, 0);
+        assert_eq!(d.counters, ForkCounters::default());
+        assert!(d.audit.is_empty());
+        assert!(d.lifecycle.is_empty());
+        // Positive trigger: one F12 grant replaces the same call.
+        let probe = MiningProbe::new(
+            "w2",
+            CAP_FORK_F12,
+            Some(ForkPayload::MiningSpeed(MiningSpeedUpdate {
+                progress: 0.5,
+            })),
+        );
+        register(&registry, &probe);
+        assert_eq!(
+            mining_progress(stone(), Item::Empty, true, &effects, Some(&registry)),
+            0.5
+        );
+    }
+
+    /// W3 (F12) — Decline fallback: the vanilla chain runs (P6), the
+    /// decline is counted + audited with the bounded reason.
+    #[test]
+    fn ext6f_w3_f12_decline_falls_back_to_vanilla() {
+        let registry = Arc::new(ForkRegistry::default());
+        let probe = MiningProbe::new("w3", CAP_FORK_F12, None);
+        register(&registry, &probe);
+        let progress = mining_progress(
+            stone(),
+            Item::Empty,
+            true,
+            &Default::default(),
+            Some(&registry),
+        );
+        assert_eq!(
+            progress,
+            bare_hand_stone(),
+            "Decline runs the vanilla chain"
+        );
+        assert_eq!(probe.calls(), 1);
+        let d = registry.diagnostics();
+        assert_eq!(
+            d.counters,
+            ForkCounters {
+                consulted: 1,
+                declined: 1,
+                ..ForkCounters::default()
+            }
+        );
+        assert_eq!(d.audit.len(), 1);
+        assert_eq!(d.audit[0].outcome, ForkAuditOutcome::Declined);
+        assert_eq!(d.audit[0].detail, "ext6f mining probe decline");
+    }
+
+    /// W4 (F12) — capability skip: a provider WITHOUT CAP_FORK_F12 is
+    /// skipped + audited and the vanilla path runs (the EXT-1/3 skip
+    /// pattern). Positive trigger: the F12-granted probe replaces.
+    #[test]
+    fn ext6f_w4_f12_capability_skip_at_the_site() {
+        let registry = Arc::new(ForkRegistry::default());
+        let probe = MiningProbe::new(
+            "w4",
+            CAP_FORK_F13,
+            Some(ForkPayload::MiningSpeed(MiningSpeedUpdate {
+                progress: 0.5,
+            })),
+        );
+        register(&registry, &probe);
+        let progress = mining_progress(
+            stone(),
+            Item::Empty,
+            true,
+            &Default::default(),
+            Some(&registry),
+        );
+        assert_eq!(progress, bare_hand_stone(), "no grantee → vanilla");
+        assert_eq!(
+            probe.calls(),
+            0,
+            "a capability-less provider is never consulted"
+        );
+        let d = registry.diagnostics();
+        assert_eq!(d.counters.consulted, 0);
+        assert_eq!(d.counters.capability_skipped, 1);
+        assert_eq!(d.audit.len(), 1);
+        assert_eq!(d.audit[0].fork, 12);
+        assert_eq!(d.audit[0].outcome, ForkAuditOutcome::CapabilitySkipped);
+        // Positive trigger: the same registry with the F12 bit replaces.
+        let granted = MiningProbe::new(
+            "w4b",
+            CAP_FORK_F12,
+            Some(ForkPayload::MiningSpeed(MiningSpeedUpdate {
+                progress: 0.5,
+            })),
+        );
+        register(&registry, &granted);
+        // First-wins: the capability-less registrant is FIRST but lacks
+        // the bit; the second registrant claiming F12 becomes the winner.
+        assert_eq!(
+            mining_progress(
+                stone(),
+                Item::Empty,
+                true,
+                &Default::default(),
+                Some(&registry)
+            ),
+            0.5
+        );
+    }
+
+    /// W5 (F12) — first-wins conflict + unregister promotion (P5): the
+    /// first F12 registrant serves; the second is admitted shadowed and
+    /// conflict-audited ONCE at registration; after unregistering the
+    /// first, the second becomes effective (deterministic given registry
+    /// state).
+    #[test]
+    fn ext6f_w5_f12_first_wins_and_unregister_promotion() {
+        let registry = Arc::new(ForkRegistry::default());
+        let first = MiningProbe::new(
+            "w5-first",
+            CAP_FORK_F12,
+            Some(ForkPayload::MiningSpeed(MiningSpeedUpdate {
+                progress: 0.5,
+            })),
+        );
+        let second = MiningProbe::new(
+            "w5-second",
+            CAP_FORK_F12,
+            Some(ForkPayload::MiningSpeed(MiningSpeedUpdate {
+                progress: 0.25,
+            })),
+        );
+        let id1 = register(&registry, &first);
+        let id2 = register(&registry, &second);
+        let d = registry.diagnostics();
+        assert_eq!(
+            d.counters.conflicts, 1,
+            "the collision audits once at registration"
+        );
+        assert_eq!(d.audit.len(), 1);
+        assert_eq!(d.audit[0].outcome, ForkAuditOutcome::Conflict);
+        assert_eq!(d.audit[0].provider, id2.0);
+        assert_eq!(
+            mining_progress(
+                stone(),
+                Item::Empty,
+                true,
+                &Default::default(),
+                Some(&registry)
+            ),
+            0.5,
+            "the first registrant serves"
+        );
+        registry.unregister(id1).unwrap();
+        assert_eq!(
+            mining_progress(
+                stone(),
+                Item::Empty,
+                true,
+                &Default::default(),
+                Some(&registry)
+            ),
+            0.25,
+            "the shadowed second becomes effective"
+        );
+        let _ = id2;
+    }
+
+    /// W6 (F12) — payload validation fails closed toward vanilla (P7):
+    /// NaN, negative and oversized progress each Decline + audit with the
+    /// validation note; the valid zero applies (a provider choice: the
+    /// block stops breaking this consult). Positive trigger: each invalid
+    /// case is followed by the valid replacement applying.
+    #[test]
+    fn ext6f_w6_f12_invalid_payloads_fall_back_to_vanilla() {
+        let registry = Arc::new(ForkRegistry::default());
+        let probe = MiningProbe::new("w6", CAP_FORK_F12, None);
+        let id = register(&registry, &probe);
+        for bad in [
+            f32::NAN,
+            -1.0,
+            crate::extensions::MAX_FORK_MINING_PROGRESS + 1.0,
+        ] {
+            *probe.replaces.lock().unwrap() = Some(ForkPayload::MiningSpeed(MiningSpeedUpdate {
+                progress: bad,
+            }));
+            let progress = mining_progress(
+                stone(),
+                Item::Empty,
+                true,
+                &Default::default(),
+                Some(&registry),
+            );
+            assert_eq!(
+                progress,
+                bare_hand_stone(),
+                "invalid progress {bad} must fall back to vanilla"
+            );
+        }
+        let d = registry.diagnostics();
+        assert_eq!(d.counters.declined, 3, "every invalid payload declines");
+        assert!(
+            d.audit
+                .iter()
+                .all(|e| e.detail == "payload oversized or non-finite"),
+            "validation failures carry the boundary note"
+        );
+        // Positive trigger: the valid zero applies through the same probe.
+        *probe.replaces.lock().unwrap() = Some(ForkPayload::MiningSpeed(MiningSpeedUpdate {
+            progress: 0.0,
+        }));
+        assert_eq!(
+            mining_progress(
+                stone(),
+                Item::Empty,
+                true,
+                &Default::default(),
+                Some(&registry)
+            ),
+            0.0
+        );
+        let d2 = registry.diagnostics();
+        assert_eq!(d2.counters.replaced, 1);
+        let _ = id;
+    }
+
+    /// W7 (F12) — zero-resource identity: providers own no tasks or
+    /// timers; the empty registry is the len-check-only disabled identity
+    /// (the W2 pins cover the counter side; this pins the resource side —
+    /// the registry diagnostics show no lifecycle events without
+    /// registration, and the site never allocates a snapshot while empty).
+    #[test]
+    fn ext6f_w7_f12_zero_resource_identity() {
+        let registry = Arc::new(ForkRegistry::default());
+        let effects = ActiveEffects::default();
+        // Empty registry: the vanilla chain, zero counter movement.
+        for _ in 0..3 {
+            assert_eq!(
+                mining_progress(stone(), Item::Empty, true, &effects, Some(&registry)),
+                bare_hand_stone()
+            );
+        }
+        let d = registry.diagnostics();
+        assert_eq!(d.providers, 0);
+        assert_eq!(d.counters, ForkCounters::default());
+        assert!(d.audit.is_empty());
+        assert!(d.lifecycle.is_empty());
+        // Haste flows into the snapshot (the dig-speed input plumbing):
+        // the consult sees amplifier 1 even though the replacement owns
+        // the output.
+        let probe = MiningProbe::new(
+            "w7",
+            CAP_FORK_F12,
+            Some(ForkPayload::MiningSpeed(MiningSpeedUpdate {
+                progress: 0.5,
+            })),
+        );
+        register(&registry, &probe);
+        assert_eq!(
+            mining_progress(
+                stone(),
+                Item::Empty,
+                true,
+                &haste_effects(1),
+                Some(&registry)
+            ),
+            0.5
+        );
+        assert_eq!(
+            probe.last_mining().unwrap().dig_speed,
+            Some(1),
+            "the Haste amplifier reaches the snapshot"
+        );
+    }
+
+    /// W8 (F12) — a foreign payload variant on an F12 consult
+    /// deterministically runs the vanilla computation (the site-side P5
+    /// boundary, the F13 unknown-id discipline). The registry validates
+    /// and counts the payload; the SITE ignores the foreign variant.
+    #[test]
+    fn ext6f_w8_f12_foreign_payload_variant_runs_vanilla() {
+        let registry = Arc::new(ForkRegistry::default());
+        let probe = MiningProbe::new(
+            "w8",
+            CAP_FORK_F12,
+            Some(ForkPayload::MeleeDamage(MeleeDamageUpdate { damage: 7.0 })),
+        );
+        register(&registry, &probe);
+        let progress = mining_progress(
+            stone(),
+            Item::Empty,
+            true,
+            &Default::default(),
+            Some(&registry),
+        );
+        assert_eq!(
+            progress,
+            bare_hand_stone(),
+            "a foreign variant runs vanilla"
+        );
+        let d = registry.diagnostics();
+        assert_eq!(d.counters.replaced, 1, "the registry validated the payload");
+        assert_eq!(
+            d.audit[0].outcome,
+            ForkAuditOutcome::Replaced { entries: 1 }
+        );
+    }
+
+    /// W9 (F12) — the unbreakable guard precedes the consult: a
+    /// `hardness < 0` block returns 0.0 WITHOUT consulting (the vanilla
+    /// `getDestroyProgress` 0-progress guard stays engine-owned; the fork
+    /// cannot replace an unbreakable block's progress).
+    #[test]
+    fn ext6f_w9_f12_unbreakable_guard_precedes_the_consult() {
+        let registry = Arc::new(ForkRegistry::default());
+        let probe = MiningProbe::new(
+            "w9",
+            CAP_FORK_F12,
+            Some(ForkPayload::MiningSpeed(MiningSpeedUpdate {
+                progress: 0.5,
+            })),
+        );
+        register(&registry, &probe);
+        assert_eq!(
+            mining_progress(
+                bedrock(),
+                Item::Empty,
+                true,
+                &Default::default(),
+                Some(&registry)
+            ),
+            0.0,
+            "bedrock (hardness -1) stays unbreakable"
+        );
+        assert_eq!(probe.calls(), 0, "the guard runs before the consult");
+        let d = registry.diagnostics();
+        assert_eq!(d.counters, ForkCounters::default());
+    }
+}
+
+#[cfg(test)]
+mod ext6g_tests {
+    use super::*;
+    use crate::extensions::{
+        CAP_FORK_F8, CAP_FORK_F11, CAP_FORK_F16, CatalogInput, DamageTypeOverride, EMPTY_CATALOG,
+        EMPTY_HUNGER, ExtensionId, ExtensionManifest, FallDamageUpdate, ForkAuditOutcome,
+        ForkContext, ForkCounters, ForkDecision, ForkPayload, ForkProvider, ForkRegistry,
+        HungerInput, HungerUpdate,
+    };
+    use std::sync::Mutex as StdMutex;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    /// Configurable F8/F16 probe: records the consulted snapshot(s) and
+    /// returns the configured decision — `Replace(payload)` for a valid
+    /// update (or a foreign-variant boundary check), `Decline` for `None`.
+    struct HungerProbe {
+        manifest: ExtensionManifest,
+        calls: AtomicU64,
+        replaces: StdMutex<Option<ForkPayload>>,
+        last_hunger: StdMutex<Option<HungerInput>>,
+        last_catalog: StdMutex<Option<CatalogInput>>,
+    }
+    impl HungerProbe {
+        fn new(name: &str, capabilities: u32, replace: Option<ForkPayload>) -> Arc<Self> {
+            Arc::new(Self {
+                manifest: ExtensionManifest {
+                    name: name.to_string(),
+                    version: "0.1.0".to_string(),
+                    capabilities,
+                },
+                calls: AtomicU64::new(0),
+                replaces: StdMutex::new(replace),
+                last_hunger: StdMutex::new(None),
+                last_catalog: StdMutex::new(None),
+            })
+        }
+        fn calls(&self) -> u64 {
+            self.calls.load(Ordering::Relaxed)
+        }
+        fn last_hunger(&self) -> Option<HungerInput> {
+            *self.last_hunger.lock().unwrap()
+        }
+        fn last_catalog(&self) -> Option<CatalogInput> {
+            *self.last_catalog.lock().unwrap()
+        }
+    }
+    impl ForkProvider for HungerProbe {
+        fn manifest(&self) -> &ExtensionManifest {
+            &self.manifest
+        }
+        fn fork(&self, ctx: &ForkContext<'_>) -> ForkDecision<'_> {
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            *self.last_hunger.lock().unwrap() = Some(*ctx.hunger);
+            *self.last_catalog.lock().unwrap() = Some(*ctx.catalog);
+            match &*self.replaces.lock().unwrap() {
+                Some(payload) => ForkDecision::Replace(payload.clone()),
+                None => ForkDecision::Decline {
+                    reason: "ext6g hunger probe decline",
+                },
+            }
+        }
+    }
+
+    fn register(registry: &ForkRegistry, probe: &Arc<HungerProbe>) -> ExtensionId {
+        registry
+            .register(
+                ExtensionManifest {
+                    name: probe.manifest.name.clone(),
+                    version: probe.manifest.version.clone(),
+                    capabilities: probe.manifest.capabilities,
+                },
+                Arc::clone(probe) as Arc<dyn ForkProvider>,
+            )
+            .unwrap()
+    }
+
+    const SPAWN: [f64; 3] = [8.5, 64.0, 8.5];
+
+    /// A survival state with the given difficulty and fork wiring.
+    fn hunger_state(forks: Option<Arc<ForkRegistry>>, difficulty: u8) -> State {
+        let now = Instant::now();
+        let mut g = State::new(now, SPAWN);
+        g.survival = true;
+        g.forks = forks;
+        let rules = Arc::new(crate::gamerules::GameRules::default());
+        rules.set_difficulty(difficulty);
+        g.rules = rules;
+        g
+    }
+
+    fn in_fire() -> i32 {
+        crate::damage::id("in_fire").unwrap()
+    }
+
+    // ---------------------------------------------------------------- F8
+
+    /// W1 (F8) — replacement applied with counter/audit exactness and an
+    /// exact snapshot. The vanilla tick would drain food 20→19 (exhaustion
+    /// 5.0 > 4.0, saturation 0); the probe replaces the whole computation
+    /// — the positive trigger that the site consulted AND applied (food
+    /// 12, exhaustion 3.0, timer 3, health healed). Engine-owned: the
+    /// starvation damage application, the SetHealth cadence, the
+    /// exhaustion accumulation sources.
+    /// VANILLA: `FoodData.tick` (FoodData.java:35-79) +
+    /// `ServerPlayer.tickRegeneration` (ServerPlayer.java:844-863).
+    /// DETECTS: replacement silently skipped, vanilla computation running
+    /// under a replacement, wrong counter attribution, snapshot drift.
+    #[test]
+    fn ext6g_w1_f8_replacement_applied_with_counter_and_audit_exactness() {
+        let registry = Arc::new(ForkRegistry::default());
+        let probe = HungerProbe::new(
+            "w1",
+            CAP_FORK_F8,
+            Some(ForkPayload::Hunger(HungerUpdate {
+                health_delta: 1.0,
+                food_delta: 2,
+                saturation_delta: 3.0,
+                exhaustion_delta: -2.0,
+                food_timer: 3,
+                starve: 0.0,
+            })),
+        );
+        register(&registry, &probe);
+        let mut g = hunger_state(Some(Arc::clone(&registry)), 2);
+        g.food = 10;
+        g.saturation = 0.0;
+        g.exhaustion = 5.0;
+        g.health = 15.0;
+        let starve = g.food_tick(Instant::now());
+        assert_eq!(starve, 0.0, "the payload's starvation damage returns");
+        assert_eq!(g.food, 12, "replacement must apply (vanilla: 9)");
+        assert_eq!(g.saturation, 3.0, "saturation clamped to 0..=food");
+        assert_eq!(g.exhaustion, 3.0, "exhaustion clamped to 0..=40");
+        assert_eq!(g.food_timer, 3, "the timer replacement lands");
+        assert_eq!(g.health, 16.0, "the heal replaces the tick's regen");
+        assert_eq!(probe.calls(), 1);
+        let d = registry.diagnostics();
+        assert_eq!(
+            d.counters,
+            ForkCounters {
+                consulted: 1,
+                replaced: 1,
+                ..ForkCounters::default()
+            }
+        );
+        assert_eq!(d.audit.len(), 1);
+        assert_eq!(d.audit[0].sequence, 1);
+        assert_eq!(d.audit[0].fork, 8);
+        assert_eq!(
+            d.audit[0].outcome,
+            ForkAuditOutcome::Replaced { entries: 1 }
+        );
+        assert_eq!(d.audit[0].detail, "");
+        // Snapshot exactness: the pre-tick values the provider saw.
+        assert_eq!(
+            probe.last_hunger().unwrap(),
+            HungerInput {
+                food: 10,
+                saturation: 0.0,
+                exhaustion: 5.0,
+                food_timer: 0,
+                health: 15.0,
+                difficulty: 2,
+                natural_regeneration: true,
+                hurt: true,
+            }
+        );
+    }
+
+    /// W1b (F8) — the starvation leg: the payload's `starve` is what the
+    /// tick RETURNS (the callers apply it through the engine `starve`
+    /// damage type — engine-owned, the food.rs starvation pins stay).
+    #[test]
+    fn ext6g_w1b_f8_starvation_replacement_returns_the_payload_damage() {
+        let registry = Arc::new(ForkRegistry::default());
+        let probe = HungerProbe::new(
+            "w1b",
+            CAP_FORK_F8,
+            Some(ForkPayload::Hunger(HungerUpdate {
+                health_delta: 0.0,
+                food_delta: 0,
+                saturation_delta: 0.0,
+                exhaustion_delta: 0.0,
+                food_timer: 0,
+                starve: 2.5,
+            })),
+        );
+        register(&registry, &probe);
+        let mut g = hunger_state(Some(Arc::clone(&registry)), 1);
+        g.food = 0;
+        g.food_timer = 79;
+        let starve = g.food_tick(Instant::now());
+        assert_eq!(starve, 2.5, "the replacement starve damage returns");
+        // Vanilla at this state (EASY, health 20 > 10) would return 1.0 —
+        // the 2.5 is observably distinct.
+        let mut vanilla = hunger_state(None, 1);
+        vanilla.food = 0;
+        vanilla.food_timer = 79;
+        assert_eq!(vanilla.food_tick(Instant::now()), 1.0);
+    }
+
+    /// W2 (F8) — inactive byte-identity pinning the EXISTING hunger pins:
+    /// the strict `> 4.0` drain (saturation first, food only outside
+    /// Peaceful — the F5 difficulty interlock), the starvation matrix
+    /// (EASY stops at 10 HP, NORMAL from 2 HP, HARD unconditional) and the
+    /// saturation regen branch. Unwired (None) AND wired-but-empty
+    /// registries are both the disabled identity with zero counter
+    /// movement. Positive trigger: the same drain under an F8 grant with a
+    /// replacement applies. DETECTS: fork code running while inactive,
+    /// interlock regression, empty-path counter movement.
+    #[test]
+    fn ext6g_w2_f8_inactive_byte_identity_with_existing_pins() {
+        // The drain: exhaustion 5.0 > 4.0, saturation 0 → EASY food 19.
+        let drain = |forks: Option<Arc<ForkRegistry>>, diff: u8| -> (State, f32) {
+            let mut g = hunger_state(forks, diff);
+            g.saturation = 0.0;
+            g.exhaustion = 5.0;
+            let starve = g.food_tick(Instant::now());
+            (g, starve)
+        };
+        let (g1, s1) = drain(None, 1);
+        let (g2, s2) = drain(Some(Arc::new(ForkRegistry::default())), 1);
+        assert_eq!(
+            (g1.food, g1.exhaustion, s1),
+            (19, 1.0, 0.0),
+            "unwired vanilla drain"
+        );
+        assert_eq!(
+            (g2.food, g2.exhaustion, s2),
+            (19, 1.0, 0.0),
+            "empty-registry vanilla drain"
+        );
+        let registry = Arc::new(ForkRegistry::default());
+        let d = registry.diagnostics();
+        assert_eq!(d.providers, 0);
+        assert_eq!(d.counters, ForkCounters::default());
+        assert!(d.audit.is_empty());
+        assert!(d.lifecycle.is_empty());
+        // The Peaceful interlock: the drain never lowers food there.
+        let (g3, _) = drain(Some(Arc::clone(&registry)), 0);
+        assert_eq!(
+            g3.food, 20,
+            "Peaceful keeps the food interlock (FoodData.java:44-46)"
+        );
+        assert_eq!(g3.exhaustion, 1.0, "the chunk still drains");
+        // The interlock must be observable at the FOOD branch itself: the
+        // first tick counter is a multiple of 20, so the Peaceful heals
+        // add +1.0 saturation BEFORE the drain (which then spends that
+        // saturation, not food). With natural regeneration off and
+        // saturation 0, the drain's food branch is the only path — a
+        // dropped difficulty gate would drain food here (mutation-probed).
+        let mut g3b = hunger_state(Some(Arc::clone(&registry)), 0);
+        g3b.rules
+            .set(crate::gamerules::Rule::NaturalHealthRegeneration, 0);
+        g3b.saturation = 0.0;
+        g3b.exhaustion = 5.0;
+        g3b.food_tick(Instant::now());
+        assert_eq!(
+            g3b.food, 20,
+            "the Peaceful food branch never drains (FoodData.java:44-46)"
+        );
+        assert_eq!(g3b.exhaustion, 1.0, "the chunk still drains");
+        // Saturation-first: exhaustion 5.0 with saturation 3.0 spends the
+        // saturation, not the food.
+        let mut g4 = hunger_state(None, 1);
+        g4.saturation = 3.0;
+        g4.exhaustion = 5.0;
+        g4.food_tick(Instant::now());
+        assert_eq!((g4.food, g4.saturation, g4.exhaustion), (20, 2.0, 1.0));
+        // The starvation matrix (food 0, timer 79 → the 80th tick).
+        let starve_at = |diff: u8, health: f32| -> f32 {
+            let mut g = hunger_state(None, diff);
+            g.food = 0;
+            g.food_timer = 79;
+            g.health = health;
+            g.food_tick(Instant::now())
+        };
+        assert_eq!(starve_at(1, 11.0), 1.0, "EASY above 10 HP starves");
+        assert_eq!(starve_at(1, 10.0), 0.0, "EASY stops at 10 HP (food.rs pin)");
+        assert_eq!(starve_at(2, 2.0), 1.0, "NORMAL above 1 HP starves");
+        assert_eq!(starve_at(2, 1.0), 0.0, "NORMAL stops at 1 HP (food.rs pin)");
+        assert_eq!(starve_at(3, 1.0), 1.0, "HARD starves unconditionally");
+        // The saturation regen branch (timer 9 → 10: heal spent/6,
+        // exhaustion += spent).
+        let mut g5 = hunger_state(None, 1);
+        g5.health = 15.0;
+        g5.food_timer = 9;
+        g5.food_tick(Instant::now());
+        assert!(
+            (g5.health - (15.0 + 5.0 / 6.0)).abs() < 1e-6,
+            "saturation regen heals"
+        );
+        assert_eq!(g5.exhaustion, 5.0, "the spend adds exhaustion");
+        assert_eq!(g5.food_timer, 0);
+        // Positive trigger: the F8 grant replaces the same drain.
+        let probe = HungerProbe::new(
+            "w2",
+            CAP_FORK_F8,
+            Some(ForkPayload::Hunger(HungerUpdate {
+                health_delta: 0.0,
+                food_delta: 0,
+                saturation_delta: 0.0,
+                exhaustion_delta: 0.0,
+                food_timer: 0,
+                starve: 0.0,
+            })),
+        );
+        register(&registry, &probe);
+        let (g6, _) = drain(Some(Arc::clone(&registry)), 1);
+        assert_eq!(g6.food, 20, "the replacement suppresses the drain");
+        assert_eq!(g6.exhaustion, 5.0);
+    }
+
+    /// W3 (F8) — Decline fallback: the vanilla computation runs (P6), the
+    /// decline is counted + audited with the bounded reason.
+    #[test]
+    fn ext6g_w3_f8_decline_falls_back_to_vanilla() {
+        let registry = Arc::new(ForkRegistry::default());
+        let probe = HungerProbe::new("w3", CAP_FORK_F8, None);
+        register(&registry, &probe);
+        let mut g = hunger_state(Some(Arc::clone(&registry)), 1);
+        g.saturation = 0.0;
+        g.exhaustion = 5.0;
+        g.food_tick(Instant::now());
+        assert_eq!(g.food, 19, "Decline runs the vanilla drain");
+        let d = registry.diagnostics();
+        assert_eq!(
+            d.counters,
+            ForkCounters {
+                consulted: 1,
+                declined: 1,
+                ..ForkCounters::default()
+            }
+        );
+        assert_eq!(d.audit[0].outcome, ForkAuditOutcome::Declined);
+        assert_eq!(d.audit[0].detail, "ext6g hunger probe decline");
+    }
+
+    /// W4 (F8) — capability skip: a provider WITHOUT CAP_FORK_F8 is
+    /// skipped + audited and the vanilla path runs. Positive trigger: the
+    /// F8-granted probe replaces the same tick.
+    #[test]
+    fn ext6g_w4_f8_capability_skip_at_the_site() {
+        let registry = Arc::new(ForkRegistry::default());
+        let probe = HungerProbe::new(
+            "w4",
+            CAP_FORK_F11,
+            Some(ForkPayload::Hunger(HungerUpdate {
+                health_delta: 0.0,
+                food_delta: 0,
+                saturation_delta: 0.0,
+                exhaustion_delta: 0.0,
+                food_timer: 0,
+                starve: 0.0,
+            })),
+        );
+        register(&registry, &probe);
+        let mut g = hunger_state(Some(Arc::clone(&registry)), 1);
+        g.saturation = 0.0;
+        g.exhaustion = 5.0;
+        g.food_tick(Instant::now());
+        assert_eq!(g.food, 19, "no grantee → vanilla drain");
+        assert_eq!(probe.calls(), 0);
+        let d = registry.diagnostics();
+        assert_eq!(d.counters.consulted, 0);
+        assert_eq!(d.counters.capability_skipped, 1);
+        assert_eq!(d.audit[0].fork, 8);
+        assert_eq!(d.audit[0].outcome, ForkAuditOutcome::CapabilitySkipped);
+        // Positive trigger: an F8 grantee replaces.
+        let granted = HungerProbe::new(
+            "w4b",
+            CAP_FORK_F8,
+            Some(ForkPayload::Hunger(HungerUpdate {
+                health_delta: 0.0,
+                food_delta: 0,
+                saturation_delta: 0.0,
+                exhaustion_delta: 0.0,
+                food_timer: 0,
+                starve: 0.0,
+            })),
+        );
+        register(&registry, &granted);
+        let mut g2 = hunger_state(Some(Arc::clone(&registry)), 1);
+        g2.saturation = 0.0;
+        g2.exhaustion = 5.0;
+        g2.food_tick(Instant::now());
+        assert_eq!(g2.food, 20, "the grantee suppresses the drain");
+    }
+
+    /// W5 (F8) — first-wins conflict + unregister promotion (P5).
+    #[test]
+    fn ext6g_w5_f8_first_wins_and_unregister_promotion() {
+        let registry = Arc::new(ForkRegistry::default());
+        let first = HungerProbe::new(
+            "w5-first",
+            CAP_FORK_F8,
+            Some(ForkPayload::Hunger(HungerUpdate {
+                health_delta: 0.0,
+                food_delta: 0,
+                saturation_delta: 0.0,
+                exhaustion_delta: 0.0,
+                food_timer: 0,
+                starve: 1.0,
+            })),
+        );
+        let second = HungerProbe::new(
+            "w5-second",
+            CAP_FORK_F8,
+            Some(ForkPayload::Hunger(HungerUpdate {
+                health_delta: 0.0,
+                food_delta: 0,
+                saturation_delta: 0.0,
+                exhaustion_delta: 0.0,
+                food_timer: 0,
+                starve: 5.0,
+            })),
+        );
+        let id1 = register(&registry, &first);
+        let id2 = register(&registry, &second);
+        let d = registry.diagnostics();
+        assert_eq!(d.counters.conflicts, 1);
+        assert_eq!(d.audit.len(), 1);
+        assert_eq!(d.audit[0].outcome, ForkAuditOutcome::Conflict);
+        assert_eq!(d.audit[0].provider, id2.0);
+        let mut g = hunger_state(Some(Arc::clone(&registry)), 1);
+        g.food = 0;
+        g.food_timer = 79;
+        assert_eq!(
+            g.food_tick(Instant::now()),
+            1.0,
+            "the first registrant serves"
+        );
+        registry.unregister(id1).unwrap();
+        let mut g2 = hunger_state(Some(Arc::clone(&registry)), 1);
+        g2.food = 0;
+        g2.food_timer = 79;
+        assert_eq!(
+            g2.food_tick(Instant::now()),
+            5.0,
+            "the shadowed second serves"
+        );
+        let _ = id2;
+    }
+
+    /// W6 (F8) — payload validation fails closed toward vanilla (P7):
+    /// NaN/negative fields each Decline + audit; the valid replacement
+    /// applies. Positive trigger: each invalid case is followed by the
+    /// valid replacement applying through the same probe.
+    #[test]
+    fn ext6g_w6_f8_invalid_payloads_fall_back_to_vanilla() {
+        let registry = Arc::new(ForkRegistry::default());
+        let probe = HungerProbe::new("w6", CAP_FORK_F8, None);
+        register(&registry, &probe);
+        fn valid() -> HungerUpdate {
+            HungerUpdate {
+                health_delta: 0.0,
+                food_delta: 0,
+                saturation_delta: 0.0,
+                exhaustion_delta: 0.0,
+                food_timer: 0,
+                starve: 0.0,
+            }
+        }
+        fn bad(f: impl Fn(&mut HungerUpdate)) -> HungerUpdate {
+            let mut u = valid();
+            f(&mut u);
+            u
+        }
+        for (label, u) in [
+            ("NaN health_delta", bad(|u| u.health_delta = f32::NAN)),
+            ("negative starve", bad(|u| u.starve = -1.0)),
+            ("negative food_timer", bad(|u| u.food_timer = -1)),
+            (
+                "NaN saturation_delta",
+                bad(|u| u.saturation_delta = f32::NAN),
+            ),
+            (
+                "NaN exhaustion_delta",
+                bad(|u| u.exhaustion_delta = f32::NAN),
+            ),
+        ] {
+            *probe.replaces.lock().unwrap() = Some(ForkPayload::Hunger(u));
+            let mut g = hunger_state(Some(Arc::clone(&registry)), 1);
+            g.saturation = 0.0;
+            g.exhaustion = 5.0;
+            g.food_tick(Instant::now());
+            assert_eq!(g.food, 19, "{label} must fall back to vanilla");
+        }
+        let d = registry.diagnostics();
+        assert_eq!(d.counters.declined, 5);
+        assert!(
+            d.audit
+                .iter()
+                .all(|e| e.detail == "payload oversized or non-finite"),
+            "validation failures carry the boundary note"
+        );
+        // Positive trigger: the valid replacement applies.
+        *probe.replaces.lock().unwrap() = Some(ForkPayload::Hunger(valid()));
+        let mut g = hunger_state(Some(Arc::clone(&registry)), 1);
+        g.saturation = 0.0;
+        g.exhaustion = 5.0;
+        g.food_tick(Instant::now());
+        assert_eq!(g.food, 20, "the valid replacement suppresses the drain");
+    }
+
+    /// W7 (F8) — zero-resource identity: the empty registry is the
+    /// len-check-only disabled identity (no snapshot allocation, no
+    /// counter movement); providers own no tasks or timers.
+    #[test]
+    fn ext6g_w7_f8_zero_resource_identity() {
+        let registry = Arc::new(ForkRegistry::default());
+        for _ in 0..3 {
+            let mut g = hunger_state(Some(Arc::clone(&registry)), 1);
+            g.saturation = 0.0;
+            g.exhaustion = 5.0;
+            g.food_tick(Instant::now());
+            assert_eq!(g.food, 19);
+        }
+        let d = registry.diagnostics();
+        assert_eq!(d.providers, 0);
+        assert_eq!(d.counters, ForkCounters::default());
+        assert!(d.audit.is_empty());
+        assert!(d.lifecycle.is_empty());
+        // The empty snapshots are consts (zero allocation on the empty
+        // path — the P8 identity): every other fork's context carries them.
+        let _ = (&EMPTY_HUNGER, &EMPTY_CATALOG);
+    }
+
+    /// W8 (F8) — a foreign payload variant on an F8 consult
+    /// deterministically runs the vanilla computation (the site-side P5
+    /// boundary, the F13 unknown-id discipline). The registry validates
+    /// and counts the payload; the SITE ignores the foreign variant.
+    #[test]
+    fn ext6g_w8_f8_foreign_payload_variant_runs_vanilla() {
+        let registry = Arc::new(ForkRegistry::default());
+        let probe = HungerProbe::new(
+            "w8",
+            CAP_FORK_F8,
+            Some(ForkPayload::FallDamage(FallDamageUpdate { damage: 5.0 })),
+        );
+        register(&registry, &probe);
+        let mut g = hunger_state(Some(Arc::clone(&registry)), 1);
+        g.saturation = 0.0;
+        g.exhaustion = 5.0;
+        g.food_tick(Instant::now());
+        assert_eq!(g.food, 19, "a foreign variant runs the vanilla drain");
+        let d = registry.diagnostics();
+        assert_eq!(d.counters.replaced, 1, "the registry validated the payload");
+    }
+
+    /// W9 (F8) — the site clamps the replaced values into the vanilla
+    /// domains: food `0..=20`, saturation `0..=food`, exhaustion `0..=40`,
+    /// health capped at `max_health` (the `FoodData.add`/`addExhaustion`/
+    /// drain boundaries, FoodData.java:22-25, :96-98, :44-46).
+    #[test]
+    fn ext6g_w9_f8_replacement_clamps_into_the_vanilla_domains() {
+        let registry = Arc::new(ForkRegistry::default());
+        let probe = HungerProbe::new(
+            "w9",
+            CAP_FORK_F8,
+            Some(ForkPayload::Hunger(HungerUpdate {
+                health_delta: 100.0,
+                food_delta: 100,
+                saturation_delta: -100.0,
+                exhaustion_delta: 100.0,
+                food_timer: 0,
+                starve: 0.0,
+            })),
+        );
+        register(&registry, &probe);
+        let mut g = hunger_state(Some(Arc::clone(&registry)), 1);
+        g.food_tick(Instant::now());
+        assert_eq!(g.food, 20, "food clamps to the 0..=20 domain");
+        assert_eq!(g.saturation, 0.0, "saturation clamps to 0..=food");
+        assert_eq!(g.exhaustion, 40.0, "exhaustion clamps to 0..=40");
+        assert_eq!(g.health, 20.0, "health caps at max_health");
+    }
+
+    // ---------------------------------------------------------------- F16
+
+    /// One `in_fire` hit through the hurt chain (armor bypassed for a
+    /// clean single-variable read): returns the post-hit exhaustion.
+    fn catalog_hit(g: &mut State) -> f32 {
+        let now = Instant::now();
+        g.hurt_with_armor(1.0, now, false, HitSource::environment(in_fire()));
+        g.exhaustion
+    }
+
+    /// W1 (F16) — replacement applied with counter/audit exactness and an
+    /// exact snapshot. Vanilla reads the generated catalog's `in_fire`
+    /// exhaustion 0.1 (`unz/data/minecraft/damage_type/in_fire.json`); the
+    /// probe replaces it with 2.5 — the positive trigger that the consult
+    /// ran AND applied. Engine-owned: the `> 0.` gate, the strict `> 4.0`
+    /// chunk + 40-cap + difficulty interlock of `add_exhaustion_drain`,
+    /// every `TAG_*` consumer (the deferred "silent tag rewrite").
+    /// VANILLA: `Player.actuallyHurt` → `causeFoodExhaustion`
+    /// (Player.java:756, :1548-1551) → `FoodData.addExhaustion`.
+    /// DETECTS: consult skipped, generated table read under a replacement,
+    /// wrong counter attribution, snapshot drift.
+    #[test]
+    fn ext6g_f16_w1_replacement_applied_with_counter_and_audit_exactness() {
+        let registry = Arc::new(ForkRegistry::default());
+        let probe = HungerProbe::new(
+            "f16-w1",
+            CAP_FORK_F16,
+            Some(ForkPayload::DamageType(DamageTypeOverride {
+                exhaustion: 2.5,
+            })),
+        );
+        register(&registry, &probe);
+        let mut g = hunger_state(Some(Arc::clone(&registry)), 1);
+        let exhaustion = catalog_hit(&mut g);
+        assert_eq!(exhaustion, 2.5, "the replacement must apply (vanilla: 0.1)");
+        assert_eq!(probe.calls(), 1);
+        let d = registry.diagnostics();
+        // The hit ALSO consults the two EXT-6e F4 stages (resistance +
+        // absorption, both ForkId::F4) — with an F16-only registry they
+        // capability-skip (2 audit entries); the F16 consult is the third.
+        assert_eq!(
+            d.counters,
+            ForkCounters {
+                consulted: 1,
+                replaced: 1,
+                capability_skipped: 2,
+                ..ForkCounters::default()
+            }
+        );
+        let f16: Vec<_> = d.audit.iter().filter(|e| e.fork == 16).collect();
+        assert_eq!(f16.len(), 1, "exactly one F16 audit entry");
+        assert_eq!(f16[0].outcome, ForkAuditOutcome::Replaced { entries: 1 });
+        assert_eq!(f16[0].detail, "");
+        // Snapshot exactness: the damage type + the generated-table value
+        // the site read before the replacement.
+        assert_eq!(
+            probe.last_catalog().unwrap(),
+            CatalogInput {
+                type_id: in_fire(),
+                exhaustion: 0.1,
+            }
+        );
+    }
+
+    /// W2 (F16) — inactive byte-identity pinning the EXISTING catalog pin
+    /// (the generated table: `in_fire` exhaustion 0.1; an unknown id reads
+    /// 0.0 — the `map_or(0.)` default). Unwired AND wired-empty are the
+    /// disabled identity with zero counter movement. Positive trigger: the
+    /// replacement applies. DETECTS: fork code running while inactive,
+    /// catalog regression, empty-path counter movement.
+    #[test]
+    fn ext6g_f16_w2_inactive_byte_identity_with_existing_pins() {
+        let mut g1 = hunger_state(None, 1);
+        assert_eq!(catalog_hit(&mut g1), 0.1, "unwired generated-table read");
+        let registry = Arc::new(ForkRegistry::default());
+        let mut g2 = hunger_state(Some(Arc::clone(&registry)), 1);
+        assert_eq!(
+            catalog_hit(&mut g2),
+            0.1,
+            "empty-registry generated-table read"
+        );
+        let d = registry.diagnostics();
+        assert_eq!(d.providers, 0);
+        assert_eq!(d.counters, ForkCounters::default());
+        assert!(d.audit.is_empty());
+        assert!(d.lifecycle.is_empty());
+        // An unknown damage type reads 0.0 in vanilla (no catalog entry).
+        let mut g3 = hunger_state(None, 1);
+        let now = Instant::now();
+        g3.hurt_with_armor(1.0, now, false, HitSource::environment(999));
+        assert_eq!(g3.exhaustion, 0.0, "unknown type → 0.0 (map_or default)");
+        // Positive trigger: the replacement applies.
+        let probe = HungerProbe::new(
+            "f16-w2",
+            CAP_FORK_F16,
+            Some(ForkPayload::DamageType(DamageTypeOverride {
+                exhaustion: 2.5,
+            })),
+        );
+        register(&registry, &probe);
+        let mut g4 = hunger_state(Some(Arc::clone(&registry)), 1);
+        assert_eq!(catalog_hit(&mut g4), 2.5);
+    }
+
+    /// W3 (F16) — Decline fallback: the generated table runs (P6), the
+    /// decline is counted + audited.
+    #[test]
+    fn ext6g_f16_w3_decline_falls_back_to_vanilla() {
+        let registry = Arc::new(ForkRegistry::default());
+        let probe = HungerProbe::new("f16-w3", CAP_FORK_F16, None);
+        register(&registry, &probe);
+        let mut g = hunger_state(Some(Arc::clone(&registry)), 1);
+        assert_eq!(
+            catalog_hit(&mut g),
+            0.1,
+            "Decline reads the generated table"
+        );
+        let d = registry.diagnostics();
+        // +2 F4 stage skips (the F4 consults of the same hit, no F4 grantee).
+        assert_eq!(d.counters.declined, 1);
+        assert_eq!(d.counters.capability_skipped, 2);
+        let f16: Vec<_> = d.audit.iter().filter(|e| e.fork == 16).collect();
+        assert_eq!(f16.len(), 1);
+        assert_eq!(f16[0].outcome, ForkAuditOutcome::Declined);
+        assert_eq!(f16[0].detail, "ext6g hunger probe decline");
+    }
+
+    /// W4 (F16) — capability skip: a provider WITHOUT CAP_FORK_F16 is
+    /// skipped + audited and the generated table runs. Positive trigger:
+    /// the F16-granted probe replaces.
+    #[test]
+    fn ext6g_f16_w4_capability_skip_at_the_site() {
+        let registry = Arc::new(ForkRegistry::default());
+        let probe = HungerProbe::new(
+            "f16-w4",
+            CAP_FORK_F8,
+            Some(ForkPayload::DamageType(DamageTypeOverride {
+                exhaustion: 2.5,
+            })),
+        );
+        register(&registry, &probe);
+        let mut g = hunger_state(Some(Arc::clone(&registry)), 1);
+        assert_eq!(catalog_hit(&mut g), 0.1, "no F16 grantee → vanilla catalog");
+        assert_eq!(probe.calls(), 0);
+        let d = registry.diagnostics();
+        assert_eq!(d.counters.consulted, 0);
+        // 2 F4 stage skips + 1 F16 skip (the F4 consults of the same hit).
+        assert_eq!(d.counters.capability_skipped, 3);
+        let f16: Vec<_> = d.audit.iter().filter(|e| e.fork == 16).collect();
+        assert_eq!(f16.len(), 1);
+        assert_eq!(f16[0].outcome, ForkAuditOutcome::CapabilitySkipped);
+        // Positive trigger: an F16 grantee replaces.
+        let granted = HungerProbe::new(
+            "f16-w4b",
+            CAP_FORK_F16,
+            Some(ForkPayload::DamageType(DamageTypeOverride {
+                exhaustion: 2.5,
+            })),
+        );
+        register(&registry, &granted);
+        let mut g2 = hunger_state(Some(Arc::clone(&registry)), 1);
+        assert_eq!(catalog_hit(&mut g2), 2.5);
+    }
+
+    /// W5 (F16) — first-wins conflict + unregister promotion (P5).
+    #[test]
+    fn ext6g_f16_w5_first_wins_and_unregister_promotion() {
+        let registry = Arc::new(ForkRegistry::default());
+        let first = HungerProbe::new(
+            "f16-w5-first",
+            CAP_FORK_F16,
+            Some(ForkPayload::DamageType(DamageTypeOverride {
+                exhaustion: 1.0,
+            })),
+        );
+        let second = HungerProbe::new(
+            "f16-w5-second",
+            CAP_FORK_F16,
+            Some(ForkPayload::DamageType(DamageTypeOverride {
+                exhaustion: 3.0,
+            })),
+        );
+        let id1 = register(&registry, &first);
+        let id2 = register(&registry, &second);
+        let d = registry.diagnostics();
+        assert_eq!(d.counters.conflicts, 1);
+        assert_eq!(d.audit[0].outcome, ForkAuditOutcome::Conflict);
+        assert_eq!(d.audit[0].provider, id2.0);
+        let mut g = hunger_state(Some(Arc::clone(&registry)), 1);
+        assert_eq!(catalog_hit(&mut g), 1.0, "the first registrant serves");
+        registry.unregister(id1).unwrap();
+        let mut g2 = hunger_state(Some(Arc::clone(&registry)), 1);
+        assert_eq!(catalog_hit(&mut g2), 3.0, "the shadowed second serves");
+        let _ = id2;
+    }
+
+    /// W6 (F16) — payload validation fails closed toward vanilla (P7):
+    /// NaN and negative exhaustion each Decline + audit; the valid
+    /// replacement applies. Positive trigger: the valid case applies
+    /// through the same probe.
+    #[test]
+    fn ext6g_f16_w6_invalid_payloads_fall_back_to_vanilla() {
+        let registry = Arc::new(ForkRegistry::default());
+        let probe = HungerProbe::new("f16-w6", CAP_FORK_F16, None);
+        register(&registry, &probe);
+        for bad in [f32::NAN, -1.0] {
+            *probe.replaces.lock().unwrap() = Some(ForkPayload::DamageType(DamageTypeOverride {
+                exhaustion: bad,
+            }));
+            let mut g = hunger_state(Some(Arc::clone(&registry)), 1);
+            assert_eq!(
+                catalog_hit(&mut g),
+                0.1,
+                "invalid exhaustion {bad} must fall back to vanilla"
+            );
+        }
+        let d = registry.diagnostics();
+        assert_eq!(d.counters.declined, 2);
+        // (the 4 F4 stage skips carry empty details — filter to F16)
+        let f16: Vec<_> = d.audit.iter().filter(|e| e.fork == 16).collect();
+        assert_eq!(f16.len(), 2);
+        assert!(
+            f16.iter()
+                .all(|e| e.detail == "payload oversized or non-finite"),
+            "validation failures carry the boundary note"
+        );
+        // Positive trigger: the valid replacement applies.
+        *probe.replaces.lock().unwrap() = Some(ForkPayload::DamageType(DamageTypeOverride {
+            exhaustion: 2.5,
+        }));
+        let mut g = hunger_state(Some(Arc::clone(&registry)), 1);
+        assert_eq!(catalog_hit(&mut g), 2.5);
+    }
+
+    /// W7 (F16) — zero-resource identity: the empty registry is the
+    /// len-check-only disabled identity; providers own no tasks or timers.
+    #[test]
+    fn ext6g_f16_w7_zero_resource_identity() {
+        let registry = Arc::new(ForkRegistry::default());
+        for _ in 0..3 {
+            let mut g = hunger_state(Some(Arc::clone(&registry)), 1);
+            assert_eq!(catalog_hit(&mut g), 0.1);
+        }
+        let d = registry.diagnostics();
+        assert_eq!(d.providers, 0);
+        assert_eq!(d.counters, ForkCounters::default());
+        assert!(d.audit.is_empty());
+        assert!(d.lifecycle.is_empty());
+    }
+
+    /// W8 (F16) — a foreign payload variant on an F16 consult
+    /// deterministically runs the generated table (the site-side P5
+    /// boundary). The registry validates and counts; the SITE ignores.
+    #[test]
+    fn ext6g_f16_w8_foreign_payload_variant_runs_vanilla() {
+        let registry = Arc::new(ForkRegistry::default());
+        let probe = HungerProbe::new(
+            "f16-w8",
+            CAP_FORK_F16,
+            Some(ForkPayload::Hunger(HungerUpdate {
+                health_delta: 0.0,
+                food_delta: 0,
+                saturation_delta: 0.0,
+                exhaustion_delta: 0.0,
+                food_timer: 0,
+                starve: 0.0,
+            })),
+        );
+        register(&registry, &probe);
+        let mut g = hunger_state(Some(Arc::clone(&registry)), 1);
+        assert_eq!(
+            catalog_hit(&mut g),
+            0.1,
+            "a foreign variant reads the table"
+        );
+        let d = registry.diagnostics();
+        assert_eq!(d.counters.replaced, 1, "the registry validated the payload");
+    }
+
+    /// W9 (F16) — the unknown-type leg: an id the generated table does not
+    /// know snapshots `exhaustion: 0.0` and the replacement still applies
+    /// (the consult replaces the READ result, not the table).
+    #[test]
+    fn ext6g_f16_w9_unknown_type_snapshot_and_replacement() {
+        let registry = Arc::new(ForkRegistry::default());
+        let probe = HungerProbe::new(
+            "f16-w9",
+            CAP_FORK_F16,
+            Some(ForkPayload::DamageType(DamageTypeOverride {
+                exhaustion: 1.0,
+            })),
+        );
+        register(&registry, &probe);
+        let mut g = hunger_state(Some(Arc::clone(&registry)), 1);
+        let now = Instant::now();
+        g.hurt_with_armor(1.0, now, false, HitSource::environment(999));
+        assert_eq!(
+            g.exhaustion, 1.0,
+            "the replacement applies to unknown types"
+        );
+        assert_eq!(
+            probe.last_catalog().unwrap(),
+            CatalogInput {
+                type_id: 999,
+                exhaustion: 0.0,
+            },
+            "the snapshot carries the map_or(0.) default"
+        );
     }
 }

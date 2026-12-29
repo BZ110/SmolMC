@@ -110,6 +110,7 @@ async fn run() -> io::Result<()> {
     let mut pvp = smolmc_sessions::gameplay::Config::default();
     let mut bridge_dir = None;
     let mut bridge_access = smolmc_bridge::Access::Observe;
+    let mut bridge_fork_allow: Option<u32> = None;
     let mut world_profile = smolmc_sessions::WorldProfile::default();
     let mut ops_file = None;
     let mut op_level = None;
@@ -307,6 +308,24 @@ async fn run() -> io::Result<()> {
                     }
                 };
             }
+            "--bridge-allow-fork-caps" => {
+                let raw = args.next().ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "--bridge-allow-fork-caps needs a hex u32 mask (e.g. 0x40000 for F10b)",
+                    )
+                })?;
+                let hex = raw
+                    .strip_prefix("0x")
+                    .or_else(|| raw.strip_prefix("0X"))
+                    .unwrap_or(&raw);
+                bridge_fork_allow = Some(u32::from_str_radix(hex, 16).map_err(|_| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "--bridge-allow-fork-caps needs a hex u32 mask",
+                    )
+                })?);
+            }
             "--properties" => {
                 properties_path = std::path::PathBuf::from(args.next().ok_or_else(|| {
                     io::Error::new(io::ErrorKind::InvalidInput, "--properties needs a path")
@@ -434,7 +453,7 @@ async fn run() -> io::Result<()> {
             }
             "--help" | "-h" => {
                 println!(
-                    "smolmc [--inventory-policy arena-kit|items-keep|items-clear] [--max-items-per-world N] [--max-items-shared N] [--pvp on|off] [--join-attack-charge TICKS] [--arena-spawn X,Y,Z] [--import-world PATH --import-bounds MIN_X,MIN_Y,MIN_Z,MAX_X,MAX_Y,MAX_Z] [--import-remove-unsupported] [--generate flat|void|islands] [--world-save DIRECTORY] [--autosave-secs N] [--storage-chest X,Y,Z] [--furnace X,Y,Z] [--crafting] [--bridge-dir NEW_PATH] [--bridge-access observe|control] [--bind IP:PORT] [--instances N] [--world-profile build|editable|read-only] [--trace-connections] [--max-connections N] [--connection-rate N] [--per-ip-rate N] [--ops-file PATH] [--op-permission-level 1-4] [--gamemode survival|creative|adventure|spectator] [--console] [--properties PATH] [--item-patch-capacity N]\nMinecraft 26.3 protocol 777, online login, isolated arenas, optional PvP, bounded imported or generated terrain and build interactions. Optional Java control bridge.\nJoins route round-robin across N isolated arenas (default 1). Imports are strict unless unsupported-state removal is explicitly enabled. Item drops/durability/armor require explicit items-keep or items-clear inventory policy. --join-attack-charge credits 0..20 attack-strength ticks before a player's first attack after joining or respawning (vanilla 0; 20 restores the pre-wave always-charged first hit).\n--generate builds a bounded built-in world (flat, void, or islands) without an external world folder. --world-save requires one editable imported or generated instance; restore at startup and send SIGUSR1 or pass --autosave-secs N for checkpoints (SMOLWS01–SMOLWS07). With --storage-chest, --furnace or --crafting + items policy, checkpoints include independent directional chests, furnaces (with burning block light), player inventories, survival health/food/effects/bed respawn and world daylight clock. --crafting enables survival crafting, smelting, farming, fluids, mobs, status effects and slash commands in build-profile worlds.\nVanilla 26.3 commands are permission-gated: --ops-file loads and maintains a vanilla ops.json (otherwise operators live in memory), --op-permission-level sets the level /op grants (default 4), --console runs stdin lines as server-console commands (e.g. `op NAME`).\nserver.properties (vanilla format, docs/SERVER_PROPERTIES.md) is read from the working directory or --properties PATH and saved back on start, like vanilla; command-line options override it (--gamemode overrides its gamemode, default survival; PvP arenas pass --gamemode adventure or set gamemode=adventure). An empty server-ip binds loopback.\nDefaults: loopback 127.0.0.1:25565, max-players 20, 512 connections, 256 accepts/s, 32 accepts/IP/s. Ctrl-C or SIGTERM stops all connections."
+                    "smolmc [--inventory-policy arena-kit|items-keep|items-clear] [--max-items-per-world N] [--max-items-shared N] [--pvp on|off] [--join-attack-charge TICKS] [--arena-spawn X,Y,Z] [--import-world PATH --import-bounds MIN_X,MIN_Y,MIN_Z,MAX_X,MAX_Y,MAX_Z] [--import-remove-unsupported] [--generate flat|void|islands] [--world-save DIRECTORY] [--autosave-secs N] [--storage-chest X,Y,Z] [--furnace X,Y,Z] [--crafting] [--bridge-dir NEW_PATH] [--bridge-access observe|control] [--bridge-allow-fork-caps HEX] [--bind IP:PORT] [--instances N] [--world-profile build|editable|read-only] [--trace-connections] [--max-connections N] [--connection-rate N] [--per-ip-rate N] [--ops-file PATH] [--op-permission-level 1-4] [--gamemode survival|creative|adventure|spectator] [--console] [--properties PATH] [--item-patch-capacity N]\nMinecraft 26.3 protocol 777, online login, isolated arenas, optional PvP, bounded imported or generated terrain and build interactions. Optional Java control bridge.\n--bridge-allow-fork-caps is the startup operator allowlist for extension fork capabilities (hex u32 mask, bits 2..18; e.g. 0x40000 = F10b). Default 0: schema 1.7 identity peers never get a fork capability unless explicitly allowed here; base terrain/command capabilities are unaffected.\nJoins route round-robin across N isolated arenas (default 1). Imports are strict unless unsupported-state removal is explicitly enabled. Item drops/durability/armor require explicit items-keep or items-clear inventory policy. --join-attack-charge credits 0..20 attack-strength ticks before a player's first attack after joining or respawning (vanilla 0; 20 restores the pre-wave always-charged first hit).\n--generate builds a bounded built-in world (flat, void, or islands) without an external world folder. --world-save requires one editable imported or generated instance; restore at startup and send SIGUSR1 or pass --autosave-secs N for checkpoints (SMOLWS01–SMOLWS07). With --storage-chest, --furnace or --crafting + items policy, checkpoints include independent directional chests, furnaces (with burning block light), player inventories, survival health/food/effects/bed respawn and world daylight clock. --crafting enables survival crafting, smelting, farming, fluids, mobs, status effects and slash commands in build-profile worlds.\nVanilla 26.3 commands are permission-gated: --ops-file loads and maintains a vanilla ops.json (otherwise operators live in memory), --op-permission-level sets the level /op grants (default 4), --console runs stdin lines as server-console commands (e.g. `op NAME`).\nserver.properties (vanilla format, docs/SERVER_PROPERTIES.md) is read from the working directory or --properties PATH and saved back on start, like vanilla; command-line options override it (--gamemode overrides its gamemode, default survival; PvP arenas pass --gamemode adventure or set gamemode=adventure). An empty server-ip binds loopback.\nDefaults: loopback 127.0.0.1:25565, max-players 20, 512 connections, 256 accepts/s, 32 accepts/IP/s. Ctrl-C or SIGTERM stops all connections."
                 );
                 return Ok(());
             }
@@ -581,6 +600,12 @@ async fn run() -> io::Result<()> {
             "--bridge-access requires --bridge-dir",
         ));
     }
+    if bridge_dir.is_none() && bridge_fork_allow.is_some() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "--bridge-allow-fork-caps requires --bridge-dir",
+        ));
+    }
     service.configure_pvp(pvp)?;
     service.configure_join_attack_charge(join_attack_charge);
     let not_honoured = properties.not_honoured().join(",");
@@ -628,7 +653,12 @@ async fn run() -> io::Result<()> {
     let bridge = bridge_dir
         .as_ref()
         .map(|directory| {
-            smolmc_bridge::Bridge::start(Arc::clone(&service), directory, bridge_access)
+            smolmc_bridge::Bridge::start_with_fork_allow(
+                Arc::clone(&service),
+                directory,
+                bridge_access,
+                bridge_fork_allow.unwrap_or(0),
+            )
         })
         .transpose()?;
     let saves = if let Some((store, edits)) = store {

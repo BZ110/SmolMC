@@ -245,6 +245,12 @@ pub struct Metrics {
     peak_visible_edges: AtomicUsize,
     visible_edges: AtomicUsize,
     active_replicas: AtomicUsize,
+    /// EXT-6a: the fork-replacement registry. The `metrics` Arc is cloned
+    /// into the replication directory task and every `InstanceDir`, so
+    /// this is the one registry both the Service facade and the F13
+    /// consult site see (the EXT-5 standalone-holder pattern WITHOUT the
+    /// replication.rs spawn-site change: the Arc is already shared).
+    pub forks: Arc<extensions::ForkRegistry>,
 }
 #[derive(Debug)]
 pub struct Snapshot {
@@ -1784,6 +1790,34 @@ impl Service {
             None => extensions::TickObserverDiagnostics::default(),
         }
     }
+    /// EXT-6a (ADR-012, frozen design notes): register a trusted fork
+    /// provider. The registry lives in the shared [`Metrics`] Arc (the
+    /// directory task reaches the same registry through its `InstanceDir`
+    /// clone), so no directory spawn is needed. Manifest validation and
+    /// the [`extensions::MAX_FORK_PROVIDERS`] cap run first; a registration
+    /// claiming an already-claimed fork bit is admitted but shadowed
+    /// (first-wins, audited + counted once — P5). Additive facade: no
+    /// signature used by bridge tests changes, no wire op (P7).
+    pub fn register_fork_provider(
+        &self,
+        manifest: extensions::ExtensionManifest,
+        provider: Arc<dyn extensions::ForkProvider>,
+    ) -> Result<extensions::ExtensionId, extensions::ExtensionError> {
+        self.metrics.forks.register(manifest, provider)
+    }
+    /// EXT-6a: revoke a fork provider; future consultations skip it and a
+    /// shadowed later claimant of the same bit becomes effective (P5).
+    pub fn unregister_fork_provider(
+        &self,
+        id: extensions::ExtensionId,
+    ) -> Result<(), extensions::ExtensionError> {
+        self.metrics.forks.unregister(id)
+    }
+    /// EXT-6a: sessions-local fork observation snapshot (counters +
+    /// bounded audit + lifecycle rings). No wire op this stage (P7).
+    pub fn fork_diagnostics(&self) -> extensions::ForkDiagnostics {
+        self.metrics.forks.diagnostics()
+    }
     /// Loads (and from then on maintains) a vanilla-format `ops.json`.
     /// Without it the operator list lives in memory only.
     pub fn load_operators(&self, path: std::path::PathBuf) -> io::Result<()> {
@@ -3052,6 +3086,22 @@ impl Service {
             state.survival = self.crafting && matches!(mode, 0 | 2);
             state.clock_id = self.registries.clock_id;
             state.damage_types = self.registries.damage_types;
+            // EXT-6c F7: the fork registry handle for the `pose_survival`
+            // fall-damage consult — the fork site hosted on gameplay
+            // `State` (the F13/F14/F9 sites reach `Metrics::forks`
+            // directly, so they needed no wiring). The Arc is the same
+            // registry the Service facade and every replication directory
+            // see (the EXT-6a shared-holder pattern); `None` would be the
+            // disabled identity.
+            state.forks = Some(Arc::clone(&self.metrics.forks));
+            // EXT-6f F11: the same shared registry for the
+            // `Inventory::hurt_equipment` durability consult (the F12
+            // mining site takes the handle as a parameter at its
+            // combat.rs call sites). Strictly required for production
+            // reachability — the site lives on `Inventory`, which the
+            // `State.forks` wiring above does not cover; `None` keeps the
+            // disabled identity (P3).
+            state.inventory.forks = Some(Arc::clone(&self.metrics.forks));
             state.nether_dim_key = self.registries.nether_dimension_id();
             state.rules = gamerules::of(instance);
             // `configure_pvp`: the arena's PvP flag seeds the world's
