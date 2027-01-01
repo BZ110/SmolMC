@@ -60,7 +60,7 @@ jobs:
           file dist/smolmc-linux-amd64 | grep -qi "static"
           docker run --rm -v "$GITHUB_WORKSPACE/dist:/dist:ro" alpine:3.21 /dist/smolmc-linux-amd64 --help >/dev/null
           docker run --rm -v "$GITHUB_WORKSPACE/dist:/dist:ro" debian:bookworm-slim /dist/smolmc-linux-amd64 --help >/dev/null
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-amd64
           path: |
@@ -105,7 +105,7 @@ jobs:
           file dist/smolmc-linux-arm64 | grep -qi "static"
           docker run --rm -v "$GITHUB_WORKSPACE/dist:/dist:ro" alpine:3.21 /dist/smolmc-linux-arm64 --help >/dev/null
           docker run --rm -v "$GITHUB_WORKSPACE/dist:/dist:ro" debian:bookworm-slim /dist/smolmc-linux-arm64 --help >/dev/null
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-arm64
           path: dist/smolmc-linux-arm64
@@ -140,7 +140,7 @@ jobs:
           strip dist/smolmc-macos-arm64
           ./dist/smolmc-macos-arm64 --help >/dev/null
           tar -C dist -czf dist/smolmc-macos-arm64.tar.gz smolmc-macos-arm64
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos-arm64
           path: dist/smolmc-macos-arm64.tar.gz
@@ -159,7 +159,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: staging
       - name: Assemble release assets
